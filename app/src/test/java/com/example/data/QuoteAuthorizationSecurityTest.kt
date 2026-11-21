@@ -559,6 +559,15 @@ class QuoteAuthorizationSecurityTest {
     }
 
     @Test
+    fun `legacy quote requiring amount review cannot be accepted`() = runBlocking {
+        db.jobPostDao().insertJob(testJob(postedByUid = "uid_client"))
+        db.jobQuoteDao().insertQuote(testQuote(status = "AMOUNT_REVIEW_REQUIRED"))
+        val result = repository.respondToQuoteInternal("quote_1", "job_1", "uid_client", true)
+        assertEquals(QuoteResponseResult.QuoteAlreadyTerminal, result)
+        assertEquals("AMOUNT_REVIEW_REQUIRED", db.jobQuoteDao().getQuoteById("quote_1")?.status)
+    }
+
+    @Test
     fun `test 17 legitimate job owner can accept quote`() = runBlocking {
         db.jobPostDao().insertJob(testJob(postedByUid = "uid_client"))
         db.jobQuoteDao().insertQuote(testQuote())

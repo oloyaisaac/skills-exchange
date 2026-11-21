@@ -562,6 +562,26 @@ data class JobQuoteEntity(
     var respondedAt: Long = 0
 )
 
+/** Original v30 quote amount retained losslessly when it cannot be expressed in minor units. */
+@Entity(
+    tableName = "quote_amount_recovery",
+    foreignKeys = [ForeignKey(
+        entity = JobQuoteEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["quoteId"],
+        onDelete = ForeignKey.CASCADE
+    )]
+)
+data class QuoteAmountRecoveryEntity(
+    @PrimaryKey val quoteId: String,
+    val valueType: String,
+    val originalReal: Double?,
+    val originalInteger: Long?,
+    val originalText: String?,
+    val originalBlob: ByteArray?,
+    val originalStatus: String
+)
+
 /**
  * TRAIN-001: Worker Training Progress & Content Data Schema
  * Tracks 2-3 day training module completion separately from identity verification status.

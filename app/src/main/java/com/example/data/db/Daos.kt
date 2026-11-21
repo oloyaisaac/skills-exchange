@@ -141,7 +141,7 @@ interface JobPostDao {
  */
 @Dao
 interface JobQuoteDao {
-    @Query("SELECT * FROM job_quotes WHERE jobId = :jobId ORDER BY totalQuoteMinor ASC LIMIT 200")
+    @Query("SELECT * FROM job_quotes WHERE jobId = :jobId ORDER BY (status = 'AMOUNT_REVIEW_REQUIRED') ASC, totalQuoteMinor ASC LIMIT 200")
     fun getQuotesForJob(jobId: String): Flow<List<JobQuoteEntity>>
 
     @Query("SELECT * FROM job_quotes WHERE workerId = :workerId ORDER BY submittedAt DESC LIMIT 200")
@@ -158,6 +158,10 @@ interface JobQuoteDao {
 
     @Query("SELECT COUNT(*) FROM job_quotes WHERE jobId = :jobId AND workerId = :workerId AND status = 'PENDING'")
     suspend fun countPendingQuotesForWorkerAndJob(jobId: String, workerId: String): Int
+
+    /** Original amount and status for a legacy quote quarantined by migration. */
+    @Query("SELECT * FROM quote_amount_recovery WHERE quoteId = :quoteId")
+    suspend fun getAmountRecovery(quoteId: String): QuoteAmountRecoveryEntity?
 
     @Query("SELECT * FROM job_quotes WHERE id = :quoteId LIMIT 200")
     suspend fun getQuoteById(quoteId: String): JobQuoteEntity?

@@ -677,7 +677,10 @@ fun QuoteComparisonSheet(
                                 }
                                 Column {
                                     Text("Total", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
-                                    Text("UGX ${"%.0f".format(com.example.util.Money.toMajorUnits(quote.totalQuoteMinor))}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
+                                    val totalLabel = if (quote.status == "AMOUNT_REVIEW_REQUIRED")
+                                        "Amount needs review — request a new quote"
+                                    else "UGX ${"%.0f".format(com.example.util.Money.toMajorUnits(quote.totalQuoteMinor))}"
+                                    Text(totalLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
                                 }
                             }
 

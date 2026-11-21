@@ -18,6 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GuarantorEntity::class,
         WorkerTrainingEntity::class,
         JobQuoteEntity::class,
+        QuoteAmountRecoveryEntity::class,
         PendingActionEntity::class,
         DisputeEntity::class,
         RatingEntity::class,
@@ -28,7 +29,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WalletWithdrawalEntity::class,
         SosIncidentEntity::class
     ],
-    version = 31,
+    version = 32,
     exportSchema = true
 )
 @androidx.room.TypeConverters(TypeConverters::class)
@@ -694,27 +695,42 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
-         * Convert quote totals to integer minor units. Abort the transaction if an old value is
-         * non-numeric, outside the exactly representable range, or has a real fraction of a minor
-         * unit. Existing data is never silently rounded away; affected databases require repair.
+         * Preserve out-of-range or fractional-minor legacy values in a typed recovery record.
+         * Their quotes are quarantined, not given a fabricated price. A new quote can be requested.
+         * These operations run in Room's migration transaction, so failure rolls everything back.
          */
         val MIGRATION_30_31 = object : Migration(30, 31) {
             override fun migrate(database: SupportSQLiteDatabase) {
-                database.query(
-                    "SELECT COUNT(*) FROM job_quotes WHERE typeof(totalQuote) NOT IN ('real', 'integer') " +
-                        "OR ABS(totalQuote) >= 90071992547409.0 " +
-                        "OR ROUND(totalQuote * 100.0) / 100.0 != totalQuote"
-                ).use { cursor ->
-                    check(cursor.moveToFirst() && cursor.getLong(0) == 0L) {
-                        "Quote totals cannot be migrated without losing value; repair legacy quotes first"
-                    }
-                }
+                val invalid = "typeof(totalQuote) NOT IN ('real', 'integer') " +
+                    "OR ABS(totalQuote) >= 90071992547409.0 " +
+                    "OR ROUND(totalQuote * 100.0) / 100.0 != totalQuote"
+                database.execSQL("CREATE TEMP TABLE `r04_quote_recovery` AS SELECT id, totalQuote, status FROM job_quotes WHERE $invalid")
                 database.execSQL("""CREATE TABLE IF NOT EXISTS `job_quotes_r04_new` (`id` TEXT NOT NULL, `jobId` TEXT NOT NULL, `workerId` TEXT NOT NULL, `workerName` TEXT NOT NULL, `proposedRate` REAL NOT NULL, `proposedHours` REAL NOT NULL, `totalQuoteMinor` INTEGER NOT NULL, `notes` TEXT NOT NULL, `status` TEXT NOT NULL, `submittedAt` INTEGER NOT NULL, `respondedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`jobId`) REFERENCES `job_posts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`workerId`) REFERENCES `service_providers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )""")
-                database.execSQL("""INSERT INTO `job_quotes_r04_new` (`id`, `jobId`, `workerId`, `workerName`, `proposedRate`, `proposedHours`, `totalQuoteMinor`, `notes`, `status`, `submittedAt`, `respondedAt`) SELECT `id`, `jobId`, `workerId`, `workerName`, `proposedRate`, `proposedHours`, CAST(ROUND(`totalQuote` * 100.0) AS INTEGER), `notes`, `status`, `submittedAt`, `respondedAt` FROM `job_quotes`""")
+                database.execSQL("""INSERT INTO `job_quotes_r04_new` (`id`, `jobId`, `workerId`, `workerName`, `proposedRate`, `proposedHours`, `totalQuoteMinor`, `notes`, `status`, `submittedAt`, `respondedAt`) SELECT `id`, `jobId`, `workerId`, `workerName`, `proposedRate`, `proposedHours`, CASE WHEN $invalid THEN 0 ELSE CAST(ROUND(`totalQuote` * 100.0) AS INTEGER) END, `notes`, CASE WHEN $invalid THEN 'AMOUNT_REVIEW_REQUIRED' ELSE `status` END, `submittedAt`, `respondedAt` FROM `job_quotes`""")
                 database.execSQL("DROP TABLE `job_quotes`")
                 database.execSQL("ALTER TABLE `job_quotes_r04_new` RENAME TO `job_quotes`")
                 database.execSQL("CREATE INDEX IF NOT EXISTS `index_job_quotes_jobId` ON `job_quotes` (`jobId`)")
                 database.execSQL("CREATE INDEX IF NOT EXISTS `index_job_quotes_workerId` ON `job_quotes` (`workerId`)")
+                createQuoteRecoveryTable(database)
+                database.execSQL("""INSERT INTO quote_amount_recovery (quoteId, valueType, originalReal, originalInteger, originalText, originalBlob, originalStatus)
+                    SELECT id, typeof(totalQuote),
+                        CASE WHEN typeof(totalQuote) = 'real' THEN totalQuote END,
+                        CASE WHEN typeof(totalQuote) = 'integer' THEN totalQuote END,
+                        CASE WHEN typeof(totalQuote) = 'text' THEN totalQuote END,
+                        CASE WHEN typeof(totalQuote) = 'blob' THEN totalQuote END,
+                        status FROM r04_quote_recovery""")
+                database.execSQL("DROP TABLE `r04_quote_recovery`")
+            }
+        }
+
+        private fun createQuoteRecoveryTable(database: SupportSQLiteDatabase) {
+            database.execSQL("""CREATE TABLE IF NOT EXISTS `quote_amount_recovery` (`quoteId` TEXT NOT NULL, `valueType` TEXT NOT NULL, `originalReal` REAL, `originalInteger` INTEGER, `originalText` TEXT, `originalBlob` BLOB, `originalStatus` TEXT NOT NULL, PRIMARY KEY(`quoteId`), FOREIGN KEY(`quoteId`) REFERENCES `job_quotes`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)""")
+        }
+
+        /** v31 installations already converted all their rows and need an empty recovery table. */
+        val MIGRATION_31_32 = object : Migration(31, 32) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                createQuoteRecoveryTable(database)
             }
         }
 
@@ -727,7 +743,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19,
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
-            MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31
+            MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32
         )
 
         fun getDatabase(context: Context): AppDatabase {
