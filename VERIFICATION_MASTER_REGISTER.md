@@ -65,3 +65,7 @@ other REAL money fields remain; VC-05 remains open and independent review is req
 **R04 dispute implementation update:** v33 converts local dispute resolution values when representable,
 retains exceptional originals for review, and skips unsafe mirrors. Fourteen other money fields remain
 REAL; VC-05 remains open and independent review is required.
+
+**R04 wallet migration discovery:** no-data-loss PASS requires re-evaluation for invalid or
+unrepresentable v27 wallet amounts; VC-08 is open pending a recovery-policy decision. See
+`verification/reports/VERIFICATION_04.md` §9. R04 remains unapproved.

@@ -192,3 +192,11 @@ TEXT, BLOB and out-of-range values; the subsequent rounding-boundary fix and gen
 require CI on their own commit. Fourteen other money fields plus two legacy balance columns remain REAL,
 and the recovery tables intentionally retain original REAL values. VC-05 remains open; none of these
 implementation results are independent approval. R04 remains unapproved and R05 stays closed.
+
+### R04 implementation discovery — VC-08 wallet migration
+
+The v27→28 wallet migration can silently round, clamp or coerce incompatible legacy amounts. The
+previous no-data-loss PASS is not established for these inputs; see `verification/reports/VERIFICATION_04.md`
+§9 and re-evaluate it independently. VC-08 blocks R04: agree a recovery policy, preserve original
+values/types, prevent affected local balances or payouts from being treated as authoritative, and test
+atomic migration and reconciliation. Await the user's policy decision before changing financial outcomes.
