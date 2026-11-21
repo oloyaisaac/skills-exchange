@@ -262,6 +262,43 @@ class DatabaseMigrationChainTest {
     }
 
     @Test
+    fun `older converted wallets are quarantined when provenance is unknown`() = runBlocking {
+        for (version in 28..33) {
+            context.deleteDatabase(dbName)
+            val file = context.getDatabasePath(dbName)
+            file.parentFile?.mkdirs()
+            val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
+            raw.setForeignKeyConstraintsEnabled(true)
+            installSchema(raw, version)
+            raw.version = version
+            for ((id, phone) in listOf("ledger_owner" to "111", "withdrawal_owner" to "222", "empty" to "333")) {
+                insertV29Fixture(raw, "user_profiles", mapOf("id" to "'$id'", "phoneNumber" to "'$phone'"), version)
+            }
+            insertV29Fixture(raw, "wallet_ledger", mapOf("id" to "'entry'", "workerId" to "'ledger_owner'", "entryType" to "'CREDIT'", "amountMinor" to "113"), version)
+            insertV29Fixture(raw, "wallet_withdrawals", mapOf("id" to "'withdrawal'", "workerId" to "'withdrawal_owner'", "amountMinor" to "113", "status" to "'PENDING'", "idempotencyKey" to "'key'"), version)
+            raw.close()
+
+            db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+                .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
+            val migrated = db!!.openHelper.writableDatabase
+            assertEquals("v$version", 34, migrated.version)
+            assertEquals("v$version ledger owner", 1, db!!.walletRecoveryDao().countQuarantine("ledger_owner"))
+            assertEquals("v$version withdrawal owner", 1, db!!.walletRecoveryDao().countQuarantine("withdrawal_owner"))
+            assertEquals("v$version no local history", 0, db!!.walletRecoveryDao().countQuarantine("empty"))
+            assertTrue(db!!.walletRecoveryDao().getRecoveryRecords("ledger_owner").isEmpty())
+            assertEquals(113L, db!!.walletLedgerDao().getEntriesForWorker("ledger_owner").single().amountMinor)
+            assertEquals(113L, db!!.walletWithdrawalDao().getWithdrawalById("withdrawal")!!.amountMinor)
+            migrated.query("SELECT reason FROM wallet_quarantine WHERE workerId = 'ledger_owner'").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("CONVERSION_HISTORY_UNKNOWN", it.getString(0))
+            }
+            migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
+            db!!.close()
+            db = null
+        }
+    }
+
+    @Test
     fun `SQLite migration rounding and wallet conversion agree on binary-exact ties`() {
         val raw = SQLiteDatabase.create(null)
         try {

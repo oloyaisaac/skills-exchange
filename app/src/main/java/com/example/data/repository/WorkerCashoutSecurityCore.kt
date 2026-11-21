@@ -224,13 +224,13 @@ fun validateCashoutRequest(
 }
 
 /**
- * Computes the authoritative AVAILABLE balance from the full ledger audit trail.
+ * Legacy unchecked helper retained for compatibility tests. Do not use for authorization:
+ * it ignores unknown kinds and can overflow. Production local decisions use
+ * [checkedAvailableBalanceMinor] after establishing that the bounded read is complete.
  *
  * available = sum(CREDIT) + sum(RELEASE) - sum(RESERVE) - sum(DEBIT)
  *
- * This is the ONLY number a withdrawal may be checked against. It is deterministic and auditable:
- * any change to the wallet must appear as a ledger entry, so a worker can never inflate this by
- * editing a balance field. ADJUSTMENT entries are server-authoritative and fold their sign into
+ * ADJUSTMENT entries fold their sign into
  * [WalletLedgerEntrySnapshot.amountMinor] (negative = reduce, positive = increase).
  */
 fun computeAvailableBalanceMinor(entries: List<WalletLedgerEntrySnapshot>): Long {
@@ -244,11 +244,24 @@ fun computeAvailableBalanceMinor(entries: List<WalletLedgerEntrySnapshot>): Long
             type == LedgerEntryType.ADJUSTMENT -> available += amountMinor
         }
     }
-    // R04-P2-04: exact integer arithmetic means this is the only correction needed — there is no
-    // floating-point residue to round, and the result is order-independent (credits and debits
-    // commute). Never expose a negative balance: a well-formed ledger cannot produce one, but a
-    // corrupt row must not read as "spendable negative money".
+    // Historical behavior clamps a negative result. This does not detect integer overflow.
     return if (available < 0L) 0L else available
+}
+
+/** Fail closed on unknown kinds, invalid signs, or a total outside the Long range. */
+fun checkedAvailableBalanceMinor(entries: List<WalletLedgerEntrySnapshot>): Long? {
+    var total = java.math.BigInteger.ZERO
+    for (entry in entries) {
+        val kind = LedgerEntryType.fromValue(entry.entryType) ?: return null
+        if (kind != LedgerEntryType.ADJUSTMENT && entry.amountMinor < 0) return null
+        val amount = java.math.BigInteger.valueOf(entry.amountMinor)
+        total = when {
+            kind in LedgerEntryType.DECREASING -> total.subtract(amount)
+            else -> total.add(amount)
+        }
+    }
+    if (total.signum() < 0 || total > java.math.BigInteger.valueOf(Long.MAX_VALUE)) return null
+    return total.toLong()
 }
 
 /**
@@ -350,8 +363,8 @@ fun evaluateCashoutIdempotency(
     idempotencyKey: String
 ): CashoutIdempotencyOutcome {
     // 1. Exact-key reuse (safe retry of the SAME intended operation). Matched against the STORED
-    //    idempotency key, not the row id: the row id is the key with a `wd_` prefix applied, so
-    //    an id comparison would never match and every retry would be treated as a new request.
+    //    idempotency key, not the row id: new rows use independent globally unique IDs and
+    //    older rows may have used a prefixed key.
     val matching = existingWithdrawals.firstOrNull { it.idempotencyKey == idempotencyKey }
     if (matching != null) {
         return CashoutIdempotencyOutcome.ReuseExisting(matching.id)

@@ -544,11 +544,14 @@ interface WalletRecoveryDao {
 // AUDIT-W-CASHOUT: Wallet Ledger DAO
 /**
  * Data access for the wallet ledger. The available balance is ALWAYS computed from these rows via
- * `computeAvailableBalance` (never read from a mutable balance field), so the ledger is the sole
- * authoritative source of a worker's funds.
+ * `computeAvailableBalance` (never read from a mutable balance field). This is only a local
+ * record; server cashout decisions use the server wallet. Quarantined local wallets are not usable.
  */
 @Dao
 interface WalletLedgerDao {
+    @Query("SELECT COUNT(*) FROM wallet_ledger WHERE workerId = :workerId")
+    suspend fun countEntries(workerId: String): Int
+
     @Query("SELECT * FROM wallet_ledger WHERE workerId = :workerId ORDER BY createdAt ASC LIMIT 500")
     suspend fun getEntriesForWorker(workerId: String): List<WalletLedgerEntity>
 
@@ -577,6 +580,9 @@ interface WalletLedgerDao {
  */
 @Dao
 interface WalletWithdrawalDao {
+    @Query("SELECT COUNT(*) FROM wallet_withdrawals WHERE workerId = :workerId")
+    suspend fun countWithdrawals(workerId: String): Int
+
     @Query("SELECT * FROM wallet_withdrawals WHERE workerId = :workerId ORDER BY createdAt DESC LIMIT 200")
     suspend fun getWithdrawalsForWorker(workerId: String): List<WalletWithdrawalEntity>
 
@@ -594,9 +600,6 @@ interface WalletWithdrawalDao {
     // blocking DAO calls are safe here and keep the multi-statement block atomic.
     @Insert(onConflict = OnConflictStrategy.ABORT)
     fun insertWithdrawalSync(withdrawal: WalletWithdrawalEntity)
-
-    @Query("SELECT * FROM wallet_withdrawals WHERE workerId = :workerId ORDER BY createdAt DESC LIMIT 200")
-    fun getWithdrawalsForWorkerSync(workerId: String): List<WalletWithdrawalEntity>
 
     // Narrow, typed state transitions driven ONLY by the repository's state machine. `ABORT` on
     // conflict makes the guard part of the SQL WHERE clause atomic: a stale read cannot overwrite.

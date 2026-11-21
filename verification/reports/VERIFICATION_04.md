@@ -178,3 +178,35 @@ R05 remains closed.
 ### VC-08 implementation in progress (not independently verified)
 
 The v34 work quarantines local wallets when v27→v28 encounters an amount that cannot be converted exactly, retaining its SQLite storage type and original value separately. For databases already upgraded by older releases, those original values cannot be reconstructed; the proposed migration conservatively quarantines wallets with existing local ledger or withdrawal activity when conversion provenance is absent. It does not identify which historical rows were affected. Local balance, statement and withdrawal actions are gated, but there is not yet a verified reconciliation/unquarantine workflow. These changes and their migration tests require CI and independent review; this is not a pass of VC-08 or R04.
+
+### VC-08 reconciliation blocker — authoritative history
+
+`getWallet` provides at most 50 recent server entries and a balance, not a complete transaction-level
+mapping to the pre-server Room ledger and withdrawals. Nor can v28–v33 reconstruct original values
+already overwritten by older migration code. Neither a successful server request nor matching aggregate
+balances proves that every affected row has been reconciled. A trusted historical record/source and an
+authorized review process must be identified before designing an unquarantine operation. Until then,
+affected local wallets remain disabled and recovery records must not be treated as payment authority.
+
+### Additional implementation discovery — bounded local wallet reads
+
+The historical §1 cashout PASS needs independent re-evaluation. Local cashout previously read at most
+500 oldest ledger rows and 200 newest withdrawals, but treated those bounded results as complete. A
+501st debit could be omitted from the balance, and an older active withdrawal or retry key could be
+omitted from the idempotency gate. The legacy unchecked `Long` sum could also overflow or ignore an
+unknown entry type. These are code-level counterexamples, not evidence of affected production accounts.
+
+The proposed remediation fails local cashout closed when history exceeds either bound, or when ledger
+amounts/types cannot be safely summed; it rechecks the complete bounded balance and limits in the
+write transaction. Local balance reads return unavailable for incomplete or invalid history. This
+conservatively limits local-wallet availability rather than claiming a partial history is authoritative;
+server-wallet operations remain separate. Tests are added but need CI and independent review. VC-08's
+historical reconciliation blocker is not solved by this change.
+
+A second local-cashout concurrency gap was found during the same implementation work: two requests
+passing the pre-check could reach the transaction together, where the loser threw a cancellation
+exception instead of returning the existing idempotent result; row IDs derived solely from a caller's
+key also collided across workers. The proposed change makes completeness, idempotency and balance
+checks and both writes one transaction, and gives new withdrawal rows independent UUIDs. New tests
+exercise concurrent same-key retries and reuse of a key by two workers. This requires CI and separate
+verification; it does not establish end-to-end server payment behavior.

@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.AppDatabase
 import com.example.data.db.UserProfileEntity
 import com.example.data.db.WalletLedgerEntity
+import com.example.data.db.WalletWithdrawalEntity
 import com.example.data.remote.FirebaseService
 import com.example.data.repository.SkillsExchangeRepository
 import com.example.data.repository.SkillsExchangeRepository.CashoutRequestResult
@@ -18,6 +19,9 @@ import com.example.data.repository.WithdrawalTransitionOutcome
 import com.example.data.repository.computeAvailableBalanceMinor
 import com.example.data.repository.evaluateWithdrawalTransition
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -373,6 +377,85 @@ class WorkerCashoutSecurityTest {
         credit(workerB, 50.0, "healthy-credit")
         assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "healthy-key", workerB) is CashoutRequestResult.RequestRecorded)
         assertTrue(repository.cancelWorkerWithdrawalInternal(id, workerB) is WithdrawalCancelResult.NotAuthorized)
+    }
+
+    @Test
+    fun concurrentSameKeyRetriesReuseOneReservation() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        val results = (1..8).map {
+            async(Dispatchers.IO) { repository.requestWorkerCashoutInternal(10.0, momo, "same-key", workerA) }
+        }.awaitAll()
+        assertTrue(results.all { it is CashoutRequestResult.RequestRecorded })
+        assertEquals(1, results.map { (it as CashoutRequestResult.RequestRecorded).withdrawalId }.distinct().size)
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+        assertEquals(9000L, repository.getAvailableWalletBalanceMinorFor(workerA))
+    }
+
+    @Test
+    fun sameIdempotencyKeyCanBeUsedByDifferentWorkers() = runBlocking {
+        credit(workerA, 100.0, "credit_a")
+        credit(workerB, 100.0, "credit_b")
+        val first = repository.requestWorkerCashoutInternal(10.0, momo, "shared-key", workerA)
+        val second = repository.requestWorkerCashoutInternal(10.0, momo, "shared-key", workerB)
+        assertTrue(first is CashoutRequestResult.RequestRecorded)
+        assertTrue(second is CashoutRequestResult.RequestRecorded)
+        assertFalse((first as CashoutRequestResult.RequestRecorded).withdrawalId == (second as CashoutRequestResult.RequestRecorded).withdrawalId)
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerB))
+    }
+
+    @Test
+    fun localCashoutDoesNotUseTruncatedLedger() = runBlocking {
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("first", workerA, "CREDIT", 10000, createdAt = 0))
+        for (i in 1..499) {
+            db.walletLedgerDao().insertEntry(WalletLedgerEntity("entry_$i", workerA, "ADJUSTMENT", 0, createdAt = i.toLong()))
+        }
+        // The 501st row exhausts the balance, but is omitted by the 500-row DAO read.
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("last", workerA, "DEBIT", 10000, createdAt = 500))
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "key", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertTrue(db.walletWithdrawalDao().getWithdrawalsForWorker(workerA).isEmpty())
+    }
+
+    @Test
+    fun localCashoutDoesNotUseTruncatedWithdrawalHistory() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        for (i in 0..200) {
+            db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
+                id = "old_$i", workerId = workerA, amountMinor = 100,
+                destinationMomoNumber = "256772198420", status = if (i == 0) "PENDING" else "CANCELLED",
+                idempotencyKey = "key_$i", createdAt = i.toLong(), updatedAt = i.toLong()
+            ))
+        }
+        // Old active request and old retry key both fall outside the 200-row window.
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "key_0", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "new_key", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertEquals(201, db.walletWithdrawalDao().countWithdrawals(workerA))
+    }
+
+    @Test
+    fun unknownWithdrawalStateDoesNotAuthorizeAnotherRequest() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
+            id = "unknown", workerId = workerA, amountMinor = 100,
+            destinationMomoNumber = "256772198420", status = "UNKNOWN",
+            idempotencyKey = "old-key"
+        ))
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "new-key", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerA))
+    }
+
+    @Test
+    fun inconsistentOrOverflowingLocalLedgerDoesNotAuthorizeCashout() = runBlocking {
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("max", workerA, "CREDIT", Long.MAX_VALUE))
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("extra", workerA, "CREDIT", 1))
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "key", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertTrue(db.walletWithdrawalDao().getWithdrawalsForWorker(workerA).isEmpty())
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("bad_kind", workerB, "UNKNOWN", 1))
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerB))
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "key2", workerB) is CashoutRequestResult.LocalHistoryUnavailable)
     }
 
     // ---------------------------------------------------------------- PURE CORE

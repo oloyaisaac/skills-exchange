@@ -4,6 +4,7 @@ package com.example.data.repository
 
 import android.util.Log
 import android.net.Uri
+import androidx.room.withTransaction
 import com.example.data.db.*
 import com.example.data.remote.DoorstepPinResult
 import com.example.data.remote.DoorstepPinRules
@@ -2894,6 +2895,8 @@ class SkillsExchangeRepository(
         object DestinationNotSet : CashoutRequestResult()
         object DestinationInvalid : CashoutRequestResult()
         object NeedsReconciliation : CashoutRequestResult()
+        /** The bounded local history is incomplete or inconsistent; do not calculate a balance. */
+        object LocalHistoryUnavailable : CashoutRequestResult()
     }
 
     /** AUDIT-W-CASHOUT: Outcome of a worker-initiated withdrawal cancellation. */
@@ -3086,100 +3089,64 @@ class SkillsExchangeRepository(
         // 1. Authoritative identity. Fail closed when there is no valid authenticated uid.
         val uid = resolveAuthoritativeUid(actorUid)
             ?: return CashoutRequestResult.NotAuthenticated
-        if (db.walletRecoveryDao().countQuarantine(uid) > 0) return CashoutRequestResult.NeedsReconciliation
-
-        // 2. Idempotency key must be present and sane (it becomes the row id for a new request).
         val key = idempotencyKey.trim()
-        if (key.isEmpty() || key.any { it.isWhitespace() }) {
-            return CashoutRequestResult.InvalidAmount
-        }
+        if (key.isEmpty() || key.any { it.isWhitespace() }) return CashoutRequestResult.InvalidAmount
 
-        // 3. Load THIS worker's withdrawals (never another account's) and run the idempotency gate.
-        val existing = db.walletWithdrawalDao().getWithdrawalsForWorker(uid)
-            .map { WithdrawalSnapshot(it.id, it.workerId, it.amountMinor, it.status, it.idempotencyKey) }
-        when (val idem = evaluateCashoutIdempotency(existing, key)) {
-            is CashoutIdempotencyOutcome.ReuseExisting -> {
-                val reused = db.walletWithdrawalDao().getWithdrawalById(idem.withdrawalId)
-                return CashoutRequestResult.RequestRecorded(
-                    withdrawalId = idem.withdrawalId,
-                    status = reused?.status ?: WithdrawalStatus.PENDING.value
-                )
+        // Keep the completeness check, idempotency decision, balance check and writes in one
+        // transaction. A concurrent retry sees and reuses the first committed request.
+        return db.withTransaction {
+            if (db.walletRecoveryDao().countQuarantine(uid) > 0) return@withTransaction CashoutRequestResult.NeedsReconciliation
+            if (db.walletLedgerDao().countEntries(uid) > 500 || db.walletWithdrawalDao().countWithdrawals(uid) > 200) {
+                return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
             }
-            is CashoutIdempotencyOutcome.ActiveWithdrawalExists -> {
-                val active = existing.first { WithdrawalStatus.fromValue(it.status) in ACTIVE_WITHDRAWAL_STATUSES }
-                return CashoutRequestResult.DuplicateActiveWithdrawal(active.id)
+            val withdrawals = db.walletWithdrawalDao().getWithdrawalsForWorker(uid)
+            if (withdrawals.any { WithdrawalStatus.fromValue(it.status) == null }) return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
+            val existing = withdrawals.map { WithdrawalSnapshot(it.id, it.workerId, it.amountMinor, it.status, it.idempotencyKey) }
+            when (val idem = evaluateCashoutIdempotency(existing, key)) {
+                is CashoutIdempotencyOutcome.ReuseExisting -> {
+                    val reused = withdrawals.first { it.id == idem.withdrawalId }
+                    return@withTransaction CashoutRequestResult.RequestRecorded(reused.id, reused.status)
+                }
+                is CashoutIdempotencyOutcome.ActiveWithdrawalExists -> {
+                    val active = existing.first { WithdrawalStatus.fromValue(it.status) in ACTIVE_WITHDRAWAL_STATUSES }
+                    return@withTransaction CashoutRequestResult.DuplicateActiveWithdrawal(active.id)
+                }
+                CashoutIdempotencyOutcome.Proceed -> Unit
             }
-            CashoutIdempotencyOutcome.Proceed -> Unit
-        }
+            val requestedMinor = Money.toMinorUnits(amount) ?: return@withTransaction CashoutRequestResult.InvalidAmount
+            val entries = db.walletLedgerDao().getEntriesForWorker(uid)
+                .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
+            val availableMinor = checkedAvailableBalanceMinor(entries) ?: return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
+            val validation = validateCashoutRequest(requestedMinor, destinationMomoNumber, availableMinor)
+            val valid = validation as? CashoutRequestValidation.Valid
+                ?: return@withTransaction when ((validation as CashoutRequestValidation.Invalid).reason) {
+                    CashoutRejectReason.NOT_AUTHENTICATED -> CashoutRequestResult.NotAuthenticated
+                    CashoutRejectReason.INVALID_AMOUNT -> CashoutRequestResult.InvalidAmount
+                    CashoutRejectReason.AMOUNT_EXCEEDS_AVAILABLE -> CashoutRequestResult.AmountExceedsAvailable
+                    CashoutRejectReason.DESTINATION_NOT_SET -> CashoutRequestResult.DestinationNotSet
+                    CashoutRejectReason.DESTINATION_INVALID -> CashoutRequestResult.DestinationInvalid
+                }
 
-        // 4. Authoritative available balance from the LEDGER — never a caller-supplied number and
-        //    never the legacy `UserProfileEntity.walletBalanceDisplay` field.
-        //    R04-P2-04: every amount is an exact integer in minor units; the requested Double is
-        //    converted once, here, and a non-representable amount is rejected instead of guessed.
-        val requestedMinor = Money.toMinorUnits(amount)
-            ?: return CashoutRequestResult.InvalidAmount
-        val entries = db.walletLedgerDao().getEntriesForWorker(uid)
-            .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
-        val availableMinor = computeAvailableBalanceMinor(entries)
-
-        // 5. Validate the REQUEST (amount + destination) against the authoritative balance.
-        val validation = validateCashoutRequest(requestedMinor, destinationMomoNumber, availableMinor)
-        val valid = validation as? CashoutRequestValidation.Valid
-            ?: return when ((validation as CashoutRequestValidation.Invalid).reason) {
-                CashoutRejectReason.NOT_AUTHENTICATED -> CashoutRequestResult.NotAuthenticated
-                CashoutRejectReason.INVALID_AMOUNT -> CashoutRequestResult.InvalidAmount
-                CashoutRejectReason.AMOUNT_EXCEEDS_AVAILABLE -> CashoutRequestResult.AmountExceedsAvailable
-                CashoutRejectReason.DESTINATION_NOT_SET -> CashoutRequestResult.DestinationNotSet
-                CashoutRejectReason.DESTINATION_INVALID -> CashoutRequestResult.DestinationInvalid
-            }
-
-        // 6. Create the PENDING withdrawal and its RESERVE ledger entry ATOMICALLY, so the
-        //    reservation is enforced by the same transaction that records the request. A worker
-        //    can never create a withdrawal without reserving the funds against the ledger.
-        val withdrawalId = if (key.startsWith("wd_")) key else "wd_$key"
-        val now = System.currentTimeMillis()
-        var quarantined = false
-        db.runInTransaction {
-            if (db.walletRecoveryDao().countQuarantineSync(uid) > 0) {
-                quarantined = true
-                return@runInTransaction
-            }
-            // Re-check the active-withdrawal gate INSIDE the transaction to close the race where
-            // two concurrent requests both passed the pre-check above.
-            val concurrent = db.walletWithdrawalDao().getWithdrawalsForWorkerSync(uid)
-            if (concurrent.any { WithdrawalStatus.fromValue(it.status) in ACTIVE_WITHDRAWAL_STATUSES }) {
-                throw java.util.concurrent.CancellationException("active_withdrawal_exists")
-            }
-            db.walletWithdrawalDao().insertWithdrawalSync(
+            // Random global row IDs avoid collisions between different workers using the same key.
+            // The key itself remains stored and scoped to the worker for retries.
+            val withdrawalId = "wd_" + java.util.UUID.randomUUID().toString()
+            val now = System.currentTimeMillis()
+            db.walletWithdrawalDao().insertWithdrawal(
                 WalletWithdrawalEntity(
-                    id = withdrawalId,
-                    workerId = uid,
-                    amountMinor = valid.normalizedAmountMinor,
-                    destinationMomoNumber = valid.normalizedDestination,
-                    status = WithdrawalStatus.PENDING.value,
-                    idempotencyKey = key,
-                    createdAt = now,
-                    updatedAt = now
+                    id = withdrawalId, workerId = uid, amountMinor = valid.normalizedAmountMinor,
+                    destinationMomoNumber = valid.normalizedDestination, status = WithdrawalStatus.PENDING.value,
+                    idempotencyKey = key, createdAt = now, updatedAt = now
                 )
             )
-            db.walletLedgerDao().insertEntrySync(
+            db.walletLedgerDao().insertEntry(
                 WalletLedgerEntity(
-                    id = "led_${withdrawalId}_reserve",
-                    workerId = uid,
-                    entryType = LedgerEntryType.RESERVE.value,
-                    amountMinor = valid.normalizedAmountMinor,
-                    withdrawalId = withdrawalId,
-                    description = "Reserved for withdrawal request",
-                    createdAt = now
+                    id = "led_${withdrawalId}_reserve", workerId = uid, entryType = LedgerEntryType.RESERVE.value,
+                    amountMinor = valid.normalizedAmountMinor, withdrawalId = withdrawalId,
+                    description = "Reserved for withdrawal request", createdAt = now
                 )
             )
+            CashoutRequestResult.RequestRecorded(withdrawalId, WithdrawalStatus.PENDING.value)
         }
-
-        if (quarantined) return CashoutRequestResult.NeedsReconciliation
-        return CashoutRequestResult.RequestRecorded(
-            withdrawalId = withdrawalId,
-            status = WithdrawalStatus.PENDING.value
-        )
     }
 
     /**
@@ -3328,12 +3295,15 @@ class SkillsExchangeRepository(
         return getAvailableWalletBalanceMinorFor(uid)
     }
 
-    internal suspend fun getAvailableWalletBalanceMinorFor(uid: String): Long? {
-        if (db.walletRecoveryDao().countQuarantine(uid) > 0) return null
-        return computeAvailableBalanceMinor(
-            db.walletLedgerDao().getEntriesForWorker(uid)
-                .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
-        )
+    internal suspend fun getAvailableWalletBalanceMinorFor(uid: String): Long? = db.withTransaction {
+        if (db.walletRecoveryDao().countQuarantine(uid) > 0 || db.walletLedgerDao().countEntries(uid) > 500) {
+            null
+        } else {
+            checkedAvailableBalanceMinor(
+                db.walletLedgerDao().getEntriesForWorker(uid)
+                    .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
+            )
+        }
     }
 
     sealed class LocalWalletWithdrawals {

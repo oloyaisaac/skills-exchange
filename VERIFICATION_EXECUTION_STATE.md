@@ -200,3 +200,43 @@ previous no-data-loss PASS is not established for these inputs; see `verificatio
 §9 and re-evaluate it independently. VC-08 blocks R04: agree a recovery policy, preserve original
 values/types, prevent affected local balances or payouts from being treated as authoritative, and test
 atomic migration and reconciliation. Await the user's policy decision before changing financial outcomes.
+
+### R04 continuation — quarantined wallet reconciliation evidence
+
+PR #36 was merged at `87b1def`; its Android build (44937129567) and CI (44937129634) passed, but
+that does not independently approve R04. The v34 wallet quarantine has no unquarantine path. The
+server `getWallet` endpoint returns at most 50 recent entries and an aggregate balance; its entries
+are not a complete mapping to historical device-local ledger and withdrawal rows. Some v28–v33
+installations have already discarded the original values entirely. Consequently, an aggregate or
+partial statement cannot by itself verify each affected historical amount, reconstruct missing
+originals, or justify clearing quarantine. A trusted source of transaction-level historical records
+and an authorized reconciliation process are needed before implementing such a path; do not infer
+financial amounts from placeholder zeroes or release quarantine merely because a balance matches.
+
+On branch `arena/5365f39c-skills-exchange`, added migration fixtures for v28–v33 with separate
+ledger-only and withdrawal-only accounts and an account with no local history; they assert quarantine,
+preservation of the converted values and foreign-key integrity. Android CI must run these tests; no
+local JDK/Android SDK is available. VC-05 through VC-08 remain open for implementation/independent
+re-review, R04 remains unapproved, and R05 remains closed.
+
+PR Android run 44938781619 on `b2dffae` passed, including the added migration fixture; its backend
+and documentation CI run 44938781623 passed. The separate push-triggered Android run 44938777094
+failed in its JVM unit-test step, but its logs could not be downloaded (EOF) and push runs do not
+publish PR diagnostics, so the failure cause is unknown. The passing PR run does not explain that
+failure; keep it as an unresolved intermittent/CI evidence discrepancy.
+
+### R04 continuation — local wallet bounded-read counterexample
+
+The R04 report records a further reason to re-evaluate the historical cashout PASS: bounded 500-row
+ledger and 200-row withdrawal reads were used as though complete, and unchecked Long sums can overflow.
+The branch adds fail-closed caps, checked summation and transaction-time balance revalidation, with
+regression tests. This restricts legacy local cashouts with larger history; it does not change the
+server-authoritative cashout endpoint or implement recovery of quarantined historical values. Local
+Node query/money guards passed; Android compile/tests must be verified in CI.
+
+PR #37 Android run 44942851396 and CI run 44942851263 passed on `9a4e31e`, including the new
+bounded-history and concurrent retry tests. The immediately preceding Android PR run 44942494350 was
+cancelled when a newer commit arrived; this is not a test failure. The earlier push-run failure
+44938777094 remains unexplained as recorded above. R04 is still unapproved: authoritative historical
+transaction records and a reconciliation process have not been identified, VC-05's legacy job-pricing
+issue remains, and a separate independent verifier must re-evaluate the gate. R05 remains closed.
