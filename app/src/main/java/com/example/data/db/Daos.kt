@@ -160,7 +160,7 @@ interface JobQuoteDao {
     suspend fun countPendingQuotesForWorkerAndJob(jobId: String, workerId: String): Int
 
     /** Original amount and status for a legacy quote quarantined by migration. */
-    @Query("SELECT * FROM quote_amount_recovery WHERE quoteId = :quoteId")
+    @Query("SELECT * FROM quote_amount_recovery WHERE quoteId = :quoteId LIMIT 1")
     suspend fun getAmountRecovery(quoteId: String): QuoteAmountRecoveryEntity?
 
     @Query("SELECT * FROM job_quotes WHERE id = :quoteId LIMIT 200")
