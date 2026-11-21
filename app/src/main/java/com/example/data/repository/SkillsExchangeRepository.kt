@@ -25,6 +25,7 @@ import com.example.util.Money
 import com.example.util.GuarantorInput
 import com.example.util.GuarantorValidators
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -2892,6 +2893,7 @@ class SkillsExchangeRepository(
         object AmountExceedsAvailable : CashoutRequestResult()
         object DestinationNotSet : CashoutRequestResult()
         object DestinationInvalid : CashoutRequestResult()
+        object NeedsReconciliation : CashoutRequestResult()
     }
 
     /** AUDIT-W-CASHOUT: Outcome of a worker-initiated withdrawal cancellation. */
@@ -2902,6 +2904,7 @@ class SkillsExchangeRepository(
         object NotAuthorized : WithdrawalCancelResult()
         /** The withdrawal is not PENDING (already terminal or already moving) — cannot cancel. */
         object InvalidState : WithdrawalCancelResult()
+        object NeedsReconciliation : WithdrawalCancelResult()
     }
 
     // ==================== R04-P2-05: ROOM <-> FIRESTORE RECONCILIATION ====================
@@ -3083,6 +3086,7 @@ class SkillsExchangeRepository(
         // 1. Authoritative identity. Fail closed when there is no valid authenticated uid.
         val uid = resolveAuthoritativeUid(actorUid)
             ?: return CashoutRequestResult.NotAuthenticated
+        if (db.walletRecoveryDao().countQuarantine(uid) > 0) return CashoutRequestResult.NeedsReconciliation
 
         // 2. Idempotency key must be present and sane (it becomes the row id for a new request).
         val key = idempotencyKey.trim()
@@ -3134,7 +3138,12 @@ class SkillsExchangeRepository(
         //    can never create a withdrawal without reserving the funds against the ledger.
         val withdrawalId = if (key.startsWith("wd_")) key else "wd_$key"
         val now = System.currentTimeMillis()
+        var quarantined = false
         db.runInTransaction {
+            if (db.walletRecoveryDao().countQuarantineSync(uid) > 0) {
+                quarantined = true
+                return@runInTransaction
+            }
             // Re-check the active-withdrawal gate INSIDE the transaction to close the race where
             // two concurrent requests both passed the pre-check above.
             val concurrent = db.walletWithdrawalDao().getWithdrawalsForWorkerSync(uid)
@@ -3166,6 +3175,7 @@ class SkillsExchangeRepository(
             )
         }
 
+        if (quarantined) return CashoutRequestResult.NeedsReconciliation
         return CashoutRequestResult.RequestRecorded(
             withdrawalId = withdrawalId,
             status = WithdrawalStatus.PENDING.value
@@ -3199,6 +3209,7 @@ class SkillsExchangeRepository(
         if (withdrawal.workerId != uid) {
             return WithdrawalCancelResult.NotAuthorized
         }
+        if (db.walletRecoveryDao().countQuarantine(uid) > 0) return WithdrawalCancelResult.NeedsReconciliation
 
         // 4. State machine: only a PENDING withdrawal can be cancelled by its owner.
         val snapshot = WithdrawalSnapshot(withdrawal.id, withdrawal.workerId, withdrawal.amountMinor, withdrawal.status)
@@ -3213,7 +3224,12 @@ class SkillsExchangeRepository(
 
         // 5. Apply the transition + release the reservation ATOMICALLY.
         val now = System.currentTimeMillis()
+        var quarantined = false
         db.runInTransaction {
+            if (db.walletRecoveryDao().countQuarantineSync(uid) > 0) {
+                quarantined = true
+                return@runInTransaction
+            }
             val updated = db.walletWithdrawalDao().transitionStatusSync(
                 id = withdrawalId,
                 fromStatus = WithdrawalStatus.PENDING.value,
@@ -3237,7 +3253,7 @@ class SkillsExchangeRepository(
             }
         }
 
-        return WithdrawalCancelResult.Success
+        return if (quarantined) WithdrawalCancelResult.NeedsReconciliation else WithdrawalCancelResult.Success
     }
 
     // ==================== R08-P2-02: SERVER-AUTHORITATIVE WALLET ====================
@@ -3273,7 +3289,7 @@ class SkillsExchangeRepository(
         outcome.getOrNull()?.let { accepted ->
             try {
                 val uid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-                if (uid != null) {
+                if (uid != null && db.walletRecoveryDao().countQuarantine(uid) == 0) {
                     val now = System.currentTimeMillis()
                     db.walletWithdrawalDao().insertWithdrawal(
                         WalletWithdrawalEntity(
@@ -3303,36 +3319,42 @@ class SkillsExchangeRepository(
     suspend fun getServerRefundStatus(refundRef: String): Result<ServerRefundStatus> =
         serverWallet.fetchRefundStatus(refundRef)
 
-    /**
-     * AUDIT-W-CASHOUT: the authoritative AVAILABLE balance for the authenticated worker, derived
-     * from the wallet ledger. This is the only balance a cashout request is validated against.
-     * Returns 0.0 when there is no authenticated worker (fail closed).
-     */
-    suspend fun getAvailableWalletBalance(): Double {
-        val uid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid) ?: return 0.0
-        val balanceMinor = computeAvailableBalanceMinor(
-            db.walletLedgerDao().getEntriesForWorker(uid)
-                .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
-        )
-        // R04-P2-04: the display value is derived from the exact integer balance; it is never used
-        // for arithmetic, and `getAvailableWalletBalanceMinor` is the authoritative accessor.
-        return Money.toMajorUnits(balanceMinor)
+    /** Local balance is unavailable, not zero, when identity is absent or reconciliation is needed. */
+    suspend fun getAvailableWalletBalance(): Double? =
+        getAvailableWalletBalanceMinor()?.let { Money.toMajorUnits(it) }
+
+    suspend fun getAvailableWalletBalanceMinor(): Long? {
+        val uid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid) ?: return null
+        return getAvailableWalletBalanceMinorFor(uid)
     }
 
-    /** R04-P2-04: the authoritative available balance, exact, in minor units (1 UGX = 100). */
-    suspend fun getAvailableWalletBalanceMinor(): Long {
-        val uid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid) ?: return 0L
+    internal suspend fun getAvailableWalletBalanceMinorFor(uid: String): Long? {
+        if (db.walletRecoveryDao().countQuarantine(uid) > 0) return null
         return computeAvailableBalanceMinor(
             db.walletLedgerDao().getEntriesForWorker(uid)
                 .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
         )
     }
 
-    /** AUDIT-W-CASHOUT: the authenticated worker's own withdrawals (never another account's). */
-    fun getWorkerWithdrawals(): Flow<List<WalletWithdrawalEntity>> {
+    sealed class LocalWalletWithdrawals {
+        data class Available(val rows: List<WalletWithdrawalEntity>) : LocalWalletWithdrawals()
+        object NeedsReconciliation : LocalWalletWithdrawals()
+        object NotAuthenticated : LocalWalletWithdrawals()
+    }
+
+    /** A quarantined wallet never exposes placeholder amounts as a usable local statement. */
+    fun getWorkerWithdrawals(): Flow<LocalWalletWithdrawals> {
         val uid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-            ?: return kotlinx.coroutines.flow.flowOf(emptyList())
-        return db.walletWithdrawalDao().observeWithdrawalsForWorker(uid)
+            ?: return kotlinx.coroutines.flow.flowOf(LocalWalletWithdrawals.NotAuthenticated)
+        return observeLocalWithdrawalsFor(uid)
+    }
+
+    internal fun observeLocalWithdrawalsFor(uid: String): Flow<LocalWalletWithdrawals> {
+        return combine(db.walletRecoveryDao().observeQuarantine(uid),
+            db.walletWithdrawalDao().observeWithdrawalsForWorker(uid)) { count, rows ->
+            if (count > 0) LocalWalletWithdrawals.NeedsReconciliation
+            else LocalWalletWithdrawals.Available(rows)
+        }
     }
 
     suspend fun updateReportStatus(reportId: String, status: String, adminNotes: String = "", resolvedBy: String = "") {

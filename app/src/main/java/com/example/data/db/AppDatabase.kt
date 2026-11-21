@@ -26,11 +26,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         NotificationEntity::class,
         JobStatusAuditEntity::class,
         ReportEntity::class,
+        WalletQuarantineEntity::class,
+        WalletAmountRecoveryEntity::class,
         WalletLedgerEntity::class,
         WalletWithdrawalEntity::class,
         SosIncidentEntity::class
     ],
-    version = 33,
+    version = 34,
     exportSchema = true
 )
 @androidx.room.TypeConverters(TypeConverters::class)
@@ -50,6 +52,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun notificationDao(): NotificationDao
     abstract fun jobStatusAuditDao(): JobStatusAuditDao
     abstract fun reportDao(): ReportDao
+    abstract fun walletRecoveryDao(): WalletRecoveryDao
     abstract fun walletLedgerDao(): WalletLedgerDao
     abstract fun walletWithdrawalDao(): WalletWithdrawalDao
     abstract fun sosIncidentDao(): SosIncidentDao
@@ -579,20 +582,23 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        /**
-         * R04-P2-04: money moves from floating point to exact integer minor units.
-         *
-         * `wallet_ledger.amount` and `wallet_withdrawals.amount` were `REAL`. Every available
-         * balance is a sum of those rows, so repeated credits and debits accumulated floating-point
-         * error and the same history could read as different balances. Both tables are recreated
-         * with `amountMinor INTEGER NOT NULL` (1 UGX = 100) and the existing values are converted
-         * with `ROUND(amount * 100)`, which is the exact cent value for every amount the app wrote.
-         *
-         * Only the column changes: ids, ownership, timestamps, descriptions, statuses, foreign keys
-         * and both indexes are carried over unchanged, and no row is deleted.
-         */
+        /** Convert exactly representable values; quarantine accounts with incompatible legacy amounts. */
         val MIGRATION_27_28 = object : Migration(27, 28) {
             override fun migrate(database: SupportSQLiteDatabase) {
+                createWalletRecoveryTables(database)
+                val invalid = "typeof(amount) NOT IN ('real', 'integer') " +
+                    "OR ABS(amount) >= 90071992547409.0 " +
+                    "OR ROUND(amount * 100.0) / 100.0 != amount"
+                for (table in listOf("wallet_ledger", "wallet_withdrawals")) {
+                    database.execSQL("INSERT OR IGNORE INTO wallet_quarantine (workerId, reason) SELECT DISTINCT workerId, 'LEGACY_AMOUNT_REVIEW' FROM `$table` WHERE $invalid")
+                    database.execSQL("""INSERT INTO wallet_amount_recovery (sourceTable, sourceId, workerId, valueType, originalReal, originalInteger, originalText, originalBlob)
+                        SELECT '$table', id, workerId, typeof(amount),
+                            CASE WHEN typeof(amount) = 'real' THEN amount END,
+                            CASE WHEN typeof(amount) = 'integer' THEN amount END,
+                            CASE WHEN typeof(amount) = 'text' THEN amount END,
+                            CASE WHEN typeof(amount) = 'blob' THEN amount END
+                        FROM `$table` WHERE $invalid""")
+                }
                 database.execSQL(
                     "CREATE TABLE IF NOT EXISTS wallet_ledger_new (" +
                         "id TEXT PRIMARY KEY NOT NULL, " +
@@ -607,7 +613,7 @@ abstract class AppDatabase : RoomDatabase() {
                 database.execSQL(
                     "INSERT INTO wallet_ledger_new " +
                         "(id, workerId, entryType, amountMinor, withdrawalId, description, createdAt) " +
-                        "SELECT id, workerId, entryType, CAST(ROUND(amount * 100) AS INTEGER), " +
+                        "SELECT id, workerId, entryType, CASE WHEN $invalid THEN 0 ELSE CAST(ROUND(amount * 100) AS INTEGER) END, " +
                         "withdrawalId, description, createdAt FROM wallet_ledger"
                 )
                 database.execSQL("DROP TABLE wallet_ledger")
@@ -630,7 +636,7 @@ abstract class AppDatabase : RoomDatabase() {
                 database.execSQL(
                     "INSERT INTO wallet_withdrawals_new " +
                         "(id, workerId, amountMinor, destinationMomoNumber, status, idempotencyKey, createdAt, updatedAt) " +
-                        "SELECT id, workerId, CAST(ROUND(amount * 100) AS INTEGER), destinationMomoNumber, " +
+                        "SELECT id, workerId, CASE WHEN $invalid THEN 0 ELSE CAST(ROUND(amount * 100) AS INTEGER) END, destinationMomoNumber, " +
                         "status, idempotencyKey, createdAt, updatedAt FROM wallet_withdrawals"
                 )
                 database.execSQL("DROP TABLE wallet_withdrawals")
@@ -666,10 +672,11 @@ abstract class AppDatabase : RoomDatabase() {
          */
         val MIGRATION_29_30 = object : Migration(29, 30) {
             override fun migrate(database: SupportSQLiteDatabase) {
+                createWalletRecoveryTables(database)
                 val descendants = listOf(
                     "job_posts", "skill_endorsements", "worker_kyc",
                     "worker_training", "notifications", "reports",
-                    "wallet_ledger", "wallet_withdrawals", "chat_messages",
+                    "wallet_ledger", "wallet_withdrawals", "wallet_quarantine", "wallet_amount_recovery", "chat_messages",
                     "guarantors", "job_quotes", "disputes",
                     "ratings", "job_status_audit", "sos_incidents"
                 )
@@ -760,6 +767,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private fun createWalletRecoveryTables(database: SupportSQLiteDatabase) {
+            database.execSQL("""CREATE TABLE IF NOT EXISTS `wallet_quarantine` (`workerId` TEXT NOT NULL, `reason` TEXT NOT NULL, PRIMARY KEY(`workerId`), FOREIGN KEY(`workerId`) REFERENCES `user_profiles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)""")
+            database.execSQL("""CREATE TABLE IF NOT EXISTS `wallet_amount_recovery` (`sourceTable` TEXT NOT NULL, `sourceId` TEXT NOT NULL, `workerId` TEXT NOT NULL, `valueType` TEXT NOT NULL, `originalReal` REAL, `originalInteger` INTEGER, `originalText` TEXT, `originalBlob` BLOB, PRIMARY KEY(`sourceTable`, `sourceId`), FOREIGN KEY(`workerId`) REFERENCES `user_profiles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)""")
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_wallet_amount_recovery_workerId` ON `wallet_amount_recovery` (`workerId`)")
+        }
+
+        /** Existing v28–v33 databases cannot reconstruct already converted values. */
+        val MIGRATION_33_34 = object : Migration(33, 34) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                createWalletRecoveryTables(database)
+            }
+        }
+
         /**
          * R04-P2-02: every retained migration, in order. `getDatabase` applies this array and the
          * migration test walks it, so a migration cannot exist without being exercised.
@@ -769,7 +789,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19,
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
-            MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33
+            MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34
         )
 
         fun getDatabase(context: Context): AppDatabase {

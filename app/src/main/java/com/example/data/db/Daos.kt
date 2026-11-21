@@ -526,6 +526,21 @@ interface ReportDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface WalletRecoveryDao {
+    @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
+    suspend fun countQuarantine(workerId: String): Int
+
+    @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
+    fun countQuarantineSync(workerId: String): Int
+
+    @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
+    fun observeQuarantine(workerId: String): Flow<Int>
+
+    @Query("SELECT * FROM wallet_amount_recovery WHERE workerId = :workerId ORDER BY sourceTable, sourceId LIMIT 500")
+    suspend fun getRecoveryRecords(workerId: String): List<WalletAmountRecoveryEntity>
+}
+
 // AUDIT-W-CASHOUT: Wallet Ledger DAO
 /**
  * Data access for the wallet ledger. The available balance is ALWAYS computed from these rows via

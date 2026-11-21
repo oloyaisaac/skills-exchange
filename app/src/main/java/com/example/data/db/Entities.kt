@@ -796,6 +796,29 @@ data class ReportEntity(
     var resolvedBy: String = ""
 )
 
+/** Accounts whose legacy local wallet requires authoritative reconciliation. */
+@Entity(tableName = "wallet_quarantine", foreignKeys = [ForeignKey(
+    entity = UserProfileEntity::class, parentColumns = ["id"], childColumns = ["workerId"],
+    onDelete = ForeignKey.CASCADE
+)])
+data class WalletQuarantineEntity(@PrimaryKey val workerId: String, val reason: String)
+
+/** Original legacy amount, typed and retained until a verified recovery process exists. */
+@Entity(tableName = "wallet_amount_recovery", primaryKeys = ["sourceTable", "sourceId"],
+    foreignKeys = [ForeignKey(entity = UserProfileEntity::class, parentColumns = ["id"],
+        childColumns = ["workerId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index(value = ["workerId"])])
+data class WalletAmountRecoveryEntity(
+    val sourceTable: String,
+    val sourceId: String,
+    val workerId: String,
+    val valueType: String,
+    val originalReal: Double?,
+    val originalInteger: Long?,
+    val originalText: String?,
+    val originalBlob: ByteArray?
+)
+
 // AUDIT-W-CASHOUT: Wallet Ledger Entity
 /**
  * One immutable entry in a worker's wallet audit trail. The AVAILABLE balance is always derived

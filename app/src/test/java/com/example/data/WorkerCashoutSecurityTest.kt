@@ -17,6 +17,7 @@ import com.example.data.repository.WithdrawalSnapshot
 import com.example.data.repository.WithdrawalTransitionOutcome
 import com.example.data.repository.computeAvailableBalanceMinor
 import com.example.data.repository.evaluateWithdrawalTransition
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -349,6 +350,29 @@ class WorkerCashoutSecurityTest {
         // After cancellation the worker can request again against the restored balance.
         val res = repository.requestWorkerCashoutInternal(100.0, momo, "k2", workerA)
         assertTrue(res is CashoutRequestResult.RequestRecorded)
+    }
+
+    @Test
+    fun quarantinedWalletBlocksLocalCashoutCancellationAndStatement() = runBlocking {
+        credit(workerA, 100.0, "quarantine-credit")
+        val created = repository.requestWorkerCashoutInternal(10.0, momo, "existing-key", workerA)
+        assertTrue(created is CashoutRequestResult.RequestRecorded)
+        val id = (created as CashoutRequestResult.RequestRecorded).withdrawalId
+        db.openHelper.writableDatabase.execSQL(
+            "INSERT INTO wallet_quarantine (workerId, reason) VALUES (?, ?)",
+            arrayOf(workerA, "LEGACY_AMOUNT_REVIEW")
+        )
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "existing-key", workerA) is CashoutRequestResult.NeedsReconciliation)
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "another-key", workerA) is CashoutRequestResult.NeedsReconciliation)
+        assertTrue(repository.cancelWorkerWithdrawalInternal(id, workerA) is WithdrawalCancelResult.NeedsReconciliation)
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.observeLocalWithdrawalsFor(workerA).first() is SkillsExchangeRepository.LocalWalletWithdrawals.NeedsReconciliation)
+        assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(id)!!.status)
+        assertEquals(2, db.walletLedgerDao().getEntriesForWorker(workerA).size)
+        // Another worker remains usable and cannot cancel the affected worker's withdrawal.
+        credit(workerB, 50.0, "healthy-credit")
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "healthy-key", workerB) is CashoutRequestResult.RequestRecorded)
+        assertTrue(repository.cancelWorkerWithdrawalInternal(id, workerB) is WithdrawalCancelResult.NotAuthorized)
     }
 
     // ---------------------------------------------------------------- PURE CORE

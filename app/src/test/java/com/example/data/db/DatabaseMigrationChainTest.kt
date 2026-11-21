@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
  *
  * The database starts as a real version-11 file built from `src/test/resources/migration/
  * v11_baseline.sql`, is seeded with a row, and is then opened through `AppDatabase` with the
- * production migration array. Room runs 11 → 33 and, because `exportSchema` is on and the entity
+ * production migration array. Room runs 11 → 34 and, because `exportSchema` is on and the entity
  * classes are the contract, validates the result: a column, index or foreign key that a migration
  * forgets makes `Room.openHelper.writableDatabase` throw `IllegalStateException("Migration didn't
  * properly handle ...")`, which fails this test.
@@ -108,10 +108,10 @@ class DatabaseMigrationChainTest {
     }
 
     @Test
-    fun `every consecutive version from 11 to 33 has exactly one migration`() {
+    fun `every consecutive version from 11 to 34 has exactly one migration`() {
         val pairs = AppDatabase.ALL_MIGRATIONS.map { it.startVersion to it.endVersion }
         assertEquals(
-            (11 until 33).map { it to it + 1 },
+            (11 until 34).map { it to it + 1 },
             pairs
         )
     }
@@ -126,7 +126,7 @@ class DatabaseMigrationChainTest {
 
         // Opening the database is the validation: Room compares the migrated schema with the
         // entity definitions and throws if they disagree.
-        assertEquals(33, db!!.openHelper.writableDatabase.version)
+        assertEquals(34, db!!.openHelper.writableDatabase.version)
 
         val job = runBlocking { db!!.jobPostDao().getJobById("job_v11") }
         assertNotNull("the pre-migration job row must survive", job)
@@ -216,13 +216,49 @@ class DatabaseMigrationChainTest {
             .allowMainThreadQueries()
             .build()
 
-        assertEquals(33, db!!.openHelper.writableDatabase.version)
+        assertEquals(34, db!!.openHelper.writableDatabase.version)
         val entries = runBlocking { db!!.walletLedgerDao().getEntriesForWorker("worker_1") }
         assertEquals(1, entries.size)
         assertEquals(10_050L, entries.single().amountMinor)
         val withdrawals = runBlocking { db!!.walletWithdrawalDao().getWithdrawalsForWorker("worker_1") }
         assertEquals(1, withdrawals.size)
         assertEquals(25_025L, withdrawals.single().amountMinor)
+    }
+
+    @Test
+    fun `legacy wallet migration quarantines incompatible values across full chain`() = runBlocking {
+        val file = context.getDatabasePath(dbName)
+        file.parentFile?.mkdirs()
+        val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
+        raw.setForeignKeyConstraintsEnabled(true)
+        installSchema(raw, version = 27)
+        raw.version = 27
+        insertV29Fixture(raw, "user_profiles", mapOf("id" to "'affected'", "phoneNumber" to "'111'"), version = 27)
+        insertV29Fixture(raw, "user_profiles", mapOf("id" to "'healthy'", "phoneNumber" to "'222'"), version = 27)
+        val types = listOf("CREDIT", "DEBIT", "RESERVE", "RELEASE", "ADJUSTMENT")
+        val values = listOf("1.125", "'bad'", "X'00FF'", "1e300", "2.001")
+        for (i in types.indices) {
+            insertV29Fixture(raw, "wallet_ledger", mapOf("id" to "'entry_$i'", "workerId" to "'affected'", "entryType" to "'${types[i]}'", "amount" to values[i]), version = 27)
+        }
+        insertV29Fixture(raw, "wallet_ledger", mapOf("id" to "'good'", "workerId" to "'healthy'", "entryType" to "'CREDIT'", "amount" to "0.29"), version = 27)
+        insertV29Fixture(raw, "wallet_withdrawals", mapOf("id" to "'withdrawal'", "workerId" to "'affected'", "amount" to "1.125", "status" to "'PENDING'", "idempotencyKey" to "'key'"), version = 27)
+        raw.close()
+        db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
+        val migrated = db!!.openHelper.writableDatabase
+        assertEquals(34, migrated.version)
+        assertEquals(1, db!!.walletRecoveryDao().countQuarantine("affected"))
+        assertEquals(0, db!!.walletRecoveryDao().countQuarantine("healthy"))
+        val records = db!!.walletRecoveryDao().getRecoveryRecords("affected")
+        assertEquals(6, records.size)
+        assertEquals(1.125, records.first { it.sourceTable == "wallet_ledger" && it.sourceId == "entry_0" }.originalReal!!, 0.0)
+        assertEquals("bad", records.first { it.sourceId == "entry_1" }.originalText)
+        assertArrayEquals(byteArrayOf(0, -1), records.first { it.sourceId == "entry_2" }.originalBlob)
+        assertEquals(1e300, records.first { it.sourceId == "entry_3" }.originalReal!!, 0.0)
+        assertEquals(1.125, records.first { it.sourceTable == "wallet_withdrawals" }.originalReal!!, 0.0)
+        assertEquals(29L, db!!.walletLedgerDao().getEntriesForWorker("healthy").single().amountMinor)
+        assertEquals("PENDING", db!!.walletWithdrawalDao().getWithdrawalById("withdrawal")!!.status)
+        migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
     }
 
     @Test
@@ -259,7 +295,7 @@ class DatabaseMigrationChainTest {
             .allowMainThreadQueries()
             .build()
 
-        assertEquals(33, db!!.openHelper.writableDatabase.version)
+        assertEquals(34, db!!.openHelper.writableDatabase.version)
         val cleared = runBlocking { db!!.jobPostDao().getJobById("job_default_pin") }
         assertNotNull("the row itself must survive", cleared)
         assertEquals("the shared default PIN must be gone", "", cleared!!.doorstepPin)
@@ -303,7 +339,7 @@ class DatabaseMigrationChainTest {
         db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
         val migrated = db!!.openHelper.writableDatabase
-        assertEquals(33, migrated.version)
+        assertEquals(34, migrated.version)
         for ((table, _) in fixtures) {
             migrated.query("SELECT COUNT(*) FROM `$table`").use { cursor ->
                 assertTrue(cursor.moveToFirst())
@@ -348,7 +384,7 @@ class DatabaseMigrationChainTest {
         db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
         val migrated = db!!.openHelper.writableDatabase
-        assertEquals(33, migrated.version)
+        assertEquals(34, migrated.version)
         val quote = db!!.jobQuoteDao().getQuoteById("quote_v11")
         assertNotNull("legacy quote must survive the full chain", quote)
         assertEquals("AMOUNT_REVIEW_REQUIRED", quote!!.status)
@@ -376,7 +412,7 @@ class DatabaseMigrationChainTest {
         db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
         val migrated = db!!.openHelper.writableDatabase
-        assertEquals(33, migrated.version)
+        assertEquals(34, migrated.version)
         migrated.query("SELECT id, totalQuoteMinor FROM job_quotes ORDER BY totalQuoteMinor").use {
             assertTrue(it.moveToFirst()); assertEquals("quote_a", it.getString(0)); assertEquals(29L, it.getLong(1))
             assertTrue(it.moveToNext()); assertEquals("quote_b", it.getString(0)); assertEquals(123450L, it.getLong(1))
@@ -403,7 +439,7 @@ class DatabaseMigrationChainTest {
         db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
         val migrated = db!!.openHelper.writableDatabase
-        assertEquals(33, migrated.version)
+        assertEquals(34, migrated.version)
         for (id in listOf("fraction", "text", "large", "blob")) {
             val quote = db!!.jobQuoteDao().getQuoteById(id)!!
             assertEquals("AMOUNT_REVIEW_REQUIRED", quote.status)
@@ -439,7 +475,7 @@ class DatabaseMigrationChainTest {
         db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
         val migrated = db!!.openHelper.writableDatabase
-        assertEquals(33, migrated.version)
+        assertEquals(34, migrated.version)
         migrated.query("SELECT COUNT(*) FROM quote_amount_recovery").use {
             assertTrue(it.moveToFirst()); assertEquals(0, it.getInt(0))
         }
@@ -464,7 +500,7 @@ class DatabaseMigrationChainTest {
         db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
         val migrated = db!!.openHelper.writableDatabase
-        assertEquals(33, migrated.version)
+        assertEquals(34, migrated.version)
         migrated.query("SELECT resolutionAmountMinor FROM disputes WHERE id='valid'").use {
             assertTrue(it.moveToFirst()); assertEquals(29L, it.getLong(0))
         }
