@@ -130,6 +130,23 @@ test("REM-029: a job whose stored fee or total was tampered with is refused", ()
   );
 });
 
+test("legacy fractional, negative, and unsafe quote amounts cannot initiate collection", async () => {
+  const cases = [
+    { laborTotal: 10.5, materialsSubtotal: 0.5, platformFee: 1, grandTotal: 12 },
+    { laborTotal: -10, materialsSubtotal: 21, platformFee: -1, grandTotal: 10 },
+    { laborTotal: 10, materialsSubtotal: -1, platformFee: 1, grandTotal: 10 },
+    { laborTotal: Number.MAX_SAFE_INTEGER, materialsSubtotal: 0, platformFee: 900719925474099, grandTotal: 9907919180215090 },
+    { grandTotal: Number.MAX_SAFE_INTEGER + 1 },
+  ];
+  for (const fields of cases) {
+    const { deps, calls } = makeDeps({ job: eligibleJob(fields) });
+    const result = await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, deps);
+    assert.equal(result.ok, false, JSON.stringify(fields));
+    assert.equal(calls.requestToPay, 0);
+    assert.equal(calls.persist.length, 0);
+  }
+});
+
 test("missing sandbox credentials -> config_error and no provider call", async () => {
   const { deps, calls } = makeDeps();
   const result = await initiateCollection(

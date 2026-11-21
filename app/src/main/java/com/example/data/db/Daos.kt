@@ -141,7 +141,7 @@ interface JobPostDao {
  */
 @Dao
 interface JobQuoteDao {
-    @Query("SELECT * FROM job_quotes WHERE jobId = :jobId ORDER BY totalQuote ASC LIMIT 200")
+    @Query("SELECT * FROM job_quotes WHERE jobId = :jobId ORDER BY totalQuoteMinor ASC LIMIT 200")
     fun getQuotesForJob(jobId: String): Flow<List<JobQuoteEntity>>
 
     @Query("SELECT * FROM job_quotes WHERE workerId = :workerId ORDER BY submittedAt DESC LIMIT 200")
@@ -355,7 +355,7 @@ interface UserProfileDao {
     @Query("UPDATE user_profiles SET trainingCompleted = :completed, updatedAtTimestamp = :timestamp WHERE id = :userId")
     suspend fun updateTrainingStatus(userId: String, completed: Boolean, timestamp: Long = System.currentTimeMillis())
 
-    @Query("UPDATE user_profiles SET walletBalance = :newBalance, updatedAtTimestamp = :timestamp WHERE id = :userId")
+    @Query("UPDATE user_profiles SET walletBalanceDisplay = :newBalance, updatedAtTimestamp = :timestamp WHERE id = :userId")
     suspend fun updateWalletBalance(userId: String, newBalance: Double, timestamp: Long = System.currentTimeMillis())
 
     /**

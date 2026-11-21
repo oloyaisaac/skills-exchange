@@ -219,10 +219,24 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
   if (job.laborTotal != null) {
     const labor = Number(job.laborTotal);
     const materials = Number(job.materialsSubtotal ?? 0);
-    // R05-P2-03: whole shillings, half-up — identical to `pricing.ts` and to the Android client.
-    const expectedFee = Math.round(labor * 0.1);
+    // Legacy REAL values can arrive from clients. Do not authorize fractional, negative or
+    // imprecise components merely because their sum happens to be a whole shilling.
+    if (!Number.isSafeInteger(labor) || labor <= 0 || !Number.isSafeInteger(materials) || materials < 0) {
+      return {
+        ok: false,
+        error: { code: "amount_mismatch", message: "Quote components must be safe whole UGX amounts." },
+      };
+    }
+    // Positive integer division avoids floating-point errors in the 10% calculation.
+    const expectedFee = Math.floor(labor / 10) + (labor % 10 >= 5 ? 1 : 0);
     const expectedTotal = labor + materials + expectedFee;
-    if (!Number.isFinite(labor) || Number(job.platformFee) !== expectedFee) {
+    if (!Number.isSafeInteger(expectedTotal)) {
+      return {
+        ok: false,
+        error: { code: "amount_mismatch", message: "Quote total exceeds the safe integer range." },
+      };
+    }
+    if (Number(job.platformFee) !== expectedFee) {
       return {
         ok: false,
         error: { code: "amount_mismatch", message: `Platform fee mismatch: expected ${expectedFee}.` },
@@ -243,10 +257,10 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
       error: { code: "invalid_argument", message: "Job has no valid positive amount to collect." },
     };
   }
-  if (!Number.isInteger(trustedAmountRaw)) {
+  if (!Number.isSafeInteger(trustedAmountRaw)) {
     return {
       ok: false,
-      error: { code: "invalid_argument", message: "Job amount must be a whole number of UGX." },
+      error: { code: "invalid_argument", message: "Job amount must be a safe whole number of UGX." },
     };
   }
   const trustedAmount = trustedAmountRaw;

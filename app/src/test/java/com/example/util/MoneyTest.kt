@@ -25,6 +25,16 @@ class MoneyTest {
     }
 
     @Test
+    fun `binary-exact half minor units round away from zero like migration 27 to 28`() {
+        assertEquals(113L, Money.toMinorUnits(1.125))
+        assertEquals(-113L, Money.toMinorUnits(-1.125))
+        assertEquals(138L, Money.toMinorUnits(1.375))
+        assertEquals(-138L, Money.toMinorUnits(-1.375))
+        assertEquals(112L, Money.toMinorUnits(1.124))
+        assertEquals(-112L, Money.toMinorUnits(-1.124))
+    }
+
+    @Test
     fun `repeated credits do not drift`() {
         var total = 0L
         repeat(10) { total += Money.toMinorUnits(0.10)!! }

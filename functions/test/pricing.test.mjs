@@ -55,3 +55,11 @@ test("a lowered fee or total is rejected, and legacy jobs without a quote still 
 
   assert.equal(validateStoredQuote({}).ok, true);
 });
+
+test("unsafe integer components and overflow totals are rejected", () => {
+  assert.throws(() => computeQuote(Number.MAX_SAFE_INTEGER + 1, 0), /safe integer range/);
+  assert.throws(() => computeQuote(Number.MAX_SAFE_INTEGER, 0), /safe integer range/);
+  assert.deepEqual(computeQuote(25, 0), {
+    laborTotal: 25, materialsSubtotal: 0, platformFee: 3, grandTotal: 28,
+  });
+});
