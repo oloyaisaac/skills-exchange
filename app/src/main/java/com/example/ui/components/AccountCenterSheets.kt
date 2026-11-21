@@ -371,10 +371,11 @@ fun TrustSafetySheet(
                                 Text(dispute.description, fontSize = 10.5.sp, color = Slate600, lineHeight = 14.sp)
                             }
                             if (dispute.resolutionType.isNotBlank()) {
-                                val amountText = if (dispute.resolutionAmount > 0) {
-                                    " • " + CurrencyRegion.format(dispute.resolutionAmount)
-                                } else {
-                                    ""
+                                val amountMinor = dispute.resolutionAmountMinor
+                                val amountText = when {
+                                    amountMinor == null -> " • Amount needs review"
+                                    amountMinor > 0 -> " • " + CurrencyRegion.format(com.example.util.Money.toMajorUnits(amountMinor))
+                                    else -> ""
                                 }
                                 Text(
                                     text = "Resolution: ${dispute.resolutionType.replace('_', ' ')}" + amountText,

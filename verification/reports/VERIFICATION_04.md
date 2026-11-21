@@ -145,3 +145,36 @@ run locally (Android SDK/JDK unavailable). No deployment or local Firebase emula
 performed. The prior uncommitted re-check report was not included in PR #34; this section restores
 its findings on the new branch. The reviewer instruction and declaration remain retained. A separate
 implementation agent must address the findings before R04 is independently re-verified. R05 stays closed.
+
+## 9. Implementation discovery: wallet migration needs an explicit recovery policy
+
+The earlier §2/§4 conclusion that the migration chain met the no-data-loss condition is **not
+established for malformed, fractional-minor-unit or oversized legacy wallet amounts**. The v27→28
+migration at `AppDatabase.kt` applies `CAST(ROUND(amount * 100) AS INTEGER)` directly to both
+`wallet_ledger` and `wallet_withdrawals`, with no per-value representability check. Its existing
+migration test covers 100.50 and 250.25 but not these cases.
+
+An in-memory SQLite 3.40.1 reproduction using the same SQL returned:
+
+| Legacy value | Storage type | Result in minor units |
+|---|---|---|
+| 1.125 | REAL | 113 (rounded) |
+| 0.29 | REAL | 29 |
+| 1e300 | REAL | 9223372036854775807 (clamped) |
+| `not-a-number` | TEXT | 0 |
+
+SQLite REAL affinity can retain nonnumeric TEXT. This is a demonstrated conversion risk for such
+legacy inputs, not evidence that any real device contains them. It means the earlier unconditional
+no-data-loss PASS should be re-evaluated independently. **VC-08 (blocks R04):** decide and implement a
+safe recovery policy for legacy ledger and withdrawal values that cannot be represented without change;
+retain original values/types, prevent affected balances or payouts from being used as authoritative,
+and test atomic upgrade, all transaction types, idempotency and an explicit reconciliation path. Do not
+silently substitute zero, clamp, or round without an approved financial policy. The schema version,
+current representations and server-authoritative balances must be considered together.
+
+This was discovered during implementation, not independent verification. R04 remains unapproved and
+R05 remains closed.
+
+### VC-08 implementation in progress (not independently verified)
+
+The v34 work quarantines local wallets when v27→v28 encounters an amount that cannot be converted exactly, retaining its SQLite storage type and original value separately. For databases already upgraded by older releases, those original values cannot be reconstructed; the proposed migration conservatively quarantines wallets with existing local ledger or withdrawal activity when conversion provenance is absent. It does not identify which historical rows were affected. Local balance, statement and withdrawal actions are gated, but there is not yet a verified reconciliation/unquarantine workflow. These changes and their migration tests require CI and independent review; this is not a pass of VC-08 or R04.

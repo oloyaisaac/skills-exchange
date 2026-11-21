@@ -86,6 +86,25 @@ enum class DisputeReason(val value: String) {
     }
 }
 
+/** Typed legacy resolution value retained when it cannot safely become minor units. */
+@Entity(
+    tableName = "dispute_amount_recovery",
+    foreignKeys = [ForeignKey(
+        entity = DisputeEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["disputeId"],
+        onDelete = ForeignKey.CASCADE
+    )]
+)
+data class DisputeAmountRecoveryEntity(
+    @PrimaryKey val disputeId: String,
+    val valueType: String,
+    val originalReal: Double?,
+    val originalInteger: Long?,
+    val originalText: String?,
+    val originalBlob: ByteArray?
+)
+
 // RATE-001: Rating Entity
 // NOTIF-001: Notification Entity
 enum class NotificationType(val value: String) {
@@ -562,6 +581,26 @@ data class JobQuoteEntity(
     var respondedAt: Long = 0
 )
 
+/** Original v30 quote amount retained losslessly when it cannot be expressed in minor units. */
+@Entity(
+    tableName = "quote_amount_recovery",
+    foreignKeys = [ForeignKey(
+        entity = JobQuoteEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["quoteId"],
+        onDelete = ForeignKey.CASCADE
+    )]
+)
+data class QuoteAmountRecoveryEntity(
+    @PrimaryKey val quoteId: String,
+    val valueType: String,
+    val originalReal: Double?,
+    val originalInteger: Long?,
+    val originalText: String?,
+    val originalBlob: ByteArray?,
+    val originalStatus: String
+)
+
 /**
  * TRAIN-001: Worker Training Progress & Content Data Schema
  * Tracks 2-3 day training module completion separately from identity verification status.
@@ -633,7 +672,8 @@ data class DisputeEntity(
     var status: String = DisputeStatus.OPEN.value,
     var adminNotes: String = "",
     var resolutionType: String = "", // "REFUND_FULL", "REFUND_PARTIAL", "NO_ACTION", "WORKER_SUSPENDED"
-    var resolutionAmount: Double = 0.0,
+    // Null means a legacy amount was retained separately and requires review.
+    var resolutionAmountMinor: Long? = 0L,
     var createdAt: Long = System.currentTimeMillis(),
     var updatedAt: Long = System.currentTimeMillis(),
     var resolvedAt: Long = 0,
@@ -754,6 +794,29 @@ data class ReportEntity(
     var updatedAt: Long = System.currentTimeMillis(),
     var resolvedAt: Long = 0,
     var resolvedBy: String = ""
+)
+
+/** Accounts whose legacy local wallet requires authoritative reconciliation. */
+@Entity(tableName = "wallet_quarantine", foreignKeys = [ForeignKey(
+    entity = UserProfileEntity::class, parentColumns = ["id"], childColumns = ["workerId"],
+    onDelete = ForeignKey.CASCADE
+)])
+data class WalletQuarantineEntity(@PrimaryKey val workerId: String, val reason: String)
+
+/** Original legacy amount, typed and retained until a verified recovery process exists. */
+@Entity(tableName = "wallet_amount_recovery", primaryKeys = ["sourceTable", "sourceId"],
+    foreignKeys = [ForeignKey(entity = UserProfileEntity::class, parentColumns = ["id"],
+        childColumns = ["workerId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index(value = ["workerId"])])
+data class WalletAmountRecoveryEntity(
+    val sourceTable: String,
+    val sourceId: String,
+    val workerId: String,
+    val valueType: String,
+    val originalReal: Double?,
+    val originalInteger: Long?,
+    val originalText: String?,
+    val originalBlob: ByteArray?
 )
 
 // AUDIT-W-CASHOUT: Wallet Ledger Entity

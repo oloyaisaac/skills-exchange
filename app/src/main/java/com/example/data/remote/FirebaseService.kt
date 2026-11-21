@@ -983,6 +983,8 @@ class FirebaseService(private val context: Context? = null) {
      * gated by `isAdmin()` remains the only writer of any resolution outcome.
      */
     suspend fun syncDisputeToFirestore(dispute: DisputeEntity) {
+        // A quarantined legacy amount must never be sent as a fabricated zero.
+        val amountUgx = com.example.util.DisputeMoney.toFirestoreUgx(dispute.resolutionAmountMinor) ?: return
         val db = firestore ?: return
         try {
             val disputeData = mapOf(
@@ -996,7 +998,7 @@ class FirebaseService(private val context: Context? = null) {
                 "status" to dispute.status,
                 "adminNotes" to dispute.adminNotes,
                 "resolutionType" to dispute.resolutionType,
-                "resolutionAmount" to dispute.resolutionAmount,
+                "resolutionAmount" to amountUgx,
                 "createdAt" to dispute.createdAt,
                 "updatedAt" to dispute.updatedAt,
                 "resolvedAt" to dispute.resolvedAt,

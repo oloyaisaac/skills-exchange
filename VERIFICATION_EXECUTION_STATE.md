@@ -165,3 +165,38 @@ checks passed locally with the generated v31 export.
 The other fifteen legacy REAL money fields remain, including job price totals used in Firestore payment
 decisions; VC-05 remains open. VC-06/07 and all migration work still require independent review.
 R04 is not approved and R05 remains closed.
+
+### R04 implementation — legacy quote recovery
+
+The 30→31 migration now preserves unrepresentable values and their original SQLite types/statuses in
+`quote_amount_recovery` instead of aborting startup. Affected quotes are quarantined as
+`AMOUNT_REVIEW_REQUIRED`, cannot be accepted, and are labelled in the UI with a request for a new
+quote; they do not count as pending. Migration 31→32 adds the recovery table to existing v31 databases;
+the compiler-generated v32 schema is committed. The recovery record is deleted with its quote. There is
+no automatic re-pricing or restoration of the original status.
+
+A local SQLite simulation and Android CI run 44931956329 on `25aea14` passed, including real/text/blob
+and out-of-range recovery cases, v31 upgrade, and the quote acceptance guard. The other fifteen REAL
+money fields still remain; this is not completion of VC-05. R04 remains unapproved pending a separate
+independent verifier; R05 remains closed.
+
+### R04 implementation — dispute resolution migration 32→33
+
+`MIGRATION_32_33` converts representable `disputes.resolutionAmount` values to nullable integer
+`resolutionAmountMinor` and retains unrepresentable SQLite values in `dispute_amount_recovery` with
+their original types. Null prevents a fabricated zero from being mirrored to Firestore and is labelled
+for review in the local UI. The Firestore conversion also refuses values that cannot round-trip through
+a Double exactly. This is not a refund implementation, and there is no automated recovery workflow.
+A local SQLite simulation and Android CI 44934798088 on `e9dee2c` passed migration tests including REAL,
+TEXT, BLOB and out-of-range values; the subsequent rounding-boundary fix and generated schema still
+require CI on their own commit. Fourteen other money fields plus two legacy balance columns remain REAL,
+and the recovery tables intentionally retain original REAL values. VC-05 remains open; none of these
+implementation results are independent approval. R04 remains unapproved and R05 stays closed.
+
+### R04 implementation discovery — VC-08 wallet migration
+
+The v27→28 wallet migration can silently round, clamp or coerce incompatible legacy amounts. The
+previous no-data-loss PASS is not established for these inputs; see `verification/reports/VERIFICATION_04.md`
+§9 and re-evaluate it independently. VC-08 blocks R04: agree a recovery policy, preserve original
+values/types, prevent affected local balances or payouts from being treated as authoritative, and test
+atomic migration and reconciliation. Await the user's policy decision before changing financial outcomes.

@@ -141,7 +141,7 @@ interface JobPostDao {
  */
 @Dao
 interface JobQuoteDao {
-    @Query("SELECT * FROM job_quotes WHERE jobId = :jobId ORDER BY totalQuoteMinor ASC LIMIT 200")
+    @Query("SELECT * FROM job_quotes WHERE jobId = :jobId ORDER BY (status = 'AMOUNT_REVIEW_REQUIRED') ASC, totalQuoteMinor ASC LIMIT 200")
     fun getQuotesForJob(jobId: String): Flow<List<JobQuoteEntity>>
 
     @Query("SELECT * FROM job_quotes WHERE workerId = :workerId ORDER BY submittedAt DESC LIMIT 200")
@@ -158,6 +158,10 @@ interface JobQuoteDao {
 
     @Query("SELECT COUNT(*) FROM job_quotes WHERE jobId = :jobId AND workerId = :workerId AND status = 'PENDING'")
     suspend fun countPendingQuotesForWorkerAndJob(jobId: String, workerId: String): Int
+
+    /** Original amount and status for a legacy quote quarantined by migration. */
+    @Query("SELECT * FROM quote_amount_recovery WHERE quoteId = :quoteId LIMIT 1")
+    suspend fun getAmountRecovery(quoteId: String): QuoteAmountRecoveryEntity?
 
     @Query("SELECT * FROM job_quotes WHERE id = :quoteId LIMIT 200")
     suspend fun getQuoteById(quoteId: String): JobQuoteEntity?
@@ -415,8 +419,11 @@ interface DisputeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDispute(dispute: DisputeEntity)
 
-    @Query("UPDATE disputes SET status = :status, adminNotes = :notes, resolutionType = :resolutionType, resolutionAmount = :amount, resolvedAt = :resolvedAt, resolvedBy = :resolvedBy, updatedAt = :timestamp WHERE id = :id")
-    suspend fun updateDisputeStatus(id: String, status: String, notes: String = "", resolutionType: String = "", amount: Double = 0.0, resolvedAt: Long = 0, resolvedBy: String = "", timestamp: Long = System.currentTimeMillis())
+    @Query("UPDATE disputes SET status = :status, adminNotes = :notes, resolutionType = :resolutionType, resolutionAmountMinor = :amountMinor, resolvedAt = :resolvedAt, resolvedBy = :resolvedBy, updatedAt = :timestamp WHERE id = :id")
+    suspend fun updateDisputeStatus(id: String, status: String, notes: String = "", resolutionType: String = "", amountMinor: Long = 0L, resolvedAt: Long = 0, resolvedBy: String = "", timestamp: Long = System.currentTimeMillis())
+
+    @Query("SELECT * FROM dispute_amount_recovery WHERE disputeId = :disputeId LIMIT 1")
+    suspend fun getAmountRecovery(disputeId: String): DisputeAmountRecoveryEntity?
 
     @Query("DELETE FROM disputes")
     suspend fun clearAll()
@@ -517,6 +524,21 @@ interface ReportDao {
 
     @Query("DELETE FROM reports")
     suspend fun clearAll()
+}
+
+@Dao
+interface WalletRecoveryDao {
+    @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
+    suspend fun countQuarantine(workerId: String): Int
+
+    @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
+    fun countQuarantineSync(workerId: String): Int
+
+    @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
+    fun observeQuarantine(workerId: String): Flow<Int>
+
+    @Query("SELECT * FROM wallet_amount_recovery WHERE workerId = :workerId ORDER BY sourceTable, sourceId LIMIT 500")
+    suspend fun getRecoveryRecords(workerId: String): List<WalletAmountRecoveryEntity>
 }
 
 // AUDIT-W-CASHOUT: Wallet Ledger DAO
