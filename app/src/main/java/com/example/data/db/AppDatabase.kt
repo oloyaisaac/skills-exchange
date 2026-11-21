@@ -672,7 +672,7 @@ abstract class AppDatabase : RoomDatabase() {
          */
         val MIGRATION_29_30 = object : Migration(29, 30) {
             override fun migrate(database: SupportSQLiteDatabase) {
-                createWalletRecoveryTables(database)
+                createWalletRecoveryOrQuarantineUnknownHistory(database)
                 val descendants = listOf(
                     "job_posts", "skill_endorsements", "worker_kyc",
                     "worker_training", "notifications", "reports",
@@ -773,10 +773,24 @@ abstract class AppDatabase : RoomDatabase() {
             database.execSQL("CREATE INDEX IF NOT EXISTS `index_wallet_amount_recovery_workerId` ON `wallet_amount_recovery` (`workerId`)")
         }
 
+        /** Databases upgraded by older releases have already lost conversion provenance.
+         * Quarantine wallets with existing local activity rather than trusting potentially coerced
+         * amounts. A new v27 conversion creates the tables first, marking its provenance.
+         */
+        private fun createWalletRecoveryOrQuarantineUnknownHistory(database: SupportSQLiteDatabase) {
+            val existed = database.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wallet_quarantine'").use { it.moveToFirst() }
+            createWalletRecoveryTables(database)
+            if (!existed) {
+                for (table in listOf("wallet_ledger", "wallet_withdrawals")) {
+                    database.execSQL("INSERT OR IGNORE INTO wallet_quarantine (workerId, reason) SELECT DISTINCT workerId, 'CONVERSION_HISTORY_UNKNOWN' FROM `$table`")
+                }
+            }
+        }
+
         /** Existing v28–v33 databases cannot reconstruct already converted values. */
         val MIGRATION_33_34 = object : Migration(33, 34) {
             override fun migrate(database: SupportSQLiteDatabase) {
-                createWalletRecoveryTables(database)
+                createWalletRecoveryOrQuarantineUnknownHistory(database)
             }
         }
 

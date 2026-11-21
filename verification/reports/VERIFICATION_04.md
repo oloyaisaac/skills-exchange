@@ -174,3 +174,7 @@ current representations and server-authoritative balances must be considered tog
 
 This was discovered during implementation, not independent verification. R04 remains unapproved and
 R05 remains closed.
+
+### VC-08 implementation in progress (not independently verified)
+
+The v34 work quarantines local wallets when v27→v28 encounters an amount that cannot be converted exactly, retaining its SQLite storage type and original value separately. For databases already upgraded by older releases, those original values cannot be reconstructed; the proposed migration conservatively quarantines wallets with existing local ledger or withdrawal activity when conversion provenance is absent. It does not identify which historical rows were affected. Local balance, statement and withdrawal actions are gated, but there is not yet a verified reconciliation/unquarantine workflow. These changes and their migration tests require CI and independent review; this is not a pass of VC-08 or R04.
