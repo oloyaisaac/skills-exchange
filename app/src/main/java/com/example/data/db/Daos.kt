@@ -552,12 +552,6 @@ interface WalletLedgerDao {
     @Query("SELECT COUNT(*) FROM wallet_ledger WHERE workerId = :workerId")
     suspend fun countEntries(workerId: String): Int
 
-    @Query("SELECT COUNT(*) FROM wallet_ledger WHERE workerId = :workerId")
-    fun countEntriesSync(workerId: String): Int
-
-    @Query("SELECT * FROM wallet_ledger WHERE workerId = :workerId ORDER BY createdAt ASC LIMIT 500")
-    fun getEntriesForWorkerSync(workerId: String): List<WalletLedgerEntity>
-
     @Query("SELECT * FROM wallet_ledger WHERE workerId = :workerId ORDER BY createdAt ASC LIMIT 500")
     suspend fun getEntriesForWorker(workerId: String): List<WalletLedgerEntity>
 
@@ -589,9 +583,6 @@ interface WalletWithdrawalDao {
     @Query("SELECT COUNT(*) FROM wallet_withdrawals WHERE workerId = :workerId")
     suspend fun countWithdrawals(workerId: String): Int
 
-    @Query("SELECT COUNT(*) FROM wallet_withdrawals WHERE workerId = :workerId")
-    fun countWithdrawalsSync(workerId: String): Int
-
     @Query("SELECT * FROM wallet_withdrawals WHERE workerId = :workerId ORDER BY createdAt DESC LIMIT 200")
     suspend fun getWithdrawalsForWorker(workerId: String): List<WalletWithdrawalEntity>
 
@@ -609,9 +600,6 @@ interface WalletWithdrawalDao {
     // blocking DAO calls are safe here and keep the multi-statement block atomic.
     @Insert(onConflict = OnConflictStrategy.ABORT)
     fun insertWithdrawalSync(withdrawal: WalletWithdrawalEntity)
-
-    @Query("SELECT * FROM wallet_withdrawals WHERE workerId = :workerId ORDER BY createdAt DESC LIMIT 200")
-    fun getWithdrawalsForWorkerSync(workerId: String): List<WalletWithdrawalEntity>
 
     // Narrow, typed state transitions driven ONLY by the repository's state machine. `ABORT` on
     // conflict makes the guard part of the SQL WHERE clause atomic: a stale read cannot overwrite.

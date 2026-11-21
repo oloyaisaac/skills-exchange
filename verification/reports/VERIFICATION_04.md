@@ -202,3 +202,11 @@ write transaction. Local balance reads return unavailable for incomplete or inva
 conservatively limits local-wallet availability rather than claiming a partial history is authoritative;
 server-wallet operations remain separate. Tests are added but need CI and independent review. VC-08's
 historical reconciliation blocker is not solved by this change.
+
+A second local-cashout concurrency gap was found during the same implementation work: two requests
+passing the pre-check could reach the transaction together, where the loser threw a cancellation
+exception instead of returning the existing idempotent result; row IDs derived solely from a caller's
+key also collided across workers. The proposed change makes completeness, idempotency and balance
+checks and both writes one transaction, and gives new withdrawal rows independent UUIDs. New tests
+exercise concurrent same-key retries and reuse of a key by two workers. This requires CI and separate
+verification; it does not establish end-to-end server payment behavior.

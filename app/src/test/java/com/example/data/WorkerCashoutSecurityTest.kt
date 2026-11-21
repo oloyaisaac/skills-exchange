@@ -19,6 +19,9 @@ import com.example.data.repository.WithdrawalTransitionOutcome
 import com.example.data.repository.computeAvailableBalanceMinor
 import com.example.data.repository.evaluateWithdrawalTransition
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -374,6 +377,32 @@ class WorkerCashoutSecurityTest {
         credit(workerB, 50.0, "healthy-credit")
         assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "healthy-key", workerB) is CashoutRequestResult.RequestRecorded)
         assertTrue(repository.cancelWorkerWithdrawalInternal(id, workerB) is WithdrawalCancelResult.NotAuthorized)
+    }
+
+    @Test
+    fun concurrentSameKeyRetriesReuseOneReservation() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        val results = (1..8).map {
+            async(Dispatchers.IO) { repository.requestWorkerCashoutInternal(10.0, momo, "same-key", workerA) }
+        }.awaitAll()
+        assertTrue(results.all { it is CashoutRequestResult.RequestRecorded })
+        assertEquals(1, results.map { (it as CashoutRequestResult.RequestRecorded).withdrawalId }.distinct().size)
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+        assertEquals(9000L, repository.getAvailableWalletBalanceMinorFor(workerA))
+    }
+
+    @Test
+    fun sameIdempotencyKeyCanBeUsedByDifferentWorkers() = runBlocking {
+        credit(workerA, 100.0, "credit_a")
+        credit(workerB, 100.0, "credit_b")
+        val first = repository.requestWorkerCashoutInternal(10.0, momo, "shared-key", workerA)
+        val second = repository.requestWorkerCashoutInternal(10.0, momo, "shared-key", workerB)
+        assertTrue(first is CashoutRequestResult.RequestRecorded)
+        assertTrue(second is CashoutRequestResult.RequestRecorded)
+        assertFalse((first as CashoutRequestResult.RequestRecorded).withdrawalId == (second as CashoutRequestResult.RequestRecorded).withdrawalId)
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerB))
     }
 
     @Test

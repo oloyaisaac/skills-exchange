@@ -363,8 +363,8 @@ fun evaluateCashoutIdempotency(
     idempotencyKey: String
 ): CashoutIdempotencyOutcome {
     // 1. Exact-key reuse (safe retry of the SAME intended operation). Matched against the STORED
-    //    idempotency key, not the row id: the row id is the key with a `wd_` prefix applied, so
-    //    an id comparison would never match and every retry would be treated as a new request.
+    //    idempotency key, not the row id: new rows use independent globally unique IDs and
+    //    older rows may have used a prefixed key.
     val matching = existingWithdrawals.firstOrNull { it.idempotencyKey == idempotencyKey }
     if (matching != null) {
         return CashoutIdempotencyOutcome.ReuseExisting(matching.id)
