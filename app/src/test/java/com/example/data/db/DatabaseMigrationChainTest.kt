@@ -332,6 +332,33 @@ class DatabaseMigrationChainTest {
     }
 
     @Test
+    fun `v11 quote with fractional minor unit survives full chain in recovery`() = runBlocking {
+        installV11Baseline()
+        val file = context.getDatabasePath(dbName)
+        val raw = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE)
+        raw.execSQL(
+            "INSERT INTO job_quotes (id, jobId, workerId, workerName, proposedRate, proposedHours, " +
+                "totalQuote, notes, status, submittedAt, respondedAt) VALUES " +
+                "('quote_v11', 'job_v11', 'prov_v11', 'Alice', 1.125, 1.0, 1.125, " +
+                "'legacy quote', 'PENDING', 123, 0)"
+        )
+        raw.close()
+        db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
+        val migrated = db!!.openHelper.writableDatabase
+        assertEquals(32, migrated.version)
+        val quote = db!!.jobQuoteDao().getQuoteById("quote_v11")
+        assertNotNull("legacy quote must survive the full chain", quote)
+        assertEquals("AMOUNT_REVIEW_REQUIRED", quote!!.status)
+        assertEquals("legacy quote", quote.notes)
+        val recovery = db!!.jobQuoteDao().getAmountRecovery("quote_v11")
+        assertNotNull("original amount must remain recoverable", recovery)
+        assertEquals(1.125, recovery!!.originalReal!!, 0.0)
+        assertEquals("PENDING", recovery.originalStatus)
+        migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
+    }
+
+    @Test
     fun `migration 30 to 31 preserves quote values and ordering`() {
         val file = context.getDatabasePath(dbName)
         file.parentFile?.mkdirs()
