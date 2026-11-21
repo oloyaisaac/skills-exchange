@@ -86,6 +86,25 @@ enum class DisputeReason(val value: String) {
     }
 }
 
+/** Typed legacy resolution value retained when it cannot safely become minor units. */
+@Entity(
+    tableName = "dispute_amount_recovery",
+    foreignKeys = [ForeignKey(
+        entity = DisputeEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["disputeId"],
+        onDelete = ForeignKey.CASCADE
+    )]
+)
+data class DisputeAmountRecoveryEntity(
+    @PrimaryKey val disputeId: String,
+    val valueType: String,
+    val originalReal: Double?,
+    val originalInteger: Long?,
+    val originalText: String?,
+    val originalBlob: ByteArray?
+)
+
 // RATE-001: Rating Entity
 // NOTIF-001: Notification Entity
 enum class NotificationType(val value: String) {
@@ -653,7 +672,8 @@ data class DisputeEntity(
     var status: String = DisputeStatus.OPEN.value,
     var adminNotes: String = "",
     var resolutionType: String = "", // "REFUND_FULL", "REFUND_PARTIAL", "NO_ACTION", "WORKER_SUSPENDED"
-    var resolutionAmount: Double = 0.0,
+    // Null means a legacy amount was retained separately and requires review.
+    var resolutionAmountMinor: Long? = 0L,
     var createdAt: Long = System.currentTimeMillis(),
     var updatedAt: Long = System.currentTimeMillis(),
     var resolvedAt: Long = 0,

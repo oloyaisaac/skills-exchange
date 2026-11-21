@@ -21,6 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         QuoteAmountRecoveryEntity::class,
         PendingActionEntity::class,
         DisputeEntity::class,
+        DisputeAmountRecoveryEntity::class,
         RatingEntity::class,
         NotificationEntity::class,
         JobStatusAuditEntity::class,
@@ -29,7 +30,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WalletWithdrawalEntity::class,
         SosIncidentEntity::class
     ],
-    version = 32,
+    version = 33,
     exportSchema = true
 )
 @androidx.room.TypeConverters(TypeConverters::class)
@@ -734,6 +735,31 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Preserve incompatible legacy resolution amounts and prevent them being synced as zero. */
+        val MIGRATION_32_33 = object : Migration(32, 33) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                val invalid = "typeof(resolutionAmount) NOT IN ('real', 'integer') " +
+                    "OR ABS(resolutionAmount) >= 90071992547409.0 " +
+                    "OR ROUND(resolutionAmount * 100.0) / 100.0 != resolutionAmount"
+                database.execSQL("CREATE TEMP TABLE `r04_dispute_recovery` AS SELECT id, resolutionAmount FROM disputes WHERE $invalid")
+                database.execSQL("""CREATE TABLE IF NOT EXISTS `disputes_r04_new` (`id` TEXT NOT NULL, `jobId` TEXT NOT NULL, `reportedBy` TEXT NOT NULL, `reportedUserId` TEXT NOT NULL, `disputeReason` TEXT NOT NULL, `description` TEXT NOT NULL, `evidenceUrlsCsv` TEXT NOT NULL, `status` TEXT NOT NULL, `adminNotes` TEXT NOT NULL, `resolutionType` TEXT NOT NULL, `resolutionAmountMinor` INTEGER, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `resolvedAt` INTEGER NOT NULL, `resolvedBy` TEXT NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`jobId`) REFERENCES `job_posts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )""")
+                database.execSQL("""INSERT INTO `disputes_r04_new` (`id`, `jobId`, `reportedBy`, `reportedUserId`, `disputeReason`, `description`, `evidenceUrlsCsv`, `status`, `adminNotes`, `resolutionType`, `resolutionAmountMinor`, `createdAt`, `updatedAt`, `resolvedAt`, `resolvedBy`) SELECT `id`, `jobId`, `reportedBy`, `reportedUserId`, `disputeReason`, `description`, `evidenceUrlsCsv`, `status`, `adminNotes`, `resolutionType`, CASE WHEN $invalid THEN NULL ELSE CAST(ROUND(`resolutionAmount` * 100.0) AS INTEGER) END, `createdAt`, `updatedAt`, `resolvedAt`, `resolvedBy` FROM `disputes`""")
+                database.execSQL("DROP TABLE `disputes`")
+                database.execSQL("ALTER TABLE `disputes_r04_new` RENAME TO `disputes`")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_disputes_jobId` ON `disputes` (`jobId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_disputes_status` ON `disputes` (`status`)")
+                database.execSQL("""CREATE TABLE IF NOT EXISTS `dispute_amount_recovery` (`disputeId` TEXT NOT NULL, `valueType` TEXT NOT NULL, `originalReal` REAL, `originalInteger` INTEGER, `originalText` TEXT, `originalBlob` BLOB, PRIMARY KEY(`disputeId`), FOREIGN KEY(`disputeId`) REFERENCES `disputes`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)""")
+                database.execSQL("""INSERT INTO dispute_amount_recovery (disputeId, valueType, originalReal, originalInteger, originalText, originalBlob)
+                    SELECT id, typeof(resolutionAmount),
+                        CASE WHEN typeof(resolutionAmount) = 'real' THEN resolutionAmount END,
+                        CASE WHEN typeof(resolutionAmount) = 'integer' THEN resolutionAmount END,
+                        CASE WHEN typeof(resolutionAmount) = 'text' THEN resolutionAmount END,
+                        CASE WHEN typeof(resolutionAmount) = 'blob' THEN resolutionAmount END
+                    FROM r04_dispute_recovery""")
+                database.execSQL("DROP TABLE `r04_dispute_recovery`")
+            }
+        }
+
         /**
          * R04-P2-02: every retained migration, in order. `getDatabase` applies this array and the
          * migration test walks it, so a migration cannot exist without being exercised.
@@ -743,7 +769,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19,
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
-            MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32
+            MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33
         )
 
         fun getDatabase(context: Context): AppDatabase {

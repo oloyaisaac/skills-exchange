@@ -419,8 +419,11 @@ interface DisputeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDispute(dispute: DisputeEntity)
 
-    @Query("UPDATE disputes SET status = :status, adminNotes = :notes, resolutionType = :resolutionType, resolutionAmount = :amount, resolvedAt = :resolvedAt, resolvedBy = :resolvedBy, updatedAt = :timestamp WHERE id = :id")
-    suspend fun updateDisputeStatus(id: String, status: String, notes: String = "", resolutionType: String = "", amount: Double = 0.0, resolvedAt: Long = 0, resolvedBy: String = "", timestamp: Long = System.currentTimeMillis())
+    @Query("UPDATE disputes SET status = :status, adminNotes = :notes, resolutionType = :resolutionType, resolutionAmountMinor = :amountMinor, resolvedAt = :resolvedAt, resolvedBy = :resolvedBy, updatedAt = :timestamp WHERE id = :id")
+    suspend fun updateDisputeStatus(id: String, status: String, notes: String = "", resolutionType: String = "", amountMinor: Long = 0L, resolvedAt: Long = 0, resolvedBy: String = "", timestamp: Long = System.currentTimeMillis())
+
+    @Query("SELECT * FROM dispute_amount_recovery WHERE disputeId = :disputeId LIMIT 1")
+    suspend fun getAmountRecovery(disputeId: String): DisputeAmountRecoveryEntity?
 
     @Query("DELETE FROM disputes")
     suspend fun clearAll()
