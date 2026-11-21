@@ -53,3 +53,7 @@ accurate scope, and VC-07 is partial. R04 remains not approved; see `verificatio
 **R04 implementation update:** migration 29→30, schema export, and preservation/rollback tests were
 added; Android CI 44912407962 passed on `0caf544`. VC-05 remains open for legacy REAL payment values;
 all implementation evidence requires independent review. R04 is not approved.
+
+**R04 quote migration update:** v31 converts `job_quotes.totalQuote` to integer minor units and has CI
+migration tests; non-representable legacy quotes block upgrade pending a recovery path. Fifteen other
+REAL money fields remain, VC-05 is open, and independent re-verification is still required.

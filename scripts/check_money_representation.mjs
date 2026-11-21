@@ -25,7 +25,6 @@ export const QUOTED_MONEY = {
   "job_posts.materialAdvanceAmount": "material advance",
   "job_posts.calloutFee": "callout fee",
   "job_posts.recurringNegotiatedRate": "recurring rate",
-  "job_quotes.totalQuote": "quote total",
   "job_quotes.proposedRate": "proposed quote rate",
   "disputes.resolutionAmount": "recorded dispute amount",
   "service_providers.hourlyRate": "provider rate",

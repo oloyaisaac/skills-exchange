@@ -690,9 +690,9 @@ that do not exist (`updateGuarantorReview`, a validator `Outcome` object), so no
 **Decision and current limitations.** Room's wallet ledger and withdrawals use INTEGER `amountMinor`
 (hundredths of a UGX). The local cashout calculation reads ledger entries, not legacy profile balances.
 This is not a claim that all payment, refund, server, or provider paths use this representation.
-Sixteen other money fields and two `walletBalanceDisplay` fields remain REAL in Room v30; `Money.kt` lists
+Fifteen other money fields and two `walletBalanceDisplay` fields remain REAL in Room v31; `Money.kt` lists
 them. Their meanings and writers differ: job creation uses `JobMoney.split`, quote submission directly
-multiplies rate by hours, and demo jobs have literal values. The two legacy balance fields default to
+multiplies rate by hours before converting its total to minor units, and demo jobs have literal values. The two legacy balance fields default to
 185.0; a profile setter exists. They are not established to mirror the ledger and must not authorize
 cashouts. This exclusion is established for the local cashout path, not for all money workflows:
 `FirebaseService` sends `job.grandTotal` to Firestore, and `functions/src/momoCollection.ts`
@@ -715,10 +715,11 @@ and review of SQL and remote flows remain required.
 values and descendants. The migration snapshots and restores dependent rows inside the Room migration
 transaction because dropping either parent can cascade. It needs temporary storage proportional to those
 rows. Compiler-generated schema and the migration chain tests are required before release. A subsequent
-conversion of the remaining REAL amounts is proposed as `MIGRATION_30_31` (not implemented or
-reserved). It requires explicit rounding, preservation of legacy values, and provider/Firestore
-compatibility. Until that work is implemented and verified, the single-money-representation criterion
-remains unmet.
+`MIGRATION_30_31` converts quote totals to minor units only when they round-trip exactly to their
+legacy REAL value. Otherwise it aborts the upgrade without changing the database; recovery for those
+users is not yet provided. The remaining REAL fields require additional migrations, explicit rounding,
+preservation of legacy values, and provider/Firestore compatibility. Until that work is implemented
+and verified, the single-money-representation criterion remains unmet.
 
 ### D-2026-11-20-13 - One story vocabulary, and DONE is only reachable through evidence
 

@@ -148,3 +148,20 @@ conversion now uses half-away rounding; tests cover positive and negative binary
 them to SQLite. This changes tie handling for new cashout requests and requires Android CI and independent
 review. Floating-point inputs near decimal ties still have representation limitations; these changes do
 not implement the legacy REAL-field conversion or close VC-05.
+
+### R04 implementation — quote-total migration 30→31
+
+`job_quotes.totalQuote` has been converted from REAL to `totalQuoteMinor` INTEGER. Submission converts
+rate × hours to bounded minor units; DAO ordering uses the integer and UI formatting converts at the edge.
+The Room-generated v31 export is committed. Migration 30→31 checks that every old REAL value round-trips
+through minor units and is within the exact range before rebuilding the quote table and indexes. A value
+such as 1.125 UGX aborts the entire upgrade rather than being silently rounded; the old database remains
+intact, but the application cannot open it until a recovery path is provided. This is an **unresolved
+upgrade-availability blocker** and must not be shipped as a completed migration. Tests cover conversion,
+ordering, foreign keys, rejection, and rollback. Android CI run 44930025025 passed on `ae2c603` (before
+the generated schema and documentation-only follow-up). Schema guard and repository documentation
+checks passed locally with the generated v31 export.
+
+The other fifteen legacy REAL money fields remain, including job price totals used in Firestore payment
+decisions; VC-05 remains open. VC-06/07 and all migration work still require independent review.
+R04 is not approved and R05 remains closed.
