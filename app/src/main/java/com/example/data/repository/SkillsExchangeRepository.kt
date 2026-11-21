@@ -4,6 +4,7 @@ package com.example.data.repository
 
 import android.util.Log
 import android.net.Uri
+import androidx.room.withTransaction
 import com.example.data.db.*
 import com.example.data.remote.DoorstepPinResult
 import com.example.data.remote.DoorstepPinRules
@@ -2894,6 +2895,8 @@ class SkillsExchangeRepository(
         object DestinationNotSet : CashoutRequestResult()
         object DestinationInvalid : CashoutRequestResult()
         object NeedsReconciliation : CashoutRequestResult()
+        /** The bounded local history is incomplete or inconsistent; do not calculate a balance. */
+        object LocalHistoryUnavailable : CashoutRequestResult()
     }
 
     /** AUDIT-W-CASHOUT: Outcome of a worker-initiated withdrawal cancellation. */
@@ -3094,6 +3097,10 @@ class SkillsExchangeRepository(
             return CashoutRequestResult.InvalidAmount
         }
 
+        // The bounded reads below are unsafe for authorization if any rows would be omitted.
+        if (db.walletLedgerDao().countEntries(uid) > 500 ||
+            db.walletWithdrawalDao().countWithdrawals(uid) > 200) return CashoutRequestResult.LocalHistoryUnavailable
+
         // 3. Load THIS worker's withdrawals (never another account's) and run the idempotency gate.
         val existing = db.walletWithdrawalDao().getWithdrawalsForWorker(uid)
             .map { WithdrawalSnapshot(it.id, it.workerId, it.amountMinor, it.status, it.idempotencyKey) }
@@ -3112,7 +3119,7 @@ class SkillsExchangeRepository(
             CashoutIdempotencyOutcome.Proceed -> Unit
         }
 
-        // 4. Authoritative available balance from the LEDGER — never a caller-supplied number and
+        // 4. Local available balance from the complete bounded ledger — never a caller-supplied number and
         //    never the legacy `UserProfileEntity.walletBalanceDisplay` field.
         //    R04-P2-04: every amount is an exact integer in minor units; the requested Double is
         //    converted once, here, and a non-representable amount is rejected instead of guessed.
@@ -3120,9 +3127,10 @@ class SkillsExchangeRepository(
             ?: return CashoutRequestResult.InvalidAmount
         val entries = db.walletLedgerDao().getEntriesForWorker(uid)
             .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
-        val availableMinor = computeAvailableBalanceMinor(entries)
+        val availableMinor = checkedAvailableBalanceMinor(entries)
+            ?: return CashoutRequestResult.LocalHistoryUnavailable
 
-        // 5. Validate the REQUEST (amount + destination) against the authoritative balance.
+        // 5. Validate the REQUEST against the local balance; server cashout is separate.
         val validation = validateCashoutRequest(requestedMinor, destinationMomoNumber, availableMinor)
         val valid = validation as? CashoutRequestValidation.Valid
             ?: return when ((validation as CashoutRequestValidation.Invalid).reason) {
@@ -3139,9 +3147,26 @@ class SkillsExchangeRepository(
         val withdrawalId = if (key.startsWith("wd_")) key else "wd_$key"
         val now = System.currentTimeMillis()
         var quarantined = false
+        var historyUnavailable = false
+        var insufficientBalance = false
         db.runInTransaction {
             if (db.walletRecoveryDao().countQuarantineSync(uid) > 0) {
                 quarantined = true
+                return@runInTransaction
+            }
+            if (db.walletLedgerDao().countEntriesSync(uid) > 500 ||
+                db.walletWithdrawalDao().countWithdrawalsSync(uid) > 200) {
+                historyUnavailable = true
+                return@runInTransaction
+            }
+            val currentBalance = checkedAvailableBalanceMinor(db.walletLedgerDao().getEntriesForWorkerSync(uid)
+                .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) })
+            if (currentBalance == null) {
+                historyUnavailable = true
+                return@runInTransaction
+            }
+            if (valid.normalizedAmountMinor > currentBalance) {
+                insufficientBalance = true
                 return@runInTransaction
             }
             // Re-check the active-withdrawal gate INSIDE the transaction to close the race where
@@ -3176,6 +3201,8 @@ class SkillsExchangeRepository(
         }
 
         if (quarantined) return CashoutRequestResult.NeedsReconciliation
+        if (historyUnavailable) return CashoutRequestResult.LocalHistoryUnavailable
+        if (insufficientBalance) return CashoutRequestResult.AmountExceedsAvailable
         return CashoutRequestResult.RequestRecorded(
             withdrawalId = withdrawalId,
             status = WithdrawalStatus.PENDING.value
@@ -3328,12 +3355,15 @@ class SkillsExchangeRepository(
         return getAvailableWalletBalanceMinorFor(uid)
     }
 
-    internal suspend fun getAvailableWalletBalanceMinorFor(uid: String): Long? {
-        if (db.walletRecoveryDao().countQuarantine(uid) > 0) return null
-        return computeAvailableBalanceMinor(
-            db.walletLedgerDao().getEntriesForWorker(uid)
-                .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
-        )
+    internal suspend fun getAvailableWalletBalanceMinorFor(uid: String): Long? = db.withTransaction {
+        if (db.walletRecoveryDao().countQuarantine(uid) > 0 || db.walletLedgerDao().countEntries(uid) > 500) {
+            null
+        } else {
+            checkedAvailableBalanceMinor(
+                db.walletLedgerDao().getEntriesForWorker(uid)
+                    .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
+            )
+        }
     }
 
     sealed class LocalWalletWithdrawals {

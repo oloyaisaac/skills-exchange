@@ -224,3 +224,12 @@ and documentation CI run 44938781623 passed. The separate push-triggered Android
 failed in its JVM unit-test step, but its logs could not be downloaded (EOF) and push runs do not
 publish PR diagnostics, so the failure cause is unknown. The passing PR run does not explain that
 failure; keep it as an unresolved intermittent/CI evidence discrepancy.
+
+### R04 continuation — local wallet bounded-read counterexample
+
+The R04 report records a further reason to re-evaluate the historical cashout PASS: bounded 500-row
+ledger and 200-row withdrawal reads were used as though complete, and unchecked Long sums can overflow.
+The branch adds fail-closed caps, checked summation and transaction-time balance revalidation, with
+regression tests. This restricts legacy local cashouts with larger history; it does not change the
+server-authoritative cashout endpoint or implement recovery of quarantined historical values. Local
+Node query/money guards passed; Android compile/tests must be verified in CI.

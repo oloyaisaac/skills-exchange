@@ -549,6 +549,15 @@ interface WalletRecoveryDao {
  */
 @Dao
 interface WalletLedgerDao {
+    @Query("SELECT COUNT(*) FROM wallet_ledger WHERE workerId = :workerId")
+    suspend fun countEntries(workerId: String): Int
+
+    @Query("SELECT COUNT(*) FROM wallet_ledger WHERE workerId = :workerId")
+    fun countEntriesSync(workerId: String): Int
+
+    @Query("SELECT * FROM wallet_ledger WHERE workerId = :workerId ORDER BY createdAt ASC LIMIT 500")
+    fun getEntriesForWorkerSync(workerId: String): List<WalletLedgerEntity>
+
     @Query("SELECT * FROM wallet_ledger WHERE workerId = :workerId ORDER BY createdAt ASC LIMIT 500")
     suspend fun getEntriesForWorker(workerId: String): List<WalletLedgerEntity>
 
@@ -577,6 +586,12 @@ interface WalletLedgerDao {
  */
 @Dao
 interface WalletWithdrawalDao {
+    @Query("SELECT COUNT(*) FROM wallet_withdrawals WHERE workerId = :workerId")
+    suspend fun countWithdrawals(workerId: String): Int
+
+    @Query("SELECT COUNT(*) FROM wallet_withdrawals WHERE workerId = :workerId")
+    fun countWithdrawalsSync(workerId: String): Int
+
     @Query("SELECT * FROM wallet_withdrawals WHERE workerId = :workerId ORDER BY createdAt DESC LIMIT 200")
     suspend fun getWithdrawalsForWorker(workerId: String): List<WalletWithdrawalEntity>
 

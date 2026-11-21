@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.AppDatabase
 import com.example.data.db.UserProfileEntity
 import com.example.data.db.WalletLedgerEntity
+import com.example.data.db.WalletWithdrawalEntity
 import com.example.data.remote.FirebaseService
 import com.example.data.repository.SkillsExchangeRepository
 import com.example.data.repository.SkillsExchangeRepository.CashoutRequestResult
@@ -373,6 +374,47 @@ class WorkerCashoutSecurityTest {
         credit(workerB, 50.0, "healthy-credit")
         assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "healthy-key", workerB) is CashoutRequestResult.RequestRecorded)
         assertTrue(repository.cancelWorkerWithdrawalInternal(id, workerB) is WithdrawalCancelResult.NotAuthorized)
+    }
+
+    @Test
+    fun localCashoutDoesNotUseTruncatedLedger() = runBlocking {
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("first", workerA, "CREDIT", 10000, createdAt = 0))
+        for (i in 1..499) {
+            db.walletLedgerDao().insertEntry(WalletLedgerEntity("entry_$i", workerA, "ADJUSTMENT", 0, createdAt = i.toLong()))
+        }
+        // The 501st row exhausts the balance, but is omitted by the 500-row DAO read.
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("last", workerA, "DEBIT", 10000, createdAt = 500))
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "key", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertTrue(db.walletWithdrawalDao().getWithdrawalsForWorker(workerA).isEmpty())
+    }
+
+    @Test
+    fun localCashoutDoesNotUseTruncatedWithdrawalHistory() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        for (i in 0..200) {
+            db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
+                id = "old_$i", workerId = workerA, amountMinor = 100,
+                destinationMomoNumber = "256772198420", status = if (i == 0) "PENDING" else "CANCELLED",
+                idempotencyKey = "key_$i", createdAt = i.toLong(), updatedAt = i.toLong()
+            ))
+        }
+        // Old active request and old retry key both fall outside the 200-row window.
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "key_0", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "new_key", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertEquals(201, db.walletWithdrawalDao().countWithdrawals(workerA))
+    }
+
+    @Test
+    fun inconsistentOrOverflowingLocalLedgerDoesNotAuthorizeCashout() = runBlocking {
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("max", workerA, "CREDIT", Long.MAX_VALUE))
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("extra", workerA, "CREDIT", 1))
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "key", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertTrue(db.walletWithdrawalDao().getWithdrawalsForWorker(workerA).isEmpty())
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("bad_kind", workerB, "UNKNOWN", 1))
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerB))
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "key2", workerB) is CashoutRequestResult.LocalHistoryUnavailable)
     }
 
     // ---------------------------------------------------------------- PURE CORE

@@ -187,3 +187,18 @@ already overwritten by older migration code. Neither a successful server request
 balances proves that every affected row has been reconciled. A trusted historical record/source and an
 authorized review process must be identified before designing an unquarantine operation. Until then,
 affected local wallets remain disabled and recovery records must not be treated as payment authority.
+
+### Additional implementation discovery — bounded local wallet reads
+
+The historical §1 cashout PASS needs independent re-evaluation. Local cashout previously read at most
+500 oldest ledger rows and 200 newest withdrawals, but treated those bounded results as complete. A
+501st debit could be omitted from the balance, and an older active withdrawal or retry key could be
+omitted from the idempotency gate. The legacy unchecked `Long` sum could also overflow or ignore an
+unknown entry type. These are code-level counterexamples, not evidence of affected production accounts.
+
+The proposed remediation fails local cashout closed when history exceeds either bound, or when ledger
+amounts/types cannot be safely summed; it rechecks the complete bounded balance and limits in the
+write transaction. Local balance reads return unavailable for incomplete or invalid history. This
+conservatively limits local-wallet availability rather than claiming a partial history is authoritative;
+server-wallet operations remain separate. Tests are added but need CI and independent review. VC-08's
+historical reconciliation blocker is not solved by this change.
