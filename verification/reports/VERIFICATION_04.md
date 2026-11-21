@@ -178,3 +178,12 @@ R05 remains closed.
 ### VC-08 implementation in progress (not independently verified)
 
 The v34 work quarantines local wallets when v27→v28 encounters an amount that cannot be converted exactly, retaining its SQLite storage type and original value separately. For databases already upgraded by older releases, those original values cannot be reconstructed; the proposed migration conservatively quarantines wallets with existing local ledger or withdrawal activity when conversion provenance is absent. It does not identify which historical rows were affected. Local balance, statement and withdrawal actions are gated, but there is not yet a verified reconciliation/unquarantine workflow. These changes and their migration tests require CI and independent review; this is not a pass of VC-08 or R04.
+
+### VC-08 reconciliation blocker — authoritative history
+
+`getWallet` provides at most 50 recent server entries and a balance, not a complete transaction-level
+mapping to the pre-server Room ledger and withdrawals. Nor can v28–v33 reconstruct original values
+already overwritten by older migration code. Neither a successful server request nor matching aggregate
+balances proves that every affected row has been reconciled. A trusted historical record/source and an
+authorized review process must be identified before designing an unquarantine operation. Until then,
+affected local wallets remain disabled and recovery records must not be treated as payment authority.

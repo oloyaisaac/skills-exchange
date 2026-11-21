@@ -200,3 +200,27 @@ previous no-data-loss PASS is not established for these inputs; see `verificatio
 §9 and re-evaluate it independently. VC-08 blocks R04: agree a recovery policy, preserve original
 values/types, prevent affected local balances or payouts from being treated as authoritative, and test
 atomic migration and reconciliation. Await the user's policy decision before changing financial outcomes.
+
+### R04 continuation — quarantined wallet reconciliation evidence
+
+PR #36 was merged at `87b1def`; its Android build (44937129567) and CI (44937129634) passed, but
+that does not independently approve R04. The v34 wallet quarantine has no unquarantine path. The
+server `getWallet` endpoint returns at most 50 recent entries and an aggregate balance; its entries
+are not a complete mapping to historical device-local ledger and withdrawal rows. Some v28–v33
+installations have already discarded the original values entirely. Consequently, an aggregate or
+partial statement cannot by itself verify each affected historical amount, reconstruct missing
+originals, or justify clearing quarantine. A trusted source of transaction-level historical records
+and an authorized reconciliation process are needed before implementing such a path; do not infer
+financial amounts from placeholder zeroes or release quarantine merely because a balance matches.
+
+On branch `arena/5365f39c-skills-exchange`, added migration fixtures for v28–v33 with separate
+ledger-only and withdrawal-only accounts and an account with no local history; they assert quarantine,
+preservation of the converted values and foreign-key integrity. Android CI must run these tests; no
+local JDK/Android SDK is available. VC-05 through VC-08 remain open for implementation/independent
+re-review, R04 remains unapproved, and R05 remains closed.
+
+PR Android run 44938781619 on `b2dffae` passed, including the added migration fixture; its backend
+and documentation CI run 44938781623 passed. The separate push-triggered Android run 44938777094
+failed in its JVM unit-test step, but its logs could not be downloaded (EOF) and push runs do not
+publish PR diagnostics, so the failure cause is unknown. The passing PR run does not explain that
+failure; keep it as an unresolved intermittent/CI evidence discrepancy.

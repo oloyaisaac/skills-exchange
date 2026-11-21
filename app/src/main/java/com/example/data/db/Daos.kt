@@ -544,8 +544,8 @@ interface WalletRecoveryDao {
 // AUDIT-W-CASHOUT: Wallet Ledger DAO
 /**
  * Data access for the wallet ledger. The available balance is ALWAYS computed from these rows via
- * `computeAvailableBalance` (never read from a mutable balance field), so the ledger is the sole
- * authoritative source of a worker's funds.
+ * `computeAvailableBalance` (never read from a mutable balance field). This is only a local
+ * record; server cashout decisions use the server wallet. Quarantined local wallets are not usable.
  */
 @Dao
 interface WalletLedgerDao {
