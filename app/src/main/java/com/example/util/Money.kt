@@ -26,7 +26,9 @@ object Money {
     const val MINOR_UNITS_PER_UNIT: Long = 100L
 
     /**
-     * Converts a requested/displayed amount to minor units, rounding to nearest, with ties to even.
+     * Converts a requested/displayed amount to minor units, rounding half away from zero.
+     * This matches the tie policy of the v27→v28 SQLite ROUND migration for binary-exact ties;
+     * binary floating-point inputs near a decimal half remain subject to representation error.
      * Returns null for NaN, ±Infinity or values outside the safe range, so a corrupt or hostile
      * amount can never enter the ledger.
      */
@@ -34,7 +36,8 @@ object Money {
         if (amount.isNaN() || amount.isInfinite()) return null
         val scaled = amount * MINOR_UNITS_PER_UNIT
         if (scaled > MAX_MINOR_UNITS.toDouble() || scaled < MIN_MINOR_UNITS.toDouble()) return null
-        return kotlin.math.round(scaled).toLong()
+        val rounded = if (scaled >= 0.0) kotlin.math.floor(scaled + 0.5) else kotlin.math.ceil(scaled - 0.5)
+        return rounded.toLong()
     }
 
     /** Display/interop conversion back to major units. Never used for arithmetic. */

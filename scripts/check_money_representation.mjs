@@ -52,6 +52,22 @@ export function newestSchema(dir) {
   return { file, version: doc.database.version, entities: doc.database.entities };
 }
 
+/** Fail if the newest export does not match the declared Room database version. */
+export function auditSchemaVersion(schema, source) {
+  const problems = [];
+  const declaration = stripComments(source).match(/@Database\s*\([\s\S]*?\bversion\s*=\s*(\d+)\s*[,)]/);
+  if (!declaration) return ["could not find @Database version in AppDatabase.kt"];
+  const declared = Number(declaration[1]);
+  const filenameVersion = Number.parseInt(schema.file, 10);
+  if (filenameVersion !== schema.version) {
+    problems.push(`schema filename ${schema.file} disagrees with JSON version ${schema.version}`);
+  }
+  if (declared !== schema.version) {
+    problems.push(`AppDatabase version ${declared} does not match newest exported schema ${schema.version}`);
+  }
+  return problems;
+}
+
 /** Money columns in the schema, with the affinity Room will create. */
 export function moneyColumns(entities) {
   const found = [];
@@ -64,7 +80,7 @@ export function moneyColumns(entities) {
   return found;
 }
 
-export function auditSchema({ entities }, quoted = QUOTED_MONEY, mirrors = DISPLAY_MIRRORS) {
+export function auditSchema({ entities, version }, quoted = QUOTED_MONEY, mirrors = DISPLAY_MIRRORS) {
   const problems = [];
   const columns = moneyColumns(entities);
   const seen = new Set(columns.map((column) => column.key));
@@ -78,8 +94,16 @@ export function auditSchema({ entities }, quoted = QUOTED_MONEY, mirrors = DISPL
     );
   }
 
-  for (const key of Object.keys(quoted)) {
+  for (const [key, reason] of Object.entries(quoted)) {
     if (!seen.has(key)) problems.push(`${key}: classified as quoted money but no such column exists`);
+    if (typeof reason !== "string" || !reason.trim()) problems.push(`${key}: missing allowlist reason`);
+  }
+  // v30 deliberately renamed both legacy columns; reject silent reintroduction of the old names.
+  if (version >= 30) {
+    for (const table of ["user_profiles", "service_providers"]) {
+      if (seen.has(`${table}.walletBalance`)) problems.push(`${table}.walletBalance: old name reintroduced`);
+      if (!seen.has(`${table}.walletBalanceDisplay`)) problems.push(`${table}.walletBalanceDisplay: missing legacy column`);
+    }
   }
 
   return problems;
@@ -149,6 +173,14 @@ function selftest() {
     entities: [{ tableName: "t", fields }],
   });
 
+  const dbSource = "@Database(entities = [Foo::class], version = 30, exportSchema = true)";
+  if (auditSchemaVersion({file: "30.json", version: 30}, dbSource).length !== 0 ||
+      auditSchemaVersion({file: "29.json", version: 29}, dbSource).length === 0 ||
+      auditSchemaVersion({file: "30.json", version: 29}, dbSource).length === 0 ||
+      auditSchemaVersion({file: "30.json", version: 30}, "// version = 30").length === 0) {
+    throw new Error("selftest: database version/export mismatch was not detected");
+  }
+
   const clean = schema([
     { columnName: "amountMinor", affinity: "INTEGER" },
     { columnName: "budget", affinity: "REAL" },
@@ -165,6 +197,15 @@ function selftest() {
   const unclassifiedText = auditSchema(schema([{ columnName: "grandTotal", affinity: "TEXT" }]), {});
   if (!unclassifiedText.some((p) => p.includes("not classified"))) {
     throw new Error("selftest: unclassified TEXT money-shaped field was not reported");
+  }
+
+  if (auditSchema(schema([{ columnName: "budget", affinity: "REAL" }]), { "t.budget": "" }, []).length === 0) {
+    throw new Error("selftest: empty allowlist reason was not rejected");
+  }
+  const oldNames = auditSchema({version: 30, entities: [{tableName: "user_profiles", fields: [{columnName: "walletBalance", affinity: "REAL"}]}]}, {}, DISPLAY_MIRRORS);
+  if (!oldNames.some((p) => p.includes("old name reintroduced")) ||
+      !oldNames.some((p) => p.includes("missing legacy column"))) {
+    throw new Error("selftest: v30 legacy column rename was not checked");
   }
 
   const settled = auditSchema(schema([{ columnName: "walletBalance", affinity: "REAL" }]), {});
@@ -208,7 +249,7 @@ function selftest() {
   }
 
   console.log(
-    "Money-representation selftest passed: unclassified REAL/TEXT fields, affinity drift, stale allowlist and direct member access in UI/data fixtures detected."
+    "Money-representation selftest passed: schema version drift, unclassified REAL/TEXT fields, affinity drift, stale allowlist and direct member access in UI/data fixtures detected."
   );
 }
 
@@ -223,7 +264,8 @@ if (process.argv.includes("--selftest")) {
   const files = {};
   for (const file of walk("app/src/main")) files[file] = fs.readFileSync(file, "utf8");
 
-  const problems = [...auditSchema(schema), ...auditMirrorReaders(files)];
+  const databaseSource = fs.readFileSync("app/src/main/java/com/example/data/db/AppDatabase.kt", "utf8");
+  const problems = [...auditSchemaVersion(schema, databaseSource), ...auditSchema(schema), ...auditMirrorReaders(files)];
   if (problems.length > 0) {
     console.error(`Money-representation check failed (${problems.length} problem(s)):`);
     for (const problem of problems) console.error(`  - ${problem}`);

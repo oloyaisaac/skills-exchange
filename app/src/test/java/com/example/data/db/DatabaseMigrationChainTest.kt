@@ -225,6 +225,21 @@ class DatabaseMigrationChainTest {
     }
 
     @Test
+    fun `SQLite migration rounding and wallet conversion agree on binary-exact ties`() {
+        val raw = SQLiteDatabase.create(null)
+        try {
+            for (value in listOf(1.125, -1.125, 1.375, -1.375)) {
+                raw.rawQuery("SELECT CAST(ROUND(? * 100) AS INTEGER)", arrayOf(value.toString())).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(cursor.getLong(0), com.example.util.Money.toMinorUnits(value))
+                }
+            }
+        } finally {
+            raw.close()
+        }
+    }
+
+    @Test
     fun `migration 28 to 29 clears the shared default door PIN and leaves real ones alone`() {
         // R10-P2-01: the migration that created `job_posts` gave `doorstepPin` the literal default
         // '4829'. A row written through it therefore holds a PIN anyone reading this repository knows.

@@ -137,3 +137,14 @@ fractional components whose sum is an integer, negative components, unsafe/overf
 provider call or transaction persistence on rejection. Locally, `npm run build`, all 320 backend tests,
 and the coverage gate passed. This is a fail-closed boundary mitigation, **not** the pending conversion
 of legacy Room/Firestore REAL pricing; VC-05 remains open and R04 remains unapproved.
+
+### Additional R04 implementation — schema drift and rounding
+
+The money guard now checks that the newest export's filename and JSON version match the declared Room
+version, verifies nonempty allowlist reasons, and detects reintroduction of the old balance column
+names after v30. Selftests cover these cases. A separate inconsistency was found: migration 27→28
+uses SQLite `ROUND` (half away from zero), while live `Money.toMinorUnits` used ties-to-even. The live
+conversion now uses half-away rounding; tests cover positive and negative binary-exact ties and compare
+them to SQLite. This changes tie handling for new cashout requests and requires Android CI and independent
+review. Floating-point inputs near decimal ties still have representation limitations; these changes do
+not implement the legacy REAL-field conversion or close VC-05.
