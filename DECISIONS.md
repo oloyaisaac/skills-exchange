@@ -690,7 +690,7 @@ that do not exist (`updateGuarantorReview`, a validator `Outcome` object), so no
 **Decision and current limitations.** Room's wallet ledger and withdrawals use INTEGER `amountMinor`
 (hundredths of a UGX). The local cashout calculation reads ledger entries, not legacy profile balances.
 This is not a claim that all payment, refund, server, or provider paths use this representation.
-Fifteen other money fields and two `walletBalanceDisplay` fields remain REAL in Room v32; `Money.kt` lists
+Fourteen other money fields and two `walletBalanceDisplay` fields remain REAL in Room v33; `Money.kt` lists
 them. Their meanings and writers differ: job creation uses `JobMoney.split`, quote submission directly
 multiplies rate by hours before converting its total to minor units, and demo jobs have literal values. The two legacy balance fields default to
 185.0; a profile setter exists. They are not established to mirror the ledger and must not authorize
@@ -722,7 +722,10 @@ UI asks for a new quote. `MIGRATION_31_32` creates the recovery table for existi
 The recovery record is deleted with its quote. There is no automated re-pricing or restoration of the
 original status; an affected worker must submit a new quote. The remaining REAL fields require additional
 migrations, explicit rounding, preservation of legacy values, and provider/Firestore compatibility.
-Until that work is implemented and independently verified, the single-money-representation criterion
+`MIGRATION_32_33` converts dispute resolution amounts; unrepresentable original values are retained
+in a typed recovery table, the new amount is null, local display marks it for review, and Firestore
+mirroring is skipped. Quote and dispute recovery tables may retain REAL original values; these are
+not authoritative money. Until that work is implemented and independently verified, the single-money-representation criterion
 remains unmet.
 
 ### D-2026-11-20-13 - One story vocabulary, and DONE is only reachable through evidence

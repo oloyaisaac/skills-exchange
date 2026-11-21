@@ -61,3 +61,7 @@ REAL money fields remain, VC-05 is open, and independent re-verification is stil
 **R04 recovery update:** v32 preserves and quarantines unrepresentable old quote values, so those rows no
 longer intentionally block startup; CI 44931956329 passed. No automatic repricing is provided. Fifteen
 other REAL money fields remain; VC-05 remains open and independent review is required.
+
+**R04 dispute implementation update:** v33 converts local dispute resolution values when representable,
+retains exceptional originals for review, and skips unsafe mirrors. Fourteen other money fields remain
+REAL; VC-05 remains open and independent review is required.

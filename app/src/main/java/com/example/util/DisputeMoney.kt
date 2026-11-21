@@ -6,6 +6,8 @@ object DisputeMoney {
 
     fun toFirestoreUgx(amountMinor: Long?): Double? {
         if (amountMinor == null || amountMinor !in -MAX_EXACT_MINOR..MAX_EXACT_MINOR) return null
-        return Money.toMajorUnits(amountMinor)
+        val ugx = Money.toMajorUnits(amountMinor)
+        // Even safe integer minor units can collapse to the same large Double after division.
+        return ugx.takeIf { Money.toMinorUnits(it) == amountMinor }
     }
 }

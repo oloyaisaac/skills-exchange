@@ -10,6 +10,8 @@ class DisputeMoneyTest {
         assertNull(DisputeMoney.toFirestoreUgx(null))
         assertNull(DisputeMoney.toFirestoreUgx(Long.MAX_VALUE))
         assertNull(DisputeMoney.toFirestoreUgx(Long.MIN_VALUE))
+        // This safe integer loses one minor unit if converted to a Double in UGX and back.
+        assertNull(DisputeMoney.toFirestoreUgx(9_007_199_254_740_990L))
     }
 
     @Test

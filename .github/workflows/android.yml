@@ -13,7 +13,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
 
 concurrency:
   group: android-${{ github.ref }}
@@ -74,21 +73,6 @@ jobs:
           name: room-schemas
           path: app/schemas
           if-no-files-found: warn
-
-      # Temporary export channel for v33 Room compiler output; remove after committing the file.
-      - name: Publish v33 schema to PR
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          schema=app/schemas/com.example.data.db.AppDatabase/33.json
-          test -f "$schema"
-          printf 'Room schema 33, generated from commit %s (gzip/base64):\n\n' "$HEAD_SHA" > /tmp/schema-comment.txt
-          gzip -n -c "$schema" | base64 -w0 >> /tmp/schema-comment.txt
-          gh pr comment "$PR_NUMBER" --body-file /tmp/schema-comment.txt
 
       - name: Run JVM unit tests
         run: |

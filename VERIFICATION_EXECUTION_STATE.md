@@ -179,3 +179,16 @@ A local SQLite simulation and Android CI run 44931956329 on `25aea14` passed, in
 and out-of-range recovery cases, v31 upgrade, and the quote acceptance guard. The other fifteen REAL
 money fields still remain; this is not completion of VC-05. R04 remains unapproved pending a separate
 independent verifier; R05 remains closed.
+
+### R04 implementation — dispute resolution migration 32→33
+
+`MIGRATION_32_33` converts representable `disputes.resolutionAmount` values to nullable integer
+`resolutionAmountMinor` and retains unrepresentable SQLite values in `dispute_amount_recovery` with
+their original types. Null prevents a fabricated zero from being mirrored to Firestore and is labelled
+for review in the local UI. The Firestore conversion also refuses values that cannot round-trip through
+a Double exactly. This is not a refund implementation, and there is no automated recovery workflow.
+A local SQLite simulation and Android CI 44934798088 on `e9dee2c` passed migration tests including REAL,
+TEXT, BLOB and out-of-range values; the subsequent rounding-boundary fix and generated schema still
+require CI on their own commit. Fourteen other money fields plus two legacy balance columns remain REAL,
+and the recovery tables intentionally retain original REAL values. VC-05 remains open; none of these
+implementation results are independent approval. R04 remains unapproved and R05 stays closed.

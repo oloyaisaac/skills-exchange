@@ -32,6 +32,9 @@ class MoneyTest {
         assertEquals(-138L, Money.toMinorUnits(-1.375))
         assertEquals(112L, Money.toMinorUnits(1.124))
         assertEquals(-112L, Money.toMinorUnits(-1.124))
+        // Adding 0.5 to these already-integral scaled values changes the odd integer in Double.
+        assertEquals(4_503_599_627_370_497L, Money.toMinorUnits(45_035_996_273_704.97))
+        assertEquals(-4_503_599_627_370_497L, Money.toMinorUnits(-45_035_996_273_704.97))
     }
 
     @Test

@@ -6,14 +6,17 @@ package com.example.util
  * Server-side decisions and provider payloads have their own contracts; this helper does not
  * establish an end-to-end representation or prove all settlement flows use minor units.
  *
- * Room schema v32 still stores these amounts as REAL: job_posts budget, materialsCost, safetyFee,
+ * Room schema v33 still stores these amounts as REAL: job_posts budget, materialsCost, safetyFee,
  * laborRate, laborTotal, materialsSubtotal, platformFee, grandTotal, emergencyAddonAmount,
  * materialAdvanceAmount, calloutFee and recurringNegotiatedRate; job_quotes proposedRate;
- * disputes resolutionAmount; service_providers hourlyRate and walletBalanceDisplay; and
+ * service_providers hourlyRate and walletBalanceDisplay; and
  * user_profiles walletBalanceDisplay. They are legacy fields, not necessarily editable quotes: for
  * example seeded jobs use constants, and job pricing is sent to Firestore where collection code
  * validates and uses it for payment decisions. Quote totals are stored as totalQuoteMinor INTEGER;
  * they are calculated from REAL rate and hours at submission, then rounded once into minor units.
+ * Dispute resolution amounts are stored as nullable resolutionAmountMinor INTEGER; null requires
+ * review, and their original legacy values are retained in dispute_amount_recovery. Quote and dispute
+ * recovery tables may contain original REAL values and are not used as payment authority.
  * The two walletBalanceDisplay columns (named walletBalance before migration 29→30) default to 185.0 and a DAO setter exists; they are not known to
  * be synchronized with the ledger. They must not be used for cashout authorization.
  *
@@ -37,8 +40,12 @@ object Money {
         if (amount.isNaN() || amount.isInfinite()) return null
         val scaled = amount * MINOR_UNITS_PER_UNIT
         if (scaled > MAX_MINOR_UNITS.toDouble() || scaled < MIN_MINOR_UNITS.toDouble()) return null
-        val rounded = if (scaled >= 0.0) kotlin.math.floor(scaled + 0.5) else kotlin.math.ceil(scaled - 0.5)
-        return rounded.toLong()
+        // Adding 0.5 directly can change an already-integral Double above 2^52.
+        // Split integer and fractional parts before rounding so large odd integers stay intact.
+        val magnitude = kotlin.math.abs(scaled)
+        val whole = kotlin.math.floor(magnitude)
+        val rounded = if (magnitude - whole >= 0.5) whole + 1.0 else whole
+        return if (scaled < 0.0) -rounded.toLong() else rounded.toLong()
     }
 
     /** Display/interop conversion back to major units. Never used for arithmetic. */
