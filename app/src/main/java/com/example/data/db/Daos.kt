@@ -141,7 +141,7 @@ interface JobPostDao {
  */
 @Dao
 interface JobQuoteDao {
-    @Query("SELECT * FROM job_quotes WHERE jobId = :jobId ORDER BY totalQuote ASC LIMIT 200")
+    @Query("SELECT * FROM job_quotes WHERE jobId = :jobId ORDER BY totalQuoteMinor ASC LIMIT 200")
     fun getQuotesForJob(jobId: String): Flow<List<JobQuoteEntity>>
 
     @Query("SELECT * FROM job_quotes WHERE workerId = :workerId ORDER BY submittedAt DESC LIMIT 200")

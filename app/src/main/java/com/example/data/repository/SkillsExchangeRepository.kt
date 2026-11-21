@@ -1327,7 +1327,10 @@ class SkillsExchangeRepository(
         }
 
         val quoteId = "quote_${System.currentTimeMillis()}"
-        val totalQuote = proposedRate * proposedHours
+        val totalQuoteMinor = Money.toMinorUnits(proposedRate * proposedHours)
+            ?.takeIf { it in 1L..9_007_199_254_740_991L }
+            ?: return QuoteSubmissionResult.InvalidRate
+        val totalQuote = Money.toMajorUnits(totalQuoteMinor)
         val quote = JobQuoteEntity(
             id = quoteId,
             jobId = jobId,
@@ -1335,7 +1338,7 @@ class SkillsExchangeRepository(
             workerName = workerName,
             proposedRate = proposedRate,
             proposedHours = proposedHours,
-            totalQuote = totalQuote,
+            totalQuoteMinor = totalQuoteMinor,
             notes = notes,
             status = "PENDING"
         )

@@ -555,7 +555,7 @@ data class JobQuoteEntity(
     var workerName: String,
     var proposedRate: Double,
     var proposedHours: Double,
-    var totalQuote: Double,
+    var totalQuoteMinor: Long,
     var notes: String = "",
     var status: String = "PENDING", // "PENDING", "ACCEPTED", "REJECTED", "WITHDRAWN"
     var submittedAt: Long = System.currentTimeMillis(),

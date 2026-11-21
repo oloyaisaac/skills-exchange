@@ -677,7 +677,7 @@ fun QuoteComparisonSheet(
                                 }
                                 Column {
                                     Text("Total", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
-                                    Text("UGX ${"%.0f".format(quote.totalQuote)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
+                                    Text("UGX ${"%.0f".format(com.example.util.Money.toMajorUnits(quote.totalQuoteMinor))}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
                                 }
                             }
 

@@ -28,7 +28,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WalletWithdrawalEntity::class,
         SosIncidentEntity::class
     ],
-    version = 30,
+    version = 31,
     exportSchema = true
 )
 @androidx.room.TypeConverters(TypeConverters::class)
@@ -694,6 +694,31 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
+         * Convert quote totals to integer minor units. Abort the transaction if an old value is
+         * non-numeric, outside the exactly representable range, or has a real fraction of a minor
+         * unit. Existing data is never silently rounded away; affected databases require repair.
+         */
+        val MIGRATION_30_31 = object : Migration(30, 31) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.query(
+                    "SELECT COUNT(*) FROM job_quotes WHERE typeof(totalQuote) NOT IN ('real', 'integer') " +
+                        "OR ABS(totalQuote) >= 90071992547409.0 " +
+                        "OR ROUND(totalQuote * 100.0) / 100.0 != totalQuote"
+                ).use { cursor ->
+                    check(cursor.moveToFirst() && cursor.getLong(0) == 0L) {
+                        "Quote totals cannot be migrated without losing value; repair legacy quotes first"
+                    }
+                }
+                database.execSQL("""CREATE TABLE IF NOT EXISTS `job_quotes_r04_new` (`id` TEXT NOT NULL, `jobId` TEXT NOT NULL, `workerId` TEXT NOT NULL, `workerName` TEXT NOT NULL, `proposedRate` REAL NOT NULL, `proposedHours` REAL NOT NULL, `totalQuoteMinor` INTEGER NOT NULL, `notes` TEXT NOT NULL, `status` TEXT NOT NULL, `submittedAt` INTEGER NOT NULL, `respondedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`jobId`) REFERENCES `job_posts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`workerId`) REFERENCES `service_providers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )""")
+                database.execSQL("""INSERT INTO `job_quotes_r04_new` (`id`, `jobId`, `workerId`, `workerName`, `proposedRate`, `proposedHours`, `totalQuoteMinor`, `notes`, `status`, `submittedAt`, `respondedAt`) SELECT `id`, `jobId`, `workerId`, `workerName`, `proposedRate`, `proposedHours`, CAST(ROUND(`totalQuote` * 100.0) AS INTEGER), `notes`, `status`, `submittedAt`, `respondedAt` FROM `job_quotes`""")
+                database.execSQL("DROP TABLE `job_quotes`")
+                database.execSQL("ALTER TABLE `job_quotes_r04_new` RENAME TO `job_quotes`")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_job_quotes_jobId` ON `job_quotes` (`jobId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_job_quotes_workerId` ON `job_quotes` (`workerId`)")
+            }
+        }
+
+        /**
          * R04-P2-02: every retained migration, in order. `getDatabase` applies this array and the
          * migration test walks it, so a migration cannot exist without being exercised.
          */
@@ -702,7 +727,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19,
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
-            MIGRATION_28_29, MIGRATION_29_30
+            MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31
         )
 
         fun getDatabase(context: Context): AppDatabase {

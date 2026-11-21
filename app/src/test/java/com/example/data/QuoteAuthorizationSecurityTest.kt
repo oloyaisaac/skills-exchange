@@ -166,7 +166,7 @@ class QuoteAuthorizationSecurityTest {
         workerName = "Verified Worker",
         proposedRate = 25000.0,
         proposedHours = 2.0,
-        totalQuote = 50000.0,
+        totalQuoteMinor = 5_000_000L,
         notes = "Can fix today",
         status = status,
         submittedAt = 1000L,
@@ -472,7 +472,7 @@ class QuoteAuthorizationSecurityTest {
         assertEquals("Verified Worker", savedQuote.workerName)
         assertEquals(25000.0, savedQuote.proposedRate, 0.001)
         assertEquals(3.0, savedQuote.proposedHours, 0.001)
-        assertEquals(75000.0, savedQuote.totalQuote, 0.001)
+        assertEquals(7_500_000L, savedQuote.totalQuoteMinor)
         assertEquals("PENDING", savedQuote.status)
 
         // Verify Chat message was inserted with F5 senderId = uid_worker
@@ -485,6 +485,17 @@ class QuoteAuthorizationSecurityTest {
         val notifs = db.notificationDao().getNotificationsForUser("uid_worker").first()
         assertEquals(1, notifs.size)
         assertEquals("NEW_QUOTE", notifs[0].type)
+    }
+
+    @Test
+    fun `quote total is converted to minor units and overflow is refused`() = runBlocking {
+        db.jobPostDao().insertJob(testJob(status = JobStatus.POSTED.value))
+        val overflow = repository.submitQuoteInternal("job_1", "uid_worker", "Worker", 1e300, 2.0, "")
+        assertTrue(overflow is QuoteSubmissionResult.InvalidRate)
+        assertEquals(0, db.jobQuoteDao().getQuotesForJob("job_1").first().size)
+        val success = repository.submitQuoteInternal("job_1", "uid_worker", "Worker", 1.125, 1.0, "")
+        assertTrue(success is QuoteSubmissionResult.Success)
+        assertEquals(113L, db.jobQuoteDao().getQuotesForJob("job_1").first().single().totalQuoteMinor)
     }
 
     @Test

@@ -59,7 +59,7 @@ class CriticalFlowComposeTest {
         workerName = "Elena Rostova",
         proposedRate = 40.0,
         proposedHours = 2.0,
-        totalQuote = 80.0
+        totalQuoteMinor = 8_000L
     )
 
     @Test
