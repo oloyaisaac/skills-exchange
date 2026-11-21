@@ -21,8 +21,8 @@ export interface Quote {
 
 /** Money is whole Uganda shillings: a fractional shilling cannot be collected by the provider. */
 const requireWholeShillings = (value: number, field: string): number => {
-  if (!Number.isInteger(value)) {
-    throw new Error(`${field} must be a whole number of UGX`);
+  if (!Number.isSafeInteger(value)) {
+    throw new Error(`${field} must be a whole number of UGX within the safe integer range`);
   }
   return value;
 };
@@ -37,12 +37,14 @@ export function computeQuote(laborTotal: unknown, materialsSubtotal: unknown): Q
   // R05-P2-03: the fee is rounded ONCE, to a whole shilling, with the same half-up rule the client
   // uses (`CurrencyRegion.roundToWholeShillings`). The total is then the sum of whole components, so
   // it is always collectable and the two sides can never disagree by a shilling.
-  const platformFee = Math.round(labor * PLATFORM_FEE_RATE);
+  const platformFee = Math.floor(labor / 10) + (labor % 10 >= 5 ? 1 : 0);
+  const grandTotal = labor + materials + platformFee;
+  requireWholeShillings(grandTotal, "grandTotal");
   return {
     laborTotal: labor,
     materialsSubtotal: materials,
     platformFee,
-    grandTotal: labor + materials + platformFee,
+    grandTotal,
   };
 }
 

@@ -127,3 +127,13 @@ VC-05 is **not yet closed**: legacy REAL job values are sent to Firestore and us
 pricing decisions; they cannot honestly be claimed never to participate in payment decisions.
 `MIGRATION_30_31` is a proposed, unimplemented conversion. VC-06 and VC-07 changes also await independent
 review. R04 remains not approved; R05 remains closed.
+
+### R04 payment-boundary hardening (implementation, not approval)
+
+Collection and server quote validation now reject fractional, negative, or unsafe-integer quote
+components and unsafe totals before a provider call. The fee calculation uses integer quotient and
+remainder for whole UGX and rejects totals outside JavaScript's safe integer range. New tests cover
+fractional components whose sum is an integer, negative components, unsafe/overflow amounts, and no
+provider call or transaction persistence on rejection. Locally, `npm run build`, all 320 backend tests,
+and the coverage gate passed. This is a fail-closed boundary mitigation, **not** the pending conversion
+of legacy Room/Firestore REAL pricing; VC-05 remains open and R04 remains unapproved.
