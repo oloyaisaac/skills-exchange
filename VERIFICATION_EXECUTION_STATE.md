@@ -165,3 +165,17 @@ checks passed locally with the generated v31 export.
 The other fifteen legacy REAL money fields remain, including job price totals used in Firestore payment
 decisions; VC-05 remains open. VC-06/07 and all migration work still require independent review.
 R04 is not approved and R05 remains closed.
+
+### R04 implementation — legacy quote recovery
+
+The 30→31 migration now preserves unrepresentable values and their original SQLite types/statuses in
+`quote_amount_recovery` instead of aborting startup. Affected quotes are quarantined as
+`AMOUNT_REVIEW_REQUIRED`, cannot be accepted, and are labelled in the UI with a request for a new
+quote; they do not count as pending. Migration 31→32 adds the recovery table to existing v31 databases;
+the compiler-generated v32 schema is committed. The recovery record is deleted with its quote. There is
+no automatic re-pricing or restoration of the original status.
+
+A local SQLite simulation and Android CI run 44931956329 on `25aea14` passed, including real/text/blob
+and out-of-range recovery cases, v31 upgrade, and the quote acceptance guard. The other fifteen REAL
+money fields still remain; this is not completion of VC-05. R04 remains unapproved pending a separate
+independent verifier; R05 remains closed.

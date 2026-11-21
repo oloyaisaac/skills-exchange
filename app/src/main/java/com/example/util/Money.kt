@@ -6,7 +6,7 @@ package com.example.util
  * Server-side decisions and provider payloads have their own contracts; this helper does not
  * establish an end-to-end representation or prove all settlement flows use minor units.
  *
- * Room schema v31 still stores these amounts as REAL: job_posts budget, materialsCost, safetyFee,
+ * Room schema v32 still stores these amounts as REAL: job_posts budget, materialsCost, safetyFee,
  * laborRate, laborTotal, materialsSubtotal, platformFee, grandTotal, emergencyAddonAmount,
  * materialAdvanceAmount, calloutFee and recurringNegotiatedRate; job_quotes proposedRate;
  * disputes resolutionAmount; service_providers hourlyRate and walletBalanceDisplay; and

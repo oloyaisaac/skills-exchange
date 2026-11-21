@@ -57,3 +57,7 @@ all implementation evidence requires independent review. R04 is not approved.
 **R04 quote migration update:** v31 converts `job_quotes.totalQuote` to integer minor units and has CI
 migration tests; non-representable legacy quotes block upgrade pending a recovery path. Fifteen other
 REAL money fields remain, VC-05 is open, and independent re-verification is still required.
+
+**R04 recovery update:** v32 preserves and quarantines unrepresentable old quote values, so those rows no
+longer intentionally block startup; CI 44931956329 passed. No automatic repricing is provided. Fifteen
+other REAL money fields remain; VC-05 remains open and independent review is required.
