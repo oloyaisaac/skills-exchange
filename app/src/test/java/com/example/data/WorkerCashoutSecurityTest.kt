@@ -406,6 +406,18 @@ class WorkerCashoutSecurityTest {
     }
 
     @Test
+    fun unknownWithdrawalStateDoesNotAuthorizeAnotherRequest() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
+            id = "unknown", workerId = workerA, amountMinor = 100,
+            destinationMomoNumber = "256772198420", status = "UNKNOWN",
+            idempotencyKey = "old-key"
+        ))
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "new-key", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerA))
+    }
+
+    @Test
     fun inconsistentOrOverflowingLocalLedgerDoesNotAuthorizeCashout() = runBlocking {
         db.walletLedgerDao().insertEntry(WalletLedgerEntity("max", workerA, "CREDIT", Long.MAX_VALUE))
         db.walletLedgerDao().insertEntry(WalletLedgerEntity("extra", workerA, "CREDIT", 1))

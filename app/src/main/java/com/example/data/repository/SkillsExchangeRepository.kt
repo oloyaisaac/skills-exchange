@@ -3104,6 +3104,7 @@ class SkillsExchangeRepository(
         // 3. Load THIS worker's withdrawals (never another account's) and run the idempotency gate.
         val existing = db.walletWithdrawalDao().getWithdrawalsForWorker(uid)
             .map { WithdrawalSnapshot(it.id, it.workerId, it.amountMinor, it.status, it.idempotencyKey) }
+        if (existing.any { WithdrawalStatus.fromValue(it.status) == null }) return CashoutRequestResult.LocalHistoryUnavailable
         when (val idem = evaluateCashoutIdempotency(existing, key)) {
             is CashoutIdempotencyOutcome.ReuseExisting -> {
                 val reused = db.walletWithdrawalDao().getWithdrawalById(idem.withdrawalId)
@@ -3172,6 +3173,10 @@ class SkillsExchangeRepository(
             // Re-check the active-withdrawal gate INSIDE the transaction to close the race where
             // two concurrent requests both passed the pre-check above.
             val concurrent = db.walletWithdrawalDao().getWithdrawalsForWorkerSync(uid)
+            if (concurrent.any { WithdrawalStatus.fromValue(it.status) == null }) {
+                historyUnavailable = true
+                return@runInTransaction
+            }
             if (concurrent.any { WithdrawalStatus.fromValue(it.status) in ACTIVE_WITHDRAWAL_STATUSES }) {
                 throw java.util.concurrent.CancellationException("active_withdrawal_exists")
             }
