@@ -233,3 +233,10 @@ The branch adds fail-closed caps, checked summation and transaction-time balance
 regression tests. This restricts legacy local cashouts with larger history; it does not change the
 server-authoritative cashout endpoint or implement recovery of quarantined historical values. Local
 Node query/money guards passed; Android compile/tests must be verified in CI.
+
+PR #37 Android run 44942851396 and CI run 44942851263 passed on `9a4e31e`, including the new
+bounded-history and concurrent retry tests. The immediately preceding Android PR run 44942494350 was
+cancelled when a newer commit arrived; this is not a test failure. The earlier push-run failure
+44938777094 remains unexplained as recorded above. R04 is still unapproved: authoritative historical
+transaction records and a reconciliation process have not been identified, VC-05's legacy job-pricing
+issue remains, and a separate independent verifier must re-evaluate the gate. R05 remains closed.
