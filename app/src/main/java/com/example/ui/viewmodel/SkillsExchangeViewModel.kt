@@ -2093,7 +2093,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * `PENDING` after initiation means the RequestToPay was delivered (202) — money has
      * NOT moved and escrow is NOT locked. `SUCCESSFUL` is published only when the
      * `getMoMoCollectionStatus` callable reports the provider-verified state, at which
-     * point the backend has locked escrow. `FAILED` and `NEEDS_ATTENTION` likewise come
+     * point the backend must also report a recorded escrow lock; otherwise the UI needs attention. `FAILED` and `NEEDS_ATTENTION` likewise come
      * from the backend (or from a failed initiation / unverifiable status). No local
      * success or HTTP 202 is ever treated as proof of funds.
      */
@@ -2186,12 +2186,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 )
                 return
             }
-            val phase = mapBackendStatusToPhase(statusResult.status)
+            val phase = mapBackendStatusToPhase(statusResult.status, statusResult.escrowLocked)
             _momoPaymentState.value = MoMoPaymentUiState(
                 phase = phase,
                 transactionRef = statusResult.transactionRef ?: transactionRef,
-                message = statusResult.message
-                    ?: "Payment status: ${statusResult.status}."
+                message = if (statusResult.status.trim().equals("SUCCESSFUL", ignoreCase = true) && !statusResult.escrowLocked) {
+                    "Payment confirmed by the provider, but escrow locking is not recorded. This payment needs attention. Do not retry."
+                } else statusResult.message ?: "Payment status: ${statusResult.status}."
             )
             if (phase != MoMoPaymentPhase.PENDING) return
         }

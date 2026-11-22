@@ -32,15 +32,15 @@ data class MoMoPaymentUiState(
  * Pure mapper from a backend-reported status string to the UI phase. Anything that is
  * not explicitly PENDING, SUCCESSFUL or FAILED — including `UNKNOWN`,
  * `NEEDS_RECONCILIATION`, null and unexpected garbage — degrades to
- * [MoMoPaymentPhase.NEEDS_ATTENTION], never to success.
+ * [MoMoPaymentPhase.NEEDS_ATTENTION], never to success. SUCCESSFUL also requires a
+ * backend-recorded escrow lock; a provider success alone is not a lock.
  */
-fun mapBackendStatusToPhase(status: String?): MoMoPaymentPhase = when (status?.trim()?.uppercase()) {
+fun mapBackendStatusToPhase(status: String?, escrowLocked: Boolean = false): MoMoPaymentPhase = when (status?.trim()?.uppercase()) {
     "PENDING" -> MoMoPaymentPhase.PENDING
-    "SUCCESSFUL" -> MoMoPaymentPhase.SUCCESSFUL
+    "SUCCESSFUL" -> if (escrowLocked) MoMoPaymentPhase.SUCCESSFUL else MoMoPaymentPhase.NEEDS_ATTENTION
     "FAILED" -> MoMoPaymentPhase.FAILED
     else -> MoMoPaymentPhase.NEEDS_ATTENTION
 }
 
-/** An unresolved or already successful payment must not offer another initiation. */
-fun mayInitiateMoMoPayment(state: MoMoPaymentUiState?): Boolean =
-    state == null || state.phase == MoMoPaymentPhase.FAILED
+/** A recorded attempt needs backend reconciliation before another local initiation. */
+fun mayInitiateMoMoPayment(state: MoMoPaymentUiState?): Boolean = state == null

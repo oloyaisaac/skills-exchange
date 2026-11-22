@@ -286,3 +286,31 @@ failed six Robolectric classes because Maven Central returned HTTP 429 while fet
 Android artifact; its failed-job rerun passed. The push-triggered Android run 45000139755 also passed.
 This is implementation evidence, not independent verification; the non-atomic concurrency probe
 remains a known failure.
+
+### R04 continuation — collection reservation prototype
+
+`arena/7dd6a760-skills-exchange` proposes a Firestore transaction to revalidate the job, check legacy
+unresolved transactions, create a PENDING record and set an immutable per-job active marker before
+provider contact. Proposed Firestore rules freeze payment-relevant fields while that marker exists.
+The injected-fake probe now returns one provider call; real Firestore emulator concurrency tests and
+Android CI must run. Markers have no automatic clearing, including on confirmed failure, so an
+unimplemented authorized resolution process is required. Old falsely FAILED transactions and
+confirmation-update races remain unresolved. Rollout ordering matters; nothing is deployed. Wallet
+reconciliation, legacy pricing and independent R04 review remain open.
+
+PR #41 initial backend handler run 45002394629 failed; its diagnostics upload also failed. The
+workflow asserted exactly 19 passing handler tests although the branch added tests; the assertion is
+updated to 22 for the current suite, and a temporary PR diagnostic is enabled to expose any real
+emulator failure. The new reservation also pins the pre-token job price and assignment snapshot and
+adds rollback and changed-price tests. Do not treat the initial red check as resolved until CI passes.
+
+Backend CI 45002524976 on `fdbea82` passed, including 22 handler tests (real Firestore emulator
+reservation concurrency, legacy unresolved and rollback) and Firestore rules tests. The initial
+handler failure's diagnostic could not be published, so its precise cause remains unknown; the
+previous exact-count assertion did not match the expanded suite. The temporary diagnostic permission
+and step have been removed. Android verification and independent review remain required.
+
+Confirmation display now distinguishes provider success from a recorded escrow lock: unsuccessful
+locking is shown as needs-attention and recorded prior locks are reported as historical, not as proof
+of current escrow funds. This does not fix non-atomic confirmation status writes or recovery of a
+success persisted before locking. Backend coverage tests passed locally; Android CI remains required.

@@ -67,6 +67,7 @@ function eligibleJob(overrides = {}) {
 function makeDeps(overrides = {}) {
   const calls = { getJob: 0, requestToPay: 0, persist: [], token: 0, findPending: 0 };
   const job = "job" in overrides ? overrides.job : eligibleJob();
+  let reservation = null;
   const deps = {
     randomUuid: () => "11111111-2222-3333-4444-555555555555",
     now: () => 1_700_000_000_000,
@@ -92,6 +93,21 @@ function makeDeps(overrides = {}) {
     },
     async persistTransaction(record) {
       calls.persist.push(record);
+    },
+    async reserveCollection(input, transactionId, providerReferenceId, now, expectedJob) {
+      const validation = validateCollectionInput({ job, callerUid: input.callerUid,
+        requestedAmountUgx: input.requestedAmountUgx, clientPhone: input.clientPhone });
+      if (!validation.ok) return validation;
+      const fields = ["postedByUid", "assignedProviderId", "assignedProviderUid", "status", "escrowStatus", "grandTotal", "budget", "laborTotal", "materialsSubtotal", "platformFee", "momoPhoneNumber", "currency"];
+      if (fields.some(key => !Object.is(job[key], expectedJob[key]))) return { ok: false, error: { code: "amount_mismatch", message: "Changed" } };
+      if (reservation) return { ok: false, error: { code: "duplicate_request", message: "Already reserved", transactionId: reservation } };
+      reservation = transactionId;
+      try {
+        await deps.persistTransaction({ transactionId, provider: "MTN_MOMO", providerReferenceId,
+          jobId: input.jobId, clientUid: input.callerUid, amount: validation.amountUgx,
+          currency: "UGX", status: "PENDING", createdAt: now });
+      } catch (error) { reservation = null; throw error; }
+      return validation;
     }
   };
   return { deps, calls };
@@ -307,6 +323,34 @@ test("a sequential retry after an ambiguous provider outcome reuses the unresolv
   assert.equal(second.error.code, "duplicate_request");
   assert.equal(second.error.transactionId, first.error.transactionId);
   assert.equal(calls.requestToPay, 1);
+});
+
+test("a changed job amount is revalidated before reservation and provider contact", async () => {
+  const job = eligibleJob();
+  const { deps, calls } = makeDeps({ job });
+  deps.acquireToken = async () => { job.grandTotal = 1; return { ok: true, token: "t" }; };
+  const result = await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID,
+    requestedAmountUgx: 50000, env: SANDBOX_ENV }, deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "amount_mismatch");
+  assert.equal(calls.requestToPay, 0);
+  assert.equal(calls.persist.length, 0);
+});
+
+test("a changed split without a client amount is rejected before provider contact", async () => {
+  const job = eligibleJob({ laborTotal: 50000, materialsSubtotal: 0, platformFee: 5000, grandTotal: 55000 });
+  const { deps, calls } = makeDeps({ job });
+  deps.acquireToken = async () => {
+    job.laborTotal = 40000;
+    job.materialsSubtotal = 11000;
+    job.platformFee = 4000;
+    return { ok: true, token: "t" };
+  };
+  const result = await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "amount_mismatch");
+  assert.equal(calls.requestToPay, 0);
+  assert.equal(calls.persist.length, 0);
 });
 
 test("202 never produces a SUCCESSFUL transaction record", async () => {

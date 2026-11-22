@@ -1,3 +1,4 @@
+import { reserveCollectionTransaction } from "./collectionReservation";
 /**
  * R14-P2-04: the v1 handler API, imported from the v1 entry point.
  *
@@ -359,12 +360,8 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
         return { networkError: true as const, timeout, error: e?.message || "Provider request failed." };
       }
     },
-    async persistTransaction(record: CollectionTransactionRecord) {
-      await db.collection("momo_transactions").doc(record.transactionId).set({
-        ...record,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-    },
+    reserveCollection: (input, transactionId, providerReferenceId, now, expectedJob) =>
+      reserveCollectionTransaction(db, input, transactionId, providerReferenceId, now, expectedJob),
   };
 
   const result = await initiateCollection(

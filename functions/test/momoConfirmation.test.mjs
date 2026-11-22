@@ -241,8 +241,29 @@ test("3+12. verified provider SUCCESSFUL locks escrow exactly once", async () =>
   const again = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
   assert.equal(again.ok, true);
   assert.equal(again.status, "SUCCESSFUL");
-  assert.equal(again.escrowLocked, false);
+  assert.equal(again.escrowLocked, true);
   assert.equal(calls.locks.length, 1, "escrow must be locked exactly once");
+});
+
+test("provider success without an escrow lock is reported as needing attention", async () => {
+  const { deps } = makeDeps({ provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "UGX" } });
+  deps.lockEscrow = async () => ({ locked: false, reason: "amount_mismatch" });
+  const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
+  assert.equal(out.status, "SUCCESSFUL");
+  assert.equal(out.escrowLocked, false);
+  assert.match(out.message, /needs attention/i);
+  assert.doesNotMatch(out.message, /funds are locked/i);
+  const replay = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
+  assert.equal(replay.escrowLocked, false);
+  assert.match(replay.message, /needs attention/i);
+});
+
+test("a concurrent already-locked result reports historical lock truthfully", async () => {
+  const { deps } = makeDeps({ provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "UGX" } });
+  deps.lockEscrow = async () => ({ locked: false, reason: "already_locked" });
+  const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
+  assert.equal(out.escrowLocked, true);
+  assert.match(out.message, /previously locked/i);
 });
 
 test("8. duplicate webhook is idempotent — second run does not query the provider or update", async () => {

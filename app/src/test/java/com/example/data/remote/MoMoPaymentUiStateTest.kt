@@ -7,7 +7,7 @@ import org.junit.Test
  * PAY-002: the Android UI may only ever display payment phases the TRUSTED backend
  * reported. These tests pin the pure mapper that turns a backend status string into
  * the UI phase, with the fail-closed rule at its centre: anything that is not
- * explicitly PENDING, SUCCESSFUL or FAILED — including the backend's own UNKNOWN and
+ * explicitly PENDING, SUCCESSFUL with a recorded lock, or FAILED — including the backend's own UNKNOWN and
  * NEEDS_RECONCILIATION, null, and unexpected garbage — maps to NEEDS_ATTENTION and
  * NEVER to success.
  */
@@ -20,7 +20,13 @@ class MoMoPaymentUiStateTest {
 
     @Test
     fun `backend SUCCESSFUL maps to SUCCESSFUL`() {
-        assertEquals(MoMoPaymentPhase.SUCCESSFUL, mapBackendStatusToPhase("SUCCESSFUL"))
+        assertEquals(MoMoPaymentPhase.SUCCESSFUL, mapBackendStatusToPhase("SUCCESSFUL", escrowLocked = true))
+    }
+
+    @Test
+    fun `provider success without recorded escrow lock needs attention`() {
+        assertEquals(MoMoPaymentPhase.NEEDS_ATTENTION, mapBackendStatusToPhase("SUCCESSFUL", escrowLocked = false))
+        assertEquals(MoMoPaymentPhase.NEEDS_ATTENTION, mapBackendStatusToPhase("SUCCESSFUL"))
     }
 
     @Test
@@ -52,7 +58,7 @@ class MoMoPaymentUiStateTest {
     @Test
     fun `mapping is case and whitespace insensitive for the three real states`() {
         assertEquals(MoMoPaymentPhase.PENDING, mapBackendStatusToPhase(" pending "))
-        assertEquals(MoMoPaymentPhase.SUCCESSFUL, mapBackendStatusToPhase("Successful"))
+        assertEquals(MoMoPaymentPhase.SUCCESSFUL, mapBackendStatusToPhase("Successful", escrowLocked = true))
         assertEquals(MoMoPaymentPhase.FAILED, mapBackendStatusToPhase(" FAILED"))
     }
 
@@ -62,6 +68,6 @@ class MoMoPaymentUiStateTest {
         for (phase in listOf(MoMoPaymentPhase.NEEDS_ATTENTION, MoMoPaymentPhase.PENDING, MoMoPaymentPhase.SUCCESSFUL)) {
             assertEquals(false, mayInitiateMoMoPayment(MoMoPaymentUiState(phase, "ref", "message")))
         }
-        assertEquals(true, mayInitiateMoMoPayment(MoMoPaymentUiState(MoMoPaymentPhase.FAILED, "ref", "message")))
+        assertEquals(false, mayInitiateMoMoPayment(MoMoPaymentUiState(MoMoPaymentPhase.FAILED, "ref", "message")))
     }
 }

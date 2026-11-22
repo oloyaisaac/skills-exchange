@@ -282,3 +282,34 @@ in-memory state when the sheet closes. They do not repair earlier incorrectly FA
 still fails with **two provider calls** (now with distinct UUID-derived record IDs). This is not an
 idempotency fix; durable atomic per-job reservation, price consistency through provider initiation,
 unknown-outcome reconciliation and end-to-end tests remain necessary. R04 is not approved.
+
+### Collection single-flight implementation in progress
+
+A proposed Firestore transaction now re-reads and validates the job, checks for unresolved legacy
+collection records, writes a PENDING transaction and sets `activeCollectionId` on the job in the same
+transaction before the provider call. Competing new attempts serialize on that job. Proposed rules
+prevent clients creating or changing the marker and freeze price, payer, assignment and state changes
+while it is set. The injected-fake concurrency probe now passes, and Firestore emulator tests exercise
+competing real reservations and a legacy UNKNOWN record. Emulator and Android CI must verify these
+changes; the fake probe alone does not establish production behavior.
+
+**Availability and historical limits:** There is deliberately no automatic clearing or expiry of the
+marker, even after a provider-confirmed FAILED response. Affected jobs require an authorized resolution
+process that does not yet exist; the payment button does not offer immediate retry for a recorded
+attempt. Older attempts incorrectly recorded FAILED and jobs with incomplete historical records cannot
+be reliably reconstructed by this change. Confirmation-update races and reconciliation are not proved
+fixed. A real rollout would require the protective rules to be deployed before the function starts
+writing markers, and careful coordination with existing clients; no deployment has been made. This is
+not R04 approval, a production-readiness claim, or completion of wallet reconciliation.
+
+### Confirmation presentation correction — implementation, not review
+
+The confirmation core wrote `SUCCESSFUL` before attempting escrow locking and previously returned a
+"funds are locked" message regardless of whether locking succeeded; a later terminal replay also
+returned `escrowLocked=false` even when a prior lock was recorded. The response now distinguishes
+provider success from a recorded lock, and Android maps success without that evidence to
+needs-attention and overrides misleading older-server messages. `escrowLocked` denotes a lock by
+this transaction now or previously, not proof that funds remain locked after release or refund.
+Unit tests cover failed lock, terminal replay and already-locked results. This presentation correction
+is not a transaction-race fix: status writes can still race and success can persist without a lock;
+reconciliation/recovery and independent R04 verification remain open.

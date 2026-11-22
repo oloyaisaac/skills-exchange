@@ -1584,7 +1584,7 @@ fun EscrowAndProofSheet(
                         text = when (mobileMoneyPaymentState?.phase) {
                             MoMoPaymentPhase.PENDING -> "Waiting for confirmation…"
                             MoMoPaymentPhase.SUCCESSFUL -> "Paid — Escrow Locked"
-                            MoMoPaymentPhase.FAILED -> "Retry Payment"
+                            MoMoPaymentPhase.FAILED -> "Payment needs review"
                             MoMoPaymentPhase.NEEDS_ATTENTION -> "Status needs review"
                             null -> "Confirm PIN & Send Payment Request"
                         },
