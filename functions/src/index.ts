@@ -1,5 +1,6 @@
 import { reserveCollectionTransaction } from "./collectionReservation";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
+import { commitSuccessfulConfirmation } from "./confirmationSuccess";
 /**
  * R14-P2-04: the v1 handler API, imported from the v1 entry point.
  *
@@ -66,7 +67,6 @@ import {
   authorizeStatusQuery,
   extractCallbackReferenceHint,
   parseProviderStatusResponse,
-  FUNDED_ESCROW_STATUSES,
 } from "./momoConfirmation";
 import type {
   ConfirmationDeps,
@@ -495,74 +495,6 @@ async function queryMomoProviderStatus(
   }
 }
 
-/**
- * Lock escrow for a CONFIRMED collection, inside a Firestore transaction.
- *
- * Re-reads the authoritative records and verifies, atomically:
- *  - the stored transaction exists, is SUCCESSFUL and is not already escrow-locked
- *    (idempotence: a duplicate confirmation can never double-lock or corrupt);
- *  - the transaction's stored jobId resolves to a real job (binding check);
- *  - the job's trusted amount equals the STORED transaction amount;
- *  - the job's currency equals the stored transaction currency;
- *  - the job's escrow is not already in a funded state.
- * Only then is the job flipped to FUNDS_LOCKED_IN_ESCROW. No payout happens here.
- */
-async function lockEscrowForConfirmedTransaction(
-  record: StoredCollectionRecord
-): Promise<{ locked: boolean; reason: string }> {
-  const outcome = await db.runTransaction(async (t) => {
-    const txRef = db.collection("momo_transactions").doc(record.transactionId);
-    const txSnap = await t.get(txRef);
-    if (!txSnap.exists) return { locked: false, reason: "transaction_missing" };
-    const tx = txSnap.data() || {};
-    if (String(tx.status || "").trim().toUpperCase() !== "SUCCESSFUL") {
-      return { locked: false, reason: "transaction_not_confirmed" };
-    }
-    if (tx.escrowLockedAt) {
-      return { locked: false, reason: "already_locked" };
-    }
-
-    const jobId = String(tx.jobId || "");
-    if (!jobId) return { locked: false, reason: "transaction_missing_job_binding" };
-    const jobRef = db.collection("jobs").doc(jobId);
-    const jobSnap = await t.get(jobRef);
-    if (!jobSnap.exists) return { locked: false, reason: "job_missing" };
-    const job = jobSnap.data() || {};
-
-    // The job's own trusted amount/currency is re-verified against the STORED
-    // transaction — never against anything a client or callback supplied.
-    const jobAmountRaw = job.grandTotal ?? job.budget ?? null;
-    const jobAmount = typeof jobAmountRaw === "number" ? jobAmountRaw : Number(jobAmountRaw);
-    if (!Number.isFinite(jobAmount) || jobAmount !== Number(tx.amount)) {
-      return { locked: false, reason: "amount_mismatch" };
-    }
-    const jobCurrency = String(job.currency || "UGX");
-    if (tx.currency && String(tx.currency) !== jobCurrency) {
-      return { locked: false, reason: "currency_mismatch" };
-    }
-
-    const escrowStatus = String(job.escrowStatus || "");
-    if (FUNDED_ESCROW_STATUSES.includes(escrowStatus)) {
-      return { locked: false, reason: "escrow_already_funded" };
-    }
-
-    const now = admin.firestore.FieldValue.serverTimestamp();
-    t.update(jobRef, {
-      escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
-      escrowLockedByTransactionId: record.transactionId,
-      escrowLockedAt: now,
-      updatedAt: now,
-    });
-    t.update(txRef, { escrowLockedAt: now });
-    return { locked: true, reason: "locked" };
-  });
-
-  if (outcome.locked) {
-    await notifyEscrowLocked(record);
-  }
-  return outcome;
-}
-
 /** In-app notifications for a fresh escrow lock. Uses the authoritative uids only. */
 async function notifyEscrowLocked(record: StoredCollectionRecord): Promise<void> {
   try {
@@ -621,7 +553,11 @@ function buildConfirmationDeps(): ConfirmationDeps {
     queryProviderStatus: (config, token, providerReferenceId) =>
       queryMomoProviderStatus(config, token, providerReferenceId),
     updateTransaction: (stored, patch) => updateConfirmationIfUnchanged(db, stored, patch),
-    lockEscrow: (record: StoredCollectionRecord) => lockEscrowForConfirmedTransaction(record),
+    async commitSuccess(record, patch) {
+      const result = await commitSuccessfulConfirmation(db, record, patch);
+      if (result.applied && result.locked) await notifyEscrowLocked(record);
+      return result;
+    },
   };
 }
 

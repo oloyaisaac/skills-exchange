@@ -22,7 +22,7 @@ export async function reserveCollectionTransaction(
     if (!validation.ok) return validation;
     // A request must not silently change price, split, payer, ownership or state while waiting for
     // provider credentials, even when the optional client amount was absent.
-    const pinnedFields: (keyof JobRecord)[] = ["postedByUid", "assignedProviderId", "assignedProviderUid", "status", "escrowStatus", "grandTotal",
+    const pinnedFields: (keyof JobRecord)[] = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "grandTotal",
       "budget", "laborTotal", "materialsSubtotal", "platformFee", "momoPhoneNumber", "currency"];
     if (pinnedFields.some(key => !Object.is(job?.[key], expectedJob[key]))) {
       return { ok: false, error: { code: "amount_mismatch", message: "Job pricing or state changed; review before retrying." } };

@@ -1,0 +1,58 @@
+import { FieldValue, type Firestore } from "firebase-admin/firestore";
+import { confirmationRevision } from "./confirmationUpdate";
+import { TERMINAL_CONFIRMATION_STATUSES, type StoredCollectionRecord } from "./momoConfirmation";
+import { validateCollectionInput } from "./momoCollection";
+
+export type SuccessCommit =
+  | { applied: false }
+  | { applied: true; locked: boolean; reason: string };
+
+/**
+ * Commit provider success and a valid escrow lock together. When an authoritative job cannot
+ * safely be locked, persist the provider success and explicit reason without claiming a lock.
+ * Legacy attempts lacking the server reservation require manual reconciliation, not an automatic
+ * lock against a job whose price/assignment may have changed since provider contact.
+ */
+export async function commitSuccessfulConfirmation(
+  db: Firestore, stored: StoredCollectionRecord, patch: Record<string, unknown>
+): Promise<SuccessCommit> {
+  if (!stored.revision || patch.status !== "SUCCESSFUL") return { applied: false };
+  const ref = db.collection("momo_transactions").doc(stored.transactionId);
+  return db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || confirmationRevision(snap.updateTime) !== stored.revision) return { applied: false } as const;
+    const payment = snap.data() || {};
+    if (TERMINAL_CONFIRMATION_STATUSES.includes(String(payment.status || "").trim().toUpperCase())) return { applied: false } as const;
+    const jobId = typeof payment.jobId === "string" ? payment.jobId : "";
+    const jobRef = jobId && !jobId.includes("/") ? db.collection("jobs").doc(jobId) : null;
+    const jobSnap = jobRef ? await tx.get(jobRef) : null;
+    const job = jobSnap?.exists ? jobSnap.data() || {} : null;
+
+    let reason = "locked";
+    if (!job || !jobRef) reason = "job_missing";
+    else if (job.activeCollectionId !== stored.transactionId) reason = "reservation_mismatch";
+    else if (job.escrowStatus !== "QUOTE_PENDING") reason = "invalid_escrow_state";
+    else if (payment.currency !== "UGX" || (job.currency != null && job.currency !== "UGX")) reason = "currency_mismatch";
+    else if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0) reason = "invalid_transaction_amount";
+    // The release path can fall back to escrowAmount when no labour split exists.
+    else if (job.laborTotal == null && job.escrowAmount != null &&
+      (!Number.isSafeInteger(job.escrowAmount) || job.escrowAmount <= 0 || job.escrowAmount > payment.amount)) reason = "invalid_escrow_amount";
+    else {
+      // Phone was already validated at initiation, including a possible client fallback. This
+      // fallback keeps that validation independent of phone persistence; amount is still pinned.
+      const valid = validateCollectionInput({ job, callerUid: payment.clientUid,
+        requestedAmountUgx: payment.amount, clientPhone: "256700000001" });
+      if (!valid.ok) reason = `job_${valid.error.code}`;
+    }
+    const locked = reason === "locked";
+    const paymentPatch = { ...patch, lastEscrowLockReason: reason };
+    if (locked && jobRef) {
+      const now = FieldValue.serverTimestamp();
+      tx.update(jobRef, { escrowStatus: "FUNDS_LOCKED_IN_ESCROW", escrowLockedByTransactionId: stored.transactionId,
+        escrowLockedAt: now, updatedAt: now });
+      Object.assign(paymentPatch, { escrowLockedAt: now });
+    }
+    tx.update(ref, paymentPatch as FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData>);
+    return { applied: true, locked, reason } as const;
+  });
+}

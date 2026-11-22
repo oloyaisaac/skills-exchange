@@ -150,6 +150,9 @@ export interface JobRecord {
   postedByUid?: string | null;
   assignedProviderId?: string | null;
   assignedProviderUid?: string | null;
+  assignedProvider?: string | null;
+  assignedWorkerId?: string | null;
+  escrowAmount?: number | null;
   status?: string | null;
   escrowStatus?: string | null;
   grandTotal?: number | null;
@@ -266,6 +269,11 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
     };
   }
   const trustedAmount = trustedAmountRaw;
+  // The payout path uses escrowAmount as a fallback when no labour split exists.
+  if (job.laborTotal == null && job.escrowAmount != null &&
+      (!Number.isSafeInteger(job.escrowAmount) || job.escrowAmount <= 0 || job.escrowAmount > trustedAmount)) {
+    return { ok: false, error: { code: "amount_mismatch", message: "Legacy payable amount must be a positive whole amount no greater than the collection." } };
+  }
 
   if (input.requestedAmountUgx != null && input.requestedAmountUgx !== trustedAmount) {
     return {

@@ -243,6 +243,27 @@ test("a client cannot create or change collection reservations or alter a reserv
   ]) await assertFails(updateDoc(doc(owner, "jobs", "reserved_job"), patch));
 });
 
+test("a recorded escrow lock allows normal transitions but not money or assignment changes", async () => {
+  const owner = as(OWNER, freshAuth());
+  await assertFails(setDoc(doc(owner, "jobs", "forged_locked_marker"), baseJob({
+    status: "REQUESTED", escrowStatus: "QUOTE_PENDING", escrowLockedByTransactionId: "fake",
+  })));
+  await env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), "jobs", "funded_reservation"), baseJob({
+      status: "REQUESTED", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", activeCollectionId: "MOMO-real",
+      escrowLockedByTransactionId: "MOMO-real", escrowLockedAt: 1234,
+    }));
+  });
+  const ref = doc(owner, "jobs", "funded_reservation");
+  for (const patch of [
+    { status: "QUOTED", assignedProvider: "stranger" },
+    { status: "QUOTED", assignedWorkerId: "stranger" },
+    { status: "QUOTED", escrowAmount: 999999 },
+    { status: "QUOTED", escrowLockedByTransactionId: "other" },
+  ]) await assertFails(updateDoc(ref, patch));
+  await assertSucceeds(updateDoc(ref, { status: "QUOTED" }));
+});
+
 test("ownership can never be transferred, and jobs are never deleted from a client", async () => {
   const db = as(OWNER, freshAuth());
   await assertFails(updateDoc(doc(db, "jobs", JOB), { status: "DISPUTED", postedByUid: STRANGER }));

@@ -31,6 +31,7 @@ const {
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
 const { confirmationRevision, updateConfirmationIfUnchanged } = await import("../lib/confirmationUpdate.js");
+const { commitSuccessfulConfirmation } = await import("../lib/confirmationSuccess.js");
 
 const ft = functionsTest({ projectId: PROJECT_ID });
 
@@ -82,6 +83,68 @@ async function reset() {
   await db.recursiveDelete(db.collection("worker_stats"));
   await db.recursiveDelete(db.collection("sosIncidents"));
 }
+
+async function seedConfirmablePayment(id = "atomic-success", jobOverrides = {}, paymentOverrides = {}) {
+  await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+    momoPhoneNumber: "+256700000000", activeCollectionId: id, currency: "UGX", ...jobOverrides });
+  const ref = db.collection("momo_transactions").doc(id);
+  await ref.set({ status: "PENDING", jobId: "job_1", clientUid: "owner_1", amount: 50000,
+    currency: "UGX", providerReferenceId: "provider-1", ...paymentOverrides });
+  const snap = await ref.get();
+  return { ref, record: { transactionId: id, ...snap.data(), revision: confirmationRevision(snap.updateTime) } };
+}
+
+test("provider success and escrow lock commit together with one winner", async () => {
+  await reset();
+  const { ref, record } = await seedConfirmablePayment();
+  const results = await Promise.all(Array.from({ length: 6 }, () =>
+    commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL", lastStatusCheckReason: "provider_confirmed" })));
+  assert.equal(results.filter(r => r.applied && r.locked).length, 1);
+  assert.equal(results.filter(r => !r.applied).length, 5);
+  const payment = await ref.get();
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(payment.get("status"), "SUCCESSFUL");
+  assert.ok(payment.get("escrowLockedAt"));
+  assert.equal(job.get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+  assert.equal(job.get("escrowLockedByTransactionId"), ref.id);
+});
+
+test("invalid or legacy jobs retain provider success without locking escrow", async () => {
+  for (const overrides of [
+    { activeCollectionId: null }, { grandTotal: 1 }, { currency: "USD" },
+    { escrowStatus: "REFUND_PENDING" }, { postedByUid: "stranger" }, { status: "CANCELLED" },
+    { laborTotal: 40000, materialsSubtotal: 10000, platformFee: 0 },
+    { escrowAmount: 50001 },
+  ]) {
+    await reset();
+    const { ref, record } = await seedConfirmablePayment("atomic-success", overrides);
+    const result = await commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL" });
+    assert.equal(result.applied, true);
+    assert.equal(result.locked, false);
+    const payment = await ref.get();
+    assert.equal(payment.get("status"), "SUCCESSFUL");
+    assert.equal(payment.get("escrowLockedAt"), undefined);
+    assert.notEqual(payment.get("lastEscrowLockReason"), "locked");
+    assert.notEqual((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+  }
+});
+
+test("stale success cannot lock a job after the payment record changes", async () => {
+  await reset();
+  const { ref, record } = await seedConfirmablePayment();
+  await ref.update({ status: "FAILED" });
+  assert.deepEqual(await commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL" }), { applied: false });
+  assert.equal((await ref.get()).get("status"), "FAILED");
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "QUOTE_PENDING");
+});
+
+test("a rejected success write cannot partially lock the job", async () => {
+  await reset();
+  const { ref, record } = await seedConfirmablePayment();
+  await assert.rejects(commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL", invalid: undefined }));
+  assert.equal((await ref.get()).get("status"), "PENDING");
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "QUOTE_PENDING");
+});
 
 test("concurrent confirmation results apply at most once to the same snapshot", async () => {
   await reset();

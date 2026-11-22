@@ -34,9 +34,8 @@
  *  4. Terminal states (SUCCESSFUL / FAILED / NEEDS_RECONCILIATION) are immutable from
  *     this path: replays and contradicting later reports are recorded as no-ops, so a
  *     webhook replay can never corrupt a final state.
- *  5. Escrow locking is a separate, idempotent action (`lockEscrow`) that `index.ts`
- *     implements inside a Firestore transaction; this core only *decides* whether it
- *     may be attempted, and always against the STORED record's job binding.
+ *  5. Provider success and an eligible escrow lock are committed in one Firestore
+ *     transaction, against the stored record's job binding and unchanged revision.
  */
 
 import type { MomoConfig } from "./momoCollection";
@@ -311,12 +310,10 @@ export interface ConfirmationDeps {
   ): Promise<ProviderStatusQueryResult>;
   /** Apply only if the record is still the exact non-terminal snapshot used for the query. */
   updateTransaction(stored: StoredCollectionRecord, patch: Record<string, unknown>): Promise<boolean>;
-  /**
-   * Lock escrow for an already-CONFIRMED transaction. MUST be idempotent and MUST
-   * re-verify the job binding, amount, currency and current escrow state inside a
-   * Firestore transaction (implemented in `index.ts`).
-   */
-  lockEscrow(record: StoredCollectionRecord): Promise<{ locked: boolean; reason: string }>;
+  /** Atomically persist provider success and, when eligible, lock escrow. */
+  commitSuccess(stored: StoredCollectionRecord, patch: Record<string, unknown>): Promise<
+    { applied: false } | { applied: true; locked: boolean; reason: string }
+  >;
 }
 
 export interface ConfirmInput {
@@ -388,6 +385,7 @@ export async function verifyAndConfirmCollection(
   const provider = await deps.queryProviderStatus(config, token.token, stored.providerReferenceId);
   const decision = decideConfirmation({ stored, provider });
 
+  let escrow = { locked: false, reason: "not_attempted" };
   if (decision.action !== "none") {
     const patch: Record<string, unknown> = {
       status: decision.newStatus,
@@ -400,18 +398,14 @@ export async function verifyAndConfirmCollection(
     if (provider.kind !== "ok") {
       patch.lastStatusCheckError = provider.kind;
     }
-    const applied = await deps.updateTransaction(stored, patch);
-    if (!applied) {
-      // Never report the stale provider decision or lock based on it. A later check can reload.
+    const result = decision.action === "update_status_and_lock_escrow"
+      ? await deps.commitSuccess(stored, patch)
+      : { applied: await deps.updateTransaction(stored, patch) };
+    if (!result.applied) {
+      // Never report or lock based on a stale provider decision. A later check can reload.
       return { ok: false, error: { code: "internal_error", message: "Payment changed during verification; check its status again. Do not retry payment." } };
     }
-  }
-
-  let escrow = { locked: false, reason: "not_attempted" };
-  if (decision.action === "update_status_and_lock_escrow") {
-    // The decision was made against the STORED record; lockEscrow re-verifies the
-    // job binding/amount/currency/escrow state idempotently inside Firestore.
-    escrow = await deps.lockEscrow(stored);
+    if ("locked" in result) escrow = { locked: result.locked, reason: result.reason };
   }
 
   return {
