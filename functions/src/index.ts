@@ -132,7 +132,6 @@ import {
   decideCashout,
   decideCashoutDestination,
   maskMsisdn,
-  summariseWallet,
   CASHOUT_MIN_UGX,
   CASHOUT_DAILY_LIMIT_UGX,
   CASHOUT_MAX_PER_DAY,
@@ -1083,33 +1082,43 @@ export const getWallet = functions.runWith(callable()).https.onCall(async (data,
     .orderBy("createdAt", "desc")
     .limit(50)
     .get();
+  // Never reconstruct a balance or lifetime totals from the capped recent statement.
+  // Missing/corrupt aggregates require reconciliation, not a fabricated zero or partial sum.
+  const wallet = walletSnap.data() as WalletDoc | undefined;
+  const wholeNonnegative = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  if (!wallet || !wholeNonnegative(wallet.balanceUgx) || !wholeNonnegative(wallet.lifetimeEarnedUgx) ||
+      !wholeNonnegative(wallet.lifetimeWithdrawnUgx)) {
+    throw new functions.https.HttpsError("failed-precondition", "Wallet totals are unavailable and need reconciliation.");
+  }
   const entries: WalletEntry[] = entriesSnap.docs.map((doc) => {
     const entry = doc.data() as Record<string, unknown>;
+    if (!wholeNonnegative(entry.amountUgx) || entry.amountUgx === 0 ||
+        !["EARNING", "RESERVE", "WITHDRAWAL", "REVERSAL", "ADJUSTMENT"].includes(String(entry.kind)) ||
+        (entry.direction !== "CREDIT" && entry.direction !== "DEBIT") ||
+        typeof entry.withdrawable !== "boolean" || !wholeNonnegative(entry.createdAt)) {
+      throw new functions.https.HttpsError("failed-precondition", "Wallet statement needs reconciliation.");
+    }
     return {
-      id: doc.id,
-      uid: String(entry.uid || uid),
-      jobId: (entry.jobId as string | null) ?? null,
-      kind: String(entry.kind || "ADJUSTMENT") as WalletEntry["kind"],
-      amountUgx: Number(entry.amountUgx || 0),
-      direction: String(entry.direction || "CREDIT") === "DEBIT" ? "DEBIT" : "CREDIT",
-      payoutId: (entry.payoutId as string | null) ?? null,
-      withdrawalId: (entry.withdrawalId as string | null) ?? null,
-      description: (entry.description as string | null) ?? null,
-      createdAt: Number(entry.createdAt || 0),
-      withdrawable: entry.withdrawable !== false,
+      id: doc.id, uid, jobId: typeof entry.jobId === "string" ? entry.jobId : null,
+      kind: entry.kind as WalletEntry["kind"], amountUgx: entry.amountUgx,
+      direction: entry.direction, payoutId: typeof entry.payoutId === "string" ? entry.payoutId : null,
+      withdrawalId: typeof entry.withdrawalId === "string" ? entry.withdrawalId : null,
+      description: typeof entry.description === "string" ? entry.description : null,
+      createdAt: entry.createdAt, withdrawable: entry.withdrawable,
     };
   });
-  const summary = summariseWallet(entries);
-  const balanceUgx = Number((walletSnap.data() as WalletDoc | undefined)?.balanceUgx ?? summary.availableUgx);
+  const balanceUgx = wallet.balanceUgx;
 
   const userSnap = await db.collection("users").doc(uid).get();
   const storedMsisdn = String(userSnap.get("momoNumber") || userSnap.get("phone") || "").trim();
 
   return {
     balanceUgx,
-    availableUgx: Math.max(0, balanceUgx),
-    lifetimeEarnedUgx: Number((walletSnap.data() as WalletDoc | undefined)?.lifetimeEarnedUgx ?? summary.creditsUgx),
-    lifetimeWithdrawnUgx: Number((walletSnap.data() as WalletDoc | undefined)?.lifetimeWithdrawnUgx ?? 0),
+    availableUgx: balanceUgx,
+    lifetimeEarnedUgx: wallet.lifetimeEarnedUgx,
+    lifetimeWithdrawnUgx: wallet.lifetimeWithdrawnUgx,
+    statementScope: "recent_only",
     payoutNumberMasked: maskMsisdn(storedMsisdn),
     cashoutMinUgx: CASHOUT_MIN_UGX,
     cashoutDailyLimitUgx: CASHOUT_DAILY_LIMIT_UGX,

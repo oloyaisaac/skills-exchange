@@ -20,6 +20,7 @@ import com.example.data.remote.ServerCashoutResult
 import com.example.data.remote.ServerRefundStatus
 import com.example.data.remote.ServerWalletService
 import com.example.data.remote.ServerWalletSnapshot
+import com.example.data.remote.serverUgxToMinorOrNull
 import com.example.util.CurrencyRegion
 import com.example.util.JobMoney
 import com.example.util.Money
@@ -3228,24 +3229,24 @@ class SkillsExchangeRepository(
     /**
      * The server's wallet: balance, limits and the recent statement.
      *
-     * This is the authoritative balance. The Room ledger below is now only this device's record of
-     * what it last saw — a reinstall no longer erases the payable balance because the server holds
-     * it, and no client can raise its own balance.
+     * This is a separate server aggregate and recent statement, not proof that legacy Room history
+     * has been recovered or reconciled. Local quarantine remains in force.
      */
     suspend fun getServerWallet(): Result<ServerWalletSnapshot> = serverWallet.fetchWallet()
 
     /**
-     * The server-authoritative available balance in MINOR units (1 UGX = 100), or null when the
-     * server cannot be reached. Money decisions must prefer this over [getAvailableWalletBalanceMinor].
+     * Server-reported available balance in MINOR units (1 UGX = 100), or null when unavailable
+     * or not safely representable. It does not prove reconciliation of the local ledger.
      */
     suspend fun getServerAvailableBalanceMinor(): Long? =
-        serverWallet.fetchWallet().getOrNull()?.availableUgx?.let { it * 100 }
+        serverWallet.fetchWallet().getOrNull()?.availableUgx?.let { serverUgxToMinorOrNull(it) }
 
     /**
      * Request a cashout through the server.
      *
      * The amount, the velocity limits, the verified destination and the provider payout are all
-     * decided server-side; [requestId] is the idempotency key so a retried call cannot pay twice.
+     * decided server-side. Server cashouts are currently disabled pending payout safety review;
+     * [requestId] alone does not prove concurrent provider calls are idempotent.
      * The local withdrawal row is mirrored on success so the UI can show the pending request offline.
      */
     suspend fun requestServerWalletCashout(

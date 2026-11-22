@@ -44,7 +44,8 @@ class ServerWalletTest {
                 "kind" to "RESERVE",
                 "amountUgx" to 10_000L,
                 "direction" to "DEBIT",
-                "createdAt" to 1_700_000_100_000L
+                "createdAt" to 1_700_000_100_000L,
+                "withdrawable" to true
             )
         )
     )
@@ -75,7 +76,7 @@ class ServerWalletTest {
 
         // JUnit4 takes the message FIRST; the previous order does not compile.
         assertEquals("a debit must render with a minus sign", -10_000L, reserve.signedAmountUgx)
-        assertTrue("an entry without a flag defaults to spendable", reserve.withdrawable)
+        assertTrue("an explicit spendable flag remains visible", reserve.withdrawable)
     }
 
     @Test
@@ -84,9 +85,27 @@ class ServerWalletTest {
         assertNull(ServerWalletParser.parseWallet("nonsense"))
         assertNull(ServerWalletParser.parseWallet(listOf(1, 2, 3)))
 
-        val empty = ServerWalletParser.parseWallet(emptyMap<String, Any>())
-        assertEquals(0L, empty?.balanceUgx)
-        assertEquals(0L, empty?.availableUgx)
+        assertNull(ServerWalletParser.parseWallet(emptyMap<String, Any>()))
+    }
+
+    @Test
+    fun `wallet parser rejects missing corrupt fractional and unsafe amounts`() {
+        for (bad in listOf<Any>(-1L, 1.5, Double.NaN, Double.POSITIVE_INFINITY, 9_007_199_254_740_992L, "invalid")) {
+            assertNull(ServerWalletParser.parseWallet(walletPayload() + ("balanceUgx" to bad)))
+        }
+        assertNull(ServerWalletParser.parseWallet(walletPayload() - "availableUgx"))
+        assertNull(ServerWalletParser.parseWallet(walletPayload() + ("availableUgx" to 25_001L)))
+        assertNull(ServerWalletParser.parseWallet(walletPayload() + ("entries" to listOf(mapOf("id" to "bad")))))
+        val entries = walletPayload()["entries"] as List<*>
+        val first = entries.first() as Map<*, *>
+        assertNull(ServerWalletParser.parseWallet(walletPayload() + ("entries" to listOf(first - "withdrawable"))))
+    }
+
+    @Test
+    fun `server balance conversion rejects negative and overflowing amounts`() {
+        assertEquals(12_300L, serverUgxToMinorOrNull(123))
+        assertNull(serverUgxToMinorOrNull(-1))
+        assertNull(serverUgxToMinorOrNull(Long.MAX_VALUE / 100L + 1))
     }
 
     @Test

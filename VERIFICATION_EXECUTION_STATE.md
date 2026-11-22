@@ -386,3 +386,9 @@ and Android PR CI 45013284973. Subsequent continuation conservatively reports hi
 FAILED records as needs-reconciliation without changing them, and Android overrides misleading failure
 messages from old servers. The earlier false-FAILED history is not repaired. The new changes require
 emulator and Android CI; R04 remains unapproved and R05 remains closed.
+
+PR #44 continuation proposes server-wallet read hardening: do not derive missing aggregates from the
+50-row statement, reject invalid numeric/statement values, label the statement recent-only, make the
+Android parser fail closed and guard major-to-minor overflow. This may make incomplete historical
+server wallets unavailable, not repair them. It does not establish full history or clear local
+quarantine. Local backend tests passed; emulator and Android CI are required. R04 remains unapproved.

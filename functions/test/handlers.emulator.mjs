@@ -22,6 +22,7 @@ const {
   releaseEscrowToWorker,
   createMoMoPayout,
   requestWalletCashout,
+  getWallet,
   cancelWalletCashout,
   createMoMoMaterialAdvance,
   getMoMoPayoutStatus,
@@ -49,6 +50,7 @@ const callable = {
   release: ft.wrap(releaseEscrowToWorker),
   legacyPayout: ft.wrap(createMoMoPayout),
   cashout: ft.wrap(requestWalletCashout),
+  wallet: ft.wrap(getWallet),
   cancelCashout: ft.wrap(cancelWalletCashout),
   advance: ft.wrap(createMoMoMaterialAdvance),
   payoutStatus: ft.wrap(getMoMoPayoutStatus),
@@ -379,6 +381,46 @@ test("disabled dispute refund leaves the dispute unmodified", async () => {
   assert.equal(dispute.get("status"), "OPEN");
   assert.equal(dispute.get("refundStatus"), undefined);
   assert.equal((await db.collection("refunds").get()).size, 0);
+});
+
+test("wallet never derives an aggregate from the capped recent statement", async () => {
+  await reset();
+  const batch = db.batch();
+  for (let i = 0; i < 51; i++) batch.set(db.collection("wallet_entries").doc(`entry-${i}`), {
+    uid: "worker_1", kind: "ADJUSTMENT", amountUgx: 100, direction: "CREDIT", withdrawable: true, createdAt: i + 1,
+  });
+  await batch.commit();
+  await assert.rejects(callable.wallet({}, WORKER), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /reconciliation/i);
+    return true;
+  });
+  await db.collection("wallets").doc("worker_1").set({ balanceUgx: 123, lifetimeEarnedUgx: 456, lifetimeWithdrawnUgx: 12 });
+  const result = await callable.wallet({}, WORKER);
+  assert.equal(result.balanceUgx, 123);
+  assert.equal(result.lifetimeEarnedUgx, 456);
+  assert.equal(result.entries.length, 50);
+  assert.equal(result.statementScope, "recent_only");
+});
+
+test("wallet rejects malformed aggregates and statement rows rather than inventing values", async () => {
+  await reset();
+  const wallet = db.collection("wallets").doc("worker_1");
+  for (const data of [
+    { balanceUgx: 1 },
+    { balanceUgx: -1, lifetimeEarnedUgx: 0, lifetimeWithdrawnUgx: 0 },
+    { balanceUgx: 1.5, lifetimeEarnedUgx: 0, lifetimeWithdrawnUgx: 0 },
+    { balanceUgx: Number.MAX_SAFE_INTEGER + 1, lifetimeEarnedUgx: 0, lifetimeWithdrawnUgx: 0 },
+  ]) {
+    await wallet.set(data);
+    await assert.rejects(callable.wallet({}, WORKER), error => error.code === "failed-precondition");
+  }
+  await wallet.set({ balanceUgx: 100, lifetimeEarnedUgx: 0, lifetimeWithdrawnUgx: 0 });
+  const entry = db.collection("wallet_entries").doc("invalid-entry");
+  for (const patch of [{ amountUgx: 0 }, { direction: "WRONG" }, { withdrawable: null }, { kind: "BOGUS" }]) {
+    await entry.set({ uid: "worker_1", kind: "ADJUSTMENT", amountUgx: 100, direction: "CREDIT", withdrawable: true, createdAt: 1, ...patch });
+    await assert.rejects(callable.wallet({}, WORKER), error => error.code === "failed-precondition");
+  }
 });
 
 test("disabled cashout leaves the wallet and ledger untouched", async () => {

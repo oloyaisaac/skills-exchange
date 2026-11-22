@@ -8,16 +8,14 @@ import kotlinx.coroutines.tasks.await
 /**
  * R08-P2-02 / R08-P2-07: the callable surface for the server wallet, cashouts and refund status.
  *
- * Every decision is made by the backend: the balance comes from the server ledger, the cashout
- * amount is checked against the server balance and the velocity limits, the payout destination comes
- * from the verified profile, and the provider payout goes through the same disbursement core as the
- * escrow release. The app only reports what the server said.
+ * The server aggregate and bounded recent statement are separate from legacy local wallet history.
+ * They do not prove reconciliation. Server cashout is disabled pending payout safety work.
  */
 class ServerWalletService(
     private val functions: FirebaseFunctions = FirebaseFunctions.getInstance()
 ) {
 
-    /** The worker's authoritative balance, limits and recent statement lines. */
+    /** The server-reported balance, limits and bounded recent statement lines. */
     suspend fun fetchWallet(): Result<ServerWalletSnapshot> = call("getWallet") { data ->
         ServerWalletParser.parseWallet(data)
             ?: throw IllegalStateException("The wallet response could not be read.")
@@ -25,7 +23,7 @@ class ServerWalletService(
 
     /**
      * Request a cashout. [requestId] is the idempotency key: retrying the same request after a
-     * network failure resolves to the same withdrawal instead of paying twice.
+     * network failure is not proof that a transfer did not occur. Cashout is currently disabled.
      */
     suspend fun requestCashout(amountUgx: Long, requestId: String): Result<ServerCashoutResult> {
         require(amountUgx > 0) { "amountUgx must be positive" }
@@ -40,13 +38,13 @@ class ServerWalletService(
         }
     }
 
-    /** Cancel a cashout that is still with us; the server refuses once the provider holds it. */
+    /** Historical cashouts require reconciliation; a missing reference does not prove cancellation is safe. */
     suspend fun cancelCashout(requestId: String): Result<Unit> {
         require(requestId.isNotBlank()) { "requestId is required" }
         return call("cancelWalletCashout", "requestId" to requestId) { Unit }
     }
 
-    /** Provider-verified refund status (R08-P2-07). */
+    /** Refund status; historical outcomes may require reconciliation. */
     suspend fun fetchRefundStatus(refundRef: String): Result<ServerRefundStatus> {
         require(refundRef.isNotBlank()) { "refundRef is required" }
         return call("getRefundStatus", "refundRef" to refundRef) { data ->

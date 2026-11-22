@@ -432,3 +432,18 @@ FAILED from even an older server to needs-attention and replaces misleading fail
 unchanged historical evidence, authorization and older-server UI text. This is conservative display
 and containment, not a determination of whether funds moved, a provider reconciliation procedure, or
 an R04 pass. Backend unit tests passed locally; emulator and Android CI remain required.
+
+### Server-wallet aggregate and parser hardening — implementation in progress
+
+The server `getWallet` fallback previously derived a missing balance and lifetime earnings from at
+most 50 recent entries. That subset cannot establish complete history, and a missing aggregate did not
+mean a zero balance. The proposed handler instead requires present, nonnegative safe-integer server
+aggregates and valid returned statement rows; absent or malformed data is unavailable pending review,
+not replaced with a partial sum. It explicitly labels the statement `recent_only`. Android's wallet
+parser likewise rejects missing, fractional, non-finite, unsafe or malformed values instead of
+fabricating zero, truncating values, dropping invalid rows or assuming an omitted spendable flag.
+Conversion to local hundredths is checked for overflow. Old or incomplete server records may therefore
+make the server wallet unavailable; local quarantine remains separate. These checks do not establish
+that the server aggregate is correct, that ordered/limited statements contain all rows, or that a
+server snapshot reconstructs pre-server local history. No quarantine is cleared. Emulator and Android
+CI plus independent R04 review remain required.
