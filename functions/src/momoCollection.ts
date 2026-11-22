@@ -269,10 +269,13 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
     };
   }
   const trustedAmount = trustedAmountRaw;
-  // The payout path uses escrowAmount as a fallback when no labour split exists.
-  if (job.laborTotal == null && job.escrowAmount != null &&
-      (!Number.isSafeInteger(job.escrowAmount) || job.escrowAmount <= 0 || job.escrowAmount > trustedAmount)) {
-    return { ok: false, error: { code: "amount_mismatch", message: "Legacy payable amount must be a positive whole amount no greater than the collection." } };
+  // The release policy selects labour, then escrowAmount, then budget. For legacy jobs
+  // without labour, validate that exact fallback before asking the provider for money.
+  if (job.laborTotal == null) {
+    const payable = job.escrowAmount ?? job.budget;
+    if (typeof payable !== "number" || !Number.isSafeInteger(payable) || payable <= 0 || payable > trustedAmount) {
+      return { ok: false, error: { code: "amount_mismatch", message: "Legacy payable amount must be a positive whole amount no greater than the collection." } };
+    }
   }
 
   if (input.requestedAmountUgx != null && input.requestedAmountUgx !== trustedAmount) {

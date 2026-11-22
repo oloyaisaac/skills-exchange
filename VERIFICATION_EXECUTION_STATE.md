@@ -341,3 +341,13 @@ reconciliation, rollout and independent R04 review remain unresolved. R05 stays 
 PR #43 implementation commit `374b22d` passed backend CI 45010608499 (including the 29-handler
 Firestore emulator suite and rules suite) and Android PR CI 45010608477. These implementation
 checks do not establish independent R04 approval or resolve the historical/reconciliation blockers.
+
+### R04 continuation — newly identified outbound payout blocker
+
+The offline probe `verification/probes/payout_concurrency.mjs` reproduces two simultaneous payout
+provider calls with different provider references and the same payout document ID; a simulated timeout
+is recorded as terminal `PAYOUT_FAILED`. The cashout path can reverse its debit after initiation or
+status uncertainty, and cancellation can race an in-flight request before a reference is stored.
+These are open, unmitigated money-safety issues, not Firestore/live-provider test results. R04 remains
+unapproved; R05 remains closed. PR #43 also bounds the actual `escrowAmount`/`budget` payout fallback
+for new collection validation, which does not repair historical funded jobs.

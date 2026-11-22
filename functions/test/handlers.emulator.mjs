@@ -114,7 +114,7 @@ test("invalid or legacy jobs retain provider success without locking escrow", as
     { activeCollectionId: null }, { grandTotal: 1 }, { currency: "USD" },
     { escrowStatus: "REFUND_PENDING" }, { postedByUid: "stranger" }, { status: "CANCELLED" },
     { laborTotal: 40000, materialsSubtotal: 10000, platformFee: 0 },
-    { escrowAmount: 50001 },
+    { escrowAmount: 50001 }, { escrowAmount: null, budget: 50001 },
   ]) {
     await reset();
     const { ref, record } = await seedConfirmablePayment("atomic-success", overrides);

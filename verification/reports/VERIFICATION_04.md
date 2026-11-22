@@ -346,3 +346,28 @@ payout fallback and all assignment aliases. The lock reference is server-owned. 
 fallback is bounded before collection and confirmation. Backend tests pass locally; new Firestore
 emulator and rules tests must pass before this implementation is considered verified. This does not
 constitute independent R04 approval or a deployment.
+
+### Additional R04 money-safety blocker: outbound payout uncertainty
+
+Review of `momoDisbursement.ts:submitDisbursement` and `index.ts` found a separate outbound money
+hazard not fixed by the collection reservation: the provider is contacted before the payout record is
+persisted, and duplicate lookup is not atomic. The offline injected-fake diagnostic
+`node verification/probes/payout_concurrency.mjs` produced two provider calls with distinct references
+for one deterministic payout document ID. The Admin persistence uses `.set`, so these outcomes can
+replace the same record. This diagnostic is not a live-provider or Firestore integration test.
+
+A simulated provider initiation timeout is persisted as terminal `PAYOUT_FAILED`; a status-query
+transport error or unrecognized status is also classified `PAYOUT_FAILED`. In the server wallet path,
+`requestWalletCashout` compensates its reservation on an initiation error, while status polling and
+the reconciliation sweep can compensate a cashout classified failed. A timeout or unreachable status
+is not authoritative proof that no payout happened, so that compensation can restore spendable value
+while an external transfer may still occur. `cancelWalletCashout` also treats `PROCESSING` without a
+payout reference as cancellable although the provider request can already be in flight. The current
+sweep only selects `PAYOUT_PENDING`, not these erroneously terminal cases. This is a material open
+money-safety blocker; no payout safety or production-readiness claim is justified. Resolving it needs
+atomic durable reservations across payout paths, uncertainty-preserving state and compensation rules,
+provider-confirmed failure evidence, concurrency tests and reconciliation of historical records.
+
+PR #43 additionally validates the exact legacy payout fallback (`escrowAmount` then `budget`) before
+collection and confirmation. That bound covers newly validated collection jobs only; it does not repair
+historical funded jobs or fix the outbound payout behavior above.

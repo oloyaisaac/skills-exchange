@@ -158,6 +158,10 @@ test("legacy payout fallback cannot exceed the collected amount", () => {
     assert.equal(validateCollectionInput({ job: eligibleJob({ escrowAmount: amount }), callerUid: OWNER_UID }).ok, false);
   }
   assert.equal(validateCollectionInput({ job: eligibleJob({ escrowAmount: 50000 }), callerUid: OWNER_UID }).ok, true);
+  assert.equal(validateCollectionInput({ job: eligibleJob({ budget: 50001 }), callerUid: OWNER_UID }).ok, false);
+  assert.equal(validateCollectionInput({ job: eligibleJob({ budget: null }), callerUid: OWNER_UID }).ok, false);
+  // The release path uses escrowAmount before budget; its selected fallback must be bounded.
+  assert.equal(validateCollectionInput({ job: eligibleJob({ budget: 100000, escrowAmount: 50000 }), callerUid: OWNER_UID }).ok, true);
 });
 
 test("legacy fractional, negative, and unsafe quote amounts cannot initiate collection", async () => {

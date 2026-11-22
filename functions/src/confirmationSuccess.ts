@@ -34,9 +34,6 @@ export async function commitSuccessfulConfirmation(
     else if (job.escrowStatus !== "QUOTE_PENDING") reason = "invalid_escrow_state";
     else if (payment.currency !== "UGX" || (job.currency != null && job.currency !== "UGX")) reason = "currency_mismatch";
     else if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0) reason = "invalid_transaction_amount";
-    // The release path can fall back to escrowAmount when no labour split exists.
-    else if (job.laborTotal == null && job.escrowAmount != null &&
-      (!Number.isSafeInteger(job.escrowAmount) || job.escrowAmount <= 0 || job.escrowAmount > payment.amount)) reason = "invalid_escrow_amount";
     else {
       // Phone was already validated at initiation, including a possible client fallback. This
       // fallback keeps that validation independent of phone persistence; amount is still pinned.
