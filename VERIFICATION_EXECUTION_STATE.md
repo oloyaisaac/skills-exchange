@@ -280,3 +280,9 @@ changes do **not** make the pending lookup atomic: `verification/probes/collecti
 still fails with two provider calls. Crash-before-send can leave a record requiring reconciliation;
 prior incorrectly FAILED records are not repaired. R04, wallet reconciliation and independent review
 remain open; no deployment claim.
+
+PR #40 backend/emulator CI 45000143293 passed on `1685420`. Android PR run 45000143297 initially
+failed six Robolectric classes because Maven Central returned HTTP 429 while fetching an instrumented
+Android artifact; its failed-job rerun passed. The push-triggered Android run 45000139755 also passed.
+This is implementation evidence, not independent verification; the non-atomic concurrency probe
+remains a known failure.
