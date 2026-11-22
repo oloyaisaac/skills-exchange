@@ -248,3 +248,13 @@ these boundaries; local backend build and 322 tests passed. The rules, Android a
 CI, and no rules/functions have been deployed. These changes do not establish atomic protection
 between reading prices and provider collection, repair legacy jobs, remove all REAL columns, or resolve
 wallet reconciliation. R04 remains unapproved and R05 remains closed.
+
+**Safety correction before review:** The proposed status mapping and split mirror above were reverted
+on the same branch after tracing the collection path. `initiateCollection` checks for pending records,
+reads the job, calls the provider, and only then persists a transaction. These operations are not an
+atomic reservation: concurrent calls can pass the pending check, and price or job state can change
+between validation and the provider call. A provider timeout is also recorded as FAILED and reported
+as "Nothing was collected" even though the outcome may be unknown. Enabling a previously rejected
+new-job mirror would broaden exposure before these payment races are resolved. The `Requested` /
+`REQUESTED` mismatch and missing components remain open. The client/server price-pin and payout
+range hardening remain proposed; they do not solve initiation idempotency or unknown provider outcomes.

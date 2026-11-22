@@ -259,3 +259,9 @@ unsafe or fractional amounts. This changes which server payout/fee branch new pr
 see the R04 report and require financial review. Local backend build and 322 tests passed; Android,
 Firestore emulator and handler tests require CI. The historical reconciliation and VC-05 work remain
 open; no deployment or independent approval is claimed.
+
+**Safety correction:** The proposed new-job status mapping and split mirror were reverted before
+review; the collection path has non-atomic idempotency/price checks and treats provider timeouts as
+known failures. Do not broaden the payment path until those outcomes have a safe reservation and
+reconciliation design. The pre-funding price-pin and release range checks remain proposed; the
+status-vocabulary mismatch and omitted pricing components remain unresolved.
