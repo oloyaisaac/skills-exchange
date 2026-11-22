@@ -223,3 +223,7 @@ invalid; it currently does not present a specific pricing error to the user. Reg
 large odd values and non-finite or oversized inputs. This applies only to new local job creation;
 legacy job REAL columns, floating-point input multiplication, Firestore data and other payment paths
 remain and VC-05 is not closed. Android CI and independent verification are required.
+
+The quick-request review now reports invalid price inputs before submission and shows the entered
+budget rather than converting it to an `Int` (which could clamp large values). The repository retains
+its own validation; UI validation is not an authorization boundary. CI must verify this UI change.

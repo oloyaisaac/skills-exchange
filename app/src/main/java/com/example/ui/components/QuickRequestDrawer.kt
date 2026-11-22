@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.remote.TranscribedVoiceJob
+import com.example.util.JobMoney
 import com.example.ui.theme.*
 import java.time.Instant
 import java.time.LocalDate
@@ -473,6 +474,7 @@ fun QuickRequestDrawer(
     var scheduledDate by remember { mutableLongStateOf(0L) }
     var scheduledTime by remember { mutableLongStateOf(0L) }
     var photoUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var pricingError by remember { mutableStateOf(false) }
 
     LaunchedEffect(transcribedVoiceJob) {
         val transcribed = transcribedVoiceJob ?: return@LaunchedEffect
@@ -700,7 +702,7 @@ fun QuickRequestDrawer(
                 ReviewRow("Category", category)
                 ReviewRow("Title", title)
                 ReviewRow("Description", description)
-                ReviewRow("Budget", if (budgetValue != null) "UGX ${budgetValue.toInt()}" else "not set")
+                ReviewRow("Budget", if (budgetValue != null) "UGX $budgetText" else "not set")
                 ReviewRow("Urgency", urgency)
                 ReviewRow("Materials", materialsProvidedBy)
                 ReviewRow("Job type", if (jobType == "RECURRING") "Recurring ($recurringSchedule)" else "One-time")
@@ -708,6 +710,9 @@ fun QuickRequestDrawer(
                     .filter { it.isNotBlank() }.joinToString(", ").ifBlank { "not set" })
                 ReviewRow("Scheduled", if (scheduledAt > 0) "yes" else "as soon as possible")
                 ReviewRow("Photos", "${photoUris.size} selected (not uploaded yet)")
+                if (pricingError) {
+                    Text("Check the budget, hours and rate: the price must be positive and within the supported range.", color = MaterialTheme.colorScheme.error)
+                }
             }
 
             Spacer(Modifier.height(16.dp))
@@ -729,6 +734,11 @@ fun QuickRequestDrawer(
                             step += 1
                         } else {
                             val budget = budgetValue ?: return@Button
+                            if (JobMoney.split(laborHours, laborRate, budget, materialsProvidedBy) == null) {
+                                pricingError = true
+                                return@Button
+                            }
+                            pricingError = false
                             onPostJob(
                                 title,
                                 category,
