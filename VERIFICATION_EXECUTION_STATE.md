@@ -374,3 +374,9 @@ refund refresh is blocked and returns NEEDS_RECONCILIATION: stored providerRefer
 collection reference, yet the old refresh path queried it as if it were a refund. Dispute refund
 resolutions are rejected before mutating the dispute. These are availability-reducing containments,
 not historical fixes; local backend build and 331 tests passed, emulator/Android CI still required.
+
+Further PR #44 containment: the legacy payout-status fallback previously returned payout data without
+checking ownership. A server-side ownership check is proposed. While payouts are disabled, old and new
+payout-status reads return NEEDS_RECONCILIATION without writes, and the scheduled payout sweep is
+paused. Local backend build/331 tests pass; new emulator tests and CI are pending. This does not fix
+historic references or status races and deliberately leaves existing payout outcomes needing review.

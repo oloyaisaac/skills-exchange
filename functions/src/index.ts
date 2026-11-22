@@ -1348,6 +1348,9 @@ export const cancelWalletCashout = functions.runWith(callable()).https.onCall(as
  * could not be read.
  */
 export const reconcilePayments = functions.pubsub.schedule("every 60 minutes").onRun(async () => {
+  // Historical references may have been overwritten and status updates are not atomic.
+  // Do not query, settle, or alter money records until reconciliation is redesigned.
+  if (!OUTBOUND_PAYOUTS_ENABLED) return null;
   const payoutsSnap = await db
     .collection("payouts")
     .where("status", "in", ["PAYOUT_PENDING"])
@@ -1424,6 +1427,7 @@ export const reconcilePayments = functions.pubsub.schedule("every 60 minutes").o
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
   });
   console.log(reportLine(report));
+  return null;
 });
 
 // =====================================================================================
@@ -3729,6 +3733,19 @@ export const getMoMoPayoutStatus = functions.runWith(callable()).https.onCall(as
       );
     }
     const legacyData = legacy.data() as Record<string, unknown>;
+    const legacyJobId = typeof legacyData.jobId === "string" ? legacyData.jobId : "";
+    const legacyJob = legacyJobId && !legacyJobId.includes("/")
+      ? await db.collection("jobs").doc(legacyJobId).get() : null;
+    const authorized = legacyData.clientUid === context.auth.uid || legacyData.releasedBy === context.auth.uid ||
+      (legacyJob?.exists && legacyJob.get("postedByUid") === context.auth.uid);
+    if (!authorized) {
+      throw new functions.https.HttpsError("permission-denied", "You may only query payouts bound to your own account.");
+    }
+    if (!OUTBOUND_PAYOUTS_ENABLED) {
+      return { payoutRef, status: "NEEDS_RECONCILIATION", statusText: "NEEDS_RECONCILIATION",
+        amount: legacyData.amount, reason: "historical_payout_review_required",
+        message: "This payout needs reconciliation; do not assume it succeeded or failed." };
+    }
     const legacyStatus = String(legacyData.status || "").toUpperCase();
     if (legacyStatus === "QUEUED" || legacyStatus === "PENDING") {
       return {
@@ -3765,6 +3782,14 @@ export const getMoMoPayoutStatus = functions.runWith(callable()).https.onCall(as
       "permission-denied",
       "You may only query payouts bound to your own account."
     );
+  }
+
+  // Past failures and even successful references may be incomplete or overwritten. While the
+  // unsafe payout path is disabled, expose no unverified terminal claim and perform no writes.
+  if (!OUTBOUND_PAYOUTS_ENABLED) {
+    return { payoutRef, status: "NEEDS_RECONCILIATION", statusText: "NEEDS_RECONCILIATION",
+      amount: ledger.amount, reason: "historical_payout_review_required",
+      message: "This payout needs reconciliation; do not assume it succeeded or failed." };
   }
 
   // Idempotent fast-path: a terminal stored record returns its final state

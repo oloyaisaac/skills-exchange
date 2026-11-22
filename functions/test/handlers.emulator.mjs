@@ -24,6 +24,8 @@ const {
   requestWalletCashout,
   cancelWalletCashout,
   createMoMoMaterialAdvance,
+  getMoMoPayoutStatus,
+  reconcilePayments,
   createMoMoCollection,
   refundEscrow,
   getRefundStatus,
@@ -48,6 +50,8 @@ const callable = {
   cashout: ft.wrap(requestWalletCashout),
   cancelCashout: ft.wrap(cancelWalletCashout),
   advance: ft.wrap(createMoMoMaterialAdvance),
+  payoutStatus: ft.wrap(getMoMoPayoutStatus),
+  payoutSweep: ft.wrap(reconcilePayments),
   collection: ft.wrap(createMoMoCollection),
   refund: ft.wrap(refundEscrow),
   refundStatus: ft.wrap(getRefundStatus),
@@ -277,6 +281,32 @@ test("the outbound safety gate refuses a release and nothing is marked paid", as
 
   assert.equal((await db.collection("payouts").get()).size, 0, "no provider payout record exists");
   assert.equal((await db.collection("momo_payouts").get()).size, 0, "no legacy payout record is queued either");
+});
+
+test("historical payout status requires ownership and does not assert old outcomes", async () => {
+  await reset();
+  await seedJob();
+  for (const [collection, status] of [["payouts", "PAYOUT_SUCCESSFUL"], ["momo_payouts", "PAYOUT_FAILED"]]) {
+    const ref = db.collection(collection).doc(`history-${collection}`);
+    await ref.set({ payoutId: ref.id, jobId: "job_1", clientUid: "owner_1", releasedBy: "owner_1",
+      workerId: "worker_1", status, amount: 50000, currency: "UGX", providerReferenceId: "old-reference" });
+    await assert.rejects(callable.payoutStatus({ payoutRef: ref.id }, STRANGER), error => error.code === "permission-denied");
+    const result = await callable.payoutStatus({ payoutRef: ref.id }, { auth: { uid: "owner_1" } });
+    assert.equal(result.status, "NEEDS_RECONCILIATION");
+    assert.match(result.message, /do not assume/i);
+    assert.equal((await ref.get()).get("status"), status);
+  }
+});
+
+test("disabled payout sweep leaves pending historical payout and wallet records unchanged", async () => {
+  await reset();
+  const ref = db.collection("payouts").doc("pending-history");
+  await ref.set({ payoutId: ref.id, jobId: "job_1", clientUid: "owner_1", workerId: "worker_1",
+    status: "PAYOUT_PENDING", amount: 50000, currency: "UGX", providerReferenceId: "old", createdAt: 1 });
+  await callable.payoutSweep({});
+  assert.equal((await ref.get()).get("status"), "PAYOUT_PENDING");
+  assert.equal((await db.collection("wallet_entries").get()).size, 0);
+  assert.equal((await db.collection("wallets").get()).size, 0);
 });
 
 test("collection is blocked before reserving or sending money while payouts are unavailable", async () => {

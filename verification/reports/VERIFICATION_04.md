@@ -408,3 +408,15 @@ dispute requesting a refund is blocked before its resolution is written. These r
 remove normal collection and refund functionality; they do not repair past refund records or provide
 manual reconciliation. Existing deployments and in-flight calls remain unaffected until a coordinated
 deployment, which has not occurred. New emulator tests and CI remain required; R04 is not approved.
+
+### Historical payout status containment and authorization
+
+The legacy `momo_payouts` fallback in `getMoMoPayoutStatus` returned data before checking whether the
+caller owned the payout or job. This branch adds an owner/requester check and rejects unbound legacy
+records. While outbound payouts are disabled, both current and legacy status reads return
+NEEDS_RECONCILIATION without changing the records or claiming success/failure, and the automatic
+payout sweep does not query providers or mutate historical payouts/wallets. This deliberately pauses
+routine status updates for existing payouts; it does not establish their actual outcome or repair
+unrecorded provider references. Prior in-flight or old-version writers remain a rollout risk. New
+emulator tests exercise the authorization, no-write status path and disabled sweep. Local backend
+unit/coverage passed; emulator CI and independent R04 review are required.
