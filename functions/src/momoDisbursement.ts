@@ -15,10 +15,8 @@
  *  2. Amount, currency, worker phone, job binding and assigned worker are read
  *     from the *trusted job document*; the provider is never assumed to know
  *     them. A client amount that disagrees is rejected, not overridden.
- *  3. Local `pendingPayouts` is the FIRST idempotency gate (duplicate callable
- *     requests for the same key are rejected with ALREADY_PENDING before any
- *     provider call); the global `payouts` collection is the SECOND gate that
- *     stops a second transfer for a key that is already PENDING or SUCCESSFUL.
+ *  3. Historical duplicate lookups are NOT atomic and do not prevent concurrent transfers.
+ *     Real outbound wiring is disabled until durable reservations and reconciliation are verified.
  *  4. Terminal states PAYOUT_SUCCESSFUL and PAYOUT_FAILED are immutable: a
  *     duplicate request or a contradictory provider status is ignored (no-op).
  *  5. Sandbox-only, fail-closed. `loadPayoutConfig` refuses unless env is
@@ -143,6 +141,8 @@ export interface ProviderPayoutStatusResult {
   error?: string | null;
 }
 export interface PayoutDeps {
+  /** Explicitly false in the real backend until durable payout reservations are implemented. */
+  outboundEnabled: boolean;
   /**
    * Read the stored payout record (lifecycle gate + ledger).
    *
@@ -202,7 +202,7 @@ export async function initiatePayout(
     payeeWorkerId?: string | null;
     /** R08: which money movement this is (defaults to the escrow release). */
     payoutKind?: "RELEASE" | "ADVANCE";
-    /** R08: deterministic payout record id (`PAYOUT-<jobId>`), so a retried release cannot duplicate. */
+    /** Deterministic payout record id; alone it does not prevent concurrent provider calls. */
     payoutId?: string;
   },
   deps: PayoutDeps
@@ -297,6 +297,11 @@ export async function submitDisbursement(
   order: DisbursementOrder,
   deps: PayoutDeps
 ): Promise<InitiateResult> {
+  // The old implementation calls the provider before durably reserving the payout. It remains
+  // available to injected offline tests only; real backend wiring deliberately disables it.
+  if (deps.outboundEnabled !== true) {
+    return { ok: false, error: { code: "config_error", message: "Outbound payouts are temporarily unavailable pending safety review." } };
+  }
   if (!order.clientUid) {
     return { ok: false, error: { code: "unauthenticated", message: "Authentication required to move money." } };
   }
@@ -453,7 +458,8 @@ export async function initiateWithdrawalPayout(
  *   next state;
  * - a provider 200 with status SUCCESSFUL also cross-references
  *   `financialTransactionId`;
- * - a provider 200 with status FAILED means the money never moved;
+ * - a provider 200 with status FAILED records the provider's reported failure; historical
+ *   or conflicting observations still require reconciliation before reversing a reservation;
  * - a provider 404 means the reference is unknown (no record, no transition);
  * - network errors/timeouts/malformed bodies never become SUCCESSFUL;
  * - the stored terminal state re-entry is a no-op (caller guards before calling).
@@ -474,7 +480,7 @@ export function decidePayoutStatus({
   }
 
   if (provider.kind !== "ok") {
-    return { newStatus: "PAYOUT_FAILED", reason: `provider_status_unavailable_${provider.kind}` };
+    return { newStatus: "NEEDS_RECONCILIATION", reason: `provider_status_unavailable_${provider.kind}` };
   }
 
   const providerStatus = (provider.status || "").trim().toUpperCase();
@@ -500,8 +506,8 @@ export function decidePayoutStatus({
     // Provider still working; the client polls again.
     return { newStatus: "PAYOUT_PENDING", reason: "provider_pending" };
   }
-  // Unknown provider status: fail closed, no fabricated success.
-  return { newStatus: "PAYOUT_FAILED", reason: `provider_unknown_status_${providerStatus}` };
+  // Unknown provider status is not evidence that funds did not move.
+  return { newStatus: "NEEDS_RECONCILIATION", reason: `provider_unknown_status_${providerStatus}` };
 }
 
 /**
@@ -680,7 +686,7 @@ export function payoutMessageFor(status: PayoutStatus): string {
     case "PAYOUT_SUCCESSFUL":
       return "The payout was successful. The worker has been paid.";
     case "PAYOUT_FAILED":
-      return "The payout failed. No funds were transferred to the worker.";
+      return "The payout is recorded as failed. Its history needs review before retrying.";
     case "NEEDS_RECONCILIATION":
       return "There is a discrepancy between the provider and the backend. Contact support.";
     default:

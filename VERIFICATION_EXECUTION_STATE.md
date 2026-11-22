@@ -351,3 +351,13 @@ status uncertainty, and cancellation can race an in-flight request before a refe
 These are open, unmitigated money-safety issues, not Firestore/live-provider test results. R04 remains
 unapproved; R05 remains closed. PR #43 also bounds the actual `escrowAmount`/`budget` payout fallback
 for new collection validation, which does not repair historical funded jobs.
+
+### R04 continuation — fail-closed outbound payout containment
+
+`arena/9d111c62-skills-exchange` proposes disabling real outbound payout initiation, including escrow
+release, material advances and server-wallet cashout. PROCESSING cancellation and automatic historical
+cashout compensation are disabled; provider-status uncertainty maps to NEEDS_RECONCILIATION. This is
+an intentional availability loss, not a safe re-enabled payout implementation. The old algorithm is
+still reproducibly unsafe when enabled in an offline fake. Local backend build and unit coverage passed;
+emulator/CI testing, historical reconciliation, rollout safety and independent R04 review are open.
+Nothing has been deployed; R05 remains closed.

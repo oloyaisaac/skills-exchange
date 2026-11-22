@@ -371,3 +371,22 @@ provider-confirmed failure evidence, concurrency tests and reconciliation of his
 PR #43 additionally validates the exact legacy payout fallback (`escrowAmount` then `budget`) before
 collection and confirmation. That bound covers newly validated collection jobs only; it does not repair
 historical funded jobs or fix the outbound payout behavior above.
+
+### Outbound payout fail-closed containment — proposed implementation
+
+The old payout algorithm remains unsafe (the offline probe opts in to it deliberately and still
+reproduces two provider calls). This branch proposes a hard-coded, non-environment-switchable off
+state in the real backend and a shared core guard. It rejects new escrow-release payouts, material
+advance payouts and server-wallet cashouts before provider contact; cashouts are rejected before
+reserving wallet funds and advances before claiming an advance slot. Existing PROCESSING withdrawal
+cancellation is refused even without a payout reference. Cashout status checks and the scheduled sweep
+no longer automatically reverse historical reservations; uncertain/unknown status results are flagged
+NEEDS_RECONCILIATION rather than terminal FAILED. Historic FAILED messages no longer claim that no
+funds moved. This is a deliberate loss of payout/cashout/cancellation availability, not a repaired
+payout workflow. Local-wallet withdrawal behavior is separate.
+
+No deployed system has been changed. Mixed-version deployments and already in-flight calls can still
+execute the older behavior; rollout and operation must prevent that. Historical misclassified payouts,
+manual handling of reserved funds, terminal-state/status writer races, atomic provider reservation and
+an authorized recovery process remain open. The gate must not be enabled until those are fixed and
+independently verified. Backend unit tests pass locally; handler emulator and CI remain required.

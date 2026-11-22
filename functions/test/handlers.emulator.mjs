@@ -21,6 +21,9 @@ import functionsTest from "firebase-functions-test";
 const {
   releaseEscrowToWorker,
   createMoMoPayout,
+  requestWalletCashout,
+  cancelWalletCashout,
+  createMoMoMaterialAdvance,
   fileReport,
   getReportsQueue,
   resolveReport,
@@ -38,6 +41,9 @@ const ft = functionsTest({ projectId: PROJECT_ID });
 const callable = {
   release: ft.wrap(releaseEscrowToWorker),
   legacyPayout: ft.wrap(createMoMoPayout),
+  cashout: ft.wrap(requestWalletCashout),
+  cancelCashout: ft.wrap(cancelWalletCashout),
+  advance: ft.wrap(createMoMoMaterialAdvance),
   // R11-P2-06: the safety callables are exercised through their real handlers too, so the path that
   // runs in production (auth context, Firestore reads and writes, the pure core) is what is tested.
   fileReport: ft.wrap(fileReport),
@@ -76,6 +82,11 @@ async function reset() {
   await db.recursiveDelete(db.collection("users"));
   await db.recursiveDelete(db.collection("momo_payouts"));
   await db.recursiveDelete(db.collection("momo_transactions"));
+  await db.recursiveDelete(db.collection("payouts"));
+  await db.recursiveDelete(db.collection("wallet_withdrawals"));
+  await db.recursiveDelete(db.collection("wallet_entries"));
+  await db.recursiveDelete(db.collection("wallets"));
+  await db.recursiveDelete(db.collection("materialAdvances"));
   await db.recursiveDelete(db.collection("notifications"));
   // R11: the safety collections too, so one test cannot inherit another's rows.
   await db.recursiveDelete(db.collection("reports"));
@@ -236,7 +247,7 @@ test("legacy unresolved records block reservation and a wrong owner learns no re
  * property worth testing here: the handler must refuse, leave the escrow funded and write no payout,
  * rather than the old behaviour of marking the worker paid and queueing a document nobody read.
  */
-test("an unconfigured provider refuses the release and nothing is marked paid", async () => {
+test("the outbound safety gate refuses a release and nothing is marked paid", async () => {
   await reset();
   await seedJob();
 
@@ -244,7 +255,7 @@ test("an unconfigured provider refuses the release and nothing is marked paid", 
     callable.release({ jobId: "job_1", workerId: "worker_1" }, { auth: { uid: "owner_1" } }),
     (error) => {
       assert.equal(error.code, "failed-precondition", "a missing provider configuration is a precondition");
-      assert.match(error.message, /sandbox|MOMO_/i);
+      assert.match(error.message, /temporarily unavailable.*safety review/i);
       return true;
     }
   );
@@ -256,6 +267,46 @@ test("an unconfigured provider refuses the release and nothing is marked paid", 
 
   assert.equal((await db.collection("payouts").get()).size, 0, "no provider payout record exists");
   assert.equal((await db.collection("momo_payouts").get()).size, 0, "no legacy payout record is queued either");
+});
+
+test("disabled cashout leaves the wallet and ledger untouched", async () => {
+  await reset();
+  await db.collection("wallets").doc("worker_1").set({ uid: "worker_1", balanceUgx: 50000 });
+  await assert.rejects(callable.cashout({ amountUgx: 10000, requestId: "request-123" }, WORKER), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /temporarily unavailable/i);
+    return true;
+  });
+  assert.equal((await db.collection("wallets").doc("worker_1").get()).get("balanceUgx"), 50000);
+  assert.equal((await db.collection("wallet_withdrawals").get()).size, 0);
+  assert.equal((await db.collection("wallet_entries").get()).size, 0);
+  assert.equal((await db.collection("payouts").get()).size, 0);
+});
+
+test("cancelling an old processing withdrawal cannot compensate an in-flight payout", async () => {
+  await reset();
+  await db.collection("wallets").doc("worker_1").set({ uid: "worker_1", balanceUgx: 40000 });
+  await db.collection("wallet_withdrawals").doc("old-withdrawal").set({ uid: "worker_1", status: "PROCESSING", amountUgx: 10000 });
+  await assert.rejects(callable.cancelCashout({ withdrawalId: "old-withdrawal" }, WORKER), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /reconciliation/i);
+    return true;
+  });
+  assert.equal((await db.collection("wallets").doc("worker_1").get()).get("balanceUgx"), 40000);
+  assert.equal((await db.collection("wallet_withdrawals").doc("old-withdrawal").get()).get("status"), "PROCESSING");
+  assert.equal((await db.collection("wallet_entries").get()).size, 0);
+});
+
+test("disabled material advance does not claim a slot or make a payout record", async () => {
+  await reset();
+  await seedJob({ materialsSubtotal: 40000 });
+  await assert.rejects(callable.advance({ jobId: "job_1" }, { auth: { uid: "owner_1" } }), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /temporarily unavailable/i);
+    return true;
+  });
+  assert.equal((await db.collection("materialAdvances").get()).size, 0);
+  assert.equal((await db.collection("payouts").get()).size, 0);
 });
 
 test("a retried release still refuses and never creates a second record", async () => {

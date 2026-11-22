@@ -79,7 +79,7 @@ export function decideReconciliation(payout: PayoutView, provider: ProviderView)
       note: "provider confirmed the payout",
     };
   }
-  if (providerStatus === "FAILED" || providerStatus === "REJECTED") {
+  if (providerStatus === "FAILED") {
     return { kind: "SETTLE", status: "PAYOUT_FAILED", walletCreditUgx: 0, note: "provider reports failure" };
   }
   if (providerStatus === "PENDING") {

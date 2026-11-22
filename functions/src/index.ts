@@ -872,6 +872,7 @@ async function performEscrowRelease(
     throw new functions.https.HttpsError(decision.code, decision.message);
   }
   const amountUgx = decision.amount;
+  requireOutboundPayoutsEnabled();
 
   // R08-P2-01: the release now actually disburses. Before this change the worker was marked
   // RELEASED_TO_WORKER and a `momo_payouts` document was written with status QUEUED — and nothing
@@ -1006,8 +1007,8 @@ async function releaseWithdrawalReservation(payout: PayoutRecord): Promise<void>
     if (!snap.exists) return;
     const data = snap.data() as Record<string, unknown>;
     const status = String(data.status || "");
-    // A cashout is PROCESSING while the provider call is in flight and PAYOUT_PENDING once it has a
-    // provider reference; both are reversible, because neither is proof that money moved.
+    // This legacy helper is reachable only after the early cashout gate, which currently blocks all
+    // new requests. PROCESSING/PAYOUT_PENDING alone are NOT proof a transfer did not occur.
     if (status !== "PROCESSING" && status !== "PAYOUT_PENDING") return;
     const uid = String(data.uid || "");
     const amountUgx = Number(data.amountUgx || 0);
@@ -1135,6 +1136,9 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
     throw new functions.https.HttpsError("invalid-argument", "requestId is required so a retry cannot pay twice.");
   }
 
+  // Stop before reserving funds or contacting a provider while outbound payouts are unsafe.
+  requireOutboundPayoutsEnabled();
+
   // The destination is never taken from the request: it comes from the verified profile and must
   // pass the cool-off and allow-list rules.
   const userSnap = await db.collection("users").doc(uid).get();
@@ -1233,8 +1237,8 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
     throw error;
   }
 
-  // The reservation is durable before the provider is called, so a crash here leaves a FAILED
-  // withdrawal that the reversal below (or the reconciliation sweep) compensates — never free money.
+  // This legacy path must not be enabled until provider reservation and recovery are redesigned.
+  // A crash here can leave PROCESSING and does not prove the provider was never contacted.
   const payoutResult = await initiateWithdrawalPayout(
     {
       withdrawalId,
@@ -1294,10 +1298,8 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
 });
 
 /**
- * Cancel a cashout that has not reached the provider yet.
- *
- * Once the provider holds a payout reference, cancelling here would be a lie: the money may already
- * be moving, so the request is refused and the payout must be reconciled instead.
+ * Check a cashout cancellation request. Historical PROCESSING records may already have reached
+ * the provider even without a stored reference, so they require reconciliation, not reversal.
  */
 export const cancelWalletCashout = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -1326,31 +1328,9 @@ export const cancelWalletCashout = functions.runWith(callable()).https.onCall(as
         : "This withdrawal can no longer be cancelled; it is already with the payment provider."
     );
   }
-  if (snap.get("payoutRef")) {
-    throw new functions.https.HttpsError(
-      "failed-precondition",
-      "This withdrawal is already with the payment provider and must be reconciled instead."
-    );
-  }
-  await releaseWithdrawalReservation({
-    payoutId: ref,
-    withdrawalId: ref,
-    jobId: ref,
-    workerId: context.auth.uid,
-    workerMomoNumber: "",
-    amount: Number(snap.get("amountUgx") || 0),
-    currency: "UGX",
-    provider: "MTN_MOMO",
-    status: "PAYOUT_FAILED",
-    clientUid: context.auth.uid,
-    releasedBy: context.auth.uid,
-    transactionId: ref,
-    providerReferenceId: "",
-    reason: "cancelled by the worker",
-    payoutKind: "CASHOUT",
-  });
-  await db.collection(WITHDRAWALS).doc(ref).set({ status: "CANCELLED" }, { merge: true });
-  return { success: true, withdrawalId: ref, status: "CANCELLED" };
+  // A missing payoutRef is not evidence that the provider was never contacted: older
+  // code writes it only after the call. Do not release any existing reservation here.
+  throw new functions.https.HttpsError("failed-precondition", "This withdrawal requires reconciliation before cancellation.");
 });
 
 /**
@@ -1427,11 +1407,9 @@ export const reconcilePayments = functions.pubsub.schedule("every 60 minutes").o
     await db.collection("payouts").doc(payout.payoutId).update(patch);
     if (newStatus === "PAYOUT_SUCCESSFUL") {
       await creditPayoutEarning({ ...payout, status: newStatus });
-    } else if (newStatus === "PAYOUT_FAILED" && payout.payoutKind === "CASHOUT") {
-      await releaseWithdrawalReservation({ ...payout, status: newStatus, reason }).catch((error) => {
-        console.error("reconciliation reversal failed", scrubForLog((error as Error).message));
-      });
     }
+    // Do not auto-reverse historical cashouts: competing status checks and old incorrectly
+    // failed records still require authoritative reconciliation.
   }
 
   await db.collection("reconciliation_reports").add({
@@ -3350,8 +3328,18 @@ function toPayoutRecord(data: Record<string, unknown>): PayoutRecord {
   };
 }
 
+// Fail-closed until outbound reservation, uncertainty and reconciliation are independently verified.
+// This is deliberately not an environment switch: enabling it requires a reviewed code change.
+const OUTBOUND_PAYOUTS_ENABLED = false;
+function requireOutboundPayoutsEnabled(): void {
+  if (!OUTBOUND_PAYOUTS_ENABLED) {
+    throw new functions.https.HttpsError("failed-precondition", "Payouts and cashouts are temporarily unavailable pending safety review.");
+  }
+}
+
 function buildPayoutDeps(): PayoutDeps {
   return {
+    outboundEnabled: OUTBOUND_PAYOUTS_ENABLED,
     randomUuid: () => crypto.randomUUID(),
     now: () => Date.now(),
     async getJob(id: string): Promise<JobRecordPayout | null> {
@@ -3581,6 +3569,7 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
       );
     }
     const advanceAmount = decision.amountUgx;
+    requireOutboundPayoutsEnabled();
 
     // The payee is the worker on the job record, never a number supplied by the caller.
     const workerDoc = await db.collection("users").doc(decision.workerUid).get();
@@ -3797,16 +3786,13 @@ export const getMoMoPayoutStatus = functions.runWith(callable()).https.onCall(as
     await db.collection("payouts").doc(payoutRef).update(patch);
   }
 
-  // R08-P2-02: a provider-confirmed payout becomes one wallet entry, keyed by the payout id, so a
-  // poll and a reconciliation sweep cannot credit the same money twice. A failed payout releases the
-  // reservation a cashout made.
+  // Provider-confirmed success may produce an idempotently keyed wallet entry. Automatic cashout
+  // compensation remains disabled until historical and concurrent status races are reconciled.
   if (newStatus === "PAYOUT_SUCCESSFUL") {
     await creditPayoutEarning({ ...ledger, status: newStatus });
-  } else if (newStatus === "PAYOUT_FAILED" && ledger.payoutKind === "CASHOUT" && ledger.withdrawalId) {
-    await releaseWithdrawalReservation(ledger).catch((error) => {
-      console.error("wallet reversal failed", scrubForLog((error as Error).message));
-    });
   }
+  // Even a provider FAILED observation does not safely reverse a historical reservation while
+  // concurrent status writers and earlier incorrectly FAILED records remain unresolved.
 
   return {
     payoutRef,

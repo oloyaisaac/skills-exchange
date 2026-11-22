@@ -10,6 +10,7 @@ const input = { jobId: 'job', clientUid: 'owner', amountUgx: 100, expectedAmount
 let references = [], persisted = [], sequence = 0, release;
 const barrier = new Promise(resolve => { release = resolve; });
 const deps = {
+  outboundEnabled: true, // Probe the unsafe underlying algorithm; real backend blocks it.
   findPendingPayout: async () => null,
   getJob: async () => ({ postedByUid: 'owner', status: 'COMPLETED', escrowStatus: 'FUNDS_LOCKED_IN_ESCROW',
     laborTotal: 100, assignedWorkerId: 'worker' }),
