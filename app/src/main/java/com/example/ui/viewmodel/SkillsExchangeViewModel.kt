@@ -829,7 +829,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 recurringSchedule = recurringSchedule
             )
             // C2-2 Fix #4 (F4): addJobPost fails closed and returns null when there is no
-            // authenticated Firebase uid. Nothing was persisted, so we must not close the sheet,
+            // authenticated Firebase uid or pricing inputs cannot be represented safely. Nothing was
+            // persisted, so we must not close the sheet,
             // select a "null" job or attempt a Firestore sync.
             if (jobId == null) return@launch
             setQuickRequestOpen(false)
