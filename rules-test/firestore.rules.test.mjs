@@ -223,6 +223,26 @@ test("canonical new request with validated price shape satisfies the create rule
   })));
 });
 
+test("a client cannot create or change collection reservations or alter a reserved job", async () => {
+  const owner = as(OWNER, freshAuth());
+  await assertFails(setDoc(doc(owner, "jobs", "forged_lock"), baseJob({
+    status: "REQUESTED", escrowStatus: "QUOTE_PENDING", activeCollectionId: "forged",
+  })));
+  await assertFails(updateDoc(doc(owner, "jobs", JOB_REQUEST), { status: "QUOTED", activeCollectionId: "forged" }));
+  await env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), "jobs", "reserved_job"), baseJob({
+      status: "REQUESTED", escrowStatus: "QUOTE_PENDING", activeCollectionId: "MOMO-real",
+    }));
+  });
+  for (const patch of [
+    { status: "QUOTED", grandTotal: 1 },
+    { status: "QUOTED", momoPhoneNumber: "+256700000001" },
+    { status: "QUOTED" },
+    { status: "CANCELLED" },
+    { status: "QUOTED", activeCollectionId: "" },
+  ]) await assertFails(updateDoc(doc(owner, "jobs", "reserved_job"), patch));
+});
+
 test("ownership can never be transferred, and jobs are never deleted from a client", async () => {
   const db = as(OWNER, freshAuth());
   await assertFails(updateDoc(doc(db, "jobs", JOB), { status: "DISPUTED", postedByUid: STRANGER }));

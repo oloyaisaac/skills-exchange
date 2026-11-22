@@ -29,6 +29,8 @@ const {
   getSafetyMetrics,
 } = await import("../lib/index.js");
 
+const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
+
 const ft = functionsTest({ projectId: PROJECT_ID });
 
 const callable = {
@@ -71,6 +73,7 @@ async function reset() {
   await db.recursiveDelete(db.collection("jobs"));
   await db.recursiveDelete(db.collection("users"));
   await db.recursiveDelete(db.collection("momo_payouts"));
+  await db.recursiveDelete(db.collection("momo_transactions"));
   await db.recursiveDelete(db.collection("notifications"));
   // R11: the safety collections too, so one test cannot inherit another's rows.
   await db.recursiveDelete(db.collection("reports"));
@@ -78,6 +81,38 @@ async function reset() {
   await db.recursiveDelete(db.collection("worker_stats"));
   await db.recursiveDelete(db.collection("sosIncidents"));
 }
+
+test("concurrent collection reservations serialize on the job and preserve one record", async () => {
+  await reset();
+  await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+    momoPhoneNumber: "+256700000000" });
+  const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
+  const results = await Promise.all(Array.from({ length: 8 }, (_, i) =>
+    reserveCollectionTransaction(db, input, `MOMO-atomic-${i}`, `provider-${i}`, 1234)));
+  assert.equal(results.filter(result => result.ok).length, 1);
+  assert.equal(results.filter(result => !result.ok && result.error.code === "duplicate_request").length, 7);
+  const records = await db.collection("momo_transactions").where("jobId", "==", "job_1").get();
+  assert.equal(records.size, 1);
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(job.get("activeCollectionId"), records.docs[0].id);
+  assert.equal(records.docs[0].get("status"), "PENDING");
+});
+
+test("legacy unresolved records block reservation and a wrong owner learns no reference", async () => {
+  await reset();
+  await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+    momoPhoneNumber: "+256700000000" });
+  await db.collection("momo_transactions").doc("legacy-unknown").set({ jobId: "job_1", status: "UNKNOWN" });
+  const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
+  const blocked = await reserveCollectionTransaction(db, input, "new", "provider", 1234);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.error.code, "duplicate_request");
+  assert.equal(blocked.error.transactionId, "legacy-unknown");
+  const stranger = await reserveCollectionTransaction(db, { ...input, callerUid: "stranger" }, "other", "p2", 1234);
+  assert.equal(stranger.ok, false);
+  assert.equal(stranger.error.code, "not_job_owner");
+  assert.equal((await db.collection("momo_transactions").doc("new").get()).exists, false);
+});
 
 /**
  * R08-P2-01: the release is only a release when the provider accepted it.

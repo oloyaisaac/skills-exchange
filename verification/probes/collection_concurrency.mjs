@@ -1,5 +1,5 @@
 /**
- * Known-failing R04 probe, not wired into CI. Run with Node 22:
+ * R04 orchestration probe, not a substitute for the Firestore transaction test. Run with Node 22:
  *   node verification/probes/collection_concurrency.mjs
  * Two callers race before the fake store contains a pending record. A safe implementation must
  * reserve atomically before issuing RequestToPay and make at most one provider call. No network,
@@ -10,6 +10,7 @@ import { initiateCollection } from '../../functions/src/momoCollection.ts';
 
 let providerCalls = 0;
 let pending = null;
+let reserved = null;
 let reference = 0;
 const records = [];
 const deps = {
@@ -24,7 +25,13 @@ const deps = {
     await new Promise(resolve => setTimeout(resolve, 25));
     return { statusCode: 202 };
   },
-  persistTransaction: async record => { records.push(record); pending = record; },
+  reserveCollection: async (input, transactionId, providerReferenceId) => {
+    if (reserved) return { ok: false, error: { code: 'duplicate_request', message: 'Already reserved', transactionId: reserved } };
+    reserved = transactionId;
+    const record = { transactionId, providerReferenceId, jobId: input.jobId, status: 'PENDING' };
+    records.push(record); pending = record;
+    return { ok: true, amountUgx: 100, payerMsisdn: '256700000001' };
+  },
 };
 const env = {
   MOMO_ENVIRONMENT: 'sandbox', MOMO_BASE_URL: 'https://sandbox.momodeveloper.mtn.com',

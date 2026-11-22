@@ -286,3 +286,14 @@ failed six Robolectric classes because Maven Central returned HTTP 429 while fet
 Android artifact; its failed-job rerun passed. The push-triggered Android run 45000139755 also passed.
 This is implementation evidence, not independent verification; the non-atomic concurrency probe
 remains a known failure.
+
+### R04 continuation — collection reservation prototype
+
+`arena/7dd6a760-skills-exchange` proposes a Firestore transaction to revalidate the job, check legacy
+unresolved transactions, create a PENDING record and set an immutable per-job active marker before
+provider contact. Proposed Firestore rules freeze payment-relevant fields while that marker exists.
+The injected-fake probe now returns one provider call; real Firestore emulator concurrency tests and
+Android CI must run. Markers have no automatic clearing, including on confirmed failure, so an
+unimplemented authorized resolution process is required. Old falsely FAILED transactions and
+confirmation-update races remain unresolved. Rollout ordering matters; nothing is deployed. Wallet
+reconciliation, legacy pricing and independent R04 review remain open.

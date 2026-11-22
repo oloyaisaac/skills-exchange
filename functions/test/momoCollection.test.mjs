@@ -67,6 +67,7 @@ function eligibleJob(overrides = {}) {
 function makeDeps(overrides = {}) {
   const calls = { getJob: 0, requestToPay: 0, persist: [], token: 0, findPending: 0 };
   const job = "job" in overrides ? overrides.job : eligibleJob();
+  let reservation = null;
   const deps = {
     randomUuid: () => "11111111-2222-3333-4444-555555555555",
     now: () => 1_700_000_000_000,
@@ -92,6 +93,19 @@ function makeDeps(overrides = {}) {
     },
     async persistTransaction(record) {
       calls.persist.push(record);
+    },
+    async reserveCollection(input, transactionId, providerReferenceId, now) {
+      const validation = validateCollectionInput({ job, callerUid: input.callerUid,
+        requestedAmountUgx: input.requestedAmountUgx, clientPhone: input.clientPhone });
+      if (!validation.ok) return validation;
+      if (reservation) return { ok: false, error: { code: "duplicate_request", message: "Already reserved", transactionId: reservation } };
+      reservation = transactionId;
+      try {
+        await deps.persistTransaction({ transactionId, provider: "MTN_MOMO", providerReferenceId,
+          jobId: input.jobId, clientUid: input.callerUid, amount: validation.amountUgx,
+          currency: "UGX", status: "PENDING", createdAt: now });
+      } catch (error) { reservation = null; throw error; }
+      return validation;
     }
   };
   return { deps, calls };

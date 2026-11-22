@@ -62,6 +62,6 @@ class MoMoPaymentUiStateTest {
         for (phase in listOf(MoMoPaymentPhase.NEEDS_ATTENTION, MoMoPaymentPhase.PENDING, MoMoPaymentPhase.SUCCESSFUL)) {
             assertEquals(false, mayInitiateMoMoPayment(MoMoPaymentUiState(phase, "ref", "message")))
         }
-        assertEquals(true, mayInitiateMoMoPayment(MoMoPaymentUiState(MoMoPaymentPhase.FAILED, "ref", "message")))
+        assertEquals(false, mayInitiateMoMoPayment(MoMoPaymentUiState(MoMoPaymentPhase.FAILED, "ref", "message")))
     }
 }

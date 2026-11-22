@@ -382,8 +382,8 @@ export interface CollectionDeps {
     config: MomoConfig,
     args: { token: string; referenceId: string; payload: RequestToPayPayload }
   ): Promise<{ statusCode: number } | { networkError: true; timeout: boolean; error: string }>;
-  /** Persist the durable transaction record (Admin SDK write to `momo_transactions`). */
-  persistTransaction(record: CollectionTransactionRecord): Promise<void>;
+  /** Atomically revalidate job, reserve it, and create the record before provider contact. */
+  reserveCollection(input: InitiateInput, transactionId: string, providerReferenceId: string, now: number): Promise<ValidateCollectionResult>;
 }
 
 export interface InitiateInput {
@@ -400,9 +400,9 @@ export interface InitiateInput {
  * Orchestrate a sandbox collection initiation end to end using injected dependencies.
  *
  * Ordering is deliberate: fail-closed config first, then idempotency (before any provider
- * call), then trusted-job validation and token. A PENDING record is persisted before RequestToPay
- * so its reference survives ambiguous transport outcomes. This alone does not make the pending
- * lookup atomic. A non-202 or network error is unverified, not proof that no payment occurred.
+ * call), then trusted-job validation and token. The reservation revalidates the current job and
+ * atomically creates a PENDING record before RequestToPay. A non-202 or network error is unverified,
+ * not proof that no payment occurred. Reservations require a separate resolution workflow.
  */
 export async function initiateCollection(input: InitiateInput, deps: CollectionDeps): Promise<InitiateResult> {
   if (!input.callerUid) {
@@ -452,20 +452,16 @@ export async function initiateCollection(input: InitiateInput, deps: CollectionD
   // 5. Build the RequestToPay with a REAL server-minted reference id (no fabricated ref).
   const providerReferenceId = deps.randomUuid();
   const transactionId = `MOMO-${providerReferenceId}`;
+  // The storage implementation must serialize competing requests and revalidate against the
+  // current job in the same transaction that creates the durable record and freezes the job.
+  const reserved = await deps.reserveCollection(input, transactionId, providerReferenceId, deps.now());
+  if (!reserved.ok) return { ok: false, error: reserved.error };
   const payload = buildRequestToPayPayload({
-    amountUgx: validation.amountUgx,
+    amountUgx: reserved.amountUgx,
     externalId: input.jobId,
-    payerMsisdn: validation.payerMsisdn,
+    payerMsisdn: reserved.payerMsisdn,
     payerMessage: input.payerMessage,
     payeeNote: input.payeeNote,
-  });
-
-  // Persist before provider contact. A failure to persist must prevent the provider call.
-  // Never overwrite this record after the call: an early confirmation could already be terminal.
-  await deps.persistTransaction({
-    transactionId, provider: "MTN_MOMO", providerReferenceId, jobId: input.jobId,
-    clientUid: input.callerUid, amount: validation.amountUgx, currency: MOMO_CURRENCY,
-    status: "PENDING", createdAt: deps.now(),
   });
 
   const rtp = await deps.requestToPay(config, { token: token.token, referenceId: providerReferenceId, payload });

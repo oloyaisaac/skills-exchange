@@ -41,6 +41,5 @@ fun mapBackendStatusToPhase(status: String?): MoMoPaymentPhase = when (status?.t
     else -> MoMoPaymentPhase.NEEDS_ATTENTION
 }
 
-/** An unresolved or already successful payment must not offer another initiation. */
-fun mayInitiateMoMoPayment(state: MoMoPaymentUiState?): Boolean =
-    state == null || state.phase == MoMoPaymentPhase.FAILED
+/** A recorded attempt needs backend reconciliation before another local initiation. */
+fun mayInitiateMoMoPayment(state: MoMoPaymentUiState?): Boolean = state == null
