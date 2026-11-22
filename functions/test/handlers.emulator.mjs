@@ -24,6 +24,10 @@ const {
   requestWalletCashout,
   cancelWalletCashout,
   createMoMoMaterialAdvance,
+  createMoMoCollection,
+  refundEscrow,
+  getRefundStatus,
+  resolveDispute,
   fileReport,
   getReportsQueue,
   resolveReport,
@@ -44,6 +48,10 @@ const callable = {
   cashout: ft.wrap(requestWalletCashout),
   cancelCashout: ft.wrap(cancelWalletCashout),
   advance: ft.wrap(createMoMoMaterialAdvance),
+  collection: ft.wrap(createMoMoCollection),
+  refund: ft.wrap(refundEscrow),
+  refundStatus: ft.wrap(getRefundStatus),
+  dispute: ft.wrap(resolveDispute),
   // R11-P2-06: the safety callables are exercised through their real handlers too, so the path that
   // runs in production (auth context, Firestore reads and writes, the pure core) is what is tested.
   fileReport: ft.wrap(fileReport),
@@ -87,6 +95,8 @@ async function reset() {
   await db.recursiveDelete(db.collection("wallet_entries"));
   await db.recursiveDelete(db.collection("wallets"));
   await db.recursiveDelete(db.collection("materialAdvances"));
+  await db.recursiveDelete(db.collection("refunds"));
+  await db.recursiveDelete(db.collection("disputes"));
   await db.recursiveDelete(db.collection("notifications"));
   // R11: the safety collections too, so one test cannot inherit another's rows.
   await db.recursiveDelete(db.collection("reports"));
@@ -267,6 +277,63 @@ test("the outbound safety gate refuses a release and nothing is marked paid", as
 
   assert.equal((await db.collection("payouts").get()).size, 0, "no provider payout record exists");
   assert.equal((await db.collection("momo_payouts").get()).size, 0, "no legacy payout record is queued either");
+});
+
+test("collection is blocked before reserving or sending money while payouts are unavailable", async () => {
+  await reset();
+  await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+    momoPhoneNumber: "+256700000000" });
+  await assert.rejects(callable.collection({ jobId: "job_1", amountUgx: 50000 }, { auth: { uid: "owner_1" } }), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /collections.*temporarily unavailable/i);
+    return true;
+  });
+  assert.equal((await db.collection("momo_transactions").get()).size, 0);
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(job.get("activeCollectionId"), undefined);
+  assert.equal(job.get("escrowStatus"), "QUOTE_PENDING");
+});
+
+test("legacy admin refund is blocked without creating a refund", async () => {
+  await reset();
+  await seedJob();
+  await db.collection("momo_transactions").doc("legacy-success").set({ jobId: "job_1", status: "SUCCESS", amount: 50000, currency: "UGX", providerReferenceId: "old-ref" });
+  await assert.rejects(callable.refund({ jobId: "job_1", amount: 50000 }, ADMIN), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /Refunds.*temporarily unavailable/i);
+    return true;
+  });
+  assert.equal((await db.collection("refunds").get()).size, 0);
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+});
+
+test("historical refund status does not confuse collection success with refund success", async () => {
+  await reset();
+  await seedJob();
+  for (const status of ["PENDING", "SUCCESS", "FAILED"]) {
+    const ref = db.collection("refunds").doc(`refund-${status}`);
+    await ref.set({ jobId: "job_1", requestedBy: "owner_1", status, amount: 50000,
+      currency: "UGX", providerReferenceId: "original-collection-reference" });
+    const result = await callable.refundStatus({ refundRef: ref.id }, { auth: { uid: "owner_1" } });
+    assert.equal(result.status, "NEEDS_RECONCILIATION");
+    assert.match(result.message, /do not assume/i);
+    assert.equal((await ref.get()).get("status"), status);
+    assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+  }
+});
+
+test("disabled dispute refund leaves the dispute unmodified", async () => {
+  await reset();
+  await db.collection("disputes").doc("case").set({ jobId: "job_1", status: "OPEN" });
+  await assert.rejects(callable.dispute({ disputeId: "case", resolution: "RESOLVED", resolutionType: "REFUND_FULL", resolutionAmount: 50000 }, ADMIN), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /Refunds.*temporarily unavailable/i);
+    return true;
+  });
+  const dispute = await db.collection("disputes").doc("case").get();
+  assert.equal(dispute.get("status"), "OPEN");
+  assert.equal(dispute.get("refundStatus"), undefined);
+  assert.equal((await db.collection("refunds").get()).size, 0);
 });
 
 test("disabled cashout leaves the wallet and ledger untouched", async () => {

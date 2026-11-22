@@ -390,3 +390,21 @@ execute the older behavior; rollout and operation must prevent that. Historical 
 manual handling of reserved funds, terminal-state/status writer races, atomic provider reservation and
 an authorized recovery process remain open. The gate must not be enabled until those are fixed and
 independently verified. Backend unit tests pass locally; handler emulator and CI remain required.
+
+### Collection and refund containment while payouts are unavailable
+
+Blocking only outbound payouts would still allow new collections whose funds cannot be paid out, so
+this branch also proposes blocking new collection initiation until both outbound payout and refund
+paths are safe. Existing collection confirmation/status remains available to inspect earlier attempts.
+
+Separate inspection found that refund initiation also calls the provider before persisting its record,
+uses a non-atomic duplicate lookup, and treats network errors as FAILED. More critically, refund
+records store the *original collection reference* as `providerReferenceId`; `refreshRefundStatus`
+then queries the collection status endpoint with that reference. A successful original collection can
+therefore be mistaken for a successful refund and used to adjust escrow. This is a code-path finding,
+not a claim of a live provider response. This branch proposes disabling new refunds and returning
+NEEDS_RECONCILIATION for all historical refund statuses without mutating the refund or escrow. A
+dispute requesting a refund is blocked before its resolution is written. These restrictions deliberately
+remove normal collection and refund functionality; they do not repair past refund records or provide
+manual reconciliation. Existing deployments and in-flight calls remain unaffected until a coordinated
+deployment, which has not occurred. New emulator tests and CI remain required; R04 is not approved.

@@ -366,3 +366,11 @@ PR #44 implementation commit `4d6a63f` passed backend CI 45011617901, including 
 emulator handler tests and rules tests, and Android PR CI 45011617950. This validates the proposed
 containment only; it does not repair payout execution or historical funds, deploy anything, or grant
 independent R04 approval.
+
+PR #44 continuation: new collection initiation is also blocked while payouts/refunds are unavailable,
+to avoid accepting money without an ordinary way to return or pay it. Refund initiation is blocked
+because it has its own non-atomic pre-persistence provider call and ambiguous outcomes. Historical
+refund refresh is blocked and returns NEEDS_RECONCILIATION: stored providerReferenceId is the original
+collection reference, yet the old refresh path queried it as if it were a refund. Dispute refund
+resolutions are rejected before mutating the dispute. These are availability-reducing containments,
+not historical fixes; local backend build and 331 tests passed, emulator/Android CI still required.

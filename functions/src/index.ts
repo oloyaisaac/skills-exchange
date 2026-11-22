@@ -286,6 +286,12 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
     );
   }
 
+  // Do not collect new money while ordinary payout and refund paths are unavailable.
+  // Existing confirmation/status handlers remain available to inspect earlier attempts.
+  if (!OUTBOUND_PAYOUTS_ENABLED || !REFUNDS_ENABLED) {
+    throw new functions.https.HttpsError("failed-precondition", "New escrow collections are temporarily unavailable pending payment safety review.");
+  }
+
   const requestedAmountUgx =
     typeof data?.amountUgx === "number" && Number.isFinite(data.amountUgx)
       ? data.amountUgx
@@ -1432,6 +1438,7 @@ async function performEscrowRefund(
   actor: string
 ): Promise<{ refundRef: string; status: string }> {
   if (!jobId) throw new functions.https.HttpsError("invalid-argument", "jobId is required.");
+  requireRefundsEnabled();
   const config = loadMomoConfig(process.env as Record<string, string | undefined>);
   if ("error" in config) {
     throw new functions.https.HttpsError("failed-precondition", config.error);
@@ -1543,6 +1550,10 @@ async function refreshRefundStatus(refundRef: string): Promise<{ status: string;
   const refundSnap = await db.collection("refunds").doc(refundRef).get();
   if (!refundSnap.exists) return null;
   const refund = refundSnap.data() as Record<string, unknown>;
+  // Historical records store the original collection reference as providerReferenceId. Querying
+  // it as a refund can mistake successful collection for successful refund. Do not mutate or
+  // make a terminal claim until the refund's own reference is reconciled.
+  if (!REFUNDS_ENABLED) return { status: "NEEDS_RECONCILIATION", reason: "refund_verification_unavailable" };
   const stored = String(refund.status || "").toUpperCase();
   if (stored === "SUCCESS" || stored === "FAILED") {
     return { status: stored, reason: "already_terminal" };
@@ -1695,7 +1706,9 @@ export const getRefundStatus = functions.runWith(callable()).https.onCall(async 
     amount: Number(refund.amount || 0),
     currency: String(refund.currency || "UGX"),
     jobId: refund.jobId || null,
-    message: result?.status === "SUCCESS"
+    message: result?.status === "NEEDS_RECONCILIATION"
+      ? "The refund status needs manual reconciliation; do not assume it succeeded or failed."
+      : result?.status === "SUCCESS"
       ? "The refund was confirmed by the payment provider."
       : result?.status === "FAILED"
         ? "The payment provider rejected the refund; the escrow is unchanged."
@@ -2603,6 +2616,11 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
   }
 
   const disputeData = disputeDoc.data();
+  // Reject before updating the dispute; otherwise a disabled refund would falsely leave a
+  // resolution recorded as failed after the case was already marked resolved.
+  if ((resolutionType === "REFUND_FULL" || resolutionType === "REFUND_PARTIAL") && Number(resolutionAmount) > 0) {
+    requireRefundsEnabled();
+  }
   const now = admin.firestore.FieldValue.serverTimestamp();
 
   // Update dispute status
@@ -3331,6 +3349,13 @@ function toPayoutRecord(data: Record<string, unknown>): PayoutRecord {
 // Fail-closed until outbound reservation, uncertainty and reconciliation are independently verified.
 // This is deliberately not an environment switch: enabling it requires a reviewed code change.
 const OUTBOUND_PAYOUTS_ENABLED = false;
+// Refund submission has the same unresolved pre-provider reservation and timeout problems.
+const REFUNDS_ENABLED = false;
+function requireRefundsEnabled(): void {
+  if (!REFUNDS_ENABLED) {
+    throw new functions.https.HttpsError("failed-precondition", "Refunds are temporarily unavailable pending payment safety review.");
+  }
+}
 function requireOutboundPayoutsEnabled(): void {
   if (!OUTBOUND_PAYOUTS_ENABLED) {
     throw new functions.https.HttpsError("failed-precondition", "Payouts and cashouts are temporarily unavailable pending safety review.");
