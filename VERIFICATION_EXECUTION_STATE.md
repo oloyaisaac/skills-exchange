@@ -361,3 +361,8 @@ an intentional availability loss, not a safe re-enabled payout implementation. T
 still reproducibly unsafe when enabled in an offline fake. Local backend build and unit coverage passed;
 emulator/CI testing, historical reconciliation, rollout safety and independent R04 review are open.
 Nothing has been deployed; R05 remains closed.
+
+PR #44 implementation commit `4d6a63f` passed backend CI 45011617901, including 32 Firestore
+emulator handler tests and rules tests, and Android PR CI 45011617950. This validates the proposed
+containment only; it does not repair payout execution or historical funds, deploy anything, or grant
+independent R04 approval.
