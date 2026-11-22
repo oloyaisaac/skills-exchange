@@ -30,6 +30,7 @@ const {
 } = await import("../lib/index.js");
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
+const { confirmationRevision, updateConfirmationIfUnchanged } = await import("../lib/confirmationUpdate.js");
 
 const ft = functionsTest({ projectId: PROJECT_ID });
 
@@ -81,6 +82,43 @@ async function reset() {
   await db.recursiveDelete(db.collection("worker_stats"));
   await db.recursiveDelete(db.collection("sosIncidents"));
 }
+
+test("concurrent confirmation results apply at most once to the same snapshot", async () => {
+  await reset();
+  const ref = db.collection("momo_transactions").doc("race");
+  await ref.set({ status: "PENDING", jobId: "job_1", clientUid: "owner_1", amount: 50000 });
+  const snap = await ref.get();
+  const record = { transactionId: ref.id, ...snap.data(), revision: confirmationRevision(snap.updateTime) };
+  const results = await Promise.all(["SUCCESSFUL", "FAILED", "UNKNOWN", "PENDING"].map(status =>
+    updateConfirmationIfUnchanged(db, record, { status, lastStatusCheckReason: `result-${status}` })));
+  assert.equal(results.filter(Boolean).length, 1);
+  const after = await ref.get();
+  assert.equal(after.get("lastStatusCheckReason"), `result-${after.get("status")}`);
+  assert.equal(await updateConfirmationIfUnchanged(db, record, { status: "PENDING" }), false);
+});
+
+test("confirmation rejects stale binding changes even when status is unchanged", async () => {
+  await reset();
+  const ref = db.collection("momo_transactions").doc("binding");
+  await ref.set({ status: "PENDING", jobId: "job_1", amount: 50000 });
+  const snap = await ref.get();
+  const record = { transactionId: ref.id, ...snap.data(), revision: confirmationRevision(snap.updateTime) };
+  await ref.update({ amount: 1 });
+  assert.equal(await updateConfirmationIfUnchanged(db, record, { status: "SUCCESSFUL" }), false);
+  assert.equal((await ref.get()).get("status"), "PENDING");
+});
+
+test("confirmation refuses terminal records, missing revisions and missing documents", async () => {
+  await reset();
+  const ref = db.collection("momo_transactions").doc("terminal");
+  await ref.set({ status: "SUCCESSFUL", jobId: "job_1" });
+  const snap = await ref.get();
+  const record = { transactionId: ref.id, ...snap.data(), revision: confirmationRevision(snap.updateTime) };
+  assert.equal(await updateConfirmationIfUnchanged(db, record, { status: "UNKNOWN" }), false);
+  assert.equal(await updateConfirmationIfUnchanged(db, { ...record, revision: null }, { status: "UNKNOWN" }), false);
+  await ref.delete();
+  assert.equal(await updateConfirmationIfUnchanged(db, record, { status: "UNKNOWN" }), false);
+});
 
 test("concurrent collection reservations serialize on the job and preserve one record", async () => {
   await reset();

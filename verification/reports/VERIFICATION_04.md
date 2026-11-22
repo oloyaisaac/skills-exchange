@@ -313,3 +313,18 @@ this transaction now or previously, not proof that funds remain locked after rel
 Unit tests cover failed lock, terminal replay and already-locked results. This presentation correction
 is not a transaction-race fix: status writes can still race and success can persist without a lock;
 reconciliation/recovery and independent R04 verification remain open.
+
+### Confirmation stale-write guard — implementation in progress
+
+Confirmation previously loaded a transaction, queried the provider, then unconditionally updated the
+transaction. A slower PENDING/UNKNOWN/FAILED response could overwrite a terminal success while a
+second caller was locking escrow, and a result could be applied after the payment binding changed.
+The proposed guard carries the Firestore document update-time revision from the internal read and
+conditionally updates inside a Firestore transaction only if that exact revision still exists and is
+non-terminal. A losing check returns an error and never reports or locks based on its stale response;
+a subsequent status check must reload. Emulator tests cover concurrent distinct results, changed
+binding, missing records and terminal preservation. This does not make status-and-escrow a single
+transaction: a crash after SUCCESSFUL persists but before lock still requires recovery. It does not
+repair historical corruption, resolve conflicting authoritative provider observations, release
+collection reservations, or establish independent R04 approval. Rollout must avoid old writers
+running concurrently; no deployment has been made.

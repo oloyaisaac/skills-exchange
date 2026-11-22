@@ -314,3 +314,12 @@ Confirmation display now distinguishes provider success from a recorded escrow l
 locking is shown as needs-attention and recorded prior locks are reported as historical, not as proof
 of current escrow funds. This does not fix non-atomic confirmation status writes or recovery of a
 success persisted before locking. Backend coverage tests passed locally; Android CI remains required.
+
+### R04 continuation — confirmation conditional update
+
+On `arena/b7bc011c-skills-exchange`, confirmation now proposes a transactional exact-document-revision
+check before writing a provider result; a stale check returns an error and does not lock escrow.
+The suite adds Firestore emulator contention and stale-binding tests. Local backend build, unit and
+coverage passed; CI emulator verification is required. The status-write/escrow-lock crash window,
+historical repair, reservation release and independent R04 review remain open. A mixed-version
+rollout with old unconditional writers can bypass the guard; no deployment is claimed.

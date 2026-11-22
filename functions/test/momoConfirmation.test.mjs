@@ -93,9 +93,10 @@ function makeDeps({ stored = storedTx(), provider = { kind: "ok", status: "PENDI
       calls.query += 1;
       return provider;
     },
-    async updateTransaction(ref, patch) {
-      calls.updates.push({ ref, patch });
+    async updateTransaction(stored, patch) {
+      calls.updates.push({ ref: stored.transactionId, patch });
       current = { ...current, ...patch };
+      return true;
     },
     async lockEscrow(record) {
       calls.locks.push(record.transactionId);
@@ -243,6 +244,16 @@ test("3+12. verified provider SUCCESSFUL locks escrow exactly once", async () =>
   assert.equal(again.status, "SUCCESSFUL");
   assert.equal(again.escrowLocked, true);
   assert.equal(calls.locks.length, 1, "escrow must be locked exactly once");
+});
+
+test("a stale provider success is not reported or locked when the conditional update loses", async () => {
+  const { deps, calls } = makeDeps({ provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "UGX" } });
+  deps.updateTransaction = async () => false;
+  const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
+  assert.equal(out.ok, false);
+  assert.equal(out.error.code, "internal_error");
+  assert.match(out.error.message, /Do not retry payment/i);
+  assert.equal(calls.locks.length, 0);
 });
 
 test("provider success without an escrow lock is reported as needing attention", async () => {

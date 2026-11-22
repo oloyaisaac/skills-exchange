@@ -1,4 +1,5 @@
 import { reserveCollectionTransaction } from "./collectionReservation";
+import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
 /**
  * R14-P2-04: the v1 handler API, imported from the v1 entry point.
  *
@@ -423,7 +424,7 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
 async function loadStoredTransactionByRef(ref: string): Promise<StoredCollectionRecord | null> {
   const cleanRef = (ref || "").trim();
   if (!cleanRef) return null;
-  const mapDoc = (id: string, data: FirebaseFirestore.DocumentData): StoredCollectionRecord => ({
+  const mapDoc = (id: string, data: FirebaseFirestore.DocumentData, revision: string | null): StoredCollectionRecord => ({
     transactionId: id,
     providerReferenceId: String(data.providerReferenceId || ""),
     jobId: String(data.jobId || ""),
@@ -432,10 +433,11 @@ async function loadStoredTransactionByRef(ref: string): Promise<StoredCollection
     currency: String(data.currency || ""),
     status: String(data.status || ""),
     escrowLockedAt: data.escrowLockedAt ?? null,
+    revision,
   });
   const docSnap = await db.collection("momo_transactions").doc(cleanRef).get();
   if (docSnap.exists) {
-    return mapDoc(docSnap.id, docSnap.data() || {});
+    return mapDoc(docSnap.id, docSnap.data() || {}, confirmationRevision(docSnap.updateTime));
   }
   const byProviderRef = await db.collection("momo_transactions")
     .where("providerReferenceId", "==", cleanRef)
@@ -443,7 +445,7 @@ async function loadStoredTransactionByRef(ref: string): Promise<StoredCollection
     .get();
   if (byProviderRef.empty) return null;
   const snap = byProviderRef.docs[0];
-  return mapDoc(snap.id, snap.data() || {});
+  return mapDoc(snap.id, snap.data() || {}, confirmationRevision(snap.updateTime));
 }
 
 /**
@@ -618,9 +620,7 @@ function buildConfirmationDeps(): ConfirmationDeps {
     },
     queryProviderStatus: (config, token, providerReferenceId) =>
       queryMomoProviderStatus(config, token, providerReferenceId),
-    async updateTransaction(ref: string, patch: Record<string, unknown>) {
-      await db.collection("momo_transactions").doc(ref).update(patch);
-    },
+    updateTransaction: (stored, patch) => updateConfirmationIfUnchanged(db, stored, patch),
     lockEscrow: (record: StoredCollectionRecord) => lockEscrowForConfirmedTransaction(record),
   };
 }

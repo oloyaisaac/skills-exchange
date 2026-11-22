@@ -74,6 +74,8 @@ export interface StoredCollectionRecord {
   status: string;
   /** Set (millis or sentinel) once escrow has been locked for this transaction. */
   escrowLockedAt?: number | null;
+  /** Internal Firestore snapshot revision used for optimistic concurrency, not client input. */
+  revision?: string | null;
 }
 
 /**
@@ -307,8 +309,8 @@ export interface ConfirmationDeps {
     token: string,
     providerReferenceId: string
   ): Promise<ProviderStatusQueryResult>;
-  /** Record the (non-escrow) outcome fields on the stored transaction. */
-  updateTransaction(ref: string, patch: Record<string, unknown>): Promise<void>;
+  /** Apply only if the record is still the exact non-terminal snapshot used for the query. */
+  updateTransaction(stored: StoredCollectionRecord, patch: Record<string, unknown>): Promise<boolean>;
   /**
    * Lock escrow for an already-CONFIRMED transaction. MUST be idempotent and MUST
    * re-verify the job binding, amount, currency and current escrow state inside a
@@ -398,7 +400,11 @@ export async function verifyAndConfirmCollection(
     if (provider.kind !== "ok") {
       patch.lastStatusCheckError = provider.kind;
     }
-    await deps.updateTransaction(stored.transactionId, patch);
+    const applied = await deps.updateTransaction(stored, patch);
+    if (!applied) {
+      // Never report the stale provider decision or lock based on it. A later check can reload.
+      return { ok: false, error: { code: "internal_error", message: "Payment changed during verification; check its status again. Do not retry payment." } };
+    }
   }
 
   let escrow = { locked: false, reason: "not_attempted" };
