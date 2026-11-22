@@ -337,3 +337,7 @@ server lock reference, payout fallback and assignment aliases. Local TypeScript 
 tests with coverage passed; new handler/rules emulator tests and Android CI remain required.
 Historical successes without locks, legacy falsely FAILED records, marker release, authoritative wallet
 reconciliation, rollout and independent R04 review remain unresolved. R05 stays closed.
+
+PR #43 implementation commit `374b22d` passed backend CI 45010608499 (including the 29-handler
+Firestore emulator suite and rules suite) and Android PR CI 45010608477. These implementation
+checks do not establish independent R04 approval or resolve the historical/reconciliation blockers.
