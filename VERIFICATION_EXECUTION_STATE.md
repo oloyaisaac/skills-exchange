@@ -323,3 +323,7 @@ The suite adds Firestore emulator contention and stale-binding tests. Local back
 coverage passed; CI emulator verification is required. The status-write/escrow-lock crash window,
 historical repair, reservation release and independent R04 review remain open. A mixed-version
 rollout with old unconditional writers can bypass the guard; no deployment is claimed.
+
+PR #42 CI on `b41014d`: backend workflow 45008172749 passed, including all 25 Firestore
+emulator handler tests and the rules suite; Android PR workflow 45008172699 passed. These are
+implementation checks, not independent R04 approval.
