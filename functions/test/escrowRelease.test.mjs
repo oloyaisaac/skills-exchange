@@ -53,3 +53,12 @@ test("the client field name assignedProviderId authorizes the assigned worker", 
   assert.equal(decision.kind, "RELEASE");
   assert.equal(decision.amount, 50_000);
 });
+
+
+test("release refuses fractional and unsafe legacy money amounts", () => {
+  for (const amount of [1.125, Number.MAX_SAFE_INTEGER + 1, Infinity, -1, 0]) {
+    const decision = decideEscrowRelease(job({ laborTotal: amount }), "worker_1", "+256700000001");
+    assert.equal(decision.kind, "REJECT", String(amount));
+  }
+  assert.equal(decideEscrowRelease(job({ laborTotal: 25005 }), "worker_1", "+256700000001").amount, 25005);
+});

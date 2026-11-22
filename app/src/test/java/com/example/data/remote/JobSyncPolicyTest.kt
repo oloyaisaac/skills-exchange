@@ -64,6 +64,13 @@ class JobSyncPolicyTest {
     }
 
     @Test
+    fun `price fields are withheld after a prompt or funding even with stale request status`() {
+        for (escrow in listOf("DEPOSIT_PROMPTED", "FUNDS_LOCKED_IN_ESCROW", "RELEASED_TO_WORKER")) {
+            assertTrue("grandTotal withheld for $escrow", "grandTotal" in JobSyncPolicy.withheldFields("REQUESTED", escrow))
+        }
+    }
+
+    @Test
     fun `the job mirror merges and never carries the doorstep PIN`() {
         val service = repoFile("app/src/main/java/com/example/data/remote/FirebaseService.kt").readText()
         val sync = service.substring(

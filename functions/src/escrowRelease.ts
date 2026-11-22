@@ -70,8 +70,8 @@ export function decideEscrowRelease(
     };
   }
   const amount = Number(job.laborTotal ?? job.escrowAmount ?? job.budget ?? 0);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    return { kind: "REJECT", code: "failed-precondition", message: "Job has no payable amount." };
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    return { kind: "REJECT", code: "failed-precondition", message: "Job has no valid whole-UGX payable amount." };
   }
   if (!MOMO_NUMBER.test(workerMomoNumber)) {
     return {

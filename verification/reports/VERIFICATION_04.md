@@ -227,3 +227,41 @@ remain and VC-05 is not closed. Android CI and independent verification are requ
 The quick-request review now reports invalid price inputs before submission and shows the entered
 budget rather than converting it to an `Int` (which could clamp large values). The repository retains
 its own validation; UI validation is not an authorization boundary. CI must verify this UI change.
+
+### VC-05 continuation — job mirror and remote money boundaries
+
+A code inspection found that newly-created local jobs use `Requested` while Firestore create rules
+and collection expect `REQUESTED`; the old mirror sent the local spelling, withheld both price fields,
+and omitted labour/materials/fee. Thus the intended new-job path was not demonstrated to create a
+collectible Firestore job. The proposed mirror maps **only** the known `Requested` spelling, sends a
+complete split only when the local pre-funding state and exact whole-UGX values pass validation, and
+sends those prices as integers. Invalid editable prices stop that mirror attempt; the existing sync
+API still reports failures only in logs. For later or unknown states, price fields remain withheld.
+Providing the components changes which existing server payout/fee branches are reached: server release
+prefers labour over the legacy aggregate fallback. This is a behavior change and requires independent
+financial review, not merely a formatting change.
+
+The Firestore rule now additionally requires the **server-held** escrow state to be `QUOTE_PENDING`
+when modifying price fields, closing the stale-`REQUESTED` case after a prompt or funding. The release
+policy also refuses fractional or unsafe-integer payout amounts. New unit and emulator tests cover
+these boundaries; local backend build and 322 tests passed. The rules, Android and handler tests need
+CI, and no rules/functions have been deployed. These changes do not establish atomic protection
+between reading prices and provider collection, repair legacy jobs, remove all REAL columns, or resolve
+wallet reconciliation. R04 remains unapproved and R05 remains closed.
+
+**Safety correction before review:** The proposed status mapping and split mirror above were reverted
+on the same branch after tracing the collection path. `initiateCollection` checks for pending records,
+reads the job, calls the provider, and only then persists a transaction. These operations are not an
+atomic reservation: concurrent calls can pass the pending check, and price or job state can change
+between validation and the provider call. A provider timeout is also recorded as FAILED and reported
+as "Nothing was collected" even though the outcome may be unknown. Enabling a previously rejected
+new-job mirror would broaden exposure before these payment races are resolved. The `Requested` /
+`REQUESTED` mismatch and missing components remain open. The client/server price-pin and payout
+range hardening remain proposed; they do not solve initiation idempotency or unknown provider outcomes.
+
+**Reproduction (Node 22, injected fakes):** `node verification/probes/collection_concurrency.mjs`
+currently fails its one-provider-call assertion: two concurrent attempts produced two provider calls
+and both persisted the same timestamp-derived `MOMO-1000` ID in the fake store. This is an executable
+counterexample to a single-flight claim, not evidence that a real provider was called. The probe is
+intentionally not a green CI test while the vulnerability remains open. A fix needs a durable atomic
+reservation and explicit handling of unknown provider outcomes; simply retrying is unsafe.

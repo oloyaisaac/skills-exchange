@@ -40,7 +40,7 @@ object JobSyncPolicy {
     fun withheldFields(status: String, escrowStatus: String): Set<String> {
         val withheld = mutableSetOf<String>()
         if (escrowStatus in SERVER_ONLY_ESCROW_STATUSES) withheld += "escrowStatus"
-        if (status !in PRICE_EDITABLE_STATUSES) withheld += MONEY_FIELDS
+        if (status !in PRICE_EDITABLE_STATUSES || escrowStatus != "QUOTE_PENDING") withheld += MONEY_FIELDS
         return withheld
     }
 

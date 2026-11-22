@@ -130,6 +130,13 @@ test("REM-029: a job whose stored fee or total was tampered with is refused", ()
   );
 });
 
+test("canonical client quote is validated against whole UGX components", () => {
+  const job = eligibleJob({ status: "REQUESTED", budget: 27506, laborTotal: 25005,
+    materialsSubtotal: 0, platformFee: 2501, grandTotal: 27506 });
+  assert.equal(validateCollectionInput({ job, callerUid: OWNER_UID, requestedAmountUgx: 27506 }).ok, true);
+  assert.equal(validateCollectionInput({ job: { ...job, platformFee: 2500 }, callerUid: OWNER_UID }).ok, false);
+});
+
 test("legacy fractional, negative, and unsafe quote amounts cannot initiate collection", async () => {
   const cases = [
     { laborTotal: 10.5, materialsSubtotal: 0.5, platformFee: 1, grandTotal: 12 },
