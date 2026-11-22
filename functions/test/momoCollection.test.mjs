@@ -337,6 +337,22 @@ test("a changed job amount is revalidated before reservation and provider contac
   assert.equal(calls.persist.length, 0);
 });
 
+test("a changed split without a client amount is rejected before provider contact", async () => {
+  const job = eligibleJob({ laborTotal: 50000, materialsSubtotal: 0, platformFee: 5000, grandTotal: 55000 });
+  const { deps, calls } = makeDeps({ job });
+  deps.acquireToken = async () => {
+    job.laborTotal = 40000;
+    job.materialsSubtotal = 11000;
+    job.platformFee = 4000;
+    return { ok: true, token: "t" };
+  };
+  const result = await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "amount_mismatch");
+  assert.equal(calls.requestToPay, 0);
+  assert.equal(calls.persist.length, 0);
+});
+
 test("202 never produces a SUCCESSFUL transaction record", async () => {
   const { deps, calls } = makeDeps({});
   await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, deps);

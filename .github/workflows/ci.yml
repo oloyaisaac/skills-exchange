@@ -110,9 +110,6 @@ jobs:
   functions-handlers:
     name: Backend handler tests (Firestore emulator)
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
     defaults:
       run:
         working-directory: functions
@@ -140,17 +137,6 @@ jobs:
           # makes a suite that silently runs nothing a failure rather than a green check.
           grep -qx "# pass 22" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
-
-      # Temporary diagnostics while validating the new emulator tests; remove after CI is green.
-      - name: Publish handler failure excerpt to PR
-        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        working-directory: ${{ github.workspace }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          { echo 'Handler test diagnostics (tail):'; echo '```'; tail -100 "$RUNNER_TEMP/handlers.log"; echo '```'; } > /tmp/handler-comment.txt
-          gh pr comment "$PR_NUMBER" --body-file /tmp/handler-comment.txt
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
       # blobs, so the log is published to the `ci-logs` branch (the Android job does the same) and an

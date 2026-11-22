@@ -303,3 +303,9 @@ workflow asserted exactly 19 passing handler tests although the branch added tes
 updated to 22 for the current suite, and a temporary PR diagnostic is enabled to expose any real
 emulator failure. The new reservation also pins the pre-token job price and assignment snapshot and
 adds rollback and changed-price tests. Do not treat the initial red check as resolved until CI passes.
+
+Backend CI 45002524976 on `fdbea82` passed, including 22 handler tests (real Firestore emulator
+reservation concurrency, legacy unresolved and rollback) and Firestore rules tests. The initial
+handler failure's diagnostic could not be published, so its precise cause remains unknown; the
+previous exact-count assertion did not match the expanded suite. The temporary diagnostic permission
+and step have been removed. Android verification and independent review remain required.
