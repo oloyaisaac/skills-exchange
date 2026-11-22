@@ -51,6 +51,7 @@ function makeDeps({ job = fundedJob(), pending = null, providerStatus = 202, tok
   return {
     calls,
     deps: {
+      outboundEnabled: true, // Exercise historical behavior offline, not real backend wiring.
       now: () => 1_700_000_000_000,
       randomUuid: () => "ref-uuid-0001",
       async findPendingPayout(jobId, clientUid, kind) {
@@ -211,7 +212,7 @@ test("core: 202 becomes PAYOUT_PENDING with a real reference, never success", as
   assert.equal(calls.persists[0].payoutKind, "CASHOUT");
 });
 
-test("core: a non-202 or a network failure records FAILED and reports no money moved", async () => {
+test("historical fake: a non-202 or network failure records FAILED", async () => {
   for (const providerStatus of [500, 400, "network", "timeout"]) {
     const { deps, calls } = makeDeps({ providerStatus });
     const result = await submitDisbursement(
@@ -226,7 +227,7 @@ test("core: a non-202 or a network failure records FAILED and reports no money m
 
 // ------------------------------------------------------------- cashouts
 
-test("cashout: the payout record id is the withdrawal id, so a retry cannot pay twice", async () => {
+test("historical fake: the payout record id is the withdrawal id", async () => {
   const { deps, calls } = makeDeps();
   const result = await initiateWithdrawalPayout(
     { withdrawalId: "WD-worker-req1", uid: WORKER_ID, amountUgx: 15000, msisdn: WORKER_MSISDN, env: SANDBOX_ENV },

@@ -273,6 +273,19 @@ test("provider success without an escrow lock is reported as needing attention",
 
 
 
+test("a historical FAILED record is not proof that collection did not occur", async () => {
+  const { deps, calls, getCurrent } = makeDeps({ stored: storedTx({ status: "FAILED" }) });
+  const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
+  assert.equal(out.ok, true);
+  assert.equal(out.status, "NEEDS_RECONCILIATION");
+  assert.equal(out.escrowLocked, false);
+  assert.match(out.message, /do not assume/i);
+  assert.equal(getCurrent().status, "FAILED");
+  assert.equal(calls.query, 0);
+  assert.equal(calls.updates.length, 0);
+  assert.equal(calls.locks.length, 0);
+});
+
 test("8. duplicate webhook is idempotent — second run does not query the provider or update", async () => {
   const { deps, calls } = makeDeps({ stored: storedTx({ status: "SUCCESSFUL", escrowLockedAt: 1 }) });
   const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);

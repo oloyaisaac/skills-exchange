@@ -5,10 +5,9 @@ package com.example.data.remote
  *
  * The payable balance used to exist only in Room, so reinstalling the app erased it, two devices
  * showed two different balances, and nothing server-side could prove what a worker was owed. The
- * authoritative ledger and balance now live in Firestore behind the `getWallet` callable, and cashout
- * requests are decided by `requestWalletCashout` (amount, velocity limits, verified destination and
- * the provider payout are all server-side). The Room ledger stays as an offline record of what this
- * device last saw; it is never the source of truth for money.
+ * server wallet is separate from the legacy Room ledger. Its balance and recent statement do not
+ * reconstruct pre-server local history or clear local quarantine. Server cashouts are currently
+ * disabled pending payout safety work; an aggregate alone is not proof of reconciliation.
  *
  * [ServerWalletParser] is deliberately free of Firebase and Android types so it can be unit-tested
  * with plain maps.
@@ -56,6 +55,10 @@ data class ServerRefundStatus(
     val isTerminal: Boolean get() = status == "SUCCESS" || status == "FAILED"
 }
 
+/** No wrapped or negative balance may be used after conversion to hundredths of UGX. */
+fun serverUgxToMinorOrNull(amount: Long): Long? =
+    if (amount < 0 || amount > Long.MAX_VALUE / 100L) null else amount * 100L
+
 /** Parsing of the callable responses, with no Firebase or Android dependency. */
 object ServerWalletParser {
 
@@ -68,31 +71,49 @@ object ServerWalletParser {
 
     private fun Any?.asBoolean(default: Boolean = false): Boolean = this as? Boolean ?: default
 
+    // Firebase JavaScript transports numbers as IEEE doubles. Reject missing, fractional,
+    // negative, non-finite or unsafe values rather than silently truncating or inventing zero.
+    private fun Any?.safeWholeUgx(): Long? {
+        val value = when (this) {
+            is String -> toLongOrNull() ?: return null
+            is Number -> {
+                val n = toDouble()
+                if (!n.isFinite() || n < 0.0 || n > 9_007_199_254_740_991.0 || n % 1.0 != 0.0) return null
+                n.toLong()
+            }
+            else -> return null
+        }
+        return value.takeIf { it in 0L..9_007_199_254_740_991L }
+    }
+
     fun parseWallet(data: Any?): ServerWalletSnapshot? {
         val map = data.asMap() ?: return null
-        val rawEntries = map["entries"] as? List<*> ?: emptyList<Any?>()
-        val entries = rawEntries.mapNotNull { raw ->
-            val entry = raw.asMap() ?: return@mapNotNull null
-            ServerWalletEntry(
-                id = entry["id"].asString(),
-                kind = entry["kind"].asString("ADJUSTMENT"),
-                amountUgx = entry["amountUgx"].asLong(),
-                direction = entry["direction"].asString("CREDIT"),
-                description = entry["description"] as? String,
-                createdAtMillis = entry["createdAt"].asLong(),
-                // A missing flag means spendable: only an explicit `false` marks a statement line.
-                withdrawable = entry["withdrawable"].asBoolean(true)
-            )
+        val balance = map["balanceUgx"].safeWholeUgx() ?: return null
+        val available = map["availableUgx"].safeWholeUgx() ?: return null
+        if (available > balance) return null
+        val earned = map["lifetimeEarnedUgx"].safeWholeUgx() ?: return null
+        val withdrawn = map["lifetimeWithdrawnUgx"].safeWholeUgx() ?: return null
+        val minimum = map["cashoutMinUgx"].safeWholeUgx() ?: return null
+        val daily = map["cashoutDailyLimitUgx"].safeWholeUgx() ?: return null
+        val maxPerDay = map["cashoutMaxPerDay"].safeWholeUgx()?.takeIf { it <= Int.MAX_VALUE } ?: return null
+        val rawEntries = map["entries"] as? List<*> ?: return null
+        val entries = mutableListOf<ServerWalletEntry>()
+        for (raw in rawEntries) {
+            val entry = raw.asMap() ?: return null
+            val id = (entry["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+            val kind = (entry["kind"] as? String)?.takeIf {
+                it in setOf("EARNING", "RESERVE", "WITHDRAWAL", "REVERSAL", "ADJUSTMENT")
+            } ?: return null
+            val amount = entry["amountUgx"].safeWholeUgx()?.takeIf { it > 0L } ?: return null
+            val direction = (entry["direction"] as? String)?.takeIf { it == "CREDIT" || it == "DEBIT" } ?: return null
+            val createdAt = entry["createdAt"].safeWholeUgx() ?: return null
+            val withdrawable = entry["withdrawable"] as? Boolean ?: return null
+            entries += ServerWalletEntry(id, kind, amount, direction, entry["description"] as? String, createdAt, withdrawable)
         }
         return ServerWalletSnapshot(
-            balanceUgx = map["balanceUgx"].asLong(),
-            availableUgx = map["availableUgx"].asLong(),
-            lifetimeEarnedUgx = map["lifetimeEarnedUgx"].asLong(),
-            lifetimeWithdrawnUgx = map["lifetimeWithdrawnUgx"].asLong(),
-            payoutNumberMasked = map["payoutNumberMasked"].asString(),
-            cashoutMinUgx = map["cashoutMinUgx"].asLong(),
-            cashoutDailyLimitUgx = map["cashoutDailyLimitUgx"].asLong(),
-            cashoutMaxPerDay = map["cashoutMaxPerDay"].asLong().toInt(),
+            balanceUgx = balance, availableUgx = available, lifetimeEarnedUgx = earned,
+            lifetimeWithdrawnUgx = withdrawn, payoutNumberMasked = map["payoutNumberMasked"].asString(),
+            cashoutMinUgx = minimum, cashoutDailyLimitUgx = daily, cashoutMaxPerDay = maxPerDay.toInt(),
             entries = entries
         )
     }

@@ -276,11 +276,11 @@ export function confirmationMessageFor(status: ConfirmationStatus): string {
     case "SUCCESSFUL":
       return "Payment confirmed by the provider. Funds are locked in escrow.";
     case "FAILED":
-      return "The provider reported the payment as failed. Nothing was collected.";
+      return "The provider reported this attempt as failed. Review the payment history before retrying.";
     case "UNKNOWN":
       return "The provider status could not be verified. Do NOT treat this payment as received; it needs attention.";
     case "NEEDS_RECONCILIATION":
-      return "The provider report disagrees with the stored transaction. No funds were locked; this payment needs manual reconciliation.";
+      return "This payment needs manual reconciliation. Do not retry until its history is reviewed.";
   }
 }
 
@@ -356,6 +356,13 @@ export async function verifyAndConfirmCollection(
 
   const storedStatus = (stored.status || "").trim().toUpperCase();
   if (TERMINAL_CONFIRMATION_STATUSES.includes(storedStatus)) {
+    // Before initiation was hardened, transport errors were written as FAILED. A historical
+    // FAILED record alone is not proof of non-payment; preserve it and request reconciliation.
+    if (storedStatus === "FAILED") {
+      return { ok: true, transactionRef: stored.transactionId, status: "NEEDS_RECONCILIATION",
+        escrowLocked: false, escrowLockReason: "historical_failure_unverified",
+        message: "The recorded failure needs reconciliation. Do not assume nothing was collected or retry payment." };
+    }
     // Idempotent fast-path: duplicate webhooks / repeated polls change nothing.
     return {
       ok: true,

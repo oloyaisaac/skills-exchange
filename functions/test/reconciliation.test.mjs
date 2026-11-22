@@ -68,7 +68,7 @@ test("reconciliation: FAILED settles without crediting; PENDING and unknown stat
   assert.match(unknown.note, /WEIRD/);
 
   const rejected = decideReconciliation(payout(), { kind: "ok", status: "REJECTED" });
-  assert.equal(rejected.status, "PAYOUT_FAILED");
+  assert.equal(rejected.status, "NEEDS_RECONCILIATION");
 });
 
 test("reconciliation report: fresh payouts are skipped and every outcome is counted", () => {

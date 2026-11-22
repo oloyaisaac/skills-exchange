@@ -84,6 +84,7 @@ function makeDeps({
     updates: [],
   };
   const deps = {
+    outboundEnabled: true, // Exercises the old algorithm offline; real backend disables it.
     now: () => 1_700_000_000_000,
     randomUuid: () => "ref-uuid-0001",
     async findPendingPayout() {
@@ -248,6 +249,17 @@ test("initiate: provider 202 -> PAYOUT_PENDING (never SUCCESSFUL at initiation)"
   assert.equal(persisted.providerReferenceId, "ref-uuid-0001");
 });
 
+test("disabled outbound gate makes no provider call or payout record", async () => {
+  const { deps, calls } = makeDeps();
+  deps.outboundEnabled = false;
+  const result = await initiatePayout(BASE_INPUT, deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "config_error");
+  assert.equal(calls.token, 0);
+  assert.equal(calls.request, 0);
+  assert.equal(calls.persists.length, 0);
+});
+
 test("initiate: provider non-202 -> PAYOUT_FAILED, nothing funded", async () => {
   const { deps, calls } = makeDeps({ providerStatus: 500 });
   const result = await initiatePayout(BASE_INPUT, deps);
@@ -369,9 +381,18 @@ test("decide: provider FAILED -> PAYOUT_FAILED", () => {
   assert.equal(newStatus, "PAYOUT_FAILED");
 });
 
-test("decide: provider timeout -> PAYOUT_FAILED (never fabricated success)", () => {
+test("decide: provider timeout requires reconciliation", () => {
   const { newStatus } = decidePayoutStatus({ stored: storedPayout(), provider: { kind: "providerTimeout", error: "timed out" } });
-  assert.equal(newStatus, "PAYOUT_FAILED");
+  assert.equal(newStatus, "NEEDS_RECONCILIATION");
+});
+
+test("decide: unreachable or unknown provider responses never establish payout failure", () => {
+  for (const provider of [
+    { kind: "networkError" }, { kind: "providerError", statusCode: 404 },
+    { kind: "providerTimeout" }, { kind: "ok", status: "REJECTED" }, { kind: "ok", status: "" },
+  ]) {
+    assert.equal(decidePayoutStatus({ stored: storedPayout(), provider }).newStatus, "NEEDS_RECONCILIATION");
+  }
 });
 
 test("decide: provider SUCCESSFUL with manipulated amount -> NEEDS_RECONCILIATION", () => {
@@ -394,7 +415,7 @@ test("decide: terminal stored state re-entry is a no-op", () => {
 
 test("decide: unknown provider status fails closed", () => {
   const { newStatus } = decidePayoutStatus({ stored: storedPayout(), provider: { kind: "ok", status: "WEIRD" } });
-  assert.equal(newStatus, "PAYOUT_FAILED");
+  assert.equal(newStatus, "NEEDS_RECONCILIATION");
 });
 
 
@@ -425,7 +446,7 @@ test("vocabulary: allowed job statuses exclude pre-funding states", () => {
 test("message: every status yields a human-readable, non-fabricated message", () => {
   assert.match(payoutMessageFor("PAYOUT_PENDING"), /pending/i);
   assert.match(payoutMessageFor("PAYOUT_SUCCESSFUL"), /success/i);
-  assert.match(payoutMessageFor("PAYOUT_FAILED"), /fail/i);
+  assert.match(payoutMessageFor("PAYOUT_FAILED"), /review/i);
   assert.match(payoutMessageFor("NEEDS_RECONCILIATION"), /discrepanc/i);
 });
 

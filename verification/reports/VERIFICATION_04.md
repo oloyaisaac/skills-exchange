@@ -371,3 +371,79 @@ provider-confirmed failure evidence, concurrency tests and reconciliation of his
 PR #43 additionally validates the exact legacy payout fallback (`escrowAmount` then `budget`) before
 collection and confirmation. That bound covers newly validated collection jobs only; it does not repair
 historical funded jobs or fix the outbound payout behavior above.
+
+### Outbound payout fail-closed containment — proposed implementation
+
+The old payout algorithm remains unsafe (the offline probe opts in to it deliberately and still
+reproduces two provider calls). This branch proposes a hard-coded, non-environment-switchable off
+state in the real backend and a shared core guard. It rejects new escrow-release payouts, material
+advance payouts and server-wallet cashouts before provider contact; cashouts are rejected before
+reserving wallet funds and advances before claiming an advance slot. Existing PROCESSING withdrawal
+cancellation is refused even without a payout reference. Cashout status checks and the scheduled sweep
+no longer automatically reverse historical reservations; uncertain/unknown status results are flagged
+NEEDS_RECONCILIATION rather than terminal FAILED. Historic FAILED messages no longer claim that no
+funds moved. This is a deliberate loss of payout/cashout/cancellation availability, not a repaired
+payout workflow. Local-wallet withdrawal behavior is separate.
+
+No deployed system has been changed. Mixed-version deployments and already in-flight calls can still
+execute the older behavior; rollout and operation must prevent that. Historical misclassified payouts,
+manual handling of reserved funds, terminal-state/status writer races, atomic provider reservation and
+an authorized recovery process remain open. The gate must not be enabled until those are fixed and
+independently verified. Backend unit tests pass locally; handler emulator and CI remain required.
+
+### Collection and refund containment while payouts are unavailable
+
+Blocking only outbound payouts would still allow new collections whose funds cannot be paid out, so
+this branch also proposes blocking new collection initiation until both outbound payout and refund
+paths are safe. Existing collection confirmation/status remains available to inspect earlier attempts.
+
+Separate inspection found that refund initiation also calls the provider before persisting its record,
+uses a non-atomic duplicate lookup, and treats network errors as FAILED. More critically, refund
+records store the *original collection reference* as `providerReferenceId`; `refreshRefundStatus`
+then queries the collection status endpoint with that reference. A successful original collection can
+therefore be mistaken for a successful refund and used to adjust escrow. This is a code-path finding,
+not a claim of a live provider response. This branch proposes disabling new refunds and returning
+NEEDS_RECONCILIATION for all historical refund statuses without mutating the refund or escrow. A
+dispute requesting a refund is blocked before its resolution is written. These restrictions deliberately
+remove normal collection and refund functionality; they do not repair past refund records or provide
+manual reconciliation. Existing deployments and in-flight calls remain unaffected until a coordinated
+deployment, which has not occurred. New emulator tests and CI remain required; R04 is not approved.
+
+### Historical payout status containment and authorization
+
+The legacy `momo_payouts` fallback in `getMoMoPayoutStatus` returned data before checking whether the
+caller owned the payout or job. This branch adds an owner/requester check and rejects unbound legacy
+records. While outbound payouts are disabled, both current and legacy status reads return
+NEEDS_RECONCILIATION without changing the records or claiming success/failure, and the automatic
+payout sweep does not query providers or mutate historical payouts/wallets. This deliberately pauses
+routine status updates for existing payouts; it does not establish their actual outcome or repair
+unrecorded provider references. Prior in-flight or old-version writers remain a rollout risk. New
+emulator tests exercise the authorization, no-write status path and disabled sweep. Local backend
+unit/coverage passed; emulator CI and independent R04 review are required.
+
+### Historical collection failures are not proof of non-payment
+
+Older initiation code recorded transport failures as terminal FAILED. Confirmation previously
+returned every stored FAILED with the message "Nothing was collected," without distinguishing those
+historical failures. The proposed change preserves the stored record but returns
+NEEDS_RECONCILIATION and warns against retrying. Fresh provider-reported failures no longer claim
+that no collection occurred; discrepancy messages no longer claim no funds were locked. Android maps
+FAILED from even an older server to needs-attention and replaces misleading failure text. Tests cover
+unchanged historical evidence, authorization and older-server UI text. This is conservative display
+and containment, not a determination of whether funds moved, a provider reconciliation procedure, or
+an R04 pass. Backend unit tests passed locally; emulator and Android CI remain required.
+
+### Server-wallet aggregate and parser hardening — implementation in progress
+
+The server `getWallet` fallback previously derived a missing balance and lifetime earnings from at
+most 50 recent entries. That subset cannot establish complete history, and a missing aggregate did not
+mean a zero balance. The proposed handler instead requires present, nonnegative safe-integer server
+aggregates and valid returned statement rows; absent or malformed data is unavailable pending review,
+not replaced with a partial sum. It explicitly labels the statement `recent_only`. Android's wallet
+parser likewise rejects missing, fractional, non-finite, unsafe or malformed values instead of
+fabricating zero, truncating values, dropping invalid rows or assuming an omitted spendable flag.
+Conversion to local hundredths is checked for overflow. Old or incomplete server records may therefore
+make the server wallet unavailable; local quarantine remains separate. These checks do not establish
+that the server aggregate is correct, that ordered/limited statements contain all rows, or that a
+server snapshot reconstructs pre-server local history. No quarantine is cleared. Emulator and Android
+CI plus independent R04 review remain required.

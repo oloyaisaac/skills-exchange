@@ -351,3 +351,44 @@ status uncertainty, and cancellation can race an in-flight request before a refe
 These are open, unmitigated money-safety issues, not Firestore/live-provider test results. R04 remains
 unapproved; R05 remains closed. PR #43 also bounds the actual `escrowAmount`/`budget` payout fallback
 for new collection validation, which does not repair historical funded jobs.
+
+### R04 continuation — fail-closed outbound payout containment
+
+`arena/9d111c62-skills-exchange` proposes disabling real outbound payout initiation, including escrow
+release, material advances and server-wallet cashout. PROCESSING cancellation and automatic historical
+cashout compensation are disabled; provider-status uncertainty maps to NEEDS_RECONCILIATION. This is
+an intentional availability loss, not a safe re-enabled payout implementation. The old algorithm is
+still reproducibly unsafe when enabled in an offline fake. Local backend build and unit coverage passed;
+emulator/CI testing, historical reconciliation, rollout safety and independent R04 review are open.
+Nothing has been deployed; R05 remains closed.
+
+PR #44 implementation commit `4d6a63f` passed backend CI 45011617901, including 32 Firestore
+emulator handler tests and rules tests, and Android PR CI 45011617950. This validates the proposed
+containment only; it does not repair payout execution or historical funds, deploy anything, or grant
+independent R04 approval.
+
+PR #44 continuation: new collection initiation is also blocked while payouts/refunds are unavailable,
+to avoid accepting money without an ordinary way to return or pay it. Refund initiation is blocked
+because it has its own non-atomic pre-persistence provider call and ambiguous outcomes. Historical
+refund refresh is blocked and returns NEEDS_RECONCILIATION: stored providerReferenceId is the original
+collection reference, yet the old refresh path queried it as if it were a refund. Dispute refund
+resolutions are rejected before mutating the dispute. These are availability-reducing containments,
+not historical fixes; local backend build and 331 tests passed, emulator/Android CI still required.
+
+Further PR #44 containment: the legacy payout-status fallback previously returned payout data without
+checking ownership. A server-side ownership check is proposed. While payouts are disabled, old and new
+payout-status reads return NEEDS_RECONCILIATION without writes, and the scheduled payout sweep is
+paused. Local backend build/331 tests pass; new emulator tests and CI are pending. This does not fix
+historic references or status races and deliberately leaves existing payout outcomes needing review.
+
+PR #44 on `93f6afa` passed backend CI 45013284951 (including 38 handler emulator tests and rules)
+and Android PR CI 45013284973. Subsequent continuation conservatively reports historical collection
+FAILED records as needs-reconciliation without changing them, and Android overrides misleading failure
+messages from old servers. The earlier false-FAILED history is not repaired. The new changes require
+emulator and Android CI; R04 remains unapproved and R05 remains closed.
+
+PR #44 continuation proposes server-wallet read hardening: do not derive missing aggregates from the
+50-row statement, reject invalid numeric/statement values, label the statement recent-only, make the
+Android parser fail closed and guard major-to-minor overflow. This may make incomplete historical
+server wallets unavailable, not repair them. It does not establish full history or clear local
+quarantine. Local backend tests passed; emulator and Android CI are required. R04 remains unapproved.

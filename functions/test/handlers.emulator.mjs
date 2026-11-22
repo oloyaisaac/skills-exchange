@@ -21,6 +21,17 @@ import functionsTest from "firebase-functions-test";
 const {
   releaseEscrowToWorker,
   createMoMoPayout,
+  requestWalletCashout,
+  getWallet,
+  cancelWalletCashout,
+  createMoMoMaterialAdvance,
+  getMoMoPayoutStatus,
+  reconcilePayments,
+  createMoMoCollection,
+  getMoMoCollectionStatus,
+  refundEscrow,
+  getRefundStatus,
+  resolveDispute,
   fileReport,
   getReportsQueue,
   resolveReport,
@@ -38,6 +49,17 @@ const ft = functionsTest({ projectId: PROJECT_ID });
 const callable = {
   release: ft.wrap(releaseEscrowToWorker),
   legacyPayout: ft.wrap(createMoMoPayout),
+  cashout: ft.wrap(requestWalletCashout),
+  wallet: ft.wrap(getWallet),
+  cancelCashout: ft.wrap(cancelWalletCashout),
+  advance: ft.wrap(createMoMoMaterialAdvance),
+  payoutStatus: ft.wrap(getMoMoPayoutStatus),
+  payoutSweep: ft.wrap(reconcilePayments),
+  collection: ft.wrap(createMoMoCollection),
+  collectionStatus: ft.wrap(getMoMoCollectionStatus),
+  refund: ft.wrap(refundEscrow),
+  refundStatus: ft.wrap(getRefundStatus),
+  dispute: ft.wrap(resolveDispute),
   // R11-P2-06: the safety callables are exercised through their real handlers too, so the path that
   // runs in production (auth context, Firestore reads and writes, the pure core) is what is tested.
   fileReport: ft.wrap(fileReport),
@@ -76,6 +98,13 @@ async function reset() {
   await db.recursiveDelete(db.collection("users"));
   await db.recursiveDelete(db.collection("momo_payouts"));
   await db.recursiveDelete(db.collection("momo_transactions"));
+  await db.recursiveDelete(db.collection("payouts"));
+  await db.recursiveDelete(db.collection("wallet_withdrawals"));
+  await db.recursiveDelete(db.collection("wallet_entries"));
+  await db.recursiveDelete(db.collection("wallets"));
+  await db.recursiveDelete(db.collection("materialAdvances"));
+  await db.recursiveDelete(db.collection("refunds"));
+  await db.recursiveDelete(db.collection("disputes"));
   await db.recursiveDelete(db.collection("notifications"));
   // R11: the safety collections too, so one test cannot inherit another's rows.
   await db.recursiveDelete(db.collection("reports"));
@@ -236,7 +265,7 @@ test("legacy unresolved records block reservation and a wrong owner learns no re
  * property worth testing here: the handler must refuse, leave the escrow funded and write no payout,
  * rather than the old behaviour of marking the worker paid and queueing a document nobody read.
  */
-test("an unconfigured provider refuses the release and nothing is marked paid", async () => {
+test("the outbound safety gate refuses a release and nothing is marked paid", async () => {
   await reset();
   await seedJob();
 
@@ -244,7 +273,7 @@ test("an unconfigured provider refuses the release and nothing is marked paid", 
     callable.release({ jobId: "job_1", workerId: "worker_1" }, { auth: { uid: "owner_1" } }),
     (error) => {
       assert.equal(error.code, "failed-precondition", "a missing provider configuration is a precondition");
-      assert.match(error.message, /sandbox|MOMO_/i);
+      assert.match(error.message, /temporarily unavailable.*safety review/i);
       return true;
     }
   );
@@ -256,6 +285,182 @@ test("an unconfigured provider refuses the release and nothing is marked paid", 
 
   assert.equal((await db.collection("payouts").get()).size, 0, "no provider payout record exists");
   assert.equal((await db.collection("momo_payouts").get()).size, 0, "no legacy payout record is queued either");
+});
+
+test("historical collection failure is returned as needs-reconciliation without rewriting evidence", async () => {
+  await reset();
+  await seedJob();
+  const ref = db.collection("momo_transactions").doc("legacy-failed");
+  await ref.set({ transactionId: ref.id, providerReferenceId: "old-reference", jobId: "job_1",
+    clientUid: "owner_1", amount: 50000, currency: "UGX", status: "FAILED" });
+  const result = await callable.collectionStatus({ transactionRef: ref.id }, { auth: { uid: "owner_1" } });
+  assert.equal(result.status, "NEEDS_RECONCILIATION");
+  assert.match(result.message, /do not assume/i);
+  assert.equal((await ref.get()).get("status"), "FAILED");
+  await assert.rejects(callable.collectionStatus({ transactionRef: ref.id }, STRANGER), error => error.code === "permission-denied");
+});
+
+test("historical payout status requires ownership and does not assert old outcomes", async () => {
+  await reset();
+  await seedJob();
+  for (const [collection, status] of [["payouts", "PAYOUT_SUCCESSFUL"], ["momo_payouts", "PAYOUT_FAILED"]]) {
+    const ref = db.collection(collection).doc(`history-${collection}`);
+    await ref.set({ payoutId: ref.id, jobId: "job_1", clientUid: "owner_1", releasedBy: "owner_1",
+      workerId: "worker_1", status, amount: 50000, currency: "UGX", providerReferenceId: "old-reference" });
+    await assert.rejects(callable.payoutStatus({ payoutRef: ref.id }, STRANGER), error => error.code === "permission-denied");
+    const result = await callable.payoutStatus({ payoutRef: ref.id }, { auth: { uid: "owner_1" } });
+    assert.equal(result.status, "NEEDS_RECONCILIATION");
+    assert.match(result.message, /do not assume/i);
+    assert.equal((await ref.get()).get("status"), status);
+  }
+});
+
+test("disabled payout sweep leaves pending historical payout and wallet records unchanged", async () => {
+  await reset();
+  const ref = db.collection("payouts").doc("pending-history");
+  await ref.set({ payoutId: ref.id, jobId: "job_1", clientUid: "owner_1", workerId: "worker_1",
+    status: "PAYOUT_PENDING", amount: 50000, currency: "UGX", providerReferenceId: "old", createdAt: 1 });
+  await callable.payoutSweep({});
+  assert.equal((await ref.get()).get("status"), "PAYOUT_PENDING");
+  assert.equal((await db.collection("wallet_entries").get()).size, 0);
+  assert.equal((await db.collection("wallets").get()).size, 0);
+});
+
+test("collection is blocked before reserving or sending money while payouts are unavailable", async () => {
+  await reset();
+  await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+    momoPhoneNumber: "+256700000000" });
+  await assert.rejects(callable.collection({ jobId: "job_1", amountUgx: 50000 }, { auth: { uid: "owner_1" } }), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /collections.*temporarily unavailable/i);
+    return true;
+  });
+  assert.equal((await db.collection("momo_transactions").get()).size, 0);
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(job.get("activeCollectionId"), undefined);
+  assert.equal(job.get("escrowStatus"), "QUOTE_PENDING");
+});
+
+test("legacy admin refund is blocked without creating a refund", async () => {
+  await reset();
+  await seedJob();
+  await db.collection("momo_transactions").doc("legacy-success").set({ jobId: "job_1", status: "SUCCESS", amount: 50000, currency: "UGX", providerReferenceId: "old-ref" });
+  await assert.rejects(callable.refund({ jobId: "job_1", amount: 50000 }, ADMIN), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /Refunds.*temporarily unavailable/i);
+    return true;
+  });
+  assert.equal((await db.collection("refunds").get()).size, 0);
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+});
+
+test("historical refund status does not confuse collection success with refund success", async () => {
+  await reset();
+  await seedJob();
+  for (const status of ["PENDING", "SUCCESS", "FAILED"]) {
+    const ref = db.collection("refunds").doc(`refund-${status}`);
+    await ref.set({ jobId: "job_1", requestedBy: "owner_1", status, amount: 50000,
+      currency: "UGX", providerReferenceId: "original-collection-reference" });
+    const result = await callable.refundStatus({ refundRef: ref.id }, { auth: { uid: "owner_1" } });
+    assert.equal(result.status, "NEEDS_RECONCILIATION");
+    assert.match(result.message, /do not assume/i);
+    assert.equal((await ref.get()).get("status"), status);
+    assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+  }
+});
+
+test("disabled dispute refund leaves the dispute unmodified", async () => {
+  await reset();
+  await db.collection("disputes").doc("case").set({ jobId: "job_1", status: "OPEN" });
+  await assert.rejects(callable.dispute({ disputeId: "case", resolution: "RESOLVED", resolutionType: "REFUND_FULL", resolutionAmount: 50000 }, ADMIN), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /Refunds.*temporarily unavailable/i);
+    return true;
+  });
+  const dispute = await db.collection("disputes").doc("case").get();
+  assert.equal(dispute.get("status"), "OPEN");
+  assert.equal(dispute.get("refundStatus"), undefined);
+  assert.equal((await db.collection("refunds").get()).size, 0);
+});
+
+test("wallet never derives an aggregate from the capped recent statement", async () => {
+  await reset();
+  const batch = db.batch();
+  for (let i = 0; i < 51; i++) batch.set(db.collection("wallet_entries").doc(`entry-${i}`), {
+    uid: "worker_1", kind: "ADJUSTMENT", amountUgx: 100, direction: "CREDIT", withdrawable: true, createdAt: i + 1,
+  });
+  await batch.commit();
+  await assert.rejects(callable.wallet({}, WORKER), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /reconciliation/i);
+    return true;
+  });
+  await db.collection("wallets").doc("worker_1").set({ balanceUgx: 123, lifetimeEarnedUgx: 456, lifetimeWithdrawnUgx: 12 });
+  const result = await callable.wallet({}, WORKER);
+  assert.equal(result.balanceUgx, 123);
+  assert.equal(result.lifetimeEarnedUgx, 456);
+  assert.equal(result.entries.length, 50);
+  assert.equal(result.statementScope, "recent_only");
+});
+
+test("wallet rejects malformed aggregates and statement rows rather than inventing values", async () => {
+  await reset();
+  const wallet = db.collection("wallets").doc("worker_1");
+  for (const data of [
+    { balanceUgx: 1 },
+    { balanceUgx: -1, lifetimeEarnedUgx: 0, lifetimeWithdrawnUgx: 0 },
+    { balanceUgx: 1.5, lifetimeEarnedUgx: 0, lifetimeWithdrawnUgx: 0 },
+    { balanceUgx: Number.MAX_SAFE_INTEGER + 1, lifetimeEarnedUgx: 0, lifetimeWithdrawnUgx: 0 },
+  ]) {
+    await wallet.set(data);
+    await assert.rejects(callable.wallet({}, WORKER), error => error.code === "failed-precondition");
+  }
+  await wallet.set({ balanceUgx: 100, lifetimeEarnedUgx: 0, lifetimeWithdrawnUgx: 0 });
+  const entry = db.collection("wallet_entries").doc("invalid-entry");
+  for (const patch of [{ amountUgx: 0 }, { direction: "WRONG" }, { withdrawable: null }, { kind: "BOGUS" }]) {
+    await entry.set({ uid: "worker_1", kind: "ADJUSTMENT", amountUgx: 100, direction: "CREDIT", withdrawable: true, createdAt: 1, ...patch });
+    await assert.rejects(callable.wallet({}, WORKER), error => error.code === "failed-precondition");
+  }
+});
+
+test("disabled cashout leaves the wallet and ledger untouched", async () => {
+  await reset();
+  await db.collection("wallets").doc("worker_1").set({ uid: "worker_1", balanceUgx: 50000 });
+  await assert.rejects(callable.cashout({ amountUgx: 10000, requestId: "request-123" }, WORKER), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /temporarily unavailable/i);
+    return true;
+  });
+  assert.equal((await db.collection("wallets").doc("worker_1").get()).get("balanceUgx"), 50000);
+  assert.equal((await db.collection("wallet_withdrawals").get()).size, 0);
+  assert.equal((await db.collection("wallet_entries").get()).size, 0);
+  assert.equal((await db.collection("payouts").get()).size, 0);
+});
+
+test("cancelling an old processing withdrawal cannot compensate an in-flight payout", async () => {
+  await reset();
+  await db.collection("wallets").doc("worker_1").set({ uid: "worker_1", balanceUgx: 40000 });
+  await db.collection("wallet_withdrawals").doc("old-withdrawal").set({ uid: "worker_1", status: "PROCESSING", amountUgx: 10000 });
+  await assert.rejects(callable.cancelCashout({ withdrawalId: "old-withdrawal" }, WORKER), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /reconciliation/i);
+    return true;
+  });
+  assert.equal((await db.collection("wallets").doc("worker_1").get()).get("balanceUgx"), 40000);
+  assert.equal((await db.collection("wallet_withdrawals").doc("old-withdrawal").get()).get("status"), "PROCESSING");
+  assert.equal((await db.collection("wallet_entries").get()).size, 0);
+});
+
+test("disabled material advance does not claim a slot or make a payout record", async () => {
+  await reset();
+  await seedJob({ materialsSubtotal: 40000 });
+  await assert.rejects(callable.advance({ jobId: "job_1" }, { auth: { uid: "owner_1" } }), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /temporarily unavailable/i);
+    return true;
+  });
+  assert.equal((await db.collection("materialAdvances").get()).size, 0);
+  assert.equal((await db.collection("payouts").get()).size, 0);
 });
 
 test("a retried release still refuses and never creates a second record", async () => {
