@@ -32,6 +32,34 @@ object JobSyncPolicy {
 
     private val MONEY_FIELDS = setOf("grandTotal", "budget", "platformFee", "laborTotal", "materialsSubtotal")
 
+    /** Only this legacy spelling is mapped: other unknown states remain fail-closed. */
+    fun remoteStatus(localStatus: String): String = when (localStatus) {
+        "Requested" -> "REQUESTED"
+        else -> localStatus
+    }
+
+    private const val MAX_SAFE_UGX = 9_007_199_254_740_991L
+
+    private fun wholeUgx(value: Double): Long? {
+        if (!value.isFinite() || value < 0 || value > MAX_SAFE_UGX.toDouble() || value != kotlin.math.floor(value)) return null
+        return value.toLong()
+    }
+
+    /** Validate legacy REAL values before sending them as whole-UGX integers. Not server authority. */
+    fun validatedPriceFields(budget: Double, labor: Double, materials: Double, fee: Double, total: Double): Map<String, Long>? {
+        val budgetInt = wholeUgx(budget) ?: return null
+        val laborInt = wholeUgx(labor) ?: return null
+        val materialsInt = wholeUgx(materials) ?: return null
+        val feeInt = wholeUgx(fee) ?: return null
+        val totalInt = wholeUgx(total) ?: return null
+        if (laborInt <= 0) return null
+        val expectedFee = laborInt / 10 + if (laborInt % 10 >= 5) 1 else 0
+        if (materialsInt > MAX_SAFE_UGX - laborInt || expectedFee > MAX_SAFE_UGX - laborInt - materialsInt) return null
+        if (feeInt != expectedFee || totalInt != laborInt + materialsInt + expectedFee) return null
+        return mapOf("budget" to budgetInt, "laborTotal" to laborInt, "materialsSubtotal" to materialsInt,
+            "platformFee" to feeInt, "grandTotal" to totalInt)
+    }
+
     /**
      * Fields withheld from a client write, given the local job state.
      *
@@ -40,7 +68,7 @@ object JobSyncPolicy {
     fun withheldFields(status: String, escrowStatus: String): Set<String> {
         val withheld = mutableSetOf<String>()
         if (escrowStatus in SERVER_ONLY_ESCROW_STATUSES) withheld += "escrowStatus"
-        if (status !in PRICE_EDITABLE_STATUSES) withheld += MONEY_FIELDS
+        if (remoteStatus(status) !in PRICE_EDITABLE_STATUSES || escrowStatus != "QUOTE_PENDING") withheld += MONEY_FIELDS
         return withheld
     }
 

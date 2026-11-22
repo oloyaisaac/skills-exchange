@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -64,6 +65,31 @@ class JobSyncPolicyTest {
     }
 
     @Test
+    fun `legacy requested spelling maps to the rules create state without opening unknown states`() {
+        assertEquals("REQUESTED", JobSyncPolicy.remoteStatus("Requested"))
+        assertEquals("REQUESTED", JobSyncPolicy.remoteStatus("REQUESTED"))
+        assertEquals("Accepted", JobSyncPolicy.remoteStatus("Accepted"))
+        assertTrue(JobSyncPolicy.withheldFields("Requested", "QUOTE_PENDING").isEmpty())
+        assertTrue("grandTotal" in JobSyncPolicy.withheldFields("Requested", "FUNDS_LOCKED_IN_ESCROW"))
+        assertTrue("grandTotal" in JobSyncPolicy.withheldFields("Accepted", "QUOTE_PENDING"))
+    }
+
+    @Test
+    fun `only safe consistent whole shilling prices can be sent for editable jobs`() {
+        val fields = JobSyncPolicy.validatedPriceFields(27_506.0, 25_005.0, 0.0, 2_501.0, 27_506.0)!!
+        assertEquals(mapOf("budget" to 27506L, "laborTotal" to 25005L, "materialsSubtotal" to 0L,
+            "platformFee" to 2501L, "grandTotal" to 27506L), fields)
+        assertNull(JobSyncPolicy.validatedPriceFields(1.0, 1.5, 0.0, 0.0, 2.0))
+        assertNull(JobSyncPolicy.validatedPriceFields(1.0, 1.0, -1.0, 0.0, 1.0))
+        assertNull(JobSyncPolicy.validatedPriceFields(Double.NaN, 1.0, 0.0, 0.0, 1.0))
+        assertNull(JobSyncPolicy.validatedPriceFields(1.0, 0.0, 0.0, 0.0, 0.0))
+        assertNull(JobSyncPolicy.validatedPriceFields(1.0, 5.0, 0.0, 0.0, 5.0))
+        assertNull(JobSyncPolicy.validatedPriceFields(1.0, 5.0, 0.0, 1.0, 5.0))
+        assertNull(JobSyncPolicy.validatedPriceFields(1.0, 9_007_199_254_740_992.0, 0.0, 0.0, 1.0))
+        assertNull(JobSyncPolicy.validatedPriceFields(1.0, 9_007_199_254_740_991.0, 0.0, 900_719_925_474_099.0, 9_007_199_254_740_991.0))
+    }
+
+    @Test
     fun `the job mirror merges and never carries the doorstep PIN`() {
         val service = repoFile("app/src/main/java/com/example/data/remote/FirebaseService.kt").readText()
         val sync = service.substring(
@@ -71,6 +97,9 @@ class JobSyncPolicyTest {
             service.indexOf("suspend fun syncProviderToFirestore")
         )
         assertTrue("the client payload is filtered", sync.contains("JobSyncPolicy.clientPayload"))
+        assertTrue("the status vocabulary is normalized", sync.contains("JobSyncPolicy.remoteStatus"))
+        assertTrue("editable prices require validation", sync.contains("JobSyncPolicy.validatedPriceFields"))
+        assertTrue("validated quote components are included", sync.contains("+ priceFields"))
         assertTrue("a merge keeps server-owned fields", sync.contains("SetOptions.merge()"))
         assertFalse("the PIN is never written to the job document", sync.contains("\"doorstepPin\""))
         assertFalse("the PIN hash is never written by the client", sync.contains("doorstepPinHash"))

@@ -899,6 +899,15 @@ class FirebaseService(private val context: Context? = null) {
     suspend fun syncJobToFirestore(job: JobPostEntity) {
         val db = firestore ?: return
         try {
+            val status = JobSyncPolicy.remoteStatus(job.status)
+            val canSendPrices = "grandTotal" !in JobSyncPolicy.withheldFields(status, job.escrowStatus)
+            val priceFields = if (canSendPrices) {
+                JobSyncPolicy.validatedPriceFields(job.budget, job.laborTotal, job.materialsSubtotal, job.platformFee, job.grandTotal)
+                    ?: run {
+                        Log.w("FirebaseService", "Job pricing needs review before sync")
+                        return
+                    }
+            } else emptyMap()
             val jobData = mapOf(
                 "id" to job.id,
                 "title" to job.title,
@@ -917,24 +926,22 @@ class FirebaseService(private val context: Context? = null) {
                 "landmarkDirections" to job.landmarkDirections,
                 "scheduledAt" to job.scheduledAt,
                 "photos" to job.photos,
-                "budget" to job.budget,
                 "urgency" to job.urgency,
-                "status" to job.status,
+                "status" to status,
                 "assignedProviderId" to (job.assignedProviderId ?: ""),
                 "assignedProviderName" to (job.assignedProviderName ?: ""),
                 "createdTimestamp" to job.createdTimestamp,
-                "grandTotal" to job.grandTotal,
                 "escrowStatus" to job.escrowStatus,
                 "paymentChannel" to job.paymentChannel,
                 "momoPhoneNumber" to job.momoPhoneNumber,
                 "jobType" to job.jobType,
                 "recurringSchedule" to job.recurringSchedule,
                 "recurringStartDate" to job.recurringStartDate
-            )
+            ) + priceFields
             // R07-P2-03: withhold the fields the server owns (terminal escrow outcomes, priced
             // amounts after funding). A merge keeps the server's values instead of deleting them —
             // a plain `set()` would wipe the escrow state the Functions wrote.
-            val writable = JobSyncPolicy.clientPayload(jobData, job.status, job.escrowStatus)
+            val writable = JobSyncPolicy.clientPayload(jobData, status, job.escrowStatus)
             db.collection("jobs")
                 .document(job.id)
                 .set(writable, com.google.firebase.firestore.SetOptions.merge())

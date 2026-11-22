@@ -197,6 +197,32 @@ test("priced amounts are frozen once money is attached, editable while only requ
   );
 });
 
+test("price cannot change after a payment prompt or funding even if job status is REQUESTED", async () => {
+  const owner = as(OWNER, freshAuth());
+  for (const escrowStatus of ["DEPOSIT_PROMPTED", "FUNDS_LOCKED_IN_ESCROW", "RELEASED_TO_WORKER"]) {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "jobs", `stale_${escrowStatus}`), baseJob({
+        status: "REQUESTED", escrowStatus,
+      }));
+    });
+    await assertFails(updateDoc(doc(owner, "jobs", `stale_${escrowStatus}`), {
+      status: "QUOTED", budget: 1,
+    }));
+  }
+});
+
+test("canonical new request with validated price shape satisfies the create rule", async () => {
+  const owner = as(OWNER, freshAuth());
+  await assertSucceeds(setDoc(doc(owner, "jobs", "new_priced"), baseJob({
+    status: "REQUESTED", escrowStatus: "QUOTE_PENDING", assignedProviderId: null,
+    assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
+    platformFee: 2501, grandTotal: 27506,
+  })));
+  await assertFails(setDoc(doc(as(STRANGER, freshAuth()), "jobs", "forged_priced"), baseJob({
+    status: "REQUESTED", escrowStatus: "QUOTE_PENDING",
+  })));
+});
+
 test("ownership can never be transferred, and jobs are never deleted from a client", async () => {
   const db = as(OWNER, freshAuth());
   await assertFails(updateDoc(doc(db, "jobs", JOB), { status: "DISPUTED", postedByUid: STRANGER }));

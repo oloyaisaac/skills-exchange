@@ -248,3 +248,14 @@ input and total values and integer quotient/remainder fee calculation consistent
 whole-UGX contract. New tests cover invalid values, unsafe totals and large odd amounts. This does not
 convert legacy REAL job fields, establish all pricing flows, or resolve wallet reconciliation; R04
 remains unapproved and R05 closed. Android compilation and tests require CI.
+
+### R04 continuation — mirror and price boundaries
+
+On `arena/edd3a44d-skills-exchange`, local new-job status `Requested` was found incompatible with the
+Firestore create rule (`REQUESTED`); the previous mirror also withheld its price and omitted quote
+components. The proposed mirror normalizes that known spelling and sends a validated whole-UGX split
+before funding. Server rules pin prices once escrow is past `QUOTE_PENDING`, and escrow release rejects
+unsafe or fractional amounts. This changes which server payout/fee branch new price components reach;
+see the R04 report and require financial review. Local backend build and 322 tests passed; Android,
+Firestore emulator and handler tests require CI. The historical reconciliation and VC-05 work remain
+open; no deployment or independent approval is claimed.

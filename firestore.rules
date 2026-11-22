@@ -67,7 +67,8 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys()
           .hasAny(['grandTotal', 'platformFee', 'laborTotal', 'materialsSubtotal', 'budget']) ||
         (request.auth.uid == resource.data.postedByUid &&
-         resource.data.status in ['REQUESTED', 'QUOTED']);
+         resource.data.status in ['REQUESTED', 'QUOTED'] &&
+         resource.data.escrowStatus == 'QUOTE_PENDING');
     }
 
     function isWorkerKycApproved() {

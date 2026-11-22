@@ -227,3 +227,24 @@ remain and VC-05 is not closed. Android CI and independent verification are requ
 The quick-request review now reports invalid price inputs before submission and shows the entered
 budget rather than converting it to an `Int` (which could clamp large values). The repository retains
 its own validation; UI validation is not an authorization boundary. CI must verify this UI change.
+
+### VC-05 continuation — job mirror and remote money boundaries
+
+A code inspection found that newly-created local jobs use `Requested` while Firestore create rules
+and collection expect `REQUESTED`; the old mirror sent the local spelling, withheld both price fields,
+and omitted labour/materials/fee. Thus the intended new-job path was not demonstrated to create a
+collectible Firestore job. The proposed mirror maps **only** the known `Requested` spelling, sends a
+complete split only when the local pre-funding state and exact whole-UGX values pass validation, and
+sends those prices as integers. Invalid editable prices stop that mirror attempt; the existing sync
+API still reports failures only in logs. For later or unknown states, price fields remain withheld.
+Providing the components changes which existing server payout/fee branches are reached: server release
+prefers labour over the legacy aggregate fallback. This is a behavior change and requires independent
+financial review, not merely a formatting change.
+
+The Firestore rule now additionally requires the **server-held** escrow state to be `QUOTE_PENDING`
+when modifying price fields, closing the stale-`REQUESTED` case after a prompt or funding. The release
+policy also refuses fractional or unsafe-integer payout amounts. New unit and emulator tests cover
+these boundaries; local backend build and 322 tests passed. The rules, Android and handler tests need
+CI, and no rules/functions have been deployed. These changes do not establish atomic protection
+between reading prices and provider collection, repair legacy jobs, remove all REAL columns, or resolve
+wallet reconciliation. R04 remains unapproved and R05 remains closed.
