@@ -171,10 +171,10 @@ test("4. provider FAILED -> FAILED, no escrow", () => {
   assert.equal(d.action, "update_status");
 });
 
-test("5. provider timeout -> NOT successful; last known PENDING recorded", () => {
+test("5. provider timeout -> UNKNOWN; never successful", () => {
   const d = decideConfirmation({ stored: storedTx(), provider: { kind: "provider_timeout" } });
   assert.notEqual(d.newStatus, "SUCCESSFUL");
-  assert.equal(d.newStatus, "PENDING");
+  assert.equal(d.newStatus, "UNKNOWN");
   assert.equal(d.reason, "provider_unreachable");
 });
 
@@ -260,7 +260,7 @@ test("5. provider timeout end-to-end: not successful, escrow untouched", async (
   const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
   assert.equal(out.ok, true);
   assert.notEqual(out.status, "SUCCESSFUL");
-  assert.equal(out.status, "PENDING");
+  assert.equal(out.status, "UNKNOWN");
   assert.equal(out.escrowLocked, false);
   assert.equal(calls.locks.length, 0);
   assert.equal(getCurrent().lastStatusCheckError, "provider_timeout");

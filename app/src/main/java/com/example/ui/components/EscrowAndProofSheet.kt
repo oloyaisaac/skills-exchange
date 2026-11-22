@@ -32,6 +32,7 @@ import com.example.data.db.DisputeReason
 import com.example.data.remote.DoorstepPinRules
 import com.example.data.remote.MoMoPaymentPhase
 import com.example.data.remote.MoMoPaymentUiState
+import com.example.data.remote.mayInitiateMoMoPayment
 import com.example.ui.a11y.announcementLiveRegion
 import com.example.ui.a11y.describeState
 import com.example.ui.a11y.emergencyLiveRegion
@@ -1535,7 +1536,7 @@ fun EscrowAndProofSheet(
                     mobileMoneyPaymentState?.let { state ->
                         val stateLabel = when (state.phase) {
                             MoMoPaymentPhase.PENDING ->
-                                "⏳ Payment pending — approve the prompt on $phoneNumber. Funds are NOT in escrow yet."
+                                "⏳ ${state.message}"
                             MoMoPaymentPhase.SUCCESSFUL ->
                                 "✅ ${state.message}"
                             MoMoPaymentPhase.FAILED ->
@@ -1575,7 +1576,7 @@ fun EscrowAndProofSheet(
                             pinError = "Please enter a valid 4-digit PIN."
                         }
                     },
-                    enabled = mobileMoneyPaymentState?.phase != MoMoPaymentPhase.PENDING,
+                    enabled = mayInitiateMoMoPayment(mobileMoneyPaymentState),
                     colors = ButtonDefaults.buttonColors(containerColor = MtnYellow, contentColor = MtnDark),
                     shape = RoundedCornerShape(6.dp)
                 ) {
@@ -1584,7 +1585,7 @@ fun EscrowAndProofSheet(
                             MoMoPaymentPhase.PENDING -> "Waiting for confirmation…"
                             MoMoPaymentPhase.SUCCESSFUL -> "Paid — Escrow Locked"
                             MoMoPaymentPhase.FAILED -> "Retry Payment"
-                            MoMoPaymentPhase.NEEDS_ATTENTION -> "Check Status Again"
+                            MoMoPaymentPhase.NEEDS_ATTENTION -> "Status needs review"
                             null -> "Confirm PIN & Send Payment Request"
                         },
                         fontWeight = FontWeight.Bold,

@@ -1745,7 +1745,7 @@ class FirebaseService(private val context: Context? = null) {
      * The app NEVER calls the MTN gateway directly: it invokes the `createMoMoCollection`
      * callable, which reads the trusted `jobs/{id}` document server-side, performs the MTN
      * sandbox RequestToPay, and returns PENDING — never success — without touching escrow.
-     * A non-null [MoMoCollectionResult.errorCode] means nothing was collected.
+     * An error does not prove that the provider did not collect money.
      */
     suspend fun initiateMoMoCollection(
         jobId: String,
@@ -1781,7 +1781,7 @@ class FirebaseService(private val context: Context? = null) {
             MoMoCollectionResult(
                 success = false,
                 status = null,
-                transactionRef = null,
+                transactionRef = (e.details as? Map<*, *>)?.get("transactionId") as? String,
                 providerReferenceId = null,
                 message = e.message,
                 errorCode = e.code.name

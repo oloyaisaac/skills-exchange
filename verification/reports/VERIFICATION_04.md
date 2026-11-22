@@ -265,3 +265,20 @@ and both persisted the same timestamp-derived `MOMO-1000` ID in the fake store. 
 counterexample to a single-flight claim, not evidence that a real provider was called. The probe is
 intentionally not a green CI test while the vulnerability remains open. A fix needs a durable atomic
 reservation and explicit handling of unknown provider outcomes; simply retrying is unsafe.
+
+### Collection uncertainty mitigation (implementation, not closure)
+
+On `arena/2bd9c6db-skills-exchange`, the proposed collection path persists a UUID-derived PENDING
+record **before** contacting the provider; a persistence failure therefore prevents that call. A
+non-202 or transport error no longer claims nothing was collected or writes a terminal FAILED record;
+it returns the stored reference so status can be queried. Sequential duplicate checks include UNKNOWN
+and NEEDS_RECONCILIATION as well as PENDING. Provider status-check timeouts become UNKNOWN, and the
+Android flow presents initiation errors as needing attention rather than enabling an immediate retry.
+A provider-confirmed FAILED remains a different state. These changes trade availability for safety:
+a crash before the provider call can leave a record requiring review, and the client clears its
+in-memory state when the sheet closes. They do not repair earlier incorrectly FAILED records.
+
+**Critical:** The pending lookup and pre-write are still not atomic. The offline concurrency probe
+still fails with **two provider calls** (now with distinct UUID-derived record IDs). This is not an
+idempotency fix; durable atomic per-job reservation, price consistency through provider initiation,
+unknown-outcome reconciliation and end-to-end tests remain necessary. R04 is not approved.

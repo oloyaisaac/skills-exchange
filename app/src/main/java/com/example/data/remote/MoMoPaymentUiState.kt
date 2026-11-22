@@ -12,7 +12,7 @@ package com.example.data.remote
  * "successful".
  */
 enum class MoMoPaymentPhase {
-    /** Request delivered to the payer's handset; NOT yet confirmed; NOT in escrow. */
+    /** Request not yet confirmed; delivery is not necessarily established; NOT in escrow. */
     PENDING,
     /** The provider itself confirmed the collection; backend locked escrow. */
     SUCCESSFUL,
@@ -40,3 +40,7 @@ fun mapBackendStatusToPhase(status: String?): MoMoPaymentPhase = when (status?.t
     "FAILED" -> MoMoPaymentPhase.FAILED
     else -> MoMoPaymentPhase.NEEDS_ATTENTION
 }
+
+/** An unresolved or already successful payment must not offer another initiation. */
+fun mayInitiateMoMoPayment(state: MoMoPaymentUiState?): Boolean =
+    state == null || state.phase == MoMoPaymentPhase.FAILED

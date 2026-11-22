@@ -55,4 +55,13 @@ class MoMoPaymentUiStateTest {
         assertEquals(MoMoPaymentPhase.SUCCESSFUL, mapBackendStatusToPhase("Successful"))
         assertEquals(MoMoPaymentPhase.FAILED, mapBackendStatusToPhase(" FAILED"))
     }
+
+    @Test
+    fun `unknown pending or successful payments cannot start another request`() {
+        assertEquals(true, mayInitiateMoMoPayment(null))
+        for (phase in listOf(MoMoPaymentPhase.NEEDS_ATTENTION, MoMoPaymentPhase.PENDING, MoMoPaymentPhase.SUCCESSFUL)) {
+            assertEquals(false, mayInitiateMoMoPayment(MoMoPaymentUiState(phase, "ref", "message")))
+        }
+        assertEquals(true, mayInitiateMoMoPayment(MoMoPaymentUiState(MoMoPaymentPhase.FAILED, "ref", "message")))
+    }
 }
