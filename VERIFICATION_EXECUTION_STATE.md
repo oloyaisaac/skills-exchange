@@ -265,3 +265,8 @@ review; the collection path has non-atomic idempotency/price checks and treats p
 known failures. Do not broaden the payment path until those outcomes have a safe reservation and
 reconciliation design. The pre-funding price-pin and release range checks remain proposed; the
 status-vocabulary mismatch and omitted pricing components remain unresolved.
+
+The known-failing, offline `verification/probes/collection_concurrency.mjs` produced two provider
+calls and two identical timestamp-derived transaction IDs for concurrent requests (Node 22, injected
+fakes; no external effects). This is a concrete counterexample, not an independent approval. It is
+not wired into CI because the payment-race finding is unresolved.

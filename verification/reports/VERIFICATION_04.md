@@ -258,3 +258,10 @@ as "Nothing was collected" even though the outcome may be unknown. Enabling a pr
 new-job mirror would broaden exposure before these payment races are resolved. The `Requested` /
 `REQUESTED` mismatch and missing components remain open. The client/server price-pin and payout
 range hardening remain proposed; they do not solve initiation idempotency or unknown provider outcomes.
+
+**Reproduction (Node 22, injected fakes):** `node verification/probes/collection_concurrency.mjs`
+currently fails its one-provider-call assertion: two concurrent attempts produced two provider calls
+and both persisted the same timestamp-derived `MOMO-1000` ID in the fake store. This is an executable
+counterexample to a single-flight claim, not evidence that a real provider was called. The probe is
+intentionally not a green CI test while the vulnerability remains open. A fix needs a durable atomic
+reservation and explicit handling of unknown provider outcomes; simply retrying is unsafe.
