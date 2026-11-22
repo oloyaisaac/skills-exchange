@@ -210,3 +210,20 @@ key also collided across workers. The proposed change makes completeness, idempo
 checks and both writes one transaction, and gives new withdrawal rows independent UUIDs. New tests
 exercise concurrent same-key retries and reuse of a key by two workers. This requires CI and separate
 verification; it does not establish end-to-end server payment behavior.
+
+### VC-05 implementation continuation — new-job quote arithmetic
+
+`JobMoney.split` previously converted non-finite inputs to zero through the display rounding helper,
+used floating-point multiplication for a fee that the server now computes as integer quotient/remainder,
+and added `Long` components without checking overflow. The proposed change rejects non-finite,
+negative or out-of-range inputs and zero labour; it rounds nonnegative input values without adding 0.5
+to large integral doubles, calculates the fee in integers matching the server's whole-UGX rule, and
+rejects totals above the JavaScript safe-integer limit. Job creation returns no job when the split is
+invalid; it currently does not present a specific pricing error to the user. Regression tests include
+large odd values and non-finite or oversized inputs. This applies only to new local job creation;
+legacy job REAL columns, floating-point input multiplication, Firestore data and other payment paths
+remain and VC-05 is not closed. Android CI and independent verification are required.
+
+The quick-request review now reports invalid price inputs before submission and shows the entered
+budget rather than converting it to an `Int` (which could clamp large values). The repository retains
+its own validation; UI validation is not an authorization boundary. CI must verify this UI change.

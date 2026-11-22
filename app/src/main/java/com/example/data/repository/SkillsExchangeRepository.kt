@@ -600,7 +600,7 @@ class SkillsExchangeRepository(
         // R05-P2-03: every money amount is whole Uganda shillings, the single unit the provider
         // payloads use (`momoCollection` refuses a non-integer total). `JobMoney.split` rounds each
         // component once and sums the rounded parts, so what is stored equals what is displayed.
-        val money = JobMoney.split(laborHours, laborRate, budget, materialsProvidedBy)
+        val money = JobMoney.split(laborHours, laborRate, budget, materialsProvidedBy) ?: return null
         val laborTotal = money.laborTotal
         val materialsSubtotal = money.materialsSubtotal
         val platformFee = money.platformFee

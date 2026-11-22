@@ -7,6 +7,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performScrollTo
 import com.example.data.db.JobPostEntity
 import com.example.data.db.JobQuoteEntity
 import com.example.ui.components.JobPipelineKanban
@@ -74,6 +76,22 @@ class CriticalFlowComposeTest {
         compose.onAllNodes(hasSetTextAction())[1].performTextInput("Kitchen tap drips all night")
 
         compose.onNodeWithText("Continue").assertIsEnabled()
+    }
+
+    @Test
+    fun `invalid price is explained and request is not submitted`() {
+        var submitted = false
+        compose.setContent {
+            QuickRequestDrawer(onPostJob = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> submitted = true }, onDismiss = {})
+        }
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("Fix tap")
+        compose.onAllNodes(hasSetTextAction())[1].performTextInput("Leaking")
+        compose.onAllNodes(hasSetTextAction())[3].performTextReplacement("0")
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        compose.onNodeWithText("Post request").performScrollTo().performClick()
+        compose.onNodeWithText("Check the budget, hours and rate: the price must be positive and within the supported range.").assertExists()
+        assertEquals(false, submitted)
     }
 
     @Test

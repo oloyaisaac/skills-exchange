@@ -7,9 +7,8 @@ package com.example.util
  * the payment functions treated the same numbers as UGX. That produced totals the provider refused
  * (fractional shillings) and screens that disagreed with the server.
  *
- * This object is the single place where the split is derived. It is pure so the arithmetic can be
- * tested directly: every component is rounded once, and the total is the sum of the rounded parts,
- * so "labour + materials + fee" can never drift from "total" by a cent.
+ * For new local jobs, components are rounded once to whole UGX and added using bounded integer
+ * arithmetic. This does not validate legacy jobs or replace server-side payment checks.
  */
 object JobMoney {
 
@@ -28,20 +27,39 @@ object JobMoney {
 
     fun isLaborOnly(materialsProvidedBy: String): Boolean = materialsProvidedBy in LABOR_ONLY_MATERIALS
 
+    // JavaScript/Firestore payment boundary: every stored whole-UGX value must remain exact.
+    private const val MAX_SAFE_UGX = 9_007_199_254_740_991L
+
+    private fun roundNonNegative(value: Double): Long? {
+        if (!value.isFinite() || value < 0.0 || value > MAX_SAFE_UGX.toDouble()) return null
+        val whole = kotlin.math.floor(value)
+        // Avoid adding 0.5 to an already-integral Double near 2^53.
+        val rounded = if (value - whole >= 0.5) whole + 1.0 else whole
+        if (rounded > MAX_SAFE_UGX.toDouble()) return null
+        return rounded.toLong()
+    }
+
+    /** Returns null without manufacturing a price if inputs or the result are not safely representable. */
     fun split(
         laborHours: Double,
         laborRate: Double,
         budget: Double,
         materialsProvidedBy: String
-    ): Split {
-        val laborTotal = CurrencyRegion.roundToWholeShillings(laborHours * laborRate)
+    ): Split? {
+        if (!laborHours.isFinite() || laborHours <= 0 || laborHours > MAX_SAFE_UGX.toDouble() ||
+            !laborRate.isFinite() || laborRate <= 0 || laborRate > MAX_SAFE_UGX.toDouble() ||
+            !budget.isFinite() || budget < 0 || budget > MAX_SAFE_UGX.toDouble()) return null
+        val laborTotal = roundNonNegative(laborHours * laborRate) ?: return null
+        if (laborTotal == 0L) return null
         val materialsSubtotal = if (isLaborOnly(materialsProvidedBy)) {
             0L
         } else {
-            // A budget below the labour cost must not create negative materials.
-            CurrencyRegion.roundToWholeShillings((budget - laborTotal).coerceAtLeast(0.0))
+            roundNonNegative((budget - laborTotal.toDouble()).coerceAtLeast(0.0)) ?: return null
         }
-        val platformFee = CurrencyRegion.roundToWholeShillings(laborTotal * PLATFORM_FEE_RATE)
+        // Same integer quotient/remainder rounding as the backend, including large odd values.
+        val platformFee = laborTotal / 10 + if (laborTotal % 10 >= 5) 1 else 0
+        if (materialsSubtotal > MAX_SAFE_UGX - laborTotal ||
+            platformFee > MAX_SAFE_UGX - laborTotal - materialsSubtotal) return null
         val grandTotal = laborTotal + materialsSubtotal + platformFee
         return Split(
             laborTotal = laborTotal.toDouble(),

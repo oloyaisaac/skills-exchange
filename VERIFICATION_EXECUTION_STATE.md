@@ -240,3 +240,11 @@ cancelled when a newer commit arrived; this is not a test failure. The earlier p
 44938777094 remains unexplained as recorded above. R04 is still unapproved: authoritative historical
 transaction records and a reconciliation process have not been identified, VC-05's legacy job-pricing
 issue remains, and a separate independent verifier must re-evaluate the gate. R05 remains closed.
+
+### R04 continuation — new local job pricing
+
+On `arena/852e26fa-skills-exchange`, `JobMoney.split` now proposes fail-closed validation of unsafe
+input and total values and integer quotient/remainder fee calculation consistent with the server's
+whole-UGX contract. New tests cover invalid values, unsafe totals and large odd amounts. This does not
+convert legacy REAL job fields, establish all pricing flows, or resolve wallet reconciliation; R04
+remains unapproved and R05 closed. Android compilation and tests require CI.
