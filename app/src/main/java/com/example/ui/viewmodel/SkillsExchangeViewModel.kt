@@ -2141,25 +2141,26 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 )
                 result.transactionRef?.let { pollTrustedMoMoCollectionStatus(it) }
             } else {
-                // Fail closed: nothing was collected, escrow untouched. Surface a FAILED intent
-                // so existing UI keeps rendering, plus the machine-readable error for new UI.
+                // A callable error may follow a provider request. Do not claim collection failed
+                // or invite a retry without checking the provider status.
                 _momoPaymentState.value = MoMoPaymentUiState(
-                    phase = MoMoPaymentPhase.FAILED,
+                    phase = MoMoPaymentPhase.NEEDS_ATTENTION,
                     transactionRef = result.transactionRef,
-                    message = result.message ?: "Payment request failed. Nothing was collected."
+                    message = result.message ?: "Payment status is unknown. Do not retry until it is checked."
                 )
                 onIntentCreated(
                     MoMoPaymentIntent(
-                        transactionId = result.transactionRef ?: "FAILED",
+                        transactionId = result.transactionRef ?: "UNKNOWN",
                         amount = amountUgx,
                         currency = "UGX",
                         momoNumber = phone,
                         provider = provider,
-                        status = "FAILED",
-                        referenceMessage = result.message ?: "Payment request failed. Nothing was collected."
+                        status = "UNKNOWN",
+                        referenceMessage = result.message ?: "Payment status is unknown. Do not retry until it is checked."
                     )
                 )
                 onCollectionFailed(result.errorCode, result.message)
+                result.transactionRef?.let { pollTrustedMoMoCollectionStatus(it) }
             }
         }
     }

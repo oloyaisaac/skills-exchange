@@ -74,8 +74,8 @@ export type InitiateError =
   | { code: "amount_mismatch"; message: string }
   | { code: "config_error"; message: string }
   | { code: "duplicate_request"; message: string; transactionId: string }
-  | { code: "provider_error"; message: string }
-  | { code: "provider_timeout"; message: string };
+  | { code: "provider_error"; message: string; transactionId: string }
+  | { code: "provider_timeout"; message: string; transactionId: string };
 
 export type InitiateResult =
   | { ok: true; transactionId: string; providerReferenceId: string; status: CollectionStatus }
@@ -400,9 +400,9 @@ export interface InitiateInput {
  * Orchestrate a sandbox collection initiation end to end using injected dependencies.
  *
  * Ordering is deliberate: fail-closed config first, then idempotency (before any provider
- * call), then trusted-job validation, then token, then RequestToPay. A 202 persists a
- * PENDING record and returns PENDING — it never returns SUCCESSFUL and never writes job
- * escrow. A non-202 / network error persists a FAILED record and returns the matching error.
+ * call), then trusted-job validation and token. A PENDING record is persisted before RequestToPay
+ * so its reference survives ambiguous transport outcomes. This alone does not make the pending
+ * lookup atomic. A non-202 or network error is unverified, not proof that no payment occurred.
  */
 export async function initiateCollection(input: InitiateInput, deps: CollectionDeps): Promise<InitiateResult> {
   if (!input.callerUid) {
@@ -451,7 +451,7 @@ export async function initiateCollection(input: InitiateInput, deps: CollectionD
 
   // 5. Build the RequestToPay with a REAL server-minted reference id (no fabricated ref).
   const providerReferenceId = deps.randomUuid();
-  const transactionId = `MOMO-${deps.now()}`;
+  const transactionId = `MOMO-${providerReferenceId}`;
   const payload = buildRequestToPayPayload({
     amountUgx: validation.amountUgx,
     externalId: input.jobId,
@@ -460,62 +460,29 @@ export async function initiateCollection(input: InitiateInput, deps: CollectionD
     payeeNote: input.payeeNote,
   });
 
-  // 6. Issue the request.
-  const rtp = await deps.requestToPay(config, { token: token.token, referenceId: providerReferenceId, payload });
-
-  if ("networkError" in rtp) {
-    await deps.persistTransaction({
-      transactionId,
-      provider: "MTN_MOMO",
-      providerReferenceId,
-      jobId: input.jobId,
-      clientUid: input.callerUid,
-      amount: validation.amountUgx,
-      currency: MOMO_CURRENCY,
-      status: "FAILED",
-      createdAt: deps.now(),
-      error: rtp.error,
-    });
-    return {
-      ok: false,
-      error: rtp.timeout
-        ? { code: "provider_timeout", message: "The payment provider did not respond. Nothing was collected." }
-        : { code: "provider_error", message: rtp.error },
-    };
-  }
-
-  // 7. 202 => accepted-and-delivered => PENDING only. Non-202 => failure. NEVER success here.
-  if (!isProviderAccepted(rtp.statusCode)) {
-    await deps.persistTransaction({
-      transactionId,
-      provider: "MTN_MOMO",
-      providerReferenceId,
-      jobId: input.jobId,
-      clientUid: input.callerUid,
-      amount: validation.amountUgx,
-      currency: MOMO_CURRENCY,
-      status: "FAILED",
-      createdAt: deps.now(),
-      providerStatusCode: rtp.statusCode,
-    });
-    return {
-      ok: false,
-      error: { code: "provider_error", message: `Payment provider returned HTTP ${rtp.statusCode}. Nothing was collected.` },
-    };
-  }
-
+  // Persist before provider contact. A failure to persist must prevent the provider call.
+  // Never overwrite this record after the call: an early confirmation could already be terminal.
   await deps.persistTransaction({
-    transactionId,
-    provider: "MTN_MOMO",
-    providerReferenceId,
-    jobId: input.jobId,
-    clientUid: input.callerUid,
-    amount: validation.amountUgx,
-    currency: MOMO_CURRENCY,
-    status: "PENDING",
-    createdAt: deps.now(),
-    providerStatusCode: 202,
+    transactionId, provider: "MTN_MOMO", providerReferenceId, jobId: input.jobId,
+    clientUid: input.callerUid, amount: validation.amountUgx, currency: MOMO_CURRENCY,
+    status: "PENDING", createdAt: deps.now(),
   });
+
+  const rtp = await deps.requestToPay(config, { token: token.token, referenceId: providerReferenceId, payload });
+  if ("networkError" in rtp) {
+    return { ok: false, error: {
+      code: rtp.timeout ? "provider_timeout" : "provider_error",
+      message: "Payment status is unknown. Do not retry until the provider status is checked.",
+      transactionId,
+    } };
+  }
+  if (!isProviderAccepted(rtp.statusCode)) {
+    return { ok: false, error: {
+      code: "provider_error",
+      message: "Payment status is unknown. Do not retry until the provider status is checked.",
+      transactionId,
+    } };
+  }
 
   // NOTE: no job escrow update is performed here, by design. Escrow lock waits for the
   // verified confirmation path (Phase 2) and stays disabled until then.

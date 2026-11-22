@@ -30,7 +30,7 @@
  *     with the stored record — may decide that escrow may be locked.
  *  3. Provider timeouts, network errors, 5xx and malformed bodies NEVER become
  *     SUCCESSFUL. A malformed body becomes UNKNOWN (needs attention); an unreachable
- *     provider leaves the last known state (PENDING) recorded with the check error.
+ *     provider produces UNKNOWN with the check error.
  *  4. Terminal states (SUCCESSFUL / FAILED / NEEDS_RECONCILIATION) are immutable from
  *     this path: replays and contradicting later reports are recorded as no-ops, so a
  *     webhook replay can never corrupt a final state.
@@ -173,9 +173,8 @@ export function decideConfirmation(input: {
 
   const p = input.provider;
   if (p.kind === "provider_timeout" || p.kind === "provider_error") {
-    // Unreachable provider: the last known state (PENDING) stands and the check
-    // failure is recorded. Explicitly NOT a failure and NEVER a success.
-    return { newStatus: "PENDING", action: "update_status", reason: "provider_unreachable" };
+    // Unreachable provider is unknown; no proof a request was delivered or payment failed.
+    return { newStatus: "UNKNOWN", action: "update_status", reason: "provider_unreachable" };
   }
   if (p.kind === "malformed") {
     // We received something we cannot interpret: the status is genuinely unknown.

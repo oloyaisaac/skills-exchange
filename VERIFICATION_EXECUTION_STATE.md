@@ -270,3 +270,13 @@ The known-failing, offline `verification/probes/collection_concurrency.mjs` prod
 calls and two identical timestamp-derived transaction IDs for concurrent requests (Node 22, injected
 fakes; no external effects). This is a concrete counterexample, not an independent approval. It is
 not wired into CI because the payment-race finding is unresolved.
+
+### R04 continuation — provider uncertainty mitigation
+
+Proposed pre-provider persistence and UUID-derived transaction IDs, retained unresolved records
+on ambiguous responses, status lookups for UNKNOWN/NEEDS_RECONCILIATION, and Android fail-closed
+messaging. Local backend build and 324 tests passed; Android and emulator checks require CI. These
+changes do **not** make the pending lookup atomic: `verification/probes/collection_concurrency.mjs`
+still fails with two provider calls. Crash-before-send can leave a record requiring reconciliation;
+prior incorrectly FAILED records are not repaired. R04, wallet reconciliation and independent review
+remain open; no deployment claim.

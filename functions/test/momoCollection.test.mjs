@@ -13,8 +13,8 @@
  *   5. Invalid job state                       -> invalid_job_state
  *   6. Already-funded job                      -> already_funded
  *   7. Duplicate collection request            -> duplicate_request, provider NOT called
- *   8. Provider error (non-202)                -> provider_error, FAILED record
- *   9. Provider timeout / network error        -> provider_timeout, FAILED record
+ *   8. Provider error (non-202)                -> provider_error, pending verification
+ *   9. Provider timeout / network error        -> provider_timeout, pending verification
  *  10. HTTP 202                                -> PENDING (never SUCCESSFUL), no escrow write
  *  11. Untrusted client amount override        -> amount_mismatch (backend amount wins)
  *  12. No fabricated success / no escrow update in any path
@@ -274,9 +274,39 @@ test("HTTP 202 yields PENDING, persists a PENDING record, and never SUCCESSFUL",
   assert.notEqual(result.status, "SUCCESSFUL", "202 must never be reported as success");
   assert.equal(calls.persist.length, 1);
   assert.equal(calls.persist[0].status, "PENDING");
-  assert.equal(calls.persist[0].providerStatusCode, 202);
+  assert.ok(!("providerStatusCode" in calls.persist[0]));
   assert.ok(!("escrowStatus" in calls.persist[0]));
   assert.equal(typeof deps.updateJobEscrow, "undefined", "no escrow-writing dependency exists");
+});
+
+test("durable reference is saved before provider contact; failed persistence prevents a call", async () => {
+  const { deps, calls } = makeDeps({});
+  const ordered = { ...deps, async requestToPay() {
+    assert.equal(calls.persist.length, 1);
+    return { statusCode: 202 };
+  } };
+  const result = await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, ordered);
+  assert.equal(result.ok, true);
+  assert.equal(result.transactionId, `MOMO-${result.providerReferenceId}`);
+  const { deps: failed, calls: failedCalls } = makeDeps({});
+  failed.persistTransaction = async () => { throw new Error("storage unavailable"); };
+  await assert.rejects(initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, failed));
+  assert.equal(failedCalls.requestToPay, 0);
+});
+
+test("a sequential retry after an ambiguous provider outcome reuses the unresolved reference", async () => {
+  const { deps, calls } = makeDeps({ rtpTimeout: true });
+  let stored;
+  deps.persistTransaction = async record => { stored = record; };
+  deps.findPendingCollection = async () => stored ? { transactionId: stored.transactionId } : null;
+  const first = await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, deps);
+  assert.equal(first.ok, false);
+  assert.equal(first.error.code, "provider_timeout");
+  const second = await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, deps);
+  assert.equal(second.ok, false);
+  assert.equal(second.error.code, "duplicate_request");
+  assert.equal(second.error.transactionId, first.error.transactionId);
+  assert.equal(calls.requestToPay, 1);
 });
 
 test("202 never produces a SUCCESSFUL transaction record", async () => {
@@ -286,10 +316,10 @@ test("202 never produces a SUCCESSFUL transaction record", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// 8. Provider error (non-202) -> FAILED record + provider_error
+// 8. Provider error (non-202) -> unverified record + provider_error
 // ---------------------------------------------------------------------------
 
-test("provider non-202 -> provider_error and a FAILED record", async () => {
+test("provider non-202 -> provider_error and an unverified record", async () => {
   const { deps, calls } = makeDeps({ rtpStatus: 500 });
   const result = await initiateCollection(
     { jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV },
@@ -298,14 +328,17 @@ test("provider non-202 -> provider_error and a FAILED record", async () => {
   assert.equal(result.ok, false);
   assert.equal(result.error.code, "provider_error");
   assert.equal(calls.persist.length, 1);
-  assert.equal(calls.persist[0].status, "FAILED");
+  assert.equal(calls.persist[0].status, "PENDING");
+  assert.equal(result.error.transactionId, calls.persist[0].transactionId);
+  assert.match(result.error.message, /unknown/i);
+  assert.doesNotMatch(result.error.message, /nothing was collected/i);
 });
 
 // ---------------------------------------------------------------------------
-// 9. Provider timeout / network error -> FAILED record + provider_timeout
+// 9. Provider timeout / network error -> unverified record + provider_timeout
 // ---------------------------------------------------------------------------
 
-test("provider timeout -> provider_timeout and a FAILED record", async () => {
+test("provider timeout -> provider_timeout and an unverified record", async () => {
   const { deps, calls } = makeDeps({ rtpTimeout: true });
   const result = await initiateCollection(
     { jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV },
@@ -313,7 +346,10 @@ test("provider timeout -> provider_timeout and a FAILED record", async () => {
   );
   assert.equal(result.ok, false);
   assert.equal(result.error.code, "provider_timeout");
-  assert.equal(calls.persist[0].status, "FAILED");
+  assert.equal(calls.persist[0].status, "PENDING");
+  assert.equal(result.error.transactionId, calls.persist[0].transactionId);
+  assert.match(result.error.message, /unknown/i);
+  assert.doesNotMatch(result.error.message, /nothing was collected/i);
 });
 
 // ---------------------------------------------------------------------------
@@ -377,7 +413,7 @@ test("buildRequestToPayPayload uses UGX, MSISDN payer and string amount", () => 
   assert.equal(p.externalId, "job-1");
 });
 
-test("provider network error -> provider_error and a FAILED record", async () => {
+test("provider network error -> provider_error and an unverified record", async () => {
   const { deps, calls } = makeDeps({ rtpNetwork: true });
   const result = await initiateCollection(
     { jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV },
@@ -385,7 +421,10 @@ test("provider network error -> provider_error and a FAILED record", async () =>
   );
   assert.equal(result.ok, false);
   assert.equal(result.error.code, "provider_error");
-  assert.equal(calls.persist[0].status, "FAILED");
+  assert.equal(calls.persist[0].status, "PENDING");
+  assert.equal(result.error.transactionId, calls.persist[0].transactionId);
+  assert.match(result.error.message, /unknown/i);
+  assert.doesNotMatch(result.error.message, /nothing was collected/i);
 });
 
 test("token acquisition failure -> config_error, no RequestToPay", async () => {

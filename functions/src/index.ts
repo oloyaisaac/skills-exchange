@@ -307,7 +307,7 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
       const snap = await db.collection("momo_transactions")
         .where("jobId", "==", id)
         .where("clientUid", "==", clientUid)
-        .where("status", "==", "PENDING")
+        .where("status", "in", ["PENDING", "UNKNOWN", "NEEDS_RECONCILIATION"])
         .limit(1)
         .get();
       if (snap.empty) return null;
@@ -391,9 +391,7 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
     throw new functions.https.HttpsError(
       httpsCode as "unauthenticated" | "invalid-argument" | "not-found" | "failed-precondition" | "deadline-exceeded" | "unavailable",
       result.error.message,
-      code === "duplicate_request" && "transactionId" in result.error
-        ? { transactionId: (result.error as { transactionId?: string }).transactionId }
-        : undefined
+      "transactionId" in result.error ? { transactionId: result.error.transactionId } : undefined
     );
   }
 
@@ -421,7 +419,7 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
 
 /**
  * Load a stored collection record by platform reference. Accepts either the
- * `momo_transactions` doc id (MOMO-<ts>) or the provider reference id (the UUID
+ * `momo_transactions` doc id (legacy timestamp or UUID-based) or the provider reference id (the UUID
  * that was sent as X-Reference-Id and that MTN echoes in callbacks). No other
  * lookup path exists.
  */
