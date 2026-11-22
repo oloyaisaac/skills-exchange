@@ -309,3 +309,8 @@ reservation concurrency, legacy unresolved and rollback) and Firestore rules tes
 handler failure's diagnostic could not be published, so its precise cause remains unknown; the
 previous exact-count assertion did not match the expanded suite. The temporary diagnostic permission
 and step have been removed. Android verification and independent review remain required.
+
+Confirmation display now distinguishes provider success from a recorded escrow lock: unsuccessful
+locking is shown as needs-attention and recorded prior locks are reported as historical, not as proof
+of current escrow funds. This does not fix non-atomic confirmation status writes or recovery of a
+success persisted before locking. Backend coverage tests passed locally; Android CI remains required.

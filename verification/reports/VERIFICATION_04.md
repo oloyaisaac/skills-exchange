@@ -301,3 +301,15 @@ be reliably reconstructed by this change. Confirmation-update races and reconcil
 fixed. A real rollout would require the protective rules to be deployed before the function starts
 writing markers, and careful coordination with existing clients; no deployment has been made. This is
 not R04 approval, a production-readiness claim, or completion of wallet reconciliation.
+
+### Confirmation presentation correction — implementation, not review
+
+The confirmation core wrote `SUCCESSFUL` before attempting escrow locking and previously returned a
+"funds are locked" message regardless of whether locking succeeded; a later terminal replay also
+returned `escrowLocked=false` even when a prior lock was recorded. The response now distinguishes
+provider success from a recorded lock, and Android maps success without that evidence to
+needs-attention and overrides misleading older-server messages. `escrowLocked` denotes a lock by
+this transaction now or previously, not proof that funds remain locked after release or refund.
+Unit tests cover failed lock, terminal replay and already-locked results. This presentation correction
+is not a transaction-race fix: status writes can still race and success can persist without a lock;
+reconciliation/recovery and independent R04 verification remain open.

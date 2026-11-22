@@ -362,9 +362,13 @@ export async function verifyAndConfirmCollection(
       ok: true,
       transactionRef: stored.transactionId,
       status: storedStatus as ConfirmationStatus,
-      escrowLocked: false,
+      escrowLocked: storedStatus === "SUCCESSFUL" && !!stored.escrowLockedAt,
       escrowLockReason: "already_terminal",
-      message: confirmationMessageFor(storedStatus as ConfirmationStatus),
+      message: storedStatus === "SUCCESSFUL"
+        ? stored.escrowLockedAt
+          ? "Payment confirmed; escrow was previously locked for this transaction."
+          : "Payment confirmed by the provider, but escrow locking is not recorded. This payment needs attention. Do not retry."
+        : confirmationMessageFor(storedStatus as ConfirmationStatus),
     };
   }
 
@@ -408,9 +412,13 @@ export async function verifyAndConfirmCollection(
     ok: true,
     transactionRef: stored.transactionId,
     status: decision.newStatus,
-    escrowLocked: escrow.locked,
+    escrowLocked: escrow.locked || escrow.reason === "already_locked",
     escrowLockReason: escrow.reason,
-    message: confirmationMessageFor(decision.newStatus),
+    message: decision.newStatus === "SUCCESSFUL" && !escrow.locked && escrow.reason !== "already_locked"
+      ? "Payment confirmed by the provider, but escrow could not be locked. This payment needs attention. Do not retry."
+      : decision.newStatus === "SUCCESSFUL" && escrow.reason === "already_locked"
+        ? "Payment confirmed; escrow was previously locked for this transaction."
+        : confirmationMessageFor(decision.newStatus),
   };
 }
 

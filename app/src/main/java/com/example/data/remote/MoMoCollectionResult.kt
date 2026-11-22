@@ -21,8 +21,8 @@ data class MoMoCollectionResult(
  *
  * [status] is the backend's provider-verified state (PENDING / SUCCESSFUL / FAILED /
  * UNKNOWN / NEEDS_RECONCILIATION) — never a client guess. [escrowLocked] is true only
- * when THIS call caused (or previously caused) the backend to lock escrow for the
- * transaction. A non-null [errorCode] means the status could NOT be verified and the
+ * when this call caused a lock or the backend has a recorded prior lock for the
+ * transaction. A prior lock does not imply escrow is still funded (it may have been released). A non-null [errorCode] means the status could NOT be verified and the
  * caller must treat the payment as needing attention — never as received.
  */
 data class MoMoCollectionStatusResult(
