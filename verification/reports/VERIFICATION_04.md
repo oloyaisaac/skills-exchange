@@ -420,3 +420,15 @@ routine status updates for existing payouts; it does not establish their actual 
 unrecorded provider references. Prior in-flight or old-version writers remain a rollout risk. New
 emulator tests exercise the authorization, no-write status path and disabled sweep. Local backend
 unit/coverage passed; emulator CI and independent R04 review are required.
+
+### Historical collection failures are not proof of non-payment
+
+Older initiation code recorded transport failures as terminal FAILED. Confirmation previously
+returned every stored FAILED with the message "Nothing was collected," without distinguishing those
+historical failures. The proposed change preserves the stored record but returns
+NEEDS_RECONCILIATION and warns against retrying. Fresh provider-reported failures no longer claim
+that no collection occurred; discrepancy messages no longer claim no funds were locked. Android maps
+FAILED from even an older server to needs-attention and replaces misleading failure text. Tests cover
+unchanged historical evidence, authorization and older-server UI text. This is conservative display
+and containment, not a determination of whether funds moved, a provider reconciliation procedure, or
+an R04 pass. Backend unit tests passed locally; emulator and Android CI remain required.

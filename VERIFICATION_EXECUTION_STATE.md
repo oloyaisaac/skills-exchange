@@ -380,3 +380,9 @@ checking ownership. A server-side ownership check is proposed. While payouts are
 payout-status reads return NEEDS_RECONCILIATION without writes, and the scheduled payout sweep is
 paused. Local backend build/331 tests pass; new emulator tests and CI are pending. This does not fix
 historic references or status races and deliberately leaves existing payout outcomes needing review.
+
+PR #44 on `93f6afa` passed backend CI 45013284951 (including 38 handler emulator tests and rules)
+and Android PR CI 45013284973. Subsequent continuation conservatively reports historical collection
+FAILED records as needs-reconciliation without changing them, and Android overrides misleading failure
+messages from old servers. The earlier false-FAILED history is not repaired. The new changes require
+emulator and Android CI; R04 remains unapproved and R05 remains closed.

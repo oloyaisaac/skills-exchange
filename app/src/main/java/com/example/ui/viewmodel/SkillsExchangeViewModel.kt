@@ -38,6 +38,7 @@ import com.example.data.remote.MoMoPaymentIntent
 import com.example.data.remote.MoMoPaymentPhase
 import com.example.data.remote.MoMoPaymentUiState
 import com.example.data.remote.mapBackendStatusToPhase
+import com.example.data.remote.safeMoMoStatusMessage
 import com.example.data.remote.SkillsExchangeMessagingService
 import com.example.data.remote.TranscribedVoiceJob
 import com.example.data.repository.SkillsExchangeRepository
@@ -2190,9 +2191,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             _momoPaymentState.value = MoMoPaymentUiState(
                 phase = phase,
                 transactionRef = statusResult.transactionRef ?: transactionRef,
-                message = if (statusResult.status.trim().equals("SUCCESSFUL", ignoreCase = true) && !statusResult.escrowLocked) {
-                    "Payment confirmed by the provider, but escrow locking is not recorded. This payment needs attention. Do not retry."
-                } else statusResult.message ?: "Payment status: ${statusResult.status}."
+                message = safeMoMoStatusMessage(statusResult.status, statusResult.escrowLocked, statusResult.message)
             )
             if (phase != MoMoPaymentPhase.PENDING) return
         }

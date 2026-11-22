@@ -27,6 +27,7 @@ const {
   getMoMoPayoutStatus,
   reconcilePayments,
   createMoMoCollection,
+  getMoMoCollectionStatus,
   refundEscrow,
   getRefundStatus,
   resolveDispute,
@@ -53,6 +54,7 @@ const callable = {
   payoutStatus: ft.wrap(getMoMoPayoutStatus),
   payoutSweep: ft.wrap(reconcilePayments),
   collection: ft.wrap(createMoMoCollection),
+  collectionStatus: ft.wrap(getMoMoCollectionStatus),
   refund: ft.wrap(refundEscrow),
   refundStatus: ft.wrap(getRefundStatus),
   dispute: ft.wrap(resolveDispute),
@@ -281,6 +283,19 @@ test("the outbound safety gate refuses a release and nothing is marked paid", as
 
   assert.equal((await db.collection("payouts").get()).size, 0, "no provider payout record exists");
   assert.equal((await db.collection("momo_payouts").get()).size, 0, "no legacy payout record is queued either");
+});
+
+test("historical collection failure is returned as needs-reconciliation without rewriting evidence", async () => {
+  await reset();
+  await seedJob();
+  const ref = db.collection("momo_transactions").doc("legacy-failed");
+  await ref.set({ transactionId: ref.id, providerReferenceId: "old-reference", jobId: "job_1",
+    clientUid: "owner_1", amount: 50000, currency: "UGX", status: "FAILED" });
+  const result = await callable.collectionStatus({ transactionRef: ref.id }, { auth: { uid: "owner_1" } });
+  assert.equal(result.status, "NEEDS_RECONCILIATION");
+  assert.match(result.message, /do not assume/i);
+  assert.equal((await ref.get()).get("status"), "FAILED");
+  await assert.rejects(callable.collectionStatus({ transactionRef: ref.id }, STRANGER), error => error.code === "permission-denied");
 });
 
 test("historical payout status requires ownership and does not assert old outcomes", async () => {
