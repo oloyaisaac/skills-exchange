@@ -447,3 +447,21 @@ make the server wallet unavailable; local quarantine remains separate. These che
 that the server aggregate is correct, that ordered/limited statements contain all rows, or that a
 server snapshot reconstructs pre-server local history. No quarantine is cleared. Emulator and Android
 CI plus independent R04 review remain required.
+
+### Collection reservation: historical records require review
+
+Further implementation inspection found that the reservation transaction queried only PENDING,
+UNKNOWN and NEEDS_RECONCILIATION records. A legacy FAILED record can represent a provider timeout,
+while a SUCCESSFUL record may not have a corresponding escrow lock; excluding either could permit a
+second collection if the job marker is absent. The reservation now conservatively blocks on any
+`momo_transactions` record with the same `jobId`, regardless of status, and rejects malformed
+non-null reservation markers. A null or absent marker remains compatible with legacy jobs. This
+sacrifices retries even for genuinely failed attempts; there is no implemented reconciliation or
+release procedure. The expanded emulator test covers historical statuses, absent status, malformed
+markers, authorization and unchanged records. Local functions build and unit/coverage tests passed
+(332/332); the modified Firestore emulator test has not been run locally because Java is unavailable.
+
+This is defense in depth for currently disabled collection initiation, not a safe re-enablement. It
+cannot find historical attempts whose job binding is missing or wrong, prevent old-version writers
+from bypassing the reservation, establish provider outcomes, or resolve existing reservations. R04
+remains unapproved and independent review and CI are required.

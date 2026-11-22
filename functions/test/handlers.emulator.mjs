@@ -241,21 +241,41 @@ test("reservation rolls back the job marker if creating its record fails", async
   assert.equal((await db.collection("momo_transactions").doc("same-id").get()).get("jobId"), "other");
 });
 
-test("legacy unresolved records block reservation and a wrong owner learns no reference", async () => {
-  await reset();
-  await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
-    momoPhoneNumber: "+256700000000" });
-  await db.collection("momo_transactions").doc("legacy-unknown").set({ jobId: "job_1", status: "UNKNOWN" });
-  const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
-  const expected = (await db.collection("jobs").doc("job_1").get()).data();
-  const blocked = await reserveCollectionTransaction(db, input, "new", "provider", 1234, expected);
-  assert.equal(blocked.ok, false);
-  assert.equal(blocked.error.code, "duplicate_request");
-  assert.equal(blocked.error.transactionId, "legacy-unknown");
-  const stranger = await reserveCollectionTransaction(db, { ...input, callerUid: "stranger" }, "other", "p2", 1234, expected);
-  assert.equal(stranger.ok, false);
-  assert.equal(stranger.error.code, "not_job_owner");
-  assert.equal((await db.collection("momo_transactions").doc("new").get()).exists, false);
+test("any legacy collection blocks reservation and a wrong owner learns no reference", async () => {
+  // Historical FAILED can be an ambiguous timeout, SUCCESSFUL may lack an escrow lock,
+  // and missing or unfamiliar statuses cannot be interpreted as proof of non-payment.
+  for (const status of ["UNKNOWN", "FAILED", "SUCCESSFUL", "PENDING", "NEEDS_RECONCILIATION", "OTHER", null]) {
+    await reset();
+    await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+      momoPhoneNumber: "+256700000000" });
+    const historical = { jobId: "job_1" };
+    if (status !== null) historical.status = status;
+    await db.collection("momo_transactions").doc("legacy-record").set(historical);
+    const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
+    const expected = (await db.collection("jobs").doc("job_1").get()).data();
+    const blocked = await reserveCollectionTransaction(db, input, "new", "provider", 1234, expected);
+    assert.equal(blocked.ok, false, `status ${status}`);
+    assert.equal(blocked.error.code, "duplicate_request");
+    assert.equal(blocked.error.transactionId, "legacy-record");
+    const stranger = await reserveCollectionTransaction(db, { ...input, callerUid: "stranger" }, "other", "p2", 1234, expected);
+    assert.equal(stranger.ok, false);
+    assert.equal(stranger.error.code, "not_job_owner");
+    assert.equal((await db.collection("momo_transactions").doc("new").get()).exists, false);
+    assert.equal((await db.collection("jobs").doc("job_1").get()).get("activeCollectionId"), undefined);
+    assert.deepEqual((await db.collection("momo_transactions").doc("legacy-record").get()).data(), historical);
+  }
+  for (const marker of ["", "  ", "bad/id", 42, { invalid: true }]) {
+    await reset();
+    await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+      momoPhoneNumber: "+256700000000", activeCollectionId: marker });
+    const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
+    const expected = (await db.collection("jobs").doc("job_1").get()).data();
+    const result = await reserveCollectionTransaction(db, input, "new", "provider", 1234, expected);
+    assert.equal(result.ok, false);
+    assert.equal(result.error.code, "invalid_job_state");
+    assert.deepEqual((await db.collection("jobs").doc("job_1").get()).get("activeCollectionId"), marker);
+    assert.equal((await db.collection("momo_transactions").doc("new").get()).exists, false);
+  }
 });
 
 /**

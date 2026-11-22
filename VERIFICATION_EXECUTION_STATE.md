@@ -392,3 +392,10 @@ PR #44 continuation proposes server-wallet read hardening: do not derive missing
 Android parser fail closed and guard major-to-minor overflow. This may make incomplete historical
 server wallets unavailable, not repair them. It does not establish full history or clear local
 quarantine. Local backend tests passed; emulator and Android CI are required. R04 remains unapproved.
+
+R04 continuation: the collection reservation now blocks any historical transaction bound to the job,
+including FAILED, SUCCESSFUL and unrecognized/missing statuses, and rejects malformed non-null
+reservation markers. This is an availability-reducing safeguard, not reconciliation or permission to
+resume collections. Local functions build and unit/coverage passed (332/332); the expanded emulator
+test has not been run locally (no Java). Missing/wrong historical job bindings and mixed-version
+writers remain unresolved. R04 remains unapproved and R05 closed.
