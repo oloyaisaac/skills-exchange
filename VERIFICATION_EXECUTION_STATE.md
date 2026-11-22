@@ -297,3 +297,9 @@ Android CI must run. Markers have no automatic clearing, including on confirmed 
 unimplemented authorized resolution process is required. Old falsely FAILED transactions and
 confirmation-update races remain unresolved. Rollout ordering matters; nothing is deployed. Wallet
 reconciliation, legacy pricing and independent R04 review remain open.
+
+PR #41 initial backend handler run 45002394629 failed; its diagnostics upload also failed. The
+workflow asserted exactly 19 passing handler tests although the branch added tests; the assertion is
+updated to 22 for the current suite, and a temporary PR diagnostic is enabled to expose any real
+emulator failure. The new reservation also pins the pre-token job price and assignment snapshot and
+adds rollback and changed-price tests. Do not treat the initial red check as resolved until CI passes.

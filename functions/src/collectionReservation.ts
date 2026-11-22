@@ -1,5 +1,5 @@
 import type { Firestore } from "firebase-admin/firestore";
-import { validateCollectionInput, type InitiateInput, type ValidateCollectionResult } from "./momoCollection";
+import { validateCollectionInput, type InitiateInput, type ValidateCollectionResult, type JobRecord } from "./momoCollection";
 
 /**
  * Serializes new attempts on the job document. No automatic expiry or clearing: even a crash or
@@ -7,7 +7,7 @@ import { validateCollectionInput, type InitiateInput, type ValidateCollectionRes
  * Legacy unresolved records are checked as well; terminal records remain historical evidence.
  */
 export async function reserveCollectionTransaction(
-  db: Firestore, input: InitiateInput, transactionId: string, providerReferenceId: string, now: number
+  db: Firestore, input: InitiateInput, transactionId: string, providerReferenceId: string, now: number, expectedJob: JobRecord
 ): Promise<ValidateCollectionResult> {
   const jobRef = db.collection("jobs").doc(input.jobId);
   const transactionRef = db.collection("momo_transactions").doc(transactionId);
@@ -20,6 +20,13 @@ export async function reserveCollectionTransaction(
     const validation = validateCollectionInput({ job, callerUid: input.callerUid,
       requestedAmountUgx: input.requestedAmountUgx, clientPhone: input.clientPhone });
     if (!validation.ok) return validation;
+    // A request must not silently change price, split, payer, ownership or state while waiting for
+    // provider credentials, even when the optional client amount was absent.
+    const pinnedFields: (keyof JobRecord)[] = ["postedByUid", "assignedProviderId", "assignedProviderUid", "status", "escrowStatus", "grandTotal",
+      "budget", "laborTotal", "materialsSubtotal", "platformFee", "momoPhoneNumber", "currency"];
+    if (pinnedFields.some(key => !Object.is(job?.[key], expectedJob[key]))) {
+      return { ok: false, error: { code: "amount_mismatch", message: "Job pricing or state changed; review before retrying." } };
+    }
     const existing = typeof job?.activeCollectionId === "string" && job.activeCollectionId
       ? job.activeCollectionId : prior.empty ? null : prior.docs[0].id;
     if (existing) return { ok: false, error: {

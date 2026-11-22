@@ -360,8 +360,8 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
         return { networkError: true as const, timeout, error: e?.message || "Provider request failed." };
       }
     },
-    reserveCollection: (input, transactionId, providerReferenceId, now) =>
-      reserveCollectionTransaction(db, input, transactionId, providerReferenceId, now),
+    reserveCollection: (input, transactionId, providerReferenceId, now, expectedJob) =>
+      reserveCollectionTransaction(db, input, transactionId, providerReferenceId, now, expectedJob),
   };
 
   const result = await initiateCollection(

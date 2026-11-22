@@ -87,8 +87,9 @@ test("concurrent collection reservations serialize on the job and preserve one r
   await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
     momoPhoneNumber: "+256700000000" });
   const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
+  const expected = (await db.collection("jobs").doc("job_1").get()).data();
   const results = await Promise.all(Array.from({ length: 8 }, (_, i) =>
-    reserveCollectionTransaction(db, input, `MOMO-atomic-${i}`, `provider-${i}`, 1234)));
+    reserveCollectionTransaction(db, input, `MOMO-atomic-${i}`, `provider-${i}`, 1234, expected)));
   assert.equal(results.filter(result => result.ok).length, 1);
   assert.equal(results.filter(result => !result.ok && result.error.code === "duplicate_request").length, 7);
   const records = await db.collection("momo_transactions").where("jobId", "==", "job_1").get();
@@ -98,17 +99,30 @@ test("concurrent collection reservations serialize on the job and preserve one r
   assert.equal(records.docs[0].get("status"), "PENDING");
 });
 
+test("reservation rolls back the job marker if creating its record fails", async () => {
+  await reset();
+  await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+    momoPhoneNumber: "+256700000000" });
+  await db.collection("momo_transactions").doc("same-id").set({ jobId: "other", status: "FAILED" });
+  const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
+  const expected = (await db.collection("jobs").doc("job_1").get()).data();
+  await assert.rejects(reserveCollectionTransaction(db, input, "same-id", "provider", 1234, expected));
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("activeCollectionId"), undefined);
+  assert.equal((await db.collection("momo_transactions").doc("same-id").get()).get("jobId"), "other");
+});
+
 test("legacy unresolved records block reservation and a wrong owner learns no reference", async () => {
   await reset();
   await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
     momoPhoneNumber: "+256700000000" });
   await db.collection("momo_transactions").doc("legacy-unknown").set({ jobId: "job_1", status: "UNKNOWN" });
   const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
-  const blocked = await reserveCollectionTransaction(db, input, "new", "provider", 1234);
+  const expected = (await db.collection("jobs").doc("job_1").get()).data();
+  const blocked = await reserveCollectionTransaction(db, input, "new", "provider", 1234, expected);
   assert.equal(blocked.ok, false);
   assert.equal(blocked.error.code, "duplicate_request");
   assert.equal(blocked.error.transactionId, "legacy-unknown");
-  const stranger = await reserveCollectionTransaction(db, { ...input, callerUid: "stranger" }, "other", "p2", 1234);
+  const stranger = await reserveCollectionTransaction(db, { ...input, callerUid: "stranger" }, "other", "p2", 1234, expected);
   assert.equal(stranger.ok, false);
   assert.equal(stranger.error.code, "not_job_owner");
   assert.equal((await db.collection("momo_transactions").doc("new").get()).exists, false);

@@ -148,6 +148,8 @@ export function loadMomoConfig(env: Record<string, string | undefined>): LoadCon
 /** The subset of a `jobs/{id}` document the collection path trusts. */
 export interface JobRecord {
   postedByUid?: string | null;
+  assignedProviderId?: string | null;
+  assignedProviderUid?: string | null;
   status?: string | null;
   escrowStatus?: string | null;
   grandTotal?: number | null;
@@ -383,7 +385,7 @@ export interface CollectionDeps {
     args: { token: string; referenceId: string; payload: RequestToPayPayload }
   ): Promise<{ statusCode: number } | { networkError: true; timeout: boolean; error: string }>;
   /** Atomically revalidate job, reserve it, and create the record before provider contact. */
-  reserveCollection(input: InitiateInput, transactionId: string, providerReferenceId: string, now: number): Promise<ValidateCollectionResult>;
+  reserveCollection(input: InitiateInput, transactionId: string, providerReferenceId: string, now: number, expectedJob: JobRecord): Promise<ValidateCollectionResult>;
 }
 
 export interface InitiateInput {
@@ -443,6 +445,8 @@ export async function initiateCollection(input: InitiateInput, deps: CollectionD
     return { ok: false, error: validation.error };
   }
 
+  const expectedJob = { ...job! };
+
   // 4. Acquire a provider token (server-side only).
   const token = await deps.acquireToken(config);
   if (!token.ok) {
@@ -454,7 +458,8 @@ export async function initiateCollection(input: InitiateInput, deps: CollectionD
   const transactionId = `MOMO-${providerReferenceId}`;
   // The storage implementation must serialize competing requests and revalidate against the
   // current job in the same transaction that creates the durable record and freezes the job.
-  const reserved = await deps.reserveCollection(input, transactionId, providerReferenceId, deps.now());
+  // Initial validation implies a non-null job; bind reservation to this exact pricing snapshot.
+  const reserved = await deps.reserveCollection(input, transactionId, providerReferenceId, deps.now(), expectedJob);
   if (!reserved.ok) return { ok: false, error: reserved.error };
   const payload = buildRequestToPayPayload({
     amountUgx: reserved.amountUgx,
