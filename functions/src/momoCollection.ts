@@ -150,6 +150,9 @@ export interface JobRecord {
   postedByUid?: string | null;
   assignedProviderId?: string | null;
   assignedProviderUid?: string | null;
+  assignedProvider?: string | null;
+  assignedWorkerId?: string | null;
+  escrowAmount?: number | null;
   status?: string | null;
   escrowStatus?: string | null;
   grandTotal?: number | null;
@@ -266,6 +269,14 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
     };
   }
   const trustedAmount = trustedAmountRaw;
+  // The release policy selects labour, then escrowAmount, then budget. For legacy jobs
+  // without labour, validate that exact fallback before asking the provider for money.
+  if (job.laborTotal == null) {
+    const payable = job.escrowAmount ?? job.budget;
+    if (typeof payable !== "number" || !Number.isSafeInteger(payable) || payable <= 0 || payable > trustedAmount) {
+      return { ok: false, error: { code: "amount_mismatch", message: "Legacy payable amount must be a positive whole amount no greater than the collection." } };
+    }
+  }
 
   if (input.requestedAmountUgx != null && input.requestedAmountUgx !== trustedAmount) {
     return {

@@ -44,7 +44,7 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys()
         .hasAny(['releasedAt', 'releasedBy', 'payoutAmountUgx', 'platformFeeUgx',
                  'doorstepPin', 'doorstepPinHash', 'doorstepPinAttempts', 'doorstepPinLockedUntil',
-                 'doorstepPinVerifiedAt', 'doorstepPinVerifiedBy', 'escrowLockedAt', 'activeCollectionId']);
+                 'doorstepPinVerifiedAt', 'doorstepPinVerifiedBy', 'escrowLockedAt', 'escrowLockedByTransactionId', 'activeCollectionId']);
     }
 
     // R07-P2-03: escrow state is money state. A client may nudge the non-terminal states that
@@ -421,7 +421,7 @@ service cloud.firestore {
       allow create: if isAuthenticated() &&
         request.resource.data.status == 'REQUESTED' &&
         request.resource.data.escrowStatus == 'QUOTE_PENDING' &&
-        !request.resource.data.keys().hasAny(['activeCollectionId']) &&
+        !request.resource.data.keys().hasAny(['activeCollectionId', 'escrowLockedAt', 'escrowLockedByTransactionId']) &&
         request.resource.data.postedByUid == request.auth.uid;
 
       // State Machine Enforcement on Updates.
@@ -442,10 +442,13 @@ service cloud.firestore {
         // client cannot forge a payout outcome alongside a legal status transition.
         !serverOwnedJobFieldsTouched() &&
         (resource.data.get('activeCollectionId', '') == '' ||
-         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-           'status', 'escrowStatus', 'grandTotal', 'budget', 'laborTotal', 'materialsSubtotal',
-           'platformFee', 'currency', 'momoPhoneNumber', 'assignedProviderId', 'assignedProviderUid'
-         ])) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
+           'grandTotal', 'budget', 'escrowAmount', 'laborTotal', 'materialsSubtotal', 'platformFee',
+           'currency', 'momoPhoneNumber', 'assignedProviderId', 'assignedProviderUid',
+           'assignedProvider', 'assignedWorkerId'
+         ]) &&
+          (resource.data.get('escrowLockedByTransactionId', '') == resource.data.activeCollectionId ||
+           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'escrowStatus'])))) &&
         escrowTransitionAllowed() &&
         jobMoneyPinned() &&
         (

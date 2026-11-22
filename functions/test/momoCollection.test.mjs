@@ -98,7 +98,7 @@ function makeDeps(overrides = {}) {
       const validation = validateCollectionInput({ job, callerUid: input.callerUid,
         requestedAmountUgx: input.requestedAmountUgx, clientPhone: input.clientPhone });
       if (!validation.ok) return validation;
-      const fields = ["postedByUid", "assignedProviderId", "assignedProviderUid", "status", "escrowStatus", "grandTotal", "budget", "laborTotal", "materialsSubtotal", "platformFee", "momoPhoneNumber", "currency"];
+      const fields = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "grandTotal", "budget", "laborTotal", "materialsSubtotal", "platformFee", "momoPhoneNumber", "currency"];
       if (fields.some(key => !Object.is(job[key], expectedJob[key]))) return { ok: false, error: { code: "amount_mismatch", message: "Changed" } };
       if (reservation) return { ok: false, error: { code: "duplicate_request", message: "Already reserved", transactionId: reservation } };
       reservation = transactionId;
@@ -151,6 +151,17 @@ test("canonical client quote is validated against whole UGX components", () => {
     materialsSubtotal: 0, platformFee: 2501, grandTotal: 27506 });
   assert.equal(validateCollectionInput({ job, callerUid: OWNER_UID, requestedAmountUgx: 27506 }).ok, true);
   assert.equal(validateCollectionInput({ job: { ...job, platformFee: 2500 }, callerUid: OWNER_UID }).ok, false);
+});
+
+test("legacy payout fallback cannot exceed the collected amount", () => {
+  for (const amount of [50001, -1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(validateCollectionInput({ job: eligibleJob({ escrowAmount: amount }), callerUid: OWNER_UID }).ok, false);
+  }
+  assert.equal(validateCollectionInput({ job: eligibleJob({ escrowAmount: 50000 }), callerUid: OWNER_UID }).ok, true);
+  assert.equal(validateCollectionInput({ job: eligibleJob({ budget: 50001 }), callerUid: OWNER_UID }).ok, false);
+  assert.equal(validateCollectionInput({ job: eligibleJob({ budget: null }), callerUid: OWNER_UID }).ok, false);
+  // The release path uses escrowAmount before budget; its selected fallback must be bounded.
+  assert.equal(validateCollectionInput({ job: eligibleJob({ budget: 100000, escrowAmount: 50000 }), callerUid: OWNER_UID }).ok, true);
 });
 
 test("legacy fractional, negative, and unsafe quote amounts cannot initiate collection", async () => {

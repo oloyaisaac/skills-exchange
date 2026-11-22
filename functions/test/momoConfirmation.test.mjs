@@ -98,12 +98,11 @@ function makeDeps({ stored = storedTx(), provider = { kind: "ok", status: "PENDI
       current = { ...current, ...patch };
       return true;
     },
-    async lockEscrow(record) {
+    async commitSuccess(record, patch) {
       calls.locks.push(record.transactionId);
-      // Mirrors the index.ts Firestore-transaction guard: idempotent, one lock only.
-      if (current?.escrowLockedAt) return { locked: false, reason: "already_locked" };
-      current = { ...current, escrowLockedAt: deps.now() };
-      return { locked: true, reason: "locked" };
+      calls.updates.push({ ref: record.transactionId, patch });
+      current = { ...current, ...patch, escrowLockedAt: deps.now() };
+      return { applied: true, locked: true, reason: "locked" };
     },
   };
   return { deps, calls, getCurrent: () => current };
@@ -248,7 +247,7 @@ test("3+12. verified provider SUCCESSFUL locks escrow exactly once", async () =>
 
 test("a stale provider success is not reported or locked when the conditional update loses", async () => {
   const { deps, calls } = makeDeps({ provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "UGX" } });
-  deps.updateTransaction = async () => false;
+  deps.commitSuccess = async () => ({ applied: false });
   const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
   assert.equal(out.ok, false);
   assert.equal(out.error.code, "internal_error");
@@ -258,7 +257,10 @@ test("a stale provider success is not reported or locked when the conditional up
 
 test("provider success without an escrow lock is reported as needing attention", async () => {
   const { deps } = makeDeps({ provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "UGX" } });
-  deps.lockEscrow = async () => ({ locked: false, reason: "amount_mismatch" });
+  deps.commitSuccess = async (stored, patch) => {
+    await deps.updateTransaction(stored, patch);
+    return { applied: true, locked: false, reason: "amount_mismatch" };
+  };
   const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
   assert.equal(out.status, "SUCCESSFUL");
   assert.equal(out.escrowLocked, false);
@@ -269,13 +271,7 @@ test("provider success without an escrow lock is reported as needing attention",
   assert.match(replay.message, /needs attention/i);
 });
 
-test("a concurrent already-locked result reports historical lock truthfully", async () => {
-  const { deps } = makeDeps({ provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "UGX" } });
-  deps.lockEscrow = async () => ({ locked: false, reason: "already_locked" });
-  const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
-  assert.equal(out.escrowLocked, true);
-  assert.match(out.message, /previously locked/i);
-});
+
 
 test("8. duplicate webhook is idempotent — second run does not query the provider or update", async () => {
   const { deps, calls } = makeDeps({ stored: storedTx({ status: "SUCCESSFUL", escrowLockedAt: 1 }) });

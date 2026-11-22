@@ -328,3 +328,46 @@ transaction: a crash after SUCCESSFUL persists but before lock still requires re
 repair historical corruption, resolve conflicting authoritative provider observations, release
 collection reservations, or establish independent R04 approval. Rollout must avoid old writers
 running concurrently; no deployment has been made.
+
+### Proposed atomic confirmation and escrow lock
+
+The proposed confirmation path commits a provider-success record and an eligible job escrow lock in
+one Firestore transaction with the existing revision guard. If the job, reservation, owner, amount,
+currency, status or legacy payout fallback cannot be validated, it records the provider success and a
+lock-failure reason but does not lock escrow; the UI remains needs-attention. Legacy transactions
+without a matching server reservation are intentionally not auto-locked. Previously recorded success
+without a lock is not repaired by this change. Reservation clearing, authoritative reconciliation,
+conflicting historical provider observations and coordinated rollout remain open.
+
+During this work the reservation rules were found to freeze job status even after successful escrow
+locking. The proposed rules permit otherwise-authorized transitions only after the job has a
+server-written lock reference matching the active reservation, while continuing to freeze pricing,
+payout fallback and all assignment aliases. The lock reference is server-owned. The legacy payout
+fallback is bounded before collection and confirmation. Backend tests pass locally; new Firestore
+emulator and rules tests must pass before this implementation is considered verified. This does not
+constitute independent R04 approval or a deployment.
+
+### Additional R04 money-safety blocker: outbound payout uncertainty
+
+Review of `momoDisbursement.ts:submitDisbursement` and `index.ts` found a separate outbound money
+hazard not fixed by the collection reservation: the provider is contacted before the payout record is
+persisted, and duplicate lookup is not atomic. The offline injected-fake diagnostic
+`node verification/probes/payout_concurrency.mjs` produced two provider calls with distinct references
+for one deterministic payout document ID. The Admin persistence uses `.set`, so these outcomes can
+replace the same record. This diagnostic is not a live-provider or Firestore integration test.
+
+A simulated provider initiation timeout is persisted as terminal `PAYOUT_FAILED`; a status-query
+transport error or unrecognized status is also classified `PAYOUT_FAILED`. In the server wallet path,
+`requestWalletCashout` compensates its reservation on an initiation error, while status polling and
+the reconciliation sweep can compensate a cashout classified failed. A timeout or unreachable status
+is not authoritative proof that no payout happened, so that compensation can restore spendable value
+while an external transfer may still occur. `cancelWalletCashout` also treats `PROCESSING` without a
+payout reference as cancellable although the provider request can already be in flight. The current
+sweep only selects `PAYOUT_PENDING`, not these erroneously terminal cases. This is a material open
+money-safety blocker; no payout safety or production-readiness claim is justified. Resolving it needs
+atomic durable reservations across payout paths, uncertainty-preserving state and compensation rules,
+provider-confirmed failure evidence, concurrency tests and reconciliation of historical records.
+
+PR #43 additionally validates the exact legacy payout fallback (`escrowAmount` then `budget`) before
+collection and confirmation. That bound covers newly validated collection jobs only; it does not repair
+historical funded jobs or fix the outbound payout behavior above.

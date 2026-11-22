@@ -327,3 +327,27 @@ rollout with old unconditional writers can bypass the guard; no deployment is cl
 PR #42 CI on `b41014d`: backend workflow 45008172749 passed, including all 25 Firestore
 emulator handler tests and the rules suite; Android PR workflow 45008172699 passed. These are
 implementation checks, not independent R04 approval.
+
+### R04 continuation — atomic success/escrow proposal
+
+`arena/b2af1707-skills-exchange` proposes committing provider success and an eligible escrow lock in
+one Firestore transaction. Ineligible or unreserved legacy jobs retain success without a lock and
+need attention. It also corrects the permanent pre/post-lock job-status freeze while protecting the
+server lock reference, payout fallback and assignment aliases. Local TypeScript build and 329 backend
+tests with coverage passed; new handler/rules emulator tests and Android CI remain required.
+Historical successes without locks, legacy falsely FAILED records, marker release, authoritative wallet
+reconciliation, rollout and independent R04 review remain unresolved. R05 stays closed.
+
+PR #43 implementation commit `374b22d` passed backend CI 45010608499 (including the 29-handler
+Firestore emulator suite and rules suite) and Android PR CI 45010608477. These implementation
+checks do not establish independent R04 approval or resolve the historical/reconciliation blockers.
+
+### R04 continuation — newly identified outbound payout blocker
+
+The offline probe `verification/probes/payout_concurrency.mjs` reproduces two simultaneous payout
+provider calls with different provider references and the same payout document ID; a simulated timeout
+is recorded as terminal `PAYOUT_FAILED`. The cashout path can reverse its debit after initiation or
+status uncertainty, and cancellation can race an in-flight request before a reference is stored.
+These are open, unmitigated money-safety issues, not Firestore/live-provider test results. R04 remains
+unapproved; R05 remains closed. PR #43 also bounds the actual `escrowAmount`/`budget` payout fallback
+for new collection validation, which does not repair historical funded jobs.
