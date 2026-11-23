@@ -140,8 +140,10 @@ interface JobPostDao {
     @Query("""DELETE FROM job_posts WHERE NOT EXISTS (
         SELECT 1 FROM job_quotes JOIN quote_amount_recovery ON quote_amount_recovery.quoteId = job_quotes.id
         WHERE job_quotes.jobId = job_posts.id) AND NOT EXISTS (
-        SELECT 1 FROM disputes JOIN dispute_amount_recovery ON dispute_amount_recovery.disputeId = disputes.id
-        WHERE disputes.jobId = job_posts.id)""")
+        SELECT 1 FROM disputes WHERE disputes.jobId = job_posts.id AND (
+        disputes.resolutionAmountMinor IS NULL OR disputes.resolutionAmountMinor NOT BETWEEN 0 AND 9007199254740991 OR
+        CAST(ROUND(disputes.resolutionAmountMinor / 100.0 * 100.0) AS INTEGER) != disputes.resolutionAmountMinor OR
+        EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = disputes.id)))""")
     suspend fun clearAll()
 }
 
@@ -480,7 +482,11 @@ interface DisputeDao {
         status = :status, adminNotes = :adminNotes, resolutionType = :resolutionType,
         resolutionAmountMinor = :resolutionAmountMinor, createdAt = :createdAt, updatedAt = :updatedAt,
         resolvedAt = :resolvedAt, resolvedBy = :resolvedBy
-        WHERE id = :id AND NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = :id)""")
+        WHERE id = :id AND resolutionAmountMinor BETWEEN 0 AND 9007199254740991 AND
+        CAST(ROUND(resolutionAmountMinor / 100.0 * 100.0) AS INTEGER) = resolutionAmountMinor AND
+        :resolutionAmountMinor BETWEEN 0 AND 9007199254740991 AND
+        CAST(ROUND(:resolutionAmountMinor / 100.0 * 100.0) AS INTEGER) = :resolutionAmountMinor AND
+        NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = :id)""")
     suspend fun updateDisputeWithoutRecovery(id: String, jobId: String, reportedBy: String,
         reportedUserId: String, disputeReason: String, description: String, evidenceUrlsCsv: String,
         status: String, adminNotes: String, resolutionType: String, resolutionAmountMinor: Long?,
@@ -498,13 +504,19 @@ interface DisputeDao {
     }
 
     @Query("""UPDATE disputes SET status = :status, adminNotes = :notes, resolutionType = :resolutionType, resolutionAmountMinor = :amountMinor, resolvedAt = :resolvedAt, resolvedBy = :resolvedBy, updatedAt = :timestamp
-        WHERE id = :id AND NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = :id)""")
+        WHERE id = :id AND resolutionAmountMinor BETWEEN 0 AND 9007199254740991 AND
+        CAST(ROUND(resolutionAmountMinor / 100.0 * 100.0) AS INTEGER) = resolutionAmountMinor AND
+        :amountMinor BETWEEN 0 AND 9007199254740991 AND
+        CAST(ROUND(:amountMinor / 100.0 * 100.0) AS INTEGER) = :amountMinor AND
+        NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = :id)""")
     suspend fun updateDisputeStatus(id: String, status: String, notes: String = "", resolutionType: String = "", amountMinor: Long = 0L, resolvedAt: Long = 0, resolvedBy: String = "", timestamp: Long = System.currentTimeMillis()): Int
 
     @Query("SELECT * FROM dispute_amount_recovery WHERE disputeId = :disputeId LIMIT 1")
     suspend fun getAmountRecovery(disputeId: String): DisputeAmountRecoveryEntity?
 
-    @Query("DELETE FROM disputes WHERE NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = disputes.id)")
+    @Query("""DELETE FROM disputes WHERE resolutionAmountMinor BETWEEN 0 AND 9007199254740991 AND
+        CAST(ROUND(resolutionAmountMinor / 100.0 * 100.0) AS INTEGER) = resolutionAmountMinor AND
+        NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = disputes.id)""")
     suspend fun clearAll()
 }
 
@@ -615,9 +627,12 @@ interface WalletRecoveryDao {
     suspend fun hasLocalWalletHistory(workerId: String): Boolean
 
     // Association with an authenticated UID may be incomplete in legacy rows. Fail closed for
-    // any unresolved quote/dispute on this device instead of guessing ownership.
+    // any quote/dispute recovery or unrepresentable dispute amount on this device, not guessed ownership.
     @Query("""SELECT EXISTS(SELECT 1 FROM quote_amount_recovery) OR
-        EXISTS(SELECT 1 FROM dispute_amount_recovery)""")
+        EXISTS(SELECT 1 FROM dispute_amount_recovery) OR
+        EXISTS(SELECT 1 FROM disputes WHERE resolutionAmountMinor IS NULL OR
+            resolutionAmountMinor NOT BETWEEN 0 AND 9007199254740991 OR
+            CAST(ROUND(resolutionAmountMinor / 100.0 * 100.0) AS INTEGER) != resolutionAmountMinor)""")
     suspend fun hasAnyLocalQuoteOrDisputeRecovery(): Boolean
 
     @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")

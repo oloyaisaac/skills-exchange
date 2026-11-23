@@ -9,11 +9,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollTo
+import com.example.data.db.DisputeEntity
 import com.example.data.db.JobPostEntity
 import com.example.data.db.JobQuoteEntity
 import com.example.ui.components.JobPipelineKanban
 import com.example.ui.components.QuickRequestDrawer
 import com.example.ui.components.QuoteComparisonSheet
+import com.example.ui.components.TrustSafetySheet
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -121,6 +123,15 @@ class CriticalFlowComposeTest {
         compose.onNodeWithText("Amount needs review — request a new quote").assertExists()
         compose.onNodeWithText("Accept").assertIsNotEnabled()
         assertEquals(false, accepted)
+    }
+
+    @Test
+    fun `negative dispute resolution is shown as needing review`() {
+        val dispute = DisputeEntity(id = "dispute", jobId = "job_1", reportedBy = "a",
+            reportedUserId = "b", disputeReason = "OTHER", description = "Concern",
+            status = "RESOLVED", resolutionType = "REFUND_PARTIAL", resolutionAmountMinor = -125L)
+        compose.setContent { TrustSafetySheet(isOpen = true, jobs = emptyList(), disputes = listOf(dispute), onDismiss = {}) }
+        compose.onNodeWithText("Resolution: REFUND PARTIAL • Amount needs review").performScrollTo().assertExists()
     }
 
     @Test

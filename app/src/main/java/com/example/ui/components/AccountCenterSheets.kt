@@ -290,8 +290,8 @@ fun TrustSafetySheet(
                             if (dispute.resolutionType.isNotBlank()) {
                                 val amountMinor = dispute.resolutionAmountMinor
                                 val amountText = when {
-                                    amountMinor == null -> " • Amount needs review"
-                                    amountMinor > 0 -> " • " + CurrencyRegion.format(com.example.util.Money.toMajorUnits(amountMinor))
+                                    com.example.util.DisputeMoney.toFirestoreUgx(amountMinor) == null -> " • Amount needs review"
+                                    amountMinor != null && amountMinor > 0 -> " • " + CurrencyRegion.format(com.example.util.Money.toMajorUnits(amountMinor))
                                     else -> ""
                                 }
                                 Text(

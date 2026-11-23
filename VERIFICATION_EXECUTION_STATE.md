@@ -594,3 +594,9 @@ validated values into the conditional status update and labels the affected UI f
 values are retained without recalculation. Unit, migration, race-condition and Compose tests require
 Android CI. This does not establish historical agreement, comprehensive concurrency safety or payment
 truth. Remaining REAL fields, authorized recovery and independent R04 review remain open; R05 closed.
+
+R04 continuation contains invalid legacy dispute amounts: negative or unsafe values are not mirrored,
+shown as needing review, and preserved through ordinary local DAO updates/cache clearing; a small
+negative input cannot be rounded into zero. Device-local deletion preflight conservatively detects these
+rows. Added tests require Android CI. This retains personal/job data after logout and is not server-side
+retention, historical reconciliation or independent approval. R04 remains open; R05 remains closed.

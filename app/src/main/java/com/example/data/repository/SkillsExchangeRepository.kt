@@ -2471,9 +2471,8 @@ class SkillsExchangeRepository(
     }
 
     suspend fun updateDisputeStatus(disputeId: String, status: String, adminNotes: String = "", resolutionType: String = "", amount: Double = 0.0, resolvedBy: String = "") {
-        val amountMinor = Money.toMinorUnits(amount)
-            ?.takeIf { com.example.util.DisputeMoney.toFirestoreUgx(it) != null }
-            ?: throw IllegalArgumentException("Resolution amount cannot be represented safely in minor units")
+        val amountMinor = com.example.util.DisputeMoney.fromUgx(amount)
+            ?: throw IllegalArgumentException("Resolution amount must be non-negative and safely representable")
         check(db.disputeDao().updateDisputeStatus(disputeId, status, adminNotes, resolutionType, amountMinor, System.currentTimeMillis(), resolvedBy) == 1) {
             "Dispute not found or amount needs reconciliation"
         }
