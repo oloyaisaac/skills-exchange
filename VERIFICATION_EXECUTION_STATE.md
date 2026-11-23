@@ -463,3 +463,8 @@ checked in the same transaction; the bounded local-balance calculation also reje
 mismatched or duplicate reserve/release pairs. This may make inconsistent wallets unavailable and
 is not historical or provider reconciliation. Room/repository and pure-logic tests were added but
 cannot run locally without Java/Android tooling; CI and independent review remain required.
+
+PR #47 implementation commit `8d3b3a6`: backend CI 45132418004 passed (including Firestore handler
+emulator and rules), and Android CI 45132418073 passed (including the new local wallet and client
+containment tests). These are implementation tests, not independent review or proof of safe payment
+re-enablement. R04 remains unapproved and R05 closed.

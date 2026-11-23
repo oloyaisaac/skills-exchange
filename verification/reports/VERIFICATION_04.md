@@ -626,3 +626,11 @@ or provenance, and it does not automatically repair prior records. The separate 
 remains disabled. Added Room/repository and pure-logic tests for these cases have not been run locally
 (no Java/Android SDK); CI and independent review are required. No migration or reconciliation is
 claimed, and R04 remains unapproved.
+
+### PR #47 implementation test evidence
+
+At implementation commit `8d3b3a6`, backend CI 45132418004 passed, including the expanded Firestore
+handler emulator tests and rules tests. Android CI 45132418073 passed compilation, JVM unit tests,
+lint/coverage and the release build, including the new local wallet and client-containment tests.
+This evidence concerns the tested commit only. It does not establish provider settlement, safe
+mixed-version rollout, reconciliation or independent R04 approval.
