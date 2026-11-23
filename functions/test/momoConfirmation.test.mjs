@@ -132,6 +132,13 @@ test("parse: malformed bodies are malformed — never a status guess", () => {
   assert.equal(parseProviderStatusResponse(200, { status: "SUCCESSFUL", amount: "NaN" }).kind, "malformed");
 });
 
+test("parse: malformed or unsafe amounts cannot be coerced into financial evidence", () => {
+  for (const amount of [true, [], {}, " 50000", "1e3", "0x10", " ", "0.5", -1, 0, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(parseProviderStatusResponse(200, { status: "SUCCESSFUL", amount }).kind, "malformed", String(amount));
+  }
+  assert.equal(parseProviderStatusResponse(200, { status: "SUCCESSFUL", amount: "50000.00" }).amount, 50000);
+});
+
 test("parse: verified success body carries amount/currency/financialTransactionId", () => {
   const r = parseProviderStatusResponse(200, {
     status: "SUCCESSFUL",
@@ -163,6 +170,40 @@ test("3. provider SUCCESSFUL with consistent amount -> SUCCESSFUL + escrow lock"
   });
   assert.equal(d.newStatus, "SUCCESSFUL");
   assert.equal(d.action, "update_status_and_lock_escrow");
+});
+
+test("success without amount or currency stays unknown, never locks", () => {
+  for (const provider of [
+    { kind: "ok", status: "SUCCESSFUL" },
+    { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT },
+    { kind: "ok", status: "SUCCESSFUL", currency: "UGX" },
+    { kind: "ok", status: "SUCCESSFUL", amount: null, currency: "UGX" },
+  ]) {
+    const d = decideConfirmation({ stored: storedTx(), provider });
+    assert.equal(d.newStatus, "UNKNOWN");
+    assert.equal(d.action, "update_status");
+    assert.equal(d.reason, "incomplete_provider_evidence");
+  }
+});
+
+test("success with invalid provider amounts never locks even when a dependency bypasses parsing", () => {
+  for (const amount of [true, " 50000", "5e4", 0.5, 0, Number.MAX_SAFE_INTEGER + 1]) {
+    const d = decideConfirmation({ stored: storedTx(), provider: { kind: "ok", status: "SUCCESSFUL", amount, currency: "UGX" } });
+    assert.equal(d.newStatus, "UNKNOWN");
+    assert.equal(d.reason, "invalid_provider_amount");
+    assert.equal(d.action, "update_status");
+  }
+});
+
+test("success with invalid stored amounts or conflicting external id requires reconciliation", () => {
+  for (const bad of [0, -1, Number.MAX_SAFE_INTEGER + 1, 1.5]) {
+    const d = decideConfirmation({ stored: storedTx({ amount: bad }), provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "UGX" } });
+    assert.equal(d.newStatus, "NEEDS_RECONCILIATION");
+    assert.equal(d.reason, "invalid_stored_amount_or_currency");
+  }
+  const d = decideConfirmation({ stored: storedTx(), provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "UGX", externalId: "wrong-job" } });
+  assert.equal(d.newStatus, "NEEDS_RECONCILIATION");
+  assert.equal(d.reason, "external_id_mismatch");
 });
 
 test("4. provider FAILED -> FAILED, no escrow", () => {
@@ -225,6 +266,16 @@ test("1. HTTP 202 at initiation maps to PENDING — never SUCCESSFUL, no escrow"
   assert.equal(isProviderAccepted(201), false);
 });
 
+test("incomplete successful response is not committed as success or locked", async () => {
+  const { deps, calls, getCurrent } = makeDeps({ provider: { kind: "ok", status: "SUCCESSFUL", currency: "UGX" } });
+  const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
+  assert.equal(out.ok, true);
+  assert.equal(out.status, "UNKNOWN");
+  assert.equal(out.escrowLocked, false);
+  assert.equal(getCurrent().status, "UNKNOWN");
+  assert.equal(calls.locks.length, 0);
+});
+
 test("3+12. verified provider SUCCESSFUL locks escrow exactly once", async () => {
   const { deps, calls, getCurrent } = makeDeps({
     provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "UGX", financialTransactionId: "FTX-9" },
@@ -235,6 +286,7 @@ test("3+12. verified provider SUCCESSFUL locks escrow exactly once", async () =>
   assert.equal(out.escrowLocked, true);
   assert.equal(calls.locks.length, 1);
   assert.equal(getCurrent().status, "SUCCESSFUL");
+  assert.equal(getCurrent().successEvidenceVersion, 1);
   assert.equal(getCurrent().providerFinancialTransactionId, "FTX-9");
 
   // Second run (duplicate webhook / repeated poll): terminal fast-path, escrow NOT locked again.
@@ -286,8 +338,23 @@ test("a historical FAILED record is not proof that collection did not occur", as
   assert.equal(calls.locks.length, 0);
 });
 
+test("historic successful records without current evidence stay unchanged and require reconciliation", async () => {
+  for (const marker of [undefined, null, 0, 2, "1"]) {
+    const initial = storedTx({ status: "SUCCESSFUL", escrowLockedAt: 1, successEvidenceVersion: marker });
+    const { deps, calls, getCurrent } = makeDeps({ stored: initial });
+    const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
+    assert.equal(out.status, "NEEDS_RECONCILIATION");
+    assert.equal(out.escrowLocked, false);
+    assert.match(out.message, /do not assume/i);
+    assert.deepEqual(getCurrent(), initial);
+    assert.equal(calls.query, 0);
+    assert.equal(calls.updates.length, 0);
+    assert.equal(calls.locks.length, 0);
+  }
+});
+
 test("8. duplicate webhook is idempotent — second run does not query the provider or update", async () => {
-  const { deps, calls } = makeDeps({ stored: storedTx({ status: "SUCCESSFUL", escrowLockedAt: 1 }) });
+  const { deps, calls } = makeDeps({ stored: storedTx({ status: "SUCCESSFUL", escrowLockedAt: 1, successEvidenceVersion: 1 }) });
   const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
   assert.equal(out.ok, true);
   assert.equal(out.escrowLockReason, "already_terminal");

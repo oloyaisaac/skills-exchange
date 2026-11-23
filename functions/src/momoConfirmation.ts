@@ -73,6 +73,8 @@ export interface StoredCollectionRecord {
   status: string;
   /** Set (millis or sentinel) once escrow has been locked for this transaction. */
   escrowLockedAt?: number | null;
+  /** Server-written version of monetary-evidence checks; absent on old success records. */
+  successEvidenceVersion?: number | null;
   /** Internal Firestore snapshot revision used for optimistic concurrency, not client input. */
   revision?: string | null;
 }
@@ -122,8 +124,12 @@ export function parseProviderStatusResponse(statusCode: number, body: unknown): 
   // cannot read).
   let amount: string | number | null = null;
   if (b.amount !== undefined && b.amount !== null && b.amount !== "") {
-    const n = typeof b.amount === "number" ? b.amount : Number(String(b.amount));
-    if (!Number.isFinite(n)) {
+    if (typeof b.amount !== "number" &&
+        (typeof b.amount !== "string" || !/^\d+(?:\.\d+)?$/.test(b.amount))) {
+      return { kind: "malformed", statusCode };
+    }
+    const n = Number(b.amount);
+    if (!Number.isSafeInteger(n) || n <= 0) {
       return { kind: "malformed", statusCode };
     }
     amount = n;
@@ -194,8 +200,24 @@ export function decideConfirmation(input: {
     return { newStatus: "FAILED", action: "update_status", reason: "provider_failed" };
   }
 
+  // A success status without both monetary fields cannot establish the amount collected. Keep
+  // it nonterminal for later checking, rather than locking or asserting the provider did not pay.
+  if (p.amount == null || !p.currency) {
+    return { newStatus: "UNKNOWN", action: "update_status", reason: "incomplete_provider_evidence" };
+  }
+  if ((typeof p.amount !== "number" &&
+       (typeof p.amount !== "string" || !/^\d+(?:\.\d+)?$/.test(p.amount))) ||
+      !Number.isSafeInteger(Number(p.amount)) || Number(p.amount) <= 0) {
+    return { newStatus: "UNKNOWN", action: "update_status", reason: "invalid_provider_amount" };
+  }
+  if (!Number.isSafeInteger(input.stored.amount) || input.stored.amount <= 0 || input.stored.currency !== "UGX") {
+    return { newStatus: "NEEDS_RECONCILIATION", action: "update_status", reason: "invalid_stored_amount_or_currency" };
+  }
+  if (p.externalId != null && p.externalId !== input.stored.jobId) {
+    return { newStatus: "NEEDS_RECONCILIATION", action: "update_status", reason: "external_id_mismatch" };
+  }
   // p.status === "SUCCESSFUL": verify against the STORED record before believing it.
-  if (p.currency && p.currency !== input.stored.currency) {
+  if (p.currency !== input.stored.currency) {
     return {
       newStatus: "NEEDS_RECONCILIATION",
       action: "update_status",
@@ -363,6 +385,13 @@ export async function verifyAndConfirmCollection(
         escrowLocked: false, escrowLockReason: "historical_failure_unverified",
         message: "The recorded failure needs reconciliation. Do not assume nothing was collected or retry payment." };
     }
+    // Older code could accept success without provider amount/currency. Do not retroactively
+    // certify it or rewrite evidence just because the record says SUCCESSFUL or has a lock.
+    if (storedStatus === "SUCCESSFUL" && stored.successEvidenceVersion !== 1) {
+      return { ok: true, transactionRef: stored.transactionId, status: "NEEDS_RECONCILIATION",
+        escrowLocked: false, escrowLockReason: "historical_success_unverified",
+        message: "This recorded payment success needs reconciliation. Do not assume its outcome or retry payment." };
+    }
     // Idempotent fast-path: duplicate webhooks / repeated polls change nothing.
     return {
       ok: true,
@@ -399,6 +428,9 @@ export async function verifyAndConfirmCollection(
       lastStatusCheckAt: deps.now(),
       lastStatusCheckReason: decision.reason,
     };
+    // Persist this version only with the successful decision, in the same Firestore transaction
+    // as the success and any lock; it identifies checks performed, not proof of settlement.
+    if (decision.action === "update_status_and_lock_escrow") patch.successEvidenceVersion = 1;
     if (provider.kind === "ok" && provider.financialTransactionId) {
       patch.providerFinancialTransactionId = provider.financialTransactionId;
     }

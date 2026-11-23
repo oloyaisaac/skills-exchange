@@ -12,7 +12,7 @@ import kotlinx.coroutines.tasks.await
  * They do not prove reconciliation. Server cashout is disabled pending payout safety work.
  */
 class ServerWalletService(
-    private val functions: FirebaseFunctions = FirebaseFunctions.getInstance()
+    private val functions: FirebaseFunctions? = null
 ) {
 
     /** The server-reported balance, limits and bounded recent statement lines. */
@@ -21,36 +21,29 @@ class ServerWalletService(
             ?: throw IllegalStateException("The wallet response could not be read.")
     }
 
-    /**
-     * Request a cashout. [requestId] is the idempotency key: retrying the same request after a
-     * network failure is not proof that a transfer did not occur. Cashout is currently disabled.
-     */
+    /** Disabled on the client too: an older server could still contact the provider. */
     suspend fun requestCashout(amountUgx: Long, requestId: String): Result<ServerCashoutResult> {
         require(amountUgx > 0) { "amountUgx must be positive" }
         require(requestId.isNotBlank()) { "requestId is required for idempotency" }
-        return call(
-            "requestWalletCashout",
-            "amountUgx" to amountUgx,
-            "requestId" to requestId
-        ) { data ->
-            ServerWalletParser.parseCashout(data)
-                ?: throw IllegalStateException("The withdrawal response could not be read.")
-        }
+        return Result.failure(ServerWalletException(
+            "Cashouts are unavailable pending payment safety review.", "FAILED_PRECONDITION"
+        ))
     }
 
-    /** Historical cashouts require reconciliation; a missing reference does not prove cancellation is safe. */
+    /** A missing reference does not prove cancellation or compensation is safe. */
     suspend fun cancelCashout(requestId: String): Result<Unit> {
         require(requestId.isNotBlank()) { "requestId is required" }
-        return call("cancelWalletCashout", "requestId" to requestId) { Unit }
+        return Result.failure(ServerWalletException(
+            "Cashout cancellation is unavailable; existing requests need reconciliation.", "FAILED_PRECONDITION"
+        ))
     }
 
-    /** Refund status; historical outcomes may require reconciliation. */
+    /** Older servers can mistake a collection for a refund and mutate escrow on a status read. */
     suspend fun fetchRefundStatus(refundRef: String): Result<ServerRefundStatus> {
         require(refundRef.isNotBlank()) { "refundRef is required" }
-        return call("getRefundStatus", "refundRef" to refundRef) { data ->
-            ServerWalletParser.parseRefund(data)
-                ?: throw IllegalStateException("The refund response could not be read.")
-        }
+        return Result.failure(ServerWalletException(
+            "Refund status is unavailable; existing refunds need reconciliation.", "FAILED_PRECONDITION"
+        ))
     }
 
     /**
@@ -68,7 +61,7 @@ class ServerWalletService(
         return try {
             // The payload is validated against the typed contract before it is sent.
             val request = CallableContracts.payload(name, *fields)
-            val result = functions.getHttpsCallable(name).call(request).await()
+            val result = (functions ?: FirebaseFunctions.getInstance()).getHttpsCallable(name).call(request).await()
             Result.success(parse(result.data))
         } catch (error: FirebaseFunctionsException) {
             Log.w("ServerWalletService", "$name refused: ${error.code} ${error.message}")

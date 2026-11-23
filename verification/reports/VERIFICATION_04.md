@@ -536,3 +536,93 @@ cash settlement or the new quote policy works. Existing clients and deployments 
 A Compose regression test and a source-shape check were added; neither Android test has run locally
 because Java/Android tooling is unavailable, and Android CI is required. R04 remains unapproved;
 payment initiation must not be re-enabled based on these changes.
+
+### Incomplete provider success evidence cannot establish an escrow lock
+
+The collection confirmation decision formerly accepted SUCCESSFUL with omitted provider amount or
+currency, despite claiming to check consistency. This could record a successful collection and lock
+an eligible job without evidence of the monetary values. The proposed change returns UNKNOWN and
+does not lock if either field is absent, rejects malformed/unsafe provider amounts, refuses invalid
+stored UGX values, and marks a conflicting supplied external job ID for reconciliation. UNKNOWN
+allows a later status check; it is not proof that funds did or did not move. This may make legitimate
+responses with omitted fields unavailable for automatic locking until the provider contract and a
+safe recovery process are established. It does not require externalId when the provider omits it.
+
+Unit tests include missing fields, type coercion, unsafe values, conflicting job ID and a fake-driven
+end-to-end no-lock check. Local functions build and coverage passed 345/345. These are injected fakes,
+not live-provider or Firestore proof; emulator/CI and independent review are required. Historical
+terminal SUCCESSFUL records may have been accepted under the old weaker check and are not repaired or
+re-verified by this change. Existing deployments and in-flight old-version writers are unaffected; new
+collections remain suspended. R04 remains unapproved.
+
+For the prior merged PR #46, backend and Firestore emulator CI run 45126427876 and Android CI run
+45126427798 passed, including the added payment-dialog tests. This is implementation test evidence,
+not an independent R04 approval or proof of provider settlement.
+
+### Historical successful collections are not automatically certified
+
+Older confirmations could record SUCCESSFUL without provider amount/currency evidence. A stored
+success or lock timestamp therefore does not show that the stronger checks ran. This continuation
+returns NEEDS_RECONCILIATION for terminal SUCCESSFUL records lacking the new exact
+`successEvidenceVersion = 1` marker, without querying the provider, changing the transaction or
+unlocking the job. Fresh checks write that version only alongside the successful decision; the
+Firestore success/lock transaction persists the patch atomically. This is a version marker for code
+checks, not independent proof of provider settlement or a replacement for reconciliation. The loader
+also preserves the original stored amount type instead of coercing strings or booleans into numbers.
+
+Unit tests cover legacy marker variants, unchanged evidence, replay behavior and the marker on fresh
+success; expanded handler-emulator tests cover owner authorization, unchanged records and marker
+atomicity. The local backend build and coverage suite passed 346/346. The emulator tests have not run
+locally (no Java); CI and independent review are required. Old-version and in-flight writers remain a
+rollout hazard, and previously locked jobs are not repaired, reconciled or automatically unlocked.
+Collections remain disabled; R04 is not approved.
+
+### Android containment for old cashout and refund handlers
+
+The client previously continued to call cashout, cancellation and refund-status endpoints. A user on
+an old backend could therefore reach the unsafe provider-before-persistence cashout, unsafe
+cancellation, or refund-status path that may query the original collection reference and mutate
+escrow. The proposed client now refuses all three operations locally, even when connected to an old
+backend. This deliberately makes refund-status lookup unavailable; it does not establish historical
+outcomes or prevent old app versions and other callers from reaching old servers. The server-side
+restrictions remain essential. Firebase initialization is lazy so the refusal can be tested without a
+Firebase project. A defensive checked conversion also prevents a future cashout mirror from wrapping
+UGX-to-minor arithmetic. No reconciliation, provider integration or re-enablement is implemented.
+
+Added Android tests exercise the three local refusals and a source-shape guard; they have not run
+locally because Java/Android tooling is unavailable. Android CI, coordinated rollout and independent
+review are required. R04 remains unapproved.
+
+### Additional client-side payment entry-point containment
+
+The app still had direct service entry points for collection initiation, collection-status polling
+and escrow payout release, including an automatic release after job completion. If pointed at an old
+server, those paths could bypass the newer server-side payment suspension; old status checks could
+also mutate stale payment or lock state. The updated `FirebaseService` now refuses collection and
+release locally, returns a local NEEDS_RECONCILIATION warning for collection-status requests without
+calling the backend, and refuses refund-type dispute resolutions before contacting old servers.
+Non-refund dispute operations are unchanged. This is an intentional loss of functionality and does
+not verify that a named transaction exists or whether funds moved. Previous app versions, other
+clients, deployed servers and in-flight calls remain unaffected; the server restrictions remain
+necessary. No payment is re-enabled or historical record repaired.
+
+Robolectric tests for the real service methods and a source-shape check were added, but Android tools
+are unavailable locally and CI remains required. R04 is not independently approved.
+
+### Local withdrawal cancellation requires a matching reservation
+
+Inspection found that the local withdrawal table can also contain a server-cashout mirror without a
+local RESERVE entry. The local cancellation code previously added a RELEASE for any owned PENDING
+row, potentially creating a local credit without a reservation; this is a code-path finding, not
+proof of a real-money incident. The proposed cancellation re-reads the withdrawal in the database
+transaction and requires exactly one matching, positive, same-owner local reservation with the
+expected ID and amount before changing status and writing RELEASE. Missing, mismatched, duplicate,
+foreign-owner or already-released lifecycle entries return NeedsReconciliation without a write.
+
+The bounded checked local-balance calculation also rejects orphaned, mismatched or duplicate
+reservation/release pairs instead of adding orphan RELEASE rows to an available balance. This can
+make inconsistent local wallets unavailable; it is not proof of complete history, provider outcome
+or provenance, and it does not automatically repair prior records. The separate server cashout
+remains disabled. Added Room/repository and pure-logic tests for these cases have not been run locally
+(no Java/Android SDK); CI and independent review are required. No migration or reconciliation is
+claimed, and R04 remains unapproved.

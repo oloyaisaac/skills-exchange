@@ -558,6 +558,10 @@ interface WalletLedgerDao {
     @Query("SELECT * FROM wallet_ledger WHERE workerId = :workerId ORDER BY createdAt DESC LIMIT 500")
     fun observeEntriesForWorker(workerId: String): Flow<List<WalletLedgerEntity>>
 
+    // Two rows are enough to prove the lifecycle is not a single untouched reservation.
+    @Query("SELECT * FROM wallet_ledger WHERE withdrawalId = :withdrawalId LIMIT 2")
+    fun getWithdrawalEntriesSync(withdrawalId: String): List<WalletLedgerEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertEntry(entry: WalletLedgerEntity)
 
@@ -591,6 +595,9 @@ interface WalletWithdrawalDao {
 
     @Query("SELECT * FROM wallet_withdrawals WHERE id = :id LIMIT 1")
     suspend fun getWithdrawalById(id: String): WalletWithdrawalEntity?
+
+    @Query("SELECT * FROM wallet_withdrawals WHERE id = :id LIMIT 1")
+    fun getWithdrawalByIdSync(id: String): WalletWithdrawalEntity?
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertWithdrawal(withdrawal: WalletWithdrawalEntity)

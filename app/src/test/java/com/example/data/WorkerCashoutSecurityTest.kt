@@ -17,6 +17,7 @@ import com.example.data.repository.WalletLedgerEntrySnapshot
 import com.example.data.repository.WithdrawalSnapshot
 import com.example.data.repository.WithdrawalTransitionOutcome
 import com.example.data.repository.computeAvailableBalanceMinor
+import com.example.data.repository.checkedAvailableBalanceMinor
 import com.example.data.repository.evaluateWithdrawalTransition
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
@@ -306,6 +307,34 @@ class WorkerCashoutSecurityTest {
     }
 
     @Test
+    fun cancellationDoesNotCreateCreditWithoutOneMatchingLocalReservation() = runBlocking {
+        val id = "WD-server-mirror"
+        val reserveId = "led_${id}_reserve"
+        val variants = listOf(
+            emptyList(),
+            listOf(WalletLedgerEntity(reserveId, workerA, "RESERVE", 4_999, id)),
+            listOf(WalletLedgerEntity(reserveId, workerB, "RESERVE", 5_000, id)),
+            listOf(WalletLedgerEntity(reserveId, workerA, "RESERVE", 5_000, id),
+                WalletLedgerEntity("already-released", workerA, "RELEASE", 5_000, id)),
+            listOf(WalletLedgerEntity(reserveId, workerA, "RESERVE", 5_000, id),
+                WalletLedgerEntity("duplicate-reserve", workerA, "RESERVE", 5_000, id))
+        )
+        for (entries in variants) {
+            db.walletLedgerDao().clearAll()
+            db.walletWithdrawalDao().clearAll()
+            db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
+                id = id, workerId = workerA, amountMinor = 5_000,
+                destinationMomoNumber = "256772198420", status = "PENDING", idempotencyKey = "server"
+            ))
+            entries.forEach { db.walletLedgerDao().insertEntry(it) }
+            val result = repository.cancelWorkerWithdrawalInternal(id, workerA)
+            assertTrue(result is WithdrawalCancelResult.NeedsReconciliation)
+            assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(id)!!.status)
+            assertEquals(entries.size, db.walletLedgerDao().countEntries(workerA) + db.walletLedgerDao().countEntries(workerB))
+        }
+    }
+
+    @Test
     fun failedWithdrawal_releasesReservation() = runBlocking {
         credit(workerA, 100.0, "c1")
         repository.requestWorkerCashoutInternal(60.0, momo, "k1", workerA)
@@ -447,6 +476,22 @@ class WorkerCashoutSecurityTest {
     }
 
     @Test
+    fun orphanedOrMismatchedReservationReleaseMakesBalanceUnavailable() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("orphan", workerA, "RELEASE", 5_000, "wd-missing"))
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "new", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertEquals(0, db.walletWithdrawalDao().countWithdrawals(workerA))
+
+        db.walletLedgerDao().clearAll()
+        credit(workerA, 100.0, "credit")
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("reserve", workerA, "RESERVE", 5_000, "wd-1"))
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("release", workerA, "RELEASE", 4_999, "wd-1"))
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "new", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+    }
+
+    @Test
     fun inconsistentOrOverflowingLocalLedgerDoesNotAuthorizeCashout() = runBlocking {
         db.walletLedgerDao().insertEntry(WalletLedgerEntity("max", workerA, "CREDIT", Long.MAX_VALUE))
         db.walletLedgerDao().insertEntry(WalletLedgerEntity("extra", workerA, "CREDIT", 1))
@@ -459,6 +504,22 @@ class WorkerCashoutSecurityTest {
     }
 
     // ---------------------------------------------------------------- PURE CORE
+
+    @Test
+    fun checkedBalanceRequiresMatchingUniqueReservationsAndReleases() {
+        val credit = WalletLedgerEntrySnapshot("CREDIT", 10_000)
+        val reserve = WalletLedgerEntrySnapshot("RESERVE", 5_000, "wd-1")
+        val release = WalletLedgerEntrySnapshot("RELEASE", 5_000, "wd-1")
+        assertEquals(10_000L, checkedAvailableBalanceMinor(listOf(credit, reserve, release)) ?: -1L)
+        for (invalid in listOf(
+            listOf(credit, release),
+            listOf(credit, reserve, release, release),
+            listOf(credit, reserve, reserve),
+            listOf(credit, reserve, release.copy(amountMinor = 4_999)),
+            listOf(credit, reserve.copy(withdrawalId = null)),
+            listOf(credit, reserve.copy(amountMinor = 0))
+        )) assertEquals(null, checkedAvailableBalanceMinor(invalid))
+    }
 
     @Test
     fun availableBalance_mathIsAuditable() {

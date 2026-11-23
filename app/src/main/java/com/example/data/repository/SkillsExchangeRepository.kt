@@ -3192,10 +3192,23 @@ class SkillsExchangeRepository(
 
         // 5. Apply the transition + release the reservation ATOMICALLY.
         val now = System.currentTimeMillis()
-        var quarantined = false
+        var needsReconciliation = false
         db.runInTransaction {
             if (db.walletRecoveryDao().countQuarantineSync(uid) > 0) {
-                quarantined = true
+                needsReconciliation = true
+                return@runInTransaction
+            }
+            // Server-wallet mirrors can have a PENDING row without a local RESERVE. Never turn
+            // such a row, or a malformed lifecycle, into a credit. Re-read under the write lock.
+            val current = db.walletWithdrawalDao().getWithdrawalByIdSync(withdrawalId)
+            val entries = db.walletLedgerDao().getWithdrawalEntriesSync(withdrawalId)
+            val reserve = entries.singleOrNull()
+            if (current == null || current.workerId != uid || current.status != WithdrawalStatus.PENDING.value ||
+                current.amountMinor != withdrawal.amountMinor || current.amountMinor <= 0L ||
+                reserve == null || reserve.id != "led_${withdrawalId}_reserve" ||
+                reserve.workerId != uid || reserve.entryType != LedgerEntryType.RESERVE.value ||
+                reserve.amountMinor != current.amountMinor) {
+                needsReconciliation = true
                 return@runInTransaction
             }
             val updated = db.walletWithdrawalDao().transitionStatusSync(
@@ -3221,7 +3234,7 @@ class SkillsExchangeRepository(
             }
         }
 
-        return if (quarantined) WithdrawalCancelResult.NeedsReconciliation else WithdrawalCancelResult.Success
+        return if (needsReconciliation) WithdrawalCancelResult.NeedsReconciliation else WithdrawalCancelResult.Success
     }
 
     // ==================== R08-P2-02: SERVER-AUTHORITATIVE WALLET ====================
@@ -3257,13 +3270,14 @@ class SkillsExchangeRepository(
         outcome.getOrNull()?.let { accepted ->
             try {
                 val uid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-                if (uid != null && db.walletRecoveryDao().countQuarantine(uid) == 0) {
+                val amountMinor = serverUgxToMinorOrNull(accepted.amountUgx)
+                if (uid != null && amountMinor != null && db.walletRecoveryDao().countQuarantine(uid) == 0) {
                     val now = System.currentTimeMillis()
                     db.walletWithdrawalDao().insertWithdrawal(
                         WalletWithdrawalEntity(
                             id = accepted.withdrawalId,
                             workerId = uid,
-                            amountMinor = accepted.amountUgx * 100,
+                            amountMinor = amountMinor,
                             destinationMomoNumber = "",
                             status = WithdrawalStatus.PENDING.value,
                             idempotencyKey = requestId,
@@ -3279,11 +3293,11 @@ class SkillsExchangeRepository(
         return outcome
     }
 
-    /** Cancel a cashout the server has not yet handed to the payment provider. */
+    /** Cashout cancellation is disabled until provider outcomes can be reconciled safely. */
     suspend fun cancelServerWalletCashout(requestId: String): Result<Unit> =
         serverWallet.cancelCashout(requestId)
 
-    /** R08-P2-07: provider-verified refund status for a job's refund. */
+    /** Refund status lookup is disabled because older servers may mutate escrow using the wrong reference. */
     suspend fun getServerRefundStatus(refundRef: String): Result<ServerRefundStatus> =
         serverWallet.fetchRefundStatus(refundRef)
 

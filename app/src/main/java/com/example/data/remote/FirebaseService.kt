@@ -328,32 +328,11 @@ class FirebaseService(private val context: Context? = null) {
         return System.currentTimeMillis() - lastSignIn in 0..maxAgeMs
     }
 
-    /** REM-024: revoke refresh tokens server-side so a copied session cannot outlive logout. */
-    /**
-     * REM-026: ask the server to release escrow. Only identifiers are sent; the amount and the
-     * worker's wallet are read server-side, and a retry returns the existing payout.
-     */
-    suspend fun releaseEscrowToWorker(jobId: String, workerId: String): Pair<Boolean, String> {
-        return try {
-            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
-            // R05-P2-06: validated against the typed contract before the network call.
-            val result = functions.getHttpsCallable("releaseEscrowToWorker")
-                .call(
-                    CallableContracts.payload(
-                        "releaseEscrowToWorker",
-                        "jobId" to jobId,
-                        "workerId" to workerId
-                    )
-                )
-                .await()
-            val data = result.data as? Map<*, *>
-            Pair(true, data?.get("message")?.toString() ?: "Escrow released.")
-        } catch (e: Exception) {
-            Log.e("FirebaseService", "releaseEscrowToWorker failed: ${e.message}")
-            Pair(false, e.message ?: "Escrow release failed.")
-        }
-    }
+    /** Payouts remain disabled on the client as well as the current server. */
+    suspend fun releaseEscrowToWorker(jobId: String, workerId: String): Pair<Boolean, String> =
+        Pair(false, "Payouts are unavailable pending payment safety review.")
 
+    /** REM-024: revoke refresh tokens server-side so a copied session cannot outlive logout. */
     suspend fun revokeMyTokens(reason: String = "LOGOUT"): Boolean {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
@@ -1715,6 +1694,8 @@ class FirebaseService(private val context: Context? = null) {
         resolutionAmount: Double?,
         adminNotes: String?
     ): Boolean {
+        // Older servers may initiate a refund after resolving the dispute; do not send it.
+        if (resolutionType?.trim()?.uppercase() in setOf("REFUND_FULL", "REFUND_PARTIAL")) return false
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions
@@ -1739,115 +1720,24 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
-    /**
-     * PAY-001 (AUDIT-PAY Phase 2): request a trusted backend MoMo Collection.
-     *
-     * The app NEVER calls the MTN gateway directly: it invokes the `createMoMoCollection`
-     * callable, which reads the trusted `jobs/{id}` document server-side, performs the MTN
-     * sandbox RequestToPay, and returns PENDING — never success — without touching escrow.
-     * An error does not prove that the provider did not collect money.
-     */
+    /** Collection initiation is disabled, including when connected to an older server. */
     suspend fun initiateMoMoCollection(
         jobId: String,
         amountUgx: Double? = null,
         phoneNumber: String? = null
-    ): MoMoCollectionResult {
-        return try {
-            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
-            val result = functions
-                .getHttpsCallable("createMoMoCollection")
-                .call(
-                    CallableContracts.payload(
-                        "createMoMoCollection",
-                        "jobId" to jobId,
-                        // R05-P2-03: the provider collects whole shillings only.
-                        "amountUgx" to amountUgx?.let { com.example.util.CurrencyRegion.roundToWholeShillings(it) }?.toDouble(),
-                        "phoneNumber" to phoneNumber?.takeIf { it.isNotBlank() }
-                    )
-                )
-                .await()
-            @Suppress("UNCHECKED_CAST")
-            val data = result.data as? Map<String, Any> ?: emptyMap()
-            MoMoCollectionResult(
-                success = data["success"] as? Boolean ?: false,
-                status = data["status"] as? String,
-                transactionRef = data["transactionRef"] as? String,
-                providerReferenceId = data["providerReferenceId"] as? String,
-                message = data["message"] as? String,
-                errorCode = null
-            )
-        } catch (e: com.google.firebase.functions.FirebaseFunctionsException) {
-            Log.e("FirebaseService", "initiateMoMoCollection failed: ${e.code} ${e.message}")
-            MoMoCollectionResult(
-                success = false,
-                status = null,
-                transactionRef = (e.details as? Map<*, *>)?.get("transactionId") as? String,
-                providerReferenceId = null,
-                message = e.message,
-                errorCode = e.code.name
-            )
-        } catch (e: Exception) {
-            Log.e("FirebaseService", "initiateMoMoCollection error: ${e.message}")
-            MoMoCollectionResult(
-                success = false,
-                status = null,
-                transactionRef = null,
-                providerReferenceId = null,
-                message = e.message,
-                errorCode = "UNKNOWN"
-            )
-        }
-    }
+    ): MoMoCollectionResult = MoMoCollectionResult(
+        success = false, status = null, transactionRef = null, providerReferenceId = null,
+        message = "Collections are unavailable pending payment safety review.",
+        errorCode = "FAILED_PRECONDITION"
+    )
 
-    /**
-     * PAY-002: query the provider-verified status of a previously initiated collection.
-     *
-     * The app NEVER derives payment truth locally: this invokes the
-     * `getMoMoCollectionStatus` callable, whose server side re-queries the MTN
-     * provider status API with the platform's own credentials and only then reports
-     * PENDING / SUCCESSFUL / FAILED / UNKNOWN / NEEDS_RECONCILIATION. The backend
-     * enforces that a caller may only query transactions bound to their own uid.
-     * A non-null [MoMoCollectionStatusResult.errorCode] means the status could NOT be
-     * verified — treat the payment as needing attention, never as received.
-     */
-    suspend fun getMoMoCollectionStatus(transactionRef: String): MoMoCollectionStatusResult {
-        return try {
-            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
-            val result = functions
-                .getHttpsCallable("getMoMoCollectionStatus")
-                .call(CallableContracts.payload("getMoMoCollectionStatus", "transactionRef" to transactionRef))
-                .await()
-            @Suppress("UNCHECKED_CAST")
-            val data = result.data as? Map<String, Any> ?: emptyMap()
-            MoMoCollectionStatusResult(
-                status = data["status"] as? String,
-                transactionRef = data["transactionRef"] as? String ?: transactionRef,
-                escrowLocked = data["escrowLocked"] as? Boolean ?: false,
-                message = data["message"] as? String,
-                errorCode = null
-            )
-        } catch (e: com.google.firebase.functions.FirebaseFunctionsException) {
-            // Includes permission-denied (foreign transaction), not-found (unknown
-            // reference), failed-precondition (fail-closed config) and unavailable.
-            Log.e("FirebaseService", "getMoMoCollectionStatus failed: ${e.code} ${e.message}")
-            MoMoCollectionStatusResult(
-                status = null,
-                transactionRef = transactionRef,
-                escrowLocked = false,
-                message = e.message,
-                errorCode = e.code.name
-            )
-        } catch (e: Exception) {
-            Log.e("FirebaseService", "getMoMoCollectionStatus error: ${e.message}")
-            MoMoCollectionStatusResult(
-                status = null,
-                transactionRef = transactionRef,
-                escrowLocked = false,
-                message = e.message,
-                errorCode = "UNKNOWN"
-            )
-        }
-    }
+    /** Old status handlers can mutate payment state. Do not contact them from the updated client. */
+    suspend fun getMoMoCollectionStatus(transactionRef: String): MoMoCollectionStatusResult =
+        MoMoCollectionStatusResult(
+            status = "NEEDS_RECONCILIATION", transactionRef = transactionRef, escrowLocked = false,
+            message = "Payment status needs reconciliation. Do not assume the outcome or retry payment.",
+            errorCode = null
+        )
 
     // ==================== AUTH-002/AUTH-006: Durable user identity record ====================
 

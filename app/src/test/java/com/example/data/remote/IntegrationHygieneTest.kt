@@ -55,6 +55,22 @@ class IntegrationHygieneTest {
     }
 
     @Test
+    fun `collection status and payout gates do not call older handlers`() {
+        val source = read("app/src/main/java/com/example/data/remote/FirebaseService.kt")
+        for (name in listOf("createMoMoCollection", "getMoMoCollectionStatus", "releaseEscrowToWorker")) {
+            assertFalse("$name must not be called", Regex("getHttpsCallable\\s*\\(\\s*\"$name\"").containsMatchIn(source))
+        }
+    }
+
+    @Test
+    fun `wallet safety gates do not call older cashout or refund handlers`() {
+        val source = read("app/src/main/java/com/example/data/remote/ServerWalletService.kt")
+        for (name in listOf("requestWalletCashout", "cancelWalletCashout", "getRefundStatus")) {
+            assertFalse("$name must not be called", Regex("call\\s*\\(\\s*\"$name\"").containsMatchIn(source))
+        }
+    }
+
+    @Test
     fun `the seeded demo jobs do not claim an unsupported provider`() {
         val source = read("app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt")
         assertFalse(
