@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -141,6 +142,21 @@ class ServerWalletTest {
         assertFalse(pending.isTerminal)
 
         assertNull(ServerWalletParser.parseRefund(mapOf("status" to "SUCCESS")))
+    }
+
+    @Test
+    fun `disabled cashout cancellation and refund lookup return failures without Firebase`() = runBlocking {
+        // Default construction does not initialize Firebase; these calls must remain local refusals.
+        val service = ServerWalletService()
+        val failures = listOf(
+            service.requestCashout(15_000, "request-1").exceptionOrNull(),
+            service.cancelCashout("request-1").exceptionOrNull(),
+            service.fetchRefundStatus("refund-1").exceptionOrNull()
+        )
+        for (failure in failures) {
+            assertTrue(failure is ServerWalletException)
+            assertEquals("FAILED_PRECONDITION", (failure as ServerWalletException).code)
+        }
     }
 
     @Test

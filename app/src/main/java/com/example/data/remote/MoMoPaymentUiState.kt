@@ -4,12 +4,9 @@ package com.example.data.remote
  * PAY-002: trusted payment-state vocabulary for the Android UI.
  *
  * The app NEVER derives these phases from local request success or from an HTTP 202.
- * They are produced exclusively by [mapBackendStatusToPhase] from the status the
- * TRUSTED backend reports (the `getMoMoCollectionStatus` callable, whose server side
- * re-queries the MTN provider status API). `NEEDS_ATTENTION` covers every state the
- * backend could not verify (`UNKNOWN`), every provider/backend disagreement
- * (`NEEDS_RECONCILIATION`) and any unexpected/absent value — fail closed, never
- * "successful".
+ * [mapBackendStatusToPhase] maps status responses, but the current client does not call the old
+ * status handler: it reports NEEDS_RECONCILIATION locally to avoid unsafe old-server mutations.
+ * NEEDS_ATTENTION also covers UNKNOWN and unexpected or absent values; none is proof of payment.
  */
 enum class MoMoPaymentPhase {
     /** Request not yet confirmed; delivery is not necessarily established; NOT in escrow. */

@@ -17,13 +17,10 @@ data class MoMoCollectionResult(
 )
 
 /**
- * PAY-002: result of the trusted `getMoMoCollectionStatus` callable.
- *
- * [status] is the backend's provider-verified state (PENDING / SUCCESSFUL / FAILED /
- * UNKNOWN / NEEDS_RECONCILIATION) — never a client guess. [escrowLocked] is true only
- * when this call caused a lock or the backend has a recorded prior lock for the
- * transaction. A prior lock does not imply escrow is still funded (it may have been released). A non-null [errorCode] means the status could NOT be verified and the
- * caller must treat the payment as needing attention — never as received.
+ * A collection status for the UI. The current client does not call the status endpoint: older
+ * servers can mutate financial state, so it returns NEEDS_RECONCILIATION locally without checking
+ * the provider. This is a safety warning, not evidence that the referenced transaction exists or
+ * that funds moved. [escrowLocked] remains false. The backend gate and reconciliation are still needed.
  */
 data class MoMoCollectionStatusResult(
     val status: String?,

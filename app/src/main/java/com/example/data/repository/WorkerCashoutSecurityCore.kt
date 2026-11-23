@@ -248,18 +248,30 @@ fun computeAvailableBalanceMinor(entries: List<WalletLedgerEntrySnapshot>): Long
     return if (available < 0L) 0L else available
 }
 
-/** Fail closed on unknown kinds, invalid signs, or a total outside the Long range. */
+/**
+ * Fail closed on invalid amounts, overflow and orphaned or duplicate reservation releases.
+ * This is a bounded local-history check, not proof of complete provider history or reconciliation.
+ */
 fun checkedAvailableBalanceMinor(entries: List<WalletLedgerEntrySnapshot>): Long? {
     var total = java.math.BigInteger.ZERO
+    val reserves = mutableMapOf<String, Long>()
+    val releases = mutableMapOf<String, Long>()
     for (entry in entries) {
         val kind = LedgerEntryType.fromValue(entry.entryType) ?: return null
         if (kind != LedgerEntryType.ADJUSTMENT && entry.amountMinor < 0) return null
+        if (kind == LedgerEntryType.RESERVE || kind == LedgerEntryType.RELEASE) {
+            val withdrawalId = entry.withdrawalId?.takeIf { it.isNotBlank() } ?: return null
+            if (entry.amountMinor <= 0) return null
+            val bucket = if (kind == LedgerEntryType.RESERVE) reserves else releases
+            if (bucket.put(withdrawalId, entry.amountMinor) != null) return null
+        }
         val amount = java.math.BigInteger.valueOf(entry.amountMinor)
         total = when {
             kind in LedgerEntryType.DECREASING -> total.subtract(amount)
             else -> total.add(amount)
         }
     }
+    if (releases.any { (withdrawalId, amount) -> reserves[withdrawalId] != amount }) return null
     if (total.signum() < 0 || total > java.math.BigInteger.valueOf(Long.MAX_VALUE)) return null
     return total.toLong()
 }
