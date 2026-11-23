@@ -37,6 +37,14 @@ service cloud.firestore {
         request.auth.token.auth_time * 1000 > request.time.toMillis() - 300000;
     }
 
+    // Match the callable's five-minute window and sixty-second future clock-skew allowance.
+    function hasFreshReconciliationAuth() {
+      return isAuthenticated() &&
+        request.auth.token.auth_time is int &&
+        request.auth.token.auth_time * 1000 >= request.time.toMillis() - 300000 &&
+        request.auth.token.auth_time * 1000 <= request.time.toMillis() + 60000;
+    }
+
     // R07-P2-03: a job document mixes what the client legitimately edits (title, photos,
     // description) with what only the server may decide (money that has moved, release
     // timestamps, doorstep-PIN material). These field lists are the boundary.
@@ -310,12 +318,13 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Immutable server-created investigation placeholders, not settlement authorization.
+    // Sensitive investigation placeholders are not settlement authorization. SDK writers bypass
+    // rules; only fresh administrators may read, and no client may mutate these records.
     match /reconciliation_cases/{caseId} {
-      allow read: if isAdmin();
+      allow read: if isAdmin() && hasFreshReconciliationAuth();
       allow write: if false;
       match /evidence_fingerprints/{fingerprintId} {
-        allow read: if isAdmin();
+        allow read: if isAdmin() && hasFreshReconciliationAuth();
         allow write: if false;
       }
     }

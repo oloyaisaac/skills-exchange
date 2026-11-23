@@ -107,7 +107,7 @@ test.beforeEach(async () => {
 const as = (uid, token) => env.authenticatedContext(uid, token).firestore();
 const anon = () => env.unauthenticatedContext().firestore();
 
-test("reconciliation cases are admin-readable and client-immutable", async () => {
+test("reconciliation cases require fresh admin reads and are client-immutable", async () => {
   const caseDoc = (db) => doc(db, "reconciliation_cases", "case1");
   await assertFails(getDoc(caseDoc(anon())));
   await assertFails(getDoc(caseDoc(as(OWNER, freshAuth()))));
@@ -116,6 +116,16 @@ test("reconciliation cases are admin-readable and client-immutable", async () =>
   await assertFails(getDoc(evidenceDoc(anon())));
   await assertFails(getDoc(evidenceDoc(as(OWNER, freshAuth()))));
   await assertSucceeds(getDoc(evidenceDoc(as(ADMIN, adminAuth()))));
+  for (const token of [{ admin: true }, { admin: true, auth_time: nowSeconds() - 3600 },
+    { admin: true, auth_time: nowSeconds() + 120 }, { admin: true, auth_time: "not-a-time" }]) {
+    const db = as(ADMIN, token);
+    await assertFails(getDoc(caseDoc(db)));
+    await assertFails(getDoc(evidenceDoc(db)));
+    await assertFails(getDocs(collection(db, "reconciliation_cases")));
+    await assertFails(getDocs(collection(db, "reconciliation_cases", "case1", "evidence_fingerprints")));
+  }
+  await assertSucceeds(getDocs(collection(as(ADMIN, adminAuth()), "reconciliation_cases")));
+  await assertSucceeds(getDocs(collection(as(ADMIN, adminAuth()), "reconciliation_cases", "case1", "evidence_fingerprints")));
   for (const client of [as(OWNER, freshAuth()), as(ADMIN, adminAuth())]) {
     await assertFails(setDoc(doc(client, "reconciliation_cases", "case1", "evidence_fingerprints", "new"), { sha256: "fake" }));
     await assertFails(updateDoc(evidenceDoc(client), { sha256: "fake" }));

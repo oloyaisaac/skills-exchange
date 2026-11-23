@@ -516,3 +516,8 @@ fresh authentication, client-write denial and retry checks. A fingerprint is not
 or settlement evidence and causes no money or quarantine change. Local backend build/coverage passed
 349/349; emulator and rules CI required. Evidence custody, provenance, privacy, audit, adjudication,
 actual recovery and separate R04 review remain open; R05 remains closed.
+
+R04 continuation: draft investigation case and fingerprint reads now require a fresh administrator
+claim in Firestore rules, including list access; added rules tests require emulator CI. Admin SDK
+access, privacy/retention, evidence provenance and authorized resolution are not addressed by this
+rule. R04 remains unapproved.

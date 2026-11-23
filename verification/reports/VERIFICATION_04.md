@@ -760,3 +760,11 @@ Hashes and case identifiers may themselves be sensitive. Retention, secure sourc
 provenance, admin read auditing, malicious Admin SDK writes, authorized adjudication, transaction
 reconciliation and local unquarantine remain unresolved. This records an assertion only and is not
 an approved or complete recovery workflow. No real records were examined or modified.
+
+### Investigation read freshness
+
+The draft Firestore rules now require both the admin claim and recent authentication for direct case
+and fingerprint reads, including list queries. The window matches the callable's five-minute age and
+60-second future-skew bound. New rules tests cover anonymous, non-admin, missing, stale, malformed and
+future authentication as well as fresh admin access and client write denial. Emulator CI is required.
+This does not audit reads, constrain Admin SDK access or settle privacy, retention and evidence custody.
