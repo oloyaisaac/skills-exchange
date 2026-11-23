@@ -551,3 +551,9 @@ dispute recovery, conservatively device-wide because legacy ownership can be inc
 need Android CI. It can block unrelated accounts on a shared device, has no resolution workflow and is
 not a server-side or atomic retention gate. Privacy, lawful retention, authoritative recovery and
 independent R04 review remain open; R05 remains closed.
+
+R04-only continuation makes quote/dispute DAO write primitives themselves refuse replacement or
+updates of recovery-bearing rows, with direct-call and ordinary-update migration tests. It also adds
+a field-group v34 REAL conversion inventory and unimplemented plan to D-2026-11-20-15. Android CI is
+required. This does not implement conversion or authorized wallet reconciliation, waive a passing
+condition or constitute independent verification. R04 remains unapproved and R05 remains closed.

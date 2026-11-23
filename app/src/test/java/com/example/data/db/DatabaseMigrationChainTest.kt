@@ -515,7 +515,7 @@ class DatabaseMigrationChainTest {
     }
 
     @Test
-    fun `migration 30 to 31 preserves quote values and ordering`() {
+    fun `migration 30 to 31 preserves quote values and ordering`() = runBlocking {
         val file = context.getDatabasePath(dbName)
         file.parentFile?.mkdirs()
         val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
@@ -536,6 +536,9 @@ class DatabaseMigrationChainTest {
             assertTrue(it.moveToNext()); assertEquals("quote_b", it.getString(0)); assertEquals(123450L, it.getLong(1))
             assertTrue(!it.moveToNext())
         }
+        val quote = db!!.jobQuoteDao().getQuoteById("quote_a")!!
+        db!!.jobQuoteDao().insertQuote(quote.copy(notes = "updated"))
+        assertEquals("updated", db!!.jobQuoteDao().getQuoteById("quote_a")!!.notes)
         migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
     }
 
@@ -581,8 +584,14 @@ class DatabaseMigrationChainTest {
         db!!.serviceProviderDao().insertProvider(db!!.serviceProviderDao().getProviderById("provider")!!)
         db!!.jobPostDao().insertJob(db!!.jobPostDao().getJobById("job")!!)
         assertEquals(0, db!!.jobQuoteDao().updateQuoteStatus("fraction", "ACCEPTED"))
+        val protectedQuote = db!!.jobQuoteDao().getQuoteById("fraction")!!
+        assertEquals(-1L, db!!.jobQuoteDao().insertQuoteIfAbsent(protectedQuote.copy(status = "PENDING")))
+        assertEquals(0, db!!.jobQuoteDao().updateQuoteWithoutRecovery(protectedQuote.id, protectedQuote.jobId,
+            protectedQuote.workerId, protectedQuote.workerName, protectedQuote.proposedRate,
+            protectedQuote.proposedHours, 123L, protectedQuote.notes, "PENDING",
+            protectedQuote.submittedAt, protectedQuote.respondedAt))
         try {
-            db!!.jobQuoteDao().insertQuote(db!!.jobQuoteDao().getQuoteById("fraction")!!)
+            db!!.jobQuoteDao().insertQuote(protectedQuote)
             throw AssertionError("quarantined quote overwritten")
         } catch (expected: IllegalStateException) {
             assertEquals("quote_needs_reconciliation", expected.message)
@@ -652,6 +661,15 @@ class DatabaseMigrationChainTest {
         db!!.jobPostDao().insertJob(db!!.jobPostDao().getJobById("job")!!)
         assertEquals(0, db!!.disputeDao().updateDisputeStatus("fraction", "RESOLVED", amountMinor = 100L))
         val quarantined = db!!.disputeDao().getDisputeById("fraction")!!
+        assertEquals(-1L, db!!.disputeDao().insertDisputeIfAbsent(quarantined.copy(resolutionAmountMinor = 123L)))
+        assertEquals(0, db!!.disputeDao().updateDisputeWithoutRecovery(quarantined.id, quarantined.jobId,
+            quarantined.reportedBy, quarantined.reportedUserId, quarantined.disputeReason,
+            quarantined.description, quarantined.evidenceUrlsCsv, quarantined.status, quarantined.adminNotes,
+            quarantined.resolutionType, 123L, quarantined.createdAt, quarantined.updatedAt,
+            quarantined.resolvedAt, quarantined.resolvedBy))
+        val valid = db!!.disputeDao().getDisputeById("valid")!!
+        db!!.disputeDao().insertDispute(valid.copy(adminNotes = "updated"))
+        assertEquals("updated", db!!.disputeDao().getDisputeById("valid")!!.adminNotes)
         try {
             db!!.disputeDao().insertDispute(quarantined)
             throw AssertionError("quarantined dispute overwritten")

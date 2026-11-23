@@ -836,3 +836,18 @@ atomic with the purge and is not enforced by the server, old clients, other devi
 block a legitimate deletion without providing an operational resolution path. A lawful retention and
 privacy policy, server-wide safeguards and authoritative reconciliation remain unresolved; no data is
 recovered and R04 is not approved.
+
+### R04-only continuation: guarded quote/dispute writes and REAL conversion inventory
+
+The ordinary quote/dispute insertion wrappers previously checked recovery before calling public DAO
+upsert primitives, but those primitives themselves could overwrite the quarantined parent if called
+directly. The primitives now use insert-if-absent plus conditional SQL updates which refuse rows with
+recovery, including direct calls. Migration tests exercise the direct primitives, the wrappers and
+ordinary non-quarantined updates; Android CI is required. This does not guard raw SQL, parent updates
+or privileged code and does not implement a resolution workflow.
+
+D-2026-11-20-15 now inventories the remaining v34 REAL fields by role, documents a proposed staged
+conversion and its evidence requirements, and corrects the stale v33 and cascade descriptions. This
+is a plan, not a conversion or a waiver of the single-representation condition. Legacy payment-facing
+REAL values and authorized wallet reconciliation remain unresolved. R04 remains unapproved; the
+independent verifier must assess the corrections and R05 remains closed.

@@ -156,13 +156,25 @@ interface JobQuoteDao {
     @Query("SELECT * FROM job_quotes WHERE workerId = :workerId ORDER BY submittedAt DESC LIMIT 200")
     fun getQuotesByWorker(workerId: String): Flow<List<JobQuoteEntity>>
 
-    @Upsert
-    suspend fun upsertQuoteWithoutRecovery(quote: JobQuoteEntity)
+    // Both primitives are safe even if called directly: insertion never replaces a row and
+    // updates include the recovery predicate in the SQL itself.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertQuoteIfAbsent(quote: JobQuoteEntity): Long
+
+    @Query("""UPDATE job_quotes SET jobId = :jobId, workerId = :workerId, workerName = :workerName,
+        proposedRate = :proposedRate, proposedHours = :proposedHours, totalQuoteMinor = :totalQuoteMinor,
+        notes = :notes, status = :status, submittedAt = :submittedAt, respondedAt = :respondedAt
+        WHERE id = :id AND NOT EXISTS (SELECT 1 FROM quote_amount_recovery WHERE quoteId = :id)""")
+    suspend fun updateQuoteWithoutRecovery(id: String, jobId: String, workerId: String, workerName: String,
+        proposedRate: Double, proposedHours: Double, totalQuoteMinor: Long, notes: String, status: String,
+        submittedAt: Long, respondedAt: Long): Int
 
     @Transaction
     suspend fun insertQuote(quote: JobQuoteEntity) {
-        check(getAmountRecovery(quote.id) == null) { "quote_needs_reconciliation" }
-        upsertQuoteWithoutRecovery(quote)
+        if (insertQuoteIfAbsent(quote) != -1L) return
+        check(updateQuoteWithoutRecovery(quote.id, quote.jobId, quote.workerId, quote.workerName,
+            quote.proposedRate, quote.proposedHours, quote.totalQuoteMinor, quote.notes, quote.status,
+            quote.submittedAt, quote.respondedAt) == 1) { "quote_needs_reconciliation" }
     }
 
     @Query("""UPDATE job_quotes SET status = :status, respondedAt = :respondedAt
@@ -455,13 +467,29 @@ interface DisputeDao {
     @Query("SELECT * FROM disputes WHERE status = :status ORDER BY createdAt DESC LIMIT 200")
     suspend fun getDisputesByStatus(status: String): List<DisputeEntity>
 
-    @Upsert
-    suspend fun upsertDisputeWithoutRecovery(dispute: DisputeEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertDisputeIfAbsent(dispute: DisputeEntity): Long
+
+    @Query("""UPDATE disputes SET jobId = :jobId, reportedBy = :reportedBy, reportedUserId = :reportedUserId,
+        disputeReason = :disputeReason, description = :description, evidenceUrlsCsv = :evidenceUrlsCsv,
+        status = :status, adminNotes = :adminNotes, resolutionType = :resolutionType,
+        resolutionAmountMinor = :resolutionAmountMinor, createdAt = :createdAt, updatedAt = :updatedAt,
+        resolvedAt = :resolvedAt, resolvedBy = :resolvedBy
+        WHERE id = :id AND NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = :id)""")
+    suspend fun updateDisputeWithoutRecovery(id: String, jobId: String, reportedBy: String,
+        reportedUserId: String, disputeReason: String, description: String, evidenceUrlsCsv: String,
+        status: String, adminNotes: String, resolutionType: String, resolutionAmountMinor: Long?,
+        createdAt: Long, updatedAt: Long, resolvedAt: Long, resolvedBy: String): Int
 
     @Transaction
     suspend fun insertDispute(dispute: DisputeEntity) {
-        check(getAmountRecovery(dispute.id) == null) { "dispute_needs_reconciliation" }
-        upsertDisputeWithoutRecovery(dispute)
+        if (insertDisputeIfAbsent(dispute) != -1L) return
+        check(updateDisputeWithoutRecovery(dispute.id, dispute.jobId, dispute.reportedBy,
+            dispute.reportedUserId, dispute.disputeReason, dispute.description, dispute.evidenceUrlsCsv,
+            dispute.status, dispute.adminNotes, dispute.resolutionType, dispute.resolutionAmountMinor,
+            dispute.createdAt, dispute.updatedAt, dispute.resolvedAt, dispute.resolvedBy) == 1) {
+            "dispute_needs_reconciliation"
+        }
     }
 
     @Query("""UPDATE disputes SET status = :status, adminNotes = :notes, resolutionType = :resolutionType, resolutionAmountMinor = :amountMinor, resolvedAt = :resolvedAt, resolvedBy = :resolvedBy, updatedAt = :timestamp
