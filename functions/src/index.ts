@@ -140,7 +140,6 @@ import type { WalletEntry } from "./wallet";
 import { decideMaterialAdvance } from "./materialAdvance";
 import { validateStoredQuote } from "./pricing";
 import { buildFeeLedger, validateFeeLedger, feeLedgerId } from "./feeLedger";
-import { buildReconciliationReport, reportLine } from "./reconciliation";
 import {
   RETENTION_POLICY,
   anonymisePatch,
@@ -1350,95 +1349,12 @@ export const cancelWalletCashout = functions.runWith(callable()).https.onCall(as
 });
 
 /**
- * R08-P2-06: the reconciliation sweep.
- *
- * Nothing compared the provider's view with the platform's records. Every hour this reads the
- * payouts still open, asks the provider, applies the same transitions the status callable uses, and
- * writes an immutable report so an operator can see what was settled, what was flagged and what
- * could not be read.
+ * Historical payout records may have missing or overwritten provider references. This scheduled
+ * endpoint is deliberately inert, independently of the outbound payout switch. Do not re-enable
+ * it until a separately reviewed reconciliation design establishes identity, provider evidence,
+ * authorization and atomic money transitions. No provider query or Firestore read/write occurs.
  */
-export const reconcilePayments = functions.pubsub.schedule("every 60 minutes").onRun(async () => {
-  // Historical references may have been overwritten and status updates are not atomic.
-  // Do not query, settle, or alter money records until reconciliation is redesigned.
-  if (!OUTBOUND_PAYOUTS_ENABLED) return null;
-  const payoutsSnap = await db
-    .collection("payouts")
-    .where("status", "in", ["PAYOUT_PENDING"])
-    .orderBy("createdAt", "asc")
-    .limit(100)
-    .get();
-
-  const payouts: PayoutRecord[] = payoutsSnap.docs.map((doc) =>
-    toPayoutRecord({ ...(doc.data() as Record<string, unknown>), payoutId: doc.id })
-  );
-
-  const config = loadPayoutConfig(process.env as Record<string, string | undefined>);
-  const providerViews = new Map<string, ProviderPayoutStatusResult>();
-  if (!("error" in config)) {
-    const deps = buildPayoutDeps();
-    const token = await deps.acquireToken(config);
-    if (token.ok) {
-      for (const payout of payouts) {
-        if (!payout.providerReferenceId) continue;
-        try {
-          providerViews.set(
-            payout.payoutId,
-            await deps.queryProviderPayoutStatus(config, token.token, payout.providerReferenceId)
-          );
-        } catch (error) {
-          console.warn(
-            `reconciliation: provider query failed for ${payout.payoutId}: ${scrubForLog((error as Error).message)}`
-          );
-        }
-      }
-    }
-  }
-
-  const report = buildReconciliationReport({
-    now: Date.now(),
-    staleAfterMs: 5 * 60 * 1000,
-    payouts: payouts.map((payout) => ({
-      payoutId: payout.payoutId,
-      jobId: payout.jobId,
-      workerId: payout.workerId,
-      amount: payout.amount,
-      currency: payout.currency,
-      status: payout.status,
-      providerReferenceId: payout.providerReferenceId,
-      createdAt: payout.createdAt ?? null,
-      lastCheckedAt: payout.lastCheckedAt ?? null,
-    })),
-    providerFor: (view) =>
-      providerViews.get(view.payoutId) ?? { kind: "networkError" },
-  });
-
-  for (const item of report.items) {
-    const payout = payouts.find((entry) => entry.payoutId === item.payoutId);
-    if (!payout || item.action === "NOOP" || item.action === "UNREADABLE") continue;
-    const provider = providerViews.get(payout.payoutId);
-    if (!provider) continue;
-    const { newStatus, reason } = decidePayoutStatus({ stored: payout, provider });
-    if (newStatus === payout.status) continue;
-    const patch: Record<string, unknown> = { status: newStatus, reason, lastCheckedAt: Date.now() };
-    if (provider.kind === "ok" && provider.financialTransactionId) {
-      patch.providerFinancialTransactionId = provider.financialTransactionId;
-    }
-    await db.collection("payouts").doc(payout.payoutId).update(patch);
-    if (newStatus === "PAYOUT_SUCCESSFUL") {
-      await creditPayoutEarning({ ...payout, status: newStatus });
-    }
-    // Do not auto-reverse historical cashouts: competing status checks and old incorrectly
-    // failed records still require authoritative reconciliation.
-  }
-
-  await db.collection("reconciliation_reports").add({
-    ...report,
-    summary: reportLine(report),
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
-  console.log(reportLine(report));
-  return null;
-});
+export const reconcilePayments = functions.pubsub.schedule("every 60 minutes").onRun(async () => null);
 
 // =====================================================================================
 // REM-027: refunds. Money moves only through the provider; a local status alone never means

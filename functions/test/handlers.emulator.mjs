@@ -345,10 +345,14 @@ test("disabled payout sweep leaves pending historical payout and wallet records 
   const ref = db.collection("payouts").doc("pending-history");
   await ref.set({ payoutId: ref.id, jobId: "job_1", clientUid: "owner_1", workerId: "worker_1",
     status: "PAYOUT_PENDING", amount: 50000, currency: "UGX", providerReferenceId: "old", createdAt: 1 });
+  const before = (await ref.get()).data();
+  const existingReports = (await db.collection("reconciliation_reports").get()).size;
   await callable.payoutSweep({});
-  assert.equal((await ref.get()).get("status"), "PAYOUT_PENDING");
+  await callable.payoutSweep({});
+  assert.deepEqual((await ref.get()).data(), before);
   assert.equal((await db.collection("wallet_entries").get()).size, 0);
   assert.equal((await db.collection("wallets").get()).size, 0);
+  assert.equal((await db.collection("reconciliation_reports").get()).size, existingReports);
 });
 
 test("collection is blocked before reserving or sending money while payouts are unavailable", async () => {
