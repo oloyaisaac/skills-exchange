@@ -135,6 +135,15 @@ class CriticalFlowComposeTest {
     }
 
     @Test
+    fun `unknown dispute amount is flagged even without a resolution type`() {
+        val dispute = DisputeEntity(id = "dispute", jobId = "job_1", reportedBy = "a",
+            reportedUserId = "b", disputeReason = "OTHER", description = "Concern",
+            status = "OPEN", resolutionType = "", resolutionAmountMinor = null)
+        compose.setContent { TrustSafetySheet(isOpen = true, jobs = emptyList(), disputes = listOf(dispute), onDismiss = {}) }
+        compose.onNodeWithText("Resolution • Amount needs review").performScrollTo().assertExists()
+    }
+
+    @Test
     fun `pipeline renders the job and opens it`() {
         @Suppress("UNUSED_VARIABLE")
         var opened: String? = null

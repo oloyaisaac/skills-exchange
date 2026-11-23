@@ -287,15 +287,17 @@ fun TrustSafetySheet(
                             if (dispute.description.isNotBlank()) {
                                 Text(dispute.description, fontSize = 10.5.sp, color = Slate600, lineHeight = 14.sp)
                             }
-                            if (dispute.resolutionType.isNotBlank()) {
-                                val amountMinor = dispute.resolutionAmountMinor
+                            val amountMinor = dispute.resolutionAmountMinor
+                            if (dispute.resolutionType.isNotBlank() || com.example.util.DisputeMoney.toFirestoreUgx(amountMinor) == null) {
                                 val amountText = when {
                                     com.example.util.DisputeMoney.toFirestoreUgx(amountMinor) == null -> " • Amount needs review"
                                     amountMinor != null && amountMinor > 0 -> " • " + CurrencyRegion.format(com.example.util.Money.toMajorUnits(amountMinor))
                                     else -> ""
                                 }
+                                val resolutionLabel = if (dispute.resolutionType.isBlank()) "Resolution" else
+                                    "Resolution: ${dispute.resolutionType.replace('_', ' ')}"
                                 Text(
-                                    text = "Resolution: ${dispute.resolutionType.replace('_', ' ')}" + amountText,
+                                    text = resolutionLabel + amountText,
                                     fontSize = 10.sp,
                                     color = Slate500
                                 )
