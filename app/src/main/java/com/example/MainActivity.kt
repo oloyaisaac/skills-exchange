@@ -14,7 +14,13 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import com.example.data.remote.FirebaseService
 import com.example.ui.components.AppIntro
@@ -42,13 +48,16 @@ class MainActivity : ComponentActivity() {
       SkillsExchangeTheme(themeMode = themeMode) {
         Surface(modifier = Modifier.fillMaxSize()) {
           if (showIntro) {
-            AppIntro(onFinished = { showIntro = false })
+            AppIntro(isLoading = !isSessionRestored, onFinished = { showIntro = false })
           } else if (!isSessionRestored) {
             Box(
               modifier = Modifier.fillMaxSize(),
               contentAlignment = Alignment.Center
             ) {
-              CircularProgressIndicator(color = SignalBlue)
+              Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                CircularProgressIndicator(color = SignalBlue)
+                Text(stringResource(R.string.app_loading), modifier = Modifier.padding(top = 12.dp))
+              }
             }
           } else if (isOnboardingCompleted) {
             MainScreen(viewModel = viewModel)

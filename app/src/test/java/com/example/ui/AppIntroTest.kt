@@ -1,12 +1,13 @@
 package com.example.ui
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import com.example.ui.components.AppIntro
 import org.junit.Rule
 import org.junit.Test
@@ -19,25 +20,35 @@ import org.robolectric.annotation.Config
 class AppIntroTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun skipContinuesToApp() {
+    @Test fun introCannotBeSkippedAndShowsLoadingOnlyWhenNeeded() {
+        compose.mainClock.autoAdvance = false
         var showing by mutableStateOf(true)
+        var loading by mutableStateOf(true)
+        lateinit var back: OnBackPressedDispatcher
         compose.setContent {
-            if (showing) AppIntro(onFinished = { showing = false }, player = { Text("Video") })
+            back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            if (showing) AppIntro(isLoading = loading, onFinished = { showing = false }, player = { Text("Video") })
             else Text("App content")
         }
+        compose.onNodeWithText("Loading…").assertExists()
+        compose.onNodeWithText("Skip intro").assertDoesNotExist()
+        compose.runOnIdle { back.onBackPressed(); loading = false }
         compose.onNodeWithText("Video").assertExists()
-        compose.onNodeWithText("Skip intro").performClick()
-        compose.onNodeWithText("App content").assertExists()
+        compose.onNodeWithText("Loading…").assertDoesNotExist()
     }
 
-    @Test fun playerCompletionContinuesToApp() {
+    @Test fun completionDoesNotEndIntroBeforeEightSeconds() {
+        compose.mainClock.autoAdvance = false
         var showing by mutableStateOf(true)
         var finish: () -> Unit = {}
         compose.setContent {
-            if (showing) AppIntro(onFinished = { showing = false }, player = { finish = it })
+            if (showing) AppIntro(isLoading = false, onFinished = { showing = false }, player = { finish = it; Text("Video") })
             else Text("App content")
         }
         compose.runOnIdle { finish() }
+        compose.mainClock.advanceTimeBy(7_000)
+        compose.onNodeWithText("Video").assertExists()
+        compose.mainClock.advanceTimeBy(2_000)
         compose.onNodeWithText("App content").assertExists()
     }
 
@@ -45,7 +56,7 @@ class AppIntroTest {
         compose.mainClock.autoAdvance = false
         var showing by mutableStateOf(true)
         compose.setContent {
-            if (showing) AppIntro(onFinished = { showing = false }, player = {})
+            if (showing) AppIntro(isLoading = true, onFinished = { showing = false }, player = {})
             else Text("App content")
         }
         compose.mainClock.advanceTimeBy(16_000)
