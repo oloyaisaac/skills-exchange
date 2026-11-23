@@ -3110,7 +3110,7 @@ class SkillsExchangeRepository(
         // Keep the completeness check, idempotency decision, balance check and writes in one
         // transaction. A concurrent retry sees and reuses the first committed request.
         return db.withTransaction {
-            if (db.walletRecoveryDao().countQuarantine(uid) > 0) return@withTransaction CashoutRequestResult.NeedsReconciliation
+            if (db.walletRecoveryDao().hasUnresolvedWalletRecovery(uid)) return@withTransaction CashoutRequestResult.NeedsReconciliation
             if (db.walletLedgerDao().countEntries(uid) > 500 || db.walletWithdrawalDao().countWithdrawals(uid) > 200) {
                 return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
             }
@@ -3209,7 +3209,7 @@ class SkillsExchangeRepository(
             val withdrawal = db.walletWithdrawalDao().getWithdrawalById(withdrawalId)
                 ?: return@withTransaction WithdrawalCancelResult.WithdrawalNotFound
             if (withdrawal.workerId != uid) return@withTransaction WithdrawalCancelResult.NotAuthorized
-            if (db.walletRecoveryDao().countQuarantine(uid) > 0) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
+            if (db.walletRecoveryDao().hasUnresolvedWalletRecovery(uid)) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
             if (withdrawal.status != WithdrawalStatus.PENDING.value) return@withTransaction WithdrawalCancelResult.InvalidState
 
             // Reserve one slot for the RELEASE so the resulting ledger remains within the
@@ -3279,7 +3279,7 @@ class SkillsExchangeRepository(
             try {
                 val uid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
                 val amountMinor = serverUgxToMinorOrNull(accepted.amountUgx)
-                if (uid != null && amountMinor != null && db.walletRecoveryDao().countQuarantine(uid) == 0) {
+                if (uid != null && amountMinor != null && !db.walletRecoveryDao().hasUnresolvedWalletRecovery(uid)) {
                     val now = System.currentTimeMillis()
                     db.walletWithdrawalDao().insertWithdrawal(
                         WalletWithdrawalEntity(
@@ -3319,7 +3319,7 @@ class SkillsExchangeRepository(
     }
 
     internal suspend fun getAvailableWalletBalanceMinorFor(uid: String): Long? = db.withTransaction {
-        if (db.walletRecoveryDao().countQuarantine(uid) > 0 || db.walletLedgerDao().countEntries(uid) > 500) {
+        if (db.walletRecoveryDao().hasUnresolvedWalletRecovery(uid) || db.walletLedgerDao().countEntries(uid) > 500) {
             null
         } else {
             checkedAvailableBalanceMinor(
@@ -3343,9 +3343,9 @@ class SkillsExchangeRepository(
     }
 
     internal fun observeLocalWithdrawalsFor(uid: String): Flow<LocalWalletWithdrawals> {
-        return combine(db.walletRecoveryDao().observeQuarantine(uid),
-            db.walletWithdrawalDao().observeWithdrawalsForWorker(uid)) { count, rows ->
-            if (count > 0) LocalWalletWithdrawals.NeedsReconciliation
+        return combine(db.walletRecoveryDao().observeUnresolvedWalletRecovery(uid),
+            db.walletWithdrawalDao().observeWithdrawalsForWorker(uid)) { unresolved, rows ->
+            if (unresolved) LocalWalletWithdrawals.NeedsReconciliation
             else LocalWalletWithdrawals.Available(rows)
         }
     }

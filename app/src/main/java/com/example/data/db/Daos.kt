@@ -621,8 +621,14 @@ interface WalletRecoveryDao {
     @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
     fun countQuarantineSync(workerId: String): Int
 
-    @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
-    fun observeQuarantine(workerId: String): Flow<Int>
+    // Recovery without a marker is an inconsistent state, never permission to use the wallet.
+    @Query("""SELECT EXISTS(SELECT 1 FROM wallet_quarantine WHERE workerId = :workerId) OR
+        EXISTS(SELECT 1 FROM wallet_amount_recovery WHERE workerId = :workerId)""")
+    suspend fun hasUnresolvedWalletRecovery(workerId: String): Boolean
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM wallet_quarantine WHERE workerId = :workerId) OR
+        EXISTS(SELECT 1 FROM wallet_amount_recovery WHERE workerId = :workerId)""")
+    fun observeUnresolvedWalletRecovery(workerId: String): Flow<Boolean>
 
     @Query("SELECT * FROM wallet_amount_recovery WHERE workerId = :workerId ORDER BY sourceTable, sourceId LIMIT 500")
     suspend fun getRecoveryRecords(workerId: String): List<WalletAmountRecoveryEntity>
@@ -661,7 +667,10 @@ interface WalletLedgerDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     fun insertEntrySync(entry: WalletLedgerEntity)
 
-    @Query("DELETE FROM wallet_ledger")
+    // Retain the entire wallet history, not just the invalid rows, while recovery is pending.
+    @Query("""DELETE FROM wallet_ledger WHERE NOT EXISTS
+        (SELECT 1 FROM wallet_quarantine WHERE workerId = wallet_ledger.workerId) AND NOT EXISTS
+        (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_ledger.workerId)""")
     suspend fun clearAll()
 }
 
@@ -700,13 +709,21 @@ interface WalletWithdrawalDao {
 
     // Narrow, typed state transitions driven ONLY by the repository's state machine. `ABORT` on
     // conflict makes the guard part of the SQL WHERE clause atomic: a stale read cannot overwrite.
-    @Query("UPDATE wallet_withdrawals SET status = :toStatus, updatedAt = :timestamp WHERE id = :id AND status = :fromStatus")
+    @Query("""UPDATE wallet_withdrawals SET status = :toStatus, updatedAt = :timestamp
+        WHERE id = :id AND status = :fromStatus AND NOT EXISTS
+        (SELECT 1 FROM wallet_quarantine WHERE workerId = wallet_withdrawals.workerId) AND NOT EXISTS
+        (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_withdrawals.workerId)""")
     suspend fun transitionStatus(id: String, fromStatus: String, toStatus: String, timestamp: Long = System.currentTimeMillis()): Int
 
-    @Query("UPDATE wallet_withdrawals SET status = :toStatus, updatedAt = :timestamp WHERE id = :id AND status = :fromStatus")
+    @Query("""UPDATE wallet_withdrawals SET status = :toStatus, updatedAt = :timestamp
+        WHERE id = :id AND status = :fromStatus AND NOT EXISTS
+        (SELECT 1 FROM wallet_quarantine WHERE workerId = wallet_withdrawals.workerId) AND NOT EXISTS
+        (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_withdrawals.workerId)""")
     fun transitionStatusSync(id: String, fromStatus: String, toStatus: String, timestamp: Long = System.currentTimeMillis()): Int
 
-    @Query("DELETE FROM wallet_withdrawals")
+    @Query("""DELETE FROM wallet_withdrawals WHERE NOT EXISTS
+        (SELECT 1 FROM wallet_quarantine WHERE workerId = wallet_withdrawals.workerId) AND NOT EXISTS
+        (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_withdrawals.workerId)""")
     suspend fun clearAll()
 }
 

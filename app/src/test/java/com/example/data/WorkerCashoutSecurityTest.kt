@@ -445,10 +445,43 @@ class WorkerCashoutSecurityTest {
         assertTrue(repository.observeLocalWithdrawalsFor(workerA).first() is SkillsExchangeRepository.LocalWalletWithdrawals.NeedsReconciliation)
         assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(id)!!.status)
         assertEquals(2, db.walletLedgerDao().getEntriesForWorker(workerA).size)
+        assertEquals(0, db.walletWithdrawalDao().transitionStatus(id, "PENDING", "CANCELLED"))
+        db.walletLedgerDao().clearAll()
+        db.walletWithdrawalDao().clearAll()
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+        assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(id)!!.status)
         // Another worker remains usable and cannot cancel the affected worker's withdrawal.
         credit(workerB, 50.0, "healthy-credit")
         assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "healthy-key", workerB) is CashoutRequestResult.RequestRecorded)
         assertTrue(repository.cancelWorkerWithdrawalInternal(id, workerB) is WithdrawalCancelResult.NotAuthorized)
+    }
+
+    @Test
+    fun recoveryWithoutQuarantineMarkerStillBlocksWalletAndProtectsHistory() = runBlocking {
+        credit(workerA, 100.0, "affected-credit")
+        credit(workerB, 50.0, "other-credit")
+        val created = repository.requestWorkerCashoutInternal(10.0, momo, "key", workerA) as CashoutRequestResult.RequestRecorded
+        db.openHelper.writableDatabase.execSQL(
+            "INSERT INTO wallet_amount_recovery (sourceTable, sourceId, workerId, valueType, originalText) VALUES (?, ?, ?, ?, ?)",
+            arrayOf("wallet_ledger", "old-entry", workerA, "text", "unknown")
+        )
+        assertEquals(0, db.walletRecoveryDao().countQuarantine(workerA))
+        assertTrue(db.walletRecoveryDao().hasUnresolvedWalletRecovery(workerA))
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "new", workerA) is CashoutRequestResult.NeedsReconciliation)
+        assertTrue(repository.cancelWorkerWithdrawalInternal(created.withdrawalId, workerA) is WithdrawalCancelResult.NeedsReconciliation)
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.observeLocalWithdrawalsFor(workerA).first() is SkillsExchangeRepository.LocalWalletWithdrawals.NeedsReconciliation)
+        assertEquals(0, db.walletWithdrawalDao().transitionStatus(created.withdrawalId, "PENDING", "CANCELLED"))
+        val syncChanges = db.runInTransaction<Int> {
+            db.walletWithdrawalDao().transitionStatusSync(created.withdrawalId, "PENDING", "CANCELLED")
+        }
+        assertEquals(0, syncChanges)
+        db.walletLedgerDao().clearAll()
+        db.walletWithdrawalDao().clearAll()
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+        assertEquals(0, db.walletLedgerDao().countEntries(workerB))
+        assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(created.withdrawalId)!!.status)
+        assertEquals("unknown", db.walletRecoveryDao().getRecoveryRecords(workerA).single().originalText)
     }
 
     @Test

@@ -557,3 +557,9 @@ updates of recovery-bearing rows, with direct-call and ordinary-update migration
 a field-group v34 REAL conversion inventory and unimplemented plan to D-2026-11-20-15. Android CI is
 required. This does not implement conversion or authorized wallet reconciliation, waive a passing
 condition or constitute independent verification. R04 remains unapproved and R05 remains closed.
+
+R04-only continuation: local wallet gates now treat either a quarantine marker or typed recovery
+rows as unresolved; wallet DAO transitions and cache clearing also protect both cases. Tests cover
+missing-marker and marker-only cases and require Android CI. These checks do not recover historical
+amounts or protect other devices, old clients, raw SQL or uninstall. R04 remains unapproved and R05
+closed pending corrections and independent verification.

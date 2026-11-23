@@ -851,3 +851,17 @@ conversion and its evidence requirements, and corrects the stale v33 and cascade
 is a plan, not a conversion or a waiver of the single-representation condition. Legacy payment-facing
 REAL values and authorized wallet reconciliation remain unresolved. R04 remains unapproved; the
 independent verifier must assess the corrections and R05 remains closed.
+
+### Wallet recovery marker and DAO preservation
+
+R04 implementation inspection found that local wallet gates checked the quarantine marker alone:
+if typed recovery rows existed without the marker, the local balance, withdrawal statement and
+cashout/cancellation paths could treat the wallet as usable. This is a defensive inconsistent-state
+case, not a claim that a production marker was lost. The local gates now check for either marker or
+recovery rows. Wallet withdrawal transition queries likewise refuse both states, and DAO cache-clear
+queries retain the complete ledger and withdrawal history for affected workers. Added Room tests
+exercise a marker-only wallet and recovery-without-marker, both DAO transition variants, history
+preservation and unaffected workers. Android CI is required. Direct SQL, old clients, uninstall,
+other devices and server-side operations are not protected, and retaining history has privacy and
+retention implications. No data was reconciled or unquarantined; trusted historical evidence and an
+authorized resolution process remain needed. R04 remains unapproved pending independent review.
