@@ -485,6 +485,32 @@ class WorkerCashoutSecurityTest {
     }
 
     @Test
+    fun walletRecoveryReadNeverReturnsTruncatedEvidenceAsComplete() = runBlocking {
+        val sql = db.openHelper.writableDatabase
+        for (i in 0 until 500) {
+            sql.execSQL(
+                "INSERT INTO wallet_amount_recovery (sourceTable, sourceId, workerId, valueType, originalText) VALUES (?, ?, ?, ?, ?)",
+                arrayOf("wallet_ledger", "entry_$i", workerA, "text", "original_$i")
+            )
+        }
+        assertEquals(500, db.walletRecoveryDao().getRecoveryRecords(workerA).size)
+        assertTrue(db.walletRecoveryDao().getRecoveryRecords(workerB).isEmpty())
+        sql.execSQL(
+            "INSERT INTO wallet_amount_recovery (sourceTable, sourceId, workerId, valueType, originalText) VALUES (?, ?, ?, ?, ?)",
+            arrayOf("wallet_ledger", "entry_500", workerA, "text", "original_500")
+        )
+        try {
+            db.walletRecoveryDao().getRecoveryRecords(workerA)
+            throw AssertionError("a partial recovery list must not be returned as complete")
+        } catch (expected: IllegalStateException) {
+            assertEquals("wallet_recovery_history_too_large", expected.message)
+        }
+        assertEquals(501, db.walletRecoveryDao().countRecoveryRecords(workerA))
+        assertTrue(db.walletRecoveryDao().hasUnresolvedWalletRecovery(workerA))
+        assertTrue(db.walletRecoveryDao().getRecoveryRecords(workerB).isEmpty())
+    }
+
+    @Test
     fun profileUpdateAndUniquePhoneConflictCannotCascadeWalletEvidence() = runBlocking {
         credit(workerA, 100.0, "credit")
         val created = repository.requestWorkerCashoutInternal(10.0, momo, "key", workerA) as CashoutRequestResult.RequestRecorded

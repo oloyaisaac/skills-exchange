@@ -630,8 +630,22 @@ interface WalletRecoveryDao {
         EXISTS(SELECT 1 FROM wallet_amount_recovery WHERE workerId = :workerId)""")
     fun observeUnresolvedWalletRecovery(workerId: String): Flow<Boolean>
 
+    @Query("SELECT COUNT(*) FROM wallet_amount_recovery WHERE workerId = :workerId")
+    suspend fun countRecoveryRecords(workerId: String): Int
+
+    // A bounded fragment only, never proof that the complete history was read.
     @Query("SELECT * FROM wallet_amount_recovery WHERE workerId = :workerId ORDER BY sourceTable, sourceId LIMIT 500")
-    suspend fun getRecoveryRecords(workerId: String): List<WalletAmountRecoveryEntity>
+    suspend fun getRecoveryRecordsFirstPage(workerId: String): List<WalletAmountRecoveryEntity>
+
+    /** Fail closed rather than present a truncated list as complete; does not prove wallet history. */
+    @Transaction
+    suspend fun getRecoveryRecords(workerId: String): List<WalletAmountRecoveryEntity> {
+        val count = countRecoveryRecords(workerId)
+        check(count <= 500) { "wallet_recovery_history_too_large" }
+        val records = getRecoveryRecordsFirstPage(workerId)
+        check(records.size == count) { "wallet_recovery_history_incomplete" }
+        return records
+    }
 }
 
 // AUDIT-W-CASHOUT: Wallet Ledger DAO

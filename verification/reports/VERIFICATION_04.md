@@ -865,3 +865,15 @@ preservation and unaffected workers. Android CI is required. Direct SQL, old cli
 other devices and server-side operations are not protected, and retaining history has privacy and
 retention implications. No data was reconciled or unquarantined; trusted historical evidence and an
 authorized resolution process remain needed. R04 remains unapproved pending independent review.
+
+### Bounded wallet recovery reads
+
+The wallet recovery DAO previously returned at most 500 original records without telling callers
+whether more existed. Although it currently has no production reconciliation consumer, a future
+consumer could mistake the truncated list for complete evidence. Its complete-read wrapper now counts
+and reads in one Room transaction, rejects more than 500 records or a count mismatch, and exposes its
+bounded primitive as explicitly a first page. Tests cover the 500/501 boundary and per-worker isolation;
+Android CI is required. The limit deliberately makes larger cases unavailable rather than truncating
+them. It does not reconstruct history, authenticate evidence, authorize a correction, or prove that
+an empty recovery table means no historical data was lost. A separately designed scalable, authorized
+reconciliation workflow remains open. R04 has not been independently approved.

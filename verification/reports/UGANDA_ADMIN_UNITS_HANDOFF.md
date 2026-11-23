@@ -29,16 +29,18 @@ runtime. Distinguish source labels rather than silently inventing or collapsing 
   retained source quirks and eight subcounty total lines whose labels did not match. Preserve this
   provenance and let a reviewer assess the inferred correction; do not silently treat it as official.
 
-## Blocking rights question
+## Rights and permission
 
-The upstream README's **Data and licence** section explicitly says its MIT licence covers the
-package's **code**, while the underlying data belongs to its publisher and permission to redistribute
-must be confirmed before publicly publishing derivatives. The repository's MIT licence alone is not
-proof of rights to publish this data. No dataset bytes have been committed or bundled; temporary local
-inspection is not an app integration. Before vendoring or publishing any extracted derivative, obtain
-and document the publisher's applicable licence or explicit redistribution permission, including any
-required attribution and update conditions. If permission is unavailable, obtain a suitably licensed
-alternative; do not silently substitute unverified data.
+The user states they have permission or a licence for the data. The document and its terms have not
+been supplied or independently inspected, so its scope, redistribution rights, attribution and update
+conditions remain unverified. The upstream README's **Data and licence** section explicitly says its
+MIT licence covers the package's **code**, while the underlying data belongs to its publisher and
+permission to redistribute must be confirmed before publicly publishing derivatives. The repository's
+MIT licence alone is not proof of rights to publish this data. No dataset bytes have been committed or
+bundled; temporary local inspection is not an app integration. Before vendoring or publishing any
+extracted derivative, review and document the user's applicable licence or permission, including any
+required attribution and update conditions. If its scope does not cover the planned use, resolve that
+with the publisher or obtain a suitably licensed alternative; do not silently substitute unverified data.
 
 ## Implementation scope once rights are confirmed
 

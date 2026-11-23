@@ -569,3 +569,12 @@ rights caveat, implementation scope and queued reviewer routing are recorded in
 `verification/reports/UGANDA_ADMIN_UNITS_HANDOFF.md`. The upstream says the data's redistribution
 rights must be confirmed separately from its code's MIT licence. No dataset was bundled and no later
 review was opened; R04 remains current and R05 remains closed.
+
+R04 continuation: the typed wallet-recovery complete-read wrapper now checks the count and bounded
+read transactionally and fails rather than presenting more than 500 records as a complete list. New
+500/501 and worker-isolation tests require Android CI. This is a safety guard, not reconciliation or
+proof that missing historical evidence can be recovered. R04 remains unapproved; R05 remains closed.
+
+The user states they have permission for the Uganda administrative-unit dataset; its document and
+specific redistribution terms have not been reviewed. The handoff records that statement without
+claiming verified rights. No dataset is bundled and no later reviewer is opened.
