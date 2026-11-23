@@ -28,6 +28,7 @@ const {
   getMoMoPayoutStatus,
   reconcilePayments,
   openReconciliationCase,
+  recordReconciliationEvidenceFingerprint,
   createMoMoCollection,
   getMoMoCollectionStatus,
   refundEscrow,
@@ -57,6 +58,7 @@ const callable = {
   payoutStatus: ft.wrap(getMoMoPayoutStatus),
   payoutSweep: ft.wrap(reconcilePayments),
   openCase: ft.wrap(openReconciliationCase),
+  recordFingerprint: ft.wrap(recordReconciliationEvidenceFingerprint),
   collection: ft.wrap(createMoMoCollection),
   collectionStatus: ft.wrap(getMoMoCollectionStatus),
   refund: ft.wrap(refundEscrow),
@@ -364,6 +366,23 @@ test("reconciliation intake requires fresh admin and cannot settle or alter mone
   assert.ok(before.openedAt);
   await assert.rejects(callable.openCase({ ...request, subjectId: "other" }, fresh), e => e.code === "already-exists");
   await assert.rejects(callable.openCase(request, { auth: { uid: "admin_2", token: fresh.auth.token } }), e => e.code === "already-exists");
+  const fingerprint = { caseId: request.requestId, requestId: "123e4567-e89b-42d3-a456-426614174001", sourceType: "LOCAL_EXPORT", sha256: "a".repeat(64) };
+  for (const [context, code] of [[{}, "unauthenticated"], [RESIDENT, "permission-denied"], [ADMIN, "failed-precondition"]]) {
+    await assert.rejects(callable.recordFingerprint(fingerprint, context), e => e.code === code);
+  }
+  await assert.rejects(callable.recordFingerprint({ ...fingerprint, evidence: "raw" }, fresh), e => e.code === "invalid-argument");
+  await assert.rejects(callable.recordFingerprint({ ...fingerprint, caseId: "123e4567-e89b-42d3-a456-426614174099" }, fresh), e => e.code === "failed-precondition");
+  const recorded = await Promise.all(Array.from({ length: 5 }, () => callable.recordFingerprint(fingerprint, fresh)));
+  assert.equal(recorded.filter(r => r.created).length, 1);
+  assert.equal(recorded.filter(r => !r.created).length, 4);
+  const evidenceRef = ref.collection("evidence_fingerprints").doc(fingerprint.requestId);
+  const storedEvidence = (await evidenceRef.get()).data();
+  assert.equal(storedEvidence.sha256, fingerprint.sha256);
+  assert.equal(storedEvidence.recordedBy, "admin_1");
+  assert.ok(storedEvidence.recordedAt);
+  await assert.rejects(callable.recordFingerprint({ ...fingerprint, sha256: "b".repeat(64) }, fresh), e => e.code === "already-exists");
+  await assert.rejects(callable.recordFingerprint(fingerprint, { auth: { uid: "admin_2", token: fresh.auth.token } }), e => e.code === "already-exists");
+  assert.deepEqual((await evidenceRef.get()).data(), storedEvidence);
   assert.deepEqual((await ref.get()).data(), before);
   assert.deepEqual((await wallet.get()).data(), { balanceUgx: 1234 });
   assert.equal((await db.collection("wallet_entries").get()).size, 0);

@@ -314,6 +314,10 @@ service cloud.firestore {
     match /reconciliation_cases/{caseId} {
       allow read: if isAdmin();
       allow write: if false;
+      match /evidence_fingerprints/{fingerprintId} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
     }
 
     // R09-P2-04: evidence that the retention sweep ran, and what it did. Admin-readable; written only

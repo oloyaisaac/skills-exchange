@@ -510,3 +510,9 @@ cases, with transactional idempotency and client-immutable rules. It merely reco
 it does not validate evidence, mutate balances or clear local quarantine. Local backend build/coverage
 passed 348/348; emulator and rules tests need CI. Trusted evidence, privacy/retention, authorized
 resolution, actual reconciliation and independent review remain open. R05 remains closed.
+
+R04 continuation: draft investigation cases can record an admin-asserted document fingerprint with
+fresh authentication, client-write denial and retry checks. A fingerprint is not source verification
+or settlement evidence and causes no money or quarantine change. Local backend build/coverage passed
+349/349; emulator and rules CI required. Evidence custody, provenance, privacy, audit, adjudication,
+actual recovery and separate R04 review remain open; R05 remains closed.

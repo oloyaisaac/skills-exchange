@@ -99,6 +99,7 @@ test.beforeEach(async () => {
     await setDoc(doc(db, "platform_fees", "FEE-1"), { jobId: JOB, platformFeeUgx: 5000 });
     await setDoc(doc(db, "reconciliation_reports", "r1"), { checked: 1 });
     await setDoc(doc(db, "reconciliation_cases", "case1"), { status: "AWAITING_EVIDENCE", openedBy: ADMIN });
+    await setDoc(doc(db, "reconciliation_cases", "case1", "evidence_fingerprints", "e1"), { sha256: "a".repeat(64) });
     await setDoc(doc(db, "jobs", JOB, "messages", "m1"), { senderId: OWNER, senderName: "Owner", body: "hi" });
   });
 });
@@ -111,7 +112,14 @@ test("reconciliation cases are admin-readable and client-immutable", async () =>
   await assertFails(getDoc(caseDoc(anon())));
   await assertFails(getDoc(caseDoc(as(OWNER, freshAuth()))));
   await assertSucceeds(getDoc(caseDoc(as(ADMIN, adminAuth()))));
+  const evidenceDoc = (db) => doc(db, "reconciliation_cases", "case1", "evidence_fingerprints", "e1");
+  await assertFails(getDoc(evidenceDoc(anon())));
+  await assertFails(getDoc(evidenceDoc(as(OWNER, freshAuth()))));
+  await assertSucceeds(getDoc(evidenceDoc(as(ADMIN, adminAuth()))));
   for (const client of [as(OWNER, freshAuth()), as(ADMIN, adminAuth())]) {
+    await assertFails(setDoc(doc(client, "reconciliation_cases", "case1", "evidence_fingerprints", "new"), { sha256: "fake" }));
+    await assertFails(updateDoc(evidenceDoc(client), { sha256: "fake" }));
+    await assertFails(deleteDoc(evidenceDoc(client)));
     await assertFails(setDoc(doc(client, "reconciliation_cases", "new"), { status: "APPROVED" }));
     await assertFails(updateDoc(caseDoc(client), { status: "APPROVED" }));
     await assertFails(deleteDoc(caseDoc(client)));

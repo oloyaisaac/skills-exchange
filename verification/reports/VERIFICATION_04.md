@@ -743,3 +743,20 @@ Local backend build and 348/348 coverage tests passed. Added handler emulator te
 freshness, changed retries, concurrent creation and unchanged money; rules tests cover read/write
 isolation. They require CI. R04 remains open and must be independently reviewed; these tests are not
 real-provider or historical-wallet evidence.
+
+### Evidence fingerprint intake (not evidence verification)
+
+The draft adds an admin/fresh-auth callable for a SHA-256 fingerprint and a declared source category
+under an AWAITING_EVIDENCE case. A transaction creates one immutable-to-clients record per UUID;
+identical retries by the same actor are idempotent, and conflicting retries fail. The case and money
+records are not changed, and no original document is uploaded, fetched or stored by this endpoint.
+Firestore rules restrict reads to admins and deny all client writes. Backend tests exercise validation,
+concurrent retries, missing cases, authorization and unchanged money; rules tests cover the nested
+records. Local backend build/coverage passed 349/349. Emulator and rules tests need CI.
+
+A hash and caller-declared source type do not establish authenticity, completeness, ownership or
+settlement, and the system cannot independently reproduce the hash without the original document.
+Hashes and case identifiers may themselves be sensitive. Retention, secure source custody, trusted
+provenance, admin read auditing, malicious Admin SDK writes, authorized adjudication, transaction
+reconciliation and local unquarantine remain unresolved. This records an assertion only and is not
+an approved or complete recovery workflow. No real records were examined or modified.
