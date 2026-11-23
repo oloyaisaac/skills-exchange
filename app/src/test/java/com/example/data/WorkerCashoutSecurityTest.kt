@@ -320,8 +320,9 @@ class WorkerCashoutSecurityTest {
                 WalletLedgerEntity("duplicate-reserve", workerA, "RESERVE", 5_000, id))
         )
         for (entries in variants) {
-            db.walletLedgerDao().clearAll()
-            db.walletWithdrawalDao().clearAll()
+            // This is an isolated in-memory test database, never production user data.
+            db.openHelper.writableDatabase.execSQL("DELETE FROM wallet_ledger")
+            db.openHelper.writableDatabase.execSQL("DELETE FROM wallet_withdrawals")
             db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
                 id = id, workerId = workerA, amountMinor = 5_000,
                 destinationMomoNumber = "256772198420", status = "PENDING", idempotencyKey = "server"
@@ -446,12 +447,11 @@ class WorkerCashoutSecurityTest {
         assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(id)!!.status)
         assertEquals(2, db.walletLedgerDao().getEntriesForWorker(workerA).size)
         assertEquals(0, db.walletWithdrawalDao().transitionStatus(id, "PENDING", "CANCELLED"))
-        db.walletLedgerDao().clearAll()
-        db.walletWithdrawalDao().clearAll()
+        credit(workerB, 50.0, "healthy-credit")
+        repository.clearAllUserData()
         assertEquals(2, db.walletLedgerDao().countEntries(workerA))
         assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(id)!!.status)
         // Another worker remains usable and cannot cancel the affected worker's withdrawal.
-        credit(workerB, 50.0, "healthy-credit")
         assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "healthy-key", workerB) is CashoutRequestResult.RequestRecorded)
         assertTrue(repository.cancelWorkerWithdrawalInternal(id, workerB) is WithdrawalCancelResult.NotAuthorized)
     }
@@ -476,10 +476,9 @@ class WorkerCashoutSecurityTest {
             db.walletWithdrawalDao().transitionStatusSync(created.withdrawalId, "PENDING", "CANCELLED")
         }
         assertEquals(0, syncChanges)
-        db.walletLedgerDao().clearAll()
-        db.walletWithdrawalDao().clearAll()
+        repository.clearAllUserData()
         assertEquals(2, db.walletLedgerDao().countEntries(workerA))
-        assertEquals(0, db.walletLedgerDao().countEntries(workerB))
+        assertEquals(1, db.walletLedgerDao().countEntries(workerB))
         assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(created.withdrawalId)!!.status)
         assertEquals("unknown", db.walletRecoveryDao().getRecoveryRecords(workerA).single().originalText)
     }
@@ -546,6 +545,18 @@ class WorkerCashoutSecurityTest {
         assertEquals(1.125, db.walletRecoveryDao().getRecoveryRecords(workerA).single().originalReal!!, 0.0)
         assertEquals(2, db.walletLedgerDao().countEntries(workerA))
         assertEquals(other.phoneNumber, db.userProfileDao().getUserProfile(workerB).first()!!.phoneNumber)
+    }
+
+    @Test
+    fun logoutCacheClearPreservesWalletHistoryWithoutQuarantine() = runBlocking {
+        credit(workerA, 100.0, "healthy-credit")
+        val created = repository.requestWorkerCashoutInternal(10.0, momo, "healthy-key", workerA) as CashoutRequestResult.RequestRecorded
+        assertFalse(db.walletRecoveryDao().hasUnresolvedWalletRecovery(workerA))
+        repository.clearAllUserData()
+        assertTrue(db.userProfileDao().getUserProfile(workerA).first() != null)
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+        assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(created.withdrawalId)!!.status)
+        db.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
     }
 
     @Test
@@ -750,7 +761,8 @@ class WorkerCashoutSecurityTest {
         assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "new", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
         assertEquals(0, db.walletWithdrawalDao().countWithdrawals(workerA))
 
-        db.walletLedgerDao().clearAll()
+        // Reset only this isolated in-memory test fixture, not a production wallet.
+        db.openHelper.writableDatabase.execSQL("DELETE FROM wallet_ledger")
         credit(workerA, 100.0, "credit")
         db.walletLedgerDao().insertEntry(WalletLedgerEntity("reserve", workerA, "RESERVE", 5_000, "wd-1"))
         db.walletLedgerDao().insertEntry(WalletLedgerEntity("release", workerA, "RELEASE", 4_999, "wd-1"))

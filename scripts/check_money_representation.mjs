@@ -4,8 +4,9 @@
  * Checks money-shaped columns against an explicit legacy REAL allowlist and
  * reports direct Kotlin member accesses to legacy balance fields in all source layers.
  * It also flags named legacy balance references and new simple wildcard projections on balance
- * parent tables in literal Room @Query SQL, except for explicitly listed legacy queries. It is not
- * a SQL parser: nested queries, CTEs, complex projections, dynamic/raw SQL, reflection, aliases and
+ * parent tables in literal Room @Query SQL, except for explicitly listed legacy queries, and flags
+ * literal DAO wallet-ledger/withdrawal deletes. It is not a SQL parser: nested queries, CTEs,
+ * complex projections, dynamic/raw SQL, reflection, aliases and
  * indirect flows may evade detection. Separate review and authorization tests remain necessary.
  */
 import fs from "node:fs";
@@ -217,6 +218,22 @@ export function auditMirrorWildcardQueries(files) {
   return problems;
 }
 
+// Literal DAO deletes are not an authorized retention process. Raw SQL and profile cascades are
+// separate risks and cannot be excluded by this pattern-based check.
+export function auditWalletDeleteQueries(files) {
+  const problems = [];
+  const query = /@Query\s*\(\s*(?:"""([\s\S]*?)"""|"((?:\\.|[^"\\])*)")\s*\)/g;
+  const walletDelete = /\bdelete\s+from\s*[`"]?(?:wallet_ledger|wallet_withdrawals)\b/i;
+  for (const [file, text] of Object.entries(files)) {
+    for (const match of stripComments(text).matchAll(query)) {
+      if (walletDelete.test(match[1] ?? match[2])) {
+        problems.push(`wallet-history DELETE in literal Room @Query in ${file}`);
+      }
+    }
+  }
+  return problems;
+}
+
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, entry.name);
@@ -338,6 +355,14 @@ function selftest() {
     throw new Error("selftest: wildcard scope or comment handling is wrong");
   }
 
+  const deletes = '/* @Query("DELETE FROM wallet_ledger") */\n' +
+    '@Query("DELETE FROM wallet_ledger WHERE id = :id")\n' +
+    '@Query("""delete from `wallet_withdrawals`""")';
+  if (auditWalletDeleteQueries({ 'Dao.kt': deletes }).length !== 2 ||
+      auditWalletDeleteQueries({ 'Dao.kt': '@Query("SELECT * FROM wallet_ledger")' }).length !== 0) {
+    throw new Error('selftest: wallet-history delete query audit');
+  }
+
   if (auditSchema(schema([{ columnName: "budget", affinity: "NUMERIC" }]), { "t.budget": "legacy" }).length === 0) {
     throw new Error("selftest: a changed allowlisted affinity was not reported");
   }
@@ -347,7 +372,7 @@ function selftest() {
   }
 
   console.log(
-    "Money-representation selftest passed: schema drift, invalid affinities, direct member access, named Room SQL references and simple new wildcard projections detected."
+    "Money-representation selftest passed: schema drift, invalid affinities, balance reads, wildcard projections and literal wallet-history deletes checked."
   );
 }
 
@@ -363,7 +388,7 @@ if (process.argv.includes("--selftest")) {
   for (const file of walk("app/src/main")) files[file] = fs.readFileSync(file, "utf8");
 
   const databaseSource = fs.readFileSync("app/src/main/java/com/example/data/db/AppDatabase.kt", "utf8");
-  const problems = [...auditSchemaVersion(schema, databaseSource), ...auditSchema(schema), ...auditMirrorReaders(files), ...auditMirrorLiteralQueries(files), ...auditMirrorWildcardQueries(files)];
+  const problems = [...auditSchemaVersion(schema, databaseSource), ...auditSchema(schema), ...auditMirrorReaders(files), ...auditMirrorLiteralQueries(files), ...auditMirrorWildcardQueries(files), ...auditWalletDeleteQueries(files)];
   if (problems.length > 0) {
     console.error(`Money-representation check failed (${problems.length} problem(s)):`);
     for (const problem of problems) console.error(`  - ${problem}`);
@@ -372,7 +397,7 @@ if (process.argv.includes("--selftest")) {
 
   console.log(
     `Money-representation check passed: schema v${schema.version}; money-shaped columns are ` +
-      `INTEGER or allowlisted REAL. Direct balance members, named literal Room SQL and simple new wildcard projections are checked against exact exceptions. ` +
-      `This heuristic does not prove money flow and misses complex SQL, dynamic and raw SQL.`
+      `INTEGER or allowlisted REAL. Balance reads, simple wildcard projections and literal Room wallet-history deletes are checked. ` +
+      `This heuristic does not prove money flow or retention and misses complex SQL, dynamic and raw SQL, and cascades.`
   );
 }

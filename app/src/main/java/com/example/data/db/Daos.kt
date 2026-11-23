@@ -705,11 +705,7 @@ interface WalletLedgerDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     fun insertEntrySync(entry: WalletLedgerEntity)
 
-    // Retain the entire wallet history, not just the invalid rows, while recovery is pending.
-    @Query("""DELETE FROM wallet_ledger WHERE NOT EXISTS
-        (SELECT 1 FROM wallet_quarantine WHERE workerId = wallet_ledger.workerId) AND NOT EXISTS
-        (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_ledger.workerId)""")
-    suspend fun clearAll()
+    // No DAO bulk-delete method: local history needs an explicit retention/deletion policy.
 }
 
 // AUDIT-W-CASHOUT: Worker Withdrawal DAO
@@ -759,10 +755,7 @@ interface WalletWithdrawalDao {
         (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_withdrawals.workerId)""")
     fun transitionStatusSync(id: String, fromStatus: String, toStatus: String, timestamp: Long = System.currentTimeMillis()): Int
 
-    @Query("""DELETE FROM wallet_withdrawals WHERE NOT EXISTS
-        (SELECT 1 FROM wallet_quarantine WHERE workerId = wallet_withdrawals.workerId) AND NOT EXISTS
-        (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_withdrawals.workerId)""")
-    suspend fun clearAll()
+    // No DAO bulk-delete method: a terminal status is not permission to erase the history.
 }
 
 /**
