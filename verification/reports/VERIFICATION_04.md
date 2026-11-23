@@ -644,3 +644,14 @@ normalized destinations, refuses invalid retry inputs, and treats duplicate stor
 inconsistent history. Matching retries still return the same local row without a second reservation.
 This is a local-record integrity check only: it does not authorize or prove provider disbursement and
 does not resolve old server cashouts. Added Room tests need Android CI and independent review.
+
+At commit `d174757`, Android CI 45134684785 and backend CI 45134684734 passed, including the
+retry-identity tests, Android release build and Firestore emulators. This is not independent approval.
+
+A subsequent local-wallet change checks the bounded ledger before returning an idempotent retry.
+A PENDING or PROCESSING retry must have exactly one matching local RESERVE and no RELEASE; a
+server-mirrored or inconsistent active row without that evidence is unavailable rather than
+reported as a locally reserved request. Terminal retries retain their stored status, not a new
+reservation. Added tests cover absent, mismatched and released reservations and terminal retries;
+CI is needed. These checks do not verify ledger provenance, establish provider settlement or repair
+historical records. Other inconsistencies remain possible, and local/server wallets are separate.

@@ -473,3 +473,8 @@ R04 continuation binds a local cashout retry key to the recorded amount and norm
 mismatches are conflicts, and duplicate historical keys make local history unavailable. Matching
 retries remain idempotent. Android tests added; CI and independent review required. This does not
 establish server/provider idempotency or reconcile historical payouts.
+
+PR #47 commit `d174757` passed backend CI 45134684734 and Android CI 45134684785. A subsequent
+change checks bounded ledger consistency before reusing a retry and requires active retries to have
+one matching local reservation with no release. New tests require CI; provider and historical-wallet
+reconciliation remain unresolved, and R04 remains open for independent review.

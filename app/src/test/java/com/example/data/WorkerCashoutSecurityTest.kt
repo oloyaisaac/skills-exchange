@@ -439,6 +439,37 @@ class WorkerCashoutSecurityTest {
     }
 
     @Test
+    fun activeRetryRequiresIntactMatchingLocalReservation() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
+            id = "mirrored", workerId = workerA, amountMinor = 1_000,
+            destinationMomoNumber = "256772198420", status = "PENDING", idempotencyKey = "retry"
+        ))
+        suspend fun retry() = repository.requestWorkerCashoutInternal(10.0, momo, "retry", workerA)
+        assertTrue(retry() is CashoutRequestResult.LocalHistoryUnavailable) // no reserve
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("reserve", workerA, "RESERVE", 500, "mirrored"))
+        assertTrue(retry() is CashoutRequestResult.LocalHistoryUnavailable) // wrong amount
+        db.openHelper.writableDatabase.execSQL("UPDATE wallet_ledger SET amountMinor = 1000 WHERE id = 'reserve'")
+        assertTrue(retry() is CashoutRequestResult.RequestRecorded)
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("release", workerA, "RELEASE", 1_000, "mirrored"))
+        assertTrue(retry() is CashoutRequestResult.LocalHistoryUnavailable) // active but released
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(3, db.walletLedgerDao().countEntries(workerA))
+    }
+
+    @Test
+    fun terminalRetryReturnsOriginalStatusRatherThanCreatingANewRequest() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        val created = repository.requestWorkerCashoutInternal(10.0, momo, "retry", workerA) as CashoutRequestResult.RequestRecorded
+        assertTrue(repository.cancelWorkerWithdrawalInternal(created.withdrawalId, workerA) is WithdrawalCancelResult.Success)
+        val retry = repository.requestWorkerCashoutInternal(10.0, momo, "retry", workerA) as CashoutRequestResult.RequestRecorded
+        assertEquals(created.withdrawalId, retry.withdrawalId)
+        assertEquals("CANCELLED", retry.status)
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(3, db.walletLedgerDao().countEntries(workerA))
+    }
+
+    @Test
     fun duplicateHistoricalRetryKeysDoNotGuessWhichWithdrawalToReuse() = runBlocking {
         credit(workerA, 100.0, "credit")
         for (id in listOf("old-one", "old-two")) {

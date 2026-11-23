@@ -3106,6 +3106,9 @@ class SkillsExchangeRepository(
             if (withdrawals.any { WithdrawalStatus.fromValue(it.status) == null }) return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
             // Duplicate legacy keys make a retry ambiguous even if one row happens to match.
             if (withdrawals.count { it.idempotencyKey == key } > 1) return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
+            val entries = db.walletLedgerDao().getEntriesForWorker(uid)
+                .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
+            val availableMinor = checkedAvailableBalanceMinor(entries) ?: return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
             val existing = withdrawals.map { WithdrawalSnapshot(it.id, it.workerId, it.amountMinor, it.status, it.idempotencyKey) }
             when (val idem = evaluateCashoutIdempotency(existing, key)) {
                 is CashoutIdempotencyOutcome.ReuseExisting -> {
@@ -3119,6 +3122,15 @@ class SkillsExchangeRepository(
                     if (reused.amountMinor != retriedAmount || reused.destinationMomoNumber != retriedDestination) {
                         return@withTransaction CashoutRequestResult.IdempotencyConflict
                     }
+                    // A mirrored or inconsistent active row is not evidence of a local reservation.
+                    if (WithdrawalStatus.fromValue(reused.status) in ACTIVE_WITHDRAWAL_STATUSES) {
+                        val related = entries.filter { it.withdrawalId == reused.id }
+                        val reserves = related.filter { it.entryType == LedgerEntryType.RESERVE.value }
+                        if (reserves.size != 1 || reserves.single().amountMinor != reused.amountMinor ||
+                            related.any { it.entryType == LedgerEntryType.RELEASE.value }) {
+                            return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
+                        }
+                    }
                     return@withTransaction CashoutRequestResult.RequestRecorded(reused.id, reused.status)
                 }
                 is CashoutIdempotencyOutcome.ActiveWithdrawalExists -> {
@@ -3128,9 +3140,6 @@ class SkillsExchangeRepository(
                 CashoutIdempotencyOutcome.Proceed -> Unit
             }
             val requestedMinor = Money.toMinorUnits(amount) ?: return@withTransaction CashoutRequestResult.InvalidAmount
-            val entries = db.walletLedgerDao().getEntriesForWorker(uid)
-                .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
-            val availableMinor = checkedAvailableBalanceMinor(entries) ?: return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
             val validation = validateCashoutRequest(requestedMinor, destinationMomoNumber, availableMinor)
             val valid = validation as? CashoutRequestValidation.Valid
                 ?: return@withTransaction when ((validation as CashoutRequestValidation.Invalid).reason) {
