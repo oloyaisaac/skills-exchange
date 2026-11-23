@@ -722,10 +722,13 @@ New persisted event instants should use epoch milliseconds; conversion to displa
 values belongs at the edge.
 
 **Guard.** `scripts/check_money_representation.mjs` flags unclassified money-shaped schema
-columns and direct Kotlin `walletBalance` and `walletBalanceDisplay` member access in any layer. It is a name-based heuristic,
-not a proof of authorization, arithmetic, SQL access, time semantics, or end-to-end payment behavior.
-It allows the listed legacy REAL columns. Tests of actual cashout behavior
-and review of SQL and remote flows remain required.
+columns and direct Kotlin `walletBalance` and `walletBalanceDisplay` member access in any layer.
+It also flags named references and simple new `SELECT *`/qualified wildcard projections on the two
+balance-parent tables in literal Room queries, with exact existing exceptions. It is a heuristic, not
+a SQL parser or proof of authorization, arithmetic, time semantics, or end-to-end payment behavior.
+Complex projections, nested queries, dynamic/raw SQL and indirect flows can evade it; existing wildcard
+queries still expose the balance fields and are not thereby approved. It allows the listed legacy REAL
+columns. Tests of actual cashout behavior and review of SQL and remote flows remain required.
 
 **Migration 29→30.** Rename the legacy balance columns to `walletBalanceDisplay`, preserving their
 values and descendants. The migration snapshots and restores dependent rows inside the Room migration

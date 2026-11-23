@@ -600,3 +600,8 @@ shown as needing review, and preserved through ordinary local DAO updates/cache 
 negative input cannot be rounded into zero. Device-local deletion preflight conservatively detects these
 rows. Added tests require Android CI. This retains personal/job data after logout and is not server-side
 retention, historical reconciliation or independent approval. R04 remains open; R05 remains closed.
+
+R04 continuation expands the VC-06 heuristic to flag new simple literal Room wildcard projections
+on legacy balance-parent tables, retaining six exact existing query exceptions. Local selftests pass;
+CI required. Existing whole-entity reads and complex, nested, raw or dynamic SQL and indirect flows
+remain review concerns. R04 remains unapproved and R05 closed.

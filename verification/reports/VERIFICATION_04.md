@@ -933,3 +933,14 @@ The SQL round-trip check is a targeted guard, not a proof of all money represent
 retention after logout and shared-device deletion blocking have privacy/availability implications;
 raw SQL, old clients, uninstall, other devices and server deletion remain outside these safeguards.
 REAL-field conversion, authoritative reconciliation and independent R04 review remain open.
+
+### Additional VC-06 wildcard-query guard
+
+The heuristic money guard now inventories the six existing literal Room wildcard queries on
+`user_profiles` and `service_providers` and rejects new simple `SELECT *` or qualified-wildcard
+projections on those tables, including duplicate uses of an existing exception. Its selftest covers
+qualified and mixed projections, exact exceptions, comments and `COUNT(*)`. This does not remove or
+approve the existing whole-entity reads and is not a SQL parser: complex projections, nested queries,
+CTEs, raw/dynamic SQL and indirect flows can evade it. Local selftest and normal check passed; CI is
+required. R04 remains unapproved; the guard does not establish a single representation or replace
+independent review of data flow.

@@ -20,8 +20,9 @@ package com.example.util
  * The two walletBalanceDisplay columns (named walletBalance before migration 29→30) default to 185.0 and a DAO setter exists; they are not known to
  * be synchronized with the ledger. They must not be used for cashout authorization.
  *
- * The schema guard is a heuristic: it checks money-shaped column names and direct Kotlin
- * member access, not SQL, reflection, calculation provenance or all possible money flows.
+ * The schema guard is a heuristic: it checks money-shaped column names, direct Kotlin member
+ * access and selected literal Room SQL patterns. It misses complex SQL, raw/dynamic SQL,
+ * reflection, calculation provenance and other indirect money flows.
  * See D-2026-11-20-15 in DECISIONS.md for limitations and proposed migration work.
  */
 object Money {
