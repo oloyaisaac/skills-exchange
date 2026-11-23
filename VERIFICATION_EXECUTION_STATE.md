@@ -583,3 +583,8 @@ R04 continuation adds representative migration entry fixtures for each exported 
 v27–v33, checking typed money recovery, parent relationships and foreign keys, and fixes Long.MIN_VALUE
 formatting overflow with boundary tests. Android CI required. These changes neither recover missing
 history nor convert the remaining REAL money fields. R04 is not approved and R05 remains closed.
+
+R04 continuation adds failure-injection rollback and repeated-reopen tests for quote 30→31 and dispute
+32→33 conversions with BLOB/REAL originals and statuses. Android CI is required. It does not recover
+already lost values, implement authorized reconciliation or independently approve R04; R05 remains
+closed.

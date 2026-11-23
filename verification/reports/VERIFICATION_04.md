@@ -891,3 +891,13 @@ device was examined.
 It now takes the absolute value only after dividing into whole and fractional units, with tests for
 both Long extremes. This is a display correction, not authorization or settlement evidence. The
 remaining REAL fields and authorized recovery remain open, and R04 still requires independent review.
+
+### Quote and dispute conversion interruption tests
+
+R04 implementation adds failure injection immediately after the real v30→31 quote conversion and
+v32→33 dispute conversion. The test checks that an aborted upgrade restores the original database
+version, BLOB/REAL values, statuses and absence of a partially-created recovery table. It then retries
+the full chain and reopens twice, checking preserved typed originals, quarantine/null placeholders,
+record counts and foreign keys. Android CI is required. These are transactional failure tests, not
+power-loss/device testing, proof about every legacy value, an authorized reconciliation process or
+independent R04 approval. Previously coerced originals remain unrecoverable locally.
