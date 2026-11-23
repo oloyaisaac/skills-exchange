@@ -428,3 +428,57 @@ input, disables/disconnects the dialog's collection request, clarifies the separ
 removes selected unsupported protection, fee and payout claims. This is targeted UI containment only;
 other screens and old deployed clients are not proven safe. Added Compose/source tests await Android
 CI (no local Java/Android SDK). The backend gate remains necessary; R04 stays unapproved.
+
+R04 continuation: a SUCCESSFUL provider status formerly needed no returned amount/currency to lock.
+The proposed confirmation logic requires both fields, rejects malformed/unsafe monetary evidence, and
+flags a conflicting supplied external job ID. Missing evidence stays UNKNOWN without locking. Local
+backend build/coverage passed 345/345; provider fakes do not establish live-provider behavior. Historic
+successful records and old-version writers remain unresolved. PR #46 backend/emulator CI 45126427876
+and Android CI 45126427798 passed; this is not independent approval. R04 remains unapproved and R05
+closed.
+
+Further R04 containment: terminal historical SUCCESSFUL collections without the new server-written
+monetary-check version return NEEDS_RECONCILIATION without mutation, even if they have a lock timestamp.
+Fresh successful decisions carry the version in the atomic success transaction; the version is not
+provider settlement proof. Stored amount types are no longer coerced by the loader. Local backend
+build/coverage passed 346/346; expanded emulator tests remain unrun locally. Existing locks, old
+writers, provider reconciliation and safe rollout remain unresolved. R04 remains unapproved.
+
+R04 continuation adds Android-side refusals for server cashout, cancellation and refund-status lookup:
+older deployed handlers may still execute unsafe provider calls or mutate escrow during refund status
+reads. This deliberately removes those capabilities on the updated client and is not reconciliation;
+old clients, other callers and old servers are unaffected. A checked cashout mirror conversion avoids
+integer wrap. Added Android tests have not run locally (no Java/Android SDK); CI is required. Backend
+and rollout restrictions remain necessary; R04 stays unapproved.
+
+R04 continuation adds client-side gates for collection initiation, collection-status polling and
+release payout, plus refund-type dispute resolutions, protecting the updated app from unsafe older
+server endpoints. Collection status is now a local reconciliation warning, not a provider lookup.
+The gates do not protect other clients or old deployments; non-refund disputes remain available.
+Robolectric and source tests were added but need Android CI. R04 remains unapproved and R05 closed.
+
+R04 continuation found that cancelling a locally mirrored server withdrawal lacking a local RESERVE
+could create a RELEASE credit. Local cancellation now requires a single matching local reservation,
+checked in the same transaction; the bounded local-balance calculation also rejects orphaned,
+mismatched or duplicate reserve/release pairs. This may make inconsistent wallets unavailable and
+is not historical or provider reconciliation. Room/repository and pure-logic tests were added but
+cannot run locally without Java/Android tooling; CI and independent review remain required.
+
+PR #47 implementation commit `8d3b3a6`: backend CI 45132418004 passed (including Firestore handler
+emulator and rules), and Android CI 45132418073 passed (including the new local wallet and client
+containment tests). These are implementation tests, not independent review or proof of safe payment
+re-enablement. R04 remains unapproved and R05 closed.
+
+R04 continuation binds a local cashout retry key to the recorded amount and normalized destination;
+mismatches are conflicts, and duplicate historical keys make local history unavailable. Matching
+retries remain idempotent. Android tests added; CI and independent review required. This does not
+establish server/provider idempotency or reconcile historical payouts.
+
+PR #47 commit `d174757` passed backend CI 45134684734 and Android CI 45134684785. A subsequent
+change checks bounded ledger consistency before reusing a retry and requires active retries to have
+one matching local reservation with no release. New tests require CI; provider and historical-wallet
+reconciliation remain unresolved, and R04 remains open for independent review.
+
+PR #47 commit `ce4f3b1` passed Android CI 45138354381 and backend CI 45138354254. The subsequent
+local retry guard checks the globally linked lifecycle and local reserve ID like cancellation and
+rejects multiple active rows. New tests require CI; this is not reconciliation or R04 approval.

@@ -127,12 +127,13 @@ test("provider success and escrow lock commit together with one winner", async (
   await reset();
   const { ref, record } = await seedConfirmablePayment();
   const results = await Promise.all(Array.from({ length: 6 }, () =>
-    commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL", lastStatusCheckReason: "provider_confirmed" })));
+    commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL", successEvidenceVersion: 1, lastStatusCheckReason: "provider_confirmed" })));
   assert.equal(results.filter(r => r.applied && r.locked).length, 1);
   assert.equal(results.filter(r => !r.applied).length, 5);
   const payment = await ref.get();
   const job = await db.collection("jobs").doc("job_1").get();
   assert.equal(payment.get("status"), "SUCCESSFUL");
+  assert.equal(payment.get("successEvidenceVersion"), 1);
   assert.ok(payment.get("escrowLockedAt"));
   assert.equal(job.get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
   assert.equal(job.get("escrowLockedByTransactionId"), ref.id);
@@ -307,17 +308,21 @@ test("the outbound safety gate refuses a release and nothing is marked paid", as
   assert.equal((await db.collection("momo_payouts").get()).size, 0, "no legacy payout record is queued either");
 });
 
-test("historical collection failure is returned as needs-reconciliation without rewriting evidence", async () => {
+test("historical collection failure and unverified success need reconciliation without rewriting evidence", async () => {
   await reset();
   await seedJob();
-  const ref = db.collection("momo_transactions").doc("legacy-failed");
-  await ref.set({ transactionId: ref.id, providerReferenceId: "old-reference", jobId: "job_1",
-    clientUid: "owner_1", amount: 50000, currency: "UGX", status: "FAILED" });
-  const result = await callable.collectionStatus({ transactionRef: ref.id }, { auth: { uid: "owner_1" } });
-  assert.equal(result.status, "NEEDS_RECONCILIATION");
-  assert.match(result.message, /do not assume/i);
-  assert.equal((await ref.get()).get("status"), "FAILED");
-  await assert.rejects(callable.collectionStatus({ transactionRef: ref.id }, STRANGER), error => error.code === "permission-denied");
+  for (const status of ["FAILED", "SUCCESSFUL"]) {
+    const ref = db.collection("momo_transactions").doc(`legacy-${status}`);
+    const evidence = { transactionId: ref.id, providerReferenceId: "old-reference", jobId: "job_1",
+      clientUid: "owner_1", amount: 50000, currency: "UGX", status, escrowLockedAt: 1 };
+    await ref.set(evidence);
+    const result = await callable.collectionStatus({ transactionRef: ref.id }, { auth: { uid: "owner_1" } });
+    assert.equal(result.status, "NEEDS_RECONCILIATION");
+    assert.equal(result.escrowLocked, false);
+    assert.match(result.message, /do not assume/i);
+    assert.deepEqual((await ref.get()).data(), evidence);
+    await assert.rejects(callable.collectionStatus({ transactionRef: ref.id }, STRANGER), error => error.code === "permission-denied");
+  }
 });
 
 test("historical payout status requires ownership and does not assert old outcomes", async () => {

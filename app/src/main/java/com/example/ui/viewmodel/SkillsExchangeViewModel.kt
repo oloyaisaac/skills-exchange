@@ -2089,28 +2089,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     // --- MODULE 3: MOBILE MONEY (MOMO) PAYMENT ENGINE ---
     /**
-     * PAY-002: trusted payment UI state, sourced ONLY from the backend.
-     *
-     * `PENDING` after initiation means the RequestToPay was delivered (202) — money has
-     * NOT moved and escrow is NOT locked. `SUCCESSFUL` is published only when the
-     * `getMoMoCollectionStatus` callable reports the provider-verified state, at which
-     * point the backend must also report a recorded escrow lock; otherwise the UI needs attention. `FAILED` and `NEEDS_ATTENTION` likewise come
-     * from the backend (or from a failed initiation / unverifiable status). No local
-     * success or HTTP 202 is ever treated as proof of funds.
+     * Payment UI state. Collection initiation and status lookup currently fail closed in
+     * FirebaseService; NEEDS_ATTENTION can be a local safety warning, not a provider result.
+     * No local success or HTTP 202 is proof of funds.
      */
     private val _momoPaymentState = MutableStateFlow<MoMoPaymentUiState?>(null)
     val momoPaymentState: StateFlow<MoMoPaymentUiState?> = _momoPaymentState.asStateFlow()
 
-    /**
-     * PAY-001/PAY-002: route collection through the trusted backend callable, then let
-     * the backend — never the device — decide what the payment means.
-     *
-     * `FirebaseService.initiateMoMoCollection` (the `createMoMoCollection` callable)
-     * reads the trusted job document and performs the sandbox RequestToPay server-side;
-     * a 202 maps to PENDING. The app then polls `getMoMoCollectionStatus`, whose server
-     * side re-queries the MTN provider status API and locks escrow only on a verified
-     * SUCCESSFUL. Escrow is NEVER flipped on the device.
-     */
+    /** Entry point retained for callers; FirebaseService currently refuses new collections locally. */
     fun initiateMoMoEscrowPayment(
         jobId: String,
         amountUgx: Double,
@@ -2166,13 +2152,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    /**
-     * PAY-002: bounded polling of the TRUSTED backend for the provider-verified status.
-     *
-     * Stops as soon as a terminal/attention phase arrives. A failed status check never
-     * fabricates a result: the last backend-published state is kept and its message is
-     * updated to surface the check failure.
-     */
+    /** Retained polling path; the current service returns a local reconciliation warning. */
     private suspend fun pollTrustedMoMoCollectionStatus(transactionRef: String) {
         repeat(MOMO_STATUS_POLL_ATTEMPTS) {
             delay(MOMO_STATUS_POLL_INTERVAL_MS)

@@ -434,10 +434,12 @@ async function loadStoredTransactionByRef(ref: string): Promise<StoredCollection
     providerReferenceId: String(data.providerReferenceId || ""),
     jobId: String(data.jobId || ""),
     clientUid: String(data.clientUid || ""),
-    amount: Number(data.amount),
+    // Preserve the stored type: converting strings or booleans could manufacture a valid amount.
+    amount: data.amount,
     currency: String(data.currency || ""),
     status: String(data.status || ""),
     escrowLockedAt: data.escrowLockedAt ?? null,
+    successEvidenceVersion: data.successEvidenceVersion ?? null,
     revision,
   });
   const docSnap = await db.collection("momo_transactions").doc(cleanRef).get();
