@@ -526,3 +526,71 @@ R04 continuation removes unsupported released-earnings and held-escrow totals de
 statuses in the worker dashboard, drawer and wallet sheet. Those surfaces show amounts unavailable;
 history labels stored totals as unverified. Android tests require CI. This does not reconcile balances,
 protect old clients or prove every payment-facing surface safe. R04 remains unapproved.
+
+R04 continuation adds an injected-failure Room test for v27 wallet conversion rollback, followed by
+normal upgrade and repeated reopen checks for preserved typed originals and quarantine. Android CI
+is required. This improves migration evidence only; it is not historical reconciliation, proof for
+all devices or independent approval.
+
+R04 continuation discovered profile `REPLACE` and logout's profile deletion could cascade-delete
+local wallet and recovery records. Proposed changes use non-destructive transactional profile writes,
+keep wallet-parent profiles during cache clearing and locally block account deletion with wallet
+history. Tests need Android CI. This retains personal data after logout and the deletion preflight is
+only local, non-atomic with the server, and cannot protect old clients, other devices or uninstall.
+Privacy, retention, trusted recovery and independent R04 verification remain open.
+
+R04 continuation identifies quote/dispute typed-recovery cascades through job/provider and child
+REPLACE or cache clearing. Proposed DAO changes preserve required parents and reject ordinary updates
+to recovered rows; migration tests need Android CI. Retained personal/job data raises unresolved
+privacy/retention concerns. The local deletion preflight still covers wallet history only, not these
+records; raw SQL, older clients, uninstall and server deletion remain unprotected. No reconciliation
+or independent approval; R05 remains closed.
+
+R04 continuation extends the device-local account-deletion preflight to block on any local quote or
+dispute recovery, conservatively device-wide because legacy ownership can be incomplete. Added tests
+need Android CI. It can block unrelated accounts on a shared device, has no resolution workflow and is
+not a server-side or atomic retention gate. Privacy, lawful retention, authoritative recovery and
+independent R04 review remain open; R05 remains closed.
+
+R04-only continuation makes quote/dispute DAO write primitives themselves refuse replacement or
+updates of recovery-bearing rows, with direct-call and ordinary-update migration tests. It also adds
+a field-group v34 REAL conversion inventory and unimplemented plan to D-2026-11-20-15. Android CI is
+required. This does not implement conversion or authorized wallet reconciliation, waive a passing
+condition or constitute independent verification. R04 remains unapproved and R05 remains closed.
+
+R04-only continuation: local wallet gates now treat either a quarantine marker or typed recovery
+rows as unresolved; wallet DAO transitions and cache clearing also protect both cases. Tests cover
+missing-marker and marker-only cases and require Android CI. These checks do not recover historical
+amounts or protect other devices, old clients, raw SQL or uninstall. R04 remains unapproved and R05
+closed pending corrections and independent verification.
+
+User requested the Uganda administrative-unit dataset and its use in the application. Source inspection,
+rights caveat, implementation scope and queued reviewer routing are recorded in
+`verification/reports/UGANDA_ADMIN_UNITS_HANDOFF.md`. The upstream says the data's redistribution
+rights must be confirmed separately from its code's MIT licence. No dataset was bundled and no later
+review was opened; R04 remains current and R05 remains closed.
+
+R04 continuation: the typed wallet-recovery complete-read wrapper now checks the count and bounded
+read transactionally and fails rather than presenting more than 500 records as a complete list. New
+500/501 and worker-isolation tests require Android CI. This is a safety guard, not reconciliation or
+proof that missing historical evidence can be recovered. R04 remains unapproved; R05 remains closed.
+
+The user states they have permission for the Uganda administrative-unit dataset; its document and
+specific redistribution terms have not been reviewed. The handoff records that statement without
+claiming verified rights. No dataset is bundled and no later reviewer is opened.
+
+R04 continuation adds representative migration entry fixtures for each exported legacy version
+v27–v33, checking typed money recovery, parent relationships and foreign keys, and fixes Long.MIN_VALUE
+formatting overflow with boundary tests. Android CI required. These changes neither recover missing
+history nor convert the remaining REAL money fields. R04 is not approved and R05 remains closed.
+
+R04 continuation adds failure-injection rollback and repeated-reopen tests for quote 30→31 and dispute
+32→33 conversions with BLOB/REAL originals and statuses. Android CI is required. It does not recover
+already lost values, implement authorized reconciliation or independently approve R04; R05 remains
+closed.
+
+R04 continuation rejects unusable local quote totals and rate/hour fields on acceptance, binds the
+validated values into the conditional status update and labels the affected UI for review. Existing
+values are retained without recalculation. Unit, migration, race-condition and Compose tests require
+Android CI. This does not establish historical agreement, comprehensive concurrency safety or payment
+truth. Remaining REAL fields, authorized recovery and independent R04 review remain open; R05 closed.

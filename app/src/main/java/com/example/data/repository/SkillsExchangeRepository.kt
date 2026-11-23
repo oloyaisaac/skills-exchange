@@ -1267,6 +1267,7 @@ class SkillsExchangeRepository(
         object JobMismatch : QuoteResponseResult()
         object NotAuthorized : QuoteResponseResult()
         object QuoteAlreadyTerminal : QuoteResponseResult()
+        object QuoteAmountNeedsReview : QuoteResponseResult()
         object InvalidJobState : QuoteResponseResult()
     }
 
@@ -1425,8 +1426,16 @@ class SkillsExchangeRepository(
             return QuoteResponseResult.InvalidJobState
         }
 
+        if (accept && !com.example.util.QuoteMoney.isUsable(quote.totalQuoteMinor, quote.proposedRate, quote.proposedHours)) {
+            return QuoteResponseResult.QuoteAmountNeedsReview
+        }
         val newStatus = if (accept) "ACCEPTED" else "REJECTED"
-        db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus)
+        if (db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
+                expectedTotalMinor = quote.totalQuoteMinor, expectedRate = quote.proposedRate,
+                expectedHours = quote.proposedHours) != 1) {
+            // A competing writer, quarantine or changed amount invalidates the earlier read.
+            return QuoteResponseResult.QuoteAlreadyTerminal
+        }
 
         val workerId = quote.workerId.takeIf { it.isNotBlank() }
         if (workerId != null) {
@@ -2465,7 +2474,9 @@ class SkillsExchangeRepository(
         val amountMinor = Money.toMinorUnits(amount)
             ?.takeIf { com.example.util.DisputeMoney.toFirestoreUgx(it) != null }
             ?: throw IllegalArgumentException("Resolution amount cannot be represented safely in minor units")
-        db.disputeDao().updateDisputeStatus(disputeId, status, adminNotes, resolutionType, amountMinor, System.currentTimeMillis(), resolvedBy)
+        check(db.disputeDao().updateDisputeStatus(disputeId, status, adminNotes, resolutionType, amountMinor, System.currentTimeMillis(), resolvedBy) == 1) {
+            "Dispute not found or amount needs reconciliation"
+        }
 
         val dispute = db.disputeDao().getDisputeForJob(disputeId)
         dispute?.let {
@@ -2815,7 +2826,15 @@ class SkillsExchangeRepository(
 
     // ==================== AUTH-003: Logout & Session Clearing ====================
 
+    /** Local evidence is not a server-wide account or wallet check. */
+    suspend fun hasLocalWalletHistory(uid: String): Boolean = db.walletRecoveryDao().hasLocalWalletHistory(uid)
+
+    /** Conservative device-wide check: legacy quote/dispute ownership may be incomplete. */
+    suspend fun hasAnyLocalQuoteOrDisputeRecovery(): Boolean =
+        db.walletRecoveryDao().hasAnyLocalQuoteOrDisputeRecovery()
+
     suspend fun clearAllUserData() {
+        // Profile parents of local wallet/recovery rows must survive logout's cache clearing.
         db.userProfileDao().clearAll()
         db.workerKycDao().clearAll()
         db.guarantorDao().clearAll()
@@ -3098,7 +3117,7 @@ class SkillsExchangeRepository(
         // Keep the completeness check, idempotency decision, balance check and writes in one
         // transaction. A concurrent retry sees and reuses the first committed request.
         return db.withTransaction {
-            if (db.walletRecoveryDao().countQuarantine(uid) > 0) return@withTransaction CashoutRequestResult.NeedsReconciliation
+            if (db.walletRecoveryDao().hasUnresolvedWalletRecovery(uid)) return@withTransaction CashoutRequestResult.NeedsReconciliation
             if (db.walletLedgerDao().countEntries(uid) > 500 || db.walletWithdrawalDao().countWithdrawals(uid) > 200) {
                 return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
             }
@@ -3197,7 +3216,7 @@ class SkillsExchangeRepository(
             val withdrawal = db.walletWithdrawalDao().getWithdrawalById(withdrawalId)
                 ?: return@withTransaction WithdrawalCancelResult.WithdrawalNotFound
             if (withdrawal.workerId != uid) return@withTransaction WithdrawalCancelResult.NotAuthorized
-            if (db.walletRecoveryDao().countQuarantine(uid) > 0) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
+            if (db.walletRecoveryDao().hasUnresolvedWalletRecovery(uid)) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
             if (withdrawal.status != WithdrawalStatus.PENDING.value) return@withTransaction WithdrawalCancelResult.InvalidState
 
             // Reserve one slot for the RELEASE so the resulting ledger remains within the
@@ -3267,7 +3286,7 @@ class SkillsExchangeRepository(
             try {
                 val uid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
                 val amountMinor = serverUgxToMinorOrNull(accepted.amountUgx)
-                if (uid != null && amountMinor != null && db.walletRecoveryDao().countQuarantine(uid) == 0) {
+                if (uid != null && amountMinor != null && !db.walletRecoveryDao().hasUnresolvedWalletRecovery(uid)) {
                     val now = System.currentTimeMillis()
                     db.walletWithdrawalDao().insertWithdrawal(
                         WalletWithdrawalEntity(
@@ -3307,7 +3326,7 @@ class SkillsExchangeRepository(
     }
 
     internal suspend fun getAvailableWalletBalanceMinorFor(uid: String): Long? = db.withTransaction {
-        if (db.walletRecoveryDao().countQuarantine(uid) > 0 || db.walletLedgerDao().countEntries(uid) > 500) {
+        if (db.walletRecoveryDao().hasUnresolvedWalletRecovery(uid) || db.walletLedgerDao().countEntries(uid) > 500) {
             null
         } else {
             checkedAvailableBalanceMinor(
@@ -3331,9 +3350,9 @@ class SkillsExchangeRepository(
     }
 
     internal fun observeLocalWithdrawalsFor(uid: String): Flow<LocalWalletWithdrawals> {
-        return combine(db.walletRecoveryDao().observeQuarantine(uid),
-            db.walletWithdrawalDao().observeWithdrawalsForWorker(uid)) { count, rows ->
-            if (count > 0) LocalWalletWithdrawals.NeedsReconciliation
+        return combine(db.walletRecoveryDao().observeUnresolvedWalletRecovery(uid),
+            db.walletWithdrawalDao().observeWithdrawalsForWorker(uid)) { unresolved, rows ->
+            if (unresolved) LocalWalletWithdrawals.NeedsReconciliation
             else LocalWalletWithdrawals.Available(rows)
         }
     }

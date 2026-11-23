@@ -445,10 +445,150 @@ class WorkerCashoutSecurityTest {
         assertTrue(repository.observeLocalWithdrawalsFor(workerA).first() is SkillsExchangeRepository.LocalWalletWithdrawals.NeedsReconciliation)
         assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(id)!!.status)
         assertEquals(2, db.walletLedgerDao().getEntriesForWorker(workerA).size)
+        assertEquals(0, db.walletWithdrawalDao().transitionStatus(id, "PENDING", "CANCELLED"))
+        db.walletLedgerDao().clearAll()
+        db.walletWithdrawalDao().clearAll()
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+        assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(id)!!.status)
         // Another worker remains usable and cannot cancel the affected worker's withdrawal.
         credit(workerB, 50.0, "healthy-credit")
         assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "healthy-key", workerB) is CashoutRequestResult.RequestRecorded)
         assertTrue(repository.cancelWorkerWithdrawalInternal(id, workerB) is WithdrawalCancelResult.NotAuthorized)
+    }
+
+    @Test
+    fun recoveryWithoutQuarantineMarkerStillBlocksWalletAndProtectsHistory() = runBlocking {
+        credit(workerA, 100.0, "affected-credit")
+        credit(workerB, 50.0, "other-credit")
+        val created = repository.requestWorkerCashoutInternal(10.0, momo, "key", workerA) as CashoutRequestResult.RequestRecorded
+        db.openHelper.writableDatabase.execSQL(
+            "INSERT INTO wallet_amount_recovery (sourceTable, sourceId, workerId, valueType, originalText) VALUES (?, ?, ?, ?, ?)",
+            arrayOf("wallet_ledger", "old-entry", workerA, "text", "unknown")
+        )
+        assertEquals(0, db.walletRecoveryDao().countQuarantine(workerA))
+        assertTrue(db.walletRecoveryDao().hasUnresolvedWalletRecovery(workerA))
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "new", workerA) is CashoutRequestResult.NeedsReconciliation)
+        assertTrue(repository.cancelWorkerWithdrawalInternal(created.withdrawalId, workerA) is WithdrawalCancelResult.NeedsReconciliation)
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.observeLocalWithdrawalsFor(workerA).first() is SkillsExchangeRepository.LocalWalletWithdrawals.NeedsReconciliation)
+        assertEquals(0, db.walletWithdrawalDao().transitionStatus(created.withdrawalId, "PENDING", "CANCELLED"))
+        val syncChanges = db.runInTransaction<Int> {
+            db.walletWithdrawalDao().transitionStatusSync(created.withdrawalId, "PENDING", "CANCELLED")
+        }
+        assertEquals(0, syncChanges)
+        db.walletLedgerDao().clearAll()
+        db.walletWithdrawalDao().clearAll()
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+        assertEquals(0, db.walletLedgerDao().countEntries(workerB))
+        assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(created.withdrawalId)!!.status)
+        assertEquals("unknown", db.walletRecoveryDao().getRecoveryRecords(workerA).single().originalText)
+    }
+
+    @Test
+    fun walletRecoveryReadNeverReturnsTruncatedEvidenceAsComplete() = runBlocking {
+        val sql = db.openHelper.writableDatabase
+        for (i in 0 until 500) {
+            sql.execSQL(
+                "INSERT INTO wallet_amount_recovery (sourceTable, sourceId, workerId, valueType, originalText) VALUES (?, ?, ?, ?, ?)",
+                arrayOf("wallet_ledger", "entry_$i", workerA, "text", "original_$i")
+            )
+        }
+        assertEquals(500, db.walletRecoveryDao().getRecoveryRecords(workerA).size)
+        assertTrue(db.walletRecoveryDao().getRecoveryRecords(workerB).isEmpty())
+        sql.execSQL(
+            "INSERT INTO wallet_amount_recovery (sourceTable, sourceId, workerId, valueType, originalText) VALUES (?, ?, ?, ?, ?)",
+            arrayOf("wallet_ledger", "entry_500", workerA, "text", "original_500")
+        )
+        try {
+            db.walletRecoveryDao().getRecoveryRecords(workerA)
+            throw AssertionError("a partial recovery list must not be returned as complete")
+        } catch (expected: IllegalStateException) {
+            assertEquals("wallet_recovery_history_too_large", expected.message)
+        }
+        assertEquals(501, db.walletRecoveryDao().countRecoveryRecords(workerA))
+        assertTrue(db.walletRecoveryDao().hasUnresolvedWalletRecovery(workerA))
+        assertTrue(db.walletRecoveryDao().getRecoveryRecords(workerB).isEmpty())
+    }
+
+    @Test
+    fun profileUpdateAndUniquePhoneConflictCannotCascadeWalletEvidence() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        val created = repository.requestWorkerCashoutInternal(10.0, momo, "key", workerA) as CashoutRequestResult.RequestRecorded
+        db.openHelper.writableDatabase.execSQL("INSERT INTO wallet_quarantine (workerId, reason) VALUES (?, ?)", arrayOf(workerA, "LEGACY_AMOUNT_REVIEW"))
+        db.openHelper.writableDatabase.execSQL(
+            "INSERT INTO wallet_amount_recovery (sourceTable, sourceId, workerId, valueType, originalReal) VALUES (?, ?, ?, ?, ?)",
+            arrayOf("wallet_ledger", "original", workerA, "real", 1.125)
+        )
+        val original = db.userProfileDao().getUserProfile(workerA).first()!!
+        repository.saveUserProfile(original.copy(fullName = "Updated"))
+        assertEquals("Updated", db.userProfileDao().getUserProfile(workerA).first()!!.fullName)
+        assertEquals(1, db.walletRecoveryDao().countQuarantine(workerA))
+        assertEquals(1.125, db.walletRecoveryDao().getRecoveryRecords(workerA).single().originalReal!!, 0.0)
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+        assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(created.withdrawalId)!!.status)
+        val other = db.userProfileDao().getUserProfile(workerB).first()!!
+        var refused = false
+        try {
+            repository.saveUserProfile(other.copy(phoneNumber = original.phoneNumber))
+        } catch (_: Exception) {
+            refused = true
+        }
+        assertTrue("conflicting phone must not replace another profile", refused)
+        refused = false
+        try {
+            repository.saveUserProfile(other.copy(id = "new_profile", phoneNumber = original.phoneNumber))
+        } catch (_: Exception) {
+            refused = true
+        }
+        assertTrue("a new id with another profile's phone must also be refused", refused)
+        assertEquals(null, db.userProfileDao().getUserProfile("new_profile").first())
+        assertEquals(1, db.walletRecoveryDao().countQuarantine(workerA))
+        assertEquals(1.125, db.walletRecoveryDao().getRecoveryRecords(workerA).single().originalReal!!, 0.0)
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+        assertEquals(other.phoneNumber, db.userProfileDao().getUserProfile(workerB).first()!!.phoneNumber)
+    }
+
+    @Test
+    fun logoutCacheClearKeepsWalletParentsAndTypedRecoveryButClearsEmptyProfiles() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        val created = repository.requestWorkerCashoutInternal(10.0, momo, "key", workerA) as CashoutRequestResult.RequestRecorded
+        db.openHelper.writableDatabase.execSQL("INSERT INTO wallet_quarantine (workerId, reason) VALUES (?, ?)", arrayOf(workerA, "LEGACY_AMOUNT_REVIEW"))
+        db.openHelper.writableDatabase.execSQL(
+            "INSERT INTO wallet_amount_recovery (sourceTable, sourceId, workerId, valueType, originalText) VALUES (?, ?, ?, ?, ?)",
+            arrayOf("wallet_ledger", "original", workerA, "text", "not-a-number")
+        )
+        assertTrue(repository.hasLocalWalletHistory(workerA))
+        assertFalse(repository.hasLocalWalletHistory(workerB))
+        repository.clearAllUserData()
+        assertTrue(db.userProfileDao().getUserProfile(workerA).first() != null)
+        assertEquals(null, db.userProfileDao().getUserProfile(workerB).first())
+        assertEquals(1, db.walletRecoveryDao().countQuarantine(workerA))
+        assertEquals("not-a-number", db.walletRecoveryDao().getRecoveryRecords(workerA).single().originalText)
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+        assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(created.withdrawalId)!!.status)
+        assertTrue(repository.hasLocalWalletHistory(workerA))
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "key", workerA) is CashoutRequestResult.NeedsReconciliation)
+        db.openHelper.readableDatabase.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
+    }
+
+    @Test
+    fun accountDeletionPreflightDetectsEachKindOfLocalWalletEvidence() = runBlocking {
+        assertFalse(repository.hasLocalWalletHistory(workerA))
+        assertFalse(repository.hasAnyLocalQuoteOrDisputeRecovery())
+        val sql = db.openHelper.writableDatabase
+        val cases = listOf(
+            "INSERT INTO wallet_ledger (id, workerId, entryType, amountMinor, description, createdAt) VALUES ('e', '$workerA', 'CREDIT', 1, '', 0)" to "wallet_ledger",
+            "INSERT INTO wallet_withdrawals (id, workerId, amountMinor, destinationMomoNumber, status, idempotencyKey, createdAt, updatedAt) VALUES ('w', '$workerA', 1, '', 'PENDING', 'k', 0, 0)" to "wallet_withdrawals",
+            "INSERT INTO wallet_quarantine (workerId, reason) VALUES ('$workerA', 'review')" to "wallet_quarantine",
+            "INSERT INTO wallet_amount_recovery (sourceTable, sourceId, workerId, valueType) VALUES ('wallet_ledger', 'e', '$workerA', 'text')" to "wallet_amount_recovery"
+        )
+        for ((insert, table) in cases) {
+            sql.execSQL(insert)
+            assertTrue("$table must block local account deletion", repository.hasLocalWalletHistory(workerA))
+            assertFalse("other account must not be confused with this one", repository.hasLocalWalletHistory(workerB))
+            sql.execSQL("DELETE FROM $table")
+        }
+        assertFalse(repository.hasLocalWalletHistory(workerA))
     }
 
     @Test

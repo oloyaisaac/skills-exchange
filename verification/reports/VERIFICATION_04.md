@@ -780,3 +780,139 @@ history sheet labels stored totals as not verified payments or earnings. Tests c
 with Android CI required. This is targeted display containment, not a complete audit of every payment
 claim, a wallet recovery, a fee-policy integration or independent R04 approval. Old installed clients
 remain unchanged until a coordinated release, which has not occurred.
+
+### Legacy wallet migration interruption and reopen evidence
+
+A new Room migration test injects a failure after the real 27→28 wallet conversion has rebuilt both
+wallet tables and written recovery rows. It checks that Room rolls the upgrade back to v27 with the
+original BLOB and REAL values and withdrawal status intact and without partial recovery tables. It
+then performs the normal upgrade and reopens v34 twice, checking that originals and SQLite value types
+remain in recovery, quarantine remains and no duplicate records appear. The existing all-entry-type
+test now explicitly checks stored SQLite recovery types. Android CI is required; no local Android SDK
+is available. These tests do not reconstruct values already overwritten by historical versions or
+implement trusted evidence and authorized unquarantine. R04 remains unapproved.
+
+### Wallet evidence could be deleted by profile replacement or logout
+
+A new implementation review found that `INSERT OR REPLACE` on `user_profiles` deletes the old
+profile row under SQLite, cascading into local wallet, quarantine and typed-recovery rows. Logout's
+`clearAllUserData` also deleted all profile rows and therefore the same evidence. This is a source
+code finding, not evidence that a real device lost records. The profile DAO now inserts or updates by
+primary key transactionally without `REPLACE`, refuses unique-phone collisions, and skips deletion
+of profiles with any local wallet/recovery activity during logout cache clearing. A local preflight
+also refuses to start client account deletion when the current UID has local wallet history or the
+check fails. Added tests cover profile changes, cross-profile unique conflicts, logout preservation,
+quarantine gating and all four local evidence categories; Android CI is required.
+
+**Limits:** retaining parent profiles also retains personal data on the device, including after logout;
+privacy, secure storage and an authorized retention/deletion policy remain unresolved. The account
+check is device-local and not atomic with remote deletion. Other devices, old clients, direct server
+callers, races, app-data clearing/uninstall, privileged writers and earlier data loss are not protected.
+Other tables' recovery data and global cache clearing require separate investigation. No recovery or
+unquarantine is implemented, and R04 remains unapproved.
+
+### Quote and dispute recovery parent cascades
+
+Implementation review found that replacing or deleting jobs, providers, quotes or disputes could
+cascade-delete typed quote/dispute recovery rows. DAO parent writes now use Room upsert instead of
+SQLite REPLACE; cache clearing preserves recovery-bearing quotes/disputes and necessary job/provider
+parents. Quote and dispute inserts reject existing recovery records and status updates cannot mutate
+those records. Quote response checks the conditional update before notifying success. Migration tests
+exercise parent re-caching, blocked updates and clearing while preserving REAL/BLOB originals. Android
+CI is required. These measures retain personal/job data after logout, do not establish a retention
+policy, and do not protect raw SQL, privileged callers, uninstall, older clients or earlier losses.
+The DAO helper upserts remain callable internally and are not an authorization boundary. Account
+ deletion preflight still checks only local wallet history, not these records, and is not a server-side
+retention safeguard. No reconciliation or independent R04 approval is implied.
+
+### Device-local deletion preflight extension
+
+The client preflight now also blocks when *any* quote or dispute recovery row exists on the device.
+Legacy ownership links may be incomplete, so this deliberately errs on the side of preserving evidence,
+including evidence belonging to another account on a shared device. The user sees a request to contact
+support. Tests cover empty and migrated quote-only/dispute-only databases and the ordering before purge;
+Android CI is required. This replaces the wallet-only client preflight described above; it is still not
+atomic with the purge and is not enforced by the server, old clients, other devices or uninstall. It may
+block a legitimate deletion without providing an operational resolution path. A lawful retention and
+privacy policy, server-wide safeguards and authoritative reconciliation remain unresolved; no data is
+recovered and R04 is not approved.
+
+### R04-only continuation: guarded quote/dispute writes and REAL conversion inventory
+
+The ordinary quote/dispute insertion wrappers previously checked recovery before calling public DAO
+upsert primitives, but those primitives themselves could overwrite the quarantined parent if called
+directly. The primitives now use insert-if-absent plus conditional SQL updates which refuse rows with
+recovery, including direct calls. Migration tests exercise the direct primitives, the wrappers and
+ordinary non-quarantined updates; Android CI is required. This does not guard raw SQL, parent updates
+or privileged code and does not implement a resolution workflow.
+
+D-2026-11-20-15 now inventories the remaining v34 REAL fields by role, documents a proposed staged
+conversion and its evidence requirements, and corrects the stale v33 and cascade descriptions. This
+is a plan, not a conversion or a waiver of the single-representation condition. Legacy payment-facing
+REAL values and authorized wallet reconciliation remain unresolved. R04 remains unapproved; the
+independent verifier must assess the corrections and R05 remains closed.
+
+### Wallet recovery marker and DAO preservation
+
+R04 implementation inspection found that local wallet gates checked the quarantine marker alone:
+if typed recovery rows existed without the marker, the local balance, withdrawal statement and
+cashout/cancellation paths could treat the wallet as usable. This is a defensive inconsistent-state
+case, not a claim that a production marker was lost. The local gates now check for either marker or
+recovery rows. Wallet withdrawal transition queries likewise refuse both states, and DAO cache-clear
+queries retain the complete ledger and withdrawal history for affected workers. Added Room tests
+exercise a marker-only wallet and recovery-without-marker, both DAO transition variants, history
+preservation and unaffected workers. Android CI is required. Direct SQL, old clients, uninstall,
+other devices and server-side operations are not protected, and retaining history has privacy and
+retention implications. No data was reconciled or unquarantined; trusted historical evidence and an
+authorized resolution process remain needed. R04 remains unapproved pending independent review.
+
+### Bounded wallet recovery reads
+
+The wallet recovery DAO previously returned at most 500 original records without telling callers
+whether more existed. Although it currently has no production reconciliation consumer, a future
+consumer could mistake the truncated list for complete evidence. Its complete-read wrapper now counts
+and reads in one Room transaction, rejects more than 500 records or a count mismatch, and exposes its
+bounded primitive as explicitly a first page. Tests cover the 500/501 boundary and per-worker isolation;
+Android CI is required. The limit deliberately makes larger cases unavailable rather than truncating
+them. It does not reconstruct history, authenticate evidence, authorize a correction, or prove that
+an empty recovery table means no historical data was lost. A separately designed scalable, authorized
+reconciliation workflow remains open. R04 has not been independently approved.
+
+### Exported-version migration entry coverage and formatting edge
+
+An R04 test now creates representative databases from each exported legacy schema v27 through v33,
+opens them through the complete remaining production migration chain and checks parent relationships,
+wallet quarantine, quote/dispute typed recovery and foreign-key integrity. It covers representative
+REAL and BLOB originals, not every possible record or earlier unexported version. Android CI is
+required. This adds migration evidence without fabricating already lost amounts or claiming a real
+device was examined.
+
+`Money.format` previously applied `abs` to the full `Long`, which overflows on `Long.MIN_VALUE`.
+It now takes the absolute value only after dividing into whole and fractional units, with tests for
+both Long extremes. This is a display correction, not authorization or settlement evidence. The
+remaining REAL fields and authorized recovery remain open, and R04 still requires independent review.
+
+### Quote and dispute conversion interruption tests
+
+R04 implementation adds failure injection immediately after the real v30→31 quote conversion and
+v32→33 dispute conversion. The test checks that an aborted upgrade restores the original database
+version, BLOB/REAL values, statuses and absence of a partially-created recovery table. It then retries
+the full chain and reopens twice, checking preserved typed originals, quarantine/null placeholders,
+record counts and foreign keys. Android CI is required. These are transactional failure tests, not
+power-loss/device testing, proof about every legacy value, an authorized reconciliation process or
+independent R04 approval. Previously coerced originals remain unrecoverable locally.
+
+### Fail closed on unusable stored quote amounts
+
+A representable legacy quote total can be zero or negative and remain PENDING after migration; exact
+conversion alone does not make it a valid price. The local acceptance path now rejects non-positive,
+out-of-range or non-round-trippable totals and non-positive/non-finite rate or hours, without changing
+or recomputing the historical values. The conditional status update also binds the amount, rate and
+hours observed during validation so a concurrent change cannot be accepted on stale values. The quote
+sheet labels unusable amounts for review and disables accept. Rejection remains available at the
+repository boundary. Unit, migration, conditional-write and Compose tests require Android CI.
+
+This check does not prove a quote is agreed, that its rate times hours matches its historical total,
+that the user saw the latest version, or that a payment occurred. Other DAO primitives, old clients,
+raw SQL and server writers are not authorization boundaries. The REAL fields and the separate
+historical reconciliation problem remain unresolved. No R04 approval or R05 advancement is implied.

@@ -24,16 +24,19 @@ interface ServiceProviderDao {
     @Query("SELECT * FROM service_providers WHERE id = :providerId LIMIT 500")
     suspend fun getProviderById(providerId: String): ServiceProviderEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // Preserve dependent jobs, quotes and their recovery records on updates.
+    @Upsert
     suspend fun insertProvider(provider: ServiceProviderEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertProviders(providers: List<ServiceProviderEntity>)
 
     @Query("UPDATE service_providers SET endorsementsCount = endorsementsCount + 1 WHERE id = :providerId")
     suspend fun incrementEndorsements(providerId: String)
 
-    @Query("DELETE FROM service_providers")
+    @Query("""DELETE FROM service_providers WHERE NOT EXISTS (
+        SELECT 1 FROM job_quotes JOIN quote_amount_recovery ON quote_amount_recovery.quoteId = job_quotes.id
+        WHERE job_quotes.workerId = service_providers.id)""")
     suspend fun clearAll()
 }
 
@@ -90,10 +93,11 @@ interface JobPostDao {
     @Query("SELECT * FROM job_posts WHERE id = :jobId LIMIT 1")
     suspend fun getJobById(jobId: String): JobPostEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // REPLACE deletes and recreates the parent, cascading into dependent recovery records.
+    @Upsert
     suspend fun insertJob(job: JobPostEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertJobs(jobs: List<JobPostEntity>)
 
     @Query("UPDATE job_posts SET status = :status WHERE id = :jobId")
@@ -132,7 +136,12 @@ interface JobPostDao {
     @Query("UPDATE job_posts SET recurringProposalStatus = :status WHERE id = :jobId")
     suspend fun updateRecurringProposalStatus(jobId: String, status: String)
 
-    @Query("DELETE FROM job_posts")
+    // A job with retained quote/dispute recovery cannot be removed by logout cache clearing.
+    @Query("""DELETE FROM job_posts WHERE NOT EXISTS (
+        SELECT 1 FROM job_quotes JOIN quote_amount_recovery ON quote_amount_recovery.quoteId = job_quotes.id
+        WHERE job_quotes.jobId = job_posts.id) AND NOT EXISTS (
+        SELECT 1 FROM disputes JOIN dispute_amount_recovery ON dispute_amount_recovery.disputeId = disputes.id
+        WHERE disputes.jobId = job_posts.id)""")
     suspend fun clearAll()
 }
 
@@ -147,11 +156,36 @@ interface JobQuoteDao {
     @Query("SELECT * FROM job_quotes WHERE workerId = :workerId ORDER BY submittedAt DESC LIMIT 200")
     fun getQuotesByWorker(workerId: String): Flow<List<JobQuoteEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertQuote(quote: JobQuoteEntity)
+    // Both primitives are safe even if called directly: insertion never replaces a row and
+    // updates include the recovery predicate in the SQL itself.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertQuoteIfAbsent(quote: JobQuoteEntity): Long
 
-    @Query("UPDATE job_quotes SET status = :status, respondedAt = :respondedAt WHERE id = :quoteId")
-    suspend fun updateQuoteStatus(quoteId: String, status: String, respondedAt: Long = System.currentTimeMillis())
+    @Query("""UPDATE job_quotes SET jobId = :jobId, workerId = :workerId, workerName = :workerName,
+        proposedRate = :proposedRate, proposedHours = :proposedHours, totalQuoteMinor = :totalQuoteMinor,
+        notes = :notes, status = :status, submittedAt = :submittedAt, respondedAt = :respondedAt
+        WHERE id = :id AND NOT EXISTS (SELECT 1 FROM quote_amount_recovery WHERE quoteId = :id)""")
+    suspend fun updateQuoteWithoutRecovery(id: String, jobId: String, workerId: String, workerName: String,
+        proposedRate: Double, proposedHours: Double, totalQuoteMinor: Long, notes: String, status: String,
+        submittedAt: Long, respondedAt: Long): Int
+
+    @Transaction
+    suspend fun insertQuote(quote: JobQuoteEntity) {
+        if (insertQuoteIfAbsent(quote) != -1L) return
+        check(updateQuoteWithoutRecovery(quote.id, quote.jobId, quote.workerId, quote.workerName,
+            quote.proposedRate, quote.proposedHours, quote.totalQuoteMinor, quote.notes, quote.status,
+            quote.submittedAt, quote.respondedAt) == 1) { "quote_needs_reconciliation" }
+    }
+
+    @Query("""UPDATE job_quotes SET status = :status, respondedAt = :respondedAt
+        WHERE id = :quoteId AND status = 'PENDING' AND NOT EXISTS
+        (SELECT 1 FROM quote_amount_recovery WHERE quoteId = :quoteId) AND
+        (:status != 'ACCEPTED' OR (totalQuoteMinor BETWEEN 1 AND 9007199254740991 AND
+        proposedRate > 0 AND proposedRate <= 1.7976931348623157e308 AND
+        proposedHours > 0 AND proposedHours <= 1.7976931348623157e308 AND
+        totalQuoteMinor = :expectedTotalMinor AND proposedRate = :expectedRate AND proposedHours = :expectedHours))""")
+    suspend fun updateQuoteStatus(quoteId: String, status: String, respondedAt: Long = System.currentTimeMillis(),
+        expectedTotalMinor: Long? = null, expectedRate: Double? = null, expectedHours: Double? = null): Int
 
     @Query("SELECT COUNT(*) FROM job_quotes WHERE jobId = :jobId AND status = 'PENDING'")
     suspend fun countPendingQuotesForJob(jobId: String): Int
@@ -166,7 +200,7 @@ interface JobQuoteDao {
     @Query("SELECT * FROM job_quotes WHERE id = :quoteId LIMIT 200")
     suspend fun getQuoteById(quoteId: String): JobQuoteEntity?
 
-    @Query("DELETE FROM job_quotes")
+    @Query("DELETE FROM job_quotes WHERE NOT EXISTS (SELECT 1 FROM quote_amount_recovery WHERE quoteId = job_quotes.id)")
     suspend fun clearAll()
 }
 
@@ -344,8 +378,21 @@ interface UserProfileDao {
     @Query("SELECT * FROM user_profiles WHERE id = :uid LIMIT 1")
     fun getCurrentUserById(uid: String): Flow<UserProfileEntity?>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertUserProfile(user: UserProfileEntity)
+    // SQLite REPLACE deletes the old profile before inserting it, cascading into the wallet
+    // ledger, quarantine and recovery tables. Insert or update by primary key without deletion.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertProfileIfAbsent(user: UserProfileEntity): Long
+
+    @Update(onConflict = OnConflictStrategy.ABORT)
+    suspend fun updateExistingProfile(user: UserProfileEntity): Int
+
+    @Transaction
+    suspend fun insertUserProfile(user: UserProfileEntity) {
+        if (insertProfileIfAbsent(user) == -1L && updateExistingProfile(user) != 1) {
+            // A different profile may own a unique phone number. Never delete it to resolve this.
+            throw IllegalStateException("profile_conflict")
+        }
+    }
 
     @Query("UPDATE user_profiles SET currentActiveMode = :mode, updatedAtTimestamp = :timestamp WHERE id = :userId")
     suspend fun updateActiveMode(userId: String, mode: String, timestamp: Long = System.currentTimeMillis())
@@ -370,7 +417,13 @@ interface UserProfileDao {
     @Query("UPDATE user_profiles SET primarySkill = :primarySkill, additionalSkillsCsv = :additionalSkillsCsv, updatedAtTimestamp = :timestamp WHERE id = :userId")
     suspend fun updateWorkerSkills(userId: String, primarySkill: String, additionalSkillsCsv: String, timestamp: Long = System.currentTimeMillis())
 
-    @Query("DELETE FROM user_profiles")
+    // Local wallet/recovery rows have CASCADE foreign keys. Keep their parent profiles on logout
+    // until an authorized recovery/retention policy exists; other profiles can still be cleared.
+    @Query("""DELETE FROM user_profiles WHERE
+        NOT EXISTS (SELECT 1 FROM wallet_ledger WHERE workerId = user_profiles.id) AND
+        NOT EXISTS (SELECT 1 FROM wallet_withdrawals WHERE workerId = user_profiles.id) AND
+        NOT EXISTS (SELECT 1 FROM wallet_quarantine WHERE workerId = user_profiles.id) AND
+        NOT EXISTS (SELECT 1 FROM wallet_amount_recovery WHERE workerId = user_profiles.id)""")
     suspend fun clearAll()
 }
 
@@ -413,19 +466,45 @@ interface DisputeDao {
     @Query("SELECT * FROM disputes WHERE jobId = :jobId LIMIT 200")
     suspend fun getDisputeForJob(jobId: String): DisputeEntity?
 
+    @Query("SELECT * FROM disputes WHERE id = :id LIMIT 1")
+    suspend fun getDisputeById(id: String): DisputeEntity?
+
     @Query("SELECT * FROM disputes WHERE status = :status ORDER BY createdAt DESC LIMIT 200")
     suspend fun getDisputesByStatus(status: String): List<DisputeEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertDispute(dispute: DisputeEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertDisputeIfAbsent(dispute: DisputeEntity): Long
 
-    @Query("UPDATE disputes SET status = :status, adminNotes = :notes, resolutionType = :resolutionType, resolutionAmountMinor = :amountMinor, resolvedAt = :resolvedAt, resolvedBy = :resolvedBy, updatedAt = :timestamp WHERE id = :id")
-    suspend fun updateDisputeStatus(id: String, status: String, notes: String = "", resolutionType: String = "", amountMinor: Long = 0L, resolvedAt: Long = 0, resolvedBy: String = "", timestamp: Long = System.currentTimeMillis())
+    @Query("""UPDATE disputes SET jobId = :jobId, reportedBy = :reportedBy, reportedUserId = :reportedUserId,
+        disputeReason = :disputeReason, description = :description, evidenceUrlsCsv = :evidenceUrlsCsv,
+        status = :status, adminNotes = :adminNotes, resolutionType = :resolutionType,
+        resolutionAmountMinor = :resolutionAmountMinor, createdAt = :createdAt, updatedAt = :updatedAt,
+        resolvedAt = :resolvedAt, resolvedBy = :resolvedBy
+        WHERE id = :id AND NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = :id)""")
+    suspend fun updateDisputeWithoutRecovery(id: String, jobId: String, reportedBy: String,
+        reportedUserId: String, disputeReason: String, description: String, evidenceUrlsCsv: String,
+        status: String, adminNotes: String, resolutionType: String, resolutionAmountMinor: Long?,
+        createdAt: Long, updatedAt: Long, resolvedAt: Long, resolvedBy: String): Int
+
+    @Transaction
+    suspend fun insertDispute(dispute: DisputeEntity) {
+        if (insertDisputeIfAbsent(dispute) != -1L) return
+        check(updateDisputeWithoutRecovery(dispute.id, dispute.jobId, dispute.reportedBy,
+            dispute.reportedUserId, dispute.disputeReason, dispute.description, dispute.evidenceUrlsCsv,
+            dispute.status, dispute.adminNotes, dispute.resolutionType, dispute.resolutionAmountMinor,
+            dispute.createdAt, dispute.updatedAt, dispute.resolvedAt, dispute.resolvedBy) == 1) {
+            "dispute_needs_reconciliation"
+        }
+    }
+
+    @Query("""UPDATE disputes SET status = :status, adminNotes = :notes, resolutionType = :resolutionType, resolutionAmountMinor = :amountMinor, resolvedAt = :resolvedAt, resolvedBy = :resolvedBy, updatedAt = :timestamp
+        WHERE id = :id AND NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = :id)""")
+    suspend fun updateDisputeStatus(id: String, status: String, notes: String = "", resolutionType: String = "", amountMinor: Long = 0L, resolvedAt: Long = 0, resolvedBy: String = "", timestamp: Long = System.currentTimeMillis()): Int
 
     @Query("SELECT * FROM dispute_amount_recovery WHERE disputeId = :disputeId LIMIT 1")
     suspend fun getAmountRecovery(disputeId: String): DisputeAmountRecoveryEntity?
 
-    @Query("DELETE FROM disputes")
+    @Query("DELETE FROM disputes WHERE NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = disputes.id)")
     suspend fun clearAll()
 }
 
@@ -528,17 +607,50 @@ interface ReportDao {
 
 @Dao
 interface WalletRecoveryDao {
+    // Device-local evidence only; this says nothing about other devices or server history.
+    @Query("""SELECT EXISTS(SELECT 1 FROM wallet_ledger WHERE workerId = :workerId) OR
+        EXISTS(SELECT 1 FROM wallet_withdrawals WHERE workerId = :workerId) OR
+        EXISTS(SELECT 1 FROM wallet_quarantine WHERE workerId = :workerId) OR
+        EXISTS(SELECT 1 FROM wallet_amount_recovery WHERE workerId = :workerId)""")
+    suspend fun hasLocalWalletHistory(workerId: String): Boolean
+
+    // Association with an authenticated UID may be incomplete in legacy rows. Fail closed for
+    // any unresolved quote/dispute on this device instead of guessing ownership.
+    @Query("""SELECT EXISTS(SELECT 1 FROM quote_amount_recovery) OR
+        EXISTS(SELECT 1 FROM dispute_amount_recovery)""")
+    suspend fun hasAnyLocalQuoteOrDisputeRecovery(): Boolean
+
     @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
     suspend fun countQuarantine(workerId: String): Int
 
     @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
     fun countQuarantineSync(workerId: String): Int
 
-    @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
-    fun observeQuarantine(workerId: String): Flow<Int>
+    // Recovery without a marker is an inconsistent state, never permission to use the wallet.
+    @Query("""SELECT EXISTS(SELECT 1 FROM wallet_quarantine WHERE workerId = :workerId) OR
+        EXISTS(SELECT 1 FROM wallet_amount_recovery WHERE workerId = :workerId)""")
+    suspend fun hasUnresolvedWalletRecovery(workerId: String): Boolean
 
+    @Query("""SELECT EXISTS(SELECT 1 FROM wallet_quarantine WHERE workerId = :workerId) OR
+        EXISTS(SELECT 1 FROM wallet_amount_recovery WHERE workerId = :workerId)""")
+    fun observeUnresolvedWalletRecovery(workerId: String): Flow<Boolean>
+
+    @Query("SELECT COUNT(*) FROM wallet_amount_recovery WHERE workerId = :workerId")
+    suspend fun countRecoveryRecords(workerId: String): Int
+
+    // A bounded fragment only, never proof that the complete history was read.
     @Query("SELECT * FROM wallet_amount_recovery WHERE workerId = :workerId ORDER BY sourceTable, sourceId LIMIT 500")
-    suspend fun getRecoveryRecords(workerId: String): List<WalletAmountRecoveryEntity>
+    suspend fun getRecoveryRecordsFirstPage(workerId: String): List<WalletAmountRecoveryEntity>
+
+    /** Fail closed rather than present a truncated list as complete; does not prove wallet history. */
+    @Transaction
+    suspend fun getRecoveryRecords(workerId: String): List<WalletAmountRecoveryEntity> {
+        val count = countRecoveryRecords(workerId)
+        check(count <= 500) { "wallet_recovery_history_too_large" }
+        val records = getRecoveryRecordsFirstPage(workerId)
+        check(records.size == count) { "wallet_recovery_history_incomplete" }
+        return records
+    }
 }
 
 // AUDIT-W-CASHOUT: Wallet Ledger DAO
@@ -574,7 +686,10 @@ interface WalletLedgerDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     fun insertEntrySync(entry: WalletLedgerEntity)
 
-    @Query("DELETE FROM wallet_ledger")
+    // Retain the entire wallet history, not just the invalid rows, while recovery is pending.
+    @Query("""DELETE FROM wallet_ledger WHERE NOT EXISTS
+        (SELECT 1 FROM wallet_quarantine WHERE workerId = wallet_ledger.workerId) AND NOT EXISTS
+        (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_ledger.workerId)""")
     suspend fun clearAll()
 }
 
@@ -613,13 +728,21 @@ interface WalletWithdrawalDao {
 
     // Narrow, typed state transitions driven ONLY by the repository's state machine. `ABORT` on
     // conflict makes the guard part of the SQL WHERE clause atomic: a stale read cannot overwrite.
-    @Query("UPDATE wallet_withdrawals SET status = :toStatus, updatedAt = :timestamp WHERE id = :id AND status = :fromStatus")
+    @Query("""UPDATE wallet_withdrawals SET status = :toStatus, updatedAt = :timestamp
+        WHERE id = :id AND status = :fromStatus AND NOT EXISTS
+        (SELECT 1 FROM wallet_quarantine WHERE workerId = wallet_withdrawals.workerId) AND NOT EXISTS
+        (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_withdrawals.workerId)""")
     suspend fun transitionStatus(id: String, fromStatus: String, toStatus: String, timestamp: Long = System.currentTimeMillis()): Int
 
-    @Query("UPDATE wallet_withdrawals SET status = :toStatus, updatedAt = :timestamp WHERE id = :id AND status = :fromStatus")
+    @Query("""UPDATE wallet_withdrawals SET status = :toStatus, updatedAt = :timestamp
+        WHERE id = :id AND status = :fromStatus AND NOT EXISTS
+        (SELECT 1 FROM wallet_quarantine WHERE workerId = wallet_withdrawals.workerId) AND NOT EXISTS
+        (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_withdrawals.workerId)""")
     fun transitionStatusSync(id: String, fromStatus: String, toStatus: String, timestamp: Long = System.currentTimeMillis()): Int
 
-    @Query("DELETE FROM wallet_withdrawals")
+    @Query("""DELETE FROM wallet_withdrawals WHERE NOT EXISTS
+        (SELECT 1 FROM wallet_quarantine WHERE workerId = wallet_withdrawals.workerId) AND NOT EXISTS
+        (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_withdrawals.workerId)""")
     suspend fun clearAll()
 }
 

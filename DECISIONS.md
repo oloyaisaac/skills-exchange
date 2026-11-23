@@ -706,7 +706,7 @@ that do not exist (`updateGuarantorReview`, a validator `Outcome` object), so no
 **Decision and current limitations.** Room's wallet ledger and withdrawals use INTEGER `amountMinor`
 (hundredths of a UGX). The local cashout calculation reads ledger entries, not legacy profile balances.
 This is not a claim that all payment, refund, server, or provider paths use this representation.
-Fourteen other money fields and two `walletBalanceDisplay` fields remain REAL in Room v33; `Money.kt` lists
+Fourteen other money fields and two `walletBalanceDisplay` fields remain REAL in Room v34; `Money.kt` lists
 them. Their meanings and writers differ: job creation uses `JobMoney.split`, quote submission directly
 multiplies rate by hours before converting its total to minor units, and demo jobs have literal values. The two legacy balance fields default to
 185.0; a profile setter exists. They are not established to mirror the ledger and must not authorize
@@ -735,7 +735,8 @@ rows. Compiler-generated schema and the migration chain tests are required befor
 legacy value. Unrepresentable values are retained with their SQLite type and original status in
 `quote_amount_recovery`; those quotes are marked `AMOUNT_REVIEW_REQUIRED`, cannot be accepted, and the
 UI asks for a new quote. `MIGRATION_31_32` creates the recovery table for existing v31 installations.
-The recovery record is deleted with its quote. There is no automated re-pricing or restoration of the
+The recovery record has a cascading foreign key to its quote; normal DAO cache clearing now preserves
+recovery-bearing records, but raw deletion can still cascade. There is no automated re-pricing or restoration of the
 original status; an affected worker must submit a new quote. The remaining REAL fields require additional
 migrations, explicit rounding, preservation of legacy values, and provider/Firestore compatibility.
 `MIGRATION_32_33` converts dispute resolution amounts; unrepresentable original values are retained
@@ -743,6 +744,33 @@ in a typed recovery table, the new amount is null, local display marks it for re
 mirroring is skipped. Quote and dispute recovery tables may retain REAL original values; these are
 not authoritative money. Until that work is implemented and independently verified, the single-money-representation criterion
 remains unmet.
+
+**Remaining v34 conversion plan (unimplemented; scope and acceptance require independent review).**
+The next available schema migration, tentatively 34→35, must not be created until the handling of
+invalid amounts, whole-UGX provider boundaries, backup formats and mixed-version Firestore clients is
+specified and tested. Version allocation may change. A migration must preserve each original SQLite
+value and storage type when it cannot be converted exactly; never replace an unknown amount with an
+apparently authoritative zero. Updates, parent replacement and cache clearing must not destroy that
+recovery evidence. Reopening and rollback must be tested with REAL, INTEGER, TEXT, BLOB, out-of-range
+and fractional cases. A quarantined record needs a visible, fail-closed state and a separately authorized
+resolution design. Conversion does not establish that a historical payment happened.
+
+| v34 REAL fields | Known uses and proposed conversion |
+|---|---|
+| `job_posts.budget`, `materialsCost`, `safetyFee` | Job input/legacy cost data; budget is included in a Firestore job mirror. Convert to explicitly named integer minor-unit fields with typed recovery for each invalid source. Confirm each field's meaning and historical defaults before interpreting zero. |
+| `job_posts.laborRate`, `laborTotal`, `materialsSubtotal`, `platformFee`, `grandTotal` | Job pricing and presentation; `grandTotal` is mirrored to Firestore and remote pricing can affect payment decisions. Convert as a coordinated pricing group, retain every original, and validate cross-field consistency without inventing a missing component. Freeze or quarantine inconsistent legacy pricing; do not recalculate history from the current fee rule. |
+| `job_posts.emergencyAddonAmount`, `materialAdvanceAmount`, `calloutFee`, `recurringNegotiatedRate` | Add-on, advance, callout and recurring-agreement amounts. DAO update paths and UI use some of these; convert each with explicit status/nullable semantics and recovery rather than treating defaults as proof of a transaction. |
+| `job_quotes.proposedRate` | Quote submission multiplies this REAL by REAL hours before converting the resulting total. Store the rate in minor units, define precision and rounding for hours and total separately, and preserve existing totals and original rate; do not silently reprice submitted quotes. |
+| `service_providers.hourlyRate` | Provider listing, seeded values and Firestore mirror. Convert to a minor-unit rate with typed recovery; coordinate the read/write and backup contracts. A listing rate is not a payment. |
+| `user_profiles.walletBalanceDisplay`, `service_providers.walletBalanceDisplay` | Legacy display values, not verified ledger mirrors; both default to 185.0 and a profile setter exists. Preserve or retire only under an approved data-retention and migration policy. Never turn them into ledger credits or evidence of funds. |
+
+The quoted total, dispute amount and wallet ledger/withdrawal conversions in migrations 27→28,
+30→31 and 32→33 do not complete this plan. Acceptance requires generated Room schema, tests from
+every retained entry version with representative data, storage types and relationships, cashout and
+quote/dispute quarantine tests, and review of remaining reads and Firestore wire contracts. Recovery
+`originalReal` fields are historical evidence, not a new authoritative monetary representation.
+This plan is not a claim that the legacy REAL fields never affect authorization, nor a waiver of R04's
+single-representation condition.
 
 ### D-2026-11-20-13 - One story vocabulary, and DONE is only reachable through evidence
 

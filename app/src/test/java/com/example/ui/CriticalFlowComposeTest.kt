@@ -112,6 +112,18 @@ class CriticalFlowComposeTest {
     }
 
     @Test
+    fun `invalid legacy quote displays review notice and cannot be accepted`() {
+        var accepted = false
+        compose.setContent {
+            QuoteComparisonSheet(job = job(), quotes = listOf(quote().copy(totalQuoteMinor = -100L)),
+                onAcceptQuote = { accepted = true }, onDismiss = {})
+        }
+        compose.onNodeWithText("Amount needs review — request a new quote").assertExists()
+        compose.onNodeWithText("Accept").assertIsNotEnabled()
+        assertEquals(false, accepted)
+    }
+
+    @Test
     fun `pipeline renders the job and opens it`() {
         @Suppress("UNUSED_VARIABLE")
         var opened: String? = null

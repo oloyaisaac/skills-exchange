@@ -1745,8 +1745,8 @@ class FirebaseService(private val context: Context? = null) {
      * AUTH-002 / AUTH-006: Persist the minimum identity record needed to recognise an
      * EXISTING account on a later sign-in.
      *
-     * Why this exists: the Room `user_profiles` row is device-local and is deliberately
-     * deleted by `clearAllUserData()` on logout. Without a server-side record, a returning
+     * Why this exists: the Room `user_profiles` row is device-local. Logout clears it unless
+     * local wallet history requires the parent row to be preserved. Without a server-side record, a returning
      * Google (or phone) user looks brand new after logout, clearing app data, reinstalling,
      * or signing in on another device, so they get pushed back through onboarding.
      *

@@ -117,6 +117,63 @@ class DatabaseMigrationChainTest {
     }
 
     @Test
+    fun `each exported legacy entry version preserves related money records and recovery`() = runBlocking {
+        for (version in 27..33) {
+            context.deleteDatabase(dbName)
+            val file = context.getDatabasePath(dbName)
+            file.parentFile?.mkdirs()
+            val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
+            raw.setForeignKeyConstraintsEnabled(true)
+            installSchema(raw, version)
+            raw.version = version
+            insertV29Fixture(raw, "user_profiles", mapOf("id" to "'owner'", "phoneNumber" to "'unique'"), version)
+            insertV29Fixture(raw, "service_providers", mapOf("id" to "'provider'"), version)
+            insertV29Fixture(raw, "job_posts", mapOf("id" to "'job'", "assignedProviderId" to "'provider'"), version)
+            val walletAmount = if (version == 27) mapOf("amount" to "1.125") else mapOf("amountMinor" to "113")
+            insertV29Fixture(raw, "wallet_ledger", mapOf("id" to "'entry'", "workerId" to "'owner'", "entryType" to "'CREDIT'") + walletAmount, version)
+            val quoteAmount = if (version <= 30) mapOf("totalQuote" to "1.125", "status" to "'PENDING'")
+                else mapOf("totalQuoteMinor" to "113", "status" to if (version >= 32) "'AMOUNT_REVIEW_REQUIRED'" else "'PENDING'")
+            insertV29Fixture(raw, "job_quotes", mapOf("id" to "'quote'", "jobId" to "'job'", "workerId" to "'provider'") + quoteAmount, version)
+            if (version >= 32) {
+                insertV29Fixture(raw, "quote_amount_recovery", mapOf("quoteId" to "'quote'", "valueType" to "'blob'", "originalBlob" to "X'00FF'", "originalStatus" to "'PENDING'"), version)
+            }
+            val disputeAmount = if (version <= 32) mapOf("resolutionAmount" to "1.125") else mapOf("resolutionAmountMinor" to "NULL")
+            insertV29Fixture(raw, "disputes", mapOf("id" to "'dispute'", "jobId" to "'job'", "status" to "'RESOLVED'") + disputeAmount, version)
+            if (version >= 33) {
+                insertV29Fixture(raw, "dispute_amount_recovery", mapOf("disputeId" to "'dispute'", "valueType" to "'blob'", "originalBlob" to "X'00FF'"), version)
+            }
+            raw.close()
+
+            db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+                .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
+            val migrated = db!!.openHelper.writableDatabase
+            assertEquals("v$version", 34, migrated.version)
+            assertNotNull("v$version job", db!!.jobPostDao().getJobById("job"))
+            assertNotNull("v$version provider", db!!.serviceProviderDao().getProviderById("provider"))
+            assertEquals("v$version quarantine", 1, db!!.walletRecoveryDao().countQuarantine("owner"))
+            assertEquals(1, db!!.walletLedgerDao().countEntries("owner"))
+            if (version == 27) assertEquals(1.125, db!!.walletRecoveryDao().getRecoveryRecords("owner").single().originalReal!!, 0.0)
+            val quote = db!!.jobQuoteDao().getQuoteById("quote")!!
+            when {
+                version <= 30 -> {
+                    assertEquals("AMOUNT_REVIEW_REQUIRED", quote.status)
+                    assertEquals(1.125, db!!.jobQuoteDao().getAmountRecovery("quote")!!.originalReal!!, 0.0)
+                }
+                version == 31 -> assertEquals(113L, quote.totalQuoteMinor)
+                else -> assertArrayEquals(byteArrayOf(0, -1), db!!.jobQuoteDao().getAmountRecovery("quote")!!.originalBlob)
+            }
+            val dispute = db!!.disputeDao().getDisputeById("dispute")!!
+            assertEquals(null, dispute.resolutionAmountMinor)
+            val recovery = db!!.disputeDao().getAmountRecovery("dispute")!!
+            if (version <= 32) assertEquals(1.125, recovery.originalReal!!, 0.0)
+            else assertArrayEquals(byteArrayOf(0, -1), recovery.originalBlob)
+            migrated.query("PRAGMA foreign_key_check").use { assertEquals("v$version foreign keys", 0, it.count) }
+            db!!.close()
+            db = null
+        }
+    }
+
+    @Test
     fun `a v11 database migrates to the current version and keeps its data`() {
         installV11Baseline()
         db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
@@ -251,6 +308,11 @@ class DatabaseMigrationChainTest {
         assertEquals(0, db!!.walletRecoveryDao().countQuarantine("healthy"))
         val records = db!!.walletRecoveryDao().getRecoveryRecords("affected")
         assertEquals(6, records.size)
+        assertEquals("real", records.first { it.sourceId == "entry_0" }.valueType)
+        assertEquals("text", records.first { it.sourceId == "entry_1" }.valueType)
+        assertEquals("blob", records.first { it.sourceId == "entry_2" }.valueType)
+        assertEquals("real", records.first { it.sourceId == "entry_3" }.valueType)
+        assertEquals("real", records.first { it.sourceTable == "wallet_withdrawals" }.valueType)
         assertEquals(1.125, records.first { it.sourceTable == "wallet_ledger" && it.sourceId == "entry_0" }.originalReal!!, 0.0)
         assertEquals("bad", records.first { it.sourceId == "entry_1" }.originalText)
         assertArrayEquals(byteArrayOf(0, -1), records.first { it.sourceId == "entry_2" }.originalBlob)
@@ -259,6 +321,168 @@ class DatabaseMigrationChainTest {
         assertEquals(29L, db!!.walletLedgerDao().getEntriesForWorker("healthy").single().amountMinor)
         assertEquals("PENDING", db!!.walletWithdrawalDao().getWithdrawalById("withdrawal")!!.status)
         migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
+    }
+
+    @Test
+    fun `failed wallet conversion rolls back originals and successful reopen is idempotent`() = runBlocking {
+        val file = context.getDatabasePath(dbName)
+        file.parentFile?.mkdirs()
+        val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
+        installSchema(raw, version = 27)
+        raw.version = 27
+        insertV29Fixture(raw, "user_profiles", mapOf("id" to "'affected'", "phoneNumber" to "'111'"), version = 27)
+        insertV29Fixture(raw, "wallet_ledger", mapOf("id" to "'entry'", "workerId" to "'affected'", "entryType" to "'CREDIT'", "amount" to "X'00FF'"), version = 27)
+        insertV29Fixture(raw, "wallet_withdrawals", mapOf("id" to "'withdrawal'", "workerId" to "'affected'", "amount" to "1.125", "status" to "'PENDING'", "idempotencyKey" to "'key'"), version = 27)
+        raw.close()
+
+        // Throw after the real migration has written recovery rows and rebuilt both tables. Room
+        // must roll back the entire upgrade, not persist placeholders without their originals.
+        val interrupted = object : Migration(27, 28) {
+            override fun migrate(database: androidx.sqlite.db.SupportSQLiteDatabase) {
+                AppDatabase.MIGRATION_27_28.migrate(database)
+                throw IllegalStateException("injected wallet migration failure")
+            }
+        }
+        val migrations = AppDatabase.ALL_MIGRATIONS.map { if (it.startVersion == 27) interrupted else it }.toTypedArray()
+        val failingDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(*migrations).allowMainThreadQueries().build()
+        var failed = false
+        try {
+            failingDb.openHelper.writableDatabase
+        } catch (e: IllegalStateException) {
+            assertEquals("injected wallet migration failure", e.message)
+            failed = true
+        } finally {
+            failingDb.close()
+        }
+        assertTrue("failure must occur after conversion", failed)
+        val original = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE)
+        try {
+            assertEquals(27, original.version)
+            original.rawQuery("SELECT typeof(amount), amount FROM wallet_ledger WHERE id = 'entry'", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals("blob", it.getString(0))
+                assertArrayEquals(byteArrayOf(0, -1), it.getBlob(1))
+            }
+            original.rawQuery("SELECT typeof(amount), amount, status FROM wallet_withdrawals WHERE id = 'withdrawal'", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals("real", it.getString(0))
+                assertEquals(1.125, it.getDouble(1), 0.0)
+                assertEquals("PENDING", it.getString(2))
+            }
+            original.rawQuery("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('wallet_quarantine', 'wallet_amount_recovery')", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0, it.getInt(0))
+            }
+        } finally {
+            original.close()
+        }
+
+        // A later complete upgrade retains both originals, and opening the v34 database again
+        // does not duplicate recovery records or silently clear quarantine.
+        repeat(2) {
+            db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+                .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
+            assertEquals(34, db!!.openHelper.writableDatabase.version)
+            assertEquals(1, db!!.walletRecoveryDao().countQuarantine("affected"))
+            val records = db!!.walletRecoveryDao().getRecoveryRecords("affected")
+            assertEquals(2, records.size)
+            val ledger = records.single { it.sourceTable == "wallet_ledger" }
+            assertEquals("blob", ledger.valueType)
+            assertArrayEquals(byteArrayOf(0, -1), ledger.originalBlob)
+            val withdrawal = records.single { it.sourceTable == "wallet_withdrawals" }
+            assertEquals("real", withdrawal.valueType)
+            assertEquals(1.125, withdrawal.originalReal!!, 0.0)
+            assertEquals("PENDING", db!!.walletWithdrawalDao().getWithdrawalById("withdrawal")!!.status)
+            db!!.close()
+            db = null
+        }
+    }
+
+    @Test
+    fun `interrupted quote and dispute conversions roll back originals and recover on reopen`() = runBlocking {
+        for (version in listOf(30, 32)) {
+            context.deleteDatabase(dbName)
+            val file = context.getDatabasePath(dbName)
+            file.parentFile?.mkdirs()
+            val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
+            raw.setForeignKeyConstraintsEnabled(true)
+            installSchema(raw, version)
+            raw.version = version
+            insertV29Fixture(raw, "service_providers", mapOf("id" to "'provider'"), version)
+            insertV29Fixture(raw, "job_posts", mapOf("id" to "'job'"), version)
+            val table = if (version == 30) "job_quotes" else "disputes"
+            val amount = if (version == 30) "totalQuote" else "resolutionAmount"
+            val recoveryTable = if (version == 30) "quote_amount_recovery" else "dispute_amount_recovery"
+            for ((id, value) in listOf("blob" to "X'00FF'", "real" to "1.125")) {
+                val common = mapOf("id" to "'$id'", "jobId" to "'job'", amount to value, "status" to "'PENDING'")
+                val fields = if (version == 30) common + mapOf("workerId" to "'provider'") else common
+                insertV29Fixture(raw, table, fields, version)
+            }
+            raw.close()
+
+            val interrupted = object : Migration(version, version + 1) {
+                override fun migrate(database: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    if (version == 30) AppDatabase.MIGRATION_30_31.migrate(database)
+                    else AppDatabase.MIGRATION_32_33.migrate(database)
+                    throw IllegalStateException("injected $table migration failure")
+                }
+            }
+            val migrations = AppDatabase.ALL_MIGRATIONS.map { if (it.startVersion == version) interrupted else it }.toTypedArray()
+            val failingDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+                .addMigrations(*migrations).allowMainThreadQueries().build()
+            var failed = false
+            try {
+                failingDb.openHelper.writableDatabase
+            } catch (e: IllegalStateException) {
+                assertEquals("injected $table migration failure", e.message)
+                failed = true
+            } finally {
+                failingDb.close()
+            }
+            assertTrue("v$version must fail after conversion", failed)
+            val original = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE)
+            try {
+                assertEquals(version, original.version)
+                original.rawQuery("SELECT typeof(`$amount`), `$amount`, status FROM `$table` WHERE id='blob'", null).use {
+                    assertTrue(it.moveToFirst()); assertEquals("blob", it.getString(0))
+                    assertArrayEquals(byteArrayOf(0, -1), it.getBlob(1)); assertEquals("PENDING", it.getString(2))
+                }
+                original.rawQuery("SELECT typeof(`$amount`), `$amount`, status FROM `$table` WHERE id='real'", null).use {
+                    assertTrue(it.moveToFirst()); assertEquals("real", it.getString(0))
+                    assertEquals(1.125, it.getDouble(1), 0.0); assertEquals("PENDING", it.getString(2))
+                }
+                original.rawQuery("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='$recoveryTable'", null).use {
+                    assertTrue(it.moveToFirst()); assertEquals(0, it.getInt(0))
+                }
+            } finally {
+                original.close()
+            }
+
+            repeat(2) {
+                db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+                    .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
+                val migrated = db!!.openHelper.writableDatabase
+                assertEquals(34, migrated.version)
+                if (version == 30) {
+                    assertArrayEquals(byteArrayOf(0, -1), db!!.jobQuoteDao().getAmountRecovery("blob")!!.originalBlob)
+                    assertEquals(1.125, db!!.jobQuoteDao().getAmountRecovery("real")!!.originalReal!!, 0.0)
+                    assertEquals("PENDING", db!!.jobQuoteDao().getAmountRecovery("real")!!.originalStatus)
+                    assertEquals("AMOUNT_REVIEW_REQUIRED", db!!.jobQuoteDao().getQuoteById("real")!!.status)
+                } else {
+                    assertArrayEquals(byteArrayOf(0, -1), db!!.disputeDao().getAmountRecovery("blob")!!.originalBlob)
+                    assertEquals(1.125, db!!.disputeDao().getAmountRecovery("real")!!.originalReal!!, 0.0)
+                    assertEquals(null, db!!.disputeDao().getDisputeById("real")!!.resolutionAmountMinor)
+                    assertEquals("PENDING", db!!.disputeDao().getDisputeById("real")!!.status)
+                }
+                migrated.query("SELECT COUNT(*) FROM `$recoveryTable`").use {
+                    assertTrue(it.moveToFirst()); assertEquals(2, it.getInt(0))
+                }
+                migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
+                db!!.close()
+                db = null
+            }
+        }
     }
 
     @Test
@@ -434,7 +658,7 @@ class DatabaseMigrationChainTest {
     }
 
     @Test
-    fun `migration 30 to 31 preserves quote values and ordering`() {
+    fun `migration 30 to 31 preserves quote values and ordering`() = runBlocking {
         val file = context.getDatabasePath(dbName)
         file.parentFile?.mkdirs()
         val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
@@ -455,6 +679,9 @@ class DatabaseMigrationChainTest {
             assertTrue(it.moveToNext()); assertEquals("quote_b", it.getString(0)); assertEquals(123450L, it.getLong(1))
             assertTrue(!it.moveToNext())
         }
+        val quote = db!!.jobQuoteDao().getQuoteById("quote_a")!!
+        db!!.jobQuoteDao().insertQuote(quote.copy(notes = "updated"))
+        assertEquals("updated", db!!.jobQuoteDao().getQuoteById("quote_a")!!.notes)
         migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
     }
 
@@ -472,6 +699,9 @@ class DatabaseMigrationChainTest {
         insertV29Fixture(raw, "job_quotes", mapOf("id" to "'text'", "jobId" to "'job'", "workerId" to "'provider'", "totalQuote" to "'invalid amount'", "status" to "'ACCEPTED'"), version = 30)
         insertV29Fixture(raw, "job_quotes", mapOf("id" to "'large'", "jobId" to "'job'", "workerId" to "'provider'", "totalQuote" to "1e300", "status" to "'PENDING'"), version = 30)
         insertV29Fixture(raw, "job_quotes", mapOf("id" to "'blob'", "jobId" to "'job'", "workerId" to "'provider'", "totalQuote" to "X'00FF'", "status" to "'PENDING'"), version = 30)
+        for ((id, amount) in listOf("negative" to "-1.0", "zero" to "0.0")) {
+            insertV29Fixture(raw, "job_quotes", mapOf("id" to "'$id'", "jobId" to "'job'", "workerId" to "'provider'", "totalQuote" to amount, "status" to "'PENDING'", "proposedRate" to "25.0", "proposedHours" to "2.0"), version = 30)
+        }
         raw.close()
         db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
@@ -494,7 +724,37 @@ class DatabaseMigrationChainTest {
         val blob = db!!.jobQuoteDao().getAmountRecovery("blob")!!
         assertEquals("blob", blob.valueType)
         assertArrayEquals(byteArrayOf(0, -1), blob.originalBlob)
-        assertEquals(0, db!!.jobQuoteDao().countPendingQuotesForWorkerAndJob("job", "provider"))
+        // Representable is not the same as a valid quote: retain zero/negative originals, but
+        // never accept them as prices. They are not typed-recovery rows because conversion was exact.
+        for ((id, expected) in listOf("negative" to -100L, "zero" to 0L)) {
+            assertEquals(expected, db!!.jobQuoteDao().getQuoteById(id)!!.totalQuoteMinor)
+            assertEquals(null, db!!.jobQuoteDao().getAmountRecovery(id))
+            assertEquals(0, db!!.jobQuoteDao().updateQuoteStatus(id, "ACCEPTED",
+                expectedTotalMinor = expected, expectedRate = 25.0, expectedHours = 2.0))
+        }
+        assertEquals(2, db!!.jobQuoteDao().countPendingQuotesForWorkerAndJob("job", "provider"))
+        assertTrue(db!!.walletRecoveryDao().hasAnyLocalQuoteOrDisputeRecovery())
+        // Re-caching parents must not invoke REPLACE cascades. Direct status changes also fail closed.
+        db!!.serviceProviderDao().insertProvider(db!!.serviceProviderDao().getProviderById("provider")!!)
+        db!!.jobPostDao().insertJob(db!!.jobPostDao().getJobById("job")!!)
+        assertEquals(0, db!!.jobQuoteDao().updateQuoteStatus("fraction", "ACCEPTED"))
+        val protectedQuote = db!!.jobQuoteDao().getQuoteById("fraction")!!
+        assertEquals(-1L, db!!.jobQuoteDao().insertQuoteIfAbsent(protectedQuote.copy(status = "PENDING")))
+        assertEquals(0, db!!.jobQuoteDao().updateQuoteWithoutRecovery(protectedQuote.id, protectedQuote.jobId,
+            protectedQuote.workerId, protectedQuote.workerName, protectedQuote.proposedRate,
+            protectedQuote.proposedHours, 123L, protectedQuote.notes, "PENDING",
+            protectedQuote.submittedAt, protectedQuote.respondedAt))
+        try {
+            db!!.jobQuoteDao().insertQuote(protectedQuote)
+            throw AssertionError("quarantined quote overwritten")
+        } catch (expected: IllegalStateException) {
+            assertEquals("quote_needs_reconciliation", expected.message)
+        }
+        db!!.jobPostDao().clearAll()
+        db!!.jobQuoteDao().clearAll()
+        db!!.serviceProviderDao().clearAll()
+        assertEquals(1.125, db!!.jobQuoteDao().getAmountRecovery("fraction")!!.originalReal!!, 0.0)
+        assertArrayEquals(byteArrayOf(0, -1), db!!.jobQuoteDao().getAmountRecovery("blob")!!.originalBlob)
         migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
     }
 
@@ -551,6 +811,29 @@ class DatabaseMigrationChainTest {
         assertArrayEquals(byteArrayOf(0, -1), db!!.disputeDao().getAmountRecovery("blob")!!.originalBlob)
         assertEquals(1e300, db!!.disputeDao().getAmountRecovery("large")!!.originalReal!!, 0.0)
         assertEquals(null, db!!.disputeDao().getAmountRecovery("valid"))
+        assertTrue(db!!.walletRecoveryDao().hasAnyLocalQuoteOrDisputeRecovery())
+        db!!.jobPostDao().insertJob(db!!.jobPostDao().getJobById("job")!!)
+        assertEquals(0, db!!.disputeDao().updateDisputeStatus("fraction", "RESOLVED", amountMinor = 100L))
+        val quarantined = db!!.disputeDao().getDisputeById("fraction")!!
+        assertEquals(-1L, db!!.disputeDao().insertDisputeIfAbsent(quarantined.copy(resolutionAmountMinor = 123L)))
+        assertEquals(0, db!!.disputeDao().updateDisputeWithoutRecovery(quarantined.id, quarantined.jobId,
+            quarantined.reportedBy, quarantined.reportedUserId, quarantined.disputeReason,
+            quarantined.description, quarantined.evidenceUrlsCsv, quarantined.status, quarantined.adminNotes,
+            quarantined.resolutionType, 123L, quarantined.createdAt, quarantined.updatedAt,
+            quarantined.resolvedAt, quarantined.resolvedBy))
+        val valid = db!!.disputeDao().getDisputeById("valid")!!
+        db!!.disputeDao().insertDispute(valid.copy(adminNotes = "updated"))
+        assertEquals("updated", db!!.disputeDao().getDisputeById("valid")!!.adminNotes)
+        try {
+            db!!.disputeDao().insertDispute(quarantined)
+            throw AssertionError("quarantined dispute overwritten")
+        } catch (expected: IllegalStateException) {
+            assertEquals("dispute_needs_reconciliation", expected.message)
+        }
+        db!!.jobPostDao().clearAll()
+        db!!.disputeDao().clearAll()
+        assertEquals(1.125, db!!.disputeDao().getAmountRecovery("fraction")!!.originalReal!!, 0.0)
+        assertArrayEquals(byteArrayOf(0, -1), db!!.disputeDao().getAmountRecovery("blob")!!.originalBlob)
         migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
     }
 

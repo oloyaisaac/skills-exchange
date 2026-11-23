@@ -51,9 +51,8 @@ class UserProfilePersistenceTest {
         db.close()
     }
 
-    // NOTE: `user_profiles` carries a UNIQUE index on `phoneNumber` and inserts use
-    // OnConflictStrategy.REPLACE. Any test that wants two profiles to coexist MUST give them
-    // distinct phone numbers, otherwise the second insert deletes the first row.
+    // `user_profiles` carries a UNIQUE index on `phoneNumber`. Profiles need distinct phone
+    // numbers; a collision is refused rather than replacing another profile and its children.
     private fun authenticatedWorkerProfile(
         id: String = "2hda9VzyPbhUdM0mumJPDevWwd52",
         phoneNumber: String = "+256 700 000 001",
@@ -198,8 +197,7 @@ class UserProfilePersistenceTest {
         val original = authenticatedWorkerProfile()
         db.userProfileDao().insertUserProfile(original)
         // Same account (same id, same phone): only the descriptive data and timestamp move on.
-        // Distinct phone numbers are NOT used here on purpose — `phoneNumber` is uniquely
-        // indexed and inserts use REPLACE, so a changed number would be a *different* account.
+        // The same primary key is updated in place; it must remain one account.
         val updated = authenticatedWorkerProfile(
             fullName = "isaac OLOYA Revised",
             updatedAtTimestamp = 3_000L
@@ -219,8 +217,7 @@ class UserProfilePersistenceTest {
     fun `uid-keyed lookup returns the authenticated uid even when another row is newer`() = runBlocking {
         // Room holds two real profiles; UID-B is the NEWEST row (would win the legacy
         // newest-row query). The authenticated Firebase identity is UID-A.
-        // Distinct phone numbers are required: `phoneNumber` is uniquely indexed and inserts
-        // use REPLACE, so a shared number would delete the sibling row instead.
+        // Distinct phone numbers are required by the unique index; a collision is refused.
         db.userProfileDao().insertUserProfile(
             authenticatedWorkerProfile(
                 id = "uid_A",

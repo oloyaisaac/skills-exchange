@@ -55,9 +55,10 @@ object Money {
     /** `1234567` -> `"12,345.67"`. Deterministic, locale-independent. */
     fun format(minorUnits: Long): String {
         val negative = minorUnits < 0
-        val absolute = kotlin.math.abs(minorUnits)
-        val whole = absolute / MINOR_UNITS_PER_UNIT
-        val cents = absolute % MINOR_UNITS_PER_UNIT
+        // Divide before taking absolute values: abs(Long.MIN_VALUE) overflows, while its
+        // quotient and remainder by 100 are always safely representable as Long.
+        val whole = kotlin.math.abs(minorUnits / MINOR_UNITS_PER_UNIT)
+        val cents = kotlin.math.abs(minorUnits % MINOR_UNITS_PER_UNIT)
         val grouped = whole.toString().reversed().chunked(3).joinToString(",").reversed()
         val sign = if (negative) "-" else ""
         return sign + grouped + "." + cents.toString().padStart(2, '0')
