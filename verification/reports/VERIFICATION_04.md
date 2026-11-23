@@ -696,3 +696,17 @@ CI. This is containment and offline triage, not a reconciliation solution, evide
 provider contract validation or independent R04 approval. Old deployments and callers are unaffected
 until a coordinated deployment, which has not occurred. An authorized recovery design, immutable
 audit, trustworthy evidence, concurrency controls and independent review remain required.
+
+### Guard coverage: named literal Room SQL references
+
+The schema guard now inspects literal Room `@Query` strings in scanned Kotlin files and flags named
+legacy balance columns, except the exact existing profile setter. Its selftest covers projection,
+WHERE, arithmetic update, triple-quoted SQL, commented queries and a second query in the setter's
+file. This strengthens the earlier member-access heuristic but does not detect `SELECT *`, raw or
+dynamic SQL, reflection, aliases or indirect use of hydrated entities. The existing setter remains
+present and is not proof the legacy value mirrors the ledger. Normal guard and selftest pass locally;
+CI and independent verification remain necessary. This is not proof of the legacy-field authorization
+constraint and does not close VC-05/06.
+
+PR #49 head `7bc2ed2` passed backend CI 45162566803 and Android CI 45162566827. The payout sweep
+and triage changes remain unmerged and are not an operational reconciliation process.

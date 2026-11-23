@@ -493,3 +493,8 @@ PR #48 merged as `2a54d5b`. The scheduled payout sweep is now made inert indepen
 enable switch, and its unwired offline triage cannot settle or credit based on incomplete provider
 evidence. Local TypeScript build/coverage passed 345/345; expanded emulator tests need CI. This is
 containment, not operational reconciliation or a provider settlement claim. R04 remains unapproved.
+
+PR #49 head `7bc2ed2` passed backend CI 45162566803 and Android CI 45162566827. Further work extends
+the money guard to named legacy balance references in literal Room queries with a narrowly scoped
+existing-setter exception. Normal/selftest pass locally; CI and independent review remain required.
+SELECT *, raw/dynamic SQL and indirect entity flows remain outside this heuristic. R04 stays open.
