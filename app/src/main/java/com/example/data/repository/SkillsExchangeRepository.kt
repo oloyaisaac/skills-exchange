@@ -2895,6 +2895,8 @@ class SkillsExchangeRepository(
         object AmountExceedsAvailable : CashoutRequestResult()
         object DestinationNotSet : CashoutRequestResult()
         object DestinationInvalid : CashoutRequestResult()
+        /** The same retry key was used for a different amount or destination. */
+        object IdempotencyConflict : CashoutRequestResult()
         object NeedsReconciliation : CashoutRequestResult()
         /** The bounded local history is incomplete or inconsistent; do not calculate a balance. */
         object LocalHistoryUnavailable : CashoutRequestResult()
@@ -3102,10 +3104,21 @@ class SkillsExchangeRepository(
             }
             val withdrawals = db.walletWithdrawalDao().getWithdrawalsForWorker(uid)
             if (withdrawals.any { WithdrawalStatus.fromValue(it.status) == null }) return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
+            // Duplicate legacy keys make a retry ambiguous even if one row happens to match.
+            if (withdrawals.count { it.idempotencyKey == key } > 1) return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
             val existing = withdrawals.map { WithdrawalSnapshot(it.id, it.workerId, it.amountMinor, it.status, it.idempotencyKey) }
             when (val idem = evaluateCashoutIdempotency(existing, key)) {
                 is CashoutIdempotencyOutcome.ReuseExisting -> {
                     val reused = withdrawals.first { it.id == idem.withdrawalId }
+                    val retriedAmount = Money.toMinorUnits(amount)
+                        ?: return@withTransaction CashoutRequestResult.InvalidAmount
+                    if (retriedAmount <= 0L) return@withTransaction CashoutRequestResult.InvalidAmount
+                    if (destinationMomoNumber.isBlank()) return@withTransaction CashoutRequestResult.DestinationNotSet
+                    val retriedDestination = normalizeMomoDestination(destinationMomoNumber)
+                        ?: return@withTransaction CashoutRequestResult.DestinationInvalid
+                    if (reused.amountMinor != retriedAmount || reused.destinationMomoNumber != retriedDestination) {
+                        return@withTransaction CashoutRequestResult.IdempotencyConflict
+                    }
                     return@withTransaction CashoutRequestResult.RequestRecorded(reused.id, reused.status)
                 }
                 is CashoutIdempotencyOutcome.ActiveWithdrawalExists -> {

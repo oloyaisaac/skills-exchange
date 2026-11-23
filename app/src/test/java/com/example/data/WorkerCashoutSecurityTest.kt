@@ -422,6 +422,37 @@ class WorkerCashoutSecurityTest {
     }
 
     @Test
+    fun retryKeyCannotBeReusedForDifferentAmountOrDestination() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        val first = repository.requestWorkerCashoutInternal(10.0, momo, "retry-key", workerA)
+        assertTrue(first is CashoutRequestResult.RequestRecorded)
+        val same = repository.requestWorkerCashoutInternal(10.0, "+256772198420", "retry-key", workerA)
+        assertEquals((first as CashoutRequestResult.RequestRecorded).withdrawalId,
+            (same as CashoutRequestResult.RequestRecorded).withdrawalId)
+        assertTrue(repository.requestWorkerCashoutInternal(11.0, momo, "retry-key", workerA) is CashoutRequestResult.IdempotencyConflict)
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, "+256700000001", "retry-key", workerA) is CashoutRequestResult.IdempotencyConflict)
+        assertTrue(repository.requestWorkerCashoutInternal(Double.NaN, momo, "retry-key", workerA) is CashoutRequestResult.InvalidAmount)
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, "", "retry-key", workerA) is CashoutRequestResult.DestinationNotSet)
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+        assertEquals(9_000L, repository.getAvailableWalletBalanceMinorFor(workerA) ?: -1L)
+    }
+
+    @Test
+    fun duplicateHistoricalRetryKeysDoNotGuessWhichWithdrawalToReuse() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        for (id in listOf("old-one", "old-two")) {
+            db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
+                id = id, workerId = workerA, amountMinor = 1_000,
+                destinationMomoNumber = "256772198420", status = "CANCELLED", idempotencyKey = "ambiguous"
+            ))
+        }
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "ambiguous", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertEquals(2, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(1, db.walletLedgerDao().countEntries(workerA))
+    }
+
+    @Test
     fun sameIdempotencyKeyCanBeUsedByDifferentWorkers() = runBlocking {
         credit(workerA, 100.0, "credit_a")
         credit(workerB, 100.0, "credit_b")

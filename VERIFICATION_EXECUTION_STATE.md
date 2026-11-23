@@ -468,3 +468,8 @@ PR #47 implementation commit `8d3b3a6`: backend CI 45132418004 passed (including
 emulator and rules), and Android CI 45132418073 passed (including the new local wallet and client
 containment tests). These are implementation tests, not independent review or proof of safe payment
 re-enablement. R04 remains unapproved and R05 closed.
+
+R04 continuation binds a local cashout retry key to the recorded amount and normalized destination;
+mismatches are conflicts, and duplicate historical keys make local history unavailable. Matching
+retries remain idempotent. Android tests added; CI and independent review required. This does not
+establish server/provider idempotency or reconcile historical payouts.

@@ -634,3 +634,13 @@ handler emulator tests and rules tests. Android CI 45132418073 passed compilatio
 lint/coverage and the release build, including the new local wallet and client-containment tests.
 This evidence concerns the tested commit only. It does not establish provider settlement, safe
 mixed-version rollout, reconciliation or independent R04 approval.
+
+### Local cashout retry identity
+
+The local cashout path previously reused a withdrawal based solely on the idempotency key, before
+checking whether the retried amount or destination matched. It could report an earlier request as
+recorded for a different request, including an invalid one. It now rejects changed amounts or
+normalized destinations, refuses invalid retry inputs, and treats duplicate stored keys as
+inconsistent history. Matching retries still return the same local row without a second reservation.
+This is a local-record integrity check only: it does not authorize or prove provider disbursement and
+does not resolve old server cashouts. Added Room tests need Android CI and independent review.
