@@ -251,6 +251,11 @@ class DatabaseMigrationChainTest {
         assertEquals(0, db!!.walletRecoveryDao().countQuarantine("healthy"))
         val records = db!!.walletRecoveryDao().getRecoveryRecords("affected")
         assertEquals(6, records.size)
+        assertEquals("real", records.first { it.sourceId == "entry_0" }.valueType)
+        assertEquals("text", records.first { it.sourceId == "entry_1" }.valueType)
+        assertEquals("blob", records.first { it.sourceId == "entry_2" }.valueType)
+        assertEquals("real", records.first { it.sourceId == "entry_3" }.valueType)
+        assertEquals("real", records.first { it.sourceTable == "wallet_withdrawals" }.valueType)
         assertEquals(1.125, records.first { it.sourceTable == "wallet_ledger" && it.sourceId == "entry_0" }.originalReal!!, 0.0)
         assertEquals("bad", records.first { it.sourceId == "entry_1" }.originalText)
         assertArrayEquals(byteArrayOf(0, -1), records.first { it.sourceId == "entry_2" }.originalBlob)
@@ -259,6 +264,82 @@ class DatabaseMigrationChainTest {
         assertEquals(29L, db!!.walletLedgerDao().getEntriesForWorker("healthy").single().amountMinor)
         assertEquals("PENDING", db!!.walletWithdrawalDao().getWithdrawalById("withdrawal")!!.status)
         migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
+    }
+
+    @Test
+    fun `failed wallet conversion rolls back originals and successful reopen is idempotent`() = runBlocking {
+        val file = context.getDatabasePath(dbName)
+        file.parentFile?.mkdirs()
+        val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
+        installSchema(raw, version = 27)
+        raw.version = 27
+        insertV29Fixture(raw, "user_profiles", mapOf("id" to "'affected'", "phoneNumber" to "'111'"), version = 27)
+        insertV29Fixture(raw, "wallet_ledger", mapOf("id" to "'entry'", "workerId" to "'affected'", "entryType" to "'CREDIT'", "amount" to "X'00FF'"), version = 27)
+        insertV29Fixture(raw, "wallet_withdrawals", mapOf("id" to "'withdrawal'", "workerId" to "'affected'", "amount" to "1.125", "status" to "'PENDING'", "idempotencyKey" to "'key'"), version = 27)
+        raw.close()
+
+        // Throw after the real migration has written recovery rows and rebuilt both tables. Room
+        // must roll back the entire upgrade, not persist placeholders without their originals.
+        val interrupted = object : Migration(27, 28) {
+            override fun migrate(database: androidx.sqlite.db.SupportSQLiteDatabase) {
+                AppDatabase.MIGRATION_27_28.migrate(database)
+                throw IllegalStateException("injected wallet migration failure")
+            }
+        }
+        val migrations = AppDatabase.ALL_MIGRATIONS.map { if (it.startVersion == 27) interrupted else it }.toTypedArray()
+        val failingDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(*migrations).allowMainThreadQueries().build()
+        var failed = false
+        try {
+            failingDb.openHelper.writableDatabase
+        } catch (e: IllegalStateException) {
+            assertEquals("injected wallet migration failure", e.message)
+            failed = true
+        } finally {
+            failingDb.close()
+        }
+        assertTrue("failure must occur after conversion", failed)
+        val original = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE)
+        try {
+            assertEquals(27, original.version)
+            original.rawQuery("SELECT typeof(amount), amount FROM wallet_ledger WHERE id = 'entry'", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals("blob", it.getString(0))
+                assertArrayEquals(byteArrayOf(0, -1), it.getBlob(1))
+            }
+            original.rawQuery("SELECT typeof(amount), amount, status FROM wallet_withdrawals WHERE id = 'withdrawal'", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals("real", it.getString(0))
+                assertEquals(1.125, it.getDouble(1), 0.0)
+                assertEquals("PENDING", it.getString(2))
+            }
+            original.rawQuery("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('wallet_quarantine', 'wallet_amount_recovery')", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0, it.getInt(0))
+            }
+        } finally {
+            original.close()
+        }
+
+        // A later complete upgrade retains both originals, and opening the v34 database again
+        // does not duplicate recovery records or silently clear quarantine.
+        repeat(2) {
+            db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+                .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
+            assertEquals(34, db!!.openHelper.writableDatabase.version)
+            assertEquals(1, db!!.walletRecoveryDao().countQuarantine("affected"))
+            val records = db!!.walletRecoveryDao().getRecoveryRecords("affected")
+            assertEquals(2, records.size)
+            val ledger = records.single { it.sourceTable == "wallet_ledger" }
+            assertEquals("blob", ledger.valueType)
+            assertArrayEquals(byteArrayOf(0, -1), ledger.originalBlob)
+            val withdrawal = records.single { it.sourceTable == "wallet_withdrawals" }
+            assertEquals("real", withdrawal.valueType)
+            assertEquals(1.125, withdrawal.originalReal!!, 0.0)
+            assertEquals("PENDING", db!!.walletWithdrawalDao().getWithdrawalById("withdrawal")!!.status)
+            db!!.close()
+            db = null
+        }
     }
 
     @Test

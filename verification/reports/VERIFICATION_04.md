@@ -780,3 +780,14 @@ history sheet labels stored totals as not verified payments or earnings. Tests c
 with Android CI required. This is targeted display containment, not a complete audit of every payment
 claim, a wallet recovery, a fee-policy integration or independent R04 approval. Old installed clients
 remain unchanged until a coordinated release, which has not occurred.
+
+### Legacy wallet migration interruption and reopen evidence
+
+A new Room migration test injects a failure after the real 27→28 wallet conversion has rebuilt both
+wallet tables and written recovery rows. It checks that Room rolls the upgrade back to v27 with the
+original BLOB and REAL values and withdrawal status intact and without partial recovery tables. It
+then performs the normal upgrade and reopens v34 twice, checking that originals and SQLite value types
+remain in recovery, quarantine remains and no duplicate records appear. The existing all-entry-type
+test now explicitly checks stored SQLite recovery types. Android CI is required; no local Android SDK
+is available. These tests do not reconstruct values already overwritten by historical versions or
+implement trusted evidence and authorized unquarantine. R04 remains unapproved.

@@ -526,3 +526,8 @@ R04 continuation removes unsupported released-earnings and held-escrow totals de
 statuses in the worker dashboard, drawer and wallet sheet. Those surfaces show amounts unavailable;
 history labels stored totals as unverified. Android tests require CI. This does not reconcile balances,
 protect old clients or prove every payment-facing surface safe. R04 remains unapproved.
+
+R04 continuation adds an injected-failure Room test for v27 wallet conversion rollback, followed by
+normal upgrade and repeated reopen checks for preserved typed originals and quarantine. Android CI
+is required. This improves migration evidence only; it is not historical reconciliation, proof for
+all devices or independent approval.
