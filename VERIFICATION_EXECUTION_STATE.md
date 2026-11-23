@@ -498,3 +498,9 @@ PR #49 head `7bc2ed2` passed backend CI 45162566803 and Android CI 45162566827. 
 the money guard to named legacy balance references in literal Room queries with a narrowly scoped
 existing-setter exception. Normal/selftest pass locally; CI and independent review remain required.
 SELECT *, raw/dynamic SQL and indirect entity flows remain outside this heuristic. R04 stays open.
+
+R04 continuation: the owner chose recommended fee rounding and allocated an odd fee shilling to
+maintenance. The isolated quote draft applies half-up total rounding and a maintenance-favoring split;
+D-2026-11-19-3 records that interpretation. It remains unwired and does not change the legacy policy.
+No authoritative historical wallet evidence was identified; quarantine remains in place. R04 is not
+approved and R05 remains closed.

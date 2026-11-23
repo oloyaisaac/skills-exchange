@@ -710,3 +710,17 @@ constraint and does not close VC-05/06.
 
 PR #49 head `7bc2ed2` passed backend CI 45162566803 and Android CI 45162566827. The payout sweep
 and triage changes remain unmerged and are not an operational reconciliation process.
+
+### Worker-deducted fee rounding and split (draft only)
+
+The owner selected recommended rounding and assigned an odd shilling to maintenance. We interpret
+"recommended" as the draft's existing half-up rounding of the total 10% labour fee. The isolated
+`worker-deducted-v1` calculation now divides that rounded total, assigning the extra shilling to
+maintenance (UGX 105 labour → UGX 11 fee → UGX 5 commission + UGX 6 maintenance). Tests cover
+boundaries, 10,000 labour amounts, materials exclusion and integer limits. Decision D-2026-11-19-3
+records the interpretation. It is still not integrated or persisted and existing customer-surcharge
+paths remain unchanged. This does not authorize payment or establish provider/legal suitability.
+
+The owner did not identify a trusted historical source when asked. No records have been inspected
+outside the repository, changed, reset or unquarantined. A safe recovery process cannot infer historical
+balances from a user report or the limited server statement; it remains blocked on reliable evidence.

@@ -2,6 +2,22 @@
 
 All significant architectural, design, and implementation decisions are recorded here. This allows future agents and developers to understand why specific choices were made.
 
+### D-2026-11-19-3 - Draft worker-fee rounding and allocation
+
+**Owner direction.** The owner selected the recommended rounding and assigned any odd shilling to
+app maintenance. We interpret "recommended" as the existing draft's half-up rounding of the total
+10% labour fee to a whole UGX. The combined fee is rounded once; commission receives the lower half
+and maintenance the remainder. For UGX 105 labour, the total fee is UGX 11, split UGX 5 commission
+and UGX 6 maintenance. Materials payable to the worker do not attract the fee.
+
+**Scope.** This rule is implemented only in the isolated `worker-deducted-v1` draft calculation. It
+is not a persisted agreement version, UI, backend authorization, fee ledger, cash-fee collection or
+payout integration. Existing customer-surcharge paths are unchanged. Provider costs, refunds,
+inspection fees, quote changes and rounding of non-whole-UGX inputs are not resolved by this decision.
+Money movement remains disabled and requires coordinated design, tests and independent review.
+
+---
+
 ### D-2026-11-20-1 - R01 Remediation: One Firebase Gateway; God-Class Decomposition Roadmap
 
 **Context.** R01 (Prompt-2 cycle) found two `FirebaseService` instances inside
