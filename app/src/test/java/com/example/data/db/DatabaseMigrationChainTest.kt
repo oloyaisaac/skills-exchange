@@ -576,6 +576,21 @@ class DatabaseMigrationChainTest {
         assertEquals("blob", blob.valueType)
         assertArrayEquals(byteArrayOf(0, -1), blob.originalBlob)
         assertEquals(0, db!!.jobQuoteDao().countPendingQuotesForWorkerAndJob("job", "provider"))
+        // Re-caching parents must not invoke REPLACE cascades. Direct status changes also fail closed.
+        db!!.serviceProviderDao().insertProvider(db!!.serviceProviderDao().getProviderById("provider")!!)
+        db!!.jobPostDao().insertJob(db!!.jobPostDao().getJobById("job")!!)
+        assertEquals(0, db!!.jobQuoteDao().updateQuoteStatus("fraction", "ACCEPTED"))
+        try {
+            db!!.jobQuoteDao().insertQuote(db!!.jobQuoteDao().getQuoteById("fraction")!!)
+            throw AssertionError("quarantined quote overwritten")
+        } catch (expected: IllegalStateException) {
+            assertEquals("quote_needs_reconciliation", expected.message)
+        }
+        db!!.jobPostDao().clearAll()
+        db!!.jobQuoteDao().clearAll()
+        db!!.serviceProviderDao().clearAll()
+        assertEquals(1.125, db!!.jobQuoteDao().getAmountRecovery("fraction")!!.originalReal!!, 0.0)
+        assertArrayEquals(byteArrayOf(0, -1), db!!.jobQuoteDao().getAmountRecovery("blob")!!.originalBlob)
         migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
     }
 
@@ -632,6 +647,19 @@ class DatabaseMigrationChainTest {
         assertArrayEquals(byteArrayOf(0, -1), db!!.disputeDao().getAmountRecovery("blob")!!.originalBlob)
         assertEquals(1e300, db!!.disputeDao().getAmountRecovery("large")!!.originalReal!!, 0.0)
         assertEquals(null, db!!.disputeDao().getAmountRecovery("valid"))
+        db!!.jobPostDao().insertJob(db!!.jobPostDao().getJobById("job")!!)
+        assertEquals(0, db!!.disputeDao().updateDisputeStatus("fraction", "RESOLVED", amountMinor = 100L))
+        val quarantined = db!!.disputeDao().getDisputeById("fraction")!!
+        try {
+            db!!.disputeDao().insertDispute(quarantined)
+            throw AssertionError("quarantined dispute overwritten")
+        } catch (expected: IllegalStateException) {
+            assertEquals("dispute_needs_reconciliation", expected.message)
+        }
+        db!!.jobPostDao().clearAll()
+        db!!.disputeDao().clearAll()
+        assertEquals(1.125, db!!.disputeDao().getAmountRecovery("fraction")!!.originalReal!!, 0.0)
+        assertArrayEquals(byteArrayOf(0, -1), db!!.disputeDao().getAmountRecovery("blob")!!.originalBlob)
         migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
     }
 

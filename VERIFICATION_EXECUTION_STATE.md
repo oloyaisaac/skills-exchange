@@ -538,3 +538,10 @@ keep wallet-parent profiles during cache clearing and locally block account dele
 history. Tests need Android CI. This retains personal data after logout and the deletion preflight is
 only local, non-atomic with the server, and cannot protect old clients, other devices or uninstall.
 Privacy, retention, trusted recovery and independent R04 verification remain open.
+
+R04 continuation identifies quote/dispute typed-recovery cascades through job/provider and child
+REPLACE or cache clearing. Proposed DAO changes preserve required parents and reject ordinary updates
+to recovered rows; migration tests need Android CI. Retained personal/job data raises unresolved
+privacy/retention concerns. The local deletion preflight still covers wallet history only, not these
+records; raw SQL, older clients, uninstall and server deletion remain unprotected. No reconciliation
+or independent approval; R05 remains closed.

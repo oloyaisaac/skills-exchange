@@ -1426,7 +1426,9 @@ class SkillsExchangeRepository(
         }
 
         val newStatus = if (accept) "ACCEPTED" else "REJECTED"
-        db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus)
+        if (db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus) != 1) {
+            return QuoteResponseResult.QuoteAlreadyTerminal
+        }
 
         val workerId = quote.workerId.takeIf { it.isNotBlank() }
         if (workerId != null) {
@@ -2465,7 +2467,9 @@ class SkillsExchangeRepository(
         val amountMinor = Money.toMinorUnits(amount)
             ?.takeIf { com.example.util.DisputeMoney.toFirestoreUgx(it) != null }
             ?: throw IllegalArgumentException("Resolution amount cannot be represented safely in minor units")
-        db.disputeDao().updateDisputeStatus(disputeId, status, adminNotes, resolutionType, amountMinor, System.currentTimeMillis(), resolvedBy)
+        check(db.disputeDao().updateDisputeStatus(disputeId, status, adminNotes, resolutionType, amountMinor, System.currentTimeMillis(), resolvedBy) == 1) {
+            "Dispute not found or amount needs reconciliation"
+        }
 
         val dispute = db.disputeDao().getDisputeForJob(disputeId)
         dispute?.let {

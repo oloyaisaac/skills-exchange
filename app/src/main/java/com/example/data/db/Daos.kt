@@ -24,16 +24,19 @@ interface ServiceProviderDao {
     @Query("SELECT * FROM service_providers WHERE id = :providerId LIMIT 500")
     suspend fun getProviderById(providerId: String): ServiceProviderEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // Preserve dependent jobs, quotes and their recovery records on updates.
+    @Upsert
     suspend fun insertProvider(provider: ServiceProviderEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertProviders(providers: List<ServiceProviderEntity>)
 
     @Query("UPDATE service_providers SET endorsementsCount = endorsementsCount + 1 WHERE id = :providerId")
     suspend fun incrementEndorsements(providerId: String)
 
-    @Query("DELETE FROM service_providers")
+    @Query("""DELETE FROM service_providers WHERE NOT EXISTS (
+        SELECT 1 FROM job_quotes JOIN quote_amount_recovery ON quote_amount_recovery.quoteId = job_quotes.id
+        WHERE job_quotes.workerId = service_providers.id)""")
     suspend fun clearAll()
 }
 
@@ -90,10 +93,11 @@ interface JobPostDao {
     @Query("SELECT * FROM job_posts WHERE id = :jobId LIMIT 1")
     suspend fun getJobById(jobId: String): JobPostEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // REPLACE deletes and recreates the parent, cascading into dependent recovery records.
+    @Upsert
     suspend fun insertJob(job: JobPostEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertJobs(jobs: List<JobPostEntity>)
 
     @Query("UPDATE job_posts SET status = :status WHERE id = :jobId")
@@ -132,7 +136,12 @@ interface JobPostDao {
     @Query("UPDATE job_posts SET recurringProposalStatus = :status WHERE id = :jobId")
     suspend fun updateRecurringProposalStatus(jobId: String, status: String)
 
-    @Query("DELETE FROM job_posts")
+    // A job with retained quote/dispute recovery cannot be removed by logout cache clearing.
+    @Query("""DELETE FROM job_posts WHERE NOT EXISTS (
+        SELECT 1 FROM job_quotes JOIN quote_amount_recovery ON quote_amount_recovery.quoteId = job_quotes.id
+        WHERE job_quotes.jobId = job_posts.id) AND NOT EXISTS (
+        SELECT 1 FROM disputes JOIN dispute_amount_recovery ON dispute_amount_recovery.disputeId = disputes.id
+        WHERE disputes.jobId = job_posts.id)""")
     suspend fun clearAll()
 }
 
@@ -147,11 +156,19 @@ interface JobQuoteDao {
     @Query("SELECT * FROM job_quotes WHERE workerId = :workerId ORDER BY submittedAt DESC LIMIT 200")
     fun getQuotesByWorker(workerId: String): Flow<List<JobQuoteEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertQuote(quote: JobQuoteEntity)
+    @Upsert
+    suspend fun upsertQuoteWithoutRecovery(quote: JobQuoteEntity)
 
-    @Query("UPDATE job_quotes SET status = :status, respondedAt = :respondedAt WHERE id = :quoteId")
-    suspend fun updateQuoteStatus(quoteId: String, status: String, respondedAt: Long = System.currentTimeMillis())
+    @Transaction
+    suspend fun insertQuote(quote: JobQuoteEntity) {
+        check(getAmountRecovery(quote.id) == null) { "quote_needs_reconciliation" }
+        upsertQuoteWithoutRecovery(quote)
+    }
+
+    @Query("""UPDATE job_quotes SET status = :status, respondedAt = :respondedAt
+        WHERE id = :quoteId AND status = 'PENDING' AND NOT EXISTS
+        (SELECT 1 FROM quote_amount_recovery WHERE quoteId = :quoteId)""")
+    suspend fun updateQuoteStatus(quoteId: String, status: String, respondedAt: Long = System.currentTimeMillis()): Int
 
     @Query("SELECT COUNT(*) FROM job_quotes WHERE jobId = :jobId AND status = 'PENDING'")
     suspend fun countPendingQuotesForJob(jobId: String): Int
@@ -166,7 +183,7 @@ interface JobQuoteDao {
     @Query("SELECT * FROM job_quotes WHERE id = :quoteId LIMIT 200")
     suspend fun getQuoteById(quoteId: String): JobQuoteEntity?
 
-    @Query("DELETE FROM job_quotes")
+    @Query("DELETE FROM job_quotes WHERE NOT EXISTS (SELECT 1 FROM quote_amount_recovery WHERE quoteId = job_quotes.id)")
     suspend fun clearAll()
 }
 
@@ -432,19 +449,29 @@ interface DisputeDao {
     @Query("SELECT * FROM disputes WHERE jobId = :jobId LIMIT 200")
     suspend fun getDisputeForJob(jobId: String): DisputeEntity?
 
+    @Query("SELECT * FROM disputes WHERE id = :id LIMIT 1")
+    suspend fun getDisputeById(id: String): DisputeEntity?
+
     @Query("SELECT * FROM disputes WHERE status = :status ORDER BY createdAt DESC LIMIT 200")
     suspend fun getDisputesByStatus(status: String): List<DisputeEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertDispute(dispute: DisputeEntity)
+    @Upsert
+    suspend fun upsertDisputeWithoutRecovery(dispute: DisputeEntity)
 
-    @Query("UPDATE disputes SET status = :status, adminNotes = :notes, resolutionType = :resolutionType, resolutionAmountMinor = :amountMinor, resolvedAt = :resolvedAt, resolvedBy = :resolvedBy, updatedAt = :timestamp WHERE id = :id")
-    suspend fun updateDisputeStatus(id: String, status: String, notes: String = "", resolutionType: String = "", amountMinor: Long = 0L, resolvedAt: Long = 0, resolvedBy: String = "", timestamp: Long = System.currentTimeMillis())
+    @Transaction
+    suspend fun insertDispute(dispute: DisputeEntity) {
+        check(getAmountRecovery(dispute.id) == null) { "dispute_needs_reconciliation" }
+        upsertDisputeWithoutRecovery(dispute)
+    }
+
+    @Query("""UPDATE disputes SET status = :status, adminNotes = :notes, resolutionType = :resolutionType, resolutionAmountMinor = :amountMinor, resolvedAt = :resolvedAt, resolvedBy = :resolvedBy, updatedAt = :timestamp
+        WHERE id = :id AND NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = :id)""")
+    suspend fun updateDisputeStatus(id: String, status: String, notes: String = "", resolutionType: String = "", amountMinor: Long = 0L, resolvedAt: Long = 0, resolvedBy: String = "", timestamp: Long = System.currentTimeMillis()): Int
 
     @Query("SELECT * FROM dispute_amount_recovery WHERE disputeId = :disputeId LIMIT 1")
     suspend fun getAmountRecovery(disputeId: String): DisputeAmountRecoveryEntity?
 
-    @Query("DELETE FROM disputes")
+    @Query("DELETE FROM disputes WHERE NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = disputes.id)")
     suspend fun clearAll()
 }
 

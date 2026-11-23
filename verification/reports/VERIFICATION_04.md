@@ -810,3 +810,17 @@ check is device-local and not atomic with remote deletion. Other devices, old cl
 callers, races, app-data clearing/uninstall, privileged writers and earlier data loss are not protected.
 Other tables' recovery data and global cache clearing require separate investigation. No recovery or
 unquarantine is implemented, and R04 remains unapproved.
+
+### Quote and dispute recovery parent cascades
+
+Implementation review found that replacing or deleting jobs, providers, quotes or disputes could
+cascade-delete typed quote/dispute recovery rows. DAO parent writes now use Room upsert instead of
+SQLite REPLACE; cache clearing preserves recovery-bearing quotes/disputes and necessary job/provider
+parents. Quote and dispute inserts reject existing recovery records and status updates cannot mutate
+those records. Quote response checks the conditional update before notifying success. Migration tests
+exercise parent re-caching, blocked updates and clearing while preserving REAL/BLOB originals. Android
+CI is required. These measures retain personal/job data after logout, do not establish a retention
+policy, and do not protect raw SQL, privileged callers, uninstall, older clients or earlier losses.
+The DAO helper upserts remain callable internally and are not an authorization boundary. Account
+ deletion preflight still checks only local wallet history, not these records, and is not a server-side
+retention safeguard. No reconciliation or independent R04 approval is implied.
