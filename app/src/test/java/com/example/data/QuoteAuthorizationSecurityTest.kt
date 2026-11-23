@@ -590,12 +590,47 @@ class QuoteAuthorizationSecurityTest {
         db.jobPostDao().insertJob(testJob(postedByUid = "uid_client"))
         db.jobQuoteDao().insertQuote(testQuote())
         assertEquals(0, db.jobQuoteDao().updateQuoteStatus("quote_1", "ACCEPTED",
-            expectedTotalMinor = 4_999_999L, expectedRate = 25_000.0, expectedHours = 2.0))
+            expectedTotalMinor = 4_999_999L, expectedRate = 25_000.0, expectedHours = 2.0,
+            expectedJobId = "job_1", expectedWorkerId = "uid_worker", expectedWorkerName = "Verified Worker",
+            expectedNotes = "Can fix today", expectedSubmittedAt = 1000L))
         assertEquals(0, db.jobQuoteDao().updateQuoteStatus("quote_1", "ACCEPTED",
-            expectedTotalMinor = 5_000_000L, expectedRate = 24_999.0, expectedHours = 2.0))
+            expectedTotalMinor = 5_000_000L, expectedRate = 24_999.0, expectedHours = 2.0,
+            expectedJobId = "job_1", expectedWorkerId = "uid_worker", expectedWorkerName = "Verified Worker",
+            expectedNotes = "Can fix today", expectedSubmittedAt = 1000L))
+        assertEquals(0, db.jobQuoteDao().updateQuoteStatus("quote_1", "ACCEPTED",
+            expectedTotalMinor = 5_000_000L, expectedRate = 25_000.0, expectedHours = 2.0,
+            expectedJobId = "job_1", expectedWorkerId = "uid_worker", expectedWorkerName = "Verified Worker",
+            expectedNotes = "old terms", expectedSubmittedAt = 1000L))
         assertEquals("PENDING", db.jobQuoteDao().getQuoteById("quote_1")!!.status)
         assertEquals(1, db.jobQuoteDao().updateQuoteStatus("quote_1", "ACCEPTED",
-            expectedTotalMinor = 5_000_000L, expectedRate = 25_000.0, expectedHours = 2.0))
+            expectedTotalMinor = 5_000_000L, expectedRate = 25_000.0, expectedHours = 2.0,
+            expectedJobId = "job_1", expectedWorkerId = "uid_worker", expectedWorkerName = "Verified Worker",
+            expectedNotes = "Can fix today", expectedSubmittedAt = 1000L))
+    }
+
+    @Test
+    fun `acceptance refuses terms changed since user selected them`() = runBlocking {
+        db.jobPostDao().insertJob(testJob(postedByUid = "uid_client"))
+        val original = testQuote()
+        val shown = com.example.data.repository.QuoteApproval.from(original)
+        val changed = listOf(
+            original.copy(totalQuoteMinor = 5_000_001L),
+            original.copy(proposedRate = 25_001.0),
+            original.copy(proposedHours = 2.5),
+            original.copy(notes = "Different scope"),
+            original.copy(workerName = "Different name"),
+            original.copy(submittedAt = 1001L)
+        )
+        for (newQuote in changed) {
+            db.jobQuoteDao().insertQuote(newQuote)
+            assertEquals(QuoteResponseResult.QuoteChanged,
+                repository.respondToQuoteInternal("quote_1", "job_1", "uid_client", true, shown))
+            assertEquals("PENDING", db.jobQuoteDao().getQuoteById("quote_1")!!.status)
+        }
+        db.jobQuoteDao().insertQuote(original)
+        assertEquals(QuoteResponseResult.QuoteChanged,
+            repository.respondToQuoteInternal("quote_1", "job_1", "uid_client", true))
+        assertTrue(db.notificationDao().getNotificationsForUser("uid_worker").first().isEmpty())
     }
 
     @Test
@@ -607,7 +642,8 @@ class QuoteAuthorizationSecurityTest {
             quoteId = "quote_1",
             jobId = "job_1",
             actorUid = "uid_client",
-            accept = true
+            accept = true,
+            shownTerms = com.example.data.repository.QuoteApproval.from(testQuote())
         )
 
         assertEquals(QuoteResponseResult.Success, result)

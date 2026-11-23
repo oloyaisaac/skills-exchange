@@ -605,3 +605,9 @@ R04 continuation expands the VC-06 heuristic to flag new simple literal Room wil
 on legacy balance-parent tables, retaining six exact existing query exceptions. Local selftests pass;
 CI required. Existing whole-entity reads and complex, nested, raw or dynamic SQL and indirect flows
 remain review concerns. R04 remains unapproved and R05 closed.
+
+R04 continuation binds local quote acceptance to a snapshot of the rendered terms, checks those
+terms in the conditional update, displays exact minor-unit totals and reports changed terms. Added
+repository, DAO and Compose tests need Android CI. This is not a server-side revision/consent protocol
+and does not implement remaining REAL conversion or authorized wallet recovery. Independent R04
+review remains required; R05 remains closed.

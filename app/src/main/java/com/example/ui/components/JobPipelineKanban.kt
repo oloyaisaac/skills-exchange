@@ -556,9 +556,10 @@ fun JobPipelineCard(
 fun QuoteComparisonSheet(
     job: JobPostEntity,
     quotes: List<com.example.data.db.JobQuoteEntity>,
-    onAcceptQuote: (String) -> Unit,
+    onAcceptQuote: (com.example.data.repository.QuoteApproval) -> Unit,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    responseMessage: String? = null
 ) {
     val context = LocalContext.current
     ModalBottomSheet(
@@ -587,6 +588,10 @@ fun QuoteComparisonSheet(
                 modifier = Modifier.padding(bottom = 16.dp)
             )
 
+            if (responseMessage != null) {
+                Text(responseMessage, color = Color(0xFF9B3D00), fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 8.dp))
+            }
             if (quotes.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(32.dp),
@@ -600,10 +605,11 @@ fun QuoteComparisonSheet(
                 }
             } else {
                 quotes.forEach { quote ->
+                    val displayedTerms = com.example.data.repository.QuoteApproval.from(quote)
                     val isAccepted = quote.status == "ACCEPTED"
                     val isRejected = quote.status == "REJECTED"
                     val usableAmount = quote.status != "AMOUNT_REVIEW_REQUIRED" &&
-                        com.example.util.QuoteMoney.isUsable(quote.totalQuoteMinor, quote.proposedRate, quote.proposedHours)
+                        com.example.util.QuoteMoney.isUsable(displayedTerms.totalMinor, displayedTerms.rate, displayedTerms.hours)
 
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -629,7 +635,7 @@ fun QuoteComparisonSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = quote.workerName,
+                                    text = displayedTerms.workerName,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Slate900
@@ -672,24 +678,24 @@ fun QuoteComparisonSheet(
                             ) {
                                 Column {
                                     Text("Rate", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
-                                    Text(if (usableAmount) "UGX ${"%.0f".format(quote.proposedRate)}/hr" else "Needs review", fontSize = 12.sp, color = Slate800)
+                                    Text(if (usableAmount) "UGX ${java.math.BigDecimal.valueOf(displayedTerms.rate).stripTrailingZeros().toPlainString()}/hr" else "Needs review", fontSize = 12.sp, color = Slate800)
                                 }
                                 Column {
                                     Text("Hours", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
-                                    Text(if (usableAmount) "${quote.proposedHours}hrs" else "Needs review", fontSize = 12.sp, color = Slate800)
+                                    Text(if (usableAmount) "${displayedTerms.hours}hrs" else "Needs review", fontSize = 12.sp, color = Slate800)
                                 }
                                 Column {
                                     Text("Total", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
                                     val totalLabel = if (!usableAmount)
                                         "Amount needs review — request a new quote"
-                                    else "UGX ${"%.0f".format(com.example.util.Money.toMajorUnits(quote.totalQuoteMinor))}"
+                                    else com.example.util.Money.formatUgx(displayedTerms.totalMinor)
                                     Text(totalLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
                                 }
                             }
 
-                            if (quote.notes.isNotBlank()) {
+                            if (displayedTerms.notes.isNotBlank()) {
                                 Text(
-                                    text = quote.notes,
+                                    text = displayedTerms.notes,
                                     fontSize = 11.sp,
                                     color = Slate600,
                                     modifier = Modifier.padding(top = 6.dp)
@@ -709,7 +715,7 @@ fun QuoteComparisonSheet(
                                         Text("Decline", fontSize = 11.sp)
                                     }
                                     Button(
-                                        onClick = { onAcceptQuote(quote.id) },
+                                        onClick = { onAcceptQuote(displayedTerms) },
                                         modifier = Modifier.weight(1f),
                                         enabled = usableAmount,
                                         shape = RoundedCornerShape(6.dp),

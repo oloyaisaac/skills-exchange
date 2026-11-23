@@ -944,3 +944,19 @@ approve the existing whole-entity reads and is not a SQL parser: complex project
 CTEs, raw/dynamic SQL and indirect flows can evade it. Local selftest and normal check passed; CI is
 required. R04 remains unapproved; the guard does not establish a single representation or replace
 independent review of data flow.
+
+### Bind local quote acceptance to the displayed terms
+
+The earlier conditional update protected the repository's read from a later database change, but it
+still loaded that read after the customer's tap; a changed quote could therefore be accepted even
+though the user had seen older terms. The local quote sheet now renders an immutable snapshot,
+shows minor-unit totals without rounding them to whole UGX, and passes the selected snapshot to the
+repository. Acceptance fails when it is missing or differs from the current row; the conditional SQL
+also compares the selected quote's job, worker, name, amount, rate, hours, notes and submission time
+before changing status. The sheet reports that changed terms need review. Tests cover stale fields,
+missing snapshots, SQL comparisons and exact display; Android CI is required.
+
+This is a local stale-data safeguard, not proof that a user read or agreed to every term, not a
+server-side quote revision protocol, and not a payment or settlement guarantee. Other clients, old
+versions and privileged DAO/raw writes are not covered. It neither converts remaining REAL columns
+nor implements wallet reconciliation; R04 remains unapproved pending an independent verifier.

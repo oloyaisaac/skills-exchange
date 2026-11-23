@@ -730,7 +730,9 @@ class DatabaseMigrationChainTest {
             assertEquals(expected, db!!.jobQuoteDao().getQuoteById(id)!!.totalQuoteMinor)
             assertEquals(null, db!!.jobQuoteDao().getAmountRecovery(id))
             assertEquals(0, db!!.jobQuoteDao().updateQuoteStatus(id, "ACCEPTED",
-                expectedTotalMinor = expected, expectedRate = 25.0, expectedHours = 2.0))
+                expectedTotalMinor = expected, expectedRate = 25.0, expectedHours = 2.0,
+                expectedJobId = "job", expectedWorkerId = "provider", expectedWorkerName = "",
+                expectedNotes = "", expectedSubmittedAt = 0L))
         }
         assertEquals(2, db!!.jobQuoteDao().countPendingQuotesForWorkerAndJob("job", "provider"))
         assertTrue(db!!.walletRecoveryDao().hasAnyLocalQuoteOrDisputeRecovery())
