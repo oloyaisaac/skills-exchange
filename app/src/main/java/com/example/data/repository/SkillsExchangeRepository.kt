@@ -3192,75 +3192,45 @@ class SkillsExchangeRepository(
         withdrawalId: String,
         actorUid: String?
     ): WithdrawalCancelResult {
-        // 1. Authoritative identity — fail closed.
         val uid = resolveAuthoritativeUid(actorUid) ?: return WithdrawalCancelResult.NotAuthenticated
+        return db.withTransaction {
+            val withdrawal = db.walletWithdrawalDao().getWithdrawalById(withdrawalId)
+                ?: return@withTransaction WithdrawalCancelResult.WithdrawalNotFound
+            if (withdrawal.workerId != uid) return@withTransaction WithdrawalCancelResult.NotAuthorized
+            if (db.walletRecoveryDao().countQuarantine(uid) > 0) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
+            if (withdrawal.status != WithdrawalStatus.PENDING.value) return@withTransaction WithdrawalCancelResult.InvalidState
 
-        // 2. Load the withdrawal; a caller can only ever name an id, never supply the row.
-        val withdrawal = db.walletWithdrawalDao().getWithdrawalById(withdrawalId)
-            ?: return WithdrawalCancelResult.WithdrawalNotFound
+            // Reserve one slot for the RELEASE so the resulting ledger remains within the
+            // bounded complete-history read. Check both before and after adding the release.
+            if (db.walletLedgerDao().countEntries(uid) >= 500) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
+            val entries = db.walletLedgerDao().getEntriesForWorker(uid)
+                .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
+            if (checkedAvailableBalanceMinor(entries) == null) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
 
-        // 3. Ownership: another account's withdrawal is unreachable through this boundary.
-        if (withdrawal.workerId != uid) {
-            return WithdrawalCancelResult.NotAuthorized
-        }
-        if (db.walletRecoveryDao().countQuarantine(uid) > 0) return WithdrawalCancelResult.NeedsReconciliation
-
-        // 4. State machine: only a PENDING withdrawal can be cancelled by its owner.
-        val snapshot = WithdrawalSnapshot(withdrawal.id, withdrawal.workerId, withdrawal.amountMinor, withdrawal.status)
-        val outcome = evaluateWithdrawalTransition(
-            withdrawal = snapshot,
-            from = WithdrawalStatus.PENDING,
-            to = WithdrawalStatus.CANCELLED,
-            actorWorkerId = uid,
-            actorIsServerAuthority = false
-        )
-        val apply = outcome as? WithdrawalTransitionOutcome.Apply ?: return WithdrawalCancelResult.InvalidState
-
-        // 5. Apply the transition + release the reservation ATOMICALLY.
-        val now = System.currentTimeMillis()
-        var needsReconciliation = false
-        db.runInTransaction {
-            if (db.walletRecoveryDao().countQuarantineSync(uid) > 0) {
-                needsReconciliation = true
-                return@runInTransaction
+            // The lifecycle query is global: a foreign or duplicate entry is also ambiguous.
+            val reserve = db.walletLedgerDao().getWithdrawalEntries(withdrawalId).singleOrNull()
+            if (withdrawal.amountMinor <= 0L || reserve == null ||
+                reserve.id != "led_${withdrawalId}_reserve" || reserve.workerId != uid ||
+                reserve.entryType != LedgerEntryType.RESERVE.value || reserve.amountMinor != withdrawal.amountMinor) {
+                return@withTransaction WithdrawalCancelResult.NeedsReconciliation
             }
-            // Server-wallet mirrors can have a PENDING row without a local RESERVE. Never turn
-            // such a row, or a malformed lifecycle, into a credit. Re-read under the write lock.
-            val current = db.walletWithdrawalDao().getWithdrawalByIdSync(withdrawalId)
-            val entries = db.walletLedgerDao().getWithdrawalEntriesSync(withdrawalId)
-            val reserve = entries.singleOrNull()
-            if (current == null || current.workerId != uid || current.status != WithdrawalStatus.PENDING.value ||
-                current.amountMinor != withdrawal.amountMinor || current.amountMinor <= 0L ||
-                reserve == null || reserve.id != "led_${withdrawalId}_reserve" ||
-                reserve.workerId != uid || reserve.entryType != LedgerEntryType.RESERVE.value ||
-                reserve.amountMinor != current.amountMinor) {
-                needsReconciliation = true
-                return@runInTransaction
-            }
-            val updated = db.walletWithdrawalDao().transitionStatusSync(
-                id = withdrawalId,
-                fromStatus = WithdrawalStatus.PENDING.value,
-                toStatus = apply.nextStatus.value,
-                timestamp = now
+            val release = WalletLedgerEntrySnapshot(LedgerEntryType.RELEASE.value, withdrawal.amountMinor, withdrawalId)
+            if (checkedAvailableBalanceMinor(entries + release) == null) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
+
+            val now = System.currentTimeMillis()
+            val updated = db.walletWithdrawalDao().transitionStatus(
+                id = withdrawalId, fromStatus = WithdrawalStatus.PENDING.value,
+                toStatus = WithdrawalStatus.CANCELLED.value, timestamp = now
             )
-            // Optimistic guard: if another actor moved the row first, abort (no partial write).
-            if (updated == 0) throw java.util.concurrent.CancellationException("withdrawal_already_moved")
-            if (apply.reversalRequired) {
-                db.walletLedgerDao().insertEntrySync(
-                    WalletLedgerEntity(
-                        id = "led_${withdrawalId}_release",
-                        workerId = uid,
-                        entryType = LedgerEntryType.RELEASE.value,
-                        amountMinor = withdrawal.amountMinor,
-                        withdrawalId = withdrawalId,
-                        description = "Reservation released (withdrawal cancelled)",
-                        createdAt = now
-                    )
-                )
-            }
+            if (updated != 1) throw java.util.concurrent.CancellationException("withdrawal_already_moved")
+            db.walletLedgerDao().insertEntry(WalletLedgerEntity(
+                id = "led_${withdrawalId}_release", workerId = uid,
+                entryType = LedgerEntryType.RELEASE.value, amountMinor = withdrawal.amountMinor,
+                withdrawalId = withdrawalId, description = "Reservation released (withdrawal cancelled)",
+                createdAt = now
+            ))
+            WithdrawalCancelResult.Success
         }
-
-        return if (needsReconciliation) WithdrawalCancelResult.NeedsReconciliation else WithdrawalCancelResult.Success
     }
 
     // ==================== R08-P2-02: SERVER-AUTHORITATIVE WALLET ====================

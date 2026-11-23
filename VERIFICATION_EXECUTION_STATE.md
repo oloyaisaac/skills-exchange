@@ -482,3 +482,8 @@ reconciliation remain unresolved, and R04 remains open for independent review.
 PR #47 commit `ce4f3b1` passed Android CI 45138354381 and backend CI 45138354254. The subsequent
 local retry guard checks the globally linked lifecycle and local reserve ID like cancellation and
 rejects multiple active rows. New tests require CI; this is not reconciliation or R04 approval.
+
+PR #47 was merged as `3aebe60d` after Android CI 45154619426 and backend CI 45154619648 passed on
+`80a9bc6`. R04 remains incomplete and unapproved. Subsequent local cancellation changes check the
+bounded wallet ledger before and after release and reserve space for that release; tests need CI.
+They do not establish provenance or implement reconciliation.
