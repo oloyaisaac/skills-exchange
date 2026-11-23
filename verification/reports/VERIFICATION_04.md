@@ -791,3 +791,22 @@ remain in recovery, quarantine remains and no duplicate records appear. The exis
 test now explicitly checks stored SQLite recovery types. Android CI is required; no local Android SDK
 is available. These tests do not reconstruct values already overwritten by historical versions or
 implement trusted evidence and authorized unquarantine. R04 remains unapproved.
+
+### Wallet evidence could be deleted by profile replacement or logout
+
+A new implementation review found that `INSERT OR REPLACE` on `user_profiles` deletes the old
+profile row under SQLite, cascading into local wallet, quarantine and typed-recovery rows. Logout's
+`clearAllUserData` also deleted all profile rows and therefore the same evidence. This is a source
+code finding, not evidence that a real device lost records. The profile DAO now inserts or updates by
+primary key transactionally without `REPLACE`, refuses unique-phone collisions, and skips deletion
+of profiles with any local wallet/recovery activity during logout cache clearing. A local preflight
+also refuses to start client account deletion when the current UID has local wallet history or the
+check fails. Added tests cover profile changes, cross-profile unique conflicts, logout preservation,
+quarantine gating and all four local evidence categories; Android CI is required.
+
+**Limits:** retaining parent profiles also retains personal data on the device, including after logout;
+privacy, secure storage and an authorized retention/deletion policy remain unresolved. The account
+check is device-local and not atomic with remote deletion. Other devices, old clients, direct server
+callers, races, app-data clearing/uninstall, privileged writers and earlier data loss are not protected.
+Other tables' recovery data and global cache clearing require separate investigation. No recovery or
+unquarantine is implemented, and R04 remains unapproved.

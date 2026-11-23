@@ -344,8 +344,21 @@ interface UserProfileDao {
     @Query("SELECT * FROM user_profiles WHERE id = :uid LIMIT 1")
     fun getCurrentUserById(uid: String): Flow<UserProfileEntity?>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertUserProfile(user: UserProfileEntity)
+    // SQLite REPLACE deletes the old profile before inserting it, cascading into the wallet
+    // ledger, quarantine and recovery tables. Insert or update by primary key without deletion.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertProfileIfAbsent(user: UserProfileEntity): Long
+
+    @Update(onConflict = OnConflictStrategy.ABORT)
+    suspend fun updateExistingProfile(user: UserProfileEntity): Int
+
+    @Transaction
+    suspend fun insertUserProfile(user: UserProfileEntity) {
+        if (insertProfileIfAbsent(user) == -1L && updateExistingProfile(user) != 1) {
+            // A different profile may own a unique phone number. Never delete it to resolve this.
+            throw IllegalStateException("profile_conflict")
+        }
+    }
 
     @Query("UPDATE user_profiles SET currentActiveMode = :mode, updatedAtTimestamp = :timestamp WHERE id = :userId")
     suspend fun updateActiveMode(userId: String, mode: String, timestamp: Long = System.currentTimeMillis())
@@ -370,7 +383,13 @@ interface UserProfileDao {
     @Query("UPDATE user_profiles SET primarySkill = :primarySkill, additionalSkillsCsv = :additionalSkillsCsv, updatedAtTimestamp = :timestamp WHERE id = :userId")
     suspend fun updateWorkerSkills(userId: String, primarySkill: String, additionalSkillsCsv: String, timestamp: Long = System.currentTimeMillis())
 
-    @Query("DELETE FROM user_profiles")
+    // Local wallet/recovery rows have CASCADE foreign keys. Keep their parent profiles on logout
+    // until an authorized recovery/retention policy exists; other profiles can still be cleared.
+    @Query("""DELETE FROM user_profiles WHERE
+        NOT EXISTS (SELECT 1 FROM wallet_ledger WHERE workerId = user_profiles.id) AND
+        NOT EXISTS (SELECT 1 FROM wallet_withdrawals WHERE workerId = user_profiles.id) AND
+        NOT EXISTS (SELECT 1 FROM wallet_quarantine WHERE workerId = user_profiles.id) AND
+        NOT EXISTS (SELECT 1 FROM wallet_amount_recovery WHERE workerId = user_profiles.id)""")
     suspend fun clearAll()
 }
 
@@ -528,6 +547,13 @@ interface ReportDao {
 
 @Dao
 interface WalletRecoveryDao {
+    // Device-local evidence only; this says nothing about other devices or server history.
+    @Query("""SELECT EXISTS(SELECT 1 FROM wallet_ledger WHERE workerId = :workerId) OR
+        EXISTS(SELECT 1 FROM wallet_withdrawals WHERE workerId = :workerId) OR
+        EXISTS(SELECT 1 FROM wallet_quarantine WHERE workerId = :workerId) OR
+        EXISTS(SELECT 1 FROM wallet_amount_recovery WHERE workerId = :workerId)""")
+    suspend fun hasLocalWalletHistory(workerId: String): Boolean
+
     @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
     suspend fun countQuarantine(workerId: String): Int
 

@@ -91,6 +91,8 @@ class AccountDeletionRulesTest {
         )
         val purgeAt = body.indexOf("requestAccountDeletion")
         val authAt = body.indexOf("deleteCurrentUser")
+        val localWalletCheckAt = body.indexOf("repository.hasLocalWalletHistory(userId)")
+        assertTrue("local wallet evidence is checked before a purge request", localWalletCheckAt in 0 until purgeAt)
         assertTrue("the server purge must be requested", purgeAt >= 0)
         assertTrue("the auth user is deleted only after the purge is requested", purgeAt < authAt)
         // The auth deletion must sit inside the success branch, i.e. after Purged is matched.

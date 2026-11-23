@@ -2815,7 +2815,11 @@ class SkillsExchangeRepository(
 
     // ==================== AUTH-003: Logout & Session Clearing ====================
 
+    /** Local evidence is not a server-wide account or wallet check. */
+    suspend fun hasLocalWalletHistory(uid: String): Boolean = db.walletRecoveryDao().hasLocalWalletHistory(uid)
+
     suspend fun clearAllUserData() {
+        // Profile parents of local wallet/recovery rows must survive logout's cache clearing.
         db.userProfileDao().clearAll()
         db.workerKycDao().clearAll()
         db.guarantorDao().clearAll()

@@ -531,3 +531,10 @@ R04 continuation adds an injected-failure Room test for v27 wallet conversion ro
 normal upgrade and repeated reopen checks for preserved typed originals and quarantine. Android CI
 is required. This improves migration evidence only; it is not historical reconciliation, proof for
 all devices or independent approval.
+
+R04 continuation discovered profile `REPLACE` and logout's profile deletion could cascade-delete
+local wallet and recovery records. Proposed changes use non-destructive transactional profile writes,
+keep wallet-parent profiles during cache clearing and locally block account deletion with wallet
+history. Tests need Android CI. This retains personal data after logout and the deletion preflight is
+only local, non-atomic with the server, and cannot protect old clients, other devices or uninstall.
+Privacy, retention, trusted recovery and independent R04 verification remain open.

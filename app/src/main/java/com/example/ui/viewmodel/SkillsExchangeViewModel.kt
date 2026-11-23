@@ -1751,6 +1751,22 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     "Your session ended before deletion started. Sign in again and retry."
                 return@launch
             }
+            // Do not purge the account while this device has local wallet evidence requiring a
+            // retention/reconciliation decision. This is only a local preflight, not a server gate.
+            val localWalletHistory = try {
+                repository.hasLocalWalletHistory(userId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                accountDeletionStep.value = DeletionStep.FAILED
+                accountDeletionMessage.value = "Cannot check local wallet records. Deletion has not started."
+                return@launch
+            }
+            if (localWalletHistory) {
+                accountDeletionStep.value = DeletionStep.FAILED
+                accountDeletionMessage.value = "Local wallet records require review before account deletion. Contact support."
+                return@launch
+            }
             // REM-024 / R06-P2-05: the server enforces the same five-minute window, but checking
             // here avoids a pointless round trip and points the user at the re-authentication step.
             if (!firebaseService.hasFreshAuthentication()) {
@@ -3059,12 +3075,10 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     fun logoutUser() {
         viewModelScope.launch {
             // AUTH-002/AUTH-006: Mirror the identity record to Firestore BEFORE the
-            // device-local wipe. `clearAllUserData()` deletes the Room `user_profiles` row,
-            // which used to leave no trace of the account anywhere — that is why a returning
-            // Google/phone user looked brand new after logout. The session itself is still
-            // fully cleared; only the non-sensitive identity record (uid, phone, name,
-            // district, role, onboarding flag) is retained server-side so the account can be
-            // recognised again. Worker KYC/activation is never mirrored (admin-controlled).
+            // local cache clearing. Profiles with wallet records must be retained to avoid
+            // cascading deletion of unreconciled evidence; the session is still signed out.
+            // A minimal identity record is also mirrored server-side so a returning account can
+            // be recognised. Worker KYC/activation is never mirrored (admin-controlled).
             // C2-2 Fix #3 (F7): mirror the AUTHENTICATED account's identity record before the wipe.
             // The newest Room row could belong to a different account on a shared/stale device, and
             // mirroring it to Firestore would overwrite the wrong `users/{uid}` document.
