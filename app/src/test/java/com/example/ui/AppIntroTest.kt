@@ -33,6 +33,7 @@ class AppIntroTest {
         compose.onNodeWithText("Loading…").assertExists()
         compose.onNodeWithText("Skip intro").assertDoesNotExist()
         compose.runOnIdle { back.onBackPressed(); loading = false }
+        compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Video").assertExists()
         compose.onNodeWithText("Loading…").assertDoesNotExist()
     }
