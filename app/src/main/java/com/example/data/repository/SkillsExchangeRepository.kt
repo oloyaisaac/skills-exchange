@@ -2822,6 +2822,10 @@ class SkillsExchangeRepository(
     /** Local evidence is not a server-wide account or wallet check. */
     suspend fun hasLocalWalletHistory(uid: String): Boolean = db.walletRecoveryDao().hasLocalWalletHistory(uid)
 
+    /** Conservative device-wide check: legacy quote/dispute ownership may be incomplete. */
+    suspend fun hasAnyLocalQuoteOrDisputeRecovery(): Boolean =
+        db.walletRecoveryDao().hasAnyLocalQuoteOrDisputeRecovery()
+
     suspend fun clearAllUserData() {
         // Profile parents of local wallet/recovery rows must survive logout's cache clearing.
         db.userProfileDao().clearAll()

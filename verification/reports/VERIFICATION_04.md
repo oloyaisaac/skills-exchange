@@ -824,3 +824,15 @@ policy, and do not protect raw SQL, privileged callers, uninstall, older clients
 The DAO helper upserts remain callable internally and are not an authorization boundary. Account
  deletion preflight still checks only local wallet history, not these records, and is not a server-side
 retention safeguard. No reconciliation or independent R04 approval is implied.
+
+### Device-local deletion preflight extension
+
+The client preflight now also blocks when *any* quote or dispute recovery row exists on the device.
+Legacy ownership links may be incomplete, so this deliberately errs on the side of preserving evidence,
+including evidence belonging to another account on a shared device. The user sees a request to contact
+support. Tests cover empty and migrated quote-only/dispute-only databases and the ordering before purge;
+Android CI is required. This replaces the wallet-only client preflight described above; it is still not
+atomic with the purge and is not enforced by the server, old clients, other devices or uninstall. It may
+block a legitimate deletion without providing an operational resolution path. A lawful retention and
+privacy policy, server-wide safeguards and authoritative reconciliation remain unresolved; no data is
+recovered and R04 is not approved.

@@ -581,6 +581,12 @@ interface WalletRecoveryDao {
         EXISTS(SELECT 1 FROM wallet_amount_recovery WHERE workerId = :workerId)""")
     suspend fun hasLocalWalletHistory(workerId: String): Boolean
 
+    // Association with an authenticated UID may be incomplete in legacy rows. Fail closed for
+    // any unresolved quote/dispute on this device instead of guessing ownership.
+    @Query("""SELECT EXISTS(SELECT 1 FROM quote_amount_recovery) OR
+        EXISTS(SELECT 1 FROM dispute_amount_recovery)""")
+    suspend fun hasAnyLocalQuoteOrDisputeRecovery(): Boolean
+
     @Query("SELECT COUNT(*) FROM wallet_quarantine WHERE workerId = :workerId")
     suspend fun countQuarantine(workerId: String): Int
 

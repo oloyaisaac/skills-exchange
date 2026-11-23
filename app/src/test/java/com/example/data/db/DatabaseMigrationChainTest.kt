@@ -576,6 +576,7 @@ class DatabaseMigrationChainTest {
         assertEquals("blob", blob.valueType)
         assertArrayEquals(byteArrayOf(0, -1), blob.originalBlob)
         assertEquals(0, db!!.jobQuoteDao().countPendingQuotesForWorkerAndJob("job", "provider"))
+        assertTrue(db!!.walletRecoveryDao().hasAnyLocalQuoteOrDisputeRecovery())
         // Re-caching parents must not invoke REPLACE cascades. Direct status changes also fail closed.
         db!!.serviceProviderDao().insertProvider(db!!.serviceProviderDao().getProviderById("provider")!!)
         db!!.jobPostDao().insertJob(db!!.jobPostDao().getJobById("job")!!)
@@ -647,6 +648,7 @@ class DatabaseMigrationChainTest {
         assertArrayEquals(byteArrayOf(0, -1), db!!.disputeDao().getAmountRecovery("blob")!!.originalBlob)
         assertEquals(1e300, db!!.disputeDao().getAmountRecovery("large")!!.originalReal!!, 0.0)
         assertEquals(null, db!!.disputeDao().getAmountRecovery("valid"))
+        assertTrue(db!!.walletRecoveryDao().hasAnyLocalQuoteOrDisputeRecovery())
         db!!.jobPostDao().insertJob(db!!.jobPostDao().getJobById("job")!!)
         assertEquals(0, db!!.disputeDao().updateDisputeStatus("fraction", "RESOLVED", amountMinor = 100L))
         val quarantined = db!!.disputeDao().getDisputeById("fraction")!!

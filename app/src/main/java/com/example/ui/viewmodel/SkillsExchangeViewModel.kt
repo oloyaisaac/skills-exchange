@@ -1751,20 +1751,20 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     "Your session ended before deletion started. Sign in again and retry."
                 return@launch
             }
-            // Do not purge the account while this device has local wallet evidence requiring a
-            // retention/reconciliation decision. This is only a local preflight, not a server gate.
-            val localWalletHistory = try {
-                repository.hasLocalWalletHistory(userId)
+            // Device-local preflight only, not a server gate. Recovery ownership can be unclear,
+            // so any quote/dispute recovery on this device conservatively blocks this operation.
+            val localEvidence = try {
+                repository.hasLocalWalletHistory(userId) || repository.hasAnyLocalQuoteOrDisputeRecovery()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 accountDeletionStep.value = DeletionStep.FAILED
-                accountDeletionMessage.value = "Cannot check local wallet records. Deletion has not started."
+                accountDeletionMessage.value = "Cannot check local financial records. Deletion has not started."
                 return@launch
             }
-            if (localWalletHistory) {
+            if (localEvidence) {
                 accountDeletionStep.value = DeletionStep.FAILED
-                accountDeletionMessage.value = "Local wallet records require review before account deletion. Contact support."
+                accountDeletionMessage.value = "Local financial records require review before account deletion. Contact support."
                 return@launch
             }
             // REM-024 / R06-P2-05: the server enforces the same five-minute window, but checking

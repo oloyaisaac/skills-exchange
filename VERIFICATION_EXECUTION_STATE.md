@@ -545,3 +545,9 @@ to recovered rows; migration tests need Android CI. Retained personal/job data r
 privacy/retention concerns. The local deletion preflight still covers wallet history only, not these
 records; raw SQL, older clients, uninstall and server deletion remain unprotected. No reconciliation
 or independent approval; R05 remains closed.
+
+R04 continuation extends the device-local account-deletion preflight to block on any local quote or
+dispute recovery, conservatively device-wide because legacy ownership can be incomplete. Added tests
+need Android CI. It can block unrelated accounts on a shared device, has no resolution workflow and is
+not a server-side or atomic retention gate. Privacy, lawful retention, authoritative recovery and
+independent R04 review remain open; R05 remains closed.

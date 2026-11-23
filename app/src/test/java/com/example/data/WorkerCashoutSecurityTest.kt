@@ -515,6 +515,7 @@ class WorkerCashoutSecurityTest {
     @Test
     fun accountDeletionPreflightDetectsEachKindOfLocalWalletEvidence() = runBlocking {
         assertFalse(repository.hasLocalWalletHistory(workerA))
+        assertFalse(repository.hasAnyLocalQuoteOrDisputeRecovery())
         val sql = db.openHelper.writableDatabase
         val cases = listOf(
             "INSERT INTO wallet_ledger (id, workerId, entryType, amountMinor, description, createdAt) VALUES ('e', '$workerA', 'CREDIT', 1, '', 0)" to "wallet_ledger",
