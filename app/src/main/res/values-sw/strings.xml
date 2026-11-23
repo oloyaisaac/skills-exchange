@@ -6,6 +6,7 @@
   records that as an open item rather than presenting this as a finished locale.
 -->
 <resources>
+    <string name="skip_intro">Ruka utangulizi</string>
     <string name="safety_sos_panic">MSAADA WA HARAKA</string>
     <string name="safety_sos_stand_down">SIMAMISHA</string>
     <string name="safety_sos_active_note">Tahadhari ya dharura inaendelea. Maelezo ya jukwaa kuhusu ujumbe uliotumwa yanaonekana hapa chini.</string>
