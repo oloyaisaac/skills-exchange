@@ -27,6 +27,7 @@ const {
   createMoMoMaterialAdvance,
   getMoMoPayoutStatus,
   reconcilePayments,
+  openReconciliationCase,
   createMoMoCollection,
   getMoMoCollectionStatus,
   refundEscrow,
@@ -55,6 +56,7 @@ const callable = {
   advance: ft.wrap(createMoMoMaterialAdvance),
   payoutStatus: ft.wrap(getMoMoPayoutStatus),
   payoutSweep: ft.wrap(reconcilePayments),
+  openCase: ft.wrap(openReconciliationCase),
   collection: ft.wrap(createMoMoCollection),
   collectionStatus: ft.wrap(getMoMoCollectionStatus),
   refund: ft.wrap(refundEscrow),
@@ -104,6 +106,7 @@ async function reset() {
   await db.recursiveDelete(db.collection("wallets"));
   await db.recursiveDelete(db.collection("materialAdvances"));
   await db.recursiveDelete(db.collection("refunds"));
+  await db.recursiveDelete(db.collection("reconciliation_cases"));
   await db.recursiveDelete(db.collection("disputes"));
   await db.recursiveDelete(db.collection("notifications"));
   // R11: the safety collections too, so one test cannot inherit another's rows.
@@ -338,6 +341,34 @@ test("historical payout status requires ownership and does not assert old outcom
     assert.match(result.message, /do not assume/i);
     assert.equal((await ref.get()).get("status"), status);
   }
+});
+
+test("reconciliation intake requires fresh admin and cannot settle or alter money", async () => {
+  await reset();
+  const request = { requestId: "123e4567-e89b-42d3-a456-426614174000", subjectType: "WALLET", subjectId: "worker_1", reason: "LEGACY_WALLET" };
+  const fresh = { auth: { uid: "admin_1", token: { admin: true, auth_time: Math.floor(Date.now() / 1000) } } };
+  for (const [context, code] of [[{}, "unauthenticated"], [RESIDENT, "permission-denied"], [ADMIN, "failed-precondition"],
+    [{ auth: { uid: "admin_1", token: { admin: true, auth_time: Math.floor(Date.now() / 1000) - 3600 } } }, "failed-precondition"]]) {
+    await assert.rejects(callable.openCase(request, context), e => e.code === code);
+  }
+  await assert.rejects(callable.openCase({ ...request, amount: 100 }, fresh), e => e.code === "invalid-argument");
+  const wallet = db.collection("wallets").doc("worker_1");
+  await wallet.set({ balanceUgx: 1234 });
+  const results = await Promise.all(Array.from({ length: 5 }, () => callable.openCase(request, fresh)));
+  assert.equal(results.filter(r => r.created).length, 1);
+  assert.equal(results.filter(r => !r.created).length, 4);
+  const ref = db.collection("reconciliation_cases").doc(request.requestId);
+  const before = (await ref.get()).data();
+  assert.equal(before.openedBy, "admin_1");
+  assert.equal(before.status, "AWAITING_EVIDENCE");
+  assert.ok(before.openedAt);
+  await assert.rejects(callable.openCase({ ...request, subjectId: "other" }, fresh), e => e.code === "already-exists");
+  await assert.rejects(callable.openCase(request, { auth: { uid: "admin_2", token: fresh.auth.token } }), e => e.code === "already-exists");
+  assert.deepEqual((await ref.get()).data(), before);
+  assert.deepEqual((await wallet.get()).data(), { balanceUgx: 1234 });
+  assert.equal((await db.collection("wallet_entries").get()).size, 0);
+  assert.equal((await db.collection("payouts").get()).size, 0);
+  assert.equal((await db.collection("refunds").get()).size, 0);
 });
 
 test("disabled payout sweep leaves pending historical payout and wallet records unchanged", async () => {

@@ -724,3 +724,22 @@ paths remain unchanged. This does not authorize payment or establish provider/le
 The owner did not identify a trusted historical source when asked. No records have been inspected
 outside the repository, changed, reset or unquarantined. A safe recovery process cannot infer historical
 balances from a user report or the limited server statement; it remains blocked on reliable evidence.
+
+### Authorized reconciliation intake (investigation only)
+
+An `openReconciliationCase` callable now creates an AWAITING_EVIDENCE investigation placeholder
+for a wallet, collection, payout or refund. A verified admin claim and recent authentication are
+required; a constrained UUID retry token, exact validated envelope, server-derived actor and server
+timestamp are recorded transactionally. Concurrent identical retries by the same actor reuse one
+case; changed payload or actor fails. Firestore rules allow admin reads but deny all client writes.
+The callable does not verify subject existence, receive or certify evidence, contact a provider,
+change any money record or touch device-local quarantine. A case is not approval or proof of funds.
+The case subject ID can be sensitive, admin reads do not require fresh auth, and Admin SDK writers are
+not constrained by client rules. Retention/privacy controls, evidence provenance, investigator UI,
+authorized review and resolution, reliable audit controls, migration/unquarantine safeguards and
+provider reconciliation remain unimplemented. No deployed behavior is claimed.
+
+Local backend build and 348/348 coverage tests passed. Added handler emulator tests cover auth,
+freshness, changed retries, concurrent creation and unchanged money; rules tests cover read/write
+isolation. They require CI. R04 remains open and must be independently reviewed; these tests are not
+real-provider or historical-wallet evidence.

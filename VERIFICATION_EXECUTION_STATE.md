@@ -504,3 +504,9 @@ maintenance. The isolated quote draft applies half-up total rounding and a maint
 D-2026-11-19-3 records that interpretation. It remains unwired and does not change the legacy policy.
 No authoritative historical wallet evidence was identified; quarantine remains in place. R04 is not
 approved and R05 remains closed.
+
+R04 continuation adds a server-side admin/fresh-auth investigation intake for wallet and payment
+cases, with transactional idempotency and client-immutable rules. It merely records AWAITING_EVIDENCE;
+it does not validate evidence, mutate balances or clear local quarantine. Local backend build/coverage
+passed 348/348; emulator and rules tests need CI. Trusted evidence, privacy/retention, authorized
+resolution, actual reconciliation and independent review remain open. R05 remains closed.

@@ -310,6 +310,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Immutable server-created investigation placeholders, not settlement authorization.
+    match /reconciliation_cases/{caseId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     // R09-P2-04: evidence that the retention sweep ran, and what it did. Admin-readable; written only
     // by the scheduled function.
     match /retention_reports/{reportId} {

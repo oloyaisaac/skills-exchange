@@ -98,12 +98,25 @@ test.beforeEach(async () => {
     await setDoc(doc(db, "materialAdvances", JOB), { jobId: JOB, requestedBy: OWNER, workerId: WORKER, advanceAmount: 20000, status: "PENDING" });
     await setDoc(doc(db, "platform_fees", "FEE-1"), { jobId: JOB, platformFeeUgx: 5000 });
     await setDoc(doc(db, "reconciliation_reports", "r1"), { checked: 1 });
+    await setDoc(doc(db, "reconciliation_cases", "case1"), { status: "AWAITING_EVIDENCE", openedBy: ADMIN });
     await setDoc(doc(db, "jobs", JOB, "messages", "m1"), { senderId: OWNER, senderName: "Owner", body: "hi" });
   });
 });
 
 const as = (uid, token) => env.authenticatedContext(uid, token).firestore();
 const anon = () => env.unauthenticatedContext().firestore();
+
+test("reconciliation cases are admin-readable and client-immutable", async () => {
+  const caseDoc = (db) => doc(db, "reconciliation_cases", "case1");
+  await assertFails(getDoc(caseDoc(anon())));
+  await assertFails(getDoc(caseDoc(as(OWNER, freshAuth()))));
+  await assertSucceeds(getDoc(caseDoc(as(ADMIN, adminAuth()))));
+  for (const client of [as(OWNER, freshAuth()), as(ADMIN, adminAuth())]) {
+    await assertFails(setDoc(doc(client, "reconciliation_cases", "new"), { status: "APPROVED" }));
+    await assertFails(updateDoc(caseDoc(client), { status: "APPROVED" }));
+    await assertFails(deleteDoc(caseDoc(client)));
+  }
+});
 
 // ---------------------------------------------------------------- public reads (REM-010)
 
