@@ -679,3 +679,34 @@ withdrawal lifecycle and preserves ownership, quarantine and PENDING-state gates
 orphaned releases, post-release overflow, the 499/500 boundary and concurrent cancellation; Android
 CI is required. Refusal makes some wallets unavailable until authoritative reconciliation and does
 not prove ledger provenance, reconcile old data, enable payments or protect old clients.
+
+### Payout reconciliation: remove dormant automatic settlement
+
+The disabled payout sweep still contained an implementation that could infer missing provider
+amount/currency, report settlement in an offline decision table and then execute a different status
+rule and wallet credit. Those assumptions are unsafe for uncertain historical references. The
+scheduled function is now inert independently of the outbound-payout switch: it performs no provider
+query or Firestore read/write. The standalone triage helper no longer returns any settlement/credit
+action; it checks exact reference, integer amount and UGX currency without defaulting missing values,
+and even a matching terminal observation is flagged for authorized review. Its inputs are synthetic,
+and it is not wired to a real provider or operational review workflow. No old records are changed.
+
+Local TypeScript build and coverage passed 345/345 tests; the emulator test was expanded and requires
+CI. This is containment and offline triage, not a reconciliation solution, evidence of settlement,
+provider contract validation or independent R04 approval. Old deployments and callers are unaffected
+until a coordinated deployment, which has not occurred. An authorized recovery design, immutable
+audit, trustworthy evidence, concurrency controls and independent review remain required.
+
+### Guard coverage: named literal Room SQL references
+
+The schema guard now inspects literal Room `@Query` strings in scanned Kotlin files and flags named
+legacy balance columns, except the exact existing profile setter. Its selftest covers projection,
+WHERE, arithmetic update, triple-quoted SQL, commented queries and a second query in the setter's
+file. This strengthens the earlier member-access heuristic but does not detect `SELECT *`, raw or
+dynamic SQL, reflection, aliases or indirect use of hydrated entities. The existing setter remains
+present and is not proof the legacy value mirrors the ledger. Normal guard and selftest pass locally;
+CI and independent verification remain necessary. This is not proof of the legacy-field authorization
+constraint and does not close VC-05/06.
+
+PR #49 head `7bc2ed2` passed backend CI 45162566803 and Android CI 45162566827. The payout sweep
+and triage changes remain unmerged and are not an operational reconciliation process.

@@ -1,127 +1,95 @@
-/**
- * R08-P2-06: reconciliation of open payouts against the provider.
- *
- * Nothing compared the provider's answer with the platform's records, so a payout could sit in
- * PAYOUT_PENDING for ever and a collection could stay locked while the provider reported failure.
- */
+/** Offline payout triage: never treat synthetic observations as settlement evidence. */
 import test from "node:test";
 import assert from "node:assert/strict";
-
 import { decideReconciliation, buildReconciliationReport, reportLine } from "../lib/reconciliation.js";
 
 const payout = (overrides = {}) => ({
-  payoutId: "PAYOUT-job-1",
-  jobId: "job-1",
-  workerId: "worker-1",
-  amount: 120000,
-  currency: "UGX",
-  status: "PAYOUT_PENDING",
-  providerReferenceId: "uuid-1",
-  createdAt: 1_000,
-  ...overrides,
+  payoutId: "PAYOUT-job-1", amount: 120000, currency: "UGX", status: "PAYOUT_PENDING",
+  providerReferenceId: "uuid-1", createdAt: 1000, ...overrides,
+});
+const observation = (overrides = {}) => ({
+  kind: "ok", status: "SUCCESSFUL", amount: 120000, currency: "UGX", referenceId: "uuid-1", ...overrides,
 });
 
-test("reconciliation: terminal records are never re-opened", () => {
-  for (const status of ["PAYOUT_SUCCESSFUL", "PAYOUT_FAILED"]) {
-    const action = decideReconciliation(payout({ status }), { kind: "ok", status: "FAILED" });
-    assert.equal(action.kind, "NOOP");
-    assert.equal(action.note, "already terminal");
+test("payout triage never settles or credits even on matching success or failure", () => {
+  for (const stored of ["PAYOUT_PENDING", "PAYOUT_FAILED", "PAYOUT_SUCCESSFUL", "NEEDS_RECONCILIATION"]) {
+    for (const status of ["SUCCESSFUL", "FAILED"]) {
+      const action = decideReconciliation(payout({ status: stored }), observation({ status }));
+      assert.equal(action.kind, "FLAG");
+      assert.equal(action.status, "NEEDS_RECONCILIATION");
+      assert.equal(action.walletCreditUgx, undefined);
+      assert.match(action.note, /review/);
+    }
   }
 });
 
-test("reconciliation: an unreachable provider claims nothing", () => {
+test("unavailable provider leaves outcome unknown", () => {
   for (const kind of ["networkError", "providerError", "providerTimeout"]) {
     const action = decideReconciliation(payout(), { kind });
-    assert.equal(action.kind, "NOOP", `${kind} must not settle or fail a payout`);
-    assert.equal(action.walletCreditUgx, undefined);
+    assert.equal(action.kind, "NOOP");
+    assert.match(action.note, /unknown/);
   }
 });
 
-test("reconciliation: SUCCESSFUL settles with exactly the stored amount", () => {
-  const action = decideReconciliation(payout(), { kind: "ok", status: "SUCCESSFUL", amount: 120000, currency: "UGX" });
-  assert.equal(action.kind, "SETTLE");
-  assert.equal(action.status, "PAYOUT_SUCCESSFUL");
-  assert.equal(action.walletCreditUgx, 120000);
+test("reference evidence must be present, exact, and unambiguous", () => {
+  for (const referenceId of [undefined, null, "", "  ", " uuid-1", "different"]) {
+    assert.equal(decideReconciliation(payout(), observation({ referenceId })).kind, "FLAG");
+  }
+  for (const providerReferenceId of [undefined, null, "", "uuid-1 ", "different"]) {
+    assert.equal(decideReconciliation(payout({ providerReferenceId }), observation()).kind, "FLAG");
+  }
+  assert.match(decideReconciliation(payout(), observation({ referenceId: "different" })).note, /mismatch/);
 });
 
-test("reconciliation: an amount or currency disagreement is flagged, never credited", () => {
-  const amountMismatch = decideReconciliation(payout(), { kind: "ok", status: "SUCCESSFUL", amount: 200000 });
-  assert.equal(amountMismatch.kind, "FLAG");
-  assert.equal(amountMismatch.status, "NEEDS_RECONCILIATION");
-  assert.equal(amountMismatch.walletCreditUgx, undefined);
-
-  const currencyMismatch = decideReconciliation(payout(), { kind: "ok", status: "SUCCESSFUL", amount: 120000, currency: "USD" });
-  assert.equal(currencyMismatch.kind, "FLAG");
+test("missing, mismatched, unsafe, or non-integer amounts never settle", () => {
+  for (const amount of [undefined, null, 0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, "120000", 1]) {
+    const result = decideReconciliation(payout(), observation({ amount }));
+    assert.equal(result.kind, "FLAG");
+    assert.match(result.note, /amount/);
+  }
+  for (const amount of [undefined, null, 0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(decideReconciliation(payout({ amount }), observation()).kind, "FLAG");
+  }
 });
 
-test("reconciliation: FAILED settles without crediting; PENDING and unknown statuses do the right thing", () => {
-  const failed = decideReconciliation(payout(), { kind: "ok", status: "FAILED" });
-  assert.equal(failed.kind, "SETTLE");
-  assert.equal(failed.status, "PAYOUT_FAILED");
-  assert.equal(failed.walletCreditUgx, 0);
-
-  const stillPending = decideReconciliation(payout(), { kind: "ok", status: "PENDING" });
-  assert.equal(stillPending.kind, "NOOP");
-
-  const unknown = decideReconciliation(payout(), { kind: "ok", status: "WEIRD" });
-  assert.equal(unknown.kind, "FLAG");
-  assert.match(unknown.note, /WEIRD/);
-
-  const rejected = decideReconciliation(payout(), { kind: "ok", status: "REJECTED" });
-  assert.equal(rejected.status, "NEEDS_RECONCILIATION");
+test("currency and statuses do not default to success", () => {
+  for (const currency of [undefined, null, "", "USD", "ugx"]) {
+    assert.equal(decideReconciliation(payout(), observation({ currency })).kind, "FLAG");
+    assert.equal(decideReconciliation(payout({ currency }), observation()).kind, "FLAG");
+  }
+  assert.equal(decideReconciliation(payout(), observation({ status: "PENDING" })).kind, "NOOP");
+  for (const status of [undefined, null, "", "REJECTED", "successful", "not-a-status"]) {
+    assert.equal(decideReconciliation(payout(), observation({ status })).kind, "FLAG");
+  }
 });
 
-test("reconciliation report: fresh payouts are skipped and every outcome is counted", () => {
-  const now = 10_000_000;
+test("offline report counts flags and unknowns without reporting settlement or credit", () => {
+  const now = 10000000;
   const report = buildReconciliationReport({
-    now,
-    staleAfterMs: 5 * 60 * 1000,
-    payouts: [
-      payout({ payoutId: "PAYOUT-fresh", createdAt: now - 1000 }),
-      payout({ payoutId: "PAYOUT-ok", createdAt: now - 60 * 60 * 1000 }),
-      payout({ payoutId: "PAYOUT-flag", createdAt: now - 60 * 60 * 1000 }),
-      payout({ payoutId: "PAYOUT-pending", createdAt: now - 60 * 60 * 1000 }),
-    ],
+    now, staleAfterMs: 300000,
+    payouts: [payout({ payoutId: "fresh", createdAt: now - 1 }), payout({ payoutId: "ok" }),
+      payout({ payoutId: "pending" }), payout({ payoutId: "bad" }), payout({ payoutId: "unreadable" })],
     providerFor: (view) => {
-      if (view.payoutId === "PAYOUT-fresh") throw new Error("must not be queried");
-      if (view.payoutId === "PAYOUT-ok") return { kind: "ok", status: "SUCCESSFUL", amount: 120000 };
-      if (view.payoutId === "PAYOUT-flag") return { kind: "ok", status: "SUCCESSFUL", amount: 1 };
-      return { kind: "ok", status: "PENDING" };
+      if (view.payoutId === "fresh" || view.payoutId === "unreadable") throw Error("provider unavailable");
+      if (view.payoutId === "pending") return observation({ status: "PENDING" });
+      if (view.payoutId === "bad") return observation({ amount: 1 });
+      return observation();
     },
   });
-
-  assert.equal(report.checked, 3);
-  assert.equal(report.settled, 1);
-  assert.equal(report.flagged, 1);
+  assert.equal(report.checked, 4);
+  assert.equal(report.flagged, 2);
   assert.equal(report.unchanged, 1);
-  assert.equal(report.creditedUgx, 120000);
-  assert.equal(report.unreadable, 0);
-  assert.ok(!report.items.some((item) => item.payoutId === "PAYOUT-fresh"));
-});
-
-test("reconciliation report: an unreadable provider is counted, not guessed", () => {
-  const report = buildReconciliationReport({
-    now: 10_000_000,
-    staleAfterMs: 0,
-    payouts: [payout()],
-    providerFor: () => {
-      throw new Error("boom");
-    },
-  });
   assert.equal(report.unreadable, 1);
   assert.equal(report.settled, 0);
-  assert.equal(report.items[0].action, "UNREADABLE");
+  assert.equal(report.creditedUgx, 0);
+  assert.ok(!report.items.some((item) => item.payoutId === "fresh"));
+  assert.match(reportLine(report), /settled=0/);
 });
 
-test("reconciliation report: the log line is a summary and never contains a phone number", () => {
-  const report = buildReconciliationReport({
-    now: 10_000_000,
-    staleAfterMs: 0,
-    payouts: [payout()],
-    providerFor: () => ({ kind: "ok", status: "SUCCESSFUL", amount: 120000 }),
-  });
-  const line = reportLine(report);
-  assert.match(line, /checked=1/);
-  assert.match(line, /settled=1/);
-  assert.doesNotMatch(line, /\+?\d{12}/);
+test("invalid timestamps do not make historical payouts look fresh", () => {
+  for (const createdAt of [undefined, null, 0, NaN, Infinity, "10000"]) {
+    const report = buildReconciliationReport({ now: 10000, staleAfterMs: 100, payouts: [payout({ createdAt })], providerFor: () => observation() });
+    assert.equal(report.checked, 1);
+    assert.equal(report.flagged, 1);
+  }
 });

@@ -3,8 +3,9 @@
  * VC-06: heuristic schema and source checks, not proof of money-flow correctness.
  * Checks money-shaped columns against an explicit legacy REAL allowlist and
  * reports direct Kotlin member accesses to legacy balance fields in all source layers.
- * It cannot detect SQL reads, reflection, aliases, indirect flows or validate semantics.
- * A separate review and tests of cashout authorization remain necessary.
+ * It also flags named legacy balance references in literal Room @Query SQL, except one exact
+ * historical setter. It cannot detect SELECT *, dynamic/raw SQL, reflection, aliases, indirect
+ * flows or validate semantics. A separate review and cashout authorization tests remain necessary.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -157,6 +158,26 @@ export function auditMirrorReaders(files, mirrors = DISPLAY_MIRRORS) {
   return problems;
 }
 
+// The exact legacy setter is documented but is not evidence of a ledger mirror. Do not grant a
+// file-wide exemption: another query in this DAO must still be checked. This scans literal Room
+// @Query strings only; SELECT * and raw/dynamic SQL can still expose the columns indirectly.
+export function auditMirrorLiteralQueries(files) {
+  const problems = [];
+  const legacySetter = "UPDATE user_profiles SET walletBalanceDisplay = :newBalance, updatedAtTimestamp = :timestamp WHERE id = :userId";
+  const query = /@Query\s*\(\s*(?:"""([\s\S]*?)"""|"((?:\\.|[^"\\])*)")\s*\)/g;
+  const field = /\bwalletBalance(?:Display)?\b/i;
+  for (const [file, text] of Object.entries(files)) {
+    const source = stripComments(text);
+    for (const match of source.matchAll(query)) {
+      const sql = match[1] ?? match[2];
+      if (field.test(sql) && sql !== legacySetter) {
+        problems.push(`legacy balance named in Room @Query in ${file}; review the data flow`);
+      }
+    }
+  }
+  return problems;
+}
+
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, entry.name);
@@ -238,6 +259,25 @@ function selftest() {
   if (auditMirrorReaders({ "app/src/main/java/com/example/data/repository/X.kt": "row.walletBalance" }, ["t.walletBalance"]).length === 0) {
     throw new Error("selftest: data-layer member access was not reported");
   }
+  const setter = '@Query("UPDATE user_profiles SET walletBalanceDisplay = :newBalance, updatedAtTimestamp = :timestamp WHERE id = :userId")';
+  if (auditMirrorLiteralQueries({ "dao.kt": setter }).length !== 0) {
+    throw new Error("selftest: exact documented legacy setter was rejected");
+  }
+  for (const source of [
+    '@Query("SELECT walletBalanceDisplay FROM user_profiles WHERE id = :id")',
+    '@Query("SELECT id FROM user_profiles WHERE walletBalanceDisplay > 0")',
+    '@Query("UPDATE user_profiles SET walletBalanceDisplay = walletBalanceDisplay + :delta")',
+    '@Query("""SELECT `walletBalance` FROM user_profiles""")',
+    setter + '\n@Query("SELECT walletBalanceDisplay FROM user_profiles")',
+  ]) {
+    if (auditMirrorLiteralQueries({ "dao.kt": source }).length === 0) {
+      throw new Error("selftest: named Room SQL balance reference was not detected");
+    }
+  }
+  if (auditMirrorLiteralQueries({ "dao.kt": '// @Query("SELECT walletBalance FROM users")' }).length !== 0) {
+    throw new Error("selftest: commented-out query was incorrectly flagged");
+  }
+
   if (auditSchema(schema([{ columnName: "budget", affinity: "NUMERIC" }]), { "t.budget": "legacy" }).length === 0) {
     throw new Error("selftest: a changed allowlisted affinity was not reported");
   }
@@ -247,7 +287,7 @@ function selftest() {
   }
 
   console.log(
-    "Money-representation selftest passed: schema version drift, unclassified REAL/TEXT fields, affinity drift, stale allowlist and direct member access in UI/data fixtures detected."
+    "Money-representation selftest passed: schema version drift, unclassified REAL/TEXT fields, affinity drift, stale allowlist, direct member access and named literal Room SQL references detected."
   );
 }
 
@@ -263,7 +303,7 @@ if (process.argv.includes("--selftest")) {
   for (const file of walk("app/src/main")) files[file] = fs.readFileSync(file, "utf8");
 
   const databaseSource = fs.readFileSync("app/src/main/java/com/example/data/db/AppDatabase.kt", "utf8");
-  const problems = [...auditSchemaVersion(schema, databaseSource), ...auditSchema(schema), ...auditMirrorReaders(files)];
+  const problems = [...auditSchemaVersion(schema, databaseSource), ...auditSchema(schema), ...auditMirrorReaders(files), ...auditMirrorLiteralQueries(files)];
   if (problems.length > 0) {
     console.error(`Money-representation check failed (${problems.length} problem(s)):`);
     for (const problem of problems) console.error(`  - ${problem}`);
@@ -272,7 +312,7 @@ if (process.argv.includes("--selftest")) {
 
   console.log(
     `Money-representation check passed: schema v${schema.version}; money-shaped columns are ` +
-      `INTEGER or allowlisted REAL. No direct walletBalance / walletBalanceDisplay member access found in scanned Kotlin files. ` +
-      `This heuristic does not prove money flow or detect SQL reads.`
+      `INTEGER or allowlisted REAL. No direct walletBalance / walletBalanceDisplay member access or named literal Room SQL references found, except the exact legacy setter. ` +
+      `This heuristic does not prove money flow and misses SELECT *, dynamic and raw SQL.`
   );
 }

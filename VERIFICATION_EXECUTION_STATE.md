@@ -487,3 +487,14 @@ PR #47 was merged as `3aebe60d` after Android CI 45154619426 and backend CI 4515
 `80a9bc6`. R04 remains incomplete and unapproved. Subsequent local cancellation changes check the
 bounded wallet ledger before and after release and reserve space for that release; tests need CI.
 They do not establish provenance or implement reconciliation.
+
+R04 continuation: PR #48 head `8b8b815` passed Android CI 45157124258 and backend CI 45157124156;
+PR #48 merged as `2a54d5b`. The scheduled payout sweep is now made inert independently of the payout
+enable switch, and its unwired offline triage cannot settle or credit based on incomplete provider
+evidence. Local TypeScript build/coverage passed 345/345; expanded emulator tests need CI. This is
+containment, not operational reconciliation or a provider settlement claim. R04 remains unapproved.
+
+PR #49 head `7bc2ed2` passed backend CI 45162566803 and Android CI 45162566827. Further work extends
+the money guard to named legacy balance references in literal Room queries with a narrowly scoped
+existing-setter exception. Normal/selftest pass locally; CI and independent review remain required.
+SELECT *, raw/dynamic SQL and indirect entity flows remain outside this heuristic. R04 stays open.
