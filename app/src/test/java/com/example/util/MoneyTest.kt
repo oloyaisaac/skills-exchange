@@ -69,6 +69,8 @@ class MoneyTest {
         assertEquals("1.00", Money.format(100))
         assertEquals("12,345.67", Money.format(1_234_567))
         assertEquals("-12,345.67", Money.format(-1_234_567))
+        assertEquals("-92,233,720,368,547,758.08", Money.format(Long.MIN_VALUE))
+        assertEquals("92,233,720,368,547,758.07", Money.format(Long.MAX_VALUE))
         assertEquals("UGX 12,345.67", Money.formatUgx(1_234_567))
     }
 

@@ -877,3 +877,17 @@ Android CI is required. The limit deliberately makes larger cases unavailable ra
 them. It does not reconstruct history, authenticate evidence, authorize a correction, or prove that
 an empty recovery table means no historical data was lost. A separately designed scalable, authorized
 reconciliation workflow remains open. R04 has not been independently approved.
+
+### Exported-version migration entry coverage and formatting edge
+
+An R04 test now creates representative databases from each exported legacy schema v27 through v33,
+opens them through the complete remaining production migration chain and checks parent relationships,
+wallet quarantine, quote/dispute typed recovery and foreign-key integrity. It covers representative
+REAL and BLOB originals, not every possible record or earlier unexported version. Android CI is
+required. This adds migration evidence without fabricating already lost amounts or claiming a real
+device was examined.
+
+`Money.format` previously applied `abs` to the full `Long`, which overflows on `Long.MIN_VALUE`.
+It now takes the absolute value only after dividing into whole and fractional units, with tests for
+both Long extremes. This is a display correction, not authorization or settlement evidence. The
+remaining REAL fields and authorized recovery remain open, and R04 still requires independent review.

@@ -578,3 +578,8 @@ proof that missing historical evidence can be recovered. R04 remains unapproved;
 The user states they have permission for the Uganda administrative-unit dataset; its document and
 specific redistribution terms have not been reviewed. The handoff records that statement without
 claiming verified rights. No dataset is bundled and no later reviewer is opened.
+
+R04 continuation adds representative migration entry fixtures for each exported legacy version
+v27–v33, checking typed money recovery, parent relationships and foreign keys, and fixes Long.MIN_VALUE
+formatting overflow with boundary tests. Android CI required. These changes neither recover missing
+history nor convert the remaining REAL money fields. R04 is not approved and R05 remains closed.

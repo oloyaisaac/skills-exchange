@@ -117,6 +117,63 @@ class DatabaseMigrationChainTest {
     }
 
     @Test
+    fun `each exported legacy entry version preserves related money records and recovery`() = runBlocking {
+        for (version in 27..33) {
+            context.deleteDatabase(dbName)
+            val file = context.getDatabasePath(dbName)
+            file.parentFile?.mkdirs()
+            val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
+            raw.setForeignKeyConstraintsEnabled(true)
+            installSchema(raw, version)
+            raw.version = version
+            insertV29Fixture(raw, "user_profiles", mapOf("id" to "'owner'", "phoneNumber" to "'unique'"), version)
+            insertV29Fixture(raw, "service_providers", mapOf("id" to "'provider'"), version)
+            insertV29Fixture(raw, "job_posts", mapOf("id" to "'job'", "assignedProviderId" to "'provider'"), version)
+            val walletAmount = if (version == 27) mapOf("amount" to "1.125") else mapOf("amountMinor" to "113")
+            insertV29Fixture(raw, "wallet_ledger", mapOf("id" to "'entry'", "workerId" to "'owner'", "entryType" to "'CREDIT'") + walletAmount, version)
+            val quoteAmount = if (version <= 30) mapOf("totalQuote" to "1.125", "status" to "'PENDING'")
+                else mapOf("totalQuoteMinor" to "113", "status" to if (version >= 32) "'AMOUNT_REVIEW_REQUIRED'" else "'PENDING'")
+            insertV29Fixture(raw, "job_quotes", mapOf("id" to "'quote'", "jobId" to "'job'", "workerId" to "'provider'") + quoteAmount, version)
+            if (version >= 32) {
+                insertV29Fixture(raw, "quote_amount_recovery", mapOf("quoteId" to "'quote'", "valueType" to "'blob'", "originalBlob" to "X'00FF'", "originalStatus" to "'PENDING'"), version)
+            }
+            val disputeAmount = if (version <= 32) mapOf("resolutionAmount" to "1.125") else mapOf("resolutionAmountMinor" to "NULL")
+            insertV29Fixture(raw, "disputes", mapOf("id" to "'dispute'", "jobId" to "'job'", "status" to "'RESOLVED'") + disputeAmount, version)
+            if (version >= 33) {
+                insertV29Fixture(raw, "dispute_amount_recovery", mapOf("disputeId" to "'dispute'", "valueType" to "'blob'", "originalBlob" to "X'00FF'"), version)
+            }
+            raw.close()
+
+            db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+                .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
+            val migrated = db!!.openHelper.writableDatabase
+            assertEquals("v$version", 34, migrated.version)
+            assertNotNull("v$version job", db!!.jobPostDao().getJobById("job"))
+            assertNotNull("v$version provider", db!!.serviceProviderDao().getProviderById("provider"))
+            assertEquals("v$version quarantine", 1, db!!.walletRecoveryDao().countQuarantine("owner"))
+            assertEquals(1, db!!.walletLedgerDao().countEntries("owner"))
+            if (version == 27) assertEquals(1.125, db!!.walletRecoveryDao().getRecoveryRecords("owner").single().originalReal!!, 0.0)
+            val quote = db!!.jobQuoteDao().getQuoteById("quote")!!
+            when {
+                version <= 30 -> {
+                    assertEquals("AMOUNT_REVIEW_REQUIRED", quote.status)
+                    assertEquals(1.125, db!!.jobQuoteDao().getAmountRecovery("quote")!!.originalReal!!, 0.0)
+                }
+                version == 31 -> assertEquals(113L, quote.totalQuoteMinor)
+                else -> assertArrayEquals(byteArrayOf(0, -1), db!!.jobQuoteDao().getAmountRecovery("quote")!!.originalBlob)
+            }
+            val dispute = db!!.disputeDao().getDisputeById("dispute")!!
+            assertEquals(null, dispute.resolutionAmountMinor)
+            val recovery = db!!.disputeDao().getAmountRecovery("dispute")!!
+            if (version <= 32) assertEquals(1.125, recovery.originalReal!!, 0.0)
+            else assertArrayEquals(byteArrayOf(0, -1), recovery.originalBlob)
+            migrated.query("PRAGMA foreign_key_check").use { assertEquals("v$version foreign keys", 0, it.count) }
+            db!!.close()
+            db = null
+        }
+    }
+
+    @Test
     fun `a v11 database migrates to the current version and keeps its data`() {
         installV11Baseline()
         db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
