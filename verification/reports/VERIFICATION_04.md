@@ -465,3 +465,74 @@ This is defense in depth for currently disabled collection initiation, not a saf
 cannot find historical attempts whose job binding is missing or wrong, prevent old-version writers
 from bypassing the reservation, establish provider outcomes, or resolve existing reservations. R04
 remains unapproved and independent review and CI are required.
+
+### Legacy fee-ledger validation and product-policy mismatch
+
+The existing legacy `JobMoney.split`, backend quote validation and fee ledger add 10% of labour to
+the customer's total; the legacy fee ledger also treats the worker payout as the entire labour
+component. This conflicts with the owner's later product decision: deduct a 10% platform fee from
+labour (5% commission and 5% app/maintenance), not from materials or as a customer surcharge.
+For example, labour 100,000 and worker-supplied materials 40,000 should produce a customer total of
+140,000, a platform fee of 10,000 and a worker entitlement of 130,000 before separately accounted
+provider charges, subject to the final payment arrangement. The existing implementation does not
+implement this policy. Do not re-enable payments until quotes, UI, stored records, server validation,
+ledger, cash-job fee handling and payouts agree and are independently tested. Rounding and the split
+of a fee that cannot be divided into equal whole-shilling parts need an explicit decision.
+
+This continuation hardens only the *legacy* fee-ledger validator: it rejects negative or unsafe
+integer amounts, invalid currency and overflowing totals, and computes the legacy 10% fee using
+integer quotient/remainder rounding consistently with backend pricing. It corrects an overstatement
+in the source comment: validation is not proof of a collection or payout, and the fee record is not
+atomic with the provider operation. Local functions build and coverage suite passed (334/334),
+including boundary and invalid-input unit tests. This is not implementation of the new product policy,
+historical reconciliation, provider testing, safe payment re-enablement or independent approval.
+
+### Incomplete legacy quote no longer fabricates a fee record
+
+The legacy `validateStoredQuote` previously returned a fabricated successful 1 UGX labour quote when
+no labour field existed. `recordPlatformFee` could therefore build a fee record from invented values
+rather than the actual job. The legacy validator now fails closed when any quoted component is
+missing or null, and rejects nonnumeric component types instead of coercing strings, booleans or
+arrays into money. The fee writer skips such records and logs the incomplete quote; this is an
+availability/evidence-preservation measure, not an automated reconciliation workflow. A source
+comment was corrected: the fee entry is not atomic with the provider request and is not proof of
+settlement. The writer's legacy collection lookup also queries `SUCCESS`, while collection confirmation
+uses `SUCCESSFUL`; the lookup is not reliable provider evidence and requires redesign. This change
+does not fix that lookup or re-enable payout/collection, and it does not implement the new
+deduct-from-worker policy. Local backend build and coverage passed 336/336; emulator and independent
+review remain open. R04 stays unapproved.
+
+### Draft worker-deducted quote arithmetic — not integrated
+
+`functions/src/workerDeductedQuote.ts` contains an isolated, tested calculation for agreed whole-UGX
+labour and materials payable to the worker: customer total is labour plus those materials, the
+platform fee is 10% of labour, and worker entitlement is the customer total less that fee. It
+rejects malformed, negative, fractional and unsafe inputs and addition overflow. Tests cover the
+owner's 100,000/40,000 example, boundary rounding, invariants and large integer values. The total
+fee's half-up rounding follows the old whole-UGX convention provisionally; the owner has not yet
+approved rounding or allocation of an odd shilling between the two 5% fee components.
+
+This is a pure function only, not wired into Android, server job validation, fee ledger, cash jobs,
+collections, payouts or provider calls. It does not decide who supplies materials, calculate inspection
+credits, model provider charges, handle revisions, disputes or refunds, migrate records, validate
+actual agreements or authorize any payment. Legacy customer-surcharge code remains active for quote
+display; payment initiation remains disabled. Backend build and coverage passed locally (340/340).
+A coordinated versioned design, UI and backend integration, provider/legal decisions, CI and separate
+review remain necessary; R04 is not approved.
+
+### Payment screen PIN and misleading status containment
+
+The mobile-money dialog previously said a provider prompt had been dispatched before the request,
+and required a four-digit MoMo PIN entered into the app before invoking collection. The local code
+only used the PIN length and did not pass the PIN to the callback, but asking for it was unsafe and
+falsely implied a provider prompt existed. The proposed Android change removes that input entirely,
+says to enter a provider PIN only in the provider's prompt, and disables and disconnects collection
+initiation in this dialog while the server-side gate remains necessary. It distinguishes the separate
+job doorstep PIN from a mobile-money PIN. It also removes an unsupported insurance/discount claim,
+a nonfunctional milestone option, a fabricated fee/payout/tax breakdown and selected overconfident
+escrow/payout wording. This is targeted UI containment, not a full audit of all screens or proof that
+cash settlement or the new quote policy works. Existing clients and deployments are unaffected.
+
+A Compose regression test and a source-shape check were added; neither Android test has run locally
+because Java/Android tooling is unavailable, and Android CI is required. R04 remains unapproved;
+payment initiation must not be re-enabled based on these changes.

@@ -399,3 +399,32 @@ reservation markers. This is an availability-reducing safeguard, not reconciliat
 resume collections. Local functions build and unit/coverage passed (332/332); the expanded emulator
 test has not been run locally (no Java). Missing/wrong historical job bindings and mixed-version
 writers remain unresolved. R04 remains unapproved and R05 closed.
+
+R04 continuation: the owner selected a 10% deduction from worker labour (5% commission and 5% app
+maintenance), whereas the current client/server pricing and legacy fee ledger add that amount to the
+customer total. This is an open product/payment-integrity blocker, not yet implemented. The legacy
+fee-ledger validator now rejects negative, unsafe, overflowed or wrong-currency entries and matches
+integer pricing rounding; this does not prove collection or safe payout and does not implement the new
+policy. Local functions build/coverage passed 334/334. Real payment initiation remains disabled,
+independent R04 review remains outstanding and R05 stays closed.
+
+Further R04 continuation removes a fabricated 1 UGX successful quote for legacy jobs with missing
+labour: incomplete or nonnumeric stored quote components now fail fee-record validation instead of
+being synthesized/coerced. The old fee writer skips these cases; no reconciliation is performed. Its
+collection lookup uses `SUCCESS` while confirmation uses `SUCCESSFUL`, so the lookup cannot establish
+provider settlement and still needs redesign. Local functions build/coverage passed 336/336. Payment
+initiation remains disabled, fee policy is not yet updated, and R04 remains unapproved.
+
+R04 continuation added an isolated, tested draft calculation for a 10% deduction from labour, with
+worker-payable materials excluded from the fee. It is not wired to any production workflow and does
+not replace the legacy customer-surcharge quote. Half-up rounding is provisional and the 5%/5%
+allocation of odd shillings remains undecided. Local functions build/coverage passed 340/340. No
+payments are re-enabled; migrations, synchronized UI/server/ledger and payment workflows, provider
+and legal evidence, CI and independent R04 review remain open.
+
+R04 continuation identified an unsafe Android payment dialog asking users for their mobile-money PIN
+and claiming a provider prompt was dispatched before initiation. The proposed UI removes that PIN
+input, disables/disconnects the dialog's collection request, clarifies the separate doorstep PIN, and
+removes selected unsupported protection, fee and payout claims. This is targeted UI containment only;
+other screens and old deployed clients are not proven safe. Added Compose/source tests await Android
+CI (no local Java/Android SDK). The backend gate remains necessary; R04 stays unapproved.

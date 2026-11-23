@@ -28,8 +28,11 @@ const requireWholeShillings = (value: number, field: string): number => {
 };
 
 export function computeQuote(laborTotal: unknown, materialsSubtotal: unknown): Quote {
-  const labor = Number(laborTotal);
-  const materials = Number(materialsSubtotal ?? 0);
+  if (typeof laborTotal !== "number" || typeof materialsSubtotal !== "number") {
+    throw new Error("Quote components must be numeric UGX amounts");
+  }
+  const labor = laborTotal;
+  const materials = materialsSubtotal;
   if (!Number.isFinite(labor) || labor <= 0) throw new Error("laborTotal must be positive");
   if (!Number.isFinite(materials) || materials < 0) throw new Error("materialsSubtotal must be >= 0");
   requireWholeShillings(labor, "laborTotal");
@@ -51,12 +54,14 @@ export function computeQuote(laborTotal: unknown, materialsSubtotal: unknown): Q
 export type QuoteCheck = { ok: true; quote: Quote } | { ok: false; message: string };
 
 /**
- * Validates the quote stored on a job document. Jobs created before the quote fields existed are
- * accepted for backwards compatibility; any job that HAS the fields must agree with them exactly.
+ * Validate a complete legacy customer-surcharge quote. Missing fields are not a zero-value quote:
+ * callers need a real persisted split before they can record a fee. This formula is legacy and
+ * does not implement the owner's worker-deducted fee policy or authorize payment execution.
  */
 export function validateStoredQuote(job: QuoteInput | undefined): QuoteCheck {
-  if (!job || job.laborTotal == null) {
-    return { ok: true, quote: computeQuote(1, 0) };
+  if (!job || job.laborTotal == null || job.materialsSubtotal == null ||
+      job.platformFee == null || job.grandTotal == null) {
+    return { ok: false, message: "Stored quote is incomplete; fee recording needs reconciliation." };
   }
   let expected: Quote;
   try {
@@ -64,10 +69,10 @@ export function validateStoredQuote(job: QuoteInput | undefined): QuoteCheck {
   } catch (e: any) {
     return { ok: false, message: `Stored quote is invalid: ${e?.message || e}` };
   }
-  const stored = {
-    platformFee: Number(job.platformFee),
-    grandTotal: Number(job.grandTotal),
-  };
+  if (typeof job.platformFee !== "number" || typeof job.grandTotal !== "number") {
+    return { ok: false, message: "Stored quote amounts must be numeric UGX values." };
+  }
+  const stored = { platformFee: job.platformFee, grandTotal: job.grandTotal };
   if (stored.platformFee !== expected.platformFee) {
     return {
       ok: false,
