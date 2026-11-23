@@ -563,3 +563,9 @@ rows as unresolved; wallet DAO transitions and cache clearing also protect both 
 missing-marker and marker-only cases and require Android CI. These checks do not recover historical
 amounts or protect other devices, old clients, raw SQL or uninstall. R04 remains unapproved and R05
 closed pending corrections and independent verification.
+
+User requested the Uganda administrative-unit dataset and its use in the application. Source inspection,
+rights caveat, implementation scope and queued reviewer routing are recorded in
+`verification/reports/UGANDA_ADMIN_UNITS_HANDOFF.md`. The upstream says the data's redistribution
+rights must be confirmed separately from its code's MIT licence. No dataset was bundled and no later
+review was opened; R04 remains current and R05 remains closed.
