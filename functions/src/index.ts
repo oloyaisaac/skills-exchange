@@ -743,11 +743,10 @@ async function creditPayoutEarning(payout: PayoutRecord): Promise<void> {
 }
 
 /**
- * R08-P2-05: record how the collected total was split, once per job.
- *
- * The worker is paid the labour component from escrow; the materials bucket funds the material
- * advance; the platform fee is revenue and never leaves the platform account. The entry is written
- * with `create` so a retried release cannot book the same fee twice.
+ * Legacy fee recording after an attempted release. Its customer-surcharge formula conflicts with
+ * the chosen worker-deducted fee policy and must not be used to resume payments. `create` prevents
+ * duplicate documents, but neither the provider operation nor this write is atomic or proof of
+ * settlement; absent or incomplete quotes are skipped rather than fabricated.
  */
 async function recordPlatformFee(jobId: string, jobData: Record<string, unknown>, payoutId: string): Promise<void> {
   const quote = validateStoredQuote(jobData as { laborTotal?: unknown });

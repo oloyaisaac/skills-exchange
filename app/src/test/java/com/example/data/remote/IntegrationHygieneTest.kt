@@ -43,6 +43,18 @@ class IntegrationHygieneTest {
     }
 
     @Test
+    fun `mobile money dialog does not request provider PIN or initiate payments`() {
+        val source = read("app/src/main/java/com/example/ui/components/EscrowAndProofSheet.kt")
+        val dialog = source.substringAfter("// Mobile money is unavailable.")
+            .substringBefore("// WORKER EMERGENCY ADD-ON DIALOG")
+        assertFalse("provider PIN must never be requested", dialog.contains("OutlinedTextField("))
+        assertFalse("opening the dialog must not imply a prompt was dispatched", dialog.contains("Prompt dispatched"))
+        assertFalse("the unavailable dialog must not initiate collection", dialog.contains("onInitiateMobileMoneyPayment("))
+        assertTrue("the request remains disabled", dialog.contains("enabled = false"))
+        assertTrue("users are warned not to enter their PIN", dialog.contains("never in this app"))
+    }
+
+    @Test
     fun `the seeded demo jobs do not claim an unsupported provider`() {
         val source = read("app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt")
         assertFalse(

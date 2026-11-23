@@ -2,7 +2,9 @@ package com.example.ui
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.data.db.JobPostEntity
 import com.example.ui.components.EscrowAndProofSheet
 import org.junit.Assert.assertTrue
@@ -41,6 +43,29 @@ class EscrowGatingComposeTest {
         materialsCost = 0.0,
         safetyFee = 0.0
     ).apply { escrowStatus = "PROOF_SUBMITTED" }
+
+    @Test
+    fun `mobile money dialog never requests a PIN or starts a payment`() {
+        var initiated = false
+        compose.setContent {
+            EscrowAndProofSheet(
+                job = job().apply { escrowStatus = "QUOTE_PENDING" },
+                onUpdateEscrowStatus = {},
+                onUpdatePhotos = { _, _ -> },
+                onRequestEmergencyAddon = { _, _ -> },
+                onRespondEmergencyAddon = {},
+                onUpdatePaymentChannel = { _, _ -> },
+                onInitiateMobileMoneyPayment = { initiated = true },
+                onDismiss = {}
+            )
+        }
+
+        compose.onNodeWithText("Mobile money payment information").performScrollTo().performClick()
+        compose.onNodeWithText("Enter 4-Digit MoMo PIN to Confirm:").assertDoesNotExist()
+        compose.onNodeWithText("Payments unavailable").assertIsNotEnabled()
+        compose.onNodeWithText("Payments unavailable").performClick()
+        assertTrue("opening or pressing the disabled dialog must not initiate a collection", !initiated)
+    }
 
     @Test
     fun `a failed server release is surfaced to the user`() {

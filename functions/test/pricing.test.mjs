@@ -40,7 +40,7 @@ test("a stored quote that matches the server calculation is accepted", () => {
   assert.equal(validateStoredQuote(quote).ok, true);
 });
 
-test("a lowered fee or total is rejected, and legacy jobs without a quote still pass", () => {
+test("a lowered fee or total is rejected", () => {
   const fee = validateStoredQuote({
     laborTotal: 50000, materialsSubtotal: 15000, platformFee: 1, grandTotal: 70000,
   });
@@ -53,7 +53,30 @@ test("a lowered fee or total is rejected, and legacy jobs without a quote still 
   assert.equal(total.ok, false);
   assert.match(total.message, /total mismatch/i);
 
-  assert.equal(validateStoredQuote({}).ok, true);
+});
+
+test("missing quote components never fabricate a fee ledger quote", () => {
+  const quote = computeQuote(50000, 15000);
+  for (const job of [undefined, {}, ...Object.keys(quote).map(key => {
+    const incomplete = { ...quote };
+    delete incomplete[key];
+    return incomplete;
+  }), { ...quote, materialsSubtotal: null }]) {
+    const result = validateStoredQuote(job);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /incomplete.*reconciliation/i);
+  }
+});
+
+test("stored quote values cannot be manufactured through type coercion", () => {
+  const quote = computeQuote(10, 0);
+  for (const job of [
+    { ...quote, laborTotal: "10" }, { ...quote, materialsSubtotal: false },
+    { ...quote, platformFee: true }, { ...quote, grandTotal: "11" },
+    { ...quote, materialsSubtotal: [] },
+  ]) assert.equal(validateStoredQuote(job).ok, false);
+  assert.throws(() => computeQuote("10", 0), /numeric UGX/);
+  assert.throws(() => computeQuote(10, null), /numeric UGX/);
 });
 
 test("unsafe integer components and overflow totals are rejected", () => {

@@ -5,10 +5,11 @@
 // Android client (an estimate, editable in a modified APK) and never written anywhere, so the books
 // could not answer "how much of this collection was ours?".
 //
-// Every release now writes exactly one immutable `platform_fees/{FEE-<jobId>}` entry that states the
-// split, and `validateFeeLedger` proves the parts add back up to the amount that was actually
-// collected. The worker payout and the material advance draw from the labour and materials buckets;
-// the fee is the platform's revenue and is never paid out.
+// The legacy release path attempts to write `platform_fees/{FEE-<jobId>}` after payout initiation.
+// Its arithmetic validation cannot prove a provider collection or payout happened, and that write is
+// not atomic with provider calls. New outbound payouts are suspended pending a safe redesign. This
+// legacy formula adds the fee to the customer total; it does not implement the product decision to
+// deduct the fee from worker labour. Do not use this validation to enable payments.
 
 import { PLATFORM_FEE_RATE } from "./pricing";
 
@@ -71,24 +72,30 @@ export type FeeLedgerCheck = { ok: true } | { ok: false; message: string };
 /**
  * The split must be internally consistent and must not invent or lose a shilling.
  *
- * This is checked before the entry is written and again by the reconciliation report, so a
- * hand-edited document is detectable rather than authoritative.
+ * The legacy writer calls this before writing, but it does not verify provider results, establish
+ * historical completeness or itself reconcile hand-edited documents.
  */
 export function validateFeeLedger(entry: FeeLedgerEntry): FeeLedgerCheck {
-  const parts = [entry.laborUgx, entry.materialsUgx, entry.platformFeeUgx, entry.grandTotalUgx];
-  if (parts.some((value) => !Number.isInteger(value))) {
-    return { ok: false, message: "Fee ledger amounts must be whole shillings." };
+  const parts = [entry.laborUgx, entry.materialsUgx, entry.platformFeeUgx, entry.grandTotalUgx, entry.workerPayoutUgx];
+  if (entry.currency !== FEE_LEDGER_CURRENCY) {
+    return { ok: false, message: "Fee ledger currency must be UGX." };
+  }
+  if (parts.some((value) => !Number.isSafeInteger(value) || value < 0)) {
+    return { ok: false, message: "Fee ledger amounts must be nonnegative whole shillings within the safe integer range." };
   }
   if (entry.laborUgx <= 0) {
     return { ok: false, message: "Fee ledger has no labour amount." };
   }
-  if (entry.laborUgx + entry.materialsUgx + entry.platformFeeUgx !== entry.grandTotalUgx) {
+  if (entry.materialsUgx > Number.MAX_SAFE_INTEGER - entry.laborUgx ||
+      entry.platformFeeUgx > Number.MAX_SAFE_INTEGER - entry.laborUgx - entry.materialsUgx ||
+      entry.laborUgx + entry.materialsUgx + entry.platformFeeUgx !== entry.grandTotalUgx) {
     return {
       ok: false,
       message: `Fee ledger does not add up: ${entry.laborUgx} + ${entry.materialsUgx} + ${entry.platformFeeUgx} != ${entry.grandTotalUgx}.`,
     };
   }
-  if (entry.platformFeeUgx !== Math.round(entry.laborUgx * PLATFORM_FEE_RATE)) {
+  const expectedFee = Math.floor(entry.laborUgx / 10) + (entry.laborUgx % 10 >= 5 ? 1 : 0);
+  if (entry.platformFeeUgx !== expectedFee) {
     return { ok: false, message: `Platform fee is not the quoted ${PLATFORM_FEE_RATE * 100}% of labour.` };
   }
   if (entry.workerPayoutUgx !== entry.laborUgx) {

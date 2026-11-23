@@ -23,7 +23,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -32,7 +31,6 @@ import com.example.data.db.DisputeReason
 import com.example.data.remote.DoorstepPinRules
 import com.example.data.remote.MoMoPaymentPhase
 import com.example.data.remote.MoMoPaymentUiState
-import com.example.data.remote.mayInitiateMoMoPayment
 import com.example.ui.a11y.announcementLiveRegion
 import com.example.ui.a11y.describeState
 import com.example.ui.a11y.emergencyLiveRegion
@@ -98,8 +96,6 @@ fun EscrowAndProofSheet(
     var activeRegion by remember { mutableStateOf(CurrencyRegion.currentRegion) }
 
     var showUssdPushModal by remember { mutableStateOf(false) }
-    var pinCode by remember { mutableStateOf("") }
-    var pinError by remember { mutableStateOf("") }
 
     var doorstepPinInput by remember { mutableStateOf("") }
     var doorstepPinError by remember { mutableStateOf("") }
@@ -124,7 +120,7 @@ fun EscrowAndProofSheet(
     var beforePhoto by remember { mutableStateOf(job.beforePhotoUrl ?: "img_before_leak") }
     var afterPhoto by remember { mutableStateOf(job.afterPhotoUrl ?: "") }
 
-    var paymentTrustMode by remember { mutableStateOf("FULL_ESCROW") } // "FULL_ESCROW", "MILESTONE_SPLIT", "CASH_SETTLEMENT"
+    var paymentTrustMode by remember { mutableStateOf("FULL_ESCROW") } // mobile-money or cash agreement
 
     val isLaborOnly = job.materialsProvidedBy == "RESIDENT" || job.materialsProvidedBy == "NONE_NEEDED"
     val currentGrandTotal = if (job.emergencyAddonStatus == "APPROVED") {
@@ -226,13 +222,13 @@ fun EscrowAndProofSheet(
                     Icon(imageVector = Icons.Default.VerifiedUser, contentDescription = "Security", tint = SignalBlueDark)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "🛡️ Platform Safety Guarantee & Repeat Customer Discount",
+                            text = "Payment information",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = SignalBlueDark
                         )
                         Text(
-                            text = "Jobs transacted on-platform are protected by pre-authorization escrow & property insurance. Repeat hires enjoy a ~3% loyalty rate!",
+                            text = "Mobile-money payments and payouts are currently unavailable. Do not enter your mobile-money PIN in this app.",
                             fontSize = 10.sp,
                             color = SignalBlueDark.copy(alpha = 0.9f)
                         )
@@ -661,7 +657,7 @@ fun EscrowAndProofSheet(
 
                     if (job.isDoorstepVerified) {
                         Text(
-                            text = "✅ Doorstep PIN verified by the server. Resident & worker confirmed physically present on site.",
+                            text = "Doorstep PIN verified by the server. This alone does not prove physical presence.",
                             fontSize = 11.sp,
                             color = IndustrialEmeraldDark,
                             fontWeight = FontWeight.SemiBold
@@ -690,7 +686,7 @@ fun EscrowAndProofSheet(
                                             doorstepPinError = ""
                                         }
                                     },
-                                    placeholder = { Text("Enter 4-Digit PIN", fontSize = 11.sp) },
+                                    placeholder = { Text("Enter doorstep PIN, not MoMo PIN", fontSize = 11.sp) },
                                     modifier = Modifier.weight(1f),
                                     singleLine = true,
                                     shape = RoundedCornerShape(6.dp)
@@ -853,120 +849,23 @@ fun EscrowAndProofSheet(
                 }
             }
 
-            // ITEMIZATION AUDIT & TAX RESERVE LEDGER
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Slate100,
-                border = androidx.compose.foundation.BorderStroke(1.dp, Slate300),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp)
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(imageVector = Icons.Default.ReceiptLong, contentDescription = "Ledger", tint = Slate700, modifier = Modifier.size(16.dp))
-                        Text(text = "Itemized Financial Audit Ledger & Tax Reserve", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate900)
-                    }
-
-                    // PAY-005: Itemized 5% worker commission, 5% app fee, 10% total deductions, and net payout
-                    val workerCommission = job.laborTotal * 0.05
-                    val appPlatformFee = job.laborTotal * 0.05
-                    val totalPlatformDeductions = workerCommission + appPlatformFee
-                    val netWorkerPayout = (job.laborTotal + job.materialsSubtotal - workerCommission).coerceAtLeast(0.0)
-                    val taxReserve = job.grandTotal * 0.02
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(text = "Job Gross Escrow Amount", fontSize = 10.sp, color = Slate600)
-                        Text(text = CurrencyRegion.format(job.grandTotal, activeRegion), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate900)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(text = "Worker-Side Commission (5%)", fontSize = 10.sp, color = Slate600)
-                        Text(text = "-${CurrencyRegion.format(workerCommission, activeRegion)}", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Slate800)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(text = "App / Platform Fee (5%)", fontSize = 10.sp, color = Slate600)
-                        Text(text = CurrencyRegion.format(appPlatformFee, activeRegion), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Slate800)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(text = "Total Platform Deductions (10%)", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Slate700)
-                        Text(text = CurrencyRegion.format(totalPlatformDeductions, activeRegion), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate900)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(text = "Worker Net Direct Payout", fontSize = 10.sp, color = Slate600)
-                        Text(text = CurrencyRegion.format(netWorkerPayout, activeRegion), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(text = "Local Tax Reserve (2% URA/KRA Withholding)", fontSize = 10.sp, color = Slate600)
-                        Text(text = CurrencyRegion.format(taxReserve, activeRegion), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = SignalBlueDark)
-                    }
-                }
-            }
+            // Existing quotes still use the legacy customer-surcharge formula. Do not present a
+            // calculated payout, booked fee or tax reserve until the new policy is implemented.
+            Text(
+                text = "Fee and payout breakdown is unavailable while the payment policy is being updated.",
+                fontSize = 11.sp,
+                color = Slate700,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
 
             // SECTION 3: Neutral Vault & Payment Trust Mode Selector
             Text(
-                text = "NEUTRAL ESCROW VAULT & PAYMENT TRUST OPTIONS",
+                text = "PAYMENT OPTIONS",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 0.5.sp,
                 color = Slate500
             )
-
-            // 3-Step Interactive Neutral Vault Workflow Card
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Slate100,
-                border = androidx.compose.foundation.BorderStroke(1.dp, Slate300),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp)
-            ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(imageVector = Icons.Default.Security, contentDescription = "Vault", tint = SignalBlueDark, modifier = Modifier.size(16.dp))
-                        Text(text = "How Neutral Escrow Protects Your Money", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate800)
-                    }
-
-                    // 3-step visual workflow pills
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = SignalBlueLight,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(text = "1. Locked in Vault", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = SignalBlueDark)
-                                Text(text = "0 paid to worker", fontSize = 8.sp, color = Slate600)
-                            }
-                        }
-                        Text(text = "➔", fontSize = 10.sp, color = Slate400, modifier = Modifier.padding(horizontal = 2.dp))
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = AmberUrgentLight,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(text = "2. Work Inspected", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = AmberUrgent)
-                                Text(text = "Before/After proof", fontSize = 8.sp, color = Slate600)
-                            }
-                        }
-                        Text(text = "➔", fontSize = 10.sp, color = Slate400, modifier = Modifier.padding(horizontal = 2.dp))
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = IndustrialEmeraldLight,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(text = "3. You Approve", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = IndustrialEmeraldDark)
-                                Text(text = "Instant release", fontSize = 8.sp, color = Slate600)
-                            }
-                        }
-                    }
-                }
-            }
 
             // Payment Trust Mode Options Toggle
             Column(
@@ -975,11 +874,10 @@ fun EscrowAndProofSheet(
                     .padding(top = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(text = "Select Payment Trust Option:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate700)
+                Text(text = "Select payment option:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate700)
 
                 val modes = listOf(
-                    Triple("FULL_ESCROW", "🔒 Standard Escrow (100% Locked)", "Highest protection. Money stays in vault until you inspect."),
-                    Triple("MILESTONE_SPLIT", "⚡ 2-Stage Milestone", "Lock 10% commitment deposit to start + 90% when worker arrives."),
+                    Triple("FULL_ESCROW", "Mobile money (unavailable)", "Payment integration is not available yet."),
                     Triple("CASH_SETTLEMENT", "💵 Post-Job Cash Settlement", "Pay cash directly after completion (No automated dispute guarantee).")
                 )
 
@@ -1030,7 +928,7 @@ fun EscrowAndProofSheet(
                         Column {
                             Text(text = "⚠️ Cash Settlement Disclaimer", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = AmberUrgent)
                             Text(
-                                text = "Funds will not be held in platform vault. Escrow dispute protection & insurance guarantees do not apply to direct cash.",
+                                text = "Cash is paid directly between customer and worker; the platform does not confirm that cash was paid.",
                                 fontSize = 10.sp,
                                 color = AmberUrgent
                             )
@@ -1141,9 +1039,8 @@ fun EscrowAndProofSheet(
             when (job.escrowStatus) {
                 "QUOTE_PENDING", "DEPOSIT_PROMPTED" -> {
                     val actionButtonLabel = when (paymentTrustMode) {
-                        "MILESTONE_SPLIT" -> "Lock Stage 1 Transport Deposit (${CurrencyRegion.format(currentGrandTotal * 0.10, activeRegion)})"
-                        "CASH_SETTLEMENT" -> "Confirm Cash Settlement on Arrival"
-                        else -> "Secure Funds in Neutral Vault (${CurrencyRegion.format(currentGrandTotal, activeRegion)})"
+                        "CASH_SETTLEMENT" -> "Record cash payment agreement"
+                        else -> "Mobile money payment information"
                     }
 
                     Button(
@@ -1191,7 +1088,7 @@ fun EscrowAndProofSheet(
                                 color = Slate800
                             )
                             Text(
-                                text = "No money is held by the platform on this job. Pay the worker in cash on arrival.",
+                                text = "Cash payment agreement recorded. This does not confirm that cash has been paid.",
                                 fontSize = 11.sp,
                                 color = Slate600
                             )
@@ -1224,7 +1121,7 @@ fun EscrowAndProofSheet(
                                 Icon(imageVector = Icons.Default.CheckCircle, contentDescription = "Locked", tint = IndustrialEmeraldDark)
                                 Column {
                                     Text(text = "Escrow Funds Locked!", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
-                                    Text(text = "${CurrencyRegion.format(job.grandTotal, activeRegion)} held safely. Worker may begin labor.", fontSize = 11.sp, color = IndustrialEmeraldDark)
+                                    Text(text = "A locked status is recorded. Payment history may require reconciliation.", fontSize = 11.sp, color = IndustrialEmeraldDark)
                                 }
                             }
                         }
@@ -1428,8 +1325,8 @@ fun EscrowAndProofSheet(
                             ) {
                                 Icon(imageVector = Icons.Default.Verified, contentDescription = "Released", tint = IndustrialEmeraldDark)
                                 Column {
-                                    Text(text = "✅ Escrow Released & Payout Dispatched!", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
-                                    Text(text = "Funds sent to ${job.assignedProviderName ?: "Worker"} via Mobile Money.", fontSize = 11.sp, color = IndustrialEmeraldDark)
+                                    Text(text = "Release recorded — payout needs review", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
+                                    Text(text = "A release record does not confirm that the worker received payment.", fontSize = 11.sp, color = IndustrialEmeraldDark)
                                 }
                             }
                         }
@@ -1461,76 +1358,22 @@ fun EscrowAndProofSheet(
         }
     }
 
-    // MOBILE MONEY PAYMENT MODAL (PAY-002: trusted backend flow)
-    // The modal no longer funds escrow locally: confirming initiates the server-side
-    // collection and the modal renders the backend's provider-verified state.
+    // Mobile money is unavailable. The status of an existing attempt may still be displayed;
+    // opening this dialog must neither ask for a provider PIN nor initiate a new collection.
     if (showUssdPushModal) {
         AlertDialog(
             onDismissRequest = { showUssdPushModal = false },
             containerColor = Slate900,
             titleContentColor = Color.White,
             textContentColor = Slate300,
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MtnYellow
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PhoneAndroid,
-                            contentDescription = "MoMo",
-                            tint = MtnDark,
-                            modifier = Modifier
-                                .padding(6.dp)
-                                .size(20.dp)
-                        )
-                    }
-                    Text(text = "Mobile Money USSD Prompt", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                }
-            },
+            title = { Text(text = "Mobile money payment", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = Slate800,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "📲 USSD Push Prompt dispatched to $phoneNumber:\n'Authorize locking ${CurrencyRegion.format(job.grandTotal, activeRegion)} in Skills Exchange Escrow?'",
-                            fontSize = 12.sp,
-                            color = Color.White,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-
-                    Text(text = "Enter 4-Digit MoMo PIN to Confirm:", fontSize = 12.sp, color = Slate300)
-
-                    OutlinedTextField(
-                        value = pinCode,
-                        onValueChange = {
-                            if (it.length <= 4) {
-                                pinCode = it
-                                pinError = ""
-                            }
-                        },
-                        placeholder = { Text("****", color = Slate500) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = MtnYellow,
-                            unfocusedBorderColor = Slate600
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        text = "If a payment request is available, your mobile-money provider may send an authorization prompt. Enter your PIN only in your provider's prompt, never in this app. No prompt has been sent by opening this screen.",
+                        fontSize = 12.sp,
+                        color = Color.White
                     )
-
-                    if (pinError.isNotBlank()) {
-                        Text(text = pinError, fontSize = 11.sp, color = AmberUrgent)
-                    }
 
                     // PAY-002: provider-verified state from the trusted backend only.
                     mobileMoneyPaymentState?.let { state ->
@@ -1566,17 +1409,8 @@ fun EscrowAndProofSheet(
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        if (pinCode.length == 4) {
-                            // PAY-002: initiate the TRUSTED server-side collection. Escrow
-                            // locks only after the backend confirms the provider reports
-                            // SUCCESSFUL — never from this click or a local 202.
-                            onInitiateMobileMoneyPayment(phoneNumber)
-                        } else {
-                            pinError = "Please enter a valid 4-digit PIN."
-                        }
-                    },
-                    enabled = mayInitiateMoMoPayment(mobileMoneyPaymentState),
+                    onClick = {},
+                    enabled = false, // Temporary client-side gate; the backend must also remain disabled.
                     colors = ButtonDefaults.buttonColors(containerColor = MtnYellow, contentColor = MtnDark),
                     shape = RoundedCornerShape(6.dp)
                 ) {
@@ -1586,7 +1420,7 @@ fun EscrowAndProofSheet(
                             MoMoPaymentPhase.SUCCESSFUL -> "Paid — Escrow Locked"
                             MoMoPaymentPhase.FAILED -> "Payment needs review"
                             MoMoPaymentPhase.NEEDS_ATTENTION -> "Status needs review"
-                            null -> "Confirm PIN & Send Payment Request"
+                            null -> "Payments unavailable"
                         },
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
@@ -1687,7 +1521,7 @@ fun EscrowAndProofSheet(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Describe the defect or unfinished labor. Funds will remain securely locked in escrow while platform arbitration reviews before & after photos.",
+                        text = "Describe the defect or unfinished work. Payment status and any refund require review.",
                         fontSize = 11.sp,
                         color = Slate600
                     )

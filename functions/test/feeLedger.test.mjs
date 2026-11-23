@@ -52,6 +52,24 @@ test("fee ledger: a tampered total, fee or payout is rejected", () => {
   assert.equal(noLabour.ok, false);
 });
 
+test("fee ledger: rejects negative, unsafe, overflowed and wrong-currency amounts", () => {
+  const base = buildFeeLedger({ jobId: "j", quote: QUOTE, now: 1 });
+  for (const bad of [
+    { ...base, currency: "USD" },
+    { ...base, materialsUgx: -1, grandTotalUgx: base.grandTotalUgx - base.materialsUgx - 1 },
+    { ...base, workerPayoutUgx: -1 },
+    { ...base, laborUgx: Number.MAX_SAFE_INTEGER + 1 },
+    { ...base, materialsUgx: Number.MAX_SAFE_INTEGER },
+    { ...base, platformFeeUgx: Infinity },
+  ]) assert.equal(validateFeeLedger(bad).ok, false);
+});
+
+test("fee ledger: large odd labour uses the same integer rounding as pricing", () => {
+  const quote = computeQuote(8_000_000_000_000_005, 0);
+  assert.equal(quote.platformFee, 800_000_000_000_001);
+  assert.equal(validateFeeLedger(buildFeeLedger({ jobId: "large", quote, now: 1 })).ok, true);
+});
+
 test("fee ledger: platform revenue is the sum of the fee buckets", () => {
   const entries = [
     buildFeeLedger({ jobId: "a", quote: computeQuote(100000, 0), now: 1 }),
