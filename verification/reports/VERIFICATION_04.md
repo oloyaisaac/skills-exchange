@@ -665,3 +665,17 @@ active withdrawal in a wallet also fails closed before retry or creation. Tests 
 lifecycle entry, unexpected reserve ID and multiple active withdrawals. These conservative checks
 can make historical or mirrored rows unavailable; they do not validate provenance or repair records.
 The new tests require CI.
+
+PR #47 merge head `80a9bc6` passed Android CI 45154619426 and backend CI 45154619648, including
+Firestore emulators. PR #47 was merged as `3aebe60d`; this is not an independent R04 pass.
+
+### Local cancellation and bounded ledger integrity
+
+Cancellation previously verified the particular reserve but could add a RELEASE even when the
+rest of that wallet's bounded ledger was already inconsistent, or the resulting balance overflowed.
+The local transaction now checks the complete bounded wallet ledger before and after release, and
+requires room for the extra entry within the 500-row bound. It still checks the globally linked
+withdrawal lifecycle and preserves ownership, quarantine and PENDING-state gates. New tests cover
+orphaned releases, post-release overflow, the 499/500 boundary and concurrent cancellation; Android
+CI is required. Refusal makes some wallets unavailable until authoritative reconciliation and does
+not prove ledger provenance, reconcile old data, enable payments or protect old clients.

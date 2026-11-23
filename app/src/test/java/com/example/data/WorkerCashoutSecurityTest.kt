@@ -335,6 +335,49 @@ class WorkerCashoutSecurityTest {
     }
 
     @Test
+    fun cancellationRejectsInconsistentLedgerAndReleaseOverflowWithoutWrites() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        val created = repository.requestWorkerCashoutInternal(10.0, momo, "key", workerA) as CashoutRequestResult.RequestRecorded
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("orphan", workerA, "RELEASE", 1, "missing"))
+        assertTrue(repository.cancelWorkerWithdrawalInternal(created.withdrawalId, workerA) is WithdrawalCancelResult.NeedsReconciliation)
+        assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(created.withdrawalId)!!.status)
+        assertEquals(3, db.walletLedgerDao().countEntries(workerA))
+        db.openHelper.writableDatabase.execSQL("DELETE FROM wallet_ledger WHERE id = 'orphan'")
+        db.openHelper.writableDatabase.execSQL("UPDATE wallet_ledger SET amountMinor = ? WHERE id = 'credit'", arrayOf(Long.MAX_VALUE))
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("extra-credit", workerA, "CREDIT", 1_000))
+        assertEquals(Long.MAX_VALUE, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.cancelWorkerWithdrawalInternal(created.withdrawalId, workerA) is WithdrawalCancelResult.NeedsReconciliation)
+        assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(created.withdrawalId)!!.status)
+        assertEquals(3, db.walletLedgerDao().countEntries(workerA))
+    }
+
+    @Test
+    fun cancellationReservesSpaceForReleaseWithinBoundedHistory() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        val created = repository.requestWorkerCashoutInternal(10.0, momo, "key", workerA) as CashoutRequestResult.RequestRecorded
+        for (i in 1..498) db.walletLedgerDao().insertEntry(WalletLedgerEntity("extra-$i", workerA, "ADJUSTMENT", 0))
+        assertEquals(500, db.walletLedgerDao().countEntries(workerA))
+        assertTrue(repository.cancelWorkerWithdrawalInternal(created.withdrawalId, workerA) is WithdrawalCancelResult.NeedsReconciliation)
+        assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(created.withdrawalId)!!.status)
+        assertEquals(500, db.walletLedgerDao().countEntries(workerA))
+        db.openHelper.writableDatabase.execSQL("DELETE FROM wallet_ledger WHERE id = 'extra-498'")
+        assertTrue(repository.cancelWorkerWithdrawalInternal(created.withdrawalId, workerA) is WithdrawalCancelResult.Success)
+        assertEquals(500, db.walletLedgerDao().countEntries(workerA))
+        assertEquals(10_000L, repository.getAvailableWalletBalanceMinorFor(workerA))
+    }
+
+    @Test
+    fun concurrentCancellationsReleaseReservationOnlyOnce() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        val created = repository.requestWorkerCashoutInternal(10.0, momo, "key", workerA) as CashoutRequestResult.RequestRecorded
+        val results = (1..8).map { async(Dispatchers.IO) { repository.cancelWorkerWithdrawalInternal(created.withdrawalId, workerA) } }.awaitAll()
+        assertEquals(1, results.count { it is WithdrawalCancelResult.Success })
+        assertTrue(results.all { it is WithdrawalCancelResult.Success || it is WithdrawalCancelResult.InvalidState })
+        assertEquals(3, db.walletLedgerDao().countEntries(workerA))
+        assertEquals(10_000L, repository.getAvailableWalletBalanceMinorFor(workerA))
+    }
+
+    @Test
     fun failedWithdrawal_releasesReservation() = runBlocking {
         credit(workerA, 100.0, "c1")
         repository.requestWorkerCashoutInternal(60.0, momo, "k1", workerA)
