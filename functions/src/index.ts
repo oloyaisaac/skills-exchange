@@ -1,4 +1,5 @@
 import { reserveCollectionTransaction } from "./collectionReservation";
+import { validateNewReconciliationCase, validateEvidenceFingerprint } from "./reconciliationCase";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
 import { commitSuccessfulConfirmation } from "./confirmationSuccess";
 /**
@@ -2026,6 +2027,69 @@ function authorizeAdmin(context: functions.https.CallableContext): string {
   return caller.value;
 }
 
+
+/**
+ * Open an immutable investigation placeholder. This does not access the named subject, validate
+ * evidence, modify a wallet or payment, clear quarantine, or issue a provider request. The same
+ * random request ID is idempotent only for identical input by the same authenticated admin.
+ */
+export const openReconciliationCase = functions.runWith(callable()).https.onCall(async (data, context) => {
+  const actor = authorizeAdmin(context);
+  if (!isFreshAuth(context.auth?.token?.auth_time, Date.now())) {
+    throw new functions.https.HttpsError("failed-precondition", "Recent administrator authentication required.");
+  }
+  const input = validateNewReconciliationCase(data);
+  if (!input) throw new functions.https.HttpsError("invalid-argument", "Invalid reconciliation case request.");
+  const ref = db.collection("reconciliation_cases").doc(input.requestId);
+  return db.runTransaction(async tx => {
+    const previous = await tx.get(ref);
+    if (previous.exists) {
+      const stored = previous.data();
+      if (stored?.openedBy !== actor || stored?.subjectType !== input.subjectType ||
+          stored?.subjectId !== input.subjectId || stored?.reason !== input.reason ||
+          stored?.status !== "AWAITING_EVIDENCE") {
+        throw new functions.https.HttpsError("already-exists", "Request ID is already in use.");
+      }
+      return { caseId: input.requestId, status: "AWAITING_EVIDENCE", created: false };
+    }
+    tx.create(ref, {
+      schemaVersion: 1, subjectType: input.subjectType, subjectId: input.subjectId,
+      reason: input.reason, status: "AWAITING_EVIDENCE", openedBy: actor,
+      openedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return { caseId: input.requestId, status: "AWAITING_EVIDENCE", created: true };
+  });
+});
+
+/** Record an asserted fingerprint only. It is not verified evidence or permission to settle. */
+export const recordReconciliationEvidenceFingerprint = functions.runWith(callable()).https.onCall(async (data, context) => {
+  const actor = authorizeAdmin(context);
+  if (!isFreshAuth(context.auth?.token?.auth_time, Date.now())) {
+    throw new functions.https.HttpsError("failed-precondition", "Recent administrator authentication required.");
+  }
+  const input = validateEvidenceFingerprint(data);
+  if (!input) throw new functions.https.HttpsError("invalid-argument", "Invalid evidence fingerprint request.");
+  const caseRef = db.collection("reconciliation_cases").doc(input.caseId);
+  const evidenceRef = caseRef.collection("evidence_fingerprints").doc(input.requestId);
+  return db.runTransaction(async tx => {
+    const [caseSnap, evidenceSnap] = await tx.getAll(caseRef, evidenceRef);
+    if (!caseSnap.exists || caseSnap.get("schemaVersion") !== 1 || caseSnap.get("status") !== "AWAITING_EVIDENCE") {
+      throw new functions.https.HttpsError("failed-precondition", "Case is unavailable for evidence intake.");
+    }
+    if (evidenceSnap.exists) {
+      const stored = evidenceSnap.data();
+      if (stored?.recordedBy !== actor || stored?.sourceType !== input.sourceType || stored?.sha256 !== input.sha256) {
+        throw new functions.https.HttpsError("already-exists", "Request ID is already in use.");
+      }
+      return { caseId: input.caseId, fingerprintId: input.requestId, created: false };
+    }
+    tx.create(evidenceRef, {
+      schemaVersion: 1, sourceType: input.sourceType, sha256: input.sha256, recordedBy: actor,
+      recordedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return { caseId: input.caseId, fingerprintId: input.requestId, created: true };
+  });
+});
 
 /**
  * ADMIN-002: Get Pending Verification Queue

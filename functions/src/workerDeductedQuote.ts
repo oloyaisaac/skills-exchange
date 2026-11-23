@@ -6,15 +6,21 @@
  * payable to the worker belong here; customer-supplied materials must be excluded by the caller.
  * Provider charges, inspections, revisions, disputes and partial refunds are not modeled.
  *
- * Until the owner approves a rounding policy, half-up rounding of the total 10% fee is provisional
- * and mirrors the existing whole-UGX quote convention. No 5%+5% allocation is computed: dividing an
- * odd shilling between those buckets requires a separate accounting decision.
+ * The owner chose the recommended total-fee rounding and assigned an odd shilling to maintenance.
+ * We interpret the recommended rule as the draft's existing half-up whole-UGX rounding. Compute the
+ * combined 10% once, then split it: commission gets the lower half and maintenance gets the rest.
+ * This policy identifier does not version or migrate any persisted agreement.
  */
+export const WORKER_DEDUCTED_QUOTE_POLICY = "worker-deducted-v1" as const;
+
 export interface WorkerDeductedQuote {
+  policyVersion: typeof WORKER_DEDUCTED_QUOTE_POLICY;
   laborUgx: number;
   materialsPayableUgx: number;
   customerTotalUgx: number;
   platformFeeUgx: number;
+  commissionUgx: number;
+  maintenanceUgx: number;
   workerEntitlementUgx: number;
 }
 
@@ -30,11 +36,16 @@ export function calculateWorkerDeductedQuote(laborUgx: unknown, materialsPayable
   }
   const platformFeeUgx = Math.floor(laborUgx / 10) + (laborUgx % 10 >= 5 ? 1 : 0);
   const customerTotalUgx = laborUgx + materialsPayableUgx;
+  const commissionUgx = Math.floor(platformFeeUgx / 2);
+  const maintenanceUgx = platformFeeUgx - commissionUgx;
   return {
+    policyVersion: WORKER_DEDUCTED_QUOTE_POLICY,
     laborUgx,
     materialsPayableUgx,
     customerTotalUgx,
     platformFeeUgx,
+    commissionUgx,
+    maintenanceUgx,
     workerEntitlementUgx: customerTotalUgx - platformFeeUgx,
   };
 }

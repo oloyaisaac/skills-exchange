@@ -98,12 +98,43 @@ test.beforeEach(async () => {
     await setDoc(doc(db, "materialAdvances", JOB), { jobId: JOB, requestedBy: OWNER, workerId: WORKER, advanceAmount: 20000, status: "PENDING" });
     await setDoc(doc(db, "platform_fees", "FEE-1"), { jobId: JOB, platformFeeUgx: 5000 });
     await setDoc(doc(db, "reconciliation_reports", "r1"), { checked: 1 });
+    await setDoc(doc(db, "reconciliation_cases", "case1"), { status: "AWAITING_EVIDENCE", openedBy: ADMIN });
+    await setDoc(doc(db, "reconciliation_cases", "case1", "evidence_fingerprints", "e1"), { sha256: "a".repeat(64) });
     await setDoc(doc(db, "jobs", JOB, "messages", "m1"), { senderId: OWNER, senderName: "Owner", body: "hi" });
   });
 });
 
 const as = (uid, token) => env.authenticatedContext(uid, token).firestore();
 const anon = () => env.unauthenticatedContext().firestore();
+
+test("reconciliation cases require fresh admin reads and are client-immutable", async () => {
+  const caseDoc = (db) => doc(db, "reconciliation_cases", "case1");
+  await assertFails(getDoc(caseDoc(anon())));
+  await assertFails(getDoc(caseDoc(as(OWNER, freshAuth()))));
+  await assertSucceeds(getDoc(caseDoc(as(ADMIN, adminAuth()))));
+  const evidenceDoc = (db) => doc(db, "reconciliation_cases", "case1", "evidence_fingerprints", "e1");
+  await assertFails(getDoc(evidenceDoc(anon())));
+  await assertFails(getDoc(evidenceDoc(as(OWNER, freshAuth()))));
+  await assertSucceeds(getDoc(evidenceDoc(as(ADMIN, adminAuth()))));
+  for (const token of [{ admin: true }, { admin: true, auth_time: nowSeconds() - 3600 },
+    { admin: true, auth_time: nowSeconds() + 120 }, { admin: true, auth_time: "not-a-time" }]) {
+    const db = as(ADMIN, token);
+    await assertFails(getDoc(caseDoc(db)));
+    await assertFails(getDoc(evidenceDoc(db)));
+    await assertFails(getDocs(collection(db, "reconciliation_cases")));
+    await assertFails(getDocs(collection(db, "reconciliation_cases", "case1", "evidence_fingerprints")));
+  }
+  await assertSucceeds(getDocs(collection(as(ADMIN, adminAuth()), "reconciliation_cases")));
+  await assertSucceeds(getDocs(collection(as(ADMIN, adminAuth()), "reconciliation_cases", "case1", "evidence_fingerprints")));
+  for (const client of [as(OWNER, freshAuth()), as(ADMIN, adminAuth())]) {
+    await assertFails(setDoc(doc(client, "reconciliation_cases", "case1", "evidence_fingerprints", "new"), { sha256: "fake" }));
+    await assertFails(updateDoc(evidenceDoc(client), { sha256: "fake" }));
+    await assertFails(deleteDoc(evidenceDoc(client)));
+    await assertFails(setDoc(doc(client, "reconciliation_cases", "new"), { status: "APPROVED" }));
+    await assertFails(updateDoc(caseDoc(client), { status: "APPROVED" }));
+    await assertFails(deleteDoc(caseDoc(client)));
+  }
+});
 
 // ---------------------------------------------------------------- public reads (REM-010)
 

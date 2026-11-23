@@ -55,6 +55,20 @@ class IntegrationHygieneTest {
     }
 
     @Test
+    fun `wallet surfaces do not infer held or released money from local job totals`() {
+        val sheet = read("app/src/main/java/com/example/ui/components/AccountCenterSheets.kt")
+            .substringAfter("fun EscrowWalletSheet(").substringBefore("/** AUDIT FIX (M1)")
+        val drawer = read("app/src/main/java/com/example/ui/components/NavigationDrawer.kt")
+        val dashboard = read("app/src/main/java/com/example/ui/components/FreelancerDashboardView.kt")
+        assertTrue(sheet.contains("unavailable pending reconciliation"))
+        assertFalse(sheet.contains("grandTotal"))
+        assertFalse(drawer.contains("Escrow held:"))
+        assertFalse(dashboard.contains("releasedJobs.sumOf"))
+        assertFalse(dashboard.contains("pendingEscrowJobs.sumOf"))
+        assertTrue(dashboard.contains("Awaiting reconciliation"))
+    }
+
+    @Test
     fun `collection status and payout gates do not call older handlers`() {
         val source = read("app/src/main/java/com/example/data/remote/FirebaseService.kt")
         for (name in listOf("createMoMoCollection", "getMoMoCollectionStatus", "releaseEscrowToWorker")) {

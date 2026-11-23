@@ -498,3 +498,31 @@ PR #49 head `7bc2ed2` passed backend CI 45162566803 and Android CI 45162566827. 
 the money guard to named legacy balance references in literal Room queries with a narrowly scoped
 existing-setter exception. Normal/selftest pass locally; CI and independent review remain required.
 SELECT *, raw/dynamic SQL and indirect entity flows remain outside this heuristic. R04 stays open.
+
+R04 continuation: the owner chose recommended fee rounding and allocated an odd fee shilling to
+maintenance. The isolated quote draft applies half-up total rounding and a maintenance-favoring split;
+D-2026-11-19-3 records that interpretation. It remains unwired and does not change the legacy policy.
+No authoritative historical wallet evidence was identified; quarantine remains in place. R04 is not
+approved and R05 remains closed.
+
+R04 continuation adds a server-side admin/fresh-auth investigation intake for wallet and payment
+cases, with transactional idempotency and client-immutable rules. It merely records AWAITING_EVIDENCE;
+it does not validate evidence, mutate balances or clear local quarantine. Local backend build/coverage
+passed 348/348; emulator and rules tests need CI. Trusted evidence, privacy/retention, authorized
+resolution, actual reconciliation and independent review remain open. R05 remains closed.
+
+R04 continuation: draft investigation cases can record an admin-asserted document fingerprint with
+fresh authentication, client-write denial and retry checks. A fingerprint is not source verification
+or settlement evidence and causes no money or quarantine change. Local backend build/coverage passed
+349/349; emulator and rules CI required. Evidence custody, provenance, privacy, audit, adjudication,
+actual recovery and separate R04 review remain open; R05 remains closed.
+
+R04 continuation: draft investigation case and fingerprint reads now require a fresh administrator
+claim in Firestore rules, including list access; added rules tests require emulator CI. Admin SDK
+access, privacy/retention, evidence provenance and authorized resolution are not addressed by this
+rule. R04 remains unapproved.
+
+R04 continuation removes unsupported released-earnings and held-escrow totals derived from Room job
+statuses in the worker dashboard, drawer and wallet sheet. Those surfaces show amounts unavailable;
+history labels stored totals as unverified. Android tests require CI. This does not reconcile balances,
+protect old clients or prove every payment-facing surface safe. R04 remains unapproved.

@@ -710,3 +710,73 @@ constraint and does not close VC-05/06.
 
 PR #49 head `7bc2ed2` passed backend CI 45162566803 and Android CI 45162566827. The payout sweep
 and triage changes remain unmerged and are not an operational reconciliation process.
+
+### Worker-deducted fee rounding and split (draft only)
+
+The owner selected recommended rounding and assigned an odd shilling to maintenance. We interpret
+"recommended" as the draft's existing half-up rounding of the total 10% labour fee. The isolated
+`worker-deducted-v1` calculation now divides that rounded total, assigning the extra shilling to
+maintenance (UGX 105 labour → UGX 11 fee → UGX 5 commission + UGX 6 maintenance). Tests cover
+boundaries, 10,000 labour amounts, materials exclusion and integer limits. Decision D-2026-11-19-3
+records the interpretation. It is still not integrated or persisted and existing customer-surcharge
+paths remain unchanged. This does not authorize payment or establish provider/legal suitability.
+
+The owner did not identify a trusted historical source when asked. No records have been inspected
+outside the repository, changed, reset or unquarantined. A safe recovery process cannot infer historical
+balances from a user report or the limited server statement; it remains blocked on reliable evidence.
+
+### Authorized reconciliation intake (investigation only)
+
+An `openReconciliationCase` callable now creates an AWAITING_EVIDENCE investigation placeholder
+for a wallet, collection, payout or refund. A verified admin claim and recent authentication are
+required; a constrained UUID retry token, exact validated envelope, server-derived actor and server
+timestamp are recorded transactionally. Concurrent identical retries by the same actor reuse one
+case; changed payload or actor fails. Firestore rules allow admin reads but deny all client writes.
+The callable does not verify subject existence, receive or certify evidence, contact a provider,
+change any money record or touch device-local quarantine. A case is not approval or proof of funds.
+The case subject ID can be sensitive, admin reads do not require fresh auth, and Admin SDK writers are
+not constrained by client rules. Retention/privacy controls, evidence provenance, investigator UI,
+authorized review and resolution, reliable audit controls, migration/unquarantine safeguards and
+provider reconciliation remain unimplemented. No deployed behavior is claimed.
+
+Local backend build and 348/348 coverage tests passed. Added handler emulator tests cover auth,
+freshness, changed retries, concurrent creation and unchanged money; rules tests cover read/write
+isolation. They require CI. R04 remains open and must be independently reviewed; these tests are not
+real-provider or historical-wallet evidence.
+
+### Evidence fingerprint intake (not evidence verification)
+
+The draft adds an admin/fresh-auth callable for a SHA-256 fingerprint and a declared source category
+under an AWAITING_EVIDENCE case. A transaction creates one immutable-to-clients record per UUID;
+identical retries by the same actor are idempotent, and conflicting retries fail. The case and money
+records are not changed, and no original document is uploaded, fetched or stored by this endpoint.
+Firestore rules restrict reads to admins and deny all client writes. Backend tests exercise validation,
+concurrent retries, missing cases, authorization and unchanged money; rules tests cover the nested
+records. Local backend build/coverage passed 349/349. Emulator and rules tests need CI.
+
+A hash and caller-declared source type do not establish authenticity, completeness, ownership or
+settlement, and the system cannot independently reproduce the hash without the original document.
+Hashes and case identifiers may themselves be sensitive. Retention, secure source custody, trusted
+provenance, admin read auditing, malicious Admin SDK writes, authorized adjudication, transaction
+reconciliation and local unquarantine remain unresolved. This records an assertion only and is not
+an approved or complete recovery workflow. No real records were examined or modified.
+
+### Investigation read freshness
+
+The draft Firestore rules now require both the admin claim and recent authentication for direct case
+and fingerprint reads, including list queries. The window matches the callable's five-minute age and
+60-second future-skew bound. New rules tests cover anonymous, non-admin, missing, stale, malformed and
+future authentication as well as fresh admin access and client write denial. Emulator CI is required.
+This does not audit reads, constrain Admin SDK access or settle privacy, retention and evidence custody.
+
+### Local job totals are not verified balances or payout evidence
+
+The worker dashboard previously summed `job.grandTotal` for completed and in-progress jobs and
+labeled those totals released earnings and pending escrow. The wallet sheet and navigation drawer
+also presented local job totals/statuses as held or paid funds and claimed settlement to a registered
+number. These Room fields do not establish provider settlement, verified balance, or worker net pay.
+The affected dashboard and wallet surfaces now show amounts unavailable pending reconciliation; the
+history sheet labels stored totals as not verified payments or earnings. Tests cover these surfaces,
+with Android CI required. This is targeted display containment, not a complete audit of every payment
+claim, a wallet recovery, a fee-policy integration or independent R04 approval. Old installed clients
+remain unchanged until a coordinated release, which has not occurred.
