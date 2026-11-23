@@ -2895,6 +2895,8 @@ class SkillsExchangeRepository(
         object AmountExceedsAvailable : CashoutRequestResult()
         object DestinationNotSet : CashoutRequestResult()
         object DestinationInvalid : CashoutRequestResult()
+        /** The same retry key was used for a different amount or destination. */
+        object IdempotencyConflict : CashoutRequestResult()
         object NeedsReconciliation : CashoutRequestResult()
         /** The bounded local history is incomplete or inconsistent; do not calculate a balance. */
         object LocalHistoryUnavailable : CashoutRequestResult()
@@ -3102,10 +3104,37 @@ class SkillsExchangeRepository(
             }
             val withdrawals = db.walletWithdrawalDao().getWithdrawalsForWorker(uid)
             if (withdrawals.any { WithdrawalStatus.fromValue(it.status) == null }) return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
+            if (withdrawals.count { WithdrawalStatus.fromValue(it.status) in ACTIVE_WITHDRAWAL_STATUSES } > 1) {
+                return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
+            }
+            // Duplicate legacy keys make a retry ambiguous even if one row happens to match.
+            if (withdrawals.count { it.idempotencyKey == key } > 1) return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
+            val entries = db.walletLedgerDao().getEntriesForWorker(uid)
+                .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
+            val availableMinor = checkedAvailableBalanceMinor(entries) ?: return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
             val existing = withdrawals.map { WithdrawalSnapshot(it.id, it.workerId, it.amountMinor, it.status, it.idempotencyKey) }
             when (val idem = evaluateCashoutIdempotency(existing, key)) {
                 is CashoutIdempotencyOutcome.ReuseExisting -> {
                     val reused = withdrawals.first { it.id == idem.withdrawalId }
+                    val retriedAmount = Money.toMinorUnits(amount)
+                        ?: return@withTransaction CashoutRequestResult.InvalidAmount
+                    if (retriedAmount <= 0L) return@withTransaction CashoutRequestResult.InvalidAmount
+                    if (destinationMomoNumber.isBlank()) return@withTransaction CashoutRequestResult.DestinationNotSet
+                    val retriedDestination = normalizeMomoDestination(destinationMomoNumber)
+                        ?: return@withTransaction CashoutRequestResult.DestinationInvalid
+                    if (reused.amountMinor != retriedAmount || reused.destinationMomoNumber != retriedDestination) {
+                        return@withTransaction CashoutRequestResult.IdempotencyConflict
+                    }
+                    // Match the cancellation guard across all owners, not just this wallet's
+                    // ledger. Otherwise a foreign or extra lifecycle row can go unnoticed.
+                    if (WithdrawalStatus.fromValue(reused.status) in ACTIVE_WITHDRAWAL_STATUSES) {
+                        val reserve = db.walletLedgerDao().getWithdrawalEntries(reused.id).singleOrNull()
+                        if (reserve == null || reserve.id != "led_${reused.id}_reserve" ||
+                            reserve.workerId != uid || reserve.entryType != LedgerEntryType.RESERVE.value ||
+                            reserve.amountMinor != reused.amountMinor) {
+                            return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
+                        }
+                    }
                     return@withTransaction CashoutRequestResult.RequestRecorded(reused.id, reused.status)
                 }
                 is CashoutIdempotencyOutcome.ActiveWithdrawalExists -> {
@@ -3115,9 +3144,6 @@ class SkillsExchangeRepository(
                 CashoutIdempotencyOutcome.Proceed -> Unit
             }
             val requestedMinor = Money.toMinorUnits(amount) ?: return@withTransaction CashoutRequestResult.InvalidAmount
-            val entries = db.walletLedgerDao().getEntriesForWorker(uid)
-                .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
-            val availableMinor = checkedAvailableBalanceMinor(entries) ?: return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
             val validation = validateCashoutRequest(requestedMinor, destinationMomoNumber, availableMinor)
             val valid = validation as? CashoutRequestValidation.Valid
                 ?: return@withTransaction when ((validation as CashoutRequestValidation.Invalid).reason) {
@@ -3192,10 +3218,23 @@ class SkillsExchangeRepository(
 
         // 5. Apply the transition + release the reservation ATOMICALLY.
         val now = System.currentTimeMillis()
-        var quarantined = false
+        var needsReconciliation = false
         db.runInTransaction {
             if (db.walletRecoveryDao().countQuarantineSync(uid) > 0) {
-                quarantined = true
+                needsReconciliation = true
+                return@runInTransaction
+            }
+            // Server-wallet mirrors can have a PENDING row without a local RESERVE. Never turn
+            // such a row, or a malformed lifecycle, into a credit. Re-read under the write lock.
+            val current = db.walletWithdrawalDao().getWithdrawalByIdSync(withdrawalId)
+            val entries = db.walletLedgerDao().getWithdrawalEntriesSync(withdrawalId)
+            val reserve = entries.singleOrNull()
+            if (current == null || current.workerId != uid || current.status != WithdrawalStatus.PENDING.value ||
+                current.amountMinor != withdrawal.amountMinor || current.amountMinor <= 0L ||
+                reserve == null || reserve.id != "led_${withdrawalId}_reserve" ||
+                reserve.workerId != uid || reserve.entryType != LedgerEntryType.RESERVE.value ||
+                reserve.amountMinor != current.amountMinor) {
+                needsReconciliation = true
                 return@runInTransaction
             }
             val updated = db.walletWithdrawalDao().transitionStatusSync(
@@ -3221,7 +3260,7 @@ class SkillsExchangeRepository(
             }
         }
 
-        return if (quarantined) WithdrawalCancelResult.NeedsReconciliation else WithdrawalCancelResult.Success
+        return if (needsReconciliation) WithdrawalCancelResult.NeedsReconciliation else WithdrawalCancelResult.Success
     }
 
     // ==================== R08-P2-02: SERVER-AUTHORITATIVE WALLET ====================
@@ -3257,13 +3296,14 @@ class SkillsExchangeRepository(
         outcome.getOrNull()?.let { accepted ->
             try {
                 val uid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-                if (uid != null && db.walletRecoveryDao().countQuarantine(uid) == 0) {
+                val amountMinor = serverUgxToMinorOrNull(accepted.amountUgx)
+                if (uid != null && amountMinor != null && db.walletRecoveryDao().countQuarantine(uid) == 0) {
                     val now = System.currentTimeMillis()
                     db.walletWithdrawalDao().insertWithdrawal(
                         WalletWithdrawalEntity(
                             id = accepted.withdrawalId,
                             workerId = uid,
-                            amountMinor = accepted.amountUgx * 100,
+                            amountMinor = amountMinor,
                             destinationMomoNumber = "",
                             status = WithdrawalStatus.PENDING.value,
                             idempotencyKey = requestId,
@@ -3279,11 +3319,11 @@ class SkillsExchangeRepository(
         return outcome
     }
 
-    /** Cancel a cashout the server has not yet handed to the payment provider. */
+    /** Cashout cancellation is disabled until provider outcomes can be reconciled safely. */
     suspend fun cancelServerWalletCashout(requestId: String): Result<Unit> =
         serverWallet.cancelCashout(requestId)
 
-    /** R08-P2-07: provider-verified refund status for a job's refund. */
+    /** Refund status lookup is disabled because older servers may mutate escrow using the wrong reference. */
     suspend fun getServerRefundStatus(refundRef: String): Result<ServerRefundStatus> =
         serverWallet.fetchRefundStatus(refundRef)
 

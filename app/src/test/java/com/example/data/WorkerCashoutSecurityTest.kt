@@ -17,6 +17,7 @@ import com.example.data.repository.WalletLedgerEntrySnapshot
 import com.example.data.repository.WithdrawalSnapshot
 import com.example.data.repository.WithdrawalTransitionOutcome
 import com.example.data.repository.computeAvailableBalanceMinor
+import com.example.data.repository.checkedAvailableBalanceMinor
 import com.example.data.repository.evaluateWithdrawalTransition
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
@@ -306,6 +307,34 @@ class WorkerCashoutSecurityTest {
     }
 
     @Test
+    fun cancellationDoesNotCreateCreditWithoutOneMatchingLocalReservation() = runBlocking {
+        val id = "WD-server-mirror"
+        val reserveId = "led_${id}_reserve"
+        val variants = listOf(
+            emptyList(),
+            listOf(WalletLedgerEntity(reserveId, workerA, "RESERVE", 4_999, id)),
+            listOf(WalletLedgerEntity(reserveId, workerB, "RESERVE", 5_000, id)),
+            listOf(WalletLedgerEntity(reserveId, workerA, "RESERVE", 5_000, id),
+                WalletLedgerEntity("already-released", workerA, "RELEASE", 5_000, id)),
+            listOf(WalletLedgerEntity(reserveId, workerA, "RESERVE", 5_000, id),
+                WalletLedgerEntity("duplicate-reserve", workerA, "RESERVE", 5_000, id))
+        )
+        for (entries in variants) {
+            db.walletLedgerDao().clearAll()
+            db.walletWithdrawalDao().clearAll()
+            db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
+                id = id, workerId = workerA, amountMinor = 5_000,
+                destinationMomoNumber = "256772198420", status = "PENDING", idempotencyKey = "server"
+            ))
+            entries.forEach { db.walletLedgerDao().insertEntry(it) }
+            val result = repository.cancelWorkerWithdrawalInternal(id, workerA)
+            assertTrue(result is WithdrawalCancelResult.NeedsReconciliation)
+            assertEquals("PENDING", db.walletWithdrawalDao().getWithdrawalById(id)!!.status)
+            assertEquals(entries.size, db.walletLedgerDao().countEntries(workerA) + db.walletLedgerDao().countEntries(workerB))
+        }
+    }
+
+    @Test
     fun failedWithdrawal_releasesReservation() = runBlocking {
         credit(workerA, 100.0, "c1")
         repository.requestWorkerCashoutInternal(60.0, momo, "k1", workerA)
@@ -393,6 +422,90 @@ class WorkerCashoutSecurityTest {
     }
 
     @Test
+    fun retryKeyCannotBeReusedForDifferentAmountOrDestination() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        val first = repository.requestWorkerCashoutInternal(10.0, momo, "retry-key", workerA)
+        assertTrue(first is CashoutRequestResult.RequestRecorded)
+        val same = repository.requestWorkerCashoutInternal(10.0, "+256772198420", "retry-key", workerA)
+        assertEquals((first as CashoutRequestResult.RequestRecorded).withdrawalId,
+            (same as CashoutRequestResult.RequestRecorded).withdrawalId)
+        assertTrue(repository.requestWorkerCashoutInternal(11.0, momo, "retry-key", workerA) is CashoutRequestResult.IdempotencyConflict)
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, "+256700000001", "retry-key", workerA) is CashoutRequestResult.IdempotencyConflict)
+        assertTrue(repository.requestWorkerCashoutInternal(Double.NaN, momo, "retry-key", workerA) is CashoutRequestResult.InvalidAmount)
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, "", "retry-key", workerA) is CashoutRequestResult.DestinationNotSet)
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+        assertEquals(9_000L, repository.getAvailableWalletBalanceMinorFor(workerA) ?: -1L)
+    }
+
+    @Test
+    fun activeRetryRequiresIntactMatchingLocalReservation() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
+            id = "mirrored", workerId = workerA, amountMinor = 1_000,
+            destinationMomoNumber = "256772198420", status = "PENDING", idempotencyKey = "retry"
+        ))
+        suspend fun retry() = repository.requestWorkerCashoutInternal(10.0, momo, "retry", workerA)
+        assertTrue(retry() is CashoutRequestResult.LocalHistoryUnavailable) // no reserve
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("unexpected-id", workerA, "RESERVE", 1_000, "mirrored"))
+        assertTrue(retry() is CashoutRequestResult.LocalHistoryUnavailable) // not the locally created reserve
+        db.openHelper.writableDatabase.execSQL("DELETE FROM wallet_ledger WHERE id = 'unexpected-id'")
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("led_mirrored_reserve", workerA, "RESERVE", 500, "mirrored"))
+        assertTrue(retry() is CashoutRequestResult.LocalHistoryUnavailable) // wrong amount
+        db.openHelper.writableDatabase.execSQL("UPDATE wallet_ledger SET amountMinor = 1000 WHERE id = 'led_mirrored_reserve'")
+        assertTrue(retry() is CashoutRequestResult.RequestRecorded)
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("release", workerA, "RELEASE", 1_000, "mirrored"))
+        assertTrue(retry() is CashoutRequestResult.LocalHistoryUnavailable) // active but released
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(3, db.walletLedgerDao().countEntries(workerA))
+    }
+
+    @Test
+    fun activeRetryRejectsForeignLifecycleRowsAndMultipleActiveWithdrawals() = runBlocking {
+        credit(workerA, 100.0, "credit-a")
+        credit(workerB, 100.0, "credit-b")
+        val first = repository.requestWorkerCashoutInternal(10.0, momo, "retry", workerA) as CashoutRequestResult.RequestRecorded
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("foreign", workerB, "ADJUSTMENT", 0, first.withdrawalId))
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "retry", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertTrue(repository.cancelWorkerWithdrawalInternal(first.withdrawalId, workerA) is WithdrawalCancelResult.NeedsReconciliation)
+        db.openHelper.writableDatabase.execSQL("DELETE FROM wallet_ledger WHERE id = 'foreign'")
+        db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
+            id = "second", workerId = workerA, amountMinor = 500,
+            destinationMomoNumber = "256772198420", status = "PROCESSING", idempotencyKey = "other"
+        ))
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "retry", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "new", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertEquals(2, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(2, db.walletLedgerDao().countEntries(workerA))
+    }
+
+    @Test
+    fun terminalRetryReturnsOriginalStatusRatherThanCreatingANewRequest() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        val created = repository.requestWorkerCashoutInternal(10.0, momo, "retry", workerA) as CashoutRequestResult.RequestRecorded
+        assertTrue(repository.cancelWorkerWithdrawalInternal(created.withdrawalId, workerA) is WithdrawalCancelResult.Success)
+        val retry = repository.requestWorkerCashoutInternal(10.0, momo, "retry", workerA) as CashoutRequestResult.RequestRecorded
+        assertEquals(created.withdrawalId, retry.withdrawalId)
+        assertEquals("CANCELLED", retry.status)
+        assertEquals(1, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(3, db.walletLedgerDao().countEntries(workerA))
+    }
+
+    @Test
+    fun duplicateHistoricalRetryKeysDoNotGuessWhichWithdrawalToReuse() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        for (id in listOf("old-one", "old-two")) {
+            db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
+                id = id, workerId = workerA, amountMinor = 1_000,
+                destinationMomoNumber = "256772198420", status = "CANCELLED", idempotencyKey = "ambiguous"
+            ))
+        }
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "ambiguous", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertEquals(2, db.walletWithdrawalDao().countWithdrawals(workerA))
+        assertEquals(1, db.walletLedgerDao().countEntries(workerA))
+    }
+
+    @Test
     fun sameIdempotencyKeyCanBeUsedByDifferentWorkers() = runBlocking {
         credit(workerA, 100.0, "credit_a")
         credit(workerB, 100.0, "credit_b")
@@ -447,6 +560,22 @@ class WorkerCashoutSecurityTest {
     }
 
     @Test
+    fun orphanedOrMismatchedReservationReleaseMakesBalanceUnavailable() = runBlocking {
+        credit(workerA, 100.0, "credit")
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("orphan", workerA, "RELEASE", 5_000, "wd-missing"))
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "new", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertEquals(0, db.walletWithdrawalDao().countWithdrawals(workerA))
+
+        db.walletLedgerDao().clearAll()
+        credit(workerA, 100.0, "credit")
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("reserve", workerA, "RESERVE", 5_000, "wd-1"))
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity("release", workerA, "RELEASE", 4_999, "wd-1"))
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.requestWorkerCashoutInternal(10.0, momo, "new", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+    }
+
+    @Test
     fun inconsistentOrOverflowingLocalLedgerDoesNotAuthorizeCashout() = runBlocking {
         db.walletLedgerDao().insertEntry(WalletLedgerEntity("max", workerA, "CREDIT", Long.MAX_VALUE))
         db.walletLedgerDao().insertEntry(WalletLedgerEntity("extra", workerA, "CREDIT", 1))
@@ -459,6 +588,22 @@ class WorkerCashoutSecurityTest {
     }
 
     // ---------------------------------------------------------------- PURE CORE
+
+    @Test
+    fun checkedBalanceRequiresMatchingUniqueReservationsAndReleases() {
+        val credit = WalletLedgerEntrySnapshot("CREDIT", 10_000)
+        val reserve = WalletLedgerEntrySnapshot("RESERVE", 5_000, "wd-1")
+        val release = WalletLedgerEntrySnapshot("RELEASE", 5_000, "wd-1")
+        assertEquals(10_000L, checkedAvailableBalanceMinor(listOf(credit, reserve, release)) ?: -1L)
+        for (invalid in listOf(
+            listOf(credit, release),
+            listOf(credit, reserve, release, release),
+            listOf(credit, reserve, reserve),
+            listOf(credit, reserve, release.copy(amountMinor = 4_999)),
+            listOf(credit, reserve.copy(withdrawalId = null)),
+            listOf(credit, reserve.copy(amountMinor = 0))
+        )) assertEquals(null, checkedAvailableBalanceMinor(invalid))
+    }
 
     @Test
     fun availableBalance_mathIsAuditable() {
