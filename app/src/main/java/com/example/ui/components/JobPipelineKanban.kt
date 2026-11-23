@@ -602,6 +602,8 @@ fun QuoteComparisonSheet(
                 quotes.forEach { quote ->
                     val isAccepted = quote.status == "ACCEPTED"
                     val isRejected = quote.status == "REJECTED"
+                    val usableAmount = quote.status != "AMOUNT_REVIEW_REQUIRED" &&
+                        com.example.util.QuoteMoney.isUsable(quote.totalQuoteMinor, quote.proposedRate, quote.proposedHours)
 
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -633,6 +635,7 @@ fun QuoteComparisonSheet(
                                     color = Slate900
                                 )
                                 when {
+                                    quote.status == "AMOUNT_REVIEW_REQUIRED" -> Text("NEEDS REVIEW", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate500)
                                     isAccepted -> Text("ACCEPTED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4CAF50))
                                     isRejected -> Text("DECLINED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE57373))
                                     else -> Text("PENDING", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate500)
@@ -669,15 +672,15 @@ fun QuoteComparisonSheet(
                             ) {
                                 Column {
                                     Text("Rate", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
-                                    Text("UGX ${"%.0f".format(quote.proposedRate)}/hr", fontSize = 12.sp, color = Slate800)
+                                    Text(if (usableAmount) "UGX ${"%.0f".format(quote.proposedRate)}/hr" else "Needs review", fontSize = 12.sp, color = Slate800)
                                 }
                                 Column {
                                     Text("Hours", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
-                                    Text("${quote.proposedHours}hrs", fontSize = 12.sp, color = Slate800)
+                                    Text(if (usableAmount) "${quote.proposedHours}hrs" else "Needs review", fontSize = 12.sp, color = Slate800)
                                 }
                                 Column {
                                     Text("Total", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
-                                    val totalLabel = if (quote.status == "AMOUNT_REVIEW_REQUIRED")
+                                    val totalLabel = if (!usableAmount)
                                         "Amount needs review — request a new quote"
                                     else "UGX ${"%.0f".format(com.example.util.Money.toMajorUnits(quote.totalQuoteMinor))}"
                                     Text(totalLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
@@ -708,6 +711,7 @@ fun QuoteComparisonSheet(
                                     Button(
                                         onClick = { onAcceptQuote(quote.id) },
                                         modifier = Modifier.weight(1f),
+                                        enabled = usableAmount,
                                         shape = RoundedCornerShape(6.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50))
                                     ) {

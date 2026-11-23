@@ -1267,6 +1267,7 @@ class SkillsExchangeRepository(
         object JobMismatch : QuoteResponseResult()
         object NotAuthorized : QuoteResponseResult()
         object QuoteAlreadyTerminal : QuoteResponseResult()
+        object QuoteAmountNeedsReview : QuoteResponseResult()
         object InvalidJobState : QuoteResponseResult()
     }
 
@@ -1425,8 +1426,14 @@ class SkillsExchangeRepository(
             return QuoteResponseResult.InvalidJobState
         }
 
+        if (accept && !com.example.util.QuoteMoney.isUsable(quote.totalQuoteMinor, quote.proposedRate, quote.proposedHours)) {
+            return QuoteResponseResult.QuoteAmountNeedsReview
+        }
         val newStatus = if (accept) "ACCEPTED" else "REJECTED"
-        if (db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus) != 1) {
+        if (db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
+                expectedTotalMinor = quote.totalQuoteMinor, expectedRate = quote.proposedRate,
+                expectedHours = quote.proposedHours) != 1) {
+            // A competing writer, quarantine or changed amount invalidates the earlier read.
             return QuoteResponseResult.QuoteAlreadyTerminal
         }
 

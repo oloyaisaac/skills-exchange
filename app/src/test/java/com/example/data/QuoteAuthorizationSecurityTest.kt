@@ -568,6 +568,37 @@ class QuoteAuthorizationSecurityTest {
     }
 
     @Test
+    fun `legacy invalid quote totals are not accepted or reported as success`() = runBlocking {
+        db.jobPostDao().insertJob(testJob(postedByUid = "uid_client"))
+        for ((index, amount) in listOf(0L, -1L, 9_007_199_254_740_992L).withIndex()) {
+            val id = "invalid_$index"
+            db.jobQuoteDao().insertQuote(testQuote(id = id).copy(totalQuoteMinor = amount))
+            assertEquals(QuoteResponseResult.QuoteAmountNeedsReview,
+                repository.respondToQuoteInternal(id, "job_1", "uid_client", true))
+            assertEquals("PENDING", db.jobQuoteDao().getQuoteById(id)!!.status)
+            assertEquals(amount, db.jobQuoteDao().getQuoteById(id)!!.totalQuoteMinor)
+        }
+        assertTrue(db.notificationDao().getNotificationsForUser("uid_worker").first().isEmpty())
+        // Rejecting an invalid pending quote does not purport to accept its amount.
+        assertEquals(QuoteResponseResult.Success,
+            repository.respondToQuoteInternal("invalid_0", "job_1", "uid_client", false))
+        assertEquals("REJECTED", db.jobQuoteDao().getQuoteById("invalid_0")!!.status)
+    }
+
+    @Test
+    fun `acceptance compare and swap rejects stale quote amount or rate`() = runBlocking {
+        db.jobPostDao().insertJob(testJob(postedByUid = "uid_client"))
+        db.jobQuoteDao().insertQuote(testQuote())
+        assertEquals(0, db.jobQuoteDao().updateQuoteStatus("quote_1", "ACCEPTED",
+            expectedTotalMinor = 4_999_999L, expectedRate = 25_000.0, expectedHours = 2.0))
+        assertEquals(0, db.jobQuoteDao().updateQuoteStatus("quote_1", "ACCEPTED",
+            expectedTotalMinor = 5_000_000L, expectedRate = 24_999.0, expectedHours = 2.0))
+        assertEquals("PENDING", db.jobQuoteDao().getQuoteById("quote_1")!!.status)
+        assertEquals(1, db.jobQuoteDao().updateQuoteStatus("quote_1", "ACCEPTED",
+            expectedTotalMinor = 5_000_000L, expectedRate = 25_000.0, expectedHours = 2.0))
+    }
+
+    @Test
     fun `test 17 legitimate job owner can accept quote`() = runBlocking {
         db.jobPostDao().insertJob(testJob(postedByUid = "uid_client"))
         db.jobQuoteDao().insertQuote(testQuote())

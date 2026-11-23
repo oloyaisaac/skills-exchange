@@ -901,3 +901,18 @@ the full chain and reopens twice, checking preserved typed originals, quarantine
 record counts and foreign keys. Android CI is required. These are transactional failure tests, not
 power-loss/device testing, proof about every legacy value, an authorized reconciliation process or
 independent R04 approval. Previously coerced originals remain unrecoverable locally.
+
+### Fail closed on unusable stored quote amounts
+
+A representable legacy quote total can be zero or negative and remain PENDING after migration; exact
+conversion alone does not make it a valid price. The local acceptance path now rejects non-positive,
+out-of-range or non-round-trippable totals and non-positive/non-finite rate or hours, without changing
+or recomputing the historical values. The conditional status update also binds the amount, rate and
+hours observed during validation so a concurrent change cannot be accepted on stale values. The quote
+sheet labels unusable amounts for review and disables accept. Rejection remains available at the
+repository boundary. Unit, migration, conditional-write and Compose tests require Android CI.
+
+This check does not prove a quote is agreed, that its rate times hours matches its historical total,
+that the user saw the latest version, or that a payment occurred. Other DAO primitives, old clients,
+raw SQL and server writers are not authorization boundaries. The REAL fields and the separate
+historical reconciliation problem remain unresolved. No R04 approval or R05 advancement is implied.

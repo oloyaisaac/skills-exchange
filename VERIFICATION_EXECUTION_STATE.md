@@ -588,3 +588,9 @@ R04 continuation adds failure-injection rollback and repeated-reopen tests for q
 32→33 conversions with BLOB/REAL originals and statuses. Android CI is required. It does not recover
 already lost values, implement authorized reconciliation or independently approve R04; R05 remains
 closed.
+
+R04 continuation rejects unusable local quote totals and rate/hour fields on acceptance, binds the
+validated values into the conditional status update and labels the affected UI for review. Existing
+values are retained without recalculation. Unit, migration, race-condition and Compose tests require
+Android CI. This does not establish historical agreement, comprehensive concurrency safety or payment
+truth. Remaining REAL fields, authorized recovery and independent R04 review remain open; R05 closed.

@@ -179,8 +179,13 @@ interface JobQuoteDao {
 
     @Query("""UPDATE job_quotes SET status = :status, respondedAt = :respondedAt
         WHERE id = :quoteId AND status = 'PENDING' AND NOT EXISTS
-        (SELECT 1 FROM quote_amount_recovery WHERE quoteId = :quoteId)""")
-    suspend fun updateQuoteStatus(quoteId: String, status: String, respondedAt: Long = System.currentTimeMillis()): Int
+        (SELECT 1 FROM quote_amount_recovery WHERE quoteId = :quoteId) AND
+        (:status != 'ACCEPTED' OR (totalQuoteMinor BETWEEN 1 AND 9007199254740991 AND
+        proposedRate > 0 AND proposedRate <= 1.7976931348623157e308 AND
+        proposedHours > 0 AND proposedHours <= 1.7976931348623157e308 AND
+        totalQuoteMinor = :expectedTotalMinor AND proposedRate = :expectedRate AND proposedHours = :expectedHours))""")
+    suspend fun updateQuoteStatus(quoteId: String, status: String, respondedAt: Long = System.currentTimeMillis(),
+        expectedTotalMinor: Long? = null, expectedRate: Double? = null, expectedHours: Double? = null): Int
 
     @Query("SELECT COUNT(*) FROM job_quotes WHERE jobId = :jobId AND status = 'PENDING'")
     suspend fun countPendingQuotesForJob(jobId: String): Int

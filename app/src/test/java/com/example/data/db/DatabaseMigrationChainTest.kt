@@ -699,6 +699,9 @@ class DatabaseMigrationChainTest {
         insertV29Fixture(raw, "job_quotes", mapOf("id" to "'text'", "jobId" to "'job'", "workerId" to "'provider'", "totalQuote" to "'invalid amount'", "status" to "'ACCEPTED'"), version = 30)
         insertV29Fixture(raw, "job_quotes", mapOf("id" to "'large'", "jobId" to "'job'", "workerId" to "'provider'", "totalQuote" to "1e300", "status" to "'PENDING'"), version = 30)
         insertV29Fixture(raw, "job_quotes", mapOf("id" to "'blob'", "jobId" to "'job'", "workerId" to "'provider'", "totalQuote" to "X'00FF'", "status" to "'PENDING'"), version = 30)
+        for ((id, amount) in listOf("negative" to "-1.0", "zero" to "0.0")) {
+            insertV29Fixture(raw, "job_quotes", mapOf("id" to "'$id'", "jobId" to "'job'", "workerId" to "'provider'", "totalQuote" to amount, "status" to "'PENDING'", "proposedRate" to "25.0", "proposedHours" to "2.0"), version = 30)
+        }
         raw.close()
         db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
@@ -721,7 +724,15 @@ class DatabaseMigrationChainTest {
         val blob = db!!.jobQuoteDao().getAmountRecovery("blob")!!
         assertEquals("blob", blob.valueType)
         assertArrayEquals(byteArrayOf(0, -1), blob.originalBlob)
-        assertEquals(0, db!!.jobQuoteDao().countPendingQuotesForWorkerAndJob("job", "provider"))
+        // Representable is not the same as a valid quote: retain zero/negative originals, but
+        // never accept them as prices. They are not typed-recovery rows because conversion was exact.
+        for ((id, expected) in listOf("negative" to -100L, "zero" to 0L)) {
+            assertEquals(expected, db!!.jobQuoteDao().getQuoteById(id)!!.totalQuoteMinor)
+            assertEquals(null, db!!.jobQuoteDao().getAmountRecovery(id))
+            assertEquals(0, db!!.jobQuoteDao().updateQuoteStatus(id, "ACCEPTED",
+                expectedTotalMinor = expected, expectedRate = 25.0, expectedHours = 2.0))
+        }
+        assertEquals(2, db!!.jobQuoteDao().countPendingQuotesForWorkerAndJob("job", "provider"))
         assertTrue(db!!.walletRecoveryDao().hasAnyLocalQuoteOrDisputeRecovery())
         // Re-caching parents must not invoke REPLACE cascades. Direct status changes also fail closed.
         db!!.serviceProviderDao().insertProvider(db!!.serviceProviderDao().getProviderById("provider")!!)
