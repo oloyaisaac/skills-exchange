@@ -45,19 +45,8 @@ import com.example.util.CurrencyRegion
  *
  * These sheets replace the previous behaviour where the drawer items either displayed a
  * fabricated figure ("Available Escrow: UGX 240") or silently redirected to the Jobs tab.
- * Every value shown here is derived from the actual Room records passed in by MainScreen.
+ * Some views show Room records, which are not authoritative evidence of payment or settlement.
  */
-
-/** Escrow statuses meaning funds are currently held by the platform and not yet paid out. */
-internal val ESCROW_HELD_STATUSES = setOf(
-    "FUNDS_LOCKED_IN_ESCROW",
-    "WORK_IN_PROGRESS",
-    "PROOF_SUBMITTED"
-)
-
-/** Sum of every job whose escrow is currently held. Returns 0.0 when nothing is held. */
-fun escrowHeldTotal(jobs: List<JobPostEntity>): Double =
-    jobs.filter { it.escrowStatus in ESCROW_HELD_STATUSES }.sumOf { it.grandTotal }
 
 @Composable
 private fun SheetHeader(icon: ImageVector, title: String) {
@@ -123,96 +112,24 @@ private fun SheetMoneyRow(title: String, subtitle: String, amount: String) {
     }
 }
 
-/** AUDIT FIX (A3/H4): MoMo & Escrow wallet — real escrow totals, no fabricated balance. */
+/** Local job statuses do not establish provider settlement or a reconciled wallet balance. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EscrowWalletSheet(
     isOpen: Boolean,
-    jobs: List<JobPostEntity>,
-    userProfile: UserProfileEntity?,
     onDismiss: () -> Unit
 ) {
     if (!isOpen) return
-
-    val heldJobs = jobs.filter { it.escrowStatus in ESCROW_HELD_STATUSES }
-    val releasedJobs = jobs.filter { it.escrowStatus == "RELEASED_TO_WORKER" }
-
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             SheetHeader(Icons.Outlined.Shield, "MOMO & ESCROW WALLET")
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = SignalBlueLight,
-                border = BorderStroke(1.dp, SignalBlue)
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        "HELD IN ESCROW",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Slate600,
-                        letterSpacing = 0.8.sp
-                    )
-                    Text(
-                        text = CurrencyRegion.format(escrowHeldTotal(jobs)),
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Slate900
-                    )
-                    Text(
-                        text = "${heldJobs.size} contract(s) currently funded",
-                        fontSize = 11.sp,
-                        color = Slate600
-                    )
-                }
-            }
-
-            if (heldJobs.isEmpty() && releasedJobs.isEmpty()) {
-                SheetInfoBox(
-                    "No escrow activity yet. Escrow begins once you accept a quote as a client, " +
-                        "or once a client funds a job you are hired for as a worker."
-                )
-            } else {
-                if (heldJobs.isNotEmpty()) {
-                    SheetSectionLabel("FUNDS CURRENTLY LOCKED")
-                    heldJobs.forEach { job ->
-                        SheetMoneyRow(
-                            title = job.title,
-                            subtitle = job.escrowStatus.replace('_', ' '),
-                            amount = CurrencyRegion.format(job.grandTotal)
-                        )
-                    }
-                }
-                if (releasedJobs.isNotEmpty()) {
-                    SheetSectionLabel("RELEASED")
-                    releasedJobs.forEach { job ->
-                        SheetMoneyRow(
-                            title = job.title,
-                            subtitle = "Paid out • ${job.paymentChannel.replace('_', ' ')}",
-                            amount = CurrencyRegion.format(job.grandTotal)
-                        )
-                    }
-                }
-            }
-
-            userProfile?.let { profile ->
-                SheetInfoBox(
-                    "Settlement is processed through your registered Mobile Money number " +
-                        (profile.phoneNumber.ifBlank { "on file" }) +
-                        " after the client releases escrow."
-                )
-            }
+            SheetInfoBox(
+                "Wallet and escrow amounts are unavailable pending reconciliation. Job statuses " +
+                    "and quote totals do not confirm collection, a held balance, or payout."
+            )
             SheetFooterButton(onDismiss)
         }
     }
@@ -245,10 +162,10 @@ fun JobHistorySheet(
 
             if (historyJobs.isEmpty()) {
                 SheetInfoBox(
-                    "No completed contracts yet. Finished and paid-out jobs will appear here " +
-                        "with their material receipts and escrow release record."
+                    "No completed jobs in this local history. Job status does not confirm payment."
                 )
             } else {
+                SheetInfoBox("These are stored job totals, not verified payments or worker earnings.")
                 historyJobs.forEach { job ->
                     SheetMoneyRow(
                         title = job.title,

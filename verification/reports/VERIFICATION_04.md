@@ -768,3 +768,15 @@ and fingerprint reads, including list queries. The window matches the callable's
 60-second future-skew bound. New rules tests cover anonymous, non-admin, missing, stale, malformed and
 future authentication as well as fresh admin access and client write denial. Emulator CI is required.
 This does not audit reads, constrain Admin SDK access or settle privacy, retention and evidence custody.
+
+### Local job totals are not verified balances or payout evidence
+
+The worker dashboard previously summed `job.grandTotal` for completed and in-progress jobs and
+labeled those totals released earnings and pending escrow. The wallet sheet and navigation drawer
+also presented local job totals/statuses as held or paid funds and claimed settlement to a registered
+number. These Room fields do not establish provider settlement, verified balance, or worker net pay.
+The affected dashboard and wallet surfaces now show amounts unavailable pending reconciliation; the
+history sheet labels stored totals as not verified payments or earnings. Tests cover these surfaces,
+with Android CI required. This is targeted display containment, not a complete audit of every payment
+claim, a wallet recovery, a fee-policy integration or independent R04 approval. Old installed clients
+remain unchanged until a coordinated release, which has not occurred.

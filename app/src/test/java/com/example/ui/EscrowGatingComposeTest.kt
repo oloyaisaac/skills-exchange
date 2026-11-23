@@ -2,11 +2,15 @@ package com.example.ui
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.example.data.db.JobPostEntity
 import com.example.ui.components.EscrowAndProofSheet
+import com.example.ui.components.EscrowWalletSheet
+import com.example.ui.components.FreelancerDashboardView
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -65,6 +69,30 @@ class EscrowGatingComposeTest {
         compose.onNodeWithText("Payments unavailable").assertIsNotEnabled()
         compose.onNodeWithText("Payments unavailable").performClick()
         assertTrue("opening or pressing the disabled dialog must not initiate a collection", !initiated)
+    }
+
+    @Test
+    fun `wallet sheet does not present job totals as verified money`() {
+        compose.setContent { EscrowWalletSheet(isOpen = true, onDismiss = {}) }
+        compose.onNodeWithText("MOMO & ESCROW WALLET").assertExists()
+        compose.onNodeWithText("Wallet and escrow amounts are unavailable pending reconciliation.", substring = true).assertExists()
+        compose.onNodeWithText("HELD IN ESCROW").assertDoesNotExist()
+        compose.onNodeWithText("FUNDS CURRENTLY LOCKED").assertDoesNotExist()
+        compose.onNodeWithText("Paid out", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `worker dashboard does not infer payments from job totals`() {
+        compose.setContent {
+            FreelancerDashboardView(
+                jobs = listOf(job().apply { status = "Completed"; grandTotal = 432100.0 }),
+                isOnline = false, onToggleOnline = {}, onSelectJob = {}, onOpenQuickRequest = {},
+                isAuthenticated = true, onTriggerAuth = {}, isAuthorized = true
+            )
+        }
+        compose.onAllNodesWithText("Awaiting reconciliation").assertCountEquals(2)
+        compose.onNodeWithText("Released Earnings").assertDoesNotExist()
+        compose.onNodeWithText("Pending Escrow").assertDoesNotExist()
     }
 
     @Test

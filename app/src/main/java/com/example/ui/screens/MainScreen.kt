@@ -33,14 +33,12 @@ import com.example.ui.theme.*
 import com.example.data.remote.DeletionStep
 import com.example.ui.viewmodel.ReportUiState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
-import com.example.util.CurrencyRegion
 import com.example.util.DataBackupHelper
 import com.example.util.LocationHelper
 import com.example.util.NetworkConnectivityObserver
 import com.example.util.NotificationRouting
 import com.example.util.NotificationTarget
 import com.example.util.SystemNotificationHelper
-import com.example.ui.components.escrowHeldTotal
 
 @Composable
 fun MainScreen(
@@ -865,9 +863,6 @@ fun MainScreen(
         onOpenProfileSettings = { isProfileSettingsSheetOpen = true },
         onOpenHistory = { isJobHistorySheetOpen = true },
         onOpenDisputes = { isTrustSafetySheetOpen = true },
-        // AUDIT FIX (H4): feed the drawer the real escrow total instead of the "—"
-        // placeholder; computed from the same live job records as EscrowWalletSheet.
-        escrowHeldTotalLabel = CurrencyRegion.format(escrowHeldTotal(jobs)),
         // AUDIT FIX (H3/G5): feed the drawer the real KYC state instead of the
         // "Not verified" default, so the badge can never claim a false "Verified".
         isKycVerified = myWorkerKyc?.status == "APPROVED",
@@ -901,11 +896,9 @@ fun MainScreen(
         }
     )
 
-    // AUDIT FIX (H4): MoMo & Escrow Wallet — real escrow figures from the job records.
+    // Local job records are not proof of payment or a reconciled escrow balance.
     EscrowWalletSheet(
         isOpen = isWalletSheetOpen,
-        jobs = jobs,
-        userProfile = currentUserProfile,
         onDismiss = { isWalletSheetOpen = false }
     )
 

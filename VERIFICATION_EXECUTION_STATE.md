@@ -521,3 +521,8 @@ R04 continuation: draft investigation case and fingerprint reads now require a f
 claim in Firestore rules, including list access; added rules tests require emulator CI. Admin SDK
 access, privacy/retention, evidence provenance and authorized resolution are not addressed by this
 rule. R04 remains unapproved.
+
+R04 continuation removes unsupported released-earnings and held-escrow totals derived from Room job
+statuses in the worker dashboard, drawer and wallet sheet. Those surfaces show amounts unavailable;
+history labels stored totals as unverified. Android tests require CI. This does not reconcile balances,
+protect old clients or prove every payment-facing surface safe. R04 remains unapproved.

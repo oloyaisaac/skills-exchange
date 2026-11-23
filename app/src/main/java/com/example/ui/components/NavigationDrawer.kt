@@ -72,12 +72,6 @@ fun AppNavigationDrawer(
     // R06-P2-03: attach Google sign-in to the account that is already signed in.
     onOpenLinkGoogle: () -> Unit = {},
     /**
-     * AUDIT FIX (H4): Real escrow figure supplied by MainScreen from the job records.
-     * Previously this drawer hardcoded `CurrencyRegion.format(240.0)` and presented it to
-     * every user as "Available Escrow".
-     */
-    escrowHeldTotalLabel: String = "—",
-    /**
      * AUDIT FIX (H3/G5): Real KYC state. Previously any authenticated account was shown a
      * "Verified" / "National ID & Phone Verified" badge regardless of actual KYC status.
      */
@@ -445,9 +439,8 @@ fun AppNavigationDrawer(
                         DrawerMenuItem(
                             icon = Icons.Outlined.AccountBalanceWallet,
                             title = "MoMo & Escrow Wallet",
-                            // AUDIT FIX (H4): real escrow total, not a hardcoded figure.
-                            subtitle = if (isAuthenticated) "Escrow held: $escrowHeldTotalLabel" else "Sign in to view your escrow",
-                            badgeText = "Active",
+                            subtitle = if (isAuthenticated) "Amounts unavailable pending reconciliation" else "Sign in for wallet information",
+                            badgeText = "Unavailable",
                             onClick = {
                                 onDismiss()
                                 onOpenWallet()
