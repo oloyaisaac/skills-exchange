@@ -721,3 +721,14 @@ pre-existing property of the test harness worth noting for anyone reading a futu
 Also note for anyone reading the PR: the PR run reports head `c4dc11f` but the checked-out commit is
 `34972de`, which is `refs/pull/54/merge` — GitHub's synthetic merge of this branch onto `main`, already
 mergeable at base `3a40682`. That is not another agent's work.
+
+Tip `a83ecc3` (documentation only) re-ran the full suite and is green everywhere on the first attempt:
+Android build **45370969856** / **45370957040** and CI **45370969962** — compile, 582 JVM tests, lint,
+lint gate, JaCoCo gate, release/R8, backend, 29 handler tests, rules emulator, documentation checks,
+secret scan, supply chain. PR #54 is `MERGEABLE` / `CLEAN` at 6 commits over base `3a40682`.
+
+The evidence base for R04's corrections is therefore: one green push run on the product-code commit
+(`45367828530`), one green PR Android job after a download-only retry, and one green run on the final
+tip. R04 itself is still **PARTIALLY VERIFIED — NOT APPROVED**: green CI shows the corrections compile and
+that 582 tests pass, and it cannot show that the money representation is now single, because VC-05 is
+unimplemented. Independent re-verification of R04 remains the next step, and R05 stays closed.
