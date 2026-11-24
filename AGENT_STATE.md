@@ -1,3 +1,38 @@
+## 2026-11-24 (Prompt-5 R04 continuation) - DISPLAYED MONEY NOW COMES FROM THE STORAGE RULE
+
+- R04 is still **PARTIALLY VERIFIED / not approved** (`VERIFICATION_EXECUTION_STATE.md` §1). This round
+  did not attempt to approve it: it closed four precision defects where the app displayed or exported
+  an amount different from the one it stored, then recorded them as implementation evidence only.
+- Preview: `QuoteProposalValidators.formatUgxTotal` truncated with `toLong()`, so 1.125 UGX/h × 1 h
+  previewed "UGX 1" while 113 minor units were stored and "UGX 1.13" was announced. The sheet now
+  converts with `Money.toMinorUnits` (`previewMinor`), formats from minor units, shows `UGX —` plus a
+  translated sentence and disables Submit when the total is not representable.
+- Identity: `quote_${System.currentTimeMillis()}` collided for two submissions in one millisecond and
+  `insertQuote` resolves a duplicate id by UPDATE, so the second quote silently replaced the first.
+  Quote and notification ids are UUID-based now; the chat id keeps its millisecond prefix plus a UUID
+  suffix, because chat is read `ORDER BY id ASC`. A new test submits twice, asserts both rows survive
+  with their own amounts and that the message id stays time-ordered.
+- One rendering per amount: `SearchModal` used `hourlyRate.toInt()`, `ShareHelper.shareJob` printed
+  `$$budget`, the recurring-proposal message interpolated a raw Double, and the review step echoed the
+  typed string. All go through `CurrencyRegion.format` or `Money.legacyMajorUnitsText`; a recurring
+  proposal whose rate `Money.toMinorUnits` refuses is not written (`submitRecurringProposal` returns
+  false and the ViewModel stops).
+- Export honesty: `DataBackupDialog` called two tables the user's "full on-device database (GDPR Art.
+  20)". It is a device catalogue copy — no chat, wallet, withdrawals, quotes, disputes or recovery —
+  and now says so in the UI and the JSON (`exportKind`, `exportScopeNote`). Money fields are
+  `budgetLegacyReal`/`hourlyRateLegacyReal` strings; a seeded placeholder MoMo number is exported as
+  null.
+- Decision record: `DECISIONS.md` D-2026-11-20-16. Evidence: new tests in `QuoteProposalValidatorsTest`
+  (42 preview-vs-stored combinations), `MoneyTest`, `DataBackupHelperTest` (new file) and
+  `CriticalFlowComposeTest`, plus the two-submission case in `QuoteAuthorizationSecurityTest`.
+- Not claimed: **no local Android run** (no JDK/SDK here) — the evidence is a CI run on this branch;
+  VC-05 (fourteen REAL money columns + two `walletBalanceDisplay`), VC-06, VC-07 and VC-08 remain
+  open; no column converted, no ledger input, server call or quarantine state touched; R05 stays
+  closed and R04 still needs an independent verifier.
+- Next action: read the Android and CI runs for this branch; if green, continue R04's open conditions
+  (VC-05/VC-08 need an owner decision and authoritative historical evidence, not more UI work), then
+  re-verify R04 independently before opening R05.
+
 ## 2026-11-20 (Prompt-4 R14 COMPLETE) - DEVOPS AND SUPPLY CHAIN GATE PASSED
 
 - R14 closed on `arena/29125468-skills-exchange` (PR #30), from `main` at `6f659d7`. Each finding was

@@ -21,6 +21,8 @@
     <string name="offline_banner">Hakuna mtandao — unaona data iliyohifadhiwa. Mabadiliko yanasubiri.</string>
     <string name="offline_banner_queued">Mabadiliko %1$d yanasubiri kufika kwa seva. Yanahifadhiwa kwenye kifaa hiki hadi yafike.</string>
 
+    <string name="quote_total_unrepresentable">Kiwango hiki na saa hizi hutoa jumla isiyoweza kuhifadhiwa kwa usahihi. Rekebisha mojawapo ya sehemu kabla ya kuwasilisha.</string>
+
     <string name="onboarding_role_question">Unajielezaje?</string>
     <string name="onboarding_profile_title">Kamilisha Taarifa za Wasifu</string>
     <string name="onboarding_send_code">Tuma Msimbo wa Uthibitisho</string>

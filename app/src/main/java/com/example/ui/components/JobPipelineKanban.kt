@@ -678,7 +678,7 @@ fun QuoteComparisonSheet(
                             ) {
                                 Column {
                                     Text("Rate", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
-                                    Text(if (usableAmount) "UGX ${java.math.BigDecimal.valueOf(displayedTerms.rate).stripTrailingZeros().toPlainString()}/hr" else "Needs review", fontSize = 12.sp, color = Slate800)
+                                    Text(if (usableAmount) "UGX ${com.example.util.Money.legacyMajorUnitsText(displayedTerms.rate) ?: "—"}/hr" else "Needs review", fontSize = 12.sp, color = Slate800)
                                 }
                                 Column {
                                     Text("Hours", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)

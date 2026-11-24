@@ -1,5 +1,28 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-5 / R04 continuation] Displayed money comes from the storage rule
+
+- **The quote sheet preview truncated.** `formatUgxTotal` cast with `toLong()`, so 1.125 UGX/h × 1 h
+  previewed "UGX 1" while the repository stored 113 minor units and announced "UGX 1.13". The preview is
+  now `Money.toMinorUnits` (half away from zero, the storage rule) formatted from minor units;
+  an unrepresentable total shows `UGX —`, explains itself and disables Submit.
+- **Two quotes in one millisecond overwrote each other.** `quote_${System.currentTimeMillis()}` was not
+  unique and `insertQuote` resolves a duplicate id by UPDATE, so the second quote replaced the first.
+  The quote and notification ids are now UUID-based; the chat id keeps its millisecond prefix and gains a
+  UUID suffix, because chat is read `ORDER BY id ASC` and a pure UUID would shuffle the transcript. A
+  regression test submits twice and asserts both quotes survive and the message id stays time-ordered.
+- **Five renderings of the same amount.** Provider rate (`toInt()`), share text (`$$budget`), recurring
+  proposal (raw Double) and the review step (typed string) now use `CurrencyRegion.format` or
+  `Money.legacyMajorUnitsText`, which prints a legacy REAL exactly and returns null for NaN/±Inf.
+  `submitRecurringProposal` refuses a rate the storage rule cannot represent instead of writing it.
+- **The device export was oversold.** The sheet described two tables as the user's full on-device
+  database under a GDPR Art. 20 caption. It is a catalogue copy; the UI and JSON now say so
+  (`exportKind`, `exportScopeNote`), money fields are `budgetLegacyReal`/`hourlyRateLegacyReal` strings,
+  and a seeded placeholder MoMo number is exported as null.
+- **Evidence:** D-2026-11-20-16; new tests in `QuoteProposalValidatorsTest`, `MoneyTest`,
+  `DataBackupHelperTest` and `CriticalFlowComposeTest`. Android execution requires CI (no JDK/SDK in
+  this environment). VC-05/06/07/08 stay open, no column was converted, and R04 is still unapproved.
+
 ### [2026-11-20] [PROMPT-4 / R15] Documentation and traceability: one vocabulary, DONE only through evidence, and every story area accounted for
 
 - **137 stories were "done" on the strength of someone having read the code (R15-P2-01, HIGH).** The file

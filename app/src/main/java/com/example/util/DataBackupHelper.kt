@@ -11,14 +11,31 @@ import org.json.JSONObject
 
 object DataBackupHelper {
 
+    /**
+     * Local job/provider catalogue as JSON.
+     *
+     * R04: this is a **catalogue backup**, not "everything we hold about you". It carries no chat
+     * messages, wallet ledger, withdrawals, quotes or recovery/quarantine records, and the UI that
+     * showed it used to offer it under a GDPR Art. 20 / full-database caption. The subject-access
+     * export is the server-built one (`PrivacyAndTermsSheet` -> `exportMyData`); this file is only
+     * for a user who wants their device-local listings.
+     *
+     * Rate and budget are REAL legacy columns (D-2026-11-20-15), so they are written as the exact
+     * stored number plus the field name that says it is not a settlement figure. Nothing here is
+     * proof of a payment.
+     */
     fun generateBackupJson(
         providers: List<ServiceProviderEntity>,
         jobs: List<JobPostEntity>
     ): String {
         val root = JSONObject()
-        root.put("version", 1)
+        root.put("version", 2)
         root.put("exportDate", System.currentTimeMillis())
         root.put("app", "SkillsExchange")
+        root.put("exportKind", "device_catalogue")
+        root.put("exportScopeNote", "Device-local job and provider listings only. This is not the " +
+            "subject-access export: it contains no chat, wallet, withdrawal, quote, dispute or " +
+            "reconciliation records. Amounts are legacy REAL values, not proof of payment.")
 
         val providersArray = JSONArray()
         providers.forEach { p ->
@@ -28,11 +45,14 @@ object DataBackupHelper {
                 put("tagline", p.tagline)
                 put("category", p.category)
                 put("rating", p.rating)
-                put("hourlyRate", p.hourlyRate)
+                // A provider rate is a legacy REAL listing value, not a settled price.
+                put("hourlyRateLegacyReal", Money.legacyMajorUnitsText(p.hourlyRate) ?: JSONObject.NULL)
                 put("neighborhood", p.neighborhood)
                 put("kycStatus", p.kycStatus)
                 put("momoProvider", p.momoProvider)
-                put("momoNumber", p.momoNumber)
+                // R04: the MoMo number is personal data. Export it only when it was set, never as
+                // the schema's seeded placeholder.
+                put("momoNumber", p.momoNumber.takeIf { it.isNotBlank() && it != SEEDED_MOMO_NUMBER } ?: JSONObject.NULL)
                 put("endorsementsCount", p.endorsementsCount)
             }
             providersArray.put(obj)
@@ -47,7 +67,8 @@ object DataBackupHelper {
                 put("description", j.description)
                 put("category", j.category)
                 put("district", j.district)
-                put("budget", j.budget)
+                // Legacy REAL job budget; not a verified amount and not proof of funding.
+                put("budgetLegacyReal", Money.legacyMajorUnitsText(j.budget) ?: JSONObject.NULL)
                 put("status", j.status)
                 put("escrowStatus", j.escrowStatus)
                 put("paymentChannel", j.paymentChannel)
@@ -101,6 +122,12 @@ object DataBackupHelper {
 
     /** Cache sub-directory for exports; declared in `res/xml/file_paths.xml`. */
     private const val EXPORT_DIR = "exports"
+
+    /**
+     * The placeholder every seeded provider row carries (`ServiceProviderEntity.momoNumber`
+     * default). It is not anybody's phone number, so a catalogue export must not present it as one.
+     */
+    private const val SEEDED_MOMO_NUMBER = "+256 772 198 420"
 
     fun exportAndShareBackup(context: Context, jsonString: String) {
         val sendIntent = Intent().apply {

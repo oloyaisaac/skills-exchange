@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.db.ServiceProviderEntity
 import com.example.data.remote.MapsGroundingResult
 import com.example.ui.theme.*
+import com.example.util.CurrencyRegion
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -185,7 +186,10 @@ fun SearchModal(
                                     Text(text = provider.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Slate900)
                                     Text(text = "${provider.tagline} • ${provider.neighborhood}", fontSize = 11.sp, color = Slate600)
                                 }
-                                Text(text = "${provider.hourlyRate.toInt()}/hr", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = IndustrialEmeraldDark)
+                                // R04: `toInt()` truncated (1,299.9 -> "1,299") and dropped the
+                                // currency symbol every other provider surface shows. Same formatter
+                                // as ProviderCard/ProviderDetailSheet, so one rate reads one way.
+                                Text(text = "${CurrencyRegion.format(provider.hourlyRate)}/hr", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = IndustrialEmeraldDark)
                             }
                         }
                     }

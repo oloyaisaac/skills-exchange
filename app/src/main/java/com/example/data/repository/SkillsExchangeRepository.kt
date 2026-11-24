@@ -1190,17 +1190,27 @@ class SkillsExchangeRepository(
         )
     }
 
-    suspend fun submitRecurringProposal(jobId: String, workerId: String, proposedRate: Double, proposalTerms: String) {
-        val proposal = mapOf(
-            "workerId" to workerId,
-            "proposedRate" to proposedRate,
-            "terms" to proposalTerms,
-            "submittedAt" to System.currentTimeMillis(),
-            "status" to "PENDING"
-        )
+    /**
+     * Records a worker's recurring-contract proposal on the job row.
+     *
+     * R04: `recurringNegotiatedRate` is one of the REAL money columns D-2026-11-20-15 tracks, and
+     * this path used to persist whatever Double it was handed — including NaN or 1e300 — straight
+     * into it, and print the raw Double (`UGX 12345.678/`) into the proposal and the chat message.
+     * A value that [Money.toMinorUnits] refuses cannot be shown to a client as a price, so it is
+     * refused here rather than stored and rendered. Returns false when nothing was written.
+     *
+     * This is a write guard, not a conversion: the column stays REAL and the proposal is not a
+     * server agreement or a payment.
+     */
+    suspend fun submitRecurringProposal(jobId: String, workerId: String, proposedRate: Double, proposalTerms: String): Boolean {
+        val rateText = Money.legacyMajorUnitsText(proposedRate) ?: return false
+        if (Money.toMinorUnits(proposedRate) == null || proposedRate <= 0.0) return false
+        val schedule = proposalTerms.ifBlank { "recurring schedule" }
+        // The former `proposal` map here was never written anywhere; keeping it implied a persisted
+        // proposal document that does not exist. The job row and the chat message are the record.
         db.jobPostDao().updateRecurringProposal(
             jobId = jobId,
-            proposalJson = "Worker $workerId proposes UGX $proposedRate/${proposalTerms.ifBlank { "recurring schedule" }}",
+            proposalJson = "Worker $workerId proposes UGX $rateText/$schedule",
             negotiatedRate = proposedRate,
             status = "PENDING"
         )
@@ -1210,7 +1220,7 @@ class SkillsExchangeRepository(
                 jobId = jobId,
                 senderName = "Worker",
                 isFromUser = false,
-                message = "📋 Recurring contract proposal submitted: UGX $proposedRate/${proposalTerms.ifBlank { "recurring schedule" }}. Awaiting client acceptance.",
+                message = "📋 Recurring contract proposal submitted: UGX $rateText/$schedule. Awaiting client acceptance.",
                 timestampText = "Just now",
                 isSystemNotification = false
             )
@@ -1331,7 +1341,11 @@ class SkillsExchangeRepository(
             return QuoteSubmissionResult.DuplicatePendingQuote
         }
 
-        val quoteId = "quote_${System.currentTimeMillis()}"
+        // R04: a millisecond timestamp is not a unique key. Two submissions in the same millisecond
+        // produced the same id, and `insertQuote` resolves a duplicate id by UPDATE — so the second
+        // quote overwrote the first and the job owner never saw it. The same generator already made
+        // withdrawal rows collide across workers (fixed there with a UUID); use it here too.
+        val quoteId = "quote_" + java.util.UUID.randomUUID().toString()
         val totalQuoteMinor = Money.toMinorUnits(proposedRate * proposedHours)
             ?.takeIf { it in 1L..9_007_199_254_740_991L &&
                 Money.toMinorUnits(Money.toMajorUnits(it)) == it }
@@ -1350,12 +1364,17 @@ class SkillsExchangeRepository(
         db.jobQuoteDao().insertQuote(quote)
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                // Chat is ordered by `id ASC`, so the id must stay time-ordered: keep the millisecond
+                // prefix (it is what the whole app uses) and make only the suffix unique. A pure UUID
+                // would shuffle the transcript, which is a worse bug than the collision.
+                id = "msg_${System.currentTimeMillis()}_" + java.util.UUID.randomUUID().toString(),
                 jobId = jobId,
                 senderId = uid,
                 senderName = workerName,
                 isFromUser = false,
-                message = "📋 Quote submitted: ${Money.formatUgx(totalQuoteMinor)} (${proposedHours}hrs @ UGX ${java.math.BigDecimal.valueOf(proposedRate).stripTrailingZeros().toPlainString()}/hr). ${if (notes.isNotBlank()) "Note: $notes" else ""}",
+                // The rate is a legacy REAL value: show it exactly as stored. Rounding it to minor
+                // units here would announce a rate nobody entered (1.125 -> 1.13).
+                message = "📋 Quote submitted: ${Money.formatUgx(totalQuoteMinor)} (${proposedHours}hrs @ UGX ${Money.legacyMajorUnitsText(proposedRate) ?: "—"}/hr). ${if (notes.isNotBlank()) "Note: $notes" else ""}",
                 timestampText = "Just now",
                 isSystemNotification = false
             )
@@ -1363,7 +1382,7 @@ class SkillsExchangeRepository(
 
         createNotification(
             NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_quote",
+                id = "notif_" + java.util.UUID.randomUUID().toString() + "_quote",
                 userId = uid,
                 type = "NEW_QUOTE",
                 title = "Quote Submitted",

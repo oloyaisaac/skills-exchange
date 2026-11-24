@@ -39,6 +39,16 @@ object JobMoney {
         return rounded.toLong()
     }
 
+    /**
+     * Whether [budget] alone can enter a split at all: finite, non-negative and inside the range the
+     * server accepts. Deliberately narrow — it does not validate hours or rate, so a review screen
+     * can say "this budget cannot be priced" without implying the rest of the form is valid.
+     */
+    fun splitProbe(budget: Double): Long? {
+        if (!budget.isFinite() || budget < 0.0 || budget > MAX_SAFE_UGX.toDouble()) return null
+        return roundNonNegative(budget)
+    }
+
     /** Returns null without manufacturing a price if inputs or the result are not safely representable. */
     fun split(
         laborHours: Double,

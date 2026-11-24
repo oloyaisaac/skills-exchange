@@ -502,6 +502,38 @@ class QuoteAuthorizationSecurityTest {
     }
 
     @Test
+    fun `quote ids are unique so two submissions in one millisecond cannot overwrite each other`() = runBlocking {
+        // R04: `quote_${System.currentTimeMillis()}` collided for a worker submitting two quotes in
+        // the same millisecond (two devices, or a retry after a slow write). insertQuote is an IGNORE
+        // then UPDATE, so the second quote silently replaced the first: one quote existed, two were
+        // submitted, and the job owner saw only the survivor.
+        db.jobPostDao().insertJob(testJob(id = "job_2", status = JobStatus.POSTED.value))
+        val first = repository.submitQuoteInternal("job_1", "uid_worker", "Worker", 25_000.0, 2.0, "first")
+        val second = repository.submitQuoteInternal("job_2", "uid_worker", "Worker", 30_000.0, 1.0, "second")
+        val firstId = (first as QuoteSubmissionResult.Success).quoteId
+        val secondId = (second as QuoteSubmissionResult.Success).quoteId
+        assertTrue("two submissions shared an id: $firstId", firstId != secondId)
+        // The client receives the quote id and re-reads the row by it, so the prefix must survive.
+        for (id in listOf(firstId, secondId)) {
+            assertTrue("quote ids must keep the repo's quote_ prefix: $id", id.startsWith("quote_"))
+        }
+        // Both rows survive, each bound to its own job and its own amount.
+        val onJob1 = db.jobQuoteDao().getQuotesForJob("job_1").first().single()
+        val onJob2 = db.jobQuoteDao().getQuotesForJob("job_2").first().single()
+        assertEquals(firstId, onJob1.id)
+        assertEquals(5_000_000L, onJob1.totalQuoteMinor)
+        assertEquals(secondId, onJob2.id)
+        assertEquals(3_000_000L, onJob2.totalQuoteMinor)
+        // Chat is ordered by `id ASC`, so the message id must remain time-ordered: a pure UUID as the
+        // whole id would shuffle the transcript. The prefix must stay a fixed-width millisecond value.
+        val messages = db.chatMessageDao().getMessagesForJob("job_1").first()
+        val messageId = messages.single().id
+        val stamp = messageId.removePrefix("msg_").substringBefore('_')
+        assertEquals("message id must keep a millisecond prefix: $messageId", 13, stamp.length)
+        assertTrue("message id must carry a unique suffix: $messageId", messageId.substringAfter('_').isNotBlank())
+    }
+
+    @Test
     fun `test 14 QUOTING status also accepts quotes`() = runBlocking {
         db.jobPostDao().insertJob(testJob(status = JobStatus.QUOTING.value))
 

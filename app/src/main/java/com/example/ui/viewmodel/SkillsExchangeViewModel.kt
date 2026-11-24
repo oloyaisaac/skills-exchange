@@ -2610,7 +2610,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         if (!canAccessWorkerFeatures()) return
         viewModelScope.launch {
             val userId = currentAuthenticatedUid() ?: return@launch
-            repository.submitRecurringProposal(jobId, userId, proposedRate, terms)
+            // R04: a refused rate writes nothing, so the job is not reloaded as though it changed.
+            if (!repository.submitRecurringProposal(jobId, userId, proposedRate, terms)) return@launch
             val updatedJob = repository.jobs.first().find { it.id == jobId }
             selectedJob.value = updatedJob
         }

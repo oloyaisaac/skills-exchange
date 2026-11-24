@@ -611,3 +611,22 @@ terms in the conditional update, displays exact minor-unit totals and reports ch
 repository, DAO and Compose tests need Android CI. This is not a server-side revision/consent protocol
 and does not implement remaining REAL conversion or authorized wallet recovery. Independent R04
 review remains required; R05 remains closed.
+
+R04 continuation closes four display/identifier precision defects on the quote and export paths: the
+quote sheet preview converted with `toLong()` truncation and disagreed with the stored minor-unit
+total (1.125 × 1 h previewed UGX 1, stored UGX 1.13); the quote, chat and notification ids on quote
+submission were millisecond timestamps that a same-millisecond second submission overwrote (the chat id
+keeps its millisecond prefix and only gains a UUID suffix, because chat is read `ORDER BY id ASC`);
+provider
+rate, recurring-proposal, share-text and review-step amounts each used a different ad-hoc rendering
+(including a dollar sign and a raw Double); and the local catalogue export called two tables the
+user's "full on-device database (GDPR Art. 20)" while omitting chat, wallet, withdrawals, quotes,
+disputes and all recovery records. The preview now uses the storage rounding rule and refuses an
+unrepresentable total instead of displaying one, quote-path ids are unique (UUID-based for quotes and
+notifications, millisecond-prefixed for chat so the transcript keeps its order), every legacy-rate
+surface renders through `Money.legacyMajorUnitsText`/`CurrencyRegion.format`, and the export declares
+its real scope with `budgetLegacyReal`/`hourlyRateLegacyReal` string fields. Added tests: preview vs
+stored conversion across 42 combinations, two-submission id uniqueness, legacy text formatting, and
+the export's scope and field names. Android compile/tests require CI (no JDK or SDK locally).
+VC-05, VC-06, VC-07 and VC-08 remain open, no REAL column was converted, and R04 remains unapproved;
+R05 remains closed.

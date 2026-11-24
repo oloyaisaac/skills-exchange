@@ -971,3 +971,47 @@ also no longer claims that the worker was assigned: that path updates quote stat
 job assignment. Regression tests cover fractional amounts and the unassigned job. Existing messages are
 not rewritten, and neither message is proof of server-side agreement, assignment or payment. Android CI
 and independent R04 verification remain necessary; the REAL rate and reconciliation blockers remain open.
+
+### Quote preview, identifier and export precision (implementation, not approval)
+
+Four defects found by reading the quote and export write paths, each a case where a displayed or
+exported number could differ from the one stored:
+
+1. **The quote sheet preview truncated.** `QuoteProposalValidators.formatUgxTotal` called
+   `total.toLong()` on the rate×hours product. 1.125 UGX/h × 1 h previewed as **UGX 1**, while
+   `submitQuoteInternal` stored 113 minor units and announced **UGX 1.13**. The preview now converts
+   with `Money.toMinorUnits` — the same half-away-from-zero rule as the storage path and migration
+   27→28 — and formats from minor units. `previewMinor` returns null where the pair is not
+   representable, and in that case the sheet shows `UGX —`, states that the total cannot be stored,
+   and disables Submit instead of showing a plausible number. Tests compare the preview against the
+   stored conversion over 7 rates × 6 hour values.
+2. **The quote id was a millisecond timestamp.** `quote_${System.currentTimeMillis()}` collided for
+   two submissions in the same millisecond, and `JobQuoteDao.insertQuote` resolves a duplicate id by
+   `UPDATE` — so the second quote silently replaced the first and the job owner saw one. The quote id
+   and the notification id are now UUID-based, as withdrawal ids already were; the chat row id keeps
+   its millisecond prefix and gains a UUID suffix, because `chat_messages` is read `ORDER BY id ASC`
+   and a pure UUID would reorder the transcript. A new test submits two quotes back to back, asserts
+   both survive with their own amounts, and asserts the message id stays time-ordered.
+3. **Provider rates and shares were rendered differently across surfaces.** `SearchModal` used
+   `hourlyRate.toInt()` (1,299.9 → `1299/hr`, no currency), `ShareHelper.shareJob` rendered
+   `$$budget` (a dollar sign on a shilling amount, with the raw Double), the recurring-proposal
+   message interpolated a raw Double, and `QuickRequestDrawer`'s review step echoed the typed string
+   (`UGX 12.`) rather than the amount. All now go through `CurrencyRegion.format`, or through
+   `Money.legacyMajorUnitsText`, which renders a legacy REAL exactly as stored and refuses NaN/±Inf.
+   `submitRecurringProposal` now refuses a rate `Money.toMinorUnits` rejects and returns `false`
+   instead of writing an unrepresentable value into `recurringNegotiatedRate`.
+4. **The local catalogue export overstated itself.** The `DataBackupDialog` described two tables
+   (providers, jobs) as the user's *full on-device database* and cited GDPR Art. 20. It is not the
+   subject-access export (that is server-built, via `exportMyData`) and it omits chat, wallet,
+   withdrawals, quotes, disputes and every recovery/quarantine table. The caption now says what the
+   file contains. Money fields are exported as `budgetLegacyReal`/`hourlyRateLegacyReal` **strings**
+   (`Money.legacyMajorUnitsText`) so no consumer reads them as settled amounts, and a seeded
+   placeholder MoMo number is emitted as JSON null rather than as a phone number.
+
+**Still open, unchanged:** VC-05 (fourteen REAL money columns plus two `walletBalanceDisplay`
+columns), VC-06 (the guard remains a lexical heuristic), VC-07, and VC-08 (no authoritative
+historical evidence or authorized reconciliation). No input to the real ledger, no server call and
+no quarantine state changed in this round; the legacy REAL columns remain REAL. Android compile and
+unit tests were not run locally — there is no JDK or Android SDK in this environment — so the
+evidence for these changes is a CI run on the branch, not a local test run. R04 is not approved;
+R05 remains closed.

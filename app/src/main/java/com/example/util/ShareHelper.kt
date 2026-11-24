@@ -3,6 +3,14 @@ package com.example.util
 import android.content.Context
 import android.content.Intent
 
+/**
+ * Share-sheet text builders.
+ *
+ * R04: `shareJob` rendered the stored amount as `$$budget` — a dollar sign in a shilling app and the
+ * raw Double behind it — so a shared job advertised a price that is not the one stored. It now uses
+ * the same formatter as the screens. Note that `shareJob` currently has no caller in the app; the
+ * fix is so that wiring it later cannot publish a wrong price, not evidence that sharing a job works.
+ */
 object ShareHelper {
 
     fun shareJob(context: Context, jobTitle: String, district: String, budget: Double, description: String) {
@@ -10,7 +18,7 @@ object ShareHelper {
             🛠️ Neighborhood Job Opportunity on Skills Exchange:
             📌 Title: $jobTitle
             📍 Location: $district District
-            💰 Budget / Reward: $$budget
+            💰 Budget / Reward: ${CurrencyRegion.format(budget)}
             📝 Details: $description
             
             📲 Open in Skills Exchange or reply with your verified trade ID to bid.

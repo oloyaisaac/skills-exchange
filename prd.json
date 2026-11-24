@@ -6288,7 +6288,7 @@
       "source_finding": "MR-047",
       "reviewer": "R04",
       "review_report": "review_results/R04_DATA.md",
-      "notes": "Prompt-4 R04: `DatabaseMigrationChainTest` runs all 17 migrations and lets Room validate the result; it found and fixed two upgrade defects (job_posts.photos/scheduledAt, sos_incidents index)."
+      "notes": "Prompt-4 R04: `DatabaseMigrationChainTest` runs every retained migration and lets Room validate the result. Prompt-5 R04 continuation: no additional REAL column was converted. The quote sheet's displayed total now uses the same `Money.toMinorUnits` rule as storage (it previously truncated), and legacy REAL rates render through `Money.legacyMajorUnitsText`. Fourteen REAL money columns and two `walletBalanceDisplay` columns remain REAL, so the acceptance criterion \"No Double money fields\" is still unmet; this story is not evidence of conversion. See DECISIONS D-2026-11-20-15 and D-2026-11-20-16."
     },
     {
       "id": "REM-048",
@@ -6325,7 +6325,7 @@
       "source_finding": "MR-048",
       "reviewer": "R04",
       "review_report": "review_results/R04_DATA.md",
-      "notes": "Prompt-4 R04: wallet ledger and withdrawals store exact integer minor units (v28); balances are integer sums; job-pricing fields remain Double and are tracked for R08."
+      "notes": "Prompt-4 R04: wallet ledger and withdrawals store exact integer minor units (v28); balances are integer sums. Prompt-5 R04 continuation: quote, chat and notification ids on the quote path are UUID-derived, because a millisecond timestamp collided and `insertQuote` resolves a duplicate id by UPDATE, silently replacing a submitted quote. Job-pricing fields remain Double and are tracked for R08."
     },
     {
       "id": "REM-049",
@@ -7401,5 +7401,5 @@
     "RVW-013",
     "RVW-015"],
     "blocked_stories": [],
-    "last_updated": "2026-11-20T15:30:00+03:00"
+    "last_updated": "2026-11-24T09:30:00+03:00"
 }
