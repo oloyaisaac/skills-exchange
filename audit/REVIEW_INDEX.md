@@ -11,11 +11,11 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | # | Review area | Status | Report |
 |---|---|---|---|
 | 1 | Project Architecture and Application Structure | **REPORT VERIFIED** | `audit/REVIEWER_01.md` |
-| 2 | Authentication | NOT STARTED | — |
-| 3 | User Profiles and Account Management | NOT STARTED | — |
-| 4 | User Roles and Permissions | NOT STARTED | — |
-| 5 | Worker Registration | NOT STARTED | — |
-| 6 | Worker Verification | NOT STARTED | — |
+| 2 | Authentication | **REPORT VERIFIED** | `audit/REVIEWER_02.md` |
+| 3 | User Profiles and Account Management | **REPORT VERIFIED** | `audit/REVIEWER_03.md` |
+| 4 | User Roles and Permissions | **REPORT VERIFIED** | `audit/REVIEWER_04.md` |
+| 5 | Worker Registration | **REPORT VERIFIED** | `audit/REVIEWER_05.md` |
+| 6 | Worker Verification | **REPORT VERIFIED** | `audit/REVIEWER_06.md` |
 | 7 | Skills and Service Categories | NOT STARTED | — |
 | 8 | Client Job Creation | NOT STARTED | — |
 | 9 | Job Discovery and Matching | NOT STARTED | — |
@@ -41,7 +41,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 29 | Build, Release and Deployment | NOT STARTED | — |
 | 30 | Complete End-to-End Production Readiness | NOT STARTED | — |
 
-**Progress:** 1 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 29 `NOT STARTED`
+**Progress:** 6 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 24 `NOT STARTED`
 
 ## Cross-references (findings owned by another reviewer)
 
@@ -54,6 +54,42 @@ Recorded here so the current reviewer is never abandoned to chase them.
 | R1 | R17/R18 | `requestServerWalletCashout` states "Server cashouts are currently disabled pending payout safety review" — payment path reachability must be established in R17/R18, not assumed here. |
 | R1 | R29 | `applicationId = "com.aistudio.skillsexchange.nxptvq"` (an AI-Studio generated id) with `compileSdk 37`. Identity and signing must be reviewed in R29. |
 | R1 | R28 | Only 1 instrumentation test file (`ExampleInstrumentedTest.kt`); no on-device UI test coverage. Quantify in R28. |
+
+| R2 | R20 | `isAdmin()` is a custom claim used throughout the rules; whether an operator can actually be granted and use it is R20's scope. |
+| R2 | R22 | App Check is enforced on callables but **not** visibly on direct Firestore/Storage access; whether `request.app` is checked in the rules is R22's scope. |
+| R2 | R23 | Local session trust (DataStore `isAuthenticated` gates UI) is a security finding to consolidate in R23. |
+| R2 | R29 | A duplicate, syntactically impossible `google-services.json` sits at the repo root, is tracked, is not in `.gitignore`, and **breaks CI on main** (run `45458029642`). Must be removed in R29. |
+| R6 | R3 | F-6.2 — `nationalIdNumber` is never uploaded, which makes the server-side NIN half of the self-guarantor check inert. |
+| R6 | R7 | `service_providers.kycStatus` is the catalogue-side flag and the only KYC field anything writes. |
+| R6 | R14 | F-6.6 — an owner can overwrite verification evidence in Storage after approval. |
+| R6 | R22 | F-6.1 needs emulator reproduction; no deploy pipeline exists. |
+| R6 | R23 | Guarantor third-party PII handling (masked NINs, salted fingerprints, short-TTL URLs) is a genuine strength to record. |
+| R5 | R6 | F-5.1/F-5.5/F-5.6 — the registration→verification handoff is broken: `user_profiles.workerKycStatus` is never promoted to `APPROVED`, four KYC stores are unreconciled, and the Firestore `worker_kyc` document is never created. F-5.3 (unconstrained `create`) also restated there. |
+| R5 | R7 | F-5.5 — `service_providers.kycStatus` is the catalogue-side KYC flag. |
+| R5 | R17 | Activation confers bidding rights; money boundary. |
+| R5 | R22 | F-5.3/F-5.6 need emulator + deployment-pipeline confirmation. |
+| R5 | R29 | F-5.4 — five dead registration methods including `approveKyc`, a latent self-approval backdoor. |
+| R4 | R6 | F-4.1/F-4.2 — `worker_kyc` and `worker_training` are owner-`create`/owner-`update` with **no field guard**, so KYC approval and training completion are self-forgeable. R6 owns remediation. |
+| R4 | R7 | F-4.6 — `providers/{uid}` owner-write is unconstrained; the client payload happens to omit `isActivated`/`kycStatus`. |
+| R4 | R10 | F-4.7 — `submitQuoteInternal` has no worker-authorization check; the only gate is in `VM.submitQuote`. |
+| R4 | R22 | F-4.3 — Case 1 (`REQUESTED → ACCEPTED_FUNDED`) does not pin `assignedProviderId`; needs emulator reproduction. Also: no deploy pipeline exists for `firestore.rules`. |
+| R4 | R20 | Admin claim provisioning and operator lifecycle. |
+| R3 | R6 | `workerKycStatus` is forced to `"UNVERIFIED"` when a profile is restored/created rather than read back from the server; whether verification survives a device change is R6's scope. |
+| R3 | R17 | `walletBalanceDisplay` defaults to `185.0` on the profile entity; its (non-)relationship to the ledger is R17's scope. |
+| R3 | R22 | `touchesPrivilegedUserFields()` (`firestore.rules:100-103`) does **not** include `nationalIdNumber`, so an owner can rewrite their own national ID via a direct client write. Consolidate in R22. |
+| R3 | R23 | F-3.1/F-3.2 — a hard-coded persona (`Sarah Namukasa`, `UG-8829104-B`, `+256 772 198 420`) is inherited by real accounts. Privacy findings list in R23. |
+| R3 | R29 | Entity-level persona defaults should be removed before a release build; release hygiene. |
+| R2 | R16 | Push-token deletion on logout implies registration exists; FCM delivery and registration are R16's scope. |
+
+## Release blockers found so far
+
+| Found in | Blocker |
+|---|---|
+| R6 | **F-6.3** — there is no functioning identity-verification submission at all. `VM.submitWorkerKycVerification` (`:2088`) needs a `service_providers` row that no registration path creates (only seed paths write that table), the KYC status is never promoted (F-5.1), and the Firestore `worker_kyc` document is never created (F-6.2). The rules, storage prefixes and review UI all exist; the submitting client does not. |
+| R5 | **F-5.1** — the worker registration journey terminates in a state nothing can produce. `user_profiles.workerKycStatus` has exactly one writer (`Daos.kt:406`), whose only repository wrapper (`Repo:536`) has **zero callers**; `activateWorker` requires `APPROVED` and is reachable only through `activateWorkerWithGate`, also with zero callers; the live admin callable `setWorkerActivationStatus` writes nothing back to the profile row; and `toUserProfileEntity` (`FirebaseService.kt:1845`) resets the field to `UNVERIFIED`. An approved worker can therefore never reach the dashboard (F-5.1, F-5.5, F-5.6). |
+| R4 | **F-4.1/F-4.2** — `firestore.rules:109` allows `create` on `worker_kyc/{own uid}` with no field validation, and `:120` allows owner `update` on `worker_training`; `kycStatus` appears exactly once in the rules file (line 85, inside a helper). Any authenticated user can therefore assert their own KYC approval and training completion to the admin console and defeat `setWorkerActivationStatus`'s preconditions. |
+| R3 | **F-3.1** — a brand-new account inherits a hard-coded national ID (`UG-8829104-B`), MoMo number (`+256 772 198 420`) and `walletBalanceDisplay = 185.0` from `UserProfileEntity`'s defaults (`Entities.kt:518-552`); `resolveAuthenticatedProfile` (`VM:3298`) and `toUserProfileEntity` (`FirebaseService.kt:1838`) both leave them unset. Not uploadable to Firestore (`saveUserIdentity` sends an explicit 11-field map) and the balance has no UI reader, but the identity fields are displayed as the user's own. |
+| R2 | **F-2.7** — root `google-services.json` is tracked, invalid (`mobilesdk_app_id` contains non-hex `g`–`k`, no `api_key`), absent from both PR commits but present in `main`, and fails `check_repo_hygiene.mjs`, turning the Documentation-checks and Supply-chain jobs red on `main`. |
 
 ## Local execution limits (established once, used by every reviewer)
 
