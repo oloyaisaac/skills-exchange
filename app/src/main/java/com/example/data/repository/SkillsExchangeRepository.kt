@@ -1268,6 +1268,7 @@ class SkillsExchangeRepository(
         object NotAuthorized : QuoteResponseResult()
         object QuoteAlreadyTerminal : QuoteResponseResult()
         object QuoteAmountNeedsReview : QuoteResponseResult()
+        object QuoteChanged : QuoteResponseResult()
         object InvalidJobState : QuoteResponseResult()
     }
 
@@ -1376,16 +1377,17 @@ class SkillsExchangeRepository(
         return QuoteSubmissionResult.Success(quoteId)
     }
 
-    suspend fun respondToQuote(quoteId: String, jobId: String, accept: Boolean): QuoteResponseResult {
+    suspend fun respondToQuote(quoteId: String, jobId: String, accept: Boolean, shownTerms: QuoteApproval? = null): QuoteResponseResult {
         val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-        return respondToQuoteInternal(quoteId, jobId, actorUid, accept)
+        return respondToQuoteInternal(quoteId, jobId, actorUid, accept, shownTerms)
     }
 
     internal suspend fun respondToQuoteInternal(
         quoteId: String,
         jobId: String,
         actorUid: String?,
-        accept: Boolean
+        accept: Boolean,
+        shownTerms: QuoteApproval? = null
     ): QuoteResponseResult {
         // 1. Authoritative actor identity.
         val uid = resolveAuthoritativeUid(actorUid)
@@ -1429,12 +1431,19 @@ class SkillsExchangeRepository(
         if (accept && !com.example.util.QuoteMoney.isUsable(quote.totalQuoteMinor, quote.proposedRate, quote.proposedHours)) {
             return QuoteResponseResult.QuoteAmountNeedsReview
         }
+        // Accept only the terms the user actually selected, not a newer row fetched after the tap.
+        // The snapshot is a local stale-data guard, not proof of authorization or server agreement.
+        if (accept && (shownTerms == null || shownTerms != QuoteApproval.from(quote))) {
+            return QuoteResponseResult.QuoteChanged
+        }
         val newStatus = if (accept) "ACCEPTED" else "REJECTED"
         if (db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
-                expectedTotalMinor = quote.totalQuoteMinor, expectedRate = quote.proposedRate,
-                expectedHours = quote.proposedHours) != 1) {
-            // A competing writer, quarantine or changed amount invalidates the earlier read.
-            return QuoteResponseResult.QuoteAlreadyTerminal
+                expectedTotalMinor = shownTerms?.totalMinor, expectedRate = shownTerms?.rate,
+                expectedHours = shownTerms?.hours, expectedJobId = shownTerms?.jobId,
+                expectedWorkerId = shownTerms?.workerId, expectedWorkerName = shownTerms?.workerName,
+                expectedNotes = shownTerms?.notes, expectedSubmittedAt = shownTerms?.submittedAt) != 1) {
+            // A competing writer, quarantine or changed terms invalidates the earlier read.
+            return if (accept) QuoteResponseResult.QuoteChanged else QuoteResponseResult.QuoteAlreadyTerminal
         }
 
         val workerId = quote.workerId.takeIf { it.isNotBlank() }
@@ -2471,9 +2480,8 @@ class SkillsExchangeRepository(
     }
 
     suspend fun updateDisputeStatus(disputeId: String, status: String, adminNotes: String = "", resolutionType: String = "", amount: Double = 0.0, resolvedBy: String = "") {
-        val amountMinor = Money.toMinorUnits(amount)
-            ?.takeIf { com.example.util.DisputeMoney.toFirestoreUgx(it) != null }
-            ?: throw IllegalArgumentException("Resolution amount cannot be represented safely in minor units")
+        val amountMinor = com.example.util.DisputeMoney.fromUgx(amount)
+            ?: throw IllegalArgumentException("Resolution amount must be non-negative and safely representable")
         check(db.disputeDao().updateDisputeStatus(disputeId, status, adminNotes, resolutionType, amountMinor, System.currentTimeMillis(), resolvedBy) == 1) {
             "Dispute not found or amount needs reconciliation"
         }

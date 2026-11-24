@@ -777,15 +777,27 @@ fun MainScreen(
     if (isQuoteComparisonOpen && quoteComparisonJob != null) {
         val liveQuoteJob = jobs.find { it.id == quoteComparisonJob!!.id } ?: quoteComparisonJob!!
         val quotes by viewModel.getQuotesForJob(liveQuoteJob.id).collectAsStateWithLifecycle(initialValue = emptyList())
+        val quoteResponse by viewModel.quoteResponseState.collectAsStateWithLifecycle()
+        val responseMessage = when (quoteResponse) {
+            com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult.QuoteChanged ->
+                "This quote changed. Review the current terms before accepting."
+            com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult.QuoteAmountNeedsReview ->
+                "The quote amount needs review. Request a new quote."
+            com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult.Success -> "Quote response saved on this device."
+            null -> null
+            else -> "The quote response could not be saved. Review the current quote and try again."
+        }
         QuoteComparisonSheet(
             job = liveQuoteJob,
             quotes = quotes,
-            onAcceptQuote = { quoteId ->
-                viewModel.respondToQuote(quoteId, liveQuoteJob.id, true)
+            responseMessage = responseMessage,
+            onAcceptQuote = { shownTerms ->
+                viewModel.respondToQuote(shownTerms.quoteId, liveQuoteJob.id, true, shownTerms)
             },
             onDismiss = {
                 isQuoteComparisonOpen = false
                 quoteComparisonJob = null
+                viewModel.resetQuoteResponseState()
             }
         )
     }

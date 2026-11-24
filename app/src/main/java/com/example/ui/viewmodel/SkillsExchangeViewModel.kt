@@ -2657,9 +2657,10 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun respondToQuote(quoteId: String, jobId: String, accept: Boolean) {
+    fun respondToQuote(quoteId: String, jobId: String, accept: Boolean, shownTerms: com.example.data.repository.QuoteApproval? = null) {
+        quoteResponseState.value = null
         viewModelScope.launch {
-            val result = repository.respondToQuote(quoteId, jobId, accept)
+            val result = repository.respondToQuote(quoteId, jobId, accept, shownTerms)
             quoteResponseState.value = result
         }
     }

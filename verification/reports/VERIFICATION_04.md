@@ -916,3 +916,47 @@ This check does not prove a quote is agreed, that its rate times hours matches i
 that the user saw the latest version, or that a payment occurred. Other DAO primitives, old clients,
 raw SQL and server writers are not authorization boundaries. The REAL fields and the separate
 historical reconciliation problem remain unresolved. No R04 approval or R05 advancement is implied.
+
+### Legacy dispute amounts that are exact but not usable
+
+A representable negative legacy dispute resolution could survive conversion as a negative INTEGER,
+be silently hidden in the local resolution display and be mirrored to Firestore. Exact conversion is
+not proof that such an amount is a valid refund. The local conversion boundary now rejects negative
+inputs before rounding and refuses to mirror negative or unsafe amounts. The dispute sheet labels an
+invalid amount as needing review. DAO status/update and cache-clear predicates preserve the affected
+row and its job parent, including null, negative, out-of-range and amounts that do not round-trip
+through the existing Double boundary; the device-local deletion preflight also conservatively sees
+such rows. New migration, DAO, unit and Compose tests require Android CI.
+
+These changes preserve the stored integer; they do not reconstruct its source or determine a refund.
+The SQL round-trip check is a targeted guard, not a proof of all money representations. Local data
+retention after logout and shared-device deletion blocking have privacy/availability implications;
+raw SQL, old clients, uninstall, other devices and server deletion remain outside these safeguards.
+REAL-field conversion, authoritative reconciliation and independent R04 review remain open.
+
+### Additional VC-06 wildcard-query guard
+
+The heuristic money guard now inventories the six existing literal Room wildcard queries on
+`user_profiles` and `service_providers` and rejects new simple `SELECT *` or qualified-wildcard
+projections on those tables, including duplicate uses of an existing exception. Its selftest covers
+qualified and mixed projections, exact exceptions, comments and `COUNT(*)`. This does not remove or
+approve the existing whole-entity reads and is not a SQL parser: complex projections, nested queries,
+CTEs, raw/dynamic SQL and indirect flows can evade it. Local selftest and normal check passed; CI is
+required. R04 remains unapproved; the guard does not establish a single representation or replace
+independent review of data flow.
+
+### Bind local quote acceptance to the displayed terms
+
+The earlier conditional update protected the repository's read from a later database change, but it
+still loaded that read after the customer's tap; a changed quote could therefore be accepted even
+though the user had seen older terms. The local quote sheet now renders an immutable snapshot,
+shows minor-unit totals without rounding them to whole UGX, and passes the selected snapshot to the
+repository. Acceptance fails when it is missing or differs from the current row; the conditional SQL
+also compares the selected quote's job, worker, name, amount, rate, hours, notes and submission time
+before changing status. The sheet reports that changed terms need review. Tests cover stale fields,
+missing snapshots, SQL comparisons and exact display; Android CI is required.
+
+This is a local stale-data safeguard, not proof that a user read or agreed to every term, not a
+server-side quote revision protocol, and not a payment or settlement guarantee. Other clients, old
+versions and privileged DAO/raw writes are not covered. It neither converts remaining REAL columns
+nor implements wallet reconciliation; R04 remains unapproved pending an independent verifier.

@@ -730,7 +730,9 @@ class DatabaseMigrationChainTest {
             assertEquals(expected, db!!.jobQuoteDao().getQuoteById(id)!!.totalQuoteMinor)
             assertEquals(null, db!!.jobQuoteDao().getAmountRecovery(id))
             assertEquals(0, db!!.jobQuoteDao().updateQuoteStatus(id, "ACCEPTED",
-                expectedTotalMinor = expected, expectedRate = 25.0, expectedHours = 2.0))
+                expectedTotalMinor = expected, expectedRate = 25.0, expectedHours = 2.0,
+                expectedJobId = "job", expectedWorkerId = "provider", expectedWorkerName = "",
+                expectedNotes = "", expectedSubmittedAt = 0L))
         }
         assertEquals(2, db!!.jobQuoteDao().countPendingQuotesForWorkerAndJob("job", "provider"))
         assertTrue(db!!.walletRecoveryDao().hasAnyLocalQuoteOrDisputeRecovery())
@@ -835,6 +837,48 @@ class DatabaseMigrationChainTest {
         assertEquals(1.125, db!!.disputeDao().getAmountRecovery("fraction")!!.originalReal!!, 0.0)
         assertArrayEquals(byteArrayOf(0, -1), db!!.disputeDao().getAmountRecovery("blob")!!.originalBlob)
         migrated.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
+    }
+
+    @Test
+    fun `representable negative dispute survives migration and requires review`() = runBlocking {
+        val file = context.getDatabasePath(dbName)
+        file.parentFile?.mkdirs()
+        val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
+        raw.setForeignKeyConstraintsEnabled(true)
+        installSchema(raw, version = 32)
+        raw.version = 32
+        insertV29Fixture(raw, "job_posts", mapOf("id" to "'negative_job'"), version = 32)
+        insertV29Fixture(raw, "job_posts", mapOf("id" to "'valid_job'"), version = 32)
+        insertV29Fixture(raw, "disputes", mapOf("id" to "'negative'", "jobId" to "'negative_job'", "resolutionAmount" to "-1.25", "status" to "'RESOLVED'", "resolutionType" to "'REFUND_PARTIAL'"), version = 32)
+        insertV29Fixture(raw, "disputes", mapOf("id" to "'valid'", "jobId" to "'valid_job'", "resolutionAmount" to "1.25", "status" to "'RESOLVED'"), version = 32)
+        raw.close()
+        db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
+        assertEquals(34, db!!.openHelper.writableDatabase.version)
+        val negative = db!!.disputeDao().getDisputeById("negative")!!
+        assertEquals(-125L, negative.resolutionAmountMinor)
+        assertEquals(null, db!!.disputeDao().getAmountRecovery("negative"))
+        assertTrue(db!!.walletRecoveryDao().hasAnyLocalQuoteOrDisputeRecovery())
+        assertEquals(null, com.example.util.DisputeMoney.toFirestoreUgx(negative.resolutionAmountMinor))
+        assertEquals(0, db!!.disputeDao().updateDisputeStatus("negative", "RESOLVED", amountMinor = 125L))
+        assertEquals(0, db!!.disputeDao().updateDisputeStatus("valid", "RESOLVED", amountMinor = -125L))
+        val imprecise = negative.copy(id = "imprecise", resolutionAmountMinor = 9_007_199_254_740_990L)
+        db!!.disputeDao().insertDispute(imprecise)
+        assertEquals(null, com.example.util.DisputeMoney.toFirestoreUgx(imprecise.resolutionAmountMinor))
+        assertEquals(0, db!!.disputeDao().updateDisputeStatus("imprecise", "RESOLVED", amountMinor = 125L))
+        try {
+            db!!.disputeDao().insertDispute(negative.copy(resolutionAmountMinor = 125L))
+            throw AssertionError("invalid historical amount overwritten")
+        } catch (expected: IllegalStateException) {
+            assertEquals("dispute_needs_reconciliation", expected.message)
+        }
+        db!!.jobPostDao().clearAll()
+        db!!.disputeDao().clearAll()
+        assertNotNull(db!!.jobPostDao().getJobById("negative_job"))
+        assertEquals(-125L, db!!.disputeDao().getDisputeById("negative")!!.resolutionAmountMinor)
+        assertEquals(9_007_199_254_740_990L, db!!.disputeDao().getDisputeById("imprecise")!!.resolutionAmountMinor)
+        assertEquals(null, db!!.jobPostDao().getJobById("valid_job"))
+        db!!.openHelper.writableDatabase.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
     }
 
     private fun snapshot(cursor: android.database.Cursor): List<List<String?>> {

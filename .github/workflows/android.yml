@@ -79,6 +79,23 @@ jobs:
           set -o pipefail
           ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon 2>&1 | tee unit-tests.log
 
+      - name: Annotate failed unit tests
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob
+          import xml.etree.ElementTree as ET
+          for path in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml'):
+              for case in ET.parse(path).iter('testcase'):
+                  failure = case.find('failure')
+                  if failure is None:
+                      failure = case.find('error')
+                  if failure is not None:
+                      message = f"{case.get('classname')}.{case.get('name')}: {failure.get('message', '')}"
+                      message = message[:1500].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                      print(f'::error::{message}')
+          PY
+
       # R14-P2-02: Android Lint runs on every PR. Errors gate through check_lint_report.mjs; warnings
       # are reported and do not fail the build, which is what keeps the gate switched on.
       - name: Android Lint

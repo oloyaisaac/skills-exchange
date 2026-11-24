@@ -594,3 +594,20 @@ validated values into the conditional status update and labels the affected UI f
 values are retained without recalculation. Unit, migration, race-condition and Compose tests require
 Android CI. This does not establish historical agreement, comprehensive concurrency safety or payment
 truth. Remaining REAL fields, authorized recovery and independent R04 review remain open; R05 closed.
+
+R04 continuation contains invalid legacy dispute amounts: negative or unsafe values are not mirrored,
+shown as needing review, and preserved through ordinary local DAO updates/cache clearing; a small
+negative input cannot be rounded into zero. Device-local deletion preflight conservatively detects these
+rows. Added tests require Android CI. This retains personal/job data after logout and is not server-side
+retention, historical reconciliation or independent approval. R04 remains open; R05 remains closed.
+
+R04 continuation expands the VC-06 heuristic to flag new simple literal Room wildcard projections
+on legacy balance-parent tables, retaining six exact existing query exceptions. Local selftests pass;
+CI required. Existing whole-entity reads and complex, nested, raw or dynamic SQL and indirect flows
+remain review concerns. R04 remains unapproved and R05 closed.
+
+R04 continuation binds local quote acceptance to a snapshot of the rendered terms, checks those
+terms in the conditional update, displays exact minor-unit totals and reports changed terms. Added
+repository, DAO and Compose tests need Android CI. This is not a server-side revision/consent protocol
+and does not implement remaining REAL conversion or authorized wallet recovery. Independent R04
+review remains required; R05 remains closed.

@@ -9,11 +9,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollTo
+import com.example.data.db.DisputeEntity
 import com.example.data.db.JobPostEntity
 import com.example.data.db.JobQuoteEntity
 import com.example.ui.components.JobPipelineKanban
 import com.example.ui.components.QuickRequestDrawer
 import com.example.ui.components.QuoteComparisonSheet
+import com.example.ui.components.TrustSafetySheet
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -101,7 +103,7 @@ class CriticalFlowComposeTest {
             QuoteComparisonSheet(
                 job = job(),
                 quotes = listOf(quote()),
-                onAcceptQuote = { acceptedQuoteId = it },
+                onAcceptQuote = { acceptedQuoteId = it.quoteId },
                 onDismiss = {}
             )
         }
@@ -109,6 +111,20 @@ class CriticalFlowComposeTest {
         compose.onNodeWithText("Elena Rostova").assertExists()
         compose.onNodeWithText("Accept").performClick()
         assertEquals("quote_1", acceptedQuoteId)
+    }
+
+    @Test
+    fun `quote sheet displays minor units and returns the shown terms`() {
+        var shown: com.example.data.repository.QuoteApproval? = null
+        val displayed = quote().copy(proposedRate = 40.25, totalQuoteMinor = 8_025L, notes = "Scope")
+        compose.setContent {
+            QuoteComparisonSheet(job = job(), quotes = listOf(displayed),
+                onAcceptQuote = { shown = it }, onDismiss = {})
+        }
+        compose.onNodeWithText("UGX 80.25").assertExists()
+        compose.onNodeWithText("UGX 40.25/hr").assertExists()
+        compose.onNodeWithText("Accept").performClick()
+        assertEquals(com.example.data.repository.QuoteApproval.from(displayed), shown)
     }
 
     @Test
@@ -121,6 +137,24 @@ class CriticalFlowComposeTest {
         compose.onNodeWithText("Amount needs review — request a new quote").assertExists()
         compose.onNodeWithText("Accept").assertIsNotEnabled()
         assertEquals(false, accepted)
+    }
+
+    @Test
+    fun `negative dispute resolution is shown as needing review`() {
+        val dispute = DisputeEntity(id = "dispute", jobId = "job_1", reportedBy = "a",
+            reportedUserId = "b", disputeReason = "OTHER", description = "Concern",
+            status = "RESOLVED", resolutionType = "REFUND_PARTIAL", resolutionAmountMinor = -125L)
+        compose.setContent { TrustSafetySheet(isOpen = true, jobs = emptyList(), disputes = listOf(dispute), onDismiss = {}) }
+        compose.onNodeWithText("Resolution: REFUND PARTIAL • Amount needs review").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `unknown dispute amount is flagged even without a resolution type`() {
+        val dispute = DisputeEntity(id = "dispute", jobId = "job_1", reportedBy = "a",
+            reportedUserId = "b", disputeReason = "OTHER", description = "Concern",
+            status = "OPEN", resolutionType = "", resolutionAmountMinor = null)
+        compose.setContent { TrustSafetySheet(isOpen = true, jobs = emptyList(), disputes = listOf(dispute), onDismiss = {}) }
+        compose.onNodeWithText("Resolution • Amount needs review").performScrollTo().assertExists()
     }
 
     @Test

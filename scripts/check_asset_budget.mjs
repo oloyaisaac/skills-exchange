@@ -6,8 +6,9 @@
  * 80 % of the module's resource bytes, paid for by every install and by every cold start that decodes
  * them. They are now 68 KB, 41 KB and 16 KB, and this check keeps it that way:
  *
- *   - no single resource file above 150 KB (REM-062's acceptance criterion);
- *   - the whole `res/` tree under 1 MB.
+ *   - no single resource file above 150 KB (REM-062's acceptance criterion), except the
+ *     user-requested offline launch video, capped at 800 KiB;
+ *   - the whole `res/` tree under 1 MiB, including the video.
  *
  * `--selftest` builds a fixture tree and proves both refusals can happen.
  */
@@ -18,6 +19,8 @@ import os from "node:os";
 const RES = "app/src/main/res";
 export const PER_FILE_LIMIT = 150 * 1024;
 export const TREE_LIMIT = 1024 * 1024;
+const INTRO_PATH = `${RES}/raw/app_intro.mp4`;
+const INTRO_LIMIT = 800 * 1024;
 
 function walk(dir, files = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -37,10 +40,12 @@ export function problems(root) {
   const total = files.reduce((sum, file) => sum + file.size, 0);
 
   for (const file of files) {
-    if (file.size > PER_FILE_LIMIT) {
+    const relative = path.relative(root, file.path).split(path.sep).join("/");
+    const limit = relative === INTRO_PATH ? INTRO_LIMIT : PER_FILE_LIMIT;
+    if (file.size > limit) {
       found.push(
-        `${path.relative(root, file.path).split(path.sep).join("/")} is ${Math.round(file.size / 1024)} KB ` +
-          `(limit ${PER_FILE_LIMIT / 1024} KB): downscale or re-encode it`
+        `${relative} is ${Math.round(file.size / 1024)} KB ` +
+          `(limit ${limit / 1024} KB): downscale or re-encode it`
       );
     }
   }
@@ -71,6 +76,16 @@ function selftest() {
     throw new Error("selftest: an oversized asset was not refused");
   }
   fs.rmSync(path.join(drawable, "huge.jpg"));
+  const raw = path.join(tmp, RES, "raw");
+  fs.mkdirSync(raw);
+  const intro = path.join(raw, "app_intro.mp4");
+  fs.writeFileSync(intro, Buffer.alloc(PER_FILE_LIMIT + 1));
+  if (problems(tmp).length !== 0) throw new Error("selftest: bounded launch video must pass");
+  fs.writeFileSync(intro, Buffer.alloc(INTRO_LIMIT + 1));
+  if (!problems(tmp).some((problem) => problem.includes("app_intro.mp4"))) {
+    throw new Error("selftest: oversized launch video must be refused");
+  }
+  fs.rmSync(intro);
 
   // Ten files just under the per-file limit still breach the tree budget.
   for (let index = 0; index < 11; index += 1) {
@@ -100,6 +115,6 @@ if (process.argv.includes("--selftest")) {
   const largest = files.reduce((max, file) => Math.max(max, file.size), 0);
   console.log(
     `Asset budget check passed: ${files.length} resources, ${Math.round(total / 1024)} KB total, ` +
-      `largest ${Math.round(largest / 1024)} KB (limits: ${TREE_LIMIT / 1024} KB tree, ${PER_FILE_LIMIT / 1024} KB file).`
+      `largest ${Math.round(largest / 1024)} KB (limits: ${TREE_LIMIT / 1024} KB tree, ${PER_FILE_LIMIT / 1024} KB file; intro ${INTRO_LIMIT / 1024} KB).`
   );
 }

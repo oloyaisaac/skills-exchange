@@ -3,9 +3,11 @@
  * VC-06: heuristic schema and source checks, not proof of money-flow correctness.
  * Checks money-shaped columns against an explicit legacy REAL allowlist and
  * reports direct Kotlin member accesses to legacy balance fields in all source layers.
- * It also flags named legacy balance references in literal Room @Query SQL, except one exact
- * historical setter. It cannot detect SELECT *, dynamic/raw SQL, reflection, aliases, indirect
- * flows or validate semantics. A separate review and cashout authorization tests remain necessary.
+ * It also flags named legacy balance references and new simple wildcard projections on balance
+ * parent tables in literal Room @Query SQL, except for explicitly listed legacy queries, and flags
+ * literal DAO wallet-ledger/withdrawal deletes. It is not a SQL parser: nested queries, CTEs,
+ * complex projections, dynamic/raw SQL, reflection, aliases and
+ * indirect flows may evade detection. Separate review and authorization tests remain necessary.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -160,7 +162,7 @@ export function auditMirrorReaders(files, mirrors = DISPLAY_MIRRORS) {
 
 // The exact legacy setter is documented but is not evidence of a ledger mirror. Do not grant a
 // file-wide exemption: another query in this DAO must still be checked. This scans literal Room
-// @Query strings only; SELECT * and raw/dynamic SQL can still expose the columns indirectly.
+// @Query strings only; separate wildcard checks below also have important blind spots.
 export function auditMirrorLiteralQueries(files) {
   const problems = [];
   const legacySetter = "UPDATE user_profiles SET walletBalanceDisplay = :newBalance, updatedAtTimestamp = :timestamp WHERE id = :userId";
@@ -172,6 +174,60 @@ export function auditMirrorLiteralQueries(files) {
       const sql = match[1] ?? match[2];
       if (field.test(sql) && sql !== legacySetter) {
         problems.push(`legacy balance named in Room @Query in ${file}; review the data flow`);
+      }
+    }
+  }
+  return problems;
+}
+
+// These exact existing queries fetch entire entities, including the legacy balance fields. This is
+// an inventory, NOT approval of every consumer or proof that the fields cannot affect authorization.
+const LEGACY_WILDCARD_QUERIES = new Set([
+  "SELECT * FROM service_providers WHERE kycStatus = 'APPROVED' ORDER BY rating DESC LIMIT 500",
+  "SELECT * FROM service_providers LIMIT 500",
+  "SELECT * FROM service_providers WHERE id = :providerId LIMIT 500",
+  "SELECT * FROM user_profiles WHERE id = :userId LIMIT 10",
+  "SELECT * FROM user_profiles WHERE id != 'user_default_me' ORDER BY updatedAtTimestamp DESC LIMIT 1",
+  "SELECT * FROM user_profiles WHERE id = :uid LIMIT 1",
+]);
+const LEGACY_DAO = "app/src/main/java/com/example/data/db/Daos.kt";
+
+/** Target simple SELECT */
+export function auditMirrorWildcardQueries(files) {
+  const problems = [], seen = new Map();
+  const query = /@Query\s*\(\s*(?:"""([\s\S]*?)"""|"((?:\\.|[^"\\])*)")\s*\)/g;
+  // Deliberately conservative, not a full SQL parser; document all bypasses rather than claiming
+  // coverage of subqueries, CTEs or dynamic/raw queries.
+  const target = /\b(?:from|join)\s*[`"]?(?:user_profiles|service_providers)\b/i;
+  const projection = /\bselect\s+([\s\S]*?)\s+from\b/i;
+  const wildcard = /(?:^|,)\s*(?:distinct\s+)?(?:[A-Za-z_]\w*\.)?\s*\*\s*(?:,|$)/i;
+  for (const [file, text] of Object.entries(files)) {
+    for (const match of stripComments(text).matchAll(query)) {
+      const sql = match[1] ?? match[2];
+      const selected = projection.exec(sql);
+      if (!target.test(sql) || !selected || !wildcard.test(selected[1])) continue;
+      const allowed = file === LEGACY_DAO && LEGACY_WILDCARD_QUERIES.has(sql);
+      const key = `${file}:${sql}`;
+      const count = (seen.get(key) ?? 0) + 1;
+      seen.set(key, count);
+      if (!allowed || count > 1) {
+        problems.push(`unreviewed wildcard Room query on a legacy balance parent in ${file}`);
+      }
+    }
+  }
+  return problems;
+}
+
+// Literal DAO deletes are not an authorized retention process. Raw SQL and profile cascades are
+// separate risks and cannot be excluded by this pattern-based check.
+export function auditWalletDeleteQueries(files) {
+  const problems = [];
+  const query = /@Query\s*\(\s*(?:"""([\s\S]*?)"""|"((?:\\.|[^"\\])*)")\s*\)/g;
+  const walletDelete = /\bdelete\s+from\s*[`"]?(?:wallet_ledger|wallet_withdrawals)\b/i;
+  for (const [file, text] of Object.entries(files)) {
+    for (const match of stripComments(text).matchAll(query)) {
+      if (walletDelete.test(match[1] ?? match[2])) {
+        problems.push(`wallet-history DELETE in literal Room @Query in ${file}`);
       }
     }
   }
@@ -277,6 +333,35 @@ function selftest() {
   if (auditMirrorLiteralQueries({ "dao.kt": '// @Query("SELECT walletBalance FROM users")' }).length !== 0) {
     throw new Error("selftest: commented-out query was incorrectly flagged");
   }
+  const legacyWildcard = '@Query("SELECT * FROM user_profiles WHERE id = :uid LIMIT 1")';
+  if (auditMirrorWildcardQueries({ [LEGACY_DAO]: legacyWildcard }).length !== 0) {
+    throw new Error("selftest: exact documented wildcard query was rejected");
+  }
+  for (const source of [
+    '@Query("SELECT * FROM user_profiles WHERE id = :anotherUid LIMIT 1")',
+    '@Query("SELECT p.* FROM service_providers p LIMIT 10")',
+    '@Query("SELECT p.id, p.* FROM `user_profiles` p LIMIT 10")',
+    '@Query("SELECT DISTINCT * FROM user_profiles LIMIT 1")',
+    legacyWildcard + '\n' + legacyWildcard,
+  ]) {
+    if (auditMirrorWildcardQueries({ [LEGACY_DAO]: source }).length === 0) {
+      throw new Error("selftest: new or duplicated legacy-parent wildcard was not detected");
+    }
+  }
+  if (auditMirrorWildcardQueries({ "other.kt": legacyWildcard }).length === 0 ||
+      auditMirrorWildcardQueries({ "other.kt": '@Query("SELECT COUNT(*) FROM user_profiles")' }).length !== 0 ||
+      auditMirrorWildcardQueries({ "other.kt": '@Query("SELECT * FROM job_posts")' }).length !== 0 ||
+      auditMirrorWildcardQueries({ "other.kt": '// @Query("SELECT * FROM user_profiles")' }).length !== 0) {
+    throw new Error("selftest: wildcard scope or comment handling is wrong");
+  }
+
+  const deletes = '/* @Query("DELETE FROM wallet_ledger") */\n' +
+    '@Query("DELETE FROM wallet_ledger WHERE id = :id")\n' +
+    '@Query("""delete from `wallet_withdrawals`""")';
+  if (auditWalletDeleteQueries({ 'Dao.kt': deletes }).length !== 2 ||
+      auditWalletDeleteQueries({ 'Dao.kt': '@Query("SELECT * FROM wallet_ledger")' }).length !== 0) {
+    throw new Error('selftest: wallet-history delete query audit');
+  }
 
   if (auditSchema(schema([{ columnName: "budget", affinity: "NUMERIC" }]), { "t.budget": "legacy" }).length === 0) {
     throw new Error("selftest: a changed allowlisted affinity was not reported");
@@ -287,7 +372,7 @@ function selftest() {
   }
 
   console.log(
-    "Money-representation selftest passed: schema version drift, unclassified REAL/TEXT fields, affinity drift, stale allowlist, direct member access and named literal Room SQL references detected."
+    "Money-representation selftest passed: schema drift, invalid affinities, balance reads, wildcard projections and literal wallet-history deletes checked."
   );
 }
 
@@ -303,7 +388,7 @@ if (process.argv.includes("--selftest")) {
   for (const file of walk("app/src/main")) files[file] = fs.readFileSync(file, "utf8");
 
   const databaseSource = fs.readFileSync("app/src/main/java/com/example/data/db/AppDatabase.kt", "utf8");
-  const problems = [...auditSchemaVersion(schema, databaseSource), ...auditSchema(schema), ...auditMirrorReaders(files), ...auditMirrorLiteralQueries(files)];
+  const problems = [...auditSchemaVersion(schema, databaseSource), ...auditSchema(schema), ...auditMirrorReaders(files), ...auditMirrorLiteralQueries(files), ...auditMirrorWildcardQueries(files), ...auditWalletDeleteQueries(files)];
   if (problems.length > 0) {
     console.error(`Money-representation check failed (${problems.length} problem(s)):`);
     for (const problem of problems) console.error(`  - ${problem}`);
@@ -312,7 +397,7 @@ if (process.argv.includes("--selftest")) {
 
   console.log(
     `Money-representation check passed: schema v${schema.version}; money-shaped columns are ` +
-      `INTEGER or allowlisted REAL. No direct walletBalance / walletBalanceDisplay member access or named literal Room SQL references found, except the exact legacy setter. ` +
-      `This heuristic does not prove money flow and misses SELECT *, dynamic and raw SQL.`
+      `INTEGER or allowlisted REAL. Balance reads, simple wildcard projections and literal Room wallet-history deletes are checked. ` +
+      `This heuristic does not prove money flow or retention and misses complex SQL, dynamic and raw SQL, and cascades.`
   );
 }
