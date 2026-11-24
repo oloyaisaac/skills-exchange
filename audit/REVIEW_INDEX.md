@@ -13,7 +13,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 1 | Project Architecture and Application Structure | **REPORT VERIFIED** | `audit/REVIEWER_01.md` |
 | 2 | Authentication | **REPORT VERIFIED** | `audit/REVIEWER_02.md` |
 | 3 | User Profiles and Account Management | **REPORT VERIFIED** | `audit/REVIEWER_03.md` |
-| 4 | User Roles and Permissions | NOT STARTED | — |
+| 4 | User Roles and Permissions | **REPORT VERIFIED** | `audit/REVIEWER_04.md` |
 | 5 | Worker Registration | NOT STARTED | — |
 | 6 | Worker Verification | NOT STARTED | — |
 | 7 | Skills and Service Categories | NOT STARTED | — |
@@ -41,7 +41,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 29 | Build, Release and Deployment | NOT STARTED | — |
 | 30 | Complete End-to-End Production Readiness | NOT STARTED | — |
 
-**Progress:** 3 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 27 `NOT STARTED`
+**Progress:** 4 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 26 `NOT STARTED`
 
 ## Cross-references (findings owned by another reviewer)
 
@@ -59,6 +59,11 @@ Recorded here so the current reviewer is never abandoned to chase them.
 | R2 | R22 | App Check is enforced on callables but **not** visibly on direct Firestore/Storage access; whether `request.app` is checked in the rules is R22's scope. |
 | R2 | R23 | Local session trust (DataStore `isAuthenticated` gates UI) is a security finding to consolidate in R23. |
 | R2 | R29 | A duplicate, syntactically impossible `google-services.json` sits at the repo root, is tracked, is not in `.gitignore`, and **breaks CI on main** (run `45458029642`). Must be removed in R29. |
+| R4 | R6 | F-4.1/F-4.2 — `worker_kyc` and `worker_training` are owner-`create`/owner-`update` with **no field guard**, so KYC approval and training completion are self-forgeable. R6 owns remediation. |
+| R4 | R7 | F-4.6 — `providers/{uid}` owner-write is unconstrained; the client payload happens to omit `isActivated`/`kycStatus`. |
+| R4 | R10 | F-4.7 — `submitQuoteInternal` has no worker-authorization check; the only gate is in `VM.submitQuote`. |
+| R4 | R22 | F-4.3 — Case 1 (`REQUESTED → ACCEPTED_FUNDED`) does not pin `assignedProviderId`; needs emulator reproduction. Also: no deploy pipeline exists for `firestore.rules`. |
+| R4 | R20 | Admin claim provisioning and operator lifecycle. |
 | R3 | R6 | `workerKycStatus` is forced to `"UNVERIFIED"` when a profile is restored/created rather than read back from the server; whether verification survives a device change is R6's scope. |
 | R3 | R17 | `walletBalanceDisplay` defaults to `185.0` on the profile entity; its (non-)relationship to the ledger is R17's scope. |
 | R3 | R22 | `touchesPrivilegedUserFields()` (`firestore.rules:100-103`) does **not** include `nationalIdNumber`, so an owner can rewrite their own national ID via a direct client write. Consolidate in R22. |
@@ -70,6 +75,7 @@ Recorded here so the current reviewer is never abandoned to chase them.
 
 | Found in | Blocker |
 |---|---|
+| R4 | **F-4.1/F-4.2** — `firestore.rules:109` allows `create` on `worker_kyc/{own uid}` with no field validation, and `:120` allows owner `update` on `worker_training`; `kycStatus` appears exactly once in the rules file (line 85, inside a helper). Any authenticated user can therefore assert their own KYC approval and training completion to the admin console and defeat `setWorkerActivationStatus`'s preconditions. |
 | R3 | **F-3.1** — a brand-new account inherits a hard-coded national ID (`UG-8829104-B`), MoMo number (`+256 772 198 420`) and `walletBalanceDisplay = 185.0` from `UserProfileEntity`'s defaults (`Entities.kt:518-552`); `resolveAuthenticatedProfile` (`VM:3298`) and `toUserProfileEntity` (`FirebaseService.kt:1838`) both leave them unset. Not uploadable to Firestore (`saveUserIdentity` sends an explicit 11-field map) and the balance has no UI reader, but the identity fields are displayed as the user's own. |
 | R2 | **F-2.7** — root `google-services.json` is tracked, invalid (`mobilesdk_app_id` contains non-hex `g`–`k`, no `api_key`), absent from both PR commits but present in `main`, and fails `check_repo_hygiene.mjs`, turning the Documentation-checks and Supply-chain jobs red on `main`. |
 
