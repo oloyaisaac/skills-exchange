@@ -18,7 +18,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 6 | Worker Verification | **REPORT VERIFIED** | `audit/REVIEWER_06.md` |
 | 7 | Skills and Service Categories | **REPORT VERIFIED** | `audit/REVIEWER_07.md` |
 | 8 | Client Job Creation | **REPORT VERIFIED** | `audit/REVIEWER_08.md` |
-| 9 | Job Discovery and Matching | NOT STARTED | — |
+| 9 | Job Discovery and Matching | **REPORT VERIFIED** | `audit/REVIEWER_09.md` |
 | 10 | Quotes and Bidding | NOT STARTED | — |
 | 11 | Job Lifecycle and Status Management | NOT STARTED | — |
 | 12 | Booking and Scheduling | NOT STARTED | — |
@@ -41,7 +41,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 29 | Build, Release and Deployment | NOT STARTED | — |
 | 30 | Complete End-to-End Production Readiness | NOT STARTED | — |
 
-**Progress:** 8 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 22 `NOT STARTED`
+**Progress:** 9 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 21 `NOT STARTED`
 
 ## Cross-references (findings owned by another reviewer)
 
@@ -59,6 +59,10 @@ Recorded here so the current reviewer is never abandoned to chase them.
 | R2 | R22 | App Check is enforced on callables but **not** visibly on direct Firestore/Storage access; whether `request.app` is checked in the rules is R22's scope. |
 | R2 | R23 | Local session trust (DataStore `isAuthenticated` gates UI) is a security finding to consolidate in R23. |
 | R2 | R29 | A duplicate, syntactically impossible `google-services.json` sits at the repo root, is tracked, is not in `.gitignore`, and **breaks CI on main** (run `45458029642`). Must be removed in R29. |
+| R9 | R7 | F-9.4 is F-7.1 from the browse side; the vocabulary defect is shared. |
+| R9 | R13 | Location and distance semantics, GPS availability. |
+| R9 | R17 | The UGX-vs-unit confusion in the rate band is a money-unit defect. |
+| R9 | R11 | F-9.6 — jobs feed has no status predicate. |
 | R8 | R9 | F-8.1/F-8.3 are discovery and dispatch failures; matching is R9's scope. |
 | R8 | R11 | Doorstep-PIN verification and transition legality. |
 | R8 | R16 | F-8.3 — the new-job notification channel is inert. |
@@ -94,6 +98,7 @@ Recorded here so the current reviewer is never abandoned to chase them.
 
 | Found in | Blocker |
 |---|---|
+| R9 | **F-9.1/F-9.2** — the provider browse feed is permanently empty because of **two independent always-false predicates**: `provider.hourlyRate` is compared against the hard-coded band `20.0..120.0` (`FilterState` defaults `VM:65-66`, and `setRateRange` has zero callers) while real hourly rates are 148,000–333,000 UGX; and `matchActivated` requires `provider.isActivated` (`:649`), a field with **no writer anywhere** (`Entities.kt:155` defaults it false). Fixing either alone still yields an empty feed. |
 | R8 | **F-8.3** — `onJobCreated` queries providers by `neighborhood` **and** `kycStatus == "APPROVED"` (`index.ts:1902-1906`), but `syncProviderToFirestore` (`FirebaseService.kt:929-941`) writes an 11-field payload that omits `kycStatus`. The compound query can never match, so no SMS job alert is ever dispatched. |
 | R8 | **F-8.6** — `ServiceProviderEntity.kycStatus` defaults to `"APPROVED"`, so the 8 seeded demo providers are browseable, while the only production writer sets `"PENDING_REVIEW"` (`VM:2100`) and nothing ever promotes a real worker. The marketplace shows demo workers and never real ones. |
 | R8 | **F-8.1** — a job can be created with `district = "Current Location"` (the `FilterState` default, `VM:62`); `postQuickJob` never validates it, `addJobPost` never validates it, and the drawer's `canContinue` gate only checks title/description/budget (`QuickRequestDrawer.kt:516-520`). The job is then posted into a district that matches no provider. |
