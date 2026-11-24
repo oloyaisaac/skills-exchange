@@ -48,7 +48,7 @@ class LocalIdsTest {
     fun `prefix is preserved for each kind`() {
         for (prefix in listOf("audit", "rating", "action", "end", "report", "dispute")) {
             val id = LocalIds.of(prefix)
-            assertTrue("expected prefix $prefix_: $id", id.startsWith("${prefix}_"))
+            assertTrue("expected prefix ${prefix}_: $id", id.startsWith("${prefix}_"))
         }
     }
 }

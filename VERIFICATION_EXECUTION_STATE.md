@@ -650,3 +650,10 @@ messages in one tick both survive. All 17 local `check_*.mjs` guards pass except
 which requires a Gradle lint artifact and only CI can produce it. The compile fix is unverified until a
 new CI run; no REAL column was converted, VC-05/06/07/08 remain open, R04 remains unapproved and R05
 remains closed.
+
+CI run 45360349528 on `a606f87` compiled `main` successfully (and the release/R8 job succeeded), so the
+`Missing return statement` fix is confirmed. It then failed compiling the *test* source set on my own new
+test: `"expected prefix $prefix_"` parses as the identifier `prefix_`, so `LocalIdsTest` did not compile
+(`Unresolved reference 'prefix_'`). Fixed by quoting the interpolation. No production code changed, so the
+`main` compile result and the id change above stand; the test evidence is still outstanding until a CI run
+executes `testDebugUnitTest` rather than failing at `compileDebugUnitTestKotlin`.
