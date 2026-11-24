@@ -47,8 +47,8 @@ These are records the verifier will not edit (a verifier that fixes what it veri
 | VC-02 | Implementation agent | The god-class roadmap (D-2026-11-20-1) has no slice started; `SkillsExchangeRepository.kt` and `SkillsExchangeViewModel.kt` grew to 3,357 and 3,429 lines. REM-003 is correctly `NOT_STARTED`; the roadmap must not be cited as decomposition. | R01, caveat A |
 | VC-04 | Implementation agent | `functions/src/index.ts:2215` still says `firestore.indexes.json` "is not part of the project"; four indexes are declared and wired. Stale comment. | R03, §7 |
 | **VC-05** | Implementation agent | **Blocks R04.** `Money.kt` documents one money representation; the v29 schema has **18 REAL money columns + 2 REAL balances** against 2 INTEGER minor-unit tables. Complete the conversion (migration 30) or narrow the claim honestly (rename display mirrors, document legacy REAL fields), and add the missing `DECISIONS.md` record. | R04 §3, §6 |
-| **VC-06** | Implementation agent | **Blocks R04.** No guard stops the next REAL money column; add `scripts/check_money_representation.mjs` (with `--selftest`) reading the newest exported schema, wired into CI. | R04 §6 |
-| VC-07 | Implementation agent | `DatabaseMigrationChainTest` docstring says 11→28 while the chain covers 11→29; `app/schemas` starts at 27 with no note explaining why earlier versions cannot be exported. | R04 §6 |
+| **VC-06** | Implementation agent | **Partly closed 2026-11-24.** The guard exists, `--selftest` passes, and it is CI-wired. VERIFICATION_04 §8's specific criticism — that an unclassified TEXT money field went undetected — is **fixed and regression-tested** (`check_money_representation.mjs:272`). It remains a **lexical heuristic**: nested/raw/dynamic SQL, indirect flows and `JobMoney.splitProbe` provenance are unenforced, so a green run is still not evidence for condition 6. | R04 §6 |
+| VC-07 | Implementation agent | **CLOSED 2026-11-24 — verified already fixed in code.** The chain test asserts `(11 until 34)` and `app/schemas/com.example.data.db.AppDatabase/README.md` explains that `exportSchema` was off for v11–26 and that those versions are covered by execution. The stale "11→28" wording existed only in verification documents, which this entry corrects. | R04 §6 |
 | VC-03 | Implementation agent | `EscrowAndProofSheet.kt:1430` says "Payout Dispatched" / "Funds sent to … via Mobile Money" while the server has only an accepted `PAYOUT_PENDING` request. Reachable only after server confirmation, so the gate holds; the wording overstates settlement. | R02, §7 |
 
 ## 4. Instruction-file deletion policy (decided)
@@ -773,3 +773,30 @@ propagate a stale claim into the next session.
 
 `reviewers/DATA_REVIEWER.md` is **retained** (Phase 5). R04 stays at the front of the sequence; **R05 remains
 closed**. VC-05 and VC-08 block; VC-07 does not.
+
+### R04 follow-up — VC-06/VC-07 resolved, VC-05/VC-08 need the owner — 2026-11-24
+
+Two of R04's four correction items are now settled, and in both cases the **record** was wrong rather than the
+code:
+
+  - **VC-07 CLOSED.** Already fixed in code: the chain test asserts `(11 until 34)` and the schema README
+    explains why the directory starts at 27. The stale "11→28" text existed only in verification documents.
+  - **VC-06 partly closed.** VERIFICATION_04 §8's specific criticism — an unclassified TEXT money field going
+    undetected — now has a passing regression test (`check_money_representation.mjs:272`). The guard is still
+    lexical and has no `JobMoney.splitProbe` provenance check.
+
+**VC-05 and VC-08 are unchanged and are not closable by a verifier.** Measured scope of a real VC-05
+conversion on `4afb8f2`: roughly **500 reference sites** (e.g. `budget` 78 Kotlin + 19 backend, `proposedRate`
+52, `grandTotal` 35 + 20, `materialsSubtotal` 32 + 26), plus a migration over live money data and a Firestore
+contract change that `momoCollection.ts` consumes for payment validation. Detail in
+`verification/reports/VERIFICATION_04.md` §10.2.
+
+**VC-08 is now characterised concretely.** There is **no unquarantine path** anywhere in `app/src/main` — no
+`unquarantine`, `reconcileWallet` or `clearRecovery` call exists. A worker whose v27 wallet amount was
+quarantined is blocked from cashout permanently, with no supported way to clear it. Keep-forever (fail closed)
+versus an authorised reconciliation path is an owner policy decision; the standing rule in this file already
+says to await the user's decision before changing financial outcomes.
+
+**Position unchanged:** R04 remains the current reviewer and stays **PARTIALLY VERIFIED — NOT APPROVED**.
+Condition 6 still fails. R05 remains closed. Two decisions are waiting on the owner, not on the engineering
+agent.

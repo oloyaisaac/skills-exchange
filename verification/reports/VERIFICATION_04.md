@@ -1120,3 +1120,59 @@ floating point.
 storage, while its documentation half has genuinely improved. R04-P2-04 remains open. `reviewers/DATA_REVIEWER.md`
 is **retained**. **R05 is not opened.** The sequence stops here, per Phase 5, until VC-05 and VC-08 are resolved
 and this reviewer is independently verified again.
+
+### 10.1 Follow-up check on the non-blocking items — 2026-11-24
+
+Two of the three non-blocking correction items turned out to be **already resolved in code**, and the record
+was what was wrong. Verified directly:
+
+- **VC-07 — CLOSED, already fixed in code.** `DatabaseMigrationChainTest` asserts the exact ordered pair list
+  `(11 until 34)`, and `app/schemas/com.example.data.db.AppDatabase/README.md` explains that `exportSchema`
+  was off for v11–26, that a JSON for those versions cannot be reconstructed retroactively, and that they are
+  covered by execution via the v11 baseline file. The "11→28" wording survived only in this report, in
+  `VERIFICATION_EXECUTION_STATE.md` and in the handoff brief. Corrected here; no code change was needed.
+- **VC-06 — partly closed.** §8's specific criticism was that a synthetic unclassified **TEXT** `grandTotal`
+  went undetected. The guard now has that exact regression test (`check_money_representation.mjs:272`) and
+  `--selftest` passes, so that evasion is closed. The guard remains a **lexical heuristic** and still has no
+  `JobMoney.splitProbe` provenance check; a green run is not evidence for condition 6.
+
+**VC-05 and VC-08 are unchanged and cannot be closed by the verifier.** Condition 6 requires one
+representation; the conversion is not a documentation task.
+
+### 10.2 Scope of the remaining work, measured
+
+Converting the 14 REAL money fields to minor units is not a local edit. Reference counts on `main` at
+`4afb8f2`:
+
+| Field group | Kotlin references | `functions/src` references |
+|---|---|---|
+| `budget` | 78 | 19 |
+| `proposedRate` | 52 | 0 |
+| `grandTotal` | 35 | 20 |
+| `materialsSubtotal` | 32 | 26 |
+| `laborTotal` | 30 | 25 |
+| `laborRate` / `materialsCost` / `safetyFee` | ~31 / 30 / 30 | 0 |
+| `hourlyRate` | 29 | 0 |
+| `platformFee` | 25 | 16 |
+| `walletBalanceDisplay` | 12 | 0 |
+| others (`emergencyAddonAmount`, `materialAdvanceAmount`, `calloutFee`, `recurringNegotiatedRate`) | 4–8 each | 0–1 |
+
+Roughly **500 reference sites** across an Android client and a TypeScript backend, plus a migration over live
+money data and a Firestore contract change (`FirebaseService.kt:905` sends `job.grandTotal`; 
+`momoCollection.ts` validates and uses it). Doing this as a verifier would also violate the programme's own
+rule that a verifier does not implement what it verifies.
+
+Beyond code volume, it needs two owner decisions:
+
+1. **VC-05 policy** — do a real conversion, or record a permanent accepted exception. Only the first can make
+   condition 6 pass.
+2. **VC-08 policy** — see below.
+
+### 10.3 VC-08 blocks any automated money migration anyway
+
+`wallet_quarantine` and `wallet_amount_recovery` have **no unquarantine path**: verified by grep, no
+`unquarantine`/`reconcileWallet`/`clearRecovery` call exists anywhere in `app/src/main`. Any worker with a
+quarantined v27 amount is therefore blocked from cashout **permanently**, with no supported way to clear it.
+Whether to keep that (fail-closed forever), or to add an authorised reconciliation path, is a **financial
+policy decision for the owner**, not an implementation detail. `VERIFICATION_EXECUTION_STATE.md` already
+records the standing rule: "Await the user's policy decision before changing financial outcomes."
