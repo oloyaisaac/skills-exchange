@@ -12,7 +12,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 |---|---|---|---|
 | 1 | Project Architecture and Application Structure | **REPORT VERIFIED** | `audit/REVIEWER_01.md` |
 | 2 | Authentication | **REPORT VERIFIED** | `audit/REVIEWER_02.md` |
-| 3 | User Profiles and Account Management | NOT STARTED | — |
+| 3 | User Profiles and Account Management | **REPORT VERIFIED** | `audit/REVIEWER_03.md` |
 | 4 | User Roles and Permissions | NOT STARTED | — |
 | 5 | Worker Registration | NOT STARTED | — |
 | 6 | Worker Verification | NOT STARTED | — |
@@ -41,7 +41,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 29 | Build, Release and Deployment | NOT STARTED | — |
 | 30 | Complete End-to-End Production Readiness | NOT STARTED | — |
 
-**Progress:** 2 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 28 `NOT STARTED`
+**Progress:** 3 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 27 `NOT STARTED`
 
 ## Cross-references (findings owned by another reviewer)
 
@@ -59,12 +59,18 @@ Recorded here so the current reviewer is never abandoned to chase them.
 | R2 | R22 | App Check is enforced on callables but **not** visibly on direct Firestore/Storage access; whether `request.app` is checked in the rules is R22's scope. |
 | R2 | R23 | Local session trust (DataStore `isAuthenticated` gates UI) is a security finding to consolidate in R23. |
 | R2 | R29 | A duplicate, syntactically impossible `google-services.json` sits at the repo root, is tracked, is not in `.gitignore`, and **breaks CI on main** (run `45458029642`). Must be removed in R29. |
+| R3 | R6 | `workerKycStatus` is forced to `"UNVERIFIED"` when a profile is restored/created rather than read back from the server; whether verification survives a device change is R6's scope. |
+| R3 | R17 | `walletBalanceDisplay` defaults to `185.0` on the profile entity; its (non-)relationship to the ledger is R17's scope. |
+| R3 | R22 | `touchesPrivilegedUserFields()` (`firestore.rules:100-103`) does **not** include `nationalIdNumber`, so an owner can rewrite their own national ID via a direct client write. Consolidate in R22. |
+| R3 | R23 | F-3.1/F-3.2 — a hard-coded persona (`Sarah Namukasa`, `UG-8829104-B`, `+256 772 198 420`) is inherited by real accounts. Privacy findings list in R23. |
+| R3 | R29 | Entity-level persona defaults should be removed before a release build; release hygiene. |
 | R2 | R16 | Push-token deletion on logout implies registration exists; FCM delivery and registration are R16's scope. |
 
 ## Release blockers found so far
 
 | Found in | Blocker |
 |---|---|
+| R3 | **F-3.1** — a brand-new account inherits a hard-coded national ID (`UG-8829104-B`), MoMo number (`+256 772 198 420`) and `walletBalanceDisplay = 185.0` from `UserProfileEntity`'s defaults (`Entities.kt:518-552`); `resolveAuthenticatedProfile` (`VM:3298`) and `toUserProfileEntity` (`FirebaseService.kt:1838`) both leave them unset. Not uploadable to Firestore (`saveUserIdentity` sends an explicit 11-field map) and the balance has no UI reader, but the identity fields are displayed as the user's own. |
 | R2 | **F-2.7** — root `google-services.json` is tracked, invalid (`mobilesdk_app_id` contains non-hex `g`–`k`, no `api_key`), absent from both PR commits but present in `main`, and fails `check_repo_hygiene.mjs`, turning the Documentation-checks and Supply-chain jobs red on `main`. |
 
 ## Local execution limits (established once, used by every reviewer)
