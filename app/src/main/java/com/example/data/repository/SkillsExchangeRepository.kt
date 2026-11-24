@@ -1336,7 +1336,6 @@ class SkillsExchangeRepository(
             ?.takeIf { it in 1L..9_007_199_254_740_991L &&
                 Money.toMinorUnits(Money.toMajorUnits(it)) == it }
             ?: return QuoteSubmissionResult.InvalidRate
-        val totalQuote = Money.toMajorUnits(totalQuoteMinor)
         val quote = JobQuoteEntity(
             id = quoteId,
             jobId = jobId,
@@ -1356,7 +1355,7 @@ class SkillsExchangeRepository(
                 senderId = uid,
                 senderName = workerName,
                 isFromUser = false,
-                message = "📋 Quote submitted: UGX ${"%.0f".format(totalQuote)} (${proposedHours}hrs @ UGX ${"%.0f".format(proposedRate)}/hr). ${if (notes.isNotBlank()) "Note: $notes" else ""}",
+                message = "📋 Quote submitted: ${Money.formatUgx(totalQuoteMinor)} (${proposedHours}hrs @ UGX ${java.math.BigDecimal.valueOf(proposedRate).stripTrailingZeros().toPlainString()}/hr). ${if (notes.isNotBlank()) "Note: $notes" else ""}",
                 timestampText = "Just now",
                 isSystemNotification = false
             )
@@ -1455,7 +1454,7 @@ class SkillsExchangeRepository(
                     senderId = uid,
                     senderName = "System",
                     isFromUser = false,
-                    message = if (accept) "✅ Quote accepted! Worker has been assigned to this job." else "❌ Quote declined.",
+                    message = if (accept) "✅ Quote accepted." else "❌ Quote declined.",
                     timestampText = "Just now",
                     isSystemNotification = true
                 )
