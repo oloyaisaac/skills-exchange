@@ -1,7 +1,7 @@
 # VERIFICATION EXECUTION STATE
 
 **Programme:** Prompt-5 strict sequential independent verification · **Order:** original reviewer
-numbering R01 → R15 · **Updated:** 2026-11-20
+numbering R01 → R15 · **Updated:** 2026-11-24 (R04 re-verified at `4afb8f2`)
 **Source of truth for this phase:** this file. It is written after each reviewer, never in advance.
 
 ## 1. Position
@@ -9,7 +9,7 @@ numbering R01 → R15 · **Updated:** 2026-11-20
 | Field | Value |
 |---|---|
 | Original reviewer count | **15** (R01–R15, per `REVIEWER_REGISTER.md`, which is authoritative) |
-| Current reviewer number | **R04** (re-verification required — R04 FAILED its gate on one condition) |
+| Current reviewer number | **R04** (re-verified 2026-11-24 at `4afb8f2` — still FAILED its gate on condition 6) |
 | Current reviewer name | R04 — Data & Persistence Integrity Engineer (blocked at its own gate; R05 not opened) |
 | Verified reviewers | **R01, R02, R03** |
 | Failed reviewers | **R04 — PARTIALLY VERIFIED** (1 of 6 conditions unmet) |
@@ -732,3 +732,44 @@ The evidence base for R04's corrections is therefore: one green push run on the 
 tip. R04 itself is still **PARTIALLY VERIFIED — NOT APPROVED**: green CI shows the corrections compile and
 that 582 tests pass, and it cannot show that the money representation is now single, because VC-05 is
 unimplemented. Independent re-verification of R04 remains the next step, and R05 stays closed.
+
+### R04 re-verification against the merged corrections — 2026-11-24 — NOT APPROVED
+
+PR #54 was merged to `main` as `4afb8f2`, carrying all eight R04 correction commits. That is an
+implementation fact, not an approval: merging corrections and verifying them are separate acts. This entry
+records an independent re-verification performed against `4afb8f2`; the full evidence is in
+`verification/reports/VERIFICATION_04.md` §10.
+
+**All six conditions were re-derived mechanically, not read off the previous report.** Result: 5 PASS, 1 FAIL.
+
+  - Conditions 1–5 pass and were re-tested: `exportSchema = true` with eight contiguous schemas (v27–v34);
+    23 migration hops expected and 23 defined with none missing, plus a real v11-file upgrade through the
+    production `AppDatabase`; all 11 `DROP TABLE` sites are rebuild-and-copy except `neighborhood_posts`,
+    a removed feature; cashout runs inside `db.withTransaction` with idempotency branching and 51 tests;
+    `doorstepPin` defaults to `""` and the literal `"4829"` survives only in the migration that blanks it.
+  - **Condition 6 fails, but the nature of the failure has changed.** The documentation half is now genuinely
+    corrected: `Money.kt` no longer claims one representation, and `D-2026-11-20-15` records the dual
+    representation, the guard's limits and the outstanding conversion. The storage half is unchanged —
+    14 REAL money columns and 2 REAL `walletBalanceDisplay` balances against 4 INTEGER minor-unit columns.
+    Those REAL values are not inert either: `FirebaseService.kt:905` sends `job.grandTotal` to Firestore and
+    `functions/src/momoCollection.ts` uses it for payment validation, which the decision record now states
+    instead of denying.
+  - R04-P2-04 **remains open**.
+
+**A correction the round understates:** `SkillsExchangeRepository.kt:1359` computes the INTEGER
+`totalQuoteMinor` from `proposedRate * proposedHours`, then stores both `proposedRate` REAL NOT NULL and
+`proposedHours` REAL NOT NULL beside it. The rounding is applied once to the product while its inputs stay
+binary floating point.
+
+**A weak point in the evidence chain, recorded rather than smoothed over:** Android run 45376523713 on
+`4afb8f2` failed on the merge commit and passed only on rerun. The failure was 8 Robolectric suites unable to
+fetch `android-all-instrumented:14-…`, the same artifact-download flake seen earlier; the parallel `CI`
+workflow passed first time and `main` is green after the rerun. The JVM suite's green therefore depends on
+Maven Central at run time.
+
+**Also corrected this round:** `HANDOFF_ANTIGRAVITY.md` asserted "`Money.kt` documents one representation",
+which is no longer true after the correction it was written alongside. Fixed so the handoff does not
+propagate a stale claim into the next session.
+
+`reviewers/DATA_REVIEWER.md` is **retained** (Phase 5). R04 stays at the front of the sequence; **R05 remains
+closed**. VC-05 and VC-08 block; VC-07 does not.

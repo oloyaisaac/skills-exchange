@@ -23,8 +23,10 @@ One reviewer at a time, in order, no skipping.
 | R05–R15 | NOT VERIFIED — do not open any of them |
 
 **R04's verdict:** 5 of its 6 passing conditions pass. **Condition 6 fails** — "a documented single
-representation for money/time". `Money.kt` documents one representation; the database stores two. Nothing
-in this round closes that condition.
+representation for money/time". `Money.kt` no longer claims one representation (it did before PR #54); it and
+`DECISIONS.md` `D-2026-11-20-15` now honestly document **two**. The failure is the storage: the database still
+holds a REAL representation alongside the INTEGER minor-unit one, so the condition — which asks for *one* — is
+unmet. Honest documentation of a dual representation is progress, not a pass.
 
 ### The number that matters
 
