@@ -35,7 +35,7 @@ class AfricaTalkingService(
             Log.d("AfricaTalkingService", "sendOtp failed: ${e.message}")
             OtpResponse.Error(e.userMessage("Could not send the verification code"))
         }
-    }
+    }  
 
     suspend fun verifyOtp(phoneNumber: String, code: String, requestId: String? = null): VerificationResponse {
         // `requestId` is kept for call-site compatibility; the backend binds the challenge to the
