@@ -20,7 +20,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 8 | Client Job Creation | **REPORT VERIFIED** | `audit/REVIEWER_08.md` |
 | 9 | Job Discovery and Matching | **REPORT VERIFIED** | `audit/REVIEWER_09.md` |
 | 10 | Quotes and Bidding | **REPORT VERIFIED** | `audit/REVIEWER_10.md` |
-| 11 | Job Lifecycle and Status Management | NOT STARTED | — |
+| 11 | Job Lifecycle and Status Management | **REPORT VERIFIED** | `audit/REVIEWER_11.md` |
 | 12 | Booking and Scheduling | NOT STARTED | — |
 | 13 | Location and Mapping | NOT STARTED | — |
 | 14 | Photos and File Uploads | NOT STARTED | — |
@@ -41,7 +41,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 29 | Build, Release and Deployment | NOT STARTED | — |
 | 30 | Complete End-to-End Production Readiness | NOT STARTED | — |
 
-**Progress:** 10 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 20 `NOT STARTED`
+**Progress:** 11 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 19 `NOT STARTED`
 
 ## Cross-references (findings owned by another reviewer)
 
@@ -98,6 +98,8 @@ Recorded here so the current reviewer is never abandoned to chase them.
 
 | Found in | Blocker |
 |---|---|
+| R11 | **F-11.1** — the secured state machine accepts none of the statuses the app writes. `addJobPost` writes `"Requested"` (`Repo:641`); seeds write `"Accepted"`/`"In Progress"`/`"Review"`/`"Completed"`; `JobStatus` contains none of these, so `fromValue` returns `null`, `isJobTransitionAuthorized` fails closed at `:2767` and `isValidTransition` at `:55`. The only status changes that can pass the boundary are cancel/dispute on a row that already holds an enum value. |
+| R11 | **F-11.2** — three writers set `job_posts.status` with raw SQL, bypassing authorization, structural checks and the audit row: `Daos.kt:106` (`assignProvider` → `'Accepted'`), `Daos.kt:124` (`verifyDoorstepPin` → `'In Progress'`), `Repo:776` (escrow mapping). `JobStatusAuditEntity` therefore records no row for any normal job progression. |
 | R10 | **F-10.1** — an accepted quote never reaches the job. `respondToQuoteInternal` sets `JobQuoteEntity.status='ACCEPTED'` and stops; `grandTotal` is written only at creation (`Repo:654`) and in seeds. `EscrowAndProofSheet.kt:127` charges `job.grandTotal`. The worker's quoted price therefore has **no financial effect**: the resident pays their own original budget whatever the quote said. The UI says so: "Quote response saved on this device." (`MainScreen.kt:787`). |
 | R10 | **F-10.2** — `assignProvider` (`Daos.kt:106`) sets `assignedProviderId`/`assignedProviderName`/`status`/`escrowStatus` but **never `assignedProviderUid`**, and no code anywhere assigns that field. `getJobsVisibleTo` (`Daos.kt:72-74`) admits a non-open job only via `assignedProviderUid`. So the instant a job is hired it leaves the open-work branch and its own worker loses sight of it. |
 | R9 | **F-9.1/F-9.2** — the provider browse feed is permanently empty because of **two independent always-false predicates**: `provider.hourlyRate` is compared against the hard-coded band `20.0..120.0` (`FilterState` defaults `VM:65-66`, and `setRateRange` has zero callers) while real hourly rates are 148,000–333,000 UGX; and `matchActivated` requires `provider.isActivated` (`:649`), a field with **no writer anywhere** (`Entities.kt:155` defaults it false). Fixing either alone still yields an empty feed. |
