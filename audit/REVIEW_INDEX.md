@@ -19,7 +19,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 7 | Skills and Service Categories | **REPORT VERIFIED** | `audit/REVIEWER_07.md` |
 | 8 | Client Job Creation | **REPORT VERIFIED** | `audit/REVIEWER_08.md` |
 | 9 | Job Discovery and Matching | **REPORT VERIFIED** | `audit/REVIEWER_09.md` |
-| 10 | Quotes and Bidding | NOT STARTED | — |
+| 10 | Quotes and Bidding | **REPORT VERIFIED** | `audit/REVIEWER_10.md` |
 | 11 | Job Lifecycle and Status Management | NOT STARTED | — |
 | 12 | Booking and Scheduling | NOT STARTED | — |
 | 13 | Location and Mapping | NOT STARTED | — |
@@ -41,7 +41,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 29 | Build, Release and Deployment | NOT STARTED | — |
 | 30 | Complete End-to-End Production Readiness | NOT STARTED | — |
 
-**Progress:** 9 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 21 `NOT STARTED`
+**Progress:** 10 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 20 `NOT STARTED`
 
 ## Cross-references (findings owned by another reviewer)
 
@@ -98,6 +98,8 @@ Recorded here so the current reviewer is never abandoned to chase them.
 
 | Found in | Blocker |
 |---|---|
+| R10 | **F-10.1** — an accepted quote never reaches the job. `respondToQuoteInternal` sets `JobQuoteEntity.status='ACCEPTED'` and stops; `grandTotal` is written only at creation (`Repo:654`) and in seeds. `EscrowAndProofSheet.kt:127` charges `job.grandTotal`. The worker's quoted price therefore has **no financial effect**: the resident pays their own original budget whatever the quote said. The UI says so: "Quote response saved on this device." (`MainScreen.kt:787`). |
+| R10 | **F-10.2** — `assignProvider` (`Daos.kt:106`) sets `assignedProviderId`/`assignedProviderName`/`status`/`escrowStatus` but **never `assignedProviderUid`**, and no code anywhere assigns that field. `getJobsVisibleTo` (`Daos.kt:72-74`) admits a non-open job only via `assignedProviderUid`. So the instant a job is hired it leaves the open-work branch and its own worker loses sight of it. |
 | R9 | **F-9.1/F-9.2** — the provider browse feed is permanently empty because of **two independent always-false predicates**: `provider.hourlyRate` is compared against the hard-coded band `20.0..120.0` (`FilterState` defaults `VM:65-66`, and `setRateRange` has zero callers) while real hourly rates are 148,000–333,000 UGX; and `matchActivated` requires `provider.isActivated` (`:649`), a field with **no writer anywhere** (`Entities.kt:155` defaults it false). Fixing either alone still yields an empty feed. |
 | R8 | **F-8.3** — `onJobCreated` queries providers by `neighborhood` **and** `kycStatus == "APPROVED"` (`index.ts:1902-1906`), but `syncProviderToFirestore` (`FirebaseService.kt:929-941`) writes an 11-field payload that omits `kycStatus`. The compound query can never match, so no SMS job alert is ever dispatched. |
 | R8 | **F-8.6** — `ServiceProviderEntity.kycStatus` defaults to `"APPROVED"`, so the 8 seeded demo providers are browseable, while the only production writer sets `"PENDING_REVIEW"` (`VM:2100`) and nothing ever promotes a real worker. The marketplace shows demo workers and never real ones. |
