@@ -960,3 +960,14 @@ This is a local stale-data safeguard, not proof that a user read or agreed to ev
 server-side quote revision protocol, and not a payment or settlement guarantee. Other clients, old
 versions and privileged DAO/raw writes are not covered. It neither converts remaining REAL columns
 nor implements wallet reconciliation; R04 remains unapproved pending an independent verifier.
+
+### Quote submission message precision (implementation, not approval)
+
+The local submission chat message used whole-UGX formatting for both the rounded integer quote total
+and the REAL rate. For example, a stored 113-minor-unit total and rate 1.125 were presented as UGX 1
+and UGX 1/hour. New submission messages now format the actual stored total with `Money.formatUgx`
+and show the same decimal representation of the rate as the quote sheet. The local acceptance message
+also no longer claims that the worker was assigned: that path updates quote status but does not update
+job assignment. Regression tests cover fractional amounts and the unassigned job. Existing messages are
+not rewritten, and neither message is proof of server-side agreement, assignment or payment. Android CI
+and independent R04 verification remain necessary; the REAL rate and reconciliation blockers remain open.

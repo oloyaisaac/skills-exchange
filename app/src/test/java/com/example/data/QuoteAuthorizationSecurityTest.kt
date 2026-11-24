@@ -479,7 +479,7 @@ class QuoteAuthorizationSecurityTest {
         val messages = db.chatMessageDao().getMessagesForJob("job_1").first()
         assertEquals(1, messages.size)
         assertEquals("uid_worker", messages[0].senderId)
-        assertTrue(messages[0].message.contains("UGX 75000"))
+        assertTrue(messages[0].message.contains("UGX 75,000.00"))
 
         // Verify Notification was created
         val notifs = db.notificationDao().getNotificationsForUser("uid_worker").first()
@@ -496,6 +496,9 @@ class QuoteAuthorizationSecurityTest {
         val success = repository.submitQuoteInternal("job_1", "uid_worker", "Worker", 1.125, 1.0, "")
         assertTrue(success is QuoteSubmissionResult.Success)
         assertEquals(113L, db.jobQuoteDao().getQuotesForJob("job_1").first().single().totalQuoteMinor)
+        val message = db.chatMessageDao().getMessagesForJob("job_1").first().single().message
+        assertTrue(message.contains("UGX 1.13"))
+        assertTrue(message.contains("UGX 1.125/hr"))
     }
 
     @Test
@@ -648,6 +651,10 @@ class QuoteAuthorizationSecurityTest {
 
         assertEquals(QuoteResponseResult.Success, result)
         assertEquals("ACCEPTED", db.jobQuoteDao().getQuoteById("quote_1")?.status)
+        // Local acceptance changes the quote, not the job assignment; do not claim otherwise.
+        assertEquals(null, db.jobPostDao().getJobById("job_1")?.assignedProviderId)
+        val message = db.chatMessageDao().getMessagesForJob("job_1").first().single().message
+        assertEquals("✅ Quote accepted.", message)
 
         // Notification delivered to worker
         val notifs = db.notificationDao().getNotificationsForUser("uid_worker").first()
