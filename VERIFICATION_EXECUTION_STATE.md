@@ -46,7 +46,7 @@ These are records the verifier will not edit (a verifier that fixes what it veri
 | VC-01 | Implementation agent | `prd.json` REM-001 is `VERIFICATION_PENDING` although CI compiles and tests every push — cite the run id and move to `DONE`. REM-004 is `NOT_STARTED` although the duplicate manifest and dead `ActiveJobScreen.kt` are gone and guarded. | R01, caveat B |
 | VC-02 | Implementation agent | The god-class roadmap (D-2026-11-20-1) has no slice started; `SkillsExchangeRepository.kt` and `SkillsExchangeViewModel.kt` grew to 3,357 and 3,429 lines. REM-003 is correctly `NOT_STARTED`; the roadmap must not be cited as decomposition. | R01, caveat A |
 | VC-04 | Implementation agent | `functions/src/index.ts:2215` still says `firestore.indexes.json` "is not part of the project"; four indexes are declared and wired. Stale comment. | R03, §7 |
-| **VC-05** | Implementation agent | **Blocks R04.** `Money.kt` documents one money representation; the v29 schema has **18 REAL money columns + 2 REAL balances** against 2 INTEGER minor-unit tables. Complete the conversion (migration 30) or narrow the claim honestly (rename display mirrors, document legacy REAL fields), and add the missing `DECISIONS.md` record. | R04 §3, §6 |
+| **VC-05** | Implementation agent | **COMPLETE AS WORDED 2026-11-24 — remaining route is a conversion the owner must choose.** The task offered two routes: convert, or narrow the claim honestly. The narrow route is done and verified: both mirrors renamed `walletBalanceDisplay`, all **16** money-shaped REAL columns documented in `Money.kt`/`DECISIONS.md` (mechanically cross-checked, zero undocumented), `D-2026-11-20-15` present. What remains is not an implementation gap but a decision: accept the documented dual representation, or fund the ~500-site conversion. See `verification/reports/VERIFICATION_04.md` §10.4, including the contradiction between VC-05's wording and condition 6. | R04 §3, §6 |
 | **VC-06** | Implementation agent | **Partly closed 2026-11-24.** The guard exists, `--selftest` passes, and it is CI-wired. VERIFICATION_04 §8's specific criticism — that an unclassified TEXT money field went undetected — is **fixed and regression-tested** (`check_money_representation.mjs:272`). It remains a **lexical heuristic**: nested/raw/dynamic SQL, indirect flows and `JobMoney.splitProbe` provenance are unenforced, so a green run is still not evidence for condition 6. | R04 §6 |
 | VC-07 | Implementation agent | **CLOSED 2026-11-24 — verified already fixed in code.** The chain test asserts `(11 until 34)` and `app/schemas/com.example.data.db.AppDatabase/README.md` explains that `exportSchema` was off for v11–26 and that those versions are covered by execution. The stale "11→28" wording existed only in verification documents, which this entry corrects. | R04 §6 |
 | VC-03 | Implementation agent | `EscrowAndProofSheet.kt:1430` says "Payout Dispatched" / "Funds sent to … via Mobile Money" while the server has only an accepted `PAYOUT_PENDING` request. Reachable only after server confirmation, so the gate holds; the wording overstates settlement. | R02, §7 |
@@ -800,3 +800,31 @@ says to await the user's decision before changing financial outcomes.
 **Position unchanged:** R04 remains the current reviewer and stays **PARTIALLY VERIFIED — NOT APPROVED**.
 Condition 6 still fails. R05 remains closed. Two decisions are waiting on the owner, not on the engineering
 agent.
+
+### R04 status audit — VC-05 complete as worded, one contradiction needs the owner — 2026-11-24
+
+**VC-05 is complete under its own wording.** The task offered two acceptable routes — convert, or narrow the
+claim honestly — and the narrow route was finished by PR #54 and is verified: both mirrors are
+`walletBalanceDisplay`, all 16 money-shaped REAL columns are documented (cross-checked mechanically; zero
+undocumented), and `D-2026-11-20-15` exists. The only remaining route is the full conversion.
+
+**A contradiction in the programme's instructions must be resolved by the owner, not by an agent.** VC-05
+accepts "narrow the claim honestly"; condition 6 requires "a documented **single** representation". Narrowing
+the claim is what makes the representation not single, so an implementer obeying VC-05 cannot pass condition 6,
+and a verifier applying condition 6 cannot accept VC-05 as complete. Full analysis in
+`verification/reports/VERIFICATION_04.md` §10.4. The owner must choose:
+
+  - **A — enforce singularity:** condition 6 stands, the ~500-site conversion (§10.2) is required, R04 stays
+    open until it lands.
+  - **B — accept a documented dual representation:** amend condition 6 to "documented and accurate, with every
+    deviation enumerated and guarded". VC-05 is then complete as of `4afb8f2` and R04 proceeds to
+    re-verification on the amended wording.
+
+**VC-08 re-characterised.** `hasUnresolvedWalletRecovery` gates cashout request, cashout cancel and the local
+mirror of server withdrawals; no clearing path exists anywhere in `app/src/main`. The block is **fail-closed and
+safe** — the one read-path that skips work when quarantined skips only a local *mirror* write, with the server
+authoritative, so no user is shown a wrong balance. What is undecided is policy: keep quarantined workers
+blocked forever, or add an authorised reconciliation path.
+
+**Position unchanged:** R04 remains the current reviewer at **PARTIALLY VERIFIED — NOT APPROVED**. Condition 6
+is unmet pending the owner's choice between A and B. R05 remains closed.
