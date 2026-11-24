@@ -14,7 +14,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 2 | Authentication | **REPORT VERIFIED** | `audit/REVIEWER_02.md` |
 | 3 | User Profiles and Account Management | **REPORT VERIFIED** | `audit/REVIEWER_03.md` |
 | 4 | User Roles and Permissions | **REPORT VERIFIED** | `audit/REVIEWER_04.md` |
-| 5 | Worker Registration | NOT STARTED | — |
+| 5 | Worker Registration | **REPORT VERIFIED** | `audit/REVIEWER_05.md` |
 | 6 | Worker Verification | NOT STARTED | — |
 | 7 | Skills and Service Categories | NOT STARTED | — |
 | 8 | Client Job Creation | NOT STARTED | — |
@@ -41,7 +41,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 29 | Build, Release and Deployment | NOT STARTED | — |
 | 30 | Complete End-to-End Production Readiness | NOT STARTED | — |
 
-**Progress:** 4 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 26 `NOT STARTED`
+**Progress:** 5 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 25 `NOT STARTED`
 
 ## Cross-references (findings owned by another reviewer)
 
@@ -59,6 +59,11 @@ Recorded here so the current reviewer is never abandoned to chase them.
 | R2 | R22 | App Check is enforced on callables but **not** visibly on direct Firestore/Storage access; whether `request.app` is checked in the rules is R22's scope. |
 | R2 | R23 | Local session trust (DataStore `isAuthenticated` gates UI) is a security finding to consolidate in R23. |
 | R2 | R29 | A duplicate, syntactically impossible `google-services.json` sits at the repo root, is tracked, is not in `.gitignore`, and **breaks CI on main** (run `45458029642`). Must be removed in R29. |
+| R5 | R6 | F-5.1/F-5.5/F-5.6 — the registration→verification handoff is broken: `user_profiles.workerKycStatus` is never promoted to `APPROVED`, four KYC stores are unreconciled, and the Firestore `worker_kyc` document is never created. F-5.3 (unconstrained `create`) also restated there. |
+| R5 | R7 | F-5.5 — `service_providers.kycStatus` is the catalogue-side KYC flag. |
+| R5 | R17 | Activation confers bidding rights; money boundary. |
+| R5 | R22 | F-5.3/F-5.6 need emulator + deployment-pipeline confirmation. |
+| R5 | R29 | F-5.4 — five dead registration methods including `approveKyc`, a latent self-approval backdoor. |
 | R4 | R6 | F-4.1/F-4.2 — `worker_kyc` and `worker_training` are owner-`create`/owner-`update` with **no field guard**, so KYC approval and training completion are self-forgeable. R6 owns remediation. |
 | R4 | R7 | F-4.6 — `providers/{uid}` owner-write is unconstrained; the client payload happens to omit `isActivated`/`kycStatus`. |
 | R4 | R10 | F-4.7 — `submitQuoteInternal` has no worker-authorization check; the only gate is in `VM.submitQuote`. |
@@ -75,6 +80,7 @@ Recorded here so the current reviewer is never abandoned to chase them.
 
 | Found in | Blocker |
 |---|---|
+| R5 | **F-5.1** — the worker registration journey terminates in a state nothing can produce. `user_profiles.workerKycStatus` has exactly one writer (`Daos.kt:406`), whose only repository wrapper (`Repo:536`) has **zero callers**; `activateWorker` requires `APPROVED` and is reachable only through `activateWorkerWithGate`, also with zero callers; the live admin callable `setWorkerActivationStatus` writes nothing back to the profile row; and `toUserProfileEntity` (`FirebaseService.kt:1845`) resets the field to `UNVERIFIED`. An approved worker can therefore never reach the dashboard (F-5.1, F-5.5, F-5.6). |
 | R4 | **F-4.1/F-4.2** — `firestore.rules:109` allows `create` on `worker_kyc/{own uid}` with no field validation, and `:120` allows owner `update` on `worker_training`; `kycStatus` appears exactly once in the rules file (line 85, inside a helper). Any authenticated user can therefore assert their own KYC approval and training completion to the admin console and defeat `setWorkerActivationStatus`'s preconditions. |
 | R3 | **F-3.1** — a brand-new account inherits a hard-coded national ID (`UG-8829104-B`), MoMo number (`+256 772 198 420`) and `walletBalanceDisplay = 185.0` from `UserProfileEntity`'s defaults (`Entities.kt:518-552`); `resolveAuthenticatedProfile` (`VM:3298`) and `toUserProfileEntity` (`FirebaseService.kt:1838`) both leave them unset. Not uploadable to Firestore (`saveUserIdentity` sends an explicit 11-field map) and the balance has no UI reader, but the identity fields are displayed as the user's own. |
 | R2 | **F-2.7** — root `google-services.json` is tracked, invalid (`mobilesdk_app_id` contains non-hex `g`–`k`, no `api_key`), absent from both PR commits but present in `main`, and fails `check_repo_hygiene.mjs`, turning the Documentation-checks and Supply-chain jobs red on `main`. |
