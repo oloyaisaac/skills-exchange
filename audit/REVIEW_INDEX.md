@@ -11,7 +11,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | # | Review area | Status | Report |
 |---|---|---|---|
 | 1 | Project Architecture and Application Structure | **REPORT VERIFIED** | `audit/REVIEWER_01.md` |
-| 2 | Authentication | NOT STARTED | — |
+| 2 | Authentication | **REPORT VERIFIED** | `audit/REVIEWER_02.md` |
 | 3 | User Profiles and Account Management | NOT STARTED | — |
 | 4 | User Roles and Permissions | NOT STARTED | — |
 | 5 | Worker Registration | NOT STARTED | — |
@@ -41,7 +41,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 29 | Build, Release and Deployment | NOT STARTED | — |
 | 30 | Complete End-to-End Production Readiness | NOT STARTED | — |
 
-**Progress:** 1 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 29 `NOT STARTED`
+**Progress:** 2 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 28 `NOT STARTED`
 
 ## Cross-references (findings owned by another reviewer)
 
@@ -54,6 +54,18 @@ Recorded here so the current reviewer is never abandoned to chase them.
 | R1 | R17/R18 | `requestServerWalletCashout` states "Server cashouts are currently disabled pending payout safety review" — payment path reachability must be established in R17/R18, not assumed here. |
 | R1 | R29 | `applicationId = "com.aistudio.skillsexchange.nxptvq"` (an AI-Studio generated id) with `compileSdk 37`. Identity and signing must be reviewed in R29. |
 | R1 | R28 | Only 1 instrumentation test file (`ExampleInstrumentedTest.kt`); no on-device UI test coverage. Quantify in R28. |
+
+| R2 | R20 | `isAdmin()` is a custom claim used throughout the rules; whether an operator can actually be granted and use it is R20's scope. |
+| R2 | R22 | App Check is enforced on callables but **not** visibly on direct Firestore/Storage access; whether `request.app` is checked in the rules is R22's scope. |
+| R2 | R23 | Local session trust (DataStore `isAuthenticated` gates UI) is a security finding to consolidate in R23. |
+| R2 | R29 | A duplicate, syntactically impossible `google-services.json` sits at the repo root, is tracked, is not in `.gitignore`, and **breaks CI on main** (run `45458029642`). Must be removed in R29. |
+| R2 | R16 | Push-token deletion on logout implies registration exists; FCM delivery and registration are R16's scope. |
+
+## Release blockers found so far
+
+| Found in | Blocker |
+|---|---|
+| R2 | **F-2.7** — root `google-services.json` is tracked, invalid (`mobilesdk_app_id` contains non-hex `g`–`k`, no `api_key`), absent from both PR commits but present in `main`, and fails `check_repo_hygiene.mjs`, turning the Documentation-checks and Supply-chain jobs red on `main`. |
 
 ## Local execution limits (established once, used by every reviewer)
 
