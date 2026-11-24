@@ -22,10 +22,11 @@ import com.example.data.remote.ServerWalletService
 import com.example.data.remote.ServerWalletSnapshot
 import com.example.data.remote.serverUgxToMinorOrNull
 import com.example.util.CurrencyRegion
-import com.example.util.JobMoney
-import com.example.util.Money
 import com.example.util.GuarantorInput
 import com.example.util.GuarantorValidators
+import com.example.util.JobMoney
+import com.example.util.LocalIds
+import com.example.util.Money
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -387,7 +388,7 @@ class SkillsExchangeRepository(
         db.workerKycDao().updateKycStatus(userId, "SUBMITTED")
         createNotification(
             NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_kyc",
+                id = LocalIds.of("notif_kyc"),
                 userId = userId,
                 type = "VERIFICATION_DECISION",
                 title = "Application Submitted",
@@ -406,7 +407,7 @@ class SkillsExchangeRepository(
         db.workerKycDao().updateKycReview(userId, "CHANGES_REQUIRED", feedback = feedback)
         createNotification(
             NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_kyc",
+                id = LocalIds.of("notif_kyc"),
                 userId = userId,
                 type = "VERIFICATION_DECISION",
                 title = "Changes Required",
@@ -421,7 +422,7 @@ class SkillsExchangeRepository(
         db.workerKycDao().updateKycReview(userId, "APPROVED")
         createNotification(
             NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_kyc",
+                id = LocalIds.of("notif_kyc"),
                 userId = userId,
                 type = "VERIFICATION_DECISION",
                 title = "Verification Approved",
@@ -436,7 +437,7 @@ class SkillsExchangeRepository(
         db.workerKycDao().updateKycReview(userId, "REJECTED", feedback = feedback)
         createNotification(
             NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_kyc",
+                id = LocalIds.of("notif_kyc"),
                 userId = userId,
                 type = "VERIFICATION_DECISION",
                 title = "Verification Rejected",
@@ -597,7 +598,9 @@ class SkillsExchangeRepository(
         // name/district, never "unknown"/"system"/a synthetic or anonymous id.
         val ownerUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
             ?: return null
-        val newJobId = "job_${System.currentTimeMillis()}"
+        // This id is the Room primary key AND the Firestore document id (`jobs/<newJobId>`), so a
+        // millisecond-only value let a second post in the same tick overwrite the first document.
+        val newJobId = LocalIds.of("job")
         // R05-P2-03: every money amount is whole Uganda shillings, the single unit the provider
         // payloads use (`momoCollection` refuses a non-integer total). `JobMoney.split` rounds each
         // component once and sums the rounded parts, so what is stored equals what is displayed.
@@ -666,7 +669,7 @@ class SkillsExchangeRepository(
         // Add initial system message
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = newJobId,
                 senderName = "System",
                 isFromUser = false,
@@ -733,7 +736,7 @@ class SkillsExchangeRepository(
         if (assignedProviderId != null && (newEscrowStatus == "FUNDS_LOCKED_IN_ESCROW" || newEscrowStatus == "RELEASED_TO_WORKER")) {
             createNotification(
                 NotificationEntity(
-                    id = "notif_${System.currentTimeMillis()}_escrow",
+                    id = LocalIds.of("notif_escrow"),
                     userId = assignedProviderId,
                     type = "PAYMENT_STATUS",
                     title = when (newEscrowStatus) {
@@ -776,7 +779,7 @@ class SkillsExchangeRepository(
 
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "MoMo Escrow Engine",
                 isFromUser = false,
@@ -797,7 +800,7 @@ class SkillsExchangeRepository(
         updateEscrowStatus(jobId, "RELEASED_TO_WORKER", serverConfirmed = true)
         createNotification(
             com.example.data.db.NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_escrow_server",
+                id = LocalIds.of("notif_escrow_server"),
                 userId = db.jobPostDao().getJobById(jobId)?.assignedProviderId ?: "",
                 type = "PAYMENT_STATUS",
                 title = "Payment Released",
@@ -812,7 +815,7 @@ class SkillsExchangeRepository(
         db.jobPostDao().updateJobPhotos(jobId, beforeUrl, afterUrl)
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "System",
                 isFromUser = false,
@@ -834,7 +837,7 @@ class SkillsExchangeRepository(
         )
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "Worker Alert",
                 isFromUser = false,
@@ -857,7 +860,7 @@ class SkillsExchangeRepository(
         
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "System",
                 isFromUser = false,
@@ -913,7 +916,7 @@ class SkillsExchangeRepository(
         db.jobPostDao().verifyDoorstepPin(jobId)
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "Doorstep Security",
                 isFromUser = false,
@@ -949,7 +952,7 @@ class SkillsExchangeRepository(
         )
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "Worker Alert",
                 isFromUser = false,
@@ -971,7 +974,7 @@ class SkillsExchangeRepository(
         )
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "MoMo Vault",
                 isFromUser = false,
@@ -1002,7 +1005,7 @@ class SkillsExchangeRepository(
         db.jobPostDao().assignProvider(jobId, providerId, providerName)
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = providerName,
                 isFromUser = false,
@@ -1037,7 +1040,7 @@ class SkillsExchangeRepository(
             ?: return false
 
         val msg = ChatMessageEntity(
-            id = "msg_${System.currentTimeMillis()}",
+            id = newChatMessageId(),
             jobId = jobId,
             // F5: authoritative authorship (authenticated uid).
             senderId = authorUid,
@@ -1096,6 +1099,12 @@ class SkillsExchangeRepository(
         }
     }
 
+    // Local row ids come from `LocalIds` — see that file for why a millisecond-only id loses rows
+    // under `OnConflictStrategy.REPLACE` and why a bare UUID would scramble the chat transcript.
+    private fun newChatMessageId(): String = LocalIds.chatMessage()
+
+    private fun newLocalId(prefix: String): String = LocalIds.of(prefix)
+
     private fun formatTimestamp(timestamp: Long): String {
         val now = System.currentTimeMillis()
         val diff = now - timestamp
@@ -1109,7 +1118,7 @@ class SkillsExchangeRepository(
 
     suspend fun endorseSkill(providerId: String, skillName: String, neighborName: String, district: String) {
         val endorsement = SkillEndorsementEntity(
-            id = "end_${System.currentTimeMillis()}",
+            id = newLocalId("end"),
             providerId = providerId,
             skillName = skillName,
             endorsedByNeighborName = neighborName,
@@ -1190,31 +1199,42 @@ class SkillsExchangeRepository(
         )
     }
 
-    suspend fun submitRecurringProposal(jobId: String, workerId: String, proposedRate: Double, proposalTerms: String) {
-        val proposal = mapOf(
-            "workerId" to workerId,
-            "proposedRate" to proposedRate,
-            "terms" to proposalTerms,
-            "submittedAt" to System.currentTimeMillis(),
-            "status" to "PENDING"
-        )
+    /**
+     * Records a worker's recurring-contract proposal on the job row.
+     *
+     * R04: `recurringNegotiatedRate` is one of the REAL money columns D-2026-11-20-15 tracks, and
+     * this path used to persist whatever Double it was handed — including NaN or 1e300 — straight
+     * into it, and print the raw Double (`UGX 12345.678/`) into the proposal and the chat message.
+     * A value that [Money.toMinorUnits] refuses cannot be shown to a client as a price, so it is
+     * refused here rather than stored and rendered. Returns false when nothing was written.
+     *
+     * This is a write guard, not a conversion: the column stays REAL and the proposal is not a
+     * server agreement or a payment.
+     */
+    suspend fun submitRecurringProposal(jobId: String, workerId: String, proposedRate: Double, proposalTerms: String): Boolean {
+        val rateText = Money.legacyMajorUnitsText(proposedRate) ?: return false
+        if (Money.toMinorUnits(proposedRate) == null || proposedRate <= 0.0) return false
+        val schedule = proposalTerms.ifBlank { "recurring schedule" }
+        // The former `proposal` map here was never written anywhere; keeping it implied a persisted
+        // proposal document that does not exist. The job row and the chat message are the record.
         db.jobPostDao().updateRecurringProposal(
             jobId = jobId,
-            proposalJson = "Worker $workerId proposes UGX $proposedRate/${proposalTerms.ifBlank { "recurring schedule" }}",
+            proposalJson = "Worker $workerId proposes UGX $rateText/$schedule",
             negotiatedRate = proposedRate,
             status = "PENDING"
         )
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "Worker",
                 isFromUser = false,
-                message = "📋 Recurring contract proposal submitted: UGX $proposedRate/${proposalTerms.ifBlank { "recurring schedule" }}. Awaiting client acceptance.",
+                message = "📋 Recurring contract proposal submitted: UGX $rateText/$schedule. Awaiting client acceptance.",
                 timestampText = "Just now",
                 isSystemNotification = false
             )
         )
+        return true
     }
 
     suspend fun respondToRecurringProposal(jobId: String, accept: Boolean) {
@@ -1223,7 +1243,7 @@ class SkillsExchangeRepository(
 
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "System",
                 isFromUser = false,
@@ -1331,7 +1351,11 @@ class SkillsExchangeRepository(
             return QuoteSubmissionResult.DuplicatePendingQuote
         }
 
-        val quoteId = "quote_${System.currentTimeMillis()}"
+        // R04: a millisecond timestamp is not a unique key. Two submissions in the same millisecond
+        // produced the same id, and `insertQuote` resolves a duplicate id by UPDATE — so the second
+        // quote overwrote the first and the job owner never saw it. The same generator already made
+        // withdrawal rows collide across workers (fixed there with a UUID); use it here too.
+        val quoteId = "quote_" + java.util.UUID.randomUUID().toString()
         val totalQuoteMinor = Money.toMinorUnits(proposedRate * proposedHours)
             ?.takeIf { it in 1L..9_007_199_254_740_991L &&
                 Money.toMinorUnits(Money.toMajorUnits(it)) == it }
@@ -1350,12 +1374,14 @@ class SkillsExchangeRepository(
         db.jobQuoteDao().insertQuote(quote)
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderId = uid,
                 senderName = workerName,
                 isFromUser = false,
-                message = "📋 Quote submitted: ${Money.formatUgx(totalQuoteMinor)} (${proposedHours}hrs @ UGX ${java.math.BigDecimal.valueOf(proposedRate).stripTrailingZeros().toPlainString()}/hr). ${if (notes.isNotBlank()) "Note: $notes" else ""}",
+                // The rate is a legacy REAL value: show it exactly as stored. Rounding it to minor
+                // units here would announce a rate nobody entered (1.125 -> 1.13).
+                message = "📋 Quote submitted: ${Money.formatUgx(totalQuoteMinor)} (${proposedHours}hrs @ UGX ${Money.legacyMajorUnitsText(proposedRate) ?: "—"}/hr). ${if (notes.isNotBlank()) "Note: $notes" else ""}",
                 timestampText = "Just now",
                 isSystemNotification = false
             )
@@ -1363,7 +1389,7 @@ class SkillsExchangeRepository(
 
         createNotification(
             NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_quote",
+                id = LocalIds.of("notif_quote"),
                 userId = uid,
                 type = "NEW_QUOTE",
                 title = "Quote Submitted",
@@ -1449,7 +1475,7 @@ class SkillsExchangeRepository(
         if (workerId != null) {
             db.chatMessageDao().insertMessage(
                 ChatMessageEntity(
-                    id = "msg_${System.currentTimeMillis()}",
+                    id = newChatMessageId(),
                     jobId = jobId,
                     senderId = uid,
                     senderName = "System",
@@ -1462,7 +1488,7 @@ class SkillsExchangeRepository(
 
             createNotification(
                 NotificationEntity(
-                    id = "notif_${System.currentTimeMillis()}_quote_$quoteId",
+                    id = LocalIds.of("notif_quote"),
                     userId = workerId,
                     type = if (accept) "QUOTE_ACCEPTED" else "QUOTE_REJECTED",
                     title = if (accept) "Quote Accepted!" else "Quote Declined",
@@ -1495,7 +1521,10 @@ class SkillsExchangeRepository(
 
     suspend fun enqueueAction(actionType: String, payloadJson: String) {
         val action = PendingActionEntity(
-            id = "action_${System.currentTimeMillis()}",
+            // `pending_actions` is drained `ORDER BY createdAt ASC`, not by id, so the id carries no
+            // ordering duty — but the insert is REPLACE, so two actions enqueued in the same
+            // millisecond would otherwise collapse into one and one piece of queued work is lost.
+            id = newLocalId("action"),
             actionType = actionType,
             payloadJson = payloadJson
         )
@@ -1554,7 +1583,7 @@ class SkillsExchangeRepository(
         db.userProfileDao().updateTrainingStatus(userId, true)
         createNotification(
             NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_training",
+                id = LocalIds.of("notif_training"),
                 userId = userId,
                 type = "TRAINING_REQUIREMENT",
                 title = "Training Completed",
@@ -2268,7 +2297,7 @@ class SkillsExchangeRepository(
         db.jobPostDao().setSosAlert(jobId, true)
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "🚨 EMERGENCY SOS",
                 isFromUser = false,
@@ -2310,7 +2339,7 @@ class SkillsExchangeRepository(
             if (currentUserId != null) {
                 createNotification(
                     NotificationEntity(
-                        id = "notif_${System.currentTimeMillis()}_sos",
+                        id = LocalIds.of("notif_sos"),
                         userId = currentUserId,
                         type = "SOS_EVENT",
                         title = "Emergency SOS Triggered",
@@ -2345,7 +2374,7 @@ class SkillsExchangeRepository(
         if (jobId.isBlank() || message.isBlank()) return
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}_system",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = senderName,
                 isFromUser = false,
@@ -2401,7 +2430,7 @@ class SkillsExchangeRepository(
         db.jobPostDao().setSosAlert(jobId, false)
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "🚨 EMERGENCY SOS",
                 isFromUser = false,
@@ -2501,7 +2530,7 @@ class SkillsExchangeRepository(
             }
             createNotification(
                 com.example.data.db.NotificationEntity(
-                    id = "notif_${System.currentTimeMillis()}_dispute_$disputeId",
+                    id = LocalIds.of("notif_dispute"),
                     userId = it.reportedBy,
                     type = "DISPUTE_UPDATE",
                     title = title,
@@ -2632,7 +2661,7 @@ class SkillsExchangeRepository(
 
         db.ratingDao().insertRating(
             RatingEntity(
-                id = "rating_${System.currentTimeMillis()}",
+                id = newLocalId("rating"),
                 jobId = jobId,
                 // Authoritative actor, resolved above — never caller-supplied.
                 fromUserId = actorUid,
@@ -2805,7 +2834,7 @@ class SkillsExchangeRepository(
         db.jobPostDao().updateJobStatus(jobId, toStatus)
         db.jobStatusAuditDao().insertAuditEntry(
             JobStatusAuditEntity(
-                id = "audit_${System.currentTimeMillis()}",
+                id = newLocalId("audit"),
                 jobId = jobId,
                 fromStatus = storedFrom,
                 toStatus = toStatus,

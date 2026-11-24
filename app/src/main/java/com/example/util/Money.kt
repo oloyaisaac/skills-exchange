@@ -68,6 +68,21 @@ object Money {
     /** `1234567` -> `"UGX 12,345.67"`. */
     fun formatUgx(minorUnits: Long): String = "UGX " + format(minorUnits)
 
+    /**
+     * A legacy REAL major-unit amount as text, for the surfaces that still read those columns
+     * (quote rate, recurring rate, provider rate). Carries no currency symbol and no claim that the
+     * number is authoritative: it is the smallest honest display of a field this class documents as
+     * legacy. Null for NaN/±Infinity, so a corrupt value is never rendered as a price.
+     *
+     * This is presentation only. It does not convert, round for storage or make the value payable;
+     * D-2026-11-20-15 lists the conversion work that remains.
+     */
+    fun legacyMajorUnitsText(amount: Double): String? {
+        if (amount.isNaN() || amount.isInfinite()) return null
+        val plain = java.math.BigDecimal.valueOf(amount).stripTrailingZeros().toPlainString()
+        return if (plain == "-0") "0" else plain
+    }
+
     /** Guards the `Long` range so an absurd amount is rejected instead of overflowing. */
     private val MAX_MINOR_UNITS: Long = Long.MAX_VALUE / 2
     private val MIN_MINOR_UNITS: Long = Long.MIN_VALUE / 2

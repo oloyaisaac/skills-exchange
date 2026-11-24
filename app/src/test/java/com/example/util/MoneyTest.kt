@@ -75,6 +75,23 @@ class MoneyTest {
     }
 
     @Test
+    fun `legacy REAL amounts render exactly as text, never as a dollar sign`() {
+        assertEquals("15000", Money.legacyMajorUnitsText(15_000.0))
+        assertEquals("1.125", Money.legacyMajorUnitsText(1.125))
+        assertEquals("0.29", Money.legacyMajorUnitsText(0.29))
+        assertEquals("12345.678", Money.legacyMajorUnitsText(12_345.678))
+        assertEquals("0.01", Money.legacyMajorUnitsText(1e-2))
+        assertEquals("0", Money.legacyMajorUnitsText(0.0))
+        assertEquals("0", Money.legacyMajorUnitsText(-0.0))
+        assertEquals("-2.5", Money.legacyMajorUnitsText(-2.5))
+        assertNull(Money.legacyMajorUnitsText(Double.NaN))
+        assertNull(Money.legacyMajorUnitsText(Double.POSITIVE_INFINITY))
+        assertNull(Money.legacyMajorUnitsText(Double.NEGATIVE_INFINITY))
+        // The legacy rate surfaces read this, so a rate must not gain or lose digits on the way out.
+        assertEquals("1299.5", Money.legacyMajorUnitsText(1_299.5))
+    }
+
+    @Test
     fun `major and minor units round trip`() {
         val amounts = listOf(0.01, 0.99, 1.0, 99.95, 12_345.67)
         for (amount in amounts) {

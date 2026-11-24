@@ -611,3 +611,124 @@ terms in the conditional update, displays exact minor-unit totals and reports ch
 repository, DAO and Compose tests need Android CI. This is not a server-side revision/consent protocol
 and does not implement remaining REAL conversion or authorized wallet recovery. Independent R04
 review remains required; R05 remains closed.
+
+R04 continuation closes four display/identifier precision defects on the quote and export paths: the
+quote sheet preview converted with `toLong()` truncation and disagreed with the stored minor-unit
+total (1.125 × 1 h previewed UGX 1, stored UGX 1.13); the quote, chat and notification ids on quote
+submission were millisecond timestamps that a same-millisecond second submission overwrote (the chat id
+keeps its millisecond prefix and only gains a UUID suffix, because chat is read `ORDER BY id ASC`);
+provider
+rate, recurring-proposal, share-text and review-step amounts each used a different ad-hoc rendering
+(including a dollar sign and a raw Double); and the local catalogue export called two tables the
+user's "full on-device database (GDPR Art. 20)" while omitting chat, wallet, withdrawals, quotes,
+disputes and all recovery records. The preview now uses the storage rounding rule and refuses an
+unrepresentable total instead of displaying one, quote-path ids are unique (UUID-based for quotes and
+notifications, millisecond-prefixed for chat so the transcript keeps its order), every legacy-rate
+surface renders through `Money.legacyMajorUnitsText`/`CurrencyRegion.format`, and the export declares
+its real scope with `budgetLegacyReal`/`hourlyRateLegacyReal` string fields. Added tests: preview vs
+stored conversion across 42 combinations, two-submission id uniqueness, legacy text formatting, and
+the export's scope and field names. Android compile/tests require CI (no JDK or SDK locally).
+VC-05, VC-06, VC-07 and VC-08 remain open, no REAL column was converted, and R04 remains unapproved;
+R05 remains closed.
+
+R04 continuation (same session, correcting the previous entry). CI run 45359330566 on `28ff355`
+compiled the Kotlin for the first time and failed with one error: `submitRecurringProposal` had gained
+`return false` guards but no `return true`, so the Boolean-returning function fell through
+(`Missing return statement`). The previous entry's claim that quote-path ids were unique was also
+incomplete. While fixing the compile error, the same identifier defect was found outside the quote path:
+`chat_messages`, `pending_actions`, `job_status_audit`, `ratings`, `skill_endorsements`, `reports`,
+`disputes` and `notifications` are all inserted with `OnConflictStrategy.REPLACE`, and their ids were
+`<kind>_<millis>` — the same string for any two rows written in one millisecond. That does not fail
+loudly; the second write replaces the first, so a status-audit entry, a rating, an endorsement, a report,
+a queued action, a notification or a chat line is lost with no error. `jobs` had the same shape and the id
+is also the Firestore document id (`jobs/<id>`), so a second post in one tick overwrote the first document.
+Every local id now comes from `util/LocalIds` (`<prefix>_<13-digit millis>_<uuid>`): the stamp keeps
+`ORDER BY id ASC` chat ordering, the suffix satisfies REPLACE. Nothing in `main` parses these ids, so the
+shape change is internal. Added `LocalIdsTest` (2,000 same-millisecond ids unique, 13-digit stamp, sort
+order across a tick, prefixes preserved) and a repository-level `appendSystemChatMessage` test that two
+messages in one tick both survive. All 17 local `check_*.mjs` guards pass except `check_lint_report`,
+which requires a Gradle lint artifact and only CI can produce it. The compile fix is unverified until a
+new CI run; no REAL column was converted, VC-05/06/07/08 remain open, R04 remains unapproved and R05
+remains closed.
+
+CI run 45360349528 on `a606f87` compiled `main` successfully (and the release/R8 job succeeded), so the
+`Missing return statement` fix is confirmed. It then failed compiling the *test* source set on my own new
+test: `"expected prefix $prefix_"` parses as the identifier `prefix_`, so `LocalIdsTest` did not compile
+(`Unresolved reference 'prefix_'`). Fixed by quoting the interpolation. No production code changed, so the
+`main` compile result and the id change above stand; the test evidence is still outstanding until a CI run
+executes `testDebugUnitTest` rather than failing at `compileDebugUnitTestKotlin`.
+
+CI run 45361239625 on `cdf8532` is the first run that executed the test suite. Both source sets
+compiled, the release/R8 job passed, and **582 tests ran in 72 suites with 6 failures, all six in tests
+added by this R04 work and none in pre-existing code**:
+
+  - `LocalIdsTest` — 4/4 passed, so the id format is real evidence now, not a claim.
+  - `DataBackupHelperTest` — 3/3 failed with `NullPointerException` in `JSONObject.toString`. My fault in
+    the harness, not the export: `org.json` is a stub on the plain-JVM classpath and every method throws
+    "not mocked", so the suite needed `@RunWith(RobolectricTestRunner::class)` (as
+    `DatabaseMigrationChainTest` already does).
+  - `CriticalFlowComposeTest` — 2 failures, both "expected exactly 1 node, found 2" for `Submit Quote`.
+    The sheet's header text is also "Submit Quote", so `onNodeWithText` was ambiguous; the matcher is now
+    `hasText(...) and hasClickAction()`.
+  - `QuoteAuthorizationSecurityTest` — the quote-id test called `submitQuoteInternal("job_1", ...)`
+    without inserting a `job_1` row (only `job_2`), so it got `JobNotFound`. Test-setup bug.
+
+These are test-only fixes. They do not weaken any assertion: the uniqueness, refusal and export-scope
+checks are unchanged, and the paper trail is left in place deliberately — every one of these defects was
+found by CI, not locally, because this sandbox cannot compile Kotlin. The corrected tests are unverified
+until a new run executes them; R04 stays unapproved and R05 stays closed.
+
+CI run 45366623697 on `81a7d62`: 582 tests, 72 suites, **1 failure** (down from 6). Now passing:
+`LocalIdsTest` 4/4, `DataBackupHelperTest` 3/3, and the quote-id uniqueness test. The last failure was
+`CriticalFlowComposeTest` "previews the stored amount": the preview assertion (`UGX 1.13` shown,
+`UGX 1` absent) and `assertIsEnabled` both passed, but `onSubmit` was never called. Cause is geometry,
+not logic — the button sits near the bottom of a `verticalScroll` column inside a `ModalBottomSheet`, so
+touch injection landed outside the visible window and the tap was dropped. Fixed with
+`performScrollTo()` before the click (a real tap, not a semantics shortcut). One test-only line; the
+assertions are unchanged. Unverified until the next run.
+
+Worth recording plainly: every defect in this stretch — one compile error, one test-source compile error
+and seven test failures — was found by CI, and none by inspection. The sandbox cannot compile Kotlin, so
+"the tests I wrote pass" was an assumption each time until the runner said otherwise.
+
+PR #54 opened from this branch so the `ci.yml` workflow (which only runs on `main` pushes and pull
+requests) would provide guard, backend, handler-emulator and rules evidence. Android runs do not need the
+PR — `android.yml` also runs on `arena/**` pushes.
+
+Green evidence on `c4dc11f` (same commit, same tree):
+
+  - Android build **45367828530** (push): compile, 582 JVM tests, lint, lint gate, JaCoCo gate, release/R8
+    — all green.
+  - CI **45368959912** (PR): backend build, 29 handler tests on the Firestore emulator, rules emulator,
+    documentation checks, secret scan, supply chain — all green.
+  - Android build **45368960182** (PR): **failed first**, then passed on retry (job 138361167659, 5m36s).
+
+That first PR Android failure is recorded rather than waved away, because it was *not* a code defect and
+it *did* look like one. 8 of 72 Robolectric suites reported a single failing "testcase" each, named
+`classMethod`, with `AssertionError: Failed to fetch maven artifact
+org.robolectric:android-all-instrumented:14-robolectric-10818077-i7` and `IOException` underneath. The
+same commit had run 582/582 green on the push a few minutes earlier, which is what made it diagnosable:
+a real defect cannot pass one run and fail 8 unrelated suites in another. The suites that failed are
+exactly the ones that instantiate a Robolectric sandbox (all Compose/UI tests, plus the new
+`DataBackupHelperTest`); `QuoteAuthorizationSecurityTest` and `LocalIdsTest` were unaffected. The retry
+downloaded the artifact and passed.
+
+`robolectric.properties` pins `sdk=34` because Robolectric 4.16 has no `android-all` jar for
+`compileSdk 37` (documented by R01-P2-01), so every sandboxed suite needs that same remote artifact and
+the whole JVM suite is coupled to Maven Central for it. Nothing in this round can fix that; it is a
+pre-existing property of the test harness worth noting for anyone reading a future red-and-green pair.
+
+Also note for anyone reading the PR: the PR run reports head `c4dc11f` but the checked-out commit is
+`34972de`, which is `refs/pull/54/merge` — GitHub's synthetic merge of this branch onto `main`, already
+mergeable at base `3a40682`. That is not another agent's work.
+
+Tip `a83ecc3` (documentation only) re-ran the full suite and is green everywhere on the first attempt:
+Android build **45370969856** / **45370957040** and CI **45370969962** — compile, 582 JVM tests, lint,
+lint gate, JaCoCo gate, release/R8, backend, 29 handler tests, rules emulator, documentation checks,
+secret scan, supply chain. PR #54 is `MERGEABLE` / `CLEAN` at 6 commits over base `3a40682`.
+
+The evidence base for R04's corrections is therefore: one green push run on the product-code commit
+(`45367828530`), one green PR Android job after a download-only retry, and one green run on the final
+tip. R04 itself is still **PARTIALLY VERIFIED — NOT APPROVED**: green CI shows the corrections compile and
+that 582 tests pass, and it cannot show that the money representation is now single, because VC-05 is
+unimplemented. Independent re-verification of R04 remains the next step, and R05 stays closed.

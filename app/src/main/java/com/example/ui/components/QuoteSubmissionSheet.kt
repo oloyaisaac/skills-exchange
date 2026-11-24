@@ -35,10 +35,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.db.JobPostEntity
 import com.example.data.repository.SkillsExchangeRepository
 import com.example.ui.theme.IndustrialEmeraldDark
@@ -88,8 +90,11 @@ fun QuoteSubmissionSheet(
     val rateError = QuoteProposalValidators.validateRate(rateRaw)
     val hoursError = QuoteProposalValidators.validateHours(hoursRaw)
     val notesError = QuoteProposalValidators.validateNotes(notes)
-    val total = QuoteProposalValidators.safeTotal(rateRaw, hoursRaw)
-    val formBlocked = QuoteProposalValidators.quoteFormBlocker(rateRaw, hoursRaw, notes) != null
+    // R04: one conversion, in minor units, by the same rule that stores the quote.
+    val totalMinor = QuoteProposalValidators.previewMinor(rateRaw, hoursRaw)
+    val totalUnrepresentable = rateError == null && hoursError == null && totalMinor == null
+    val formBlocked = QuoteProposalValidators.quoteFormBlocker(rateRaw, hoursRaw, notes) != null ||
+        totalUnrepresentable
     val locked = isSubmitting || (submittedThisOpen && submissionResult != null)
 
     ModalBottomSheet(
@@ -183,12 +188,20 @@ fun QuoteSubmissionSheet(
                 ) {
                     Text("Estimated total", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Slate700)
                     Text(
-                        QuoteProposalValidators.formatUgxTotal(total),
+                        QuoteProposalValidators.formatUgxTotal(totalMinor),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = IndustrialEmeraldDark,
                     )
                 }
+            }
+
+            if (totalUnrepresentable) {
+                Text(
+                    stringResource(R.string.quote_total_unrepresentable),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
 
             if (submissionResult != null) {

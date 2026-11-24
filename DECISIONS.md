@@ -775,6 +775,51 @@ quote/dispute quarantine tests, and review of remaining reads and Firestore wire
 This plan is not a claim that the legacy REAL fields never affect authorization, nor a waiver of R04's
 single-representation condition.
 
+### D-2026-11-20-16 - Displayed money is derived from the storage rule, never from an ad-hoc cast
+
+**Context.** R04's continuation found five places where what the app *shows* or *exports* could differ
+from what it *stores*, all of them money:
+`QuoteProposalValidators.formatUgxTotal` truncated the rate×hours preview with `toLong()` (1.125 × 1 h
+previewed "UGX 1"; the quote was stored as 113 minor units and announced "UGX 1.13");
+`SearchModal` rendered `hourlyRate.toInt()`; `ShareHelper.shareJob` rendered `$$budget`, a dollar sign
+and a raw Double; the recurring-proposal message interpolated a raw Double into a client-facing price;
+and the local catalogue export presented two tables as the user's full database under a GDPR Art. 20
+caption.
+
+**Decision.**
+1. **One conversion for display.** A money preview is produced by `Money.toMinorUnits` — the same
+   half-away-from-zero rule as storage and migration 27→28 — and formatted by `Money.format`. A cast
+   (`toInt()`, `toLong()`) is never a display conversion: it truncates and silently changes the amount.
+2. **Unrepresentable means "unavailable", not "rounded".** Where the storage rule refuses a value, the
+   surface shows `UGX —` and says so; it never substitutes a plausible number. The quote sheet disables
+   Submit in that state.
+3. **Legacy REAL rates are shown exactly.** `Money.legacyMajorUnitsText` renders a legacy REAL as the
+   stored number, with no currency symbol and no claim it is settled, and returns null for NaN/±Inf.
+   The quote message keeps the rate a worker actually entered (1.125, not 1.13) while the total is the
+   stored minor-unit amount.
+4. **An export declares its scope.** The device catalogue backup is named as such in its UI and in its
+   JSON (`exportKind: device_catalogue`, `exportScopeNote`); amounts are keyed
+   `budgetLegacyReal`/`hourlyRateLegacyReal` as strings. The subject-access export is the server-built
+   one. A seeded placeholder MoMo number is not exported as personal data.
+
+**Consequences.** The quote sheet, search modal, share text, recurring proposal and review step now
+agree with the stored values, and a total the app cannot store cannot be submitted. The quote, chat and
+notification ids on this path must be unique, because a millisecond timestamp is not and `insertQuote`
+resolves a collision by UPDATE. Uniqueness is added without changing ordering: the quote id and the
+notification id are UUID-based (nothing orders by them), while the chat id keeps its 13-digit
+millisecond prefix and only gains a UUID suffix, because `chat_messages` is read `ORDER BY id ASC` and a
+pure UUID would shuffle the transcript. This decision does not convert any legacy REAL column:
+`job_posts` budget/pricing, `job_quotes.proposedRate`, `service_providers.hourlyRate` and both
+`walletBalanceDisplay` columns remain REAL and remain subject to D-2026-11-20-15. It changes no ledger
+input, no server call and no quarantine state.
+
+**Evidence.** `app/src/test/java/com/example/util/QuoteProposalValidatorsTest.kt` (preview equals
+`Money.toMinorUnits` over 42 rate×hours combinations), `MoneyTest` (legacy text formatting),
+`DataBackupHelperTest` (export scope, field names, placeholder suppression),
+`QuoteAuthorizationSecurityTest` (two submissions keep distinct ids and amounts), `CriticalFlowComposeTest`
+(preview text and the disabled Submit). Android execution requires CI: this environment has no JDK or
+Android SDK.
+
 ### D-2026-11-20-13 - One story vocabulary, and DONE is only reachable through evidence
 
 **Context.** R15 found `prd.json` carrying three ways to say a story was finished (`completed` 112,

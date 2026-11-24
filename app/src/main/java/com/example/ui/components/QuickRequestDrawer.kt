@@ -30,8 +30,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.remote.TranscribedVoiceJob
-import com.example.util.JobMoney
 import com.example.ui.theme.*
+import com.example.util.CurrencyRegion
+import com.example.util.JobMoney
+import com.example.util.Money
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -481,7 +483,9 @@ fun QuickRequestDrawer(
         title = transcribed.suggestedTitle
         category = transcribed.suggestedCategory
         description = transcribed.suggestedDescription
-        budgetText = transcribed.suggestedBudget.toInt().toString()
+        // R04: `toInt()` truncated (12,345.9 -> "12345") and clamped anything huge; show the
+        // suggestion the way it will be read back. NaN/Infinity leave the field untouched.
+        Money.legacyMajorUnitsText(transcribed.suggestedBudget)?.let { budgetText = it }
     }
 
     val categories = listOf("Plumbing", "Electrical", "Mechanic", "Tutoring", "Cleaning", "Carpentry", "Gardening")
@@ -500,6 +504,15 @@ fun QuickRequestDrawer(
     val budgetValue = budgetText.toDoubleOrNull()
     val laborHours = laborHoursText.toDoubleOrNull() ?: 0.0
     val laborRate = laborRateText.toDoubleOrNull() ?: 0.0
+    // R04: the review step showed the raw typed string ("UGX 12." / "UGX 007"), which is not the
+    // price the request will carry. Show the amount [JobMoney.split] will actually store, or say it
+    // cannot be priced. Display only: JobMoney.split stays the authority.
+    val budgetDisplay: String = when {
+        budgetValue == null -> "not set"
+        // Deciding priceability here keeps the review honest without pre-empting the submit guard.
+        JobMoney.splitProbe(budgetValue) == null -> "cannot be priced"
+        else -> CurrencyRegion.format(budgetValue)
+    }
     val canContinue = when (step) {
         1 -> title.isNotBlank() && description.isNotBlank() && budgetValue != null && budgetValue > 0
         2 -> true
@@ -702,7 +715,7 @@ fun QuickRequestDrawer(
                 ReviewRow("Category", category)
                 ReviewRow("Title", title)
                 ReviewRow("Description", description)
-                ReviewRow("Budget", if (budgetValue != null) "UGX $budgetText" else "not set")
+                ReviewRow("Budget", budgetDisplay)
                 ReviewRow("Urgency", urgency)
                 ReviewRow("Materials", materialsProvidedBy)
                 ReviewRow("Job type", if (jobType == "RECURRING") "Recurring ($recurringSchedule)" else "One-time")
