@@ -507,6 +507,7 @@ class QuoteAuthorizationSecurityTest {
         // the same millisecond (two devices, or a retry after a slow write). insertQuote is an IGNORE
         // then UPDATE, so the second quote silently replaced the first: one quote existed, two were
         // submitted, and the job owner saw only the survivor.
+        db.jobPostDao().insertJob(testJob(id = "job_1", status = JobStatus.POSTED.value))
         db.jobPostDao().insertJob(testJob(id = "job_2", status = JobStatus.POSTED.value))
         val first = repository.submitQuoteInternal("job_1", "uid_worker", "Worker", 25_000.0, 2.0, "first")
         val second = repository.submitQuoteInternal("job_2", "uid_worker", "Worker", 30_000.0, 1.0, "second")

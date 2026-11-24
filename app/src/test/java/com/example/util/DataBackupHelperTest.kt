@@ -7,6 +7,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 /**
  * R04: the device catalogue export must say what it is.
@@ -16,7 +18,12 @@ import org.junit.Test
  * recovery data. These tests pin the caption to the contents so the claim cannot drift again, and
  * pin the money fields to explicit legacy names rather than bare `budget`/`hourlyRate` keys that
  * read like settled amounts.
+ *
+ * Runs under Robolectric because `org.json` is only a stub on the plain-JVM classpath — every method
+ * throws "not mocked", so the export would fail inside `JSONObject.toString` rather than in the code
+ * under test.
  */
+@RunWith(RobolectricTestRunner::class)
 class DataBackupHelperTest {
 
     private fun provider(momo: String = "+256 772 198 420") = ServiceProviderEntity(

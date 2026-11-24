@@ -657,3 +657,23 @@ test: `"expected prefix $prefix_"` parses as the identifier `prefix_`, so `Local
 (`Unresolved reference 'prefix_'`). Fixed by quoting the interpolation. No production code changed, so the
 `main` compile result and the id change above stand; the test evidence is still outstanding until a CI run
 executes `testDebugUnitTest` rather than failing at `compileDebugUnitTestKotlin`.
+
+CI run 45361239625 on `cdf8532` is the first run that executed the test suite. Both source sets
+compiled, the release/R8 job passed, and **582 tests ran in 72 suites with 6 failures, all six in tests
+added by this R04 work and none in pre-existing code**:
+
+  - `LocalIdsTest` — 4/4 passed, so the id format is real evidence now, not a claim.
+  - `DataBackupHelperTest` — 3/3 failed with `NullPointerException` in `JSONObject.toString`. My fault in
+    the harness, not the export: `org.json` is a stub on the plain-JVM classpath and every method throws
+    "not mocked", so the suite needed `@RunWith(RobolectricTestRunner::class)` (as
+    `DatabaseMigrationChainTest` already does).
+  - `CriticalFlowComposeTest` — 2 failures, both "expected exactly 1 node, found 2" for `Submit Quote`.
+    The sheet's header text is also "Submit Quote", so `onNodeWithText` was ambiguous; the matcher is now
+    `hasText(...) and hasClickAction()`.
+  - `QuoteAuthorizationSecurityTest` — the quote-id test called `submitQuoteInternal("job_1", ...)`
+    without inserting a `job_1` row (only `job_2`), so it got `JobNotFound`. Test-setup bug.
+
+These are test-only fixes. They do not weaken any assertion: the uniqueness, refusal and export-scope
+checks are unchanged, and the paper trail is left in place deliberately — every one of these defects was
+found by CI, not locally, because this sandbox cannot compile Kotlin. The corrected tests are unverified
+until a new run executes them; R04 stays unapproved and R05 stays closed.

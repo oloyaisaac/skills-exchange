@@ -2,7 +2,9 @@ package com.example.ui
 
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -178,7 +180,10 @@ class CriticalFlowComposeTest {
         compose.onAllNodes(hasSetTextAction())[1].performTextInput("1")
         compose.onNodeWithText("UGX 1.13").assertExists()
         compose.onNodeWithText("UGX 1").assertDoesNotExist()
-        compose.onNodeWithText("Submit Quote").performClick()
+        // The sheet's header is also "Submit Quote", so match the actionable node, not just the text.
+        val submit = compose.onNode(hasText("Submit Quote") and hasClickAction())
+        submit.assertIsEnabled()
+        submit.performClick()
         assertEquals(Triple(1.125, 1.0, ""), submitted)
     }
 
@@ -203,7 +208,7 @@ class CriticalFlowComposeTest {
             "This rate and hours give a total that cannot be stored exactly. " +
                 "Adjust either field before submitting."
         ).assertExists()
-        compose.onNodeWithText("Submit Quote").assertIsNotEnabled()
+        compose.onNode(hasText("Submit Quote") and hasClickAction()).assertIsNotEnabled()
         assertEquals(false, submitted)
     }
 
