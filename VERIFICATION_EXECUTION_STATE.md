@@ -677,3 +677,16 @@ These are test-only fixes. They do not weaken any assertion: the uniqueness, ref
 checks are unchanged, and the paper trail is left in place deliberately — every one of these defects was
 found by CI, not locally, because this sandbox cannot compile Kotlin. The corrected tests are unverified
 until a new run executes them; R04 stays unapproved and R05 stays closed.
+
+CI run 45366623697 on `81a7d62`: 582 tests, 72 suites, **1 failure** (down from 6). Now passing:
+`LocalIdsTest` 4/4, `DataBackupHelperTest` 3/3, and the quote-id uniqueness test. The last failure was
+`CriticalFlowComposeTest` "previews the stored amount": the preview assertion (`UGX 1.13` shown,
+`UGX 1` absent) and `assertIsEnabled` both passed, but `onSubmit` was never called. Cause is geometry,
+not logic — the button sits near the bottom of a `verticalScroll` column inside a `ModalBottomSheet`, so
+touch injection landed outside the visible window and the tap was dropped. Fixed with
+`performScrollTo()` before the click (a real tap, not a semantics shortcut). One test-only line; the
+assertions are unchanged. Unverified until the next run.
+
+Worth recording plainly: every defect in this stretch — one compile error, one test-source compile error
+and seven test failures — was found by CI, and none by inspection. The sandbox cannot compile Kotlin, so
+"the tests I wrote pass" was an assumption each time until the runner said otherwise.

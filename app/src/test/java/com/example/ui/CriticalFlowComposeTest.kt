@@ -183,6 +183,10 @@ class CriticalFlowComposeTest {
         // The sheet's header is also "Submit Quote", so match the actionable node, not just the text.
         val submit = compose.onNode(hasText("Submit Quote") and hasClickAction())
         submit.assertIsEnabled()
+        // The sheet is a vertically scrolling column inside a bottom sheet, and the button sits near
+        // the bottom of it. Without scrolling it into view, touch injection lands outside the visible
+        // window and the tap is dropped even though the node exists and is enabled.
+        submit.performScrollTo()
         submit.performClick()
         assertEquals(Triple(1.125, 1.0, ""), submitted)
     }
