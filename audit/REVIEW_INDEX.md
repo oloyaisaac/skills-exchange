@@ -17,7 +17,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 5 | Worker Registration | **REPORT VERIFIED** | `audit/REVIEWER_05.md` |
 | 6 | Worker Verification | **REPORT VERIFIED** | `audit/REVIEWER_06.md` |
 | 7 | Skills and Service Categories | **REPORT VERIFIED** | `audit/REVIEWER_07.md` |
-| 8 | Client Job Creation | NOT STARTED | — |
+| 8 | Client Job Creation | **REPORT VERIFIED** | `audit/REVIEWER_08.md` |
 | 9 | Job Discovery and Matching | NOT STARTED | — |
 | 10 | Quotes and Bidding | NOT STARTED | — |
 | 11 | Job Lifecycle and Status Management | NOT STARTED | — |
@@ -41,7 +41,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 29 | Build, Release and Deployment | NOT STARTED | — |
 | 30 | Complete End-to-End Production Readiness | NOT STARTED | — |
 
-**Progress:** 7 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 23 `NOT STARTED`
+**Progress:** 8 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 22 `NOT STARTED`
 
 ## Cross-references (findings owned by another reviewer)
 
@@ -59,6 +59,10 @@ Recorded here so the current reviewer is never abandoned to chase them.
 | R2 | R22 | App Check is enforced on callables but **not** visibly on direct Firestore/Storage access; whether `request.app` is checked in the rules is R22's scope. |
 | R2 | R23 | Local session trust (DataStore `isAuthenticated` gates UI) is a security finding to consolidate in R23. |
 | R2 | R29 | A duplicate, syntactically impossible `google-services.json` sits at the repo root, is tracked, is not in `.gitignore`, and **breaks CI on main** (run `45458029642`). Must be removed in R29. |
+| R8 | R9 | F-8.1/F-8.3 are discovery and dispatch failures; matching is R9's scope. |
+| R8 | R11 | Doorstep-PIN verification and transition legality. |
+| R8 | R16 | F-8.3 — the new-job notification channel is inert. |
+| R8 | R18 | `onJobCreated` dispatch is escrow-adjacent. |
 | R7 | R8 | `QuickRequestDrawer` picks job categories from the seven-token trade-family list, not the catalogue's five categories. |
 | R7 | R9 | F-7.1 is the browse-filter failure; matching/ranking is R9's scope. |
 | R7 | R10 | `qualExpected` and the dead `primaryEligible`/`additionalEligible` flags relate to quote gating. |
@@ -90,6 +94,10 @@ Recorded here so the current reviewer is never abandoned to chase them.
 
 | Found in | Blocker |
 |---|---|
+| R8 | **F-8.3** — `onJobCreated` queries providers by `neighborhood` **and** `kycStatus == "APPROVED"` (`index.ts:1902-1906`), but `syncProviderToFirestore` (`FirebaseService.kt:929-941`) writes an 11-field payload that omits `kycStatus`. The compound query can never match, so no SMS job alert is ever dispatched. |
+| R8 | **F-8.6** — `ServiceProviderEntity.kycStatus` defaults to `"APPROVED"`, so the 8 seeded demo providers are browseable, while the only production writer sets `"PENDING_REVIEW"` (`VM:2100`) and nothing ever promotes a real worker. The marketplace shows demo workers and never real ones. |
+| R8 | **F-8.1** — a job can be created with `district = "Current Location"` (the `FilterState` default, `VM:62`); `postQuickJob` never validates it, `addJobPost` never validates it, and the drawer's `canContinue` gate only checks title/description/budget (`QuickRequestDrawer.kt:516-520`). The job is then posted into a district that matches no provider. |
+| R8 | **F-8.2** — every job is stamped `momoPhoneNumber = "+256 772 198 420"` (`Repo:656`), a number belonging to nobody, and synced to Firestore. Not a live money bug because `initiateMoMoCollection` fails closed, but it is a data-correctness and privacy defect on every job document. |
 | R7 | **F-7.1** — the browse category filter uses a seven-token trade-family vocabulary (`Plumbing, Electrical, Mechanic, Tutoring, Cleaning, Carpentry, Gardening`) and compares it by exact string equality (`VM:645`) against a provider `category` seeded from the catalogue's five categories (`Construction, Cleaning, Technology, Automotive, Personal`). `Mechanic` appears nowhere in the 125-entry catalogue; `Cleaning` is a category but not a family; `Plumbing` is a family but never a category. Six of seven filter chips therefore empty the marketplace. Root cause: two vocabularies, no shared type (F-7.1/F-7.5). |
 | R7 | **F-7.2** — `saveWorkerSkills`'s docstring promises a "Room + Firestore mirror" but `saveUserIdentity` writes a fixed 11-field map containing neither `primarySkill` nor `additionalSkillsCsv`, so worker skills are destroyed by a reinstall or device change. |
 | R6 | **F-6.3** — there is no functioning identity-verification submission at all. `VM.submitWorkerKycVerification` (`:2088`) needs a `service_providers` row that no registration path creates (only seed paths write that table), the KYC status is never promoted (F-5.1), and the Firestore `worker_kyc` document is never created (F-6.2). The rules, storage prefixes and review UI all exist; the submitting client does not. |
