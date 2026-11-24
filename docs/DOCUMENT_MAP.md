@@ -14,6 +14,7 @@ be corrected rather than followed.
 | Source code and `firestore.rules` / `storage.rules` | Actual behaviour | 6 (ground truth for what ships) | Engineering | Must be consistent with rows 1–5; discrepancies are defects, not documentation errors |
 | `TASKS.md` | Human-readable task tracking | 7 | Engineering lead | Mirrors `prd.json`; update both in the same commit |
 | `AGENT_STATE.md` | Chronological engineering log of agent sessions | 8 (history) | Engineering agent | Prepend a dated entry per session; never rewrite earlier entries |
+| `HANDOFF_ANTIGRAVITY.md` | Self-contained point-in-time handoff brief for moving the work to another agent/editor; restates position, open VC items and traps | 9 (derived summary) | Verification lead | A frozen snapshot with a stated commit and date — never the authority for current state; `VERIFICATION_EXECUTION_STATE.md` wins if they disagree |
 | `CHANGELOG.md` | User-visible change history | 9 | Engineering | Prepend under the current date; one entry per merged change set |
 | `DECISIONS.md` | Architecture decision records | 10 | Engineering lead | Append a new ADR; supersede rather than edit an accepted decision |
 | `README.md` | Orientation for newcomers | 11 | Product owner | Kept short; must link to this map rather than restate requirements |
