@@ -46,6 +46,7 @@ import com.example.util.AdminDisputeDecisions
 import com.example.util.AudioRecorderHelper
 import com.example.util.CurrencyRegion
 import com.example.util.DistanceUtil
+import com.example.util.LocalIds
 import com.example.util.ProfileValidators
 import com.google.firebase.auth.FirebaseUser
 import kotlin.coroutines.resume
@@ -893,7 +894,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             if (assignedProviderId != null) {
                 repository.createNotification(
                     com.example.data.db.NotificationEntity(
-                        id = "notif_${System.currentTimeMillis()}_job",
+                        id = LocalIds.of("notif_job"),
                         userId = assignedProviderId,
                         type = "JOB_STATUS_CHANGE",
                         title = "Job Status Updated",
@@ -2858,7 +2859,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 }
 
                 val dispute = DisputeEntity(
-                    id = "dispute_${System.currentTimeMillis()}",
+                    id = LocalIds.of("dispute"),
                     jobId = jobId,
                     reportedBy = currentUserId,
                     reportedUserId = reportedUserId,
@@ -2877,7 +2878,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 val otherPartyId = if (currentUserId == jobPost?.postedByResident) reportedUserId else currentUserId
                 repository.createNotification(
                     com.example.data.db.NotificationEntity(
-                        id = "notif_${System.currentTimeMillis()}_dispute",
+                        id = LocalIds.of("notif_dispute"),
                         userId = otherPartyId,
                         type = "DISPUTE_UPDATE",
                         title = "New Dispute Filed",

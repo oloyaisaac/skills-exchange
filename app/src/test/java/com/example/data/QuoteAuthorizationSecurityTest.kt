@@ -534,6 +534,32 @@ class QuoteAuthorizationSecurityTest {
     }
 
     @Test
+    fun `appendSystemChatMessage keeps every message when two land in the same millisecond`() = runBlocking {
+        // R04: the id was `msg_<millis>_system` — a constant for any two messages written in the same
+        // millisecond. `insertMessage` is OnConflictStrategy.REPLACE, so the second call replaced the
+        // first and a dispute/emergency outcome silently vanished from the transcript. Two distinct
+        // outcomes in one tick is the ordinary case, not a stress case: the drain loop appends them
+        // back to back.
+        db.jobPostDao().insertJob(testJob(id = "job_drain", status = JobStatus.POSTED.value))
+        repository.appendSystemChatMessage("job_drain", "System", "payment failed")
+        repository.appendSystemChatMessage("job_drain", "System", "retry queued")
+        val messages = db.chatMessageDao().getMessagesForJob("job_drain").first()
+        assertEquals(
+            "both system messages must survive: ${messages.map { it.message }}",
+            2,
+            messages.size
+        )
+        assertEquals(setOf("payment failed", "retry queued"), messages.map { it.message }.toSet())
+        // Ordering is by id ASC, so the stamp must still lead. Fixed width keeps same-tick ordering stable.
+        messages.forEach { message ->
+            val stamp = message.id.removePrefix("msg_").substringBefore('_')
+            assertEquals("message id must keep a 13-digit millisecond prefix: ${message.id}", 13, stamp.length)
+            assertTrue("message id must stay unique: ${message.id}", message.id.substringAfter('_').isNotBlank())
+        }
+        assertEquals("all ids must differ", messages.map { it.id }.toSet().size, messages.size)
+    }
+
+    @Test
     fun `test 14 QUOTING status also accepts quotes`() = runBlocking {
         db.jobPostDao().insertJob(testJob(status = JobStatus.QUOTING.value))
 

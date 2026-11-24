@@ -25,6 +25,7 @@ import com.example.data.db.SkillEndorsementEntity
 import com.example.data.db.ReportEntity
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
+import com.example.util.LocalIds
 import com.example.util.ShareHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,7 +100,7 @@ fun ProviderDetailSheet(
                         if (reportReason.isNotBlank()) {
                             onReportUser(
                                 ReportEntity(
-                                    id = "report_${System.currentTimeMillis()}",
+                                    id = LocalIds.of("report"),
                                     reportedBy = "",
                                     reportedUserId = provider.id,
                                     reportedUserName = provider.name,

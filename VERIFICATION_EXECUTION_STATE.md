@@ -630,3 +630,23 @@ stored conversion across 42 combinations, two-submission id uniqueness, legacy t
 the export's scope and field names. Android compile/tests require CI (no JDK or SDK locally).
 VC-05, VC-06, VC-07 and VC-08 remain open, no REAL column was converted, and R04 remains unapproved;
 R05 remains closed.
+
+R04 continuation (same session, correcting the previous entry). CI run 45359330566 on `28ff355`
+compiled the Kotlin for the first time and failed with one error: `submitRecurringProposal` had gained
+`return false` guards but no `return true`, so the Boolean-returning function fell through
+(`Missing return statement`). The previous entry's claim that quote-path ids were unique was also
+incomplete. While fixing the compile error, the same identifier defect was found outside the quote path:
+`chat_messages`, `pending_actions`, `job_status_audit`, `ratings`, `skill_endorsements`, `reports`,
+`disputes` and `notifications` are all inserted with `OnConflictStrategy.REPLACE`, and their ids were
+`<kind>_<millis>` — the same string for any two rows written in one millisecond. That does not fail
+loudly; the second write replaces the first, so a status-audit entry, a rating, an endorsement, a report,
+a queued action, a notification or a chat line is lost with no error. `jobs` had the same shape and the id
+is also the Firestore document id (`jobs/<id>`), so a second post in one tick overwrote the first document.
+Every local id now comes from `util/LocalIds` (`<prefix>_<13-digit millis>_<uuid>`): the stamp keeps
+`ORDER BY id ASC` chat ordering, the suffix satisfies REPLACE. Nothing in `main` parses these ids, so the
+shape change is internal. Added `LocalIdsTest` (2,000 same-millisecond ids unique, 13-digit stamp, sort
+order across a tick, prefixes preserved) and a repository-level `appendSystemChatMessage` test that two
+messages in one tick both survive. All 17 local `check_*.mjs` guards pass except `check_lint_report`,
+which requires a Gradle lint artifact and only CI can produce it. The compile fix is unverified until a
+new CI run; no REAL column was converted, VC-05/06/07/08 remain open, R04 remains unapproved and R05
+remains closed.
