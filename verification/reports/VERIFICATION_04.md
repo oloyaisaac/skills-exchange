@@ -1015,3 +1015,164 @@ no quarantine state changed in this round; the legacy REAL columns remain REAL. 
 unit tests were not run locally — there is no JDK or Android SDK in this environment — so the
 evidence for these changes is a CI run on the branch, not a local test run. R04 is not approved;
 R05 remains closed.
+
+## 10. Independent re-verification against `4afb8f2` — 2026-11-24 — NOT APPROVED
+
+**Verifier:** independent verification pass, separate from the implementation agent that produced PR #54.
+**Target:** `main` at `4afb8f2` ("Merge pull request #54"), which merged all eight R04 correction commits
+(`28ff355` … `38e546e`). Working tree independently confirmed byte-identical to that commit before testing.
+**Instruction file:** `reviewers/DATA_REVIEWER.md` — **retained** (Phase 5: R04 has not passed).
+
+### Method
+
+Every condition was re-derived from the code and committed artefacts, not from the implementation's
+statements or from this report's earlier sections. Where an implementation claim was checkable against the
+schema or source, it was checked mechanically.
+
+### Conditions, re-tested
+
+| # | Condition | Verdict this round | Evidence |
+|---|---|---|---|
+| 1 | Schema exported | **PASS** | `AppDatabase.kt:36` → `exportSchema = true`; `app/schemas/.../` holds eight schemas, v27–v34, contiguous |
+| 2 | Every retained migration tested | **PASS** | 23 hops expected (11→34) and 23 defined, none missing. `DatabaseMigrationChainTest` asserts the exact ordered pair list `(11 until 34)` and upgrades a real v11 file through production `AppDatabase` |
+| 3 | No data-loss migration | **PASS** | 11 `DROP TABLE` sites: 10 are table rebuilds that recreate and `INSERT INTO … SELECT`; the eleventh drops `neighborhood_posts` in `MIGRATION_16_17`, a removed feature (`COMM-002`) with no surviving entity. Three `*_amount_recovery` tables preserve original values and their SQLite type |
+| 4 | Atomic and idempotent cashout | **PASS** | `requestWorkerCashoutInternal` runs inside `db.withTransaction`; idempotency key validated (`ReuseExisting` / `IdempotencyConflict` / duplicate-key ambiguity rejected); 51 tests in `WorkerCashoutSecurityTest` |
+| 5 | No default PIN in schema | **PASS** | `Entities.kt:286` → `var doorstepPin: String = ""`; the literal `"4829"` survives only in a comment and in `MIGRATION_28_29`, which blanks existing rows |
+| 6 | **A documented single representation for money/time** | **FAIL** | See below |
+
+### Condition 6 — why it still fails
+
+The documentation half of this condition has been **substantially corrected** since the last round, and that
+correction is real. `Money.kt` no longer claims one representation. It now enumerates the two, and
+`DECISIONS.md` `D-2026-11-20-15` records the limitation, the migration plan and the guard's scope. The
+previous failure mode — a doc asserting one representation over a schema with two — is **gone**.
+
+What remains is the storage half. Measured on `34.json`:
+
+- **14 REAL money columns**, exactly the set the docs list: `job_posts` × 12 (`budget`, `materialsCost`,
+  `safetyFee`, `laborRate`, `laborTotal`, `materialsSubtotal`, `platformFee`, `grandTotal`,
+  `emergencyAddonAmount`, `materialAdvanceAmount`, `calloutFee`, `recurringNegotiatedRate`),
+  `job_quotes.proposedRate`, `service_providers.hourlyRate`.
+- **2 REAL balances**: `service_providers.walletBalanceDisplay`, `user_profiles.walletBalanceDisplay`
+  (both default `185.0`; a DAO setter exists — both facts verified in source).
+- **4 INTEGER minor-unit columns**: `wallet_ledger.amountMinor`, `wallet_withdrawals.amountMinor`,
+  `job_quotes.totalQuoteMinor`, `disputes.resolutionAmountMinor`.
+
+The condition asks for a *single* representation. The project now honestly documents that it has **two**, and
+the second one is not inert: `FirebaseService.kt:905` sends `job.grandTotal` to Firestore, and
+`functions/src/momoCollection.ts` reads `grandTotal`/`materialsSubtotal` for payment validation. The
+decision record states this plainly rather than claiming those fields are display-only.
+
+Honest documentation of a dual representation satisfies the *documentation* requirement but not the
+condition, which requires **one** representation. Choosing to fully convert was explicitly deferred, not
+performed: `D-2026-11-20-15` describes `MIGRATION_30_31` as conversion work still outstanding.
+
+A second, sharper instance sits on the quote path. `SkillsExchangeRepository.kt:1359` computes
+`Money.toMinorUnits(proposedRate * proposedHours)` and stores the result as `totalQuoteMinor` INTEGER, while
+`job_quotes.proposedRate` REAL NOT NULL and `proposedHours` REAL NOT NULL remain in the same row. The
+rounding rule is applied once to produce one column, but the two columns it is derived from stay binary
+floating point.
+
+### Findings re-check
+
+| Finding | Severity | Verdict |
+|---|---|---|
+| R04-P2-04 money is `Double`, no minor-unit representation | MEDIUM | **NOT CLOSED** — 14 money columns + 2 balances remain REAL; ledger/withdrawals/quote-totals/dispute-resolutions converted |
+
+### Tests executed by this verifier
+
+- Committed schema inventory and affinity audit over all eight exported schemas (mechanical, count = 14 / 2 / 4 above).
+- Migration registry completeness: expected vs defined hop sets (23 / 23).
+- Static review of all 11 `DROP TABLE` sites for recreate-and-copy.
+- Static review of the cashout transaction and idempotency branches.
+- `scripts/check_money_representation.mjs` and `--selftest`: both pass. Confirmed the guard's own limits — it
+  contains **zero** references to `JobMoney.split`/`splitProbe`, so it does **not** enforce provenance, and it
+  states it misses complex/raw/dynamic SQL and cascades. Green on this guard is therefore not evidence for
+  condition 6.
+- Android CI on the merge commit `45376523713`: **failed first, passed on rerun**. The failure was 8 Robolectric
+  suites reporting `Failed to fetch maven artifact org.robolectric:android-all-instrumented:14-…`, the same
+  pre-existing artifact-download flake documented in §CI evidence; `CI 45376523483` passed on the first attempt.
+  After the rerun, `main` at `4afb8f2` is green overall. This is recorded because it is a real weakness in the
+  evidence chain: the JVM suite's green depends on Maven Central at run time.
+
+### Corrections required before R04 can pass
+
+1. **VC-05 (blocks).** Either convert the 14 REAL money columns and 2 mirror columns to minor units in a
+   migration with round-trip-or-quarantine semantics as described in `D-2026-11-20-15`, **or** obtain an
+   explicit owner decision that a dual representation is accepted permanently — in which case this condition
+   cannot be reported as PASS and the register must record a documented exception rather than a green gate.
+2. **VC-08 (blocks).** Authorized recovery policy for unrepresentable v27 wallet amounts. No unquarantine path
+   exists; server `getWallet` returns ≤50 entries plus an aggregate that does not map to device rows. This needs
+   an owner decision before any financial behaviour changes.
+3. **VC-07 (does not block).** Chain-test/story text still describes 11→28 in places while the chain covers
+   11→34, and `app/schemas` starting at 27 is not explained in the schema README.
+
+### Required evidence that was not produced
+
+- No independent re-verification had been performed on `4afb8f2` before this section. The register's R04 row
+  and totals were unchanged since `2026-11-20`.
+- The Android unit suite has never been executed locally in this environment (no JDK/SDK); every Android claim
+  in this section rests on a CI run id, cited above.
+
+### Verdict
+
+**PARTIALLY VERIFIED — NOT APPROVED.** Five of six conditions pass and were re-tested. Condition 6 fails on
+storage, while its documentation half has genuinely improved. R04-P2-04 remains open. `reviewers/DATA_REVIEWER.md`
+is **retained**. **R05 is not opened.** The sequence stops here, per Phase 5, until VC-05 and VC-08 are resolved
+and this reviewer is independently verified again.
+
+### 10.1 Follow-up check on the non-blocking items — 2026-11-24
+
+Two of the three non-blocking correction items turned out to be **already resolved in code**, and the record
+was what was wrong. Verified directly:
+
+- **VC-07 — CLOSED, already fixed in code.** `DatabaseMigrationChainTest` asserts the exact ordered pair list
+  `(11 until 34)`, and `app/schemas/com.example.data.db.AppDatabase/README.md` explains that `exportSchema`
+  was off for v11–26, that a JSON for those versions cannot be reconstructed retroactively, and that they are
+  covered by execution via the v11 baseline file. The "11→28" wording survived only in this report, in
+  `VERIFICATION_EXECUTION_STATE.md` and in the handoff brief. Corrected here; no code change was needed.
+- **VC-06 — partly closed.** §8's specific criticism was that a synthetic unclassified **TEXT** `grandTotal`
+  went undetected. The guard now has that exact regression test (`check_money_representation.mjs:272`) and
+  `--selftest` passes, so that evasion is closed. The guard remains a **lexical heuristic** and still has no
+  `JobMoney.splitProbe` provenance check; a green run is not evidence for condition 6.
+
+**VC-05 and VC-08 are unchanged and cannot be closed by the verifier.** Condition 6 requires one
+representation; the conversion is not a documentation task.
+
+### 10.2 Scope of the remaining work, measured
+
+Converting the 14 REAL money fields to minor units is not a local edit. Reference counts on `main` at
+`4afb8f2`:
+
+| Field group | Kotlin references | `functions/src` references |
+|---|---|---|
+| `budget` | 78 | 19 |
+| `proposedRate` | 52 | 0 |
+| `grandTotal` | 35 | 20 |
+| `materialsSubtotal` | 32 | 26 |
+| `laborTotal` | 30 | 25 |
+| `laborRate` / `materialsCost` / `safetyFee` | ~31 / 30 / 30 | 0 |
+| `hourlyRate` | 29 | 0 |
+| `platformFee` | 25 | 16 |
+| `walletBalanceDisplay` | 12 | 0 |
+| others (`emergencyAddonAmount`, `materialAdvanceAmount`, `calloutFee`, `recurringNegotiatedRate`) | 4–8 each | 0–1 |
+
+Roughly **500 reference sites** across an Android client and a TypeScript backend, plus a migration over live
+money data and a Firestore contract change (`FirebaseService.kt:905` sends `job.grandTotal`; 
+`momoCollection.ts` validates and uses it). Doing this as a verifier would also violate the programme's own
+rule that a verifier does not implement what it verifies.
+
+Beyond code volume, it needs two owner decisions:
+
+1. **VC-05 policy** — do a real conversion, or record a permanent accepted exception. Only the first can make
+   condition 6 pass.
+2. **VC-08 policy** — see below.
+
+### 10.3 VC-08 blocks any automated money migration anyway
+
+`wallet_quarantine` and `wallet_amount_recovery` have **no unquarantine path**: verified by grep, no
+`unquarantine`/`reconcileWallet`/`clearRecovery` call exists anywhere in `app/src/main`. Any worker with a
+quarantined v27 amount is therefore blocked from cashout **permanently**, with no supported way to clear it.
+Whether to keep that (fail-closed forever), or to add an authorised reconciliation path, is a **financial
+policy decision for the owner**, not an implementation detail. `VERIFICATION_EXECUTION_STATE.md` already
+records the standing rule: "Await the user's policy decision before changing financial outcomes."
