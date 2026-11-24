@@ -690,3 +690,34 @@ assertions are unchanged. Unverified until the next run.
 Worth recording plainly: every defect in this stretch — one compile error, one test-source compile error
 and seven test failures — was found by CI, and none by inspection. The sandbox cannot compile Kotlin, so
 "the tests I wrote pass" was an assumption each time until the runner said otherwise.
+
+PR #54 opened from this branch so the `ci.yml` workflow (which only runs on `main` pushes and pull
+requests) would provide guard, backend, handler-emulator and rules evidence. Android runs do not need the
+PR — `android.yml` also runs on `arena/**` pushes.
+
+Green evidence on `c4dc11f` (same commit, same tree):
+
+  - Android build **45367828530** (push): compile, 582 JVM tests, lint, lint gate, JaCoCo gate, release/R8
+    — all green.
+  - CI **45368959912** (PR): backend build, 29 handler tests on the Firestore emulator, rules emulator,
+    documentation checks, secret scan, supply chain — all green.
+  - Android build **45368960182** (PR): **failed first**, then passed on retry (job 138361167659, 5m36s).
+
+That first PR Android failure is recorded rather than waved away, because it was *not* a code defect and
+it *did* look like one. 8 of 72 Robolectric suites reported a single failing "testcase" each, named
+`classMethod`, with `AssertionError: Failed to fetch maven artifact
+org.robolectric:android-all-instrumented:14-robolectric-10818077-i7` and `IOException` underneath. The
+same commit had run 582/582 green on the push a few minutes earlier, which is what made it diagnosable:
+a real defect cannot pass one run and fail 8 unrelated suites in another. The suites that failed are
+exactly the ones that instantiate a Robolectric sandbox (all Compose/UI tests, plus the new
+`DataBackupHelperTest`); `QuoteAuthorizationSecurityTest` and `LocalIdsTest` were unaffected. The retry
+downloaded the artifact and passed.
+
+`robolectric.properties` pins `sdk=34` because Robolectric 4.16 has no `android-all` jar for
+`compileSdk 37` (documented by R01-P2-01), so every sandboxed suite needs that same remote artifact and
+the whole JVM suite is coupled to Maven Central for it. Nothing in this round can fix that; it is a
+pre-existing property of the test harness worth noting for anyone reading a future red-and-green pair.
+
+Also note for anyone reading the PR: the PR run reports head `c4dc11f` but the checked-out commit is
+`34972de`, which is `refs/pull/54/merge` — GitHub's synthetic merge of this branch onto `main`, already
+mergeable at base `3a40682`. That is not another agent's work.
