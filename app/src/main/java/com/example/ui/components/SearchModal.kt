@@ -152,14 +152,23 @@ fun SearchModal(
             )
 
             if (selectedTab == 0) {
-                Text(
-                    text = "${searchResults.size} Matching Verified Service Providers",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Slate500,
-                    modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
-                )
-
+                if (searchResults.isEmpty()) {
+                    Text(
+                        text = "No verified service providers match your search criteria.\nTry adjusting your filters or browsing all providers.",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Regular,
+                        color = Slate500,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
+                    )
+                } else {
+                    Text(
+                        text = "${searchResults.size} Matching Verified Service Providers",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Slate500,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
+                    )
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxHeight(0.5f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -215,9 +224,9 @@ fun SearchModal(
                 }
 
                 if (mapsResults != null) {
-                    val result = mapsResults
+                    val currentResult = mapsResults
 
-                    if (result.error != null) {
+                    if (currentResult.error != null) {
                         // R05-P2-05: a failure is stated plainly; no placeholder shops are shown.
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -228,18 +237,36 @@ fun SearchModal(
                                 .padding(bottom = 8.dp)
                         ) {
                             Text(
-                                text = result.error,
+                                text = currentResult.error,
                                 fontSize = 11.sp,
                                 color = Slate800,
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
                     }
+if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFF5F5F5),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                            ) {
+                                Text(
+                                    text = "No places found on Google Maps. Try adjusting your search terms or check the spelling.",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    color = Slate600,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
 
-                    if (result.summary.isNotEmpty()) {
+                        if (currentResult != null && currentResult.isGrounded) {
+
+                    if (currentResult.summary.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = if (result.isGrounded) Color(0xFFE8F0FE) else Color(0xFFF5F5F5),
+                            color = if (currentResult.isGrounded) Color(0xFFE8F0FE) else Color(0xFFF5F5F5),
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
                                 if (result.isGrounded) SignalBlue else Slate200
