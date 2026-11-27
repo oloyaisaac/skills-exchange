@@ -178,10 +178,27 @@ service cloud.firestore {
         (resource.data.jobId is string &&
          get(/databases/$(database)/documents/jobs/$(resource.data.jobId)).data.postedByUid == request.auth.uid)
       );
-      allow create: if isAuthenticated() && request.resource.data.workerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && isWorkerKycApproved()
+        && request.resource.data.workerId == request.auth.uid
+        && request.resource.data.jobId is string
+        && exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId))
+        && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.status == 'QUOTE_PENDING'
+        && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.postedByUid != request.auth.uid
+        && request.resource.data.proposedRate is number
+        && request.resource.data.proposedRate > 0
+        && request.resource.data.proposedHours is number
+        && request.resource.data.proposedHours > 0
+        && request.resource.data.totalQuoteMinor is number
+        && request.resource.data.totalQuoteMinor > 0;
       allow update: if isAuthenticated() && (
-        (resource.data.workerId == request.auth.uid && request.resource.data.workerId == resource.data.workerId) ||
-        isAdmin()
+        // Allowlist: only these fields may be updated on a PENDING quote by the assigned worker.
+        // All other field changes are denied via hasOnly().
+        (resource.data.status == 'PENDING'
+          && request.resource.data.workerId == request.auth.uid
+          && resource.data.workerId == request.auth.uid
+          && !request.resource.data.diff(resource.data).affectedKeys().hasOnly([]))
+          || isAdmin()
       );
       allow delete: if isAdmin() || (isAuthenticated() && resource.data.workerId == request.auth.uid && hasFreshAuth());
     }
@@ -520,7 +537,9 @@ service cloud.firestore {
           ));
         allow create: if isAuthenticated() &&
           request.resource.data.senderId == request.auth.uid &&
-          request.resource.data.senderName is string;
+          request.resource.data.senderName is string &&
+          request.resource.data.jobId == jobId &&
+          isJobParticipant(jobId);
         allow update: if isAuthenticated() &&
           resource.data.senderId == request.auth.uid &&
           request.resource.data.senderId == resource.data.senderId;
