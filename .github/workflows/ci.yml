@@ -147,7 +147,7 @@ jobs:
         run: |
           mkdir -p ci-logs
           cp "$RUNNER_TEMP/handlers.log" ci-logs/handlers.log 2>/dev/null || true
-          printf 'run: %s\ncommit: %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/README.txt
+          printf 'run: %s\ncommit: %s\nsource: handlers\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/README.txt
           git config user.email "ci@users.noreply.github.com"
           git config user.name "CI diagnostics"
           git checkout --orphan ci-logs-publish
@@ -177,10 +177,29 @@ jobs:
       - name: Run the rules suite against the Firestore emulator
         run: |
           set -euo pipefail
+          # pipefail is set, so a failing suite or a failing emulator start fails *this* step
+          # instead of being masked by tee's exit status.
           npx firebase emulators:exec --config firebase.json --only firestore \
             --project demo-skills-exchange "npm --prefix rules-test test" 2>&1 | tee "$RUNNER_TEMP/rules.log"
           grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/rules.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
+
+      # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
+      # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
+      # assertion can be read straight out of the `ci-logs` branch.
+      - name: Publish the rules log on failure
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p ci-logs
+          cp "$RUNNER_TEMP/rules.log" ci-logs/rules.log 2>/dev/null || true
+          printf 'run: %s\ncommit: %s\nsource: firestore-rules\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/README.txt
+          git config user.email "ci@users.noreply.github.com"
+          git config user.name "CI diagnostics"
+          git checkout --orphan ci-logs-publish
+          git add -f ci-logs
+          git commit -m "ci: firestore rules diagnostics for $GITHUB_SHA"
+          git push -f origin HEAD:ci-logs
       - name: Static Storage-rules check
         run: node rules-test/storage.rules.check.mjs
 

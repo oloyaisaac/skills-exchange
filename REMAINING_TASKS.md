@@ -144,7 +144,7 @@ verifying the list above. Each is a defect that would affect real users or real 
 | **N10** | Server SMS dispatch can never match a provider | `onJobCreated` queries `.where("kycStatus","==","APPROVED")`, but `syncProviderToFirestore` never writes `kycStatus`. Zero recipients, always. Also renders UGX as `$`. | `index.ts:1902-1919`; `FirebaseService.kt:929-941` |
 | **N11** | Offline queue `FAILED` actions are invisible | Bounded retries end in `FAILED`, but nothing surfaces the failure to the user or retries it. Work is silently dropped. | `Repo:3086-3090` |
 | **N12** | No JDK / Android SDK in the dev environment | Every Android claim in every report is static analysis. Nothing Kotlin has been compiled or tested locally in this session. | `java: command not found`; `ANDROID_HOME` unset |
-| **N13** | Root `google-services.json` breaks hygiene checks | Tracked, invalid, fails `check_repo_hygiene.mjs`, red-lines `Documentation checks` + `Supply chain` on every branch. | `node scripts/check_repo_hygiene.mjs` |
+| ~~**N13**~~ | ~~Root `google-services.json` breaks hygiene checks~~ | **FIXED at `fc78372`.** The tracked root copy (invalid: `mobilesdk_app_id` not hex, no `api_key`) and `gradle_output.txt` were removed and gitignored; the valid `app/google-services.json` is untouched. `Documentation checks` and `Supply chain` now **pass**. | `node scripts/check_repo_hygiene.mjs` → passed, 491 files |
 
 ### What is genuinely blocked (cannot be finished here, for external reasons)
 
@@ -161,4 +161,28 @@ verifying the list above. Each is a defect that would affect real users or real 
 2. **Fix N1/N2** — money and assignment; the supply side does not function without them.
 3. **Fix N3/N4** — the browse feed is empty and the state machine is unreachable.
 4. **Deploy the rules (N9)** — a rules file that is never deployed protects nothing.
-5. **Remove the root `google-services.json` (N13)** — unblocks meaningful CI.
+~~5. Remove the root `google-services.json` (N13)~~ — **done at `fc78372`**.
+
+---
+
+## CI status, measured (not assumed)
+
+Recorded against `fc78372`, runs [46302468093](https://github.com/oloyaisaac/skills-exchange/actions/runs/46302468093)
+and [46302468098](https://github.com/oloyaisaac/skills-exchange/actions/runs/46302468098).
+
+| Check | Result | Reading |
+|---|---|---|
+| Secret scan | **pass** | — |
+| Documentation checks | **pass** | Was red on every branch until `fc78372` registered `REMAINING_TASKS.md` in `docs/DOCUMENT_MAP.md`. |
+| Supply chain | **pass** | Was red on every branch until `fc78372` removed the invalid root `google-services.json`. |
+| Backend build and tests | **pass** | — |
+| Release build (R8 + shrink) | **pass** | Proves the unbalanced-brace fix; R8/shrink is clean. |
+| Compile and unit tests | 549/557 tests pass, 8 fail on **infrastructure** | Every failure is the identical `AssertionError: Failed to fetch maven artifact org.robolectric:android-all-instrumented:14-robolectric-10818077-i7` from `MavenArtifactFetcher.java:129`, i.e. a Maven Central download failure, not a code defect. The same commit passed this job on its push run, which is the proof it is transient. Mitigated in `android.yml` by caching the jar and pre-fetching it with retries. |
+| Firestore rules tests (emulator) | **fail** | `exit code 1` in "Run the rules suite against the Firestore emulator". Java is present in CI, so this is a real suite failure or a real emulator start failure — **not yet diagnosed**, because `rules.log` was written to `$RUNNER_TEMP` and never published. Fixed: the job now publishes `ci-logs/rules.log` on failure. |
+| Backend handler tests (Firestore emulator) | **fail** | The suite declares exactly 42 tests and the gate asserts `# pass 42`, so this is a **failing assertion**, not a count drift. The published `handlers.log` could not be read: the `ci-logs` branch is force-pushed by every concurrently-running branch, and another run's diagnostics overwrote it before it could be fetched. Each publisher now stamps `source:` into `README.txt` so a clobber is detectable. |
+
+**Consequence for the verdict:** the two remaining red checks are both *emulator* suites. Neither has
+been shown to pass in this repository at any commit, and neither can be executed in this sandbox
+(no JDK, no Android SDK). Until `rules.log` and `handlers.log` are readable, "the rules enforce
+ownership" and "the handlers work" are **static claims, not proven ones** — which matters because
+N5 is precisely a rules hole.
