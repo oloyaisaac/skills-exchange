@@ -186,3 +186,41 @@ been shown to pass in this repository at any commit, and neither can be executed
 (no JDK, no Android SDK). Until `rules.log` and `handlers.log` are readable, "the rules enforce
 ownership" and "the handlers work" are **static claims, not proven ones** — which matters because
 N5 is precisely a rules hole.
+
+### Root cause found for BOTH emulator suites: `firestore.rules` does not compile
+
+Once the diagnostics were actually readable (`handlers.log`, run 46304976327), the failure was
+unambiguous:
+
+```
+3 INVALID_ARGUMENT: Error compiling rules:
+L114:9 Unexpected 'const'.
+L601:1 Unexpected '}'.
+```
+
+`firestore.rules` is not valid Rules syntax. Firestore rules functions allow **no local variables** —
+only a single `return` — and `isKycClientSubmitted()` declared two with `const` (L114–126). The
+emulator compiles the whole file before serving any request, so this one line made the file unusable
+for every client, and:
+
+- the **handler** suite died in setup on every test (0 pass / 42 fail);
+- the **rules** suite could not load its rules either (`rules-test/firestore.rules.test.mjs:65`
+  reads `firestore.rules` directly).
+
+The `L601:1 Unexpected '}'` is a **cascade** from the same parse error, not a second defect — the
+brace structure is correct (`service` → `match /databases` → `match /jobs` close at 599/600/601).
+A naive brace count balances at 86/86 either way, which is why this survived static review.
+
+**Fixed** at this commit by inlining the two locals into the single `return`, preserving both the
+field allowlist and `kycStatus != 'APPROVED'`.
+
+**What this changes about N5.** N5 was written up as "`worker_kyc` create is unconstrained … no field
+guard", i.e. a missing check. The truth is worse and simpler: the guard was written and **never
+executed**, because the file it lives in has never compiled. `kycStatus != 'APPROVED'` was dead
+source from the day it was written. Note also that a non-compiling rules file cannot be deployed —
+`firebase deploy` would reject it — so **N9's missing deploy pipeline masked this**: the rules were
+never shipped precisely because they could never have shipped.
+
+**Honest status:** the fix is a source-level, statically-justified change (`const` is invalid
+syntax), but it is **not yet proven by an executed rules run** — that awaits CI. Do not read this
+entry as "the rules now enforce ownership"; read it as "the file now has a chance of compiling".

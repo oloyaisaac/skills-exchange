@@ -109,14 +109,18 @@ service cloud.firestore {
       // and administrative fields are server-controlled. Clients may not set
       // kycStatus to APPROVED, nor write privileged metadata.
       // An explicit keys-only check ensures no extra fields can be injected.
+      // NOTE: Firestore rules functions take no local variables -- only a single `return` -- so the
+      // field allowlist is inlined. `const` here is a compile error ("L114:9 Unexpected 'const'"),
+      // and because the emulator compiles firestore.rules before serving any request, this single
+      // line made the whole file unusable: every rules test and every handler test failed with
+      // `3 INVALID_ARGUMENT: Error compiling rules`. The trailing `L601:1 Unexpected '}'` is a
+      // cascade from this parse error, not a second defect.
       function isKycClientSubmitted() {
-        // Legitimate client-submitted fields for KYC.
-        const legitimateKycFields = ['kycStatus', 'workerId', 'submissionTimestamp', 'photos'];
-        const hasOnlyLegitimateFields =
-          request.resource.data.keys().hasOnly(legitimateKycFields);
         return isAuthenticated() &&
-          hasOnlyLegitimateFields &&
-          // Permitted client-submitted fields only
+          // Permitted client-submitted fields only: an explicit allowlist, so no extra field can
+          // be injected (notably none of touchesPrivilegedUserFields()).
+          request.resource.data.keys().hasOnly(
+            ['kycStatus', 'workerId', 'submissionTimestamp', 'photos']) &&
           request.resource.data.kycStatus is string
           && request.resource.data.kycStatus != 'APPROVED'
           && request.resource.data.workerId is string
