@@ -211,8 +211,22 @@ The `L601:1 Unexpected '}'` is a **cascade** from the same parse error, not a se
 brace structure is correct (`service` → `match /databases` → `match /jobs` close at 599/600/601).
 A naive brace count balances at 86/86 either way, which is why this survived static review.
 
-**Fixed** at this commit by inlining the two locals into the single `return`, preserving both the
-field allowlist and `kycStatus != 'APPROVED'`.
+**Fixed**, in two passes — the second found by CI, not by reading:
+
+1. Inline the two locals into the single `return` (preserving the field allowlist and
+   `kycStatus != 'APPROVED'`).
+2. `request.resource.data.photos is array` → `is list`. The `is` operator accepts only
+   `bool, bytes, constraint, duration, float, int, latlng, list, vector, set, number, map, string,
+   timestamp, path, map_diff`; `array` is a JavaScript name the Rules language does not have. The
+   emulator reported it as `L129:51 An unsupported type identifier was used with the 'is' operator`.
+   Because the file is compiled as a whole, fixing L114 merely uncovered L129.
+
+Two corrections to my own review are recorded here so they are not repeated:
+
+- A claim that `x in ['A','B']` (7 occurrences) is invalid was **withdrawn**. The official operator
+  table lists `a in b` as "Existence in list or map". Those lines are correct and were left alone.
+- `L601:1 Unexpected '}'` was a cascade from the L114 parse error, not a defect. Brace structure is
+  sound and a naive count balances either way.
 
 **What this changes about N5.** N5 was written up as "`worker_kyc` create is unconstrained … no field
 guard", i.e. a missing check. The truth is worse and simpler: the guard was written and **never

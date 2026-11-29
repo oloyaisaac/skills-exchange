@@ -126,7 +126,7 @@ service cloud.firestore {
           && request.resource.data.workerId is string
           && request.resource.data.workerId == request.auth.uid
           && request.resource.data.submissionTimestamp is number
-          && request.resource.data.photos is array;
+          && request.resource.data.photos is list;
       }
       allow create: if isDocOwner(userId) && isKycClientSubmitted();
       allow update: if isAdmin();
