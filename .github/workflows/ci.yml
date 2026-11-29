@@ -151,9 +151,11 @@ jobs:
         if: failure()
         working-directory: ${{ github.workspace }}
         run: |
+          # One file per source: both emulator jobs can fail in the same run, and a shared README.txt
+          # meant whichever ran last erased the other's diagnostics.
           mkdir -p ci-logs
           cp "$RUNNER_TEMP/handlers.log" ci-logs/handlers.log 2>/dev/null || true
-          printf 'run: %s\ncommit: %s\nsource: handlers\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/README.txt
+          printf 'run: %s\ncommit: %s\nsource: handlers\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/handlers.README.txt
           git config user.email "ci@users.noreply.github.com"
           git config user.name "CI diagnostics"
           git checkout --orphan ci-logs-publish
@@ -202,7 +204,7 @@ jobs:
         run: |
           mkdir -p ci-logs
           cp "$RUNNER_TEMP/rules.log" ci-logs/rules.log 2>/dev/null || true
-          printf 'run: %s\ncommit: %s\nsource: firestore-rules\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/README.txt
+          printf 'run: %s\ncommit: %s\nsource: firestore-rules\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/rules.README.txt
           git config user.email "ci@users.noreply.github.com"
           git config user.name "CI diagnostics"
           git checkout --orphan ci-logs-publish
