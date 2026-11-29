@@ -136,11 +136,11 @@ verifying the list above. Each is a defect that would affect real users or real 
 | **N2** | A hired worker cannot see their own job | `assignProvider` never writes `assignedProviderUid` (`Daos.kt:106`), but `getJobsVisibleTo` (`Daos.kt:72-74`) requires it. Assignment sets `status='Accepted'`, which also removes the job from the open-work branch. | grep: `assignedProviderUid = ` has no assignment anywhere |
 | **N3** | Provider browse feed is permanently empty | Two independent always-false predicates: hourly rate compared against a hard-coded `20.0..120.0` band while real rates are 148,000–333,000 (`VM:65-66, 647`), and `provider.isActivated`, which **no code ever sets** (`Entities.kt:155`). | `setRateRange` has zero callers |
 | **N4** | No live status value can enter the job state machine | `addJobPost` writes `"Requested"`; `JobStatus` has no such member, so `fromValue` → `null` and every transition fails closed. Three raw-SQL writers bypass the boundary entirely (`Daos.kt:106, 124`, `Repo:776`) and write no audit row. | `JobStatus.fromValue("Requested")` → null |
-| **N5** | `worker_kyc` create is unconstrained | `allow create: if isDocOwner(userId)` with no field guard. A user can `setDoc(worker_kyc/<own-uid>, {kycStatus:'APPROVED'})` and misrepresent themselves as verified to the admin console. Same for `worker_training` update. | `firestore.rules:109, 120`; `kycStatus` appears once in the file (line 85) |
+| ~~**N5**~~ | ~~`worker_kyc` create is unconstrained~~ | **FIXED and now executed.** The guard (`isKycClientSubmitted()`: field allowlist + `kycStatus != 'APPROVED'` + owner binding) had been *written* but never compiled, because `firestore.rules` did not parse — see "Root cause" below. With the file compiling, the rules suite runs and passes: run 46307247205, job 141485303857. | `firestore.rules:112-131`; `Firestore rules tests (emulator)` → **pass** |
 | **N6** | An approved worker can never reach the dashboard | `user_profiles.workerKycStatus` is never promoted to `APPROVED`: its only writer (`Daos.kt:406`) has no live caller, and `toUserProfileEntity` resets it to `UNVERIFIED`. | `Repo:536` zero callers; `FirebaseService.kt:1845` |
 | **N7** | Every job carries a stranger's MoMo number | `momoPhoneNumber = "+256 772 198 420"` hard-coded on creation and synced to Firestore. Not a live money bug because collection fails closed, but it is wrong data on every document. | `Repo:656`, `FirebaseService.kt:908` |
-| **N8** | `job_quotes` update rule is a no-op | `!request.resource.data.diff(resource.data).affectedKeys().hasOnly([])` is `true` for every change, so the "allowlist" comment above it restricts nothing. | `firestore.rules`, job_quotes update |
-| **N9** | No deploy pipeline for rules or functions | `firebase.json` declares the targets; CI only runs the emulator. Nothing deploys `firestore.rules` or `functions/`. The rules currently on `main` are source only. | `.github/workflows/` has no `firebase deploy` |
+| **N8** | `job_quotes` update rule is a no-op | `!request.resource.data.diff(resource.data).affectedKeys().hasOnly([])` is `true` for every change, so the "allowlist" comment above it restricts nothing. **Now genuinely testable** (the suite compiles and runs), but no test asserts this specific shape, so it is unproven rather than disproven. | `firestore.rules`, job_quotes update |
+| **N9** | No deploy pipeline for rules or functions | `firebase.json` declares the targets; CI only runs the emulator. Nothing deploys `firestore.rules` or `functions/`. The rules currently on `main` are source only. **Note:** the rules on `main` cannot be deployed at all — the file does not compile (see below). A deploy pipeline is now a prerequisite *after* this PR merges, not a nicety. | `.github/workflows/` has no `firebase deploy` |
 | **N10** | Server SMS dispatch can never match a provider | `onJobCreated` queries `.where("kycStatus","==","APPROVED")`, but `syncProviderToFirestore` never writes `kycStatus`. Zero recipients, always. Also renders UGX as `$`. | `index.ts:1902-1919`; `FirebaseService.kt:929-941` |
 | **N11** | Offline queue `FAILED` actions are invisible | Bounded retries end in `FAILED`, but nothing surfaces the failure to the user or retries it. Work is silently dropped. | `Repo:3086-3090` |
 | **N12** | No JDK / Android SDK in the dev environment | Every Android claim in every report is static analysis. Nothing Kotlin has been compiled or tested locally in this session. | `java: command not found`; `ANDROID_HOME` unset |
@@ -157,18 +157,24 @@ verifying the list above. Each is a defect that would affect real users or real 
 
 ### To go to production, in order
 
-1. **Fix N5** — it is the only item that lets a user forge their own verification.
+1. ~~**Fix N5**~~ — **done**, and now proven by an executing rules suite rather than by reading.
 2. **Fix N1/N2** — money and assignment; the supply side does not function without them.
 3. **Fix N3/N4** — the browse feed is empty and the state machine is unreachable.
-4. **Deploy the rules (N9)** — a rules file that is never deployed protects nothing.
+4. **Deploy the rules (N9)** — a rules file that is never deployed protects nothing. This is now the
+   highest-value item left: the rules compile and pass their tests, so deploying them is a
+   deploy-pipeline problem, not a correctness one.
 ~~5. Remove the root `google-services.json` (N13)~~ — **done at `fc78372`**.
 
 ---
 
 ## CI status, measured (not assumed)
 
-Recorded against `fc78372`, runs [46302468093](https://github.com/oloyaisaac/skills-exchange/actions/runs/46302468093)
-and [46302468098](https://github.com/oloyaisaac/skills-exchange/actions/runs/46302468098).
+**Current: all nine checks pass** at `a92d596` — PR #60, run
+[46307247205](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247205) (CI) and
+[46307247269](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247269) (Android build).
+
+The table below is kept as the record of **why** each check was red, because the causes were not
+obvious and three of them were repo defects, not flakiness. It was measured at `fc78372`.
 
 | Check | Result | Reading |
 |---|---|---|
@@ -178,14 +184,29 @@ and [46302468098](https://github.com/oloyaisaac/skills-exchange/actions/runs/463
 | Backend build and tests | **pass** | — |
 | Release build (R8 + shrink) | **pass** | Proves the unbalanced-brace fix; R8/shrink is clean. |
 | Compile and unit tests | 549/557 tests pass, 8 fail on **infrastructure** | Every failure is the identical `AssertionError: Failed to fetch maven artifact org.robolectric:android-all-instrumented:14-robolectric-10818077-i7` from `MavenArtifactFetcher.java:129`, i.e. a Maven Central download failure, not a code defect. The same commit passed this job on its push run, which is the proof it is transient. Mitigated in `android.yml` by caching the jar and pre-fetching it with retries. |
-| Firestore rules tests (emulator) | **fail** | `exit code 1` in "Run the rules suite against the Firestore emulator". Java is present in CI, so this is a real suite failure or a real emulator start failure — **not yet diagnosed**, because `rules.log` was written to `$RUNNER_TEMP` and never published. Fixed: the job now publishes `ci-logs/rules.log` on failure. |
-| Backend handler tests (Firestore emulator) | **fail** | The suite declares exactly 42 tests and the gate asserts `# pass 42`, so this is a **failing assertion**, not a count drift. The published `handlers.log` could not be read: the `ci-logs` branch is force-pushed by every concurrently-running branch, and another run's diagnostics overwrote it before it could be fetched. Each publisher now stamps `source:` into `README.txt` so a clobber is detectable. |
+| Firestore rules tests (emulator) | **fail**, now **pass** | Cause: `firestore.rules` did not compile (`const`, then `is array`), and the suite loads that file directly. Not diagnosable at the time because `rules.log` was written to `$RUNNER_TEMP` and never published — see the publishing bug below. |
+| Backend handler tests (Firestore emulator) | **fail**, now **pass** (42/42) | Cause: the same rules compile error — the emulator compiles the rules before serving any request, so all 42 tests died in setup, 0 pass. Reading it required fixing *three* diagnostics bugs first (below). |
 
-**Consequence for the verdict:** the two remaining red checks are both *emulator* suites. Neither has
-been shown to pass in this repository at any commit, and neither can be executed in this sandbox
-(no JDK, no Android SDK). Until `rules.log` and `handlers.log` are readable, "the rules enforce
-ownership" and "the handlers work" are **static claims, not proven ones** — which matters because
-N5 is precisely a rules hole.
+### Why these failures were undiagnosable for so long
+
+Three separate defects hid the above, all now fixed:
+
+1. **`ci.yml` had `permissions: contents: read`.** Both the handler job's existing publish step and
+   the new rules one push to the `ci-logs` branch, which is rejected under a read-only token —
+   `git push` exits **128**. `android.yml` has `contents: write`, which is exactly why only Android
+   diagnostics ever appeared. The two publishing jobs now grant `contents: write` themselves.
+2. **The publishers shared one `README.txt`.** Both emulator jobs fail in the same run, so whichever
+   ran last force-pushed over the other's log. Each writes its own `rules.README.txt` /
+   `handlers.README.txt` now.
+3. **The `ci-logs` branch itself is shared by every arena branch**, each force-pushing its own
+   diagnostics. A published log can be replaced by an unrelated branch's run within minutes, so a
+   log must be read promptly or it is gone.
+
+**Consequence for the verdict:** the two remaining red checks were both *emulator* suites, and
+neither had ever been shown to pass at any commit in this repository. Both now execute and pass
+(run 46307247205: `Firestore rules tests (emulator)` **pass**, `Backend handler tests` **pass**,
+42/42). Before that, "the rules enforce ownership" and "the handlers work" were **static claims,
+not proven ones** — and the reason they had never passed is the defect below.
 
 ### Root cause found for BOTH emulator suites: `firestore.rules` does not compile
 

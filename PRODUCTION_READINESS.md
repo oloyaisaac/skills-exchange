@@ -12,6 +12,22 @@
 > evidence would be required to change that. Statuses change only when a reviewer report supplies
 > reproducible evidence at a named commit.
 
+> ### Update, 2026-11-24 — evidence at `a92d596` has closed two of the fail reasons below
+>
+> This assessment is a point-in-time record at baseline `6b39a10`; its verdicts are left intact so the
+> history is not falsified. But three specific factual claims below are now **out of date**, and a
+> reader comparing this document with the repository would otherwise be misled:
+>
+> | Claim below | Current evidence |
+> |---|---|
+> | "the Android module does not compile, so none of those tests can run" (§3.10, §1 row 10) | **False now.** CI run [46307247269](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247269): `Compile and unit tests` **pass**, 557 tests executed; `Release build (R8 + shrink)` **pass**. The blocker was one missing `}` in `SearchModal.kt`. |
+> | "zero rules tests" / "no rules tests" (§3.10, §1 row 3) | **False now.** CI run [46307247205](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247205): `Firestore rules tests (emulator)` **pass**. |
+> | "no CI" (§1 rows 2, 10; §3.10) | **False now.** `.github/workflows/ci.yml` + `android.yml` gate nine checks on every PR; all nine pass at `a92d596`. |
+>
+> The verdict **NOT PRODUCTION-READY** is **unchanged and correct**. Removing the build and CI
+> blockers did not remove the money, assignment and deployment defects; the current, evidenced list is
+> `REMAINING_TASKS.md` → "NOT DONE — required before production".
+
 ## 1. Readiness summary
 
 | # | Domain | Gate | Status | Blocking reason (evidence) |
