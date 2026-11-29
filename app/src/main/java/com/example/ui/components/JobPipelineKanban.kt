@@ -40,6 +40,9 @@ fun JobPipelineKanban(
     onOpenQuoteComparison: (JobPostEntity) -> Unit = {},
     onCancelTask: (JobPostEntity, String) -> Unit = { _, _ -> },
     onNavigateToSite: (JobPostEntity) -> Unit = { },
+    /** TASK-005: a rejected transition is surfaced here; null means nothing to report. */
+    transitionError: ErrorState? = null,
+    onDismissTransitionError: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -64,6 +67,24 @@ fun JobPipelineKanban(
             .fillMaxWidth()
             .background(Slate50)
     ) {
+        // TASK-005: previously a rejected status change was invisible — the boundary returned
+        // false, the ViewModel returned silently, and the pipeline looked like it ignored the tap.
+        if (transitionError != null) {
+            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                InlineErrorBanner(
+                    state = transitionError,
+                    modifier = Modifier.padding(end = 28.dp)
+                )
+                Text(
+                    text = "Dismiss",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .clickable { onDismissTransitionError() }
+                )
+            }
+        }
         // Pipeline Stage Tab Header
         ScrollableTabRow(
             selectedTabIndex = statuses.indexOf(selectedTabStatus).coerceAtLeast(0),

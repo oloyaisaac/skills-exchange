@@ -187,7 +187,9 @@ private fun RetryFields(
     message = state.message,
     // Stated explicitly: a retry is only ever offered when nothing was committed.
     guidance = "Nothing was sent. Retrying is safe.",
-    actionLabel = state.retryLabel.takeIf { onRetry != null },
+    // `takeIf` runs on the String, so its lambda receives a CharSequence, not the callback.
+    // Guard on `onRetry` explicitly: a lambda that ignores its receiver is the honest form.
+    actionLabel = if (onRetry != null) state.retryLabel else null,
     action = onRetry
 )
 

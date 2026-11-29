@@ -857,6 +857,19 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /**
+     * TASK-005 wiring: the last job-status transition that was REJECTED, so the pipeline can
+     * say why instead of appearing to ignore the tap.
+     *
+     * Before this, `transitionJobStatus` returned false and this method returned silently: the
+     * resident tapped "Next", nothing moved, and no message explained it. Cleared on success.
+     */
+    val jobTransitionError = MutableStateFlow<com.example.ui.components.ErrorState?>(null)
+
+    fun dismissJobTransitionError() {
+        jobTransitionError.value = null
+    }
+
     fun updateJobStatus(jobId: String, newStatus: String, reason: String = "") {
         viewModelScope.launch {
             val currentJob = repository.jobs.first().find { it.id == jobId }
@@ -872,7 +885,23 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             )
             // F6: nothing was written while unauthenticated — do not emit a status-change
             // notification for a transition that did not happen.
-            if (!transitioned) return@launch
+            if (!transitioned) {
+                // TASK-005: a rejected transition is TERMINAL, not retryable. The secured
+                // boundary refuses for a reason a second tap cannot change (not the owner, an
+                // illegal transition, or an unparseable stored status), so offering "Try again"
+                // would be a lie. Guidance names the actual condition instead.
+                jobTransitionError.value = com.example.ui.components.ErrorState.Terminal(
+                    message = "This job could not be moved to \"$newStatus\".",
+                    guidance = if (fromStatus.isBlank()) {
+                        "The job is no longer available. Reopen the pipeline to refresh it."
+                    } else {
+                        "Only the resident who posted the job can change its status, and only " +
+                            "along a legal transition. Its current status is \"$fromStatus\"."
+                    }
+                )
+                return@launch
+            }
+            jobTransitionError.value = null
 
             // REM-026: completing a job as its client releases escrow on the server. The client
             // never computes the payout amount; it only names the job and worker. A failed release

@@ -51,7 +51,7 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 | 2 | `STAB-001-roborecovery` | **Cannot verify here** | Robolectric test; needs a JVM. The previous file asserted this was VERIFIED on the basis of "test assertion matches strings.xml" — that is reading two strings, not running a test. |
 | 3 | Improve empty-state messages | **IMPLEMENTED** | `SearchModal.kt` contains both empty states: `"No verified service providers match your search criteria"` and `"No places found on Google Maps..."` (2 matches). Not UI-verified. |
 | 4 | Improve loading indicators | **IMPLEMENTED (partially)** | `SearchModal.kt:222` has a `CircularProgressIndicator` for the Maps search. No app-wide loading system was found; this is one surface, not a systemic feature. |
-| 5 | Improve error handling | **NOT IMPLEMENTED** | No error-state surface in `SearchModal.kt` (grep for `errorMessage`/`Snackbar`/`ErrorState` → 0). Other screens have ad-hoc handling; there is no unified error presentation. |
+| 5 | Improve error handling | **IMPLEMENTED (this branch)** | `ErrorStateView.kt` adds a shared `ErrorState` (`Retryable` / `Terminal`). Wired into a real gap: `updateJobStatus` used to return **silently** when `transitionJobStatus` rejected a transition — the resident tapped "Next", nothing moved, no message. Now surfaced via `jobTransitionError` → `InlineErrorBanner` in `JobPipelineKanban` (both call sites). Still **not compiled** locally (no JDK); CI is the judge. |
 
 ### MEDIUM PRIORITY
 
@@ -63,7 +63,7 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 | 9 | `LOC-004-privacy` | **ALREADY IMPLEMENTED** | `ProviderDetailSheet.kt:36` takes `districtJobStats: Map<String,Int>`; `:405-411` renders the top 3 districts by count. No exact addresses are displayed. |
 | 10 | `LOC-003-worker` | **ALREADY IMPLEMENTED** | `Repository:696` and `VM:1556` both expose `updateWorkerLocation(district, lat, lng, address)`. |
 | 11 | `ROLE-002-mode` | **ALREADY IMPLEMENTED** | `VM:531` refuses `"Offer Skills"` without `canAccessWorkerFeatures()`; `currentActiveMode` persists at `Entities.kt:524`. |
-| 12 | Complete offline synchronization | **PARTIALLY IMPLEMENTED** | `pending_actions` table exists with `flushPendingActions()` (`VM:2801`) and `DataBackupHelper.kt`. Queue draining exists. **No conflict-resolution policy was found**, and no dead-letter handling was traced. Not verified at runtime. |
+| 12 | Complete offline synchronization | **PARTIALLY IMPLEMENTED** | Better than first recorded: `drainPendingActionQueue` (`Repo:3072-3102`) does bounded retries with `retryCount`/`maxRetries` then marks `FAILED`, keeps unsupported actions rather than deleting them, and idempotently re-mirrors SOS incidents. `DataBackupHelper.kt` exists. **Still missing: a conflict-resolution policy** (grep for `conflictResolution`/`deadLetter` → 0; the `FAILED` state is terminal but nothing surfaces or retries it). Not runtime-verified. |
 
 ### HIGH PRIORITY
 
@@ -123,3 +123,42 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 
 *This file records evidence, not intention. A task is only marked implemented when the code that
 implements it is quoted above with a file and line reference.*
+---
+
+## NOT DONE — required before production
+
+These are **not** in the original 19 tasks and are not covered by them. They were found while
+verifying the list above. Each is a defect that would affect real users or real money.
+
+| # | Item | Why it blocks production | Evidence |
+|---|---|---|---|
+| **N1** | Accepted quote never becomes the job price | A worker quotes UGX 400,000 for a 250,000 job; the resident accepts; the payment sheet still charges **250,000**. The quote has no financial effect. | `Repo:1405-1500` sets quote status only; `grandTotal` written only at creation (`Repo:654`); `EscrowAndProofSheet.kt:127` charges `job.grandTotal` |
+| **N2** | A hired worker cannot see their own job | `assignProvider` never writes `assignedProviderUid` (`Daos.kt:106`), but `getJobsVisibleTo` (`Daos.kt:72-74`) requires it. Assignment sets `status='Accepted'`, which also removes the job from the open-work branch. | grep: `assignedProviderUid = ` has no assignment anywhere |
+| **N3** | Provider browse feed is permanently empty | Two independent always-false predicates: hourly rate compared against a hard-coded `20.0..120.0` band while real rates are 148,000–333,000 (`VM:65-66, 647`), and `provider.isActivated`, which **no code ever sets** (`Entities.kt:155`). | `setRateRange` has zero callers |
+| **N4** | No live status value can enter the job state machine | `addJobPost` writes `"Requested"`; `JobStatus` has no such member, so `fromValue` → `null` and every transition fails closed. Three raw-SQL writers bypass the boundary entirely (`Daos.kt:106, 124`, `Repo:776`) and write no audit row. | `JobStatus.fromValue("Requested")` → null |
+| **N5** | `worker_kyc` create is unconstrained | `allow create: if isDocOwner(userId)` with no field guard. A user can `setDoc(worker_kyc/<own-uid>, {kycStatus:'APPROVED'})` and misrepresent themselves as verified to the admin console. Same for `worker_training` update. | `firestore.rules:109, 120`; `kycStatus` appears once in the file (line 85) |
+| **N6** | An approved worker can never reach the dashboard | `user_profiles.workerKycStatus` is never promoted to `APPROVED`: its only writer (`Daos.kt:406`) has no live caller, and `toUserProfileEntity` resets it to `UNVERIFIED`. | `Repo:536` zero callers; `FirebaseService.kt:1845` |
+| **N7** | Every job carries a stranger's MoMo number | `momoPhoneNumber = "+256 772 198 420"` hard-coded on creation and synced to Firestore. Not a live money bug because collection fails closed, but it is wrong data on every document. | `Repo:656`, `FirebaseService.kt:908` |
+| **N8** | `job_quotes` update rule is a no-op | `!request.resource.data.diff(resource.data).affectedKeys().hasOnly([])` is `true` for every change, so the "allowlist" comment above it restricts nothing. | `firestore.rules`, job_quotes update |
+| **N9** | No deploy pipeline for rules or functions | `firebase.json` declares the targets; CI only runs the emulator. Nothing deploys `firestore.rules` or `functions/`. The rules currently on `main` are source only. | `.github/workflows/` has no `firebase deploy` |
+| **N10** | Server SMS dispatch can never match a provider | `onJobCreated` queries `.where("kycStatus","==","APPROVED")`, but `syncProviderToFirestore` never writes `kycStatus`. Zero recipients, always. Also renders UGX as `$`. | `index.ts:1902-1919`; `FirebaseService.kt:929-941` |
+| **N11** | Offline queue `FAILED` actions are invisible | Bounded retries end in `FAILED`, but nothing surfaces the failure to the user or retries it. Work is silently dropped. | `Repo:3086-3090` |
+| **N12** | No JDK / Android SDK in the dev environment | Every Android claim in every report is static analysis. Nothing Kotlin has been compiled or tested locally in this session. | `java: command not found`; `ANDROID_HOME` unset |
+| **N13** | Root `google-services.json` breaks hygiene checks | Tracked, invalid, fails `check_repo_hygiene.mjs`, red-lines `Documentation checks` + `Supply chain` on every branch. | `node scripts/check_repo_hygiene.mjs` |
+
+### What is genuinely blocked (cannot be finished here, for external reasons)
+
+| Task | Blocked by |
+|---|---|
+| 1, 2 (test verification) | No JDK in this environment |
+| 18 (payment E2E) | Needs an MTN MoMo sandbox credential |
+| 19 (Google sign-in) | Needs a device or emulator |
+| 17 (rules hardening) | Rules tests need the Firestore emulator (Java). Shipping unexecuted security rules is how **N5** arose, so this should not be done blind. |
+
+### To go to production, in order
+
+1. **Fix N5** — it is the only item that lets a user forge their own verification.
+2. **Fix N1/N2** — money and assignment; the supply side does not function without them.
+3. **Fix N3/N4** — the browse feed is empty and the state machine is unreachable.
+4. **Deploy the rules (N9)** — a rules file that is never deployed protects nothing.
+5. **Remove the root `google-services.json` (N13)** — unblocks meaningful CI.
