@@ -359,3 +359,4 @@ if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
         }
     }
 }
+}
