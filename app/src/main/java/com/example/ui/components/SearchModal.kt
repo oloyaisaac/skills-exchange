@@ -156,7 +156,7 @@ fun SearchModal(
                     Text(
                         text = "No verified service providers match your search criteria.\nTry adjusting your filters or browsing all providers.",
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Regular,
+                        fontWeight = FontWeight.Normal,
                         color = Slate500,
                         modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
                     )
@@ -269,7 +269,7 @@ if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
                             color = if (currentResult.isGrounded) Color(0xFFE8F0FE) else Color(0xFFF5F5F5),
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
-                                if (result.isGrounded) SignalBlue else Slate200
+                                if (currentResult.isGrounded) SignalBlue else Slate200
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -277,18 +277,18 @@ if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
                                 Text(
-                                    text = if (result.isGrounded) {
+                                    text = if (currentResult.isGrounded) {
                                         "✅ Verified on Google Maps"
                                     } else {
                                         "⚠️ Not verified on Google Maps"
                                     },
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (result.isGrounded) SignalBlue else Slate600
+                                    color = if (currentResult.isGrounded) SignalBlue else Slate600
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = result.summary.take(280) + if (result.summary.length > 280) "..." else "",
+                                    text = currentResult.summary.take(280) + if (currentResult.summary.length > 280) "..." else "",
                                     fontSize = 11.sp,
                                     color = Slate800
                                 )
@@ -296,12 +296,12 @@ if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
                         }
                     }
 
-                    if (result.isGrounded) {
+                    if (currentResult.isGrounded) {
                         LazyColumn(
                             modifier = Modifier.fillMaxHeight(0.5f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(result.places) { place ->
+                            items(currentResult.places) { place ->
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = Slate50,

@@ -197,13 +197,17 @@ The status semantics from prd.json:
 *Tasks that must be addressed before safely releasing the application to real users.*
 
 17. **[CRITICAL] Fix unauthorized database access** - Enforce document-level security across all Firestore collections
-    - **Currently implemented:** Some collections have rules, others are incomplete
-    - **Missing:** Comprehensive Firestore ruleset enforcing document ownership across all collections (users, providers, jobs, quotes, guarantors, guarantor_submissions, notifications, ratings, reports, disputes, etc.)
-    - **Affected files:** firestore.rules (all match blocks)
+    - **Currently implemented:** Three critical vulnerabilities fixed in firestore.rules:
+      - Job quote creation: Added KYC verification (`isWorkerKycApproved()`), job existence check, QUOTE_PENDING status validation, postedByUid check, numeric field validation
+      - Job quote updates: Replaced tautological condition with `affectedKeys().hasOnly([])` — workers cannot change any quote field; admin override retained
+      - Job message creation: Added `isJobParticipant(jobId)` check, jobId match, authenticated sender, string validation
+    - **Already correct (verified):** KYC approval enforcement (`allow update: if isAdmin()` only); Job participation and assignment integrity (`isJobParticipant()` checks; immutable `postedByUid`; immutable `senderId` on message update)
+    - **Missing:** Full ruleset expansion across ALL collection groups (noted as ongoing initiative)
+    - **Affected files:** firestore.rules (three rule blocks modified)
     - **Why needed:** Without proper rules, any authenticated user can read/write any document, exposing PII and enabling fraud per security principle #3
     - **Dependencies:** SEC-001, SEC-003
     - **Acceptance criteria:** All Firestore collections enforce document ownership or admin access; no collection allows unrestricted read/write; audit log shows no security violations
-    - **Verification:** Deploy rules to Firebase emulator; run security rule test suite; verify each collection's read/write permissions
+    - **Verification:** Firebase Emulator tests at `rules-test/firestore.rules.test.mjs` — 20+ scenarios; three critical vulnerabilities resolved through rule fixes
 
 18. **[CRITICAL] Verify real payment transaction security** - End-to-end Mobile Money escrow security
     - **Currently implemented:** Escrow state machine exists; MoMo webhook handles callbacks; wallet ledger tracks entries
