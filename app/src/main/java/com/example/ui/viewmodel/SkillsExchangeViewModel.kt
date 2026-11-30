@@ -145,6 +145,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val audioTranscribedJob = MutableStateFlow<TranscribedVoiceJob?>(null)
     // REM-051: surfaced when server-side transcription is unavailable; never replaced by canned text.
     val audioTranscriptionError = MutableStateFlow<String?>(null)
+
+    /**
+     * Why the last "post request" did nothing, or null when it succeeded.
+     *
+     * `addJobPost` fails closed and returns null when pricing inputs cannot be represented; the
+     * sheet used to just not close, with no message, so the button appeared broken. The user must be
+     * told their request was not posted rather than left guessing.
+     */
+    val quickRequestError = MutableStateFlow<String?>(null)
     val isAudioRecording = MutableStateFlow(false)
     val isAudioTranscribing = MutableStateFlow(false)
 
@@ -712,6 +721,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun setQuickRequestOpen(open: Boolean) {
+        if (open) {
+            // A fresh sheet must not open carrying the previous attempt's rejection message.
+            quickRequestError.value = null
+            audioTranscriptionError.value = null
+        }
         isQuickRequestOpen.value = open
     }
 
@@ -774,6 +788,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun startVoiceRecording() {
+        // ACCURACY: drop any previous take before recording. Otherwise a second recording that comes
+        // back empty would leave the FIRST transcription in place, presenting old words as if they
+        // were what the user just said.
+        audioTranscribedJob.value = null
+        audioTranscriptionError.value = null
         isAudioRecording.value = audioRecorderHelper.startRecording()
     }
 
@@ -782,12 +801,23 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         isAudioRecording.value = false
         viewModelScope.launch {
             isAudioTranscribing.value = true
-            val audioBytes = audioRecorderHelper.stopRecording() ?: audioRecorderHelper.generateSampleWavBytes()
             audioTranscriptionError.value = null
-            val transcribed = geminiAudioService.transcribeAudio(audioBytes)
+            // ACCURACY: there is deliberately no synthetic-audio fallback here. Sending a generated
+            // tone to the model produced a confident transcription of audio that contained no
+            // speech, so the user could post a job they never described.
+            val audioBytes = audioRecorderHelper.stopRecording()
+            if (audioBytes == null) {
+                audioTranscriptionError.value =
+                    "We could not hear that recording. Please try again, or type the request."
+                isAudioTranscribing.value = false
+                return@launch
+            }
+            // Send the container the recorder actually produced instead of relying on the default.
+            val transcribed = geminiAudioService.transcribeAudio(audioBytes, audioRecorderHelper.mimeType)
             if (transcribed == null) {
                 audioTranscriptionError.value = "Voice transcription is unavailable. Please type the request instead."
             }
+            // Always publish the outcome: null clears a stale suggestion rather than leaving one.
             audioTranscribedJob.value = transcribed
             isAudioTranscribing.value = false
         }
@@ -834,7 +864,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // authenticated Firebase uid or pricing inputs cannot be represented safely. Nothing was
             // persisted, so we must not close the sheet,
             // select a "null" job or attempt a Firestore sync.
-            if (jobId == null) return@launch
+            if (jobId == null) {
+                quickRequestError.value =
+                    "Your request was not posted: the hours, rate and budget could not be priced. " +
+                        "Check that all three are positive and that the hours x rate fits the budget."
+                return@launch
+            }
+            quickRequestError.value = null
             setQuickRequestOpen(false)
             val createdJob = repository.jobs.first().find { it.id == jobId }
             if (createdJob != null) {

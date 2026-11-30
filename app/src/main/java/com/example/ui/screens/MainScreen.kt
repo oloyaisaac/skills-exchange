@@ -77,6 +77,8 @@ fun MainScreen(
     val isMapsSearching by viewModel.isMapsSearching.collectAsStateWithLifecycle()
 
     val audioTranscribedJob by viewModel.audioTranscribedJob.collectAsStateWithLifecycle()
+    val audioTranscriptionError by viewModel.audioTranscriptionError.collectAsStateWithLifecycle()
+    val quickRequestError by viewModel.quickRequestError.collectAsStateWithLifecycle()
     val isAudioRecording by viewModel.isAudioRecording.collectAsStateWithLifecycle()
     val isAudioTranscribing by viewModel.isAudioTranscribing.collectAsStateWithLifecycle()
 
@@ -617,6 +619,8 @@ fun MainScreen(
             onStartVoiceRecord = { viewModel.startVoiceRecording() },
             onStopVoiceRecordAndTranscribe = { viewModel.stopVoiceRecordingAndTranscribe() },
             transcribedVoiceJob = audioTranscribedJob,
+            audioTranscriptionError = audioTranscriptionError,
+            postError = quickRequestError,
             isAudioRecording = isAudioRecording,
             isAudioTranscribing = isAudioTranscribing,
             onDismiss = { viewModel.setQuickRequestOpen(false) }
