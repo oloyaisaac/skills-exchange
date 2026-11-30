@@ -87,6 +87,12 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     environment: production
+    # The workflow default is read-only, but the diagnostics step below force-pushes a record to
+    # `ci-logs` on failure (this sandbox cannot read Actions log blobs). Without this grant the push
+    # exits 128 and the failure arrives with no explanation -- see `ci.yml`, which documents the same
+    # trap. It is scoped to this job rather than the workflow.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -153,15 +159,22 @@ jobs:
             --project "$(node -p "require('./.firebaserc').projects.default")" \
             --non-interactive --force
 
+      # A missing credential is a configuration gap, not a deploy failure, and it is already the
+      # expected state until an owner provisions the secret. It is reported here as an error so it is
+      # impossible to miss, and the job stops -- but it is deliberately NOT `failure()`, so the
+      # diagnostics step below cannot fire and overwrite the explanation with a git error.
       - name: Report that nothing was deployed
         if: steps.credential.outputs.present != 'true'
         run: |
-          echo "::error::Deployment skipped: FIREBASE_SERVICE_ACCOUNT is not configured."
-          echo "The security rules on main compile and pass their tests, but they are not live."
+          echo "::error::Deployment skipped: FIREBASE_SERVICE_ACCOUNT is not configured, so NOTHING was deployed."
+          echo "The security rules in this repository compile and pass their emulator suite, but they are NOT live on the project."
+          echo "An owner must add the secret described at the top of .github/workflows/deploy.yml; this job will then deploy automatically."
           exit 1
 
+      # Only reached when an actual deployment attempt failed: `cancelled()` keeps a superseded run
+      # from pushing noise, and `credential.present` keeps the configuration gap out of this path.
       - name: Publish deploy diagnostics on failure
-        if: failure()
+        if: failure() && cancelled() == false && steps.credential.outputs.present == 'true'
         working-directory: ${{ github.workspace }}
         run: |
           # Same channel CI uses: this sandbox cannot read Actions log blobs, so a failure must leave
