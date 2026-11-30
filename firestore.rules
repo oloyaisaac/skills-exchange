@@ -138,10 +138,21 @@ service cloud.firestore {
     }
 
     // SEC-006: Rules for worker_training collection
+    //
+    // F-4.2: create and update were both owner-writable with no field guard, so a worker could
+    // simply write `status: 'COMPLETED'` for themselves. That is not cosmetic: the
+    // `setWorkerActivationStatus` callable refuses to activate a worker unless
+    // `worker_training/{uid}.status == 'COMPLETED'`, so self-certifying training was a direct step
+    // on the path to a paid, activated worker account without doing the mandatory training. The
+    // client never actually calls the training module here (it keeps training in Room and no code
+    // syncs it), so there is no legitimate client write to preserve: the only writer is a server
+    // callable, which bypasses these rules.
+    //
+    // A server-authoritative training record therefore refuses every client write. Erasure is kept,
+    // because R07-P2-02 requires the account holder to be able to delete their own data.
     match /worker_training/{userId} {
       allow read: if isDocOwner(userId) || isAdmin();
-      allow create: if isDocOwner(userId);
-      allow update: if isDocOwner(userId) || isAdmin();
+      allow create, update: if isAdmin();
       // R07-P2-02: same erasure rule as worker_kyc.
       allow delete: if isAdmin() || (isDocOwner(userId) && hasFreshAuth());
     }
@@ -423,10 +434,18 @@ service cloud.firestore {
         allow write: if false;
       }
 
-      // Sensitive KYC verification fields: owner may submit, admin may update status
+      // Sensitive KYC verification fields.
+      //
+      // This subcollection had NO reader, NO writer and NO server consumer: kycStatus, the national
+      // ID, the photo paths and the guarantor records all live in top-level `worker_kyc`,
+      // `guarantors` and `users/{uid}`. It was therefore an unguarded owner-writable bucket sitting
+      // beside real verification data -- harmless today only because nothing looks at it, and a
+      // ready-made forgery surface for whoever wires it up next. It is closed now rather than left
+      // as an attractive nuisance. A future feature that genuinely needs it must open it with an
+      // explicit field allowlist, as `worker_kyc` now has, not by restoring this blanket write.
       match /verification/{docId} {
         allow read: if isDocOwner(userId) || isAdmin();
-        allow create, update: if isDocOwner(userId) || isAdmin();
+        allow write: if isAdmin();
       }
     }
 

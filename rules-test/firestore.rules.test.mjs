@@ -86,7 +86,10 @@ test.beforeEach(async () => {
     await setDoc(doc(db, "users", OWNER), { fullName: "Owner", phoneNumber: "+256700000001" });
     await setDoc(doc(db, "worker_kyc", OWNER), { kycStatus: "APPROVED" });
     await setDoc(doc(db, "worker_kyc", WORKER), { kycStatus: "APPROVED" });
-    await setDoc(doc(db, "worker_training", OWNER), { completed: true });
+    // F-4.2: the real field is `status` (the activation gate reads exactly that); the old fixture
+    // used `completed`, so a test could not have caught a rule that gated on the wrong field.
+    await setDoc(doc(db, "worker_training", OWNER), { status: "IN_PROGRESS", totalModules: 3 });
+    await setDoc(doc(db, "worker_training", WORKER), { status: "COMPLETED", totalModules: 3 });
     await setDoc(doc(db, "providers", OWNER), { name: "Provider" });
     await setDoc(doc(db, "notifications", "n1"), { userId: OWNER, body: "hello" });
     await setDoc(doc(db, "momo_transactions", "t1"), { userId: OWNER, amountUgx: 1000 });
@@ -618,4 +621,63 @@ test("N8: a worker may still delete their own quote with fresh auth", async () =
   await assertSucceeds(
     deleteDoc(doc(as(WORKER, freshAuth()), "job_quotes", QUOTE))
   );
+});
+
+// ---- F-4.2: worker_training is server-authoritative ---------------------------------------
+
+test("F-4.2: a worker cannot self-certify their own training", async () => {
+  // `setWorkerActivationStatus` refuses to activate anyone whose training status is not COMPLETED,
+  // so this single field is the gate between an untrained worker and a paid, activated account.
+  await assertFails(
+    updateDoc(doc(as(OWNER), "worker_training", OWNER), { status: "COMPLETED" })
+  );
+});
+
+test("F-4.2: a worker cannot create a COMPLETED training record for themselves", async () => {
+  // create was equally unguarded, so the update fix alone would have left the same hole open.
+  await assertFails(
+    setDoc(doc(as(STRANGER), "worker_training", STRANGER), { status: "COMPLETED", totalModules: 3 })
+  );
+});
+
+test("F-4.2: a worker cannot fabricate a module completion either", async () => {
+  await assertFails(
+    updateDoc(doc(as(OWNER), "worker_training", OWNER), {
+      completedModulesCsv: "1,2,3",
+      currentModuleIndex: 3,
+    })
+  );
+});
+
+test("F-4.2: another account cannot touch a worker's training record", async () => {
+  await assertFails(
+    updateDoc(doc(as(STRANGER), "worker_training", OWNER), { status: "COMPLETED" })
+  );
+});
+
+test("F-4.2: an admin may still correct a training record", async () => {
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "worker_training", OWNER), { status: "COMPLETED" })
+  );
+});
+
+test("F-4.2: the worker can still read their own record, and erasure still works", async () => {
+  // R07-P2-02 requires the account holder to be able to erase their own data; the lock-down must
+  // not undo that.
+  await assertSucceeds(getDoc(doc(as(OWNER), "worker_training", OWNER)));
+  await assertSucceeds(deleteDoc(doc(as(OWNER, freshAuth()), "worker_training", OWNER)));
+});
+
+test("users/{uid}/verification is not a client-writable forgery bucket", async () => {
+  // It had no reader, writer or server consumer, so it protected nothing — but it was an
+  // owner-writable document named "verification", one wiring change away from being trusted.
+  await assertFails(
+    setDoc(doc(as(OWNER), "users", OWNER, "verification", "kyc"), { status: "APPROVED" })
+  );
+  // Another account could never reach it before or after; assert that too.
+  await assertFails(
+    setDoc(doc(as(STRANGER), "users", OWNER, "verification", "kyc"), { status: "APPROVED" })
+  );
+  // The owner may still READ their own verification data; only the write is closed.
+  await assertSucceeds(getDoc(doc(as(OWNER), "users", OWNER, "verification", "kyc")));
 });
