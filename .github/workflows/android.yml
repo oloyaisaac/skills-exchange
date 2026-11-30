@@ -322,8 +322,17 @@ jobs:
             git -c user.email=ci@users.noreply.github.com -c user.name="CI metrics" \
               commit -qm "ci: release size for $GITHUB_SHA"
           fi
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" \
-            HEAD:ci-metrics
+          # Informational only. This step used to fail the whole Release build whenever the push
+          # did not go through (a no-op commit, or a concurrent force-push from another branch's
+          # run), which is how a docs-only commit reported a red release. Record the outcome and the
+          # git error so the next failure is diagnosable, but do not gate the build on telemetry.
+          set -x
+          if git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" \
+               HEAD:ci-metrics; then
+            echo "size metrics published for ${GITHUB_SHA:0:7}"
+          else
+            echo "::warning::size metrics could not be published; the Release build itself succeeded"
+          fi
 
       - name: Upload release artefact
         if: always()
