@@ -86,8 +86,16 @@ test.beforeEach(async () => {
     await setDoc(doc(db, "users", OWNER), { fullName: "Owner", phoneNumber: "+256700000001" });
     await setDoc(doc(db, "worker_kyc", OWNER), { kycStatus: "APPROVED" });
     await setDoc(doc(db, "worker_kyc", WORKER), { kycStatus: "APPROVED" });
-    await setDoc(doc(db, "worker_training", OWNER), { completed: true });
-    await setDoc(doc(db, "providers", OWNER), { name: "Provider" });
+    // F-4.2: the real field is `status` (the activation gate reads exactly that); the old fixture
+    // used `completed`, so a test could not have caught a rule that gated on the wrong field.
+    await setDoc(doc(db, "worker_training", OWNER), { status: "IN_PROGRESS", totalModules: 3 });
+    await setDoc(doc(db, "worker_training", WORKER), { status: "COMPLETED", totalModules: 3 });
+    await setDoc(doc(db, "providers", OWNER), { name: "Provider", neighborhood: "Kawempe" });
+    // A suspended worker's catalogue row: the state `resolveDispute`/admin writes, which the owner
+    // must not be able to undo from a client.
+    await setDoc(doc(db, "providers", WORKER), {
+      name: "Worker", neighborhood: "Kawempe", isActivated: false,
+    });
     await setDoc(doc(db, "notifications", "n1"), { userId: OWNER, body: "hello" });
     await setDoc(doc(db, "momo_transactions", "t1"), { userId: OWNER, amountUgx: 1000 });
     await setDoc(doc(db, "job_secrets", JOB), { pinHash: "hash", salt: "salt", attempts: 0 });
@@ -617,5 +625,239 @@ test("N8: an admin may still resolve a quote", async () => {
 test("N8: a worker may still delete their own quote with fresh auth", async () => {
   await assertSucceeds(
     deleteDoc(doc(as(WORKER, freshAuth()), "job_quotes", QUOTE))
+  );
+});
+
+// ---- F-4.2: worker_training is server-authoritative ---------------------------------------
+
+test("F-4.2: a worker cannot self-certify their own training", async () => {
+  // `setWorkerActivationStatus` refuses to activate anyone whose training status is not COMPLETED,
+  // so this single field is the gate between an untrained worker and a paid, activated account.
+  await assertFails(
+    updateDoc(doc(as(OWNER), "worker_training", OWNER), { status: "COMPLETED" })
+  );
+});
+
+test("F-4.2: a worker cannot create a COMPLETED training record for themselves", async () => {
+  // create was equally unguarded, so the update fix alone would have left the same hole open.
+  await assertFails(
+    setDoc(doc(as(STRANGER), "worker_training", STRANGER), { status: "COMPLETED", totalModules: 3 })
+  );
+});
+
+test("F-4.2: a worker cannot fabricate a module completion either", async () => {
+  await assertFails(
+    updateDoc(doc(as(OWNER), "worker_training", OWNER), {
+      completedModulesCsv: "1,2,3",
+      currentModuleIndex: 3,
+    })
+  );
+});
+
+test("F-4.2: another account cannot touch a worker's training record", async () => {
+  await assertFails(
+    updateDoc(doc(as(STRANGER), "worker_training", OWNER), { status: "COMPLETED" })
+  );
+});
+
+test("F-4.2: an admin may still correct a training record", async () => {
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "worker_training", OWNER), { status: "COMPLETED" })
+  );
+});
+
+test("F-4.2: the worker can still read their own record, and erasure still works", async () => {
+  // R07-P2-02 requires the account holder to be able to erase their own data; the lock-down must
+  // not undo that.
+  await assertSucceeds(getDoc(doc(as(OWNER), "worker_training", OWNER)));
+  await assertSucceeds(deleteDoc(doc(as(OWNER, freshAuth()), "worker_training", OWNER)));
+});
+
+test("users/{uid}/verification is not a client-writable forgery bucket", async () => {
+  // It had no reader, writer or server consumer, so it protected nothing — but it was an
+  // owner-writable document named "verification", one wiring change away from being trusted.
+  await assertFails(
+    setDoc(doc(as(OWNER), "users", OWNER, "verification", "kyc"), { status: "APPROVED" })
+  );
+  // Another account could never reach it before or after; assert that too.
+  await assertFails(
+    setDoc(doc(as(STRANGER), "users", OWNER, "verification", "kyc"), { status: "APPROVED" })
+  );
+  // The owner may still READ their own verification data; only the write is closed.
+  await assertSucceeds(getDoc(doc(as(OWNER), "users", OWNER, "verification", "kyc")));
+});
+
+// ---- providers: the catalogue row is owned, the decisions about it are not -----------------
+
+test("a worker cannot self-activate through their own catalogue row", async () => {
+  // `isActivated` is what setWorkerActivationStatus refuses to grant without approved KYC and
+  // completed training, and what the client reads back to unlock the worker dashboard.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { isActivated: true })
+  );
+});
+
+test("a suspended worker cannot un-suspend themselves", async () => {
+  // resolveDispute (WORKER_SUSPENDED) and admin action both write isActivated: false. If the owner
+  // could write it, every suspension would be advisory.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { isActivated: true, updatedAt: Date.now() })
+  );
+});
+
+test("a worker cannot self-approve their KYC through the catalogue row", async () => {
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { kycStatus: "APPROVED" })
+  );
+});
+
+test("a provider cannot be created pre-activated", async () => {
+  await assertFails(
+    setDoc(doc(as(STRANGER), "providers", STRANGER), { name: "New", isActivated: true })
+  );
+});
+
+test("a provider may still edit their own catalogue details", async () => {
+  // The allowlist must match what syncProviderToFirestore actually writes, or the app breaks.
+  await assertSucceeds(
+    updateDoc(doc(as(WORKER), "providers", WORKER), {
+      name: "Worker Renamed",
+      tagline: "Plumber",
+      bio: "Fifteen years",
+      hourlyRate: 30000,
+    })
+  );
+});
+
+test("a provider may still create their own plain catalogue row", async () => {
+  await assertSucceeds(
+    setDoc(doc(as(STRANGER), "providers", STRANGER), {
+      id: STRANGER,
+      name: "New Worker",
+      category: "PLUMBING",
+      neighborhood: "Kawempe",
+      hourlyRate: 25000,
+    })
+  );
+});
+
+test("one provider cannot edit another provider's row", async () => {
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", OWNER), { name: "Hijacked" })
+  );
+});
+
+test("an admin may still suspend a worker", async () => {
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "providers", OWNER), { isActivated: false })
+  );
+});
+
+test("a merged catalogue sync leaves the server-owned fields untouched", async () => {
+  // `syncProviderToFirestore` writes exactly this shape with SetOptions.merge(). The allowlist must
+  // accept it, and the merge must not disturb isActivated/kycStatus -- otherwise a worker re-saving
+  // their profile would silently un-suspend themselves.
+  const db = as(WORKER);
+  await assertSucceeds(
+    setDoc(doc(db, "providers", WORKER), {
+      id: WORKER,
+      name: "Worker",
+      tagline: "Plumber",
+      category: "PLUMBING",
+      neighborhood: "Kawempe",
+      hourlyRate: 30000,
+      rating: 4.8,
+      completedJobsCount: 12,
+      isVerifiedResident: true,
+      bio: "Fifteen years",
+      skillsCsv: "Plumbing",
+    }, { merge: true })
+  );
+
+  // The suspension recorded by the admin/dispute path must still be there.
+  await env.withSecurityRulesDisabled(async (context) => {
+    const snap = await getDoc(doc(context.firestore(), "providers", WORKER));
+    assert.equal(snap.data().isActivated, false, "a catalogue sync must not clear a suspension");
+  });
+});
+
+// ---- sosIncidents: either party may raise, so "the raiser is a party" is the rule ----------
+
+test("a WORKER may raise an SOS and the mirror is accepted", async () => {
+  // This is the case that was broken: `postedByUid` carries the JOB OWNER, so the old
+  // `postedByUid == request.auth.uid` create rule denied the worker's alarm and queued it for
+  // retry forever -- and the worker is the likeliest person to press the panic button.
+  await assertSucceeds(
+    setDoc(doc(as(WORKER), "sosIncidents", "sos_worker"), {
+      postedByUid: OWNER,
+      jobOwnerUid: OWNER,
+      jobId: JOB_LIVE,
+      status: "ACTIVE",
+      assignedProviderUid: WORKER,
+    })
+  );
+});
+
+test("a STRANGER cannot raise an SOS on someone else's job", async () => {
+  await assertFails(
+    setDoc(doc(as(STRANGER), "sosIncidents", "sos_foreign"), {
+      postedByUid: OWNER,
+      jobId: JOB_LIVE,
+      status: "ACTIVE",
+    })
+  );
+});
+
+test("an SOS cannot be mirrored against a job that does not exist", async () => {
+  await assertFails(
+    setDoc(doc(as(WORKER), "sosIncidents", "sos_none"), {
+      postedByUid: OWNER,
+      jobId: "job_that_does_not_exist",
+      status: "ACTIVE",
+    })
+  );
+});
+
+test("either party of the job can read its incident, a stranger cannot", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "sosIncidents", "sos_worker"), {
+      postedByUid: OWNER, jobOwnerUid: OWNER, jobId: JOB_LIVE, status: "ACTIVE",
+      assignedProviderUid: WORKER,
+    });
+    await setDoc(doc(context.firestore(), "sosIncidents", "sos_owner"), {
+      postedByUid: OWNER, jobOwnerUid: OWNER, jobId: JOB_LIVE, status: "ACTIVE",
+      assignedProviderUid: WORKER,
+    });
+  });
+
+  await assertSucceeds(getDoc(doc(as(WORKER), "sosIncidents", "sos_worker")));
+  await assertSucceeds(getDoc(doc(as(OWNER), "sosIncidents", "sos_worker")));
+  await assertSucceeds(getDoc(doc(as(OWNER), "sosIncidents", "sos_owner")));
+  await assertSucceeds(getDoc(doc(as(WORKER), "sosIncidents", "sos_owner")));
+  await assertFails(getDoc(doc(as(STRANGER), "sosIncidents", "sos_worker")));
+});
+
+test("a client cannot mutate an incident's lifecycle", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "sosIncidents", "sos_worker"), {
+      postedByUid: OWNER, jobOwnerUid: OWNER, jobId: JOB_LIVE, status: "ACTIVE",
+    });
+  });
+  await assertFails(
+    updateDoc(doc(as(WORKER), "sosIncidents", "sos_worker"), { status: "CLEARED" })
+  );
+  await assertFails(
+    updateDoc(doc(as(OWNER), "sosIncidents", "sos_worker"), { status: "CLEARED" })
+  );
+});
+
+test("an admin can still clear an incident", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "sosIncidents", "sos_worker"), {
+      postedByUid: OWNER, jobOwnerUid: OWNER, jobId: JOB_LIVE, status: "ACTIVE",
+    });
+  });
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "sosIncidents", "sos_worker"), { status: "CLEARED" })
   );
 });

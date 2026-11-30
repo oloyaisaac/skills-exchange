@@ -12,7 +12,13 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isAuthenticated() && request.auth.token.admin == true;
+      // `.get()` with a default, not `request.auth.token.admin`: dot access on a token that has no
+      // `admin` claim raises "Property admin is undefined on object", and an erroring subexpression
+      // denies the whole rule. That was invisible while `isAdmin()` only ever sat in the second
+      // half of an `||` that an owner had already satisfied; the moment it moved to the front (so a
+      // non-owner admin could write `providers`), every ordinary user's write started erroring
+      // instead of evaluating to false.
+      return isAuthenticated() && request.auth.token.get('admin', false) == true;
     }
 
     // REM-010: jobs carry the client's exact address, landmark directions and the MoMo
@@ -138,10 +144,21 @@ service cloud.firestore {
     }
 
     // SEC-006: Rules for worker_training collection
+    //
+    // F-4.2: create and update were both owner-writable with no field guard, so a worker could
+    // simply write `status: 'COMPLETED'` for themselves. That is not cosmetic: the
+    // `setWorkerActivationStatus` callable refuses to activate a worker unless
+    // `worker_training/{uid}.status == 'COMPLETED'`, so self-certifying training was a direct step
+    // on the path to a paid, activated worker account without doing the mandatory training. The
+    // client never actually calls the training module here (it keeps training in Room and no code
+    // syncs it), so there is no legitimate client write to preserve: the only writer is a server
+    // callable, which bypasses these rules.
+    //
+    // A server-authoritative training record therefore refuses every client write. Erasure is kept,
+    // because R07-P2-02 requires the account holder to be able to delete their own data.
     match /worker_training/{userId} {
       allow read: if isDocOwner(userId) || isAdmin();
-      allow create: if isDocOwner(userId);
-      allow update: if isDocOwner(userId) || isAdmin();
+      allow create, update: if isAdmin();
       // R07-P2-02: same erasure rule as worker_kyc.
       allow delete: if isAdmin() || (isDocOwner(userId) && hasFreshAuth());
     }
@@ -423,10 +440,18 @@ service cloud.firestore {
         allow write: if false;
       }
 
-      // Sensitive KYC verification fields: owner may submit, admin may update status
+      // Sensitive KYC verification fields.
+      //
+      // This subcollection had NO reader, NO writer and NO server consumer: kycStatus, the national
+      // ID, the photo paths and the guarantor records all live in top-level `worker_kyc`,
+      // `guarantors` and `users/{uid}`. It was therefore an unguarded owner-writable bucket sitting
+      // beside real verification data -- harmless today only because nothing looks at it, and a
+      // ready-made forgery surface for whoever wires it up next. It is closed now rather than left
+      // as an attractive nuisance. A future feature that genuinely needs it must open it with an
+      // explicit field allowlist, as `worker_kyc` now has, not by restoring this blanket write.
       match /verification/{docId} {
         allow read: if isDocOwner(userId) || isAdmin();
-        allow create, update: if isDocOwner(userId) || isAdmin();
+        allow write: if isAdmin();
       }
     }
 
@@ -458,10 +483,43 @@ service cloud.firestore {
     // phone number, NIN or payout data.
     match /providers/{providerId} {
       allow read: if isAuthenticated();
-      // Create: authenticated user may create their own provider record (uid must match document id)
-      allow create: if isAuthenticated() && request.auth.uid == providerId;
-      // Update: only the provider themselves may update their own profile
-      allow update: if isAuthenticated() && request.auth.uid == providerId;
+      // A provider owns their CATALOGUE row, not the decisions made about them.
+      //
+      // Both create and update were unguarded beyond "you are this uid", so a worker could write
+      // `isActivated: true` (or `kycStatus: 'APPROVED'`) onto their own document. `isActivated` is
+      // exactly what `setWorkerActivationStatus` refuses to grant without approved KYC AND completed
+      // training, and what `resolveWorkerPrivileges` on the client reads back to unlock the worker
+      // dashboard -- so the unguarded field was a way around the whole activation gate, including a
+      // suspension imposed by `resolveDispute` (`WORKER_SUSPENDED`) or by admin action.
+      //
+      // The allowlist below is precisely what `syncProviderToFirestore` writes; anything else is
+      // server- or admin-owned and can only be changed by the Admin SDK, which bypasses these rules.
+      // NOTE: this list must stay a superset of what `FirebaseService.syncProviderToFirestore`
+      // writes, or the app's own sync is denied. It always writes `id`, and `updatedAt`/`dispatchTopic`
+      // may be present on a document it merges into; every other field is server-owned.
+      function isProviderSelfEditable() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'rating',
+           'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv', 'dispatchTopic',
+           'updatedAt']);
+      }
+      // A new row may not arrive pre-activated or pre-approved either: `isActivated`/`kycStatus`
+      // are absent from the permitted set, so a create carrying them is refused by the same check.
+      function isProviderSelfCreatable() {
+        return request.resource.data.keys().hasOnly(
+          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'rating',
+           'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv', 'dispatchTopic',
+           'updatedAt']);
+      }
+      // An admin may change anything, including isActivated/kycStatus: `setWorkerActivationStatus`,
+      // `resolveDispute` (WORKER_SUSPENDED) and the dispute console all write these from the client
+      // SDK, so the override is load-bearing, not a courtesy. What changes here is that the OWNER
+      // branch is now field-allowlisted -- previously the owner could write the admin-only fields
+      // too, which made every suspension and every training requirement advisory.
+      allow create: if (isAuthenticated() && request.auth.uid == providerId
+        && isProviderSelfCreatable()) || isAdmin();
+      allow update: if (isAdmin()) || (isAuthenticated() && request.auth.uid == providerId
+        && isProviderSelfEditable());
       // R07-P2-02: the provider may erase their own catalogue row (account erasure); admins may
       // still delete any record for suspension. Both need the fresh-auth window.
       allow delete: if isAdmin() || (isAuthenticated() && request.auth.uid == providerId && hasFreshAuth());
@@ -576,37 +634,43 @@ service cloud.firestore {
           request.resource.data.senderId == resource.data.senderId;
         allow delete: if false;
       }
-    // AUDIT-A-SOS (source only — not deployed): emergency SOS incident rules.
+    }
+    // AUDIT-A-SOS: emergency SOS incident rules.
     //
-    // An incident is authored by the job owner at raise time; the Firestore doc is a
-    // best-effort mirror of the authoritative Room record consumed by the admin-gated
-    // `getSosQueue` callable. It is NOT world-readable: reads are limited to the job owner,
-    // the assigned provider (by Firebase UID), and admins.
+    // At the TOP LEVEL, matching what the client writes: `syncSosIncidentToFirestore` uses
+    // `db.collection("sosIncidents")`. This block used to be nested inside `match /jobs/{jobId}`,
+    // so it governed `jobs/{jobId}/sosIncidents/{id}` -- a path nothing writes. Every top-level SOS
+    // mirror was therefore denied for want of a matching rule and queued for retry forever, for
+    // BOTH parties. It is a best-effort mirror of the authoritative Room record; the queue is served
+    // by the admin-gated `getSosQueue` callable.
     //
-    // Authorization model (canonical provider -> Firebase UID):
-    //   - owner    : postedByUid == request.auth.uid
+    //   - owner    : postedByUid / jobOwnerUid == request.auth.uid
     //   - provider : assignedProviderUid == request.auth.uid
     //   - admin    : isAdmin()
     //
-    // `assignedProviderId` is the service_providers catalog foreign key (display/join id,
-    // e.g. "prov_1") — never an authorization key, never compared against request.auth.uid.
+    // `assignedProviderId` is the service_providers catalog foreign key (display/join id, e.g.
+    // "prov_1") -- never an authorization key, never compared against request.auth.uid.
     match /sosIncidents/{incidentId} {
-      allow read: if isAuthenticated() &&
-        (resource.data.postedByUid == request.auth.uid ||
-         resource.data.assignedProviderUid == request.auth.uid ||
-         isAdmin());
+      // `postedByUid` is the JOB OWNER, not necessarily the raiser: either party may raise one
+      // (`isSosRaiseAuthorized`). Binding create to `postedByUid == request.auth.uid` denied every
+      // alarm raised by the WORKER, who is the likeliest to press it. The property that matters is
+      // "the raiser is a party to this job", which `isJobParticipant` derives from the job document
+      // rather than from anything the client asserts.
+      allow read: if isAdmin() ||
+        (isAuthenticated() && (
+          resource.data.postedByUid == request.auth.uid ||
+          resource.data.get('jobOwnerUid', '') == request.auth.uid ||
+          resource.data.assignedProviderUid == request.auth.uid));
       allow create: if isAuthenticated() &&
-        request.resource.data.postedByUid == request.auth.uid &&
         request.resource.data.jobId is string &&
         request.resource.data.status == 'ACTIVE' &&
-        exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId));
-      // Only admins may mutate lifecycle state (ack/cleared timestamps). Clients may only
-      // raise via create (owner bound). No client may rewrite actor/job/id/raisedAt or
-      // arbitrary status/resolved fields.
+        exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)) &&
+        isJobParticipant(request.resource.data.jobId);
+      // Only admins may mutate lifecycle state (ack/cleared). No client may rewrite actor/job/id/
+      // raisedAt or arbitrary status fields.
       allow update: if isAdmin();
       allow delete: if isAdmin();
     }
 
-    }
   }
 }

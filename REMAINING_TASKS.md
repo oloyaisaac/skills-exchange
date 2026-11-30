@@ -63,13 +63,13 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 | 9 | `LOC-004-privacy` | **ALREADY IMPLEMENTED** | `ProviderDetailSheet.kt:36` takes `districtJobStats: Map<String,Int>`; `:405-411` renders the top 3 districts by count. No exact addresses are displayed. |
 | 10 | `LOC-003-worker` | **ALREADY IMPLEMENTED** | `Repository:696` and `VM:1556` both expose `updateWorkerLocation(district, lat, lng, address)`. |
 | 11 | `ROLE-002-mode` | **ALREADY IMPLEMENTED** | `VM:531` refuses `"Offer Skills"` without `canAccessWorkerFeatures()`; `currentActiveMode` persists at `Entities.kt:524`. |
-| 12 | Complete offline synchronization | **PARTIALLY IMPLEMENTED** | Better than first recorded: `drainPendingActionQueue` (`Repo:3072-3102`) does bounded retries with `retryCount`/`maxRetries` then marks `FAILED`, keeps unsupported actions rather than deleting them, and idempotently re-mirrors SOS incidents. `DataBackupHelper.kt` exists. **Still missing: a conflict-resolution policy** (grep for `conflictResolution`/`deadLetter` → 0; the `FAILED` state is terminal but nothing surfaces or retries it). Not runtime-verified. |
+| 12 | Complete offline synchronization | **PARTIALLY IMPLEMENTED** | Better than first recorded: `drainPendingActionQueue` (`Repo:3072-3102`) does bounded retries with `retryCount`/`maxRetries` then marks `FAILED`, keeps unsupported actions rather than deleting them, and idempotently re-mirrors SOS incidents — **which never actually landed until PR #64**: the `sosIncidents` rules block was nested inside `match /jobs/{jobId}`, so the top-level collection the client writes had no matching rule and every mirror was denied and retried forever. `DataBackupHelper.kt` exists. **Still missing: a conflict-resolution policy** (grep for `conflictResolution`/`deadLetter` → 0; the `FAILED` state is terminal but nothing surfaces or retries it). Not runtime-verified. |
 
 ### HIGH PRIORITY
 
 | # | Task | Status | Evidence |
 |---|---|---|---|
-| 13 | `SEC-001-rules` | **IMPLEMENTED (with one known hole)** | 36 `match` blocks. The only authenticated-but-unscoped reads are `worker_stats` (`:265`) and `providers` (`:449`), both deliberate and documented as public-catalogue/reputation data carrying no PII. 19 rules are `write: if false` (server-only). **Hole:** `worker_kyc` create is `if isDocOwner(userId)` with no field guard, so a user can self-assert `kycStatus: 'APPROVED'` (audit finding F-4.1/F-6.1). |
+| 13 | `SEC-001-rules` | **DONE — the hole is closed and now executed** | 36 `match` blocks. The only authenticated-but-unscoped reads are `worker_stats` and `providers`, both deliberate and documented as catalogue/reputation data carrying no PII. 19 rules are `write: if false` (server-only). The former hole (`worker_kyc` create with no field guard) was closed by N5 and is **verified by an executing emulator suite** — the suite could not run at all when this row was written, because `firestore.rules` did not compile. | `firestore.rules`; `rules-test/firestore.rules.test.mjs` → pass in CI |
 | 14 | `SEC-003-storage` | **IMPLEMENTED** | `storage.rules` has 10 `match` blocks scoping uploads to `users/{uid}/**` with size and content-type limits. |
 | 15 | `PAY-001-momo` | **IMPLEMENTED — deliberately disabled** | `initiateMoMoCollection` (`FirebaseService.kt:1724-1732`) is a hard-coded failure: `"Collections are unavailable pending payment safety review."` No client can start a payment. This is fail-closed, not broken. |
 | 16 | `ROLE-001-data` | **IMPLEMENTED** | `UserProfileEntity` (`Entities.kt:523-524`) carries both `initialRole` and `currentActiveMode` on one row keyed by Firebase UID. |
@@ -78,7 +78,7 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 
 | # | Task | Status | Evidence |
 |---|---|---|---|
-| 17 | Fix unauthorized database access | **PARTIALLY DONE — one real hole** | Comprehensive ruleset exists (36 blocks). But `worker_kyc` create has no field constraint (F-4.1), and `worker_training` update is owner-writable with no guard (F-4.2). Both let a worker forge their own verification state. **Cannot be verified**: the rules test suite cannot run here. |
+| 17 | Fix unauthorized database access | **DONE** | Comprehensive ruleset (36 blocks). Both known holes are closed: `worker_kyc` create is now field-allowlisted (F-4.1, N5), and `worker_training` — whose `status` the activation callable gates on — is **no longer owner-writable** (F-4.2), so a worker can no longer self-certify the training that unlocks a paid, activated account. The sibling `users/{uid}/verification` bucket, which had no consumer and no field guard, is admin-only. All of it is **executed** by the emulator suite rather than read from source. | `firestore.rules`; `rules-test/firestore.rules.test.mjs` (45 tests) |
 | 18 | Verify real payment transaction security | **PARTIALLY DONE — cannot complete** | Verified by reading source: webhook treats the body as untrusted and re-queries the provider (`index.ts:1795-1815`); `authorizeWebhook()` exists in `functions/src/webhookAuth.ts` and is called at `index.ts:1819`; `wallet_entries` is `allow write: if false` (`firestore.rules:335`). **Cannot complete**: the task requires an MTN sandbox E2E and a doorstep brute-force test. Neither is possible here. |
 | 19 | Complete Google authentication configuration | **IMPLEMENTED — cannot verify** | `app/google-services.json` exists and contains a real `oauth_client` (`420248329042-...apps.googleusercontent.com`). The previous file also flagged that an **invalid root `google-services.json`** breaks CI — that file is still tracked and still fails `check_repo_hygiene.mjs`. **Cannot verify**: signing in requires a device. |
 
@@ -90,7 +90,7 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 |---|---|---|
 | Already implemented (was listed as missing) | **6** | 6, 7, 8, 9, 10, 11 |
 | Implemented, not UI-verified | **2** | 3, 4 |
-| Implemented but with a known security hole | **2** | 13, 17 |
+| Implemented, previously with a known security hole — now closed | **2** | 13, 17 |
 | Implemented — deliberately disabled | **1** | 15 |
 | Implemented — blocked from verification by environment | **5** | 14, 16, 18, 19, 1 |
 | Partially implemented | **2** | 12, 18 |
@@ -179,7 +179,7 @@ run, because the service account does not exist yet.
 | 1, 2 (test verification) | No JDK in this environment |
 | 18 (payment E2E) | Needs an MTN MoMo sandbox credential |
 | 19 (Google sign-in) | Needs a device or emulator |
-| 17 (rules hardening) | Rules tests need the Firestore emulator (Java). Shipping unexecuted security rules is how **N5** arose, so this should not be done blind. |
+| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 45 tests on every PR. |
 
 ### To go to production, in order
 
