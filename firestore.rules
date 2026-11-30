@@ -12,7 +12,13 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isAuthenticated() && request.auth.token.admin == true;
+      // `.get()` with a default, not `request.auth.token.admin`: dot access on a token that has no
+      // `admin` claim raises "Property admin is undefined on object", and an erroring subexpression
+      // denies the whole rule. That was invisible while `isAdmin()` only ever sat in the second
+      // half of an `||` that an owner had already satisfied; the moment it moved to the front (so a
+      // non-owner admin could write `providers`), every ordinary user's write started erroring
+      // instead of evaluating to false.
+      return isAuthenticated() && request.auth.token.get('admin', false) == true;
     }
 
     // REM-010: jobs carry the client's exact address, landmark directions and the MoMo
