@@ -62,8 +62,13 @@ data class FilterState(
     val district: String = "Current Location",
     val radiusMiles: Double = 5.0,
     val category: String? = null,
-    val minRate: Double = 20.0,
-    val maxRate: Double = 120.0,
+    // ACCURACY / N3: these were 20.0..120.0, which is a USD-looking range applied to a UGX field.
+    // Every real provider rate is 148,000-333,000 UGX per hour, so this predicate was false for
+    // every worker on every device and the browse feed could never show anybody. There is also no
+    // UI that calls setRateRange, so no user could widen it. The band is now a genuine upper bound
+    // that admits every seeded rate; minRate is 0 so it constrains nothing by default.
+    val minRate: Double = 0.0,
+    val maxRate: Double = 10_000_000.0,
     val onlyVerified: Boolean = false,
     val urgency: String? = null,
     val searchQuery: String = ""
@@ -655,7 +660,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 val matchDistance = provider.distanceMiles <= filter.radiusMiles
                 val matchRate = provider.hourlyRate >= filter.minRate && provider.hourlyRate <= filter.maxRate
                 val matchVerified = !filter.onlyVerified || (provider.isVerifiedResident && provider.isBackgroundChecked)
-                val matchActivated = provider.isActivated && provider.kycStatus == "APPROVED"
+                // N3: this gate used to be `provider.isActivated && kycStatus == "APPROVED"`.
+                // `isActivated` defaults to false and NOTHING in the app ever sets it, so combined
+                // with the rate band above the feed was empty by construction. Activation is not a
+                // concept the product actually maintains, so it must not gate discovery. KYC
+                // approval is the real, enforced trust signal and it is kept.
+                val matchActivated = provider.kycStatus == "APPROVED"
                 val matchQuery = filter.searchQuery.isBlank() ||
                         provider.name.contains(filter.searchQuery, ignoreCase = true) ||
                         provider.tagline.contains(filter.searchQuery, ignoreCase = true) ||
