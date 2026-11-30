@@ -2931,8 +2931,10 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             try {
                 if (repository.discardFailedAction(actionId)) {
-                    failedActionCount.value = repository.getFailedActions().first().size
-                    failedActions.value = repository.getFailedActions().first()
+                    // One read for both, so the count and the list can never disagree.
+                    val remaining = repository.getFailedActions().first()
+                    failedActions.value = remaining
+                    failedActionCount.value = remaining.size
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -2951,8 +2953,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 lastDrainReport.value = report
                 // N11: publish the abandoned count too. Reporting only `remaining` is what let the
                 // app show "0 queued" while silently holding work it had already given up on.
-                failedActionCount.value = report.failedTotal
-                failedActions.value = repository.getFailedActions().first()
+                val failed = repository.getFailedActions().first()
+                failedActions.value = failed
+                // Prefer the live row count: `failedTotal` was counted inside the drain, and a row
+                // could have been discarded from another screen between then and now.
+                failedActionCount.value = failed.size
                 if (!report.didNothing) {
                     android.util.Log.d(
                         "SkillsExchangeViewModel",
