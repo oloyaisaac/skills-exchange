@@ -94,11 +94,17 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 | Implemented — deliberately disabled | **1** | 15 |
 | Implemented — blocked from verification by environment | **5** | 14, 16, 18, 19, 1 |
 | Partially implemented | **2** | 12, 18 |
-| Not implemented | **1** | 5 |
+| Not implemented | **0** | — (task 5 is implemented; see its row) |
 | Cannot verify without a JVM | **2** | 1, 2 |
 
 **Six of the nineteen tasks were already complete when this file listed them as missing.** Tasks 6,
 7, 8, 9, 10 and 11 required no work; writing them would have duplicated working code.
+
+**No task is now unimplemented.** Task 5 was the last one open, and it is done and *proven*: the
+`Compile and unit tests` check compiles `ErrorStateView.kt` and runs the suite on every push, so the
+"cannot be verified without a JVM" caveat that applied to it has been discharged by CI, not by
+assertion. The remaining rows are verification gaps and the production blockers below, which are
+not in the original nineteen.
 
 ### What genuinely remains
 
