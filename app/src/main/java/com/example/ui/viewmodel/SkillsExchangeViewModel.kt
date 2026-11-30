@@ -446,6 +446,24 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                         } else "CLIENT"
                     ).also { repository.saveUserProfile(it) }
 
+                // N6: apply the admin's decisions from the server onto this worker's own row.
+                //
+                // Without this, an approved worker was still refused the dashboard: `isWorkerAuthorized`
+                // requires `workerKycStatus == "APPROVED"` and `isWorkerActivated == true`, and nothing
+                // in the app ever wrote either. Both grants already existed server-side and were
+                // already written by admin callables; nothing read them back.
+                //
+                // Only ever UPGRADES on an explicit server value, and only for the authenticated uid's
+                // own row. A failed or offline read leaves the local values untouched (fail closed),
+                // which is what the surrounding restore already does for every other privileged field.
+                val workerRow = resolveWorkerPrivileges(
+                    row = restoredProfile,
+                    privileges = repository.fetchWorkerPrivilegesFromServer(authoritativeUid)
+                )
+                if (workerRow != restoredProfile) {
+                    repository.saveUserProfile(workerRow)
+                }
+
                 // C2-2 Fix #2 (F2): the restore is only "signed in" with the Firebase UID as the
                 // identity; the values below all come from the UID-keyed profile.
                 isAuthenticated.value = true
@@ -3364,6 +3382,32 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
          * or `NOT_APPLIED` (CLIENT), `isWorkerActivated = false`, `trainingCompleted = false`; the
          * admin-approved `worker_kyc/{uid}` record remains the gate (see [isWorkerAuthorized]).
          */
+        /**
+         * N6: merge the server's admin-granted worker privileges into the restored row.
+         *
+         * Only `workerKycStatus` and `isWorkerActivated` are touched, and only in the UPGRADE
+         * direction: the local row already fails closed (new and restored identities are
+         * `UNVERIFIED` / `false`), so the only reachable change is the one the admin actually made.
+         * A row that does not belong to [privileges]' owner, or an already-granted row, is returned
+         * unchanged -- this never revokes state the surrounding restore decided to keep, and never
+         * manufactures a grant.
+         *
+         * Deliberately pure: the decision is testable without Firebase, and the caller decides
+         * whether to persist it.
+         */
+        fun resolveWorkerPrivileges(
+            row: UserProfileEntity,
+            privileges: FirebaseService.WorkerPrivileges
+        ): UserProfileEntity {
+            if (row.id.isBlank() || row.id == DEMO_PROFILE_ID) return row
+            // The server's answer already collapses anything that is not exactly APPROVED, so this
+            // only has to guard against a locally-held grant being downgraded by a failed read.
+            val kyc = if (privileges.kycStatus == "APPROVED") "APPROVED" else row.workerKycStatus
+            val activated = row.isWorkerActivated || privileges.isActivated
+            if (kyc == row.workerKycStatus && activated == row.isWorkerActivated) return row
+            return row.copy(workerKycStatus = kyc, isWorkerActivated = activated)
+        }
+
         fun resolveAuthenticatedProfile(
             authenticatedUid: String,
             existing: UserProfileEntity?,

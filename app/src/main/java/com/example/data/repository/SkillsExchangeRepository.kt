@@ -512,6 +512,19 @@ class SkillsExchangeRepository(
     }
 
     /**
+     * N6: read the ADMIN-granted worker privileges (`worker_kyc.status`, `providers.isActivated`)
+     * for [userId] from the server.
+     *
+     * Read-only by design. The grants belong to the admin callables and `firestore.rules` forbids a
+     * client from writing them; this only makes the client able to SEE a decision that was already
+     * made. It fails closed for every unknown case and never returns `APPROVED` unless the server
+     * document says exactly that.
+     */
+    suspend fun fetchWorkerPrivilegesFromServer(userId: String): FirebaseService.WorkerPrivileges {
+        return firebaseService.fetchWorkerPrivileges(userId)
+    }
+
+    /**
      * C2-1: server-side phone lookup. NON-AUTHORITATIVE — retained for future migration work
      * only. It must never be used as an ownership gate: the authenticated Firebase UID is the
      * only identity allowed to own a profile or inherit privileged state.
