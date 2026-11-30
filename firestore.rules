@@ -477,10 +477,33 @@ service cloud.firestore {
     // phone number, NIN or payout data.
     match /providers/{providerId} {
       allow read: if isAuthenticated();
-      // Create: authenticated user may create their own provider record (uid must match document id)
-      allow create: if isAuthenticated() && request.auth.uid == providerId;
-      // Update: only the provider themselves may update their own profile
-      allow update: if isAuthenticated() && request.auth.uid == providerId;
+      // A provider owns their CATALOGUE row, not the decisions made about them.
+      //
+      // Both create and update were unguarded beyond "you are this uid", so a worker could write
+      // `isActivated: true` (or `kycStatus: 'APPROVED'`) onto their own document. `isActivated` is
+      // exactly what `setWorkerActivationStatus` refuses to grant without approved KYC AND completed
+      // training, and what `resolveWorkerPrivileges` on the client reads back to unlock the worker
+      // dashboard -- so the unguarded field was a way around the whole activation gate, including a
+      // suspension imposed by `resolveDispute` (`WORKER_SUSPENDED`) or by admin action.
+      //
+      // The allowlist below is precisely what `syncProviderToFirestore` writes; anything else is
+      // server- or admin-owned and can only be changed by the Admin SDK, which bypasses these rules.
+      function isProviderSelfEditable() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+          ['name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'rating',
+           'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv', 'updatedAt']);
+      }
+      // A new row may not arrive pre-activated or pre-approved either: `isActivated`/`kycStatus`
+      // are absent from the permitted set, so a create carrying them is refused by the same check.
+      function isProviderSelfCreatable() {
+        return request.resource.data.keys().hasOnly(
+          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'rating',
+           'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv', 'updatedAt']);
+      }
+      allow create: if isAuthenticated() && request.auth.uid == providerId
+        && isProviderSelfCreatable();
+      allow update: if isAuthenticated() && request.auth.uid == providerId
+        && isProviderSelfEditable();
       // R07-P2-02: the provider may erase their own catalogue row (account erasure); admins may
       // still delete any record for suspension. Both need the fresh-auth window.
       allow delete: if isAdmin() || (isAuthenticated() && request.auth.uid == providerId && hasFreshAuth());

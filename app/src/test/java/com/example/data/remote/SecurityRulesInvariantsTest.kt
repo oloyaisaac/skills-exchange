@@ -155,6 +155,31 @@ class SecurityRulesInvariantsTest {
     }
 
     @Test
+    fun `a provider cannot grant themselves activation through the catalogue`() {
+        // `providers.isActivated` is what setWorkerActivationStatus refuses to grant without
+        // approved KYC and completed training, and what the client reads back to unlock the worker
+        // dashboard. The row is owner-writable, so the write had to be field-allowlisted or the
+        // whole activation gate -- including an admin suspension -- was advisory.
+        val providers = block(firestore, "match /providers/{providerId}")
+        assertFalse(
+            "a blanket owner update lets a worker set isActivated or kycStatus",
+            providers.contains("allow update: if isAuthenticated() && request.auth.uid == providerId;")
+        )
+        assertTrue(
+            "the self-editable set must be an explicit allowlist",
+            providers.contains("function isProviderSelfEditable()")
+        )
+        assertTrue(
+            "a create must not arrive pre-activated",
+            providers.contains("function isProviderSelfCreatable()")
+        )
+        // The server-owned fields must not appear in the permitted sets.
+        val editableFunction = block(firestore, "function isProviderSelfEditable()")
+        assertFalse("isActivated is server-owned", editableFunction.contains("\"isActivated\""))
+        assertFalse("kycStatus is server-owned", editableFunction.contains("\"kycStatus\""))
+    }
+
+    @Test
     fun `privileged fields and the money ledger stay server-owned`() {
         assertTrue(firestore.contains("touchesPrivilegedUserFields()"))
         assertTrue(

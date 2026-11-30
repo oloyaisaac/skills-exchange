@@ -90,7 +90,12 @@ test.beforeEach(async () => {
     // used `completed`, so a test could not have caught a rule that gated on the wrong field.
     await setDoc(doc(db, "worker_training", OWNER), { status: "IN_PROGRESS", totalModules: 3 });
     await setDoc(doc(db, "worker_training", WORKER), { status: "COMPLETED", totalModules: 3 });
-    await setDoc(doc(db, "providers", OWNER), { name: "Provider" });
+    await setDoc(doc(db, "providers", OWNER), { name: "Provider", neighborhood: "Kawempe" });
+    // A suspended worker's catalogue row: the state `resolveDispute`/admin writes, which the owner
+    // must not be able to undo from a client.
+    await setDoc(doc(db, "providers", WORKER), {
+      name: "Worker", neighborhood: "Kawempe", isActivated: false,
+    });
     await setDoc(doc(db, "notifications", "n1"), { userId: OWNER, body: "hello" });
     await setDoc(doc(db, "momo_transactions", "t1"), { userId: OWNER, amountUgx: 1000 });
     await setDoc(doc(db, "job_secrets", JOB), { pinHash: "hash", salt: "salt", attempts: 0 });
@@ -680,4 +685,70 @@ test("users/{uid}/verification is not a client-writable forgery bucket", async (
   );
   // The owner may still READ their own verification data; only the write is closed.
   await assertSucceeds(getDoc(doc(as(OWNER), "users", OWNER, "verification", "kyc")));
+});
+
+// ---- providers: the catalogue row is owned, the decisions about it are not -----------------
+
+test("a worker cannot self-activate through their own catalogue row", async () => {
+  // `isActivated` is what setWorkerActivationStatus refuses to grant without approved KYC and
+  // completed training, and what the client reads back to unlock the worker dashboard.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { isActivated: true })
+  );
+});
+
+test("a suspended worker cannot un-suspend themselves", async () => {
+  // resolveDispute (WORKER_SUSPENDED) and admin action both write isActivated: false. If the owner
+  // could write it, every suspension would be advisory.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { isActivated: true, updatedAt: Date.now() })
+  );
+});
+
+test("a worker cannot self-approve their KYC through the catalogue row", async () => {
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { kycStatus: "APPROVED" })
+  );
+});
+
+test("a provider cannot be created pre-activated", async () => {
+  await assertFails(
+    setDoc(doc(as(STRANGER), "providers", STRANGER), { name: "New", isActivated: true })
+  );
+});
+
+test("a provider may still edit their own catalogue details", async () => {
+  // The allowlist must match what syncProviderToFirestore actually writes, or the app breaks.
+  await assertSucceeds(
+    updateDoc(doc(as(WORKER), "providers", WORKER), {
+      name: "Worker Renamed",
+      tagline: "Plumber",
+      bio: "Fifteen years",
+      hourlyRate: 30000,
+    })
+  );
+});
+
+test("a provider may still create their own plain catalogue row", async () => {
+  await assertSucceeds(
+    setDoc(doc(as(STRANGER), "providers", STRANGER), {
+      id: STRANGER,
+      name: "New Worker",
+      category: "PLUMBING",
+      neighborhood: "Kawempe",
+      hourlyRate: 25000,
+    })
+  );
+});
+
+test("one provider cannot edit another provider's row", async () => {
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", OWNER), { name: "Hijacked" })
+  );
+});
+
+test("an admin may still suspend a worker", async () => {
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "providers", OWNER), { isActivated: false })
+  );
 });
