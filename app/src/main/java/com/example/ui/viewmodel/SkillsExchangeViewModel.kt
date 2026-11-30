@@ -216,6 +216,19 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         MutableStateFlow(com.example.data.repository.SkillsExchangeRepository.PendingDrainReport())
 
     /**
+     * N11: queued actions that were given up on and will never run by themselves.
+     *
+     * Dead-lettered rows are a data-loss event, not a status detail: the user's action was accepted
+     * offline, retried to exhaustion and then abandoned. Nothing surfaced it before -- the banner
+     * counted only `PENDING`, so it showed "0 queued" while the app still held the failed rows. This
+     * is published separately so the banner can say the work was lost rather than imply all is well.
+     */
+    val failedActionCount = MutableStateFlow(0)
+
+    /** N11: the failed actions themselves, so a screen can list what was lost and let it be cleared. */
+    val failedActions = MutableStateFlow<List<com.example.data.db.PendingActionEntity>>(emptyList())
+
+    /**
      * STEP 0 (offline queue data-loss fix): single-flight guard for [flushPendingActions].
      * Reconnect events must never run overlapping flushes against the same Room queue.
      * `tryLock` semantics are used at the call site so a second trigger is skipped,
@@ -2908,6 +2921,27 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * publishes what is left, so the banner can say how much is waiting instead of the app quietly
      * holding work forever. A [Mutex] single-flight guard keeps reconnect triggers from overlapping.
      */
+    /**
+     * N11: clear one dead letter after the user has been told about it.
+     *
+     * Only `FAILED` rows can be discarded (the DAO scopes the delete), so acknowledging a loss can
+     * never remove work that might still be executed.
+     */
+    fun discardFailedAction(actionId: String) {
+        viewModelScope.launch {
+            try {
+                if (repository.discardFailedAction(actionId)) {
+                    failedActionCount.value = repository.getFailedActions().first().size
+                    failedActions.value = repository.getFailedActions().first()
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e("SkillsExchangeViewModel", "failed-action discard failed", error)
+            }
+        }
+    }
+
     fun flushPendingActions() {
         viewModelScope.launch {
             if (!flushMutex.tryLock()) return@launch
@@ -2915,6 +2949,10 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 val report = repository.drainPendingActionQueue()
                 pendingActionCount.value = report.remaining
                 lastDrainReport.value = report
+                // N11: publish the abandoned count too. Reporting only `remaining` is what let the
+                // app show "0 queued" while silently holding work it had already given up on.
+                failedActionCount.value = report.failedTotal
+                failedActions.value = repository.getFailedActions().first()
                 if (!report.didNothing) {
                     android.util.Log.d(
                         "SkillsExchangeViewModel",

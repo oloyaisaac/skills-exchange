@@ -283,6 +283,31 @@ interface PendingActionDao {
     @Query("SELECT COUNT(*) FROM pending_actions WHERE status = 'PENDING'")
     suspend fun countPendingActions(): Int
 
+    /**
+     * N11: the dead-letter list.
+     *
+     * Rows are dead-lettered as `FAILED` when they exhaust their retries, but NO query could read
+     * that status — `getPendingActions` and `getPendingActionsList` both filter on `'PENDING'`, and
+     * the count did too. The rows were therefore write-only: queued work was abandoned in place,
+     * invisible to the user and to every screen, while the banner said "0 queued". Bounded, like
+     * every other list query in this DAO.
+     */
+    @Query("SELECT * FROM pending_actions WHERE status = 'FAILED' ORDER BY createdAt ASC LIMIT 100")
+    fun getFailedActions(): Flow<List<PendingActionEntity>>
+
+    /** N11: how much work was abandoned, so the UI can say so instead of implying nothing was lost. */
+    @Query("SELECT COUNT(*) FROM pending_actions WHERE status = 'FAILED'")
+    suspend fun countFailedActions(): Int
+
+    /**
+     * N11: discard one dead letter the user has been told about.
+     *
+     * Deliberately scoped to `FAILED`: this can never delete queued work that is still going to be
+     * executed, so acknowledging a failure cannot lose an action that might yet succeed.
+     */
+    @Query("DELETE FROM pending_actions WHERE id = :id AND status = 'FAILED'")
+    suspend fun discardFailedAction(id: String): Int
+
     @Query("DELETE FROM pending_actions")
     suspend fun clearAll()
 }

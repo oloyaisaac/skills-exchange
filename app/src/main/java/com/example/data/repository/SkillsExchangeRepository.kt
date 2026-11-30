@@ -1584,6 +1584,27 @@ class SkillsExchangeRepository(
     }
 
     /**
+     * N11: the work that was abandoned, not the work still waiting.
+     *
+     * A queued action that exhausts its retries is dead-lettered as `FAILED`, and until now nothing
+     * could read that status: every query filtered on `PENDING`, so an action could be given up on
+     * with no screen, banner or message ever mentioning it. Exposing the rows is what lets the app
+     * tell the user their action will not happen on its own.
+     */
+    fun getFailedActions(): Flow<List<PendingActionEntity>> {
+        return db.pendingActionDao().getFailedActions()
+    }
+
+    /**
+     * N11: discard a dead letter the user has acknowledged. Returns false when nothing was deleted,
+     * which is the honest answer for an unknown id or a row that is not actually `FAILED` -- the
+     * DAO's `AND status = 'FAILED'` means this can never delete work that may still be executed.
+     */
+    suspend fun discardFailedAction(actionId: String): Boolean {
+        return db.pendingActionDao().discardFailedAction(actionId) == 1
+    }
+
+    /**
      * STEP 0 (offline queue data-loss fix): one-time snapshot read of the pending queue.
      * Flush logic must use this instead of collecting the [getPendingActions] Flow, which
      * never completes and re-fires on every emission while a flush is already running.
@@ -3190,7 +3211,10 @@ class SkillsExchangeRepository(
             retryScheduled = mirror.retryScheduled,
             abandoned = mirror.abandoned + unsupportedAbandoned,
             unsupported = unsupported,
-            remaining = db.pendingActionDao().countPendingActions()
+            remaining = db.pendingActionDao().countPendingActions(),
+            // N11: counted after the loop, so it includes this pass's dead letters as well as any
+            // left over from earlier drains.
+            failedTotal = db.pendingActionDao().countFailedActions()
         )
     }
 
@@ -3201,10 +3225,20 @@ class SkillsExchangeRepository(
         val retryScheduled: Int = 0,
         val abandoned: Int = 0,
         val unsupported: Int = 0,
-        val remaining: Int = 0
+        val remaining: Int = 0,
+        /**
+         * N11: how many actions are sitting dead-lettered, across all earlier drains too -- not just
+         * the ones abandoned in this pass. `abandoned` alone would forget yesterday's losses when a
+         * later drain found nothing to do, and the banner would fall silent while the rows remained.
+         */
+        val failedTotal: Int = 0
     ) {
         val didNothing: Boolean
-            get() = attempted == 0 && unsupported == 0 && remaining == 0
+            get() = attempted == 0 && unsupported == 0 && remaining == 0 && failedTotal == 0
+
+        /** True when the user has lost queued work that only they can now act on. */
+        val hasAbandonedWork: Boolean
+            get() = failedTotal > 0
     }
 
     // ==================== AUDIT-W-CASHOUT: WORKER WALLET CASHOUT ====================

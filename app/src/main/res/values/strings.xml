@@ -24,6 +24,9 @@
 
     <string name="offline_banner">Offline — showing saved data. Changes queue automatically.</string>
     <string name="offline_banner_queued">%1$d change(s) waiting to reach the server. They are kept on this device until they do.</string>
+    <!-- N11: work that exhausted its retries and will never run by itself. This is a loss, so it is
+         stated plainly rather than folded into the "waiting" count, which would imply it still might. -->
+    <string name="offline_banner_failed">%1$d change(s) could not be sent and will not be retried. Please make them again when you are online.</string>
 
     <!-- R04: the quote sheet must refuse a total it cannot store exactly, in the user's language. -->
     <string name="quote_total_unrepresentable">This rate and hours give a total that cannot be stored exactly. Adjust either field before submitting.</string>
