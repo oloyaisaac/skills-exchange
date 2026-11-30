@@ -1463,11 +1463,45 @@ class SkillsExchangeRepository(
             return QuoteResponseResult.QuoteChanged
         }
         val newStatus = if (accept) "ACCEPTED" else "REJECTED"
-        if (db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
+        // N1: the quote is the negotiated price, so accepting it must price the job. This was the
+        // gap: acceptance updated the quote row and told the worker "your quote has been accepted"
+        // while the job kept its original grandTotal, which is what EscrowAndProofSheet charges.
+        // A worker who quoted 400,000 on a 250,000 job was paid out of a 250,000 escrow.
+        //
+        // Pricing and the status change happen in ONE transaction: the quote can never end up
+        // ACCEPTED with the old price still on the job, and a pricing failure leaves both untouched
+        // so the resident can retry or reject.
+        val priced = if (accept) {
+            com.example.util.JobMoney.fromAcceptedQuote(
+                totalQuoteMinor = quote.totalQuoteMinor,
+                proposedRate = quote.proposedRate,
+                proposedHours = quote.proposedHours
+            ) ?: return QuoteResponseResult.QuoteAmountNeedsReview
+        } else {
+            null
+        }
+
+        val accepted = db.withTransaction {
+            val updated = db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
                 expectedTotalMinor = shownTerms?.totalMinor, expectedRate = shownTerms?.rate,
                 expectedHours = shownTerms?.hours, expectedJobId = shownTerms?.jobId,
                 expectedWorkerId = shownTerms?.workerId, expectedWorkerName = shownTerms?.workerName,
-                expectedNotes = shownTerms?.notes, expectedSubmittedAt = shownTerms?.submittedAt) != 1) {
+                expectedNotes = shownTerms?.notes, expectedSubmittedAt = shownTerms?.submittedAt)
+            if (updated != 1) return@withTransaction false
+            if (priced != null) {
+                db.jobPostDao().applyAcceptedQuotePrice(
+                    jobId = jobId,
+                    grandTotal = priced.grandTotal,
+                    laborTotal = priced.laborTotal,
+                    materialsSubtotal = priced.materialsSubtotal,
+                    platformFee = priced.platformFee,
+                    laborRate = quote.proposedRate,
+                    laborHours = quote.proposedHours
+                )
+            }
+            true
+        }
+        if (!accepted) {
             // A competing writer, quarantine or changed terms invalidates the earlier read.
             return if (accept) QuoteResponseResult.QuoteChanged else QuoteResponseResult.QuoteAlreadyTerminal
         }
