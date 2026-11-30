@@ -72,6 +72,28 @@ class AcceptedQuoteAssignmentN2Test {
         assignedProviderUid = assignee
     )
 
+    /** Minimal catalogue row; the job's `assignedProviderId` foreign key requires one. */
+    private fun catalogueProvider(id: String) = ServiceProviderEntity(
+        id = id,
+        name = "Elena Rostova",
+        tagline = "Plumber",
+        category = "Plumbing",
+        neighborhood = "Kampala",
+        residenceYears = 4,
+        hourlyRate = 50000.0,
+        distanceMiles = 1.0,
+        rating = 4.9,
+        completedJobsCount = 10,
+        avgResponseTime = "12 mins",
+        isVerifiedResident = true,
+        isBackgroundChecked = true,
+        bio = "b",
+        skillsCsv = "Plumbing",
+        latitude = 0.3,
+        longitude = 32.5,
+        endorsementsCount = 3
+    )
+
     @Test
     fun `before assignment the hired worker cannot see the job`() = runBlocking {
         // The regression's starting position: accepted and priced, but nobody is recorded as the
@@ -165,6 +187,9 @@ class AcceptedQuoteAssignmentN2Test {
         // F-10.3: `assignProvider` used to write the display string 'Accepted' straight into SQL,
         // which neither the state machine nor `firestore.rules` recognises (both use
         // ACCEPTED_FUNDED). The stored value must be the canonical one.
+        // `job_posts.assignedProviderId` is a foreign key to `service_providers.id`, so the
+        // catalogue row has to exist before a job can point at it.
+        db.serviceProviderDao().insertProvider(catalogueProvider("prov_1"))
         db.jobPostDao().insertJob(job("hire_status", status = "REQUESTED"))
         db.jobPostDao().assignProvider(
             jobId = "hire_status",
@@ -184,6 +209,7 @@ class AcceptedQuoteAssignmentN2Test {
     fun `a resolved worker uid is persisted by the catalogue hire path`() = runBlocking {
         // F-10.2: omitting assignedProviderUid made the job invisible to the worker, because
         // getJobsVisibleTo keys "my assigned work" on that column.
+        db.serviceProviderDao().insertProvider(catalogueProvider("prov_1"))
         db.jobPostDao().insertJob(job("hire_uid", status = "REQUESTED"))
         db.jobPostDao().assignProvider(
             jobId = "hire_uid",
