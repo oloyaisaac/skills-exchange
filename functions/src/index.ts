@@ -180,6 +180,12 @@ import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable 
 import { withAppCheck } from "./appCheck";
 import { withProviderRetry } from "./providerRetry";
 import {
+  buildJobSmsMessage,
+  jobDistrict,
+  selectSmsRecipients,
+  type ProviderDirectoryRow,
+} from "./jobAlertDispatch";
+import {
   isValidPin,
   newSalt,
   hashPin,
@@ -1893,35 +1899,50 @@ export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRIC
     const job = snapshot.data();
     if (!job) return;
 
-    const district = job.district || "Sunnyside";
-    const jobTitle = job.title || "Urgent Home Repair";
-    const budget = job.budget || 0;
+    // N10: the previous query filtered on `kycStatus == "APPROVED"`, a field that
+    // `syncProviderToFirestore` never writes, so it silently matched nothing on every job and this
+    // trigger had never once delivered an alert. It then read `momoNumber`, which is also never
+    // written, and rendered the amount in dollars for a UGX platform. See jobAlertDispatch.ts.
+    const district = jobDistrict(job);
 
-    // Query verified providers in same district with APPROVED KYC
+    // Query providers in the same district. Activation, not the unwritten kycStatus, is the gate.
     const providersSnapshot = await db
       .collection("providers")
       .where("neighborhood", "==", district)
-      .where("kycStatus", "==", "APPROVED")
-      .limit(10)
+      .limit(50)
       .get();
 
-    const recipientPhones: string[] = [];
-    providersSnapshot.forEach((doc) => {
-      const data = doc.data();
-      if (data.momoNumber) {
-        recipientPhones.push(data.momoNumber);
-      }
-    });
+    const directory = providersSnapshot.docs.map((doc) => doc.data() as ProviderDirectoryRow);
+    const { topics, phones } = selectSmsRecipients(job, directory);
 
-    // Send SMS alerts via Africa's Talking API abstraction
-    for (const phone of recipientPhones) {
-      await sendSmsAlert(
-        phone,
-        `[SkillsExchange Alert] New ${district} Job: '${jobTitle}' ($${budget}). Open app or reply YES to bid.`
-      );
+    const message = buildJobSmsMessage(job);
+    let delivered = 0;
+
+    // Per-provider numbers: only from an explicit opt-in field, never the payout number, so a MoMo
+    // account is not silently repurposed as an SMS marketing list.
+    for (const phone of phones) {
+      if (await sendSmsAlert(phone, message)) delivered += 1;
     }
 
-    console.log(`Dispatched SMS job alerts to ${recipientPhones.length} verified offline workers in ${district}.`);
+    // District topics are the path that actually scales: one broadcast reaches every subscriber,
+    // where the old per-document loop could never exceed the ten rows it happened to read.
+    for (const topic of topics) {
+      try {
+        await admin.messaging().send({ topic, notification: { title: "New job near you", body: message } });
+        delivered += 1;
+      } catch (error) {
+        console.error("District dispatch topic send failed", { topic, error: scrubForLog(error) });
+      }
+    }
+
+    if (delivered === 0) {
+      // N10: this used to log "dispatched to 0 workers", which read like success. Nobody was
+      // reached, so say that plainly instead of reporting a delivery that did not happen.
+      console.warn(`No worker could be alerted for the new job in ${district} (no topic, no opt-in).`);
+      return;
+    }
+
+    console.log(`Dispatched new-job alerts for ${district} to ${delivered} recipient(s) [${topics.length} topic(s), ${phones.length} number(s)].`);
   });
 
 /**
