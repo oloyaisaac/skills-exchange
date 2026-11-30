@@ -936,13 +936,30 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 // boundary refuses for a reason a second tap cannot change (not the owner, an
                 // illegal transition, or an unparseable stored status), so offering "Try again"
                 // would be a lie. Guidance names the actual condition instead.
+                // N4: name the actual reason. The board offers moves the state machine does not
+                // allow from where the job actually is (for example, work reaching COMPLETED is the
+                // assigned worker's action, not the resident's), and the old message told the user
+                // only that they were not the owner -- which was often untrue and never explained
+                // what to do instead.
+                val storedStatus = com.example.util.JobStatusVocabulary.canonical(fromStatus)?.value
+                    ?: fromStatus
+                val existing = com.example.util.JobStatusVocabulary.canonical(newStatus)
+                val structurallyIllegal =
+                    com.example.util.JobStatusVocabulary.canonical(fromStatus)?.let { from ->
+                        existing != null && !com.example.data.db.JobStatus.canTransition(from, existing)
+                    } ?: false
                 jobTransitionError.value = com.example.ui.components.ErrorState.Terminal(
                     message = "This job could not be moved to \"$newStatus\".",
-                    guidance = if (fromStatus.isBlank()) {
-                        "The job is no longer available. Reopen the pipeline to refresh it."
-                    } else {
-                        "Only the resident who posted the job can change its status, and only " +
-                            "along a legal transition. Its current status is \"$fromStatus\"."
+                    guidance = when {
+                        fromStatus.isBlank() ->
+                            "The job is no longer available. Reopen the pipeline to refresh it."
+                        structurallyIllegal ->
+                            "A job at \"$storedStatus\" does not move straight to \"${existing?.value ?: newStatus}\". " +
+                                "Finance and work-completion steps are recorded by the assigned worker " +
+                                "and the payment flow, not by this button."
+                        else ->
+                            "Only the resident who posted the job can change its status, and only " +
+                                "along a legal transition. Its current status is \"$storedStatus\"."
                     }
                 )
                 return@launch
