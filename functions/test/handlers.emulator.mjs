@@ -97,25 +97,46 @@ async function seedJob(overrides = {}) {
   });
 }
 
+// Deleting with a plain `DocumentReference.delete()` batch instead of `db.recursiveDelete()`.
+//
+// `recursiveDelete` runs a *kindless all-descendants* query (recursive-delete.ts,
+// QueryOptions.forKindlessAllDescendants) and converts ANY stream error into
+// `code = StatusCode.UNAVAILABLE` before rethrowing. Under the Firestore emulator that query fails,
+// which surfaced as "0 deletes failed. The last delete failed with: " with code 14 for all 42 tests --
+// the suite failed in reset() and never reached a single assertion. These collections hold no
+// subcollections (grep: no `doc(...).collection(...)` in this file), so a flat delete is equivalent,
+// and it uses a BatchWrite the emulator does support.
+const RESET_COLLECTIONS = [
+  "jobs",
+  "users",
+  "momo_payouts",
+  "momo_transactions",
+  "payouts",
+  "wallet_withdrawals",
+  "wallet_entries",
+  "wallets",
+  "materialAdvances",
+  "refunds",
+  "reconciliation_cases",
+  "disputes",
+  "notifications",
+  "reports",
+  "ratings",
+  "worker_stats",
+  "sosIncidents",
+];
+
 async function reset() {
-  await db.recursiveDelete(db.collection("jobs"));
-  await db.recursiveDelete(db.collection("users"));
-  await db.recursiveDelete(db.collection("momo_payouts"));
-  await db.recursiveDelete(db.collection("momo_transactions"));
-  await db.recursiveDelete(db.collection("payouts"));
-  await db.recursiveDelete(db.collection("wallet_withdrawals"));
-  await db.recursiveDelete(db.collection("wallet_entries"));
-  await db.recursiveDelete(db.collection("wallets"));
-  await db.recursiveDelete(db.collection("materialAdvances"));
-  await db.recursiveDelete(db.collection("refunds"));
-  await db.recursiveDelete(db.collection("reconciliation_cases"));
-  await db.recursiveDelete(db.collection("disputes"));
-  await db.recursiveDelete(db.collection("notifications"));
-  // R11: the safety collections too, so one test cannot inherit another's rows.
-  await db.recursiveDelete(db.collection("reports"));
-  await db.recursiveDelete(db.collection("ratings"));
-  await db.recursiveDelete(db.collection("worker_stats"));
-  await db.recursiveDelete(db.collection("sosIncidents"));
+  for (const name of RESET_COLLECTIONS) {
+    const snap = await db.collection(name).get();
+    // Batches are capped at 500 writes, so delete in chunks rather than assuming the collections
+    // stay small.
+    for (let i = 0; i < snap.docs.length; i += 450) {
+      const batch = db.batch();
+      snap.docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
+      await batch.commit();
+    }
+  }
 }
 
 async function seedConfirmablePayment(id = "atomic-success", jobOverrides = {}, paymentOverrides = {}) {

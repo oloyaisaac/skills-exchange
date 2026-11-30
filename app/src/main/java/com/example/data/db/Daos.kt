@@ -112,6 +112,30 @@ interface JobPostDao {
     @Query("UPDATE job_posts SET escrowStatus = :escrowStatus WHERE id = :jobId")
     suspend fun updateEscrowStatus(jobId: String, escrowStatus: String)
 
+    /**
+     * N1: apply the price the resident just ACCEPTED.
+     *
+     * The quote is the negotiated price, so it becomes what the job is charged at. Every component
+     * is written together so the row can never hold a grand total that disagrees with its own
+     * parts. `budget` moves with `grandTotal` because the payment sheet and the review screen read
+     * them interchangeably.
+     */
+    @Query(
+        "UPDATE job_posts SET grandTotal = :grandTotal, budget = :grandTotal, " +
+            "laborTotal = :laborTotal, materialsSubtotal = :materialsSubtotal, " +
+            "platformFee = :platformFee, laborRate = :laborRate, laborHours = :laborHours " +
+            "WHERE id = :jobId"
+    )
+    suspend fun applyAcceptedQuotePrice(
+        jobId: String,
+        grandTotal: Double,
+        laborTotal: Double,
+        materialsSubtotal: Double,
+        platformFee: Double,
+        laborRate: Double,
+        laborHours: Double
+    )
+
     @Query("UPDATE job_posts SET beforePhotoUrl = :beforeUrl, afterPhotoUrl = :afterUrl WHERE id = :jobId")
     suspend fun updateJobPhotos(jobId: String, beforeUrl: String?, afterUrl: String?)
 

@@ -77,6 +77,8 @@ fun MainScreen(
     val isMapsSearching by viewModel.isMapsSearching.collectAsStateWithLifecycle()
 
     val audioTranscribedJob by viewModel.audioTranscribedJob.collectAsStateWithLifecycle()
+    val audioTranscriptionError by viewModel.audioTranscriptionError.collectAsStateWithLifecycle()
+    val quickRequestError by viewModel.quickRequestError.collectAsStateWithLifecycle()
     val isAudioRecording by viewModel.isAudioRecording.collectAsStateWithLifecycle()
     val isAudioTranscribing by viewModel.isAudioTranscribing.collectAsStateWithLifecycle()
 
@@ -457,10 +459,13 @@ fun MainScreen(
                         ) {
                             when (activeMobileTab) {
                                 "Jobs" -> {
+                            val jobTransitionError by viewModel.jobTransitionError.collectAsStateWithLifecycle()
                             JobPipelineKanban(
                                 jobs = jobs,
                                 onSelectJob = { viewModel.selectJob(it) },
                                 onAdvanceStatus = { jobId, newStatus -> viewModel.updateJobStatus(jobId, newStatus) },
+                                transitionError = jobTransitionError,
+                                onDismissTransitionError = { viewModel.dismissJobTransitionError() },
                                 onOpenChat = {
                                     viewModel.selectJob(it)
                                     isChatOpen = true
@@ -525,10 +530,13 @@ fun MainScreen(
                             )
                         }
                         "Jobs" -> {
+                            val mobileJobTransitionError by viewModel.jobTransitionError.collectAsStateWithLifecycle()
                             JobPipelineKanban(
                                 jobs = jobs,
                                 onSelectJob = { viewModel.selectJob(it) },
                                 onAdvanceStatus = { jobId, newStatus -> viewModel.updateJobStatus(jobId, newStatus) },
+                                transitionError = mobileJobTransitionError,
+                                onDismissTransitionError = { viewModel.dismissJobTransitionError() },
                                 onOpenChat = {
                                     viewModel.selectJob(it)
                                     isChatOpen = true
@@ -611,6 +619,8 @@ fun MainScreen(
             onStartVoiceRecord = { viewModel.startVoiceRecording() },
             onStopVoiceRecordAndTranscribe = { viewModel.stopVoiceRecordingAndTranscribe() },
             transcribedVoiceJob = audioTranscribedJob,
+            audioTranscriptionError = audioTranscriptionError,
+            postError = quickRequestError,
             isAudioRecording = isAudioRecording,
             isAudioTranscribing = isAudioTranscribing,
             onDismiss = { viewModel.setQuickRequestOpen(false) }

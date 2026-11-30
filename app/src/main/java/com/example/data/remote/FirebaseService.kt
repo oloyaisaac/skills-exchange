@@ -12,6 +12,7 @@ import com.example.data.db.ServiceProviderEntity
 import com.example.data.db.SosIncidentEntity
 import com.example.data.db.UserProfileEntity
 import com.example.util.GuarantorValidators
+import com.example.util.JobStatusVocabulary
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseException
 import com.google.firebase.FirebaseNetworkException
@@ -898,7 +899,10 @@ class FirebaseService(private val context: Context? = null) {
                 "photos" to job.photos,
                 "budget" to job.budget,
                 "urgency" to job.urgency,
-                "status" to job.status,
+                // N4: firestore.rules authorises job updates against the REQUESTED / QUOTED /
+                // ACCEPTED_FUNDED vocabulary, so the local value is translated here instead of
+                // syncing a display label ("Requested") that the rules cannot match.
+                "status" to JobStatusVocabulary.firestoreValue(job.status),
                 "assignedProviderId" to (job.assignedProviderId ?: ""),
                 "assignedProviderName" to (job.assignedProviderName ?: ""),
                 "createdTimestamp" to job.createdTimestamp,

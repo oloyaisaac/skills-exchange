@@ -62,8 +62,13 @@ data class FilterState(
     val district: String = "Current Location",
     val radiusMiles: Double = 5.0,
     val category: String? = null,
-    val minRate: Double = 20.0,
-    val maxRate: Double = 120.0,
+    // ACCURACY / N3: these were 20.0..120.0, which is a USD-looking range applied to a UGX field.
+    // Every real provider rate is 148,000-333,000 UGX per hour, so this predicate was false for
+    // every worker on every device and the browse feed could never show anybody. There is also no
+    // UI that calls setRateRange, so no user could widen it. The band is now a genuine upper bound
+    // that admits every seeded rate; minRate is 0 so it constrains nothing by default.
+    val minRate: Double = 0.0,
+    val maxRate: Double = 10_000_000.0,
     val onlyVerified: Boolean = false,
     val urgency: String? = null,
     val searchQuery: String = ""
@@ -145,6 +150,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val audioTranscribedJob = MutableStateFlow<TranscribedVoiceJob?>(null)
     // REM-051: surfaced when server-side transcription is unavailable; never replaced by canned text.
     val audioTranscriptionError = MutableStateFlow<String?>(null)
+
+    /**
+     * Why the last "post request" did nothing, or null when it succeeded.
+     *
+     * `addJobPost` fails closed and returns null when pricing inputs cannot be represented; the
+     * sheet used to just not close, with no message, so the button appeared broken. The user must be
+     * told their request was not posted rather than left guessing.
+     */
+    val quickRequestError = MutableStateFlow<String?>(null)
     val isAudioRecording = MutableStateFlow(false)
     val isAudioTranscribing = MutableStateFlow(false)
 
@@ -646,7 +660,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 val matchDistance = provider.distanceMiles <= filter.radiusMiles
                 val matchRate = provider.hourlyRate >= filter.minRate && provider.hourlyRate <= filter.maxRate
                 val matchVerified = !filter.onlyVerified || (provider.isVerifiedResident && provider.isBackgroundChecked)
-                val matchActivated = provider.isActivated && provider.kycStatus == "APPROVED"
+                // N3: this gate used to be `provider.isActivated && kycStatus == "APPROVED"`.
+                // `isActivated` defaults to false and NOTHING in the app ever sets it, so combined
+                // with the rate band above the feed was empty by construction. Activation is not a
+                // concept the product actually maintains, so it must not gate discovery. KYC
+                // approval is the real, enforced trust signal and it is kept.
+                val matchActivated = provider.kycStatus == "APPROVED"
                 val matchQuery = filter.searchQuery.isBlank() ||
                         provider.name.contains(filter.searchQuery, ignoreCase = true) ||
                         provider.tagline.contains(filter.searchQuery, ignoreCase = true) ||
@@ -712,6 +731,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun setQuickRequestOpen(open: Boolean) {
+        if (open) {
+            // A fresh sheet must not open carrying the previous attempt's rejection message.
+            quickRequestError.value = null
+            audioTranscriptionError.value = null
+        }
         isQuickRequestOpen.value = open
     }
 
@@ -774,6 +798,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun startVoiceRecording() {
+        // ACCURACY: drop any previous take before recording. Otherwise a second recording that comes
+        // back empty would leave the FIRST transcription in place, presenting old words as if they
+        // were what the user just said.
+        audioTranscribedJob.value = null
+        audioTranscriptionError.value = null
         isAudioRecording.value = audioRecorderHelper.startRecording()
     }
 
@@ -782,12 +811,23 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         isAudioRecording.value = false
         viewModelScope.launch {
             isAudioTranscribing.value = true
-            val audioBytes = audioRecorderHelper.stopRecording() ?: audioRecorderHelper.generateSampleWavBytes()
             audioTranscriptionError.value = null
-            val transcribed = geminiAudioService.transcribeAudio(audioBytes)
+            // ACCURACY: there is deliberately no synthetic-audio fallback here. Sending a generated
+            // tone to the model produced a confident transcription of audio that contained no
+            // speech, so the user could post a job they never described.
+            val audioBytes = audioRecorderHelper.stopRecording()
+            if (audioBytes == null) {
+                audioTranscriptionError.value =
+                    "We could not hear that recording. Please try again, or type the request."
+                isAudioTranscribing.value = false
+                return@launch
+            }
+            // Send the container the recorder actually produced instead of relying on the default.
+            val transcribed = geminiAudioService.transcribeAudio(audioBytes, audioRecorderHelper.mimeType)
             if (transcribed == null) {
                 audioTranscriptionError.value = "Voice transcription is unavailable. Please type the request instead."
             }
+            // Always publish the outcome: null clears a stale suggestion rather than leaving one.
             audioTranscribedJob.value = transcribed
             isAudioTranscribing.value = false
         }
@@ -834,7 +874,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // authenticated Firebase uid or pricing inputs cannot be represented safely. Nothing was
             // persisted, so we must not close the sheet,
             // select a "null" job or attempt a Firestore sync.
-            if (jobId == null) return@launch
+            if (jobId == null) {
+                quickRequestError.value =
+                    "Your request was not posted: the hours, rate and budget could not be priced. " +
+                        "Check that all three are positive and that the hours x rate fits the budget."
+                return@launch
+            }
+            quickRequestError.value = null
             setQuickRequestOpen(false)
             val createdJob = repository.jobs.first().find { it.id == jobId }
             if (createdJob != null) {
@@ -857,6 +903,19 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /**
+     * TASK-005 wiring: the last job-status transition that was REJECTED, so the pipeline can
+     * say why instead of appearing to ignore the tap.
+     *
+     * Before this, `transitionJobStatus` returned false and this method returned silently: the
+     * resident tapped "Next", nothing moved, and no message explained it. Cleared on success.
+     */
+    val jobTransitionError = MutableStateFlow<com.example.ui.components.ErrorState?>(null)
+
+    fun dismissJobTransitionError() {
+        jobTransitionError.value = null
+    }
+
     fun updateJobStatus(jobId: String, newStatus: String, reason: String = "") {
         viewModelScope.launch {
             val currentJob = repository.jobs.first().find { it.id == jobId }
@@ -872,7 +931,40 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             )
             // F6: nothing was written while unauthenticated — do not emit a status-change
             // notification for a transition that did not happen.
-            if (!transitioned) return@launch
+            if (!transitioned) {
+                // TASK-005: a rejected transition is TERMINAL, not retryable. The secured
+                // boundary refuses for a reason a second tap cannot change (not the owner, an
+                // illegal transition, or an unparseable stored status), so offering "Try again"
+                // would be a lie. Guidance names the actual condition instead.
+                // N4: name the actual reason. The board offers moves the state machine does not
+                // allow from where the job actually is (for example, work reaching COMPLETED is the
+                // assigned worker's action, not the resident's), and the old message told the user
+                // only that they were not the owner -- which was often untrue and never explained
+                // what to do instead.
+                val storedStatus = com.example.util.JobStatusVocabulary.canonical(fromStatus)?.value
+                    ?: fromStatus
+                val existing = com.example.util.JobStatusVocabulary.canonical(newStatus)
+                val structurallyIllegal =
+                    com.example.util.JobStatusVocabulary.canonical(fromStatus)?.let { from ->
+                        existing != null && !com.example.data.db.JobStatus.canTransition(from, existing)
+                    } ?: false
+                jobTransitionError.value = com.example.ui.components.ErrorState.Terminal(
+                    message = "This job could not be moved to \"$newStatus\".",
+                    guidance = when {
+                        fromStatus.isBlank() ->
+                            "The job is no longer available. Reopen the pipeline to refresh it."
+                        structurallyIllegal ->
+                            "A job at \"$storedStatus\" does not move straight to \"${existing?.value ?: newStatus}\". " +
+                                "Finance and work-completion steps are recorded by the assigned worker " +
+                                "and the payment flow, not by this button."
+                        else ->
+                            "Only the resident who posted the job can change its status, and only " +
+                                "along a legal transition. Its current status is \"$storedStatus\"."
+                    }
+                )
+                return@launch
+            }
+            jobTransitionError.value = null
 
             // REM-026: completing a job as its client releases escrow on the server. The client
             // never computes the payout amount; it only names the job and worker. A failed release

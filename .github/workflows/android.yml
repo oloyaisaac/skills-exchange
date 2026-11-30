@@ -74,6 +74,34 @@ jobs:
           path: app/schemas
           if-no-files-found: warn
 
+      # Robolectric downloads its android-all runtime jar from Maven Central on first use. When that
+      # fetch fails the whole test task dies with `AssertionError: Failed to fetch maven artifact
+      # org.robolectric:android-all-instrumented:...` -- an infrastructure red that looks exactly like
+      # a broken suite. Fetch it up front, with retries while the repository is warm, and cache it so
+      # a later Maven blip cannot red-line 8 test classes.
+      - name: Cache the Robolectric runtime jar
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-android-all-instrumented-14-robolectric-10818077-i7
+
+      - name: Pre-fetch the Robolectric runtime jar
+        run: |
+          set -eu
+          robo_ver=14-robolectric-10818077-i7
+          robo_jar="android-all-instrumented-$robo_ver.jar"
+          robo_dir="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$robo_ver"
+          mkdir -p "$robo_dir"
+          if [ -s "$robo_dir/$robo_jar" ]; then
+            echo "already cached: $robo_jar"
+            exit 0
+          fi
+          url="https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$robo_ver/$robo_jar"
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 \
+               --connect-timeout 20 --max-time 600 -o "$robo_dir/$robo_jar.part" "$url"
+          mv "$robo_dir/$robo_jar.part" "$robo_dir/$robo_jar"
+          ls -l "$robo_dir/$robo_jar"
+
       - name: Run JVM unit tests
         run: |
           set -o pipefail
@@ -160,7 +188,7 @@ jobs:
           cp app/build/reports/lint-results-debug.xml ci-logs/ 2>/dev/null || true
           cp lint-summary.txt ci-logs/ 2>/dev/null || true
           {
-            printf 'run: %s\ncommit: %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"
+            printf 'run: %s\ncommit: %s\nsource: android\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"
             printf '\n-- workspace logs --\n'
             ls -la *.log 2>/dev/null || echo '(none)'
             printf '\n-- test results --\n'
@@ -283,10 +311,28 @@ jobs:
           cd /tmp/metrics
           git init -q .
           git add -A
-          git -c user.email=ci@users.noreply.github.com -c user.name="CI metrics" \
-            commit -qm "ci: release size for $GITHUB_SHA"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" \
-            HEAD:ci-metrics
+          # Every commit is built twice (a push run and a pull_request run), and the metrics file is
+          # named by commit, so the second run stages byte-identical content. `git commit` then exits
+          # non-zero with "nothing to commit" and this publishing step -- which is informational, not
+          # a gate -- turned the whole Release build red. Commit only when there is something to
+          # commit; a real failure still fails.
+          if git diff --cached --quiet; then
+            echo "size metrics for ${GITHUB_SHA:0:7} already published; nothing to commit"
+          else
+            git -c user.email=ci@users.noreply.github.com -c user.name="CI metrics" \
+              commit -qm "ci: release size for $GITHUB_SHA"
+          fi
+          # Informational only. This step used to fail the whole Release build whenever the push
+          # did not go through (a no-op commit, or a concurrent force-push from another branch's
+          # run), which is how a docs-only commit reported a red release. Record the outcome and the
+          # git error so the next failure is diagnosable, but do not gate the build on telemetry.
+          set -x
+          if git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" \
+               HEAD:ci-metrics; then
+            echo "size metrics published for ${GITHUB_SHA:0:7}"
+          else
+            echo "::warning::size metrics could not be published; the Release build itself succeeded"
+          fi
 
       - name: Upload release artefact
         if: always()
@@ -305,7 +351,7 @@ jobs:
           mkdir -p ci-logs
           cp -f *.log ci-logs/ 2>/dev/null || true
           {
-            printf 'run: %s\ncommit: %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"
+            printf 'run: %s\ncommit: %s\nsource: android\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"
             printf '\n-- workspace logs --\n'
             ls -la *.log 2>/dev/null || echo '(none)'
             printf '\n-- release outputs --\n'

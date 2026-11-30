@@ -25,6 +25,7 @@ import com.example.util.CurrencyRegion
 import com.example.util.GuarantorInput
 import com.example.util.GuarantorValidators
 import com.example.util.JobMoney
+import com.example.util.JobStatusVocabulary
 import com.example.util.LocalIds
 import com.example.util.Money
 import kotlinx.coroutines.flow.Flow
@@ -1462,11 +1463,45 @@ class SkillsExchangeRepository(
             return QuoteResponseResult.QuoteChanged
         }
         val newStatus = if (accept) "ACCEPTED" else "REJECTED"
-        if (db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
+        // N1: the quote is the negotiated price, so accepting it must price the job. This was the
+        // gap: acceptance updated the quote row and told the worker "your quote has been accepted"
+        // while the job kept its original grandTotal, which is what EscrowAndProofSheet charges.
+        // A worker who quoted 400,000 on a 250,000 job was paid out of a 250,000 escrow.
+        //
+        // Pricing and the status change happen in ONE transaction: the quote can never end up
+        // ACCEPTED with the old price still on the job, and a pricing failure leaves both untouched
+        // so the resident can retry or reject.
+        val priced = if (accept) {
+            com.example.util.JobMoney.fromAcceptedQuote(
+                totalQuoteMinor = quote.totalQuoteMinor,
+                proposedRate = quote.proposedRate,
+                proposedHours = quote.proposedHours
+            ) ?: return QuoteResponseResult.QuoteAmountNeedsReview
+        } else {
+            null
+        }
+
+        val accepted = db.withTransaction {
+            val updated = db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
                 expectedTotalMinor = shownTerms?.totalMinor, expectedRate = shownTerms?.rate,
                 expectedHours = shownTerms?.hours, expectedJobId = shownTerms?.jobId,
                 expectedWorkerId = shownTerms?.workerId, expectedWorkerName = shownTerms?.workerName,
-                expectedNotes = shownTerms?.notes, expectedSubmittedAt = shownTerms?.submittedAt) != 1) {
+                expectedNotes = shownTerms?.notes, expectedSubmittedAt = shownTerms?.submittedAt)
+            if (updated != 1) return@withTransaction false
+            if (priced != null) {
+                db.jobPostDao().applyAcceptedQuotePrice(
+                    jobId = jobId,
+                    grandTotal = priced.grandTotal,
+                    laborTotal = priced.laborTotal,
+                    materialsSubtotal = priced.materialsSubtotal,
+                    platformFee = priced.platformFee,
+                    laborRate = quote.proposedRate,
+                    laborHours = quote.proposedHours
+                )
+            }
+            true
+        }
+        if (!accepted) {
             // A competing writer, quarantine or changed terms invalidates the earlier read.
             return if (accept) QuoteResponseResult.QuoteChanged else QuoteResponseResult.QuoteAlreadyTerminal
         }
@@ -2764,7 +2799,10 @@ class SkillsExchangeRepository(
         val isOwner = actorUid != null && job.postedByUid != null && job.postedByUid == actorUid
         if (!isOwner) return false
 
-        val from = JobStatus.fromValue(job.status) ?: return false // unknown/legacy status: fail closed
+        // N4: resolve through the vocabulary. `JobStatus.fromValue("Requested")` is null, so every
+        // job created by addJobPost() failed here and the owner could not perform even the
+        // transitions the policy grants them. An unknown value still fails closed.
+        val from = JobStatusVocabulary.canonical(job.status) ?: return false
         return when (target) {
             // Client-side lifecycle while the job is still being set up.
             JobStatus.POSTED, JobStatus.QUOTING, JobStatus.WORKER_SELECTED, JobStatus.ACCEPTED ->
@@ -2818,7 +2856,13 @@ class SkillsExchangeRepository(
 
         // Authorization BEFORE the structural check, so an unauthorized caller learns nothing about
         // which transitions are legal and can never move the job at all.
-        val target = JobStatus.fromValue(toStatus)
+        //
+        // N4: both sides are resolved through JobStatusVocabulary, because the caller sends display
+        // labels ("Accepted", "In Progress", "Review") and rows created by addJobPost store
+        // "Requested". Neither is a JobStatus value, so both used to resolve to null and every
+        // transition failed closed -- the Next button did nothing, always. An unrecognised value
+        // still returns null, so this keeps failing closed for anything that is not a real status.
+        val target = JobStatusVocabulary.canonical(toStatus)
         if (target == null || !isJobTransitionAuthorized(actorUid, job, target)) {
             return false
         }
@@ -2827,17 +2871,26 @@ class SkillsExchangeRepository(
         // It is checked against the STORED status, not the caller-supplied `fromStatus`, so the
         // recorded audit `fromStatus` cannot disagree with the row that was actually changed.
         val storedFrom = job.status
-        if (!JobStatus.isValidTransition(storedFrom, toStatus)) {
+        val canonicalFrom = JobStatusVocabulary.canonical(storedFrom)
+        if (canonicalFrom == null) {
+            // Legacy row with a status no version of this app understands. Refuse rather than
+            // guess a position in the state machine.
+            return false
+        }
+        if (!JobStatus.canTransition(canonicalFrom, target)) {
             return false
         }
 
-        db.jobPostDao().updateJobStatus(jobId, toStatus)
+        // Store the canonical value. Writing the display label is what created the drift in the
+        // first place; every reader normalises, but new rows should not need rescuing.
+        val storedTo = target.value
+        db.jobPostDao().updateJobStatus(jobId, storedTo)
         db.jobStatusAuditDao().insertAuditEntry(
             JobStatusAuditEntity(
                 id = newLocalId("audit"),
                 jobId = jobId,
                 fromStatus = storedFrom,
-                toStatus = toStatus,
+                toStatus = storedTo,
                 // F6: authoritative actor (authenticated uid), still resolved here, never supplied.
                 changedBy = actorUid,
                 reason = reason

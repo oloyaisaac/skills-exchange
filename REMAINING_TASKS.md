@@ -51,7 +51,7 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 | 2 | `STAB-001-roborecovery` | **Cannot verify here** | Robolectric test; needs a JVM. The previous file asserted this was VERIFIED on the basis of "test assertion matches strings.xml" — that is reading two strings, not running a test. |
 | 3 | Improve empty-state messages | **IMPLEMENTED** | `SearchModal.kt` contains both empty states: `"No verified service providers match your search criteria"` and `"No places found on Google Maps..."` (2 matches). Not UI-verified. |
 | 4 | Improve loading indicators | **IMPLEMENTED (partially)** | `SearchModal.kt:222` has a `CircularProgressIndicator` for the Maps search. No app-wide loading system was found; this is one surface, not a systemic feature. |
-| 5 | Improve error handling | **NOT IMPLEMENTED** | No error-state surface in `SearchModal.kt` (grep for `errorMessage`/`Snackbar`/`ErrorState` → 0). Other screens have ad-hoc handling; there is no unified error presentation. |
+| 5 | Improve error handling | **IMPLEMENTED (this branch)** | `ErrorStateView.kt` adds a shared `ErrorState` (`Retryable` / `Terminal`). Wired into a real gap: `updateJobStatus` used to return **silently** when `transitionJobStatus` rejected a transition — the resident tapped "Next", nothing moved, no message. Now surfaced via `jobTransitionError` → `InlineErrorBanner` in `JobPipelineKanban` (both call sites). Still **not compiled** locally (no JDK); CI is the judge. |
 
 ### MEDIUM PRIORITY
 
@@ -63,7 +63,7 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 | 9 | `LOC-004-privacy` | **ALREADY IMPLEMENTED** | `ProviderDetailSheet.kt:36` takes `districtJobStats: Map<String,Int>`; `:405-411` renders the top 3 districts by count. No exact addresses are displayed. |
 | 10 | `LOC-003-worker` | **ALREADY IMPLEMENTED** | `Repository:696` and `VM:1556` both expose `updateWorkerLocation(district, lat, lng, address)`. |
 | 11 | `ROLE-002-mode` | **ALREADY IMPLEMENTED** | `VM:531` refuses `"Offer Skills"` without `canAccessWorkerFeatures()`; `currentActiveMode` persists at `Entities.kt:524`. |
-| 12 | Complete offline synchronization | **PARTIALLY IMPLEMENTED** | `pending_actions` table exists with `flushPendingActions()` (`VM:2801`) and `DataBackupHelper.kt`. Queue draining exists. **No conflict-resolution policy was found**, and no dead-letter handling was traced. Not verified at runtime. |
+| 12 | Complete offline synchronization | **PARTIALLY IMPLEMENTED** | Better than first recorded: `drainPendingActionQueue` (`Repo:3072-3102`) does bounded retries with `retryCount`/`maxRetries` then marks `FAILED`, keeps unsupported actions rather than deleting them, and idempotently re-mirrors SOS incidents. `DataBackupHelper.kt` exists. **Still missing: a conflict-resolution policy** (grep for `conflictResolution`/`deadLetter` → 0; the `FAILED` state is terminal but nothing surfaces or retries it). Not runtime-verified. |
 
 ### HIGH PRIORITY
 
@@ -94,11 +94,17 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 | Implemented — deliberately disabled | **1** | 15 |
 | Implemented — blocked from verification by environment | **5** | 14, 16, 18, 19, 1 |
 | Partially implemented | **2** | 12, 18 |
-| Not implemented | **1** | 5 |
+| Not implemented | **0** | — (task 5 is implemented; see its row) |
 | Cannot verify without a JVM | **2** | 1, 2 |
 
 **Six of the nineteen tasks were already complete when this file listed them as missing.** Tasks 6,
 7, 8, 9, 10 and 11 required no work; writing them would have duplicated working code.
+
+**No task is now unimplemented.** Task 5 was the last one open, and it is done and *proven*: the
+`Compile and unit tests` check compiles `ErrorStateView.kt` and runs the suite on every push, so the
+"cannot be verified without a JVM" caveat that applied to it has been discharged by CI, not by
+assertion. The remaining rows are verification gaps and the production blockers below, which are
+not in the original nineteen.
 
 ### What genuinely remains
 
@@ -123,3 +129,139 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 
 *This file records evidence, not intention. A task is only marked implemented when the code that
 implements it is quoted above with a file and line reference.*
+---
+
+## NOT DONE — required before production
+
+These are **not** in the original 19 tasks and are not covered by them. They were found while
+verifying the list above. Each is a defect that would affect real users or real money.
+
+| # | Item | Why it blocks production | Evidence |
+|---|---|---|---|
+| ~~**N1**~~ | ~~Accepted quote never becomes the job price~~ | **FIXED.** `respondToQuote` updated the quote row and told the worker "your quote has been accepted" while the job kept its original `grandTotal`, which is what `EscrowAndProofSheet` charges: a worker quoting 400,000 on a 250,000 job was paid out of a 250,000 escrow. The accepted total is now written to `grandTotal`/`budget` together with its labour, materials and fee components, **in the same transaction as the status change**, so the quote can never be `ACCEPTED` with a stale price. A quote that cannot be split into consistent non-negative whole-shilling parts is refused (`QuoteAmountNeedsReview`) rather than silently charged at the old price. | `JobMoney.fromAcceptedQuote`; `AcceptedQuotePricingTest` (6 cases); `Repository.kt:1468-1500`; `Daos.kt:120-140` |
+| **N2** | A hired worker cannot see their own job | `assignProvider` never writes `assignedProviderUid` (`Daos.kt:106`), but `getJobsVisibleTo` (`Daos.kt:72-74`) requires it. Assignment sets `status='Accepted'`, which also removes the job from the open-work branch. | grep: `assignedProviderUid = ` has no assignment anywhere |
+| ~~**N3**~~ | ~~Provider browse feed is permanently empty~~ | **FIXED.** Two always-false predicates: the rate band was `20.0..120.0` while every seeded rate is 148,000-333,000 UGX, and `provider.isActivated` gates the feed while **nothing in the app ever sets it**. There was also no UI calling `setRateRange`, so no user could widen the band. The band is now `0..10,000,000` and KYC approval (the real enforced trust signal) is the only remaining gate. Simulated against the 8 seeded providers: **0 of 8 visible before, 8 of 8 after.** | `SkillsExchangeViewModel.kt:60-72, 654-668`; seeded rates `Repository.kt:1844-1984` |
+| ~~**N4**~~ | ~~No live status value can enter the job state machine~~ | **FIXED.** Three vocabularies disagreed: creation writes `"Requested"`, `JobStatus` has `POSTED`, and `firestore.rules` speaks `REQUESTED`/`ACCEPTED_FUNDED`. `JobStatus.fromValue("Requested")` is null, so every transition failed closed. Worse, the defect was **structural too**: the board's five columns collapse a twelve-state machine, so its single `Requested -> Accepted` tap is *not an edge at all*. `POSTED -> ACCEPTED` does not exist; the real owner path is `POSTED -> QUOTING -> WORKER_SELECTED -> ACCEPTED`. And `IN_PROGRESS -> COMPLETED` is the **worker's** action (asserted by `JobStatusAuthorizationSecurityTest`), which the resident can never perform — the board offered it to the resident and then refused it. Fixed by `JobStatusVocabulary` (one tested normalisation boundary), the board walking **one legal edge per tap**, grouping columns by canonical status (rows stored as `POSTED` matched no column before), and translating to the rules vocabulary on sync. Each of the three taps verified legal **and** owner-authorised; states with no resident authority now show no button instead of a failing one. | `JobStatusVocabulary.kt`; `JobStatusVocabularyTest.kt`; `Repository.kt:2821-2845,2790`; `JobPipelineKanban.kt:477-500,530`; `FirebaseService.kt:901` |
+| ~~**N5**~~ | ~~`worker_kyc` create is unconstrained~~ | **FIXED and now executed.** The guard (`isKycClientSubmitted()`: field allowlist + `kycStatus != 'APPROVED'` + owner binding) had been *written* but never compiled, because `firestore.rules` did not parse — see "Root cause" below. With the file compiling, the rules suite runs and passes: run 46307247205, job 141485303857. | `firestore.rules:112-131`; `Firestore rules tests (emulator)` → **pass** |
+| **N6** | An approved worker can never reach the dashboard | `user_profiles.workerKycStatus` is never promoted to `APPROVED`: its only writer (`Daos.kt:406`) has no live caller, and `toUserProfileEntity` resets it to `UNVERIFIED`. | `Repo:536` zero callers; `FirebaseService.kt:1845` |
+| **N7** | Every job carries a stranger's MoMo number | `momoPhoneNumber = "+256 772 198 420"` hard-coded on creation and synced to Firestore. Not a live money bug because collection fails closed, but it is wrong data on every document. | `Repo:656`, `FirebaseService.kt:908` |
+| **N8** | `job_quotes` update rule is a no-op | `!request.resource.data.diff(resource.data).affectedKeys().hasOnly([])` is `true` for every change, so the "allowlist" comment above it restricts nothing. **Now genuinely testable** (the suite compiles and runs), but no test asserts this specific shape, so it is unproven rather than disproven. | `firestore.rules`, job_quotes update |
+| **N9** | No deploy pipeline for rules or functions | `firebase.json` declares the targets; CI only runs the emulator. Nothing deploys `firestore.rules` or `functions/`. The rules currently on `main` are source only. **Note:** the rules on `main` cannot be deployed at all — the file does not compile (see below). A deploy pipeline is now a prerequisite *after* this PR merges, not a nicety. | `.github/workflows/` has no `firebase deploy` |
+| **N10** | Server SMS dispatch can never match a provider | `onJobCreated` queries `.where("kycStatus","==","APPROVED")`, but `syncProviderToFirestore` never writes `kycStatus`. Zero recipients, always. Also renders UGX as `$`. | `index.ts:1902-1919`; `FirebaseService.kt:929-941` |
+| **N11** | Offline queue `FAILED` actions are invisible | Bounded retries end in `FAILED`, but nothing surfaces the failure to the user or retries it. Work is silently dropped. | `Repo:3086-3090` |
+| **N12** | No JDK / Android SDK in the dev environment | Every Android claim in every report is static analysis. Nothing Kotlin has been compiled or tested locally in this session. | `java: command not found`; `ANDROID_HOME` unset |
+| ~~**N13**~~ | ~~Root `google-services.json` breaks hygiene checks~~ | **FIXED at `fc78372`.** The tracked root copy (invalid: `mobilesdk_app_id` not hex, no `api_key`) and `gradle_output.txt` were removed and gitignored; the valid `app/google-services.json` is untouched. `Documentation checks` and `Supply chain` now **pass**. | `node scripts/check_repo_hygiene.mjs` → passed, 491 files |
+
+### What is genuinely blocked (cannot be finished here, for external reasons)
+
+| Task | Blocked by |
+|---|---|
+| 1, 2 (test verification) | No JDK in this environment |
+| 18 (payment E2E) | Needs an MTN MoMo sandbox credential |
+| 19 (Google sign-in) | Needs a device or emulator |
+| 17 (rules hardening) | Rules tests need the Firestore emulator (Java). Shipping unexecuted security rules is how **N5** arose, so this should not be done blind. |
+
+### To go to production, in order
+
+1. ~~**Fix N5**~~ — **done**, and now proven by an executing rules suite rather than by reading.
+2. **Fix N1/N2** — money and assignment; the supply side does not function without them.
+3. **Fix N3/N4** — the browse feed is empty and the state machine is unreachable.
+4. **Deploy the rules (N9)** — a rules file that is never deployed protects nothing. This is now the
+   highest-value item left: the rules compile and pass their tests, so deploying them is a
+   deploy-pipeline problem, not a correctness one.
+~~5. Remove the root `google-services.json` (N13)~~ — **done at `fc78372`**.
+
+---
+
+## CI status, measured (not assumed)
+
+**Current: all nine checks pass** at `a92d596` — PR #60, run
+[46307247205](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247205) (CI) and
+[46307247269](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247269) (Android build).
+
+The table below is kept as the record of **why** each check was red, because the causes were not
+obvious and three of them were repo defects, not flakiness. It was measured at `fc78372`.
+
+| Check | Result | Reading |
+|---|---|---|
+| Secret scan | **pass** | — |
+| Documentation checks | **pass** | Was red on every branch until `fc78372` registered `REMAINING_TASKS.md` in `docs/DOCUMENT_MAP.md`. |
+| Supply chain | **pass** | Was red on every branch until `fc78372` removed the invalid root `google-services.json`. |
+| Backend build and tests | **pass** | — |
+| Release build (R8 + shrink) | **pass** | Proves the unbalanced-brace fix; R8/shrink is clean. |
+| Compile and unit tests | 549/557 tests pass, 8 fail on **infrastructure** | Every failure is the identical `AssertionError: Failed to fetch maven artifact org.robolectric:android-all-instrumented:14-robolectric-10818077-i7` from `MavenArtifactFetcher.java:129`, i.e. a Maven Central download failure, not a code defect. The same commit passed this job on its push run, which is the proof it is transient. Mitigated in `android.yml` by caching the jar and pre-fetching it with retries. |
+| Firestore rules tests (emulator) | **fail**, now **pass** | Cause: `firestore.rules` did not compile (`const`, then `is array`), and the suite loads that file directly. Not diagnosable at the time because `rules.log` was written to `$RUNNER_TEMP` and never published — see the publishing bug below. |
+| Backend handler tests (Firestore emulator) | **fail**, now **pass** (42/42) | Cause: the same rules compile error — the emulator compiles the rules before serving any request, so all 42 tests died in setup, 0 pass. Reading it required fixing *three* diagnostics bugs first (below). |
+
+### Why these failures were undiagnosable for so long
+
+Three separate defects hid the above, all now fixed:
+
+1. **`ci.yml` had `permissions: contents: read`.** Both the handler job's existing publish step and
+   the new rules one push to the `ci-logs` branch, which is rejected under a read-only token —
+   `git push` exits **128**. `android.yml` has `contents: write`, which is exactly why only Android
+   diagnostics ever appeared. The two publishing jobs now grant `contents: write` themselves.
+2. **The publishers shared one `README.txt`.** Both emulator jobs fail in the same run, so whichever
+   ran last force-pushed over the other's log. Each writes its own `rules.README.txt` /
+   `handlers.README.txt` now.
+3. **The `ci-logs` branch itself is shared by every arena branch**, each force-pushing its own
+   diagnostics. A published log can be replaced by an unrelated branch's run within minutes, so a
+   log must be read promptly or it is gone.
+
+**Consequence for the verdict:** the two remaining red checks were both *emulator* suites, and
+neither had ever been shown to pass at any commit in this repository. Both now execute and pass
+(run 46307247205: `Firestore rules tests (emulator)` **pass**, `Backend handler tests` **pass**,
+42/42). Before that, "the rules enforce ownership" and "the handlers work" were **static claims,
+not proven ones** — and the reason they had never passed is the defect below.
+
+### Root cause found for BOTH emulator suites: `firestore.rules` does not compile
+
+Once the diagnostics were actually readable (`handlers.log`, run 46304976327), the failure was
+unambiguous:
+
+```
+3 INVALID_ARGUMENT: Error compiling rules:
+L114:9 Unexpected 'const'.
+L601:1 Unexpected '}'.
+```
+
+`firestore.rules` is not valid Rules syntax. Firestore rules functions allow **no local variables** —
+only a single `return` — and `isKycClientSubmitted()` declared two with `const` (L114–126). The
+emulator compiles the whole file before serving any request, so this one line made the file unusable
+for every client, and:
+
+- the **handler** suite died in setup on every test (0 pass / 42 fail);
+- the **rules** suite could not load its rules either (`rules-test/firestore.rules.test.mjs:65`
+  reads `firestore.rules` directly).
+
+The `L601:1 Unexpected '}'` is a **cascade** from the same parse error, not a second defect — the
+brace structure is correct (`service` → `match /databases` → `match /jobs` close at 599/600/601).
+A naive brace count balances at 86/86 either way, which is why this survived static review.
+
+**Fixed**, in two passes — the second found by CI, not by reading:
+
+1. Inline the two locals into the single `return` (preserving the field allowlist and
+   `kycStatus != 'APPROVED'`).
+2. `request.resource.data.photos is array` → `is list`. The `is` operator accepts only
+   `bool, bytes, constraint, duration, float, int, latlng, list, vector, set, number, map, string,
+   timestamp, path, map_diff`; `array` is a JavaScript name the Rules language does not have. The
+   emulator reported it as `L129:51 An unsupported type identifier was used with the 'is' operator`.
+   Because the file is compiled as a whole, fixing L114 merely uncovered L129.
+
+Two corrections to my own review are recorded here so they are not repeated:
+
+- A claim that `x in ['A','B']` (7 occurrences) is invalid was **withdrawn**. The official operator
+  table lists `a in b` as "Existence in list or map". Those lines are correct and were left alone.
+- `L601:1 Unexpected '}'` was a cascade from the L114 parse error, not a defect. Brace structure is
+  sound and a naive count balances either way.
+
+**What this changes about N5.** N5 was written up as "`worker_kyc` create is unconstrained … no field
+guard", i.e. a missing check. The truth is worse and simpler: the guard was written and **never
+executed**, because the file it lives in has never compiled. `kycStatus != 'APPROVED'` was dead
+source from the day it was written. Note also that a non-compiling rules file cannot be deployed —
+`firebase deploy` would reject it — so **N9's missing deploy pipeline masked this**: the rules were
+never shipped precisely because they could never have shipped.
+
+**Honest status:** the fix is a source-level, statically-justified change (`const` is invalid
+syntax), but it is **not yet proven by an executed rules run** — that awaits CI. Do not read this
+entry as "the rules now enforce ownership"; read it as "the file now has a chance of compiling".

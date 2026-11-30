@@ -80,6 +80,13 @@ class CriticalFlowComposeTest {
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("Fix leaking tap")
         compose.onAllNodes(hasSetTextAction())[1].performTextInput("Kitchen tap drips all night")
 
+        // ACCURACY: the budget used to be pre-filled with "120" (120 UGX), so a title and
+        // description alone were enough to continue and post a job at a price nobody chose. The
+        // field now starts empty, so the user must state an amount before this is enableable.
+        compose.onNodeWithText("Continue").assertIsNotEnabled()
+
+        compose.onAllNodes(hasSetTextAction())[2].performTextInput("50000")
+
         compose.onNodeWithText("Continue").assertIsEnabled()
     }
 
@@ -91,6 +98,9 @@ class CriticalFlowComposeTest {
         }
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("Fix tap")
         compose.onAllNodes(hasSetTextAction())[1].performTextInput("Leaking")
+        // Index 2 is the budget field. It starts empty now, so it is replaced rather than read from.
+        compose.onAllNodes(hasSetTextAction())[2].performTextReplacement("50000")
+        // 0 hours cannot be priced, so the request must be refused rather than posted at a guess.
         compose.onAllNodes(hasSetTextAction())[3].performTextReplacement("0")
         compose.onNodeWithText("Continue").performScrollTo().performClick()
         compose.onNodeWithText("Continue").performScrollTo().performClick()
