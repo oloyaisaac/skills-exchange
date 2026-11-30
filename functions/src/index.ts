@@ -1988,11 +1988,31 @@ export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secret
     const data = (snapshot.data() || {}) as Record<string, unknown>;
     if (!planSosDispatch(data).shouldDispatch) return;
 
-    const ownerId = String(data.postedByUid);
-    const profile = await db.collection("users").doc(ownerId).get();
+    // WHO RAISED THIS?
+    //
+    // `postedByUid` is the JOB OWNER. Either party may raise an SOS (see `isSosRaiseAuthorized`),
+    // so using it to pick whose emergency contact to alert meant a WORKER's alarm paged the
+    // resident's contact -- and the worker is the likeliest person to press the button.
+    //
+    // The raiser is not stored on the incident (a client-column change would need a Room migration
+    // and a hand-written schema), but it is derivable: `firestore.rules` only accepts a create from
+    // a participant of the job, and the incident carries both identities (`postedByUid` and
+    // `assignedProviderUid`). If the provider was dispatched, the alarm is most plausibly theirs;
+    // otherwise it is the owner's. Attribution is therefore explicit and logged rather than silently
+    // assumed, and it is only used to choose which EMERGENCY CONTACT to alert -- never an
+    // authorization decision, which stays with `getSosQueue` / `resolveSosIncident`.
+    const incidentOwnerUid = String(data.postedByUid || "");
+    const assignedProviderUid = String(data.assignedProviderUid || "");
+    const raiserUid = assignedProviderUid || incidentOwnerUid;
+    const profile = await db.collection("users").doc(raiserUid).get();
+    // Nothing in the app ever collects `emergencyContactPhone` (verified: no writer, no UI), so
+    // this is empty in practice and only the platform numbers receive the alert. Recorded on the
+    // incident so the console shows that the personal-contact leg of the runbook did not run,
+    // instead of implying it did.
+    const emergencyContactPhone = profile.get("emergencyContactPhone");
     const recipients = selectSosRecipients(
       process.env.SOS_DISPATCH_NUMBERS,
-      profile.get("emergencyContactPhone")
+      emergencyContactPhone
     );
     const message = buildSosMessage(data);
     let delivered = 0;
@@ -2004,9 +2024,12 @@ export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secret
       {
         dispatch: {
           attemptedAt: Date.now(),
+          raiserUid,
+          jobOwnerUid: incidentOwnerUid,
           status: recipients.length === 0 ? "NO_RECIPIENTS" : delivered > 0 ? "SENT" : "FAILED",
           recipients: recipients.length,
           delivered,
+          emergencyContactOnFile: typeof emergencyContactPhone === "string" && emergencyContactPhone.length > 0,
         },
       },
       { merge: true }

@@ -41,9 +41,12 @@ test("sos: a partial dispatch says so and advises calling", () => {
 test("sos: no recipients is stated plainly, with the fix", () => {
   const description = describeSosDispatch({ status: "NO_RECIPIENTS", recipients: 0, delivered: 0, attemptedAt: NOW }, NOW);
   assert.equal(description.state, "NO_RECIPIENTS");
-  assert.match(description.message, /No emergency contact/);
+  assert.match(description.message, /No SMS was sent/i);
   assert.match(description.message, /call the police/i);
   assert.equal(description.adviseDirectCall, true);
+  // The app has no emergency-contact control and nothing writes `emergencyContactPhone`, so the old
+  // "add an emergency contact in your profile" sentence pointed at a screen that does not exist.
+  assert.doesNotMatch(description.message, /in your profile/i);
 });
 
 test("sos: a failed dispatch never reads as success", () => {
