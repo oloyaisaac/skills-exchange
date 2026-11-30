@@ -634,27 +634,28 @@ service cloud.firestore {
           request.resource.data.senderId == resource.data.senderId;
         allow delete: if false;
       }
-    // AUDIT-A-SOS (source only — not deployed): emergency SOS incident rules.
+    }
+    // AUDIT-A-SOS: emergency SOS incident rules.
     //
-    // An incident is authored by the job owner at raise time; the Firestore doc is a
-    // best-effort mirror of the authoritative Room record consumed by the admin-gated
-    // `getSosQueue` callable. It is NOT world-readable: reads are limited to the job owner,
-    // the assigned provider (by Firebase UID), and admins.
+    // At the TOP LEVEL, matching what the client writes: `syncSosIncidentToFirestore` uses
+    // `db.collection("sosIncidents")`. This block used to be nested inside `match /jobs/{jobId}`,
+    // so it governed `jobs/{jobId}/sosIncidents/{id}` -- a path nothing writes. Every top-level SOS
+    // mirror was therefore denied for want of a matching rule and queued for retry forever, for
+    // BOTH parties. It is a best-effort mirror of the authoritative Room record; the queue is served
+    // by the admin-gated `getSosQueue` callable.
     //
-    // Authorization model (canonical provider -> Firebase UID):
-    //   - owner    : postedByUid == request.auth.uid
+    //   - owner    : postedByUid / jobOwnerUid == request.auth.uid
     //   - provider : assignedProviderUid == request.auth.uid
     //   - admin    : isAdmin()
     //
-    // `assignedProviderId` is the service_providers catalog foreign key (display/join id,
-    // e.g. "prov_1") — never an authorization key, never compared against request.auth.uid.
+    // `assignedProviderId` is the service_providers catalog foreign key (display/join id, e.g.
+    // "prov_1") -- never an authorization key, never compared against request.auth.uid.
     match /sosIncidents/{incidentId} {
-      // AUDIT-A-SOS: `postedByUid` here is the JOB OWNER, not necessarily the raiser (raiseSos
-      // records the job, and either party may raise). Binding create to
-      // `postedByUid == request.auth.uid` therefore denied -- and retried forever -- every alarm
-      // raised by the WORKER, who is the likeliest to press it. The property that actually matters
-      // is "the raiser is a party to this job", which `isJobParticipant` already decides from the
-      // job document itself rather than from anything the client asserts.
+      // `postedByUid` is the JOB OWNER, not necessarily the raiser: either party may raise one
+      // (`isSosRaiseAuthorized`). Binding create to `postedByUid == request.auth.uid` denied every
+      // alarm raised by the WORKER, who is the likeliest to press it. The property that matters is
+      // "the raiser is a party to this job", which `isJobParticipant` derives from the job document
+      // rather than from anything the client asserts.
       allow read: if isAdmin() ||
         (isAuthenticated() && (
           resource.data.postedByUid == request.auth.uid ||
@@ -665,13 +666,11 @@ service cloud.firestore {
         request.resource.data.status == 'ACTIVE' &&
         exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)) &&
         isJobParticipant(request.resource.data.jobId);
-      // Only admins may mutate lifecycle state (ack/cleared timestamps). Clients may only
-      // raise via create (owner bound). No client may rewrite actor/job/id/raisedAt or
-      // arbitrary status/resolved fields.
+      // Only admins may mutate lifecycle state (ack/cleared). No client may rewrite actor/job/id/
+      // raisedAt or arbitrary status fields.
       allow update: if isAdmin();
       allow delete: if isAdmin();
     }
 
-    }
   }
 }
