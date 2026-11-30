@@ -944,9 +944,15 @@ class FirebaseService(private val context: Context? = null) {
                 "bio" to provider.bio,
                 "skillsCsv" to provider.skillsCsv
             )
+            // MERGE, not replace. A full `set` deletes every field this map omits -- including
+            // `isActivated`, `kycStatus` and `dispatchTopic`, which are server-owned. A worker
+            // simply re-syncing their own profile would therefore have silently un-suspended
+            // themselves and erased their own KYC decision, whatever the rules said. It also means
+            // the owner-write allowlist in `firestore.rules` sees only these catalogue fields as
+            // affected, which is exactly the set it permits.
             db.collection("providers")
                 .document(provider.id)
-                .set(providerData)
+                .set(providerData, com.google.firebase.firestore.SetOptions.merge())
                 .await()
         } catch (e: Exception) {
             Log.d("FirebaseService", "Firestore sync provider notice: ${e.message}")

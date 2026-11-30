@@ -752,3 +752,31 @@ test("an admin may still suspend a worker", async () => {
     updateDoc(doc(as(ADMIN, adminAuth()), "providers", OWNER), { isActivated: false })
   );
 });
+
+test("a merged catalogue sync leaves the server-owned fields untouched", async () => {
+  // `syncProviderToFirestore` writes exactly this shape with SetOptions.merge(). The allowlist must
+  // accept it, and the merge must not disturb isActivated/kycStatus -- otherwise a worker re-saving
+  // their profile would silently un-suspend themselves.
+  const db = as(WORKER);
+  await assertSucceeds(
+    setDoc(doc(db, "providers", WORKER), {
+      id: WORKER,
+      name: "Worker",
+      tagline: "Plumber",
+      category: "PLUMBING",
+      neighborhood: "Kawempe",
+      hourlyRate: 30000,
+      rating: 4.8,
+      completedJobsCount: 12,
+      isVerifiedResident: true,
+      bio: "Fifteen years",
+      skillsCsv: "Plumbing",
+    }, { merge: true })
+  );
+
+  // The suspension recorded by the admin/dispute path must still be there.
+  await env.withSecurityRulesDisabled(async (context) => {
+    const snap = await getDoc(doc(context.firestore(), "providers", WORKER));
+    assert.equal(snap.data().isActivated, false, "a catalogue sync must not clear a suspension");
+  });
+});

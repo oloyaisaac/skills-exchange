@@ -500,10 +500,15 @@ service cloud.firestore {
           ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'rating',
            'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv', 'updatedAt']);
       }
-      allow create: if isAuthenticated() && request.auth.uid == providerId
-        && isProviderSelfCreatable();
-      allow update: if isAuthenticated() && request.auth.uid == providerId
-        && isProviderSelfEditable();
+      // An admin may change anything, including isActivated/kycStatus: `setWorkerActivationStatus`,
+      // `resolveDispute` (WORKER_SUSPENDED) and the dispute console all write these from the client
+      // SDK, so the override is load-bearing, not a courtesy. What changes here is that the OWNER
+      // branch is now field-allowlisted -- previously the owner could write the admin-only fields
+      // too, which made every suspension and every training requirement advisory.
+      allow create: if (isAuthenticated() && request.auth.uid == providerId
+        && isProviderSelfCreatable()) || isAdmin();
+      allow update: if (isAdmin()) || (isAuthenticated() && request.auth.uid == providerId
+        && isProviderSelfEditable());
       // R07-P2-02: the provider may erase their own catalogue row (account erasure); admins may
       // still delete any record for suspension. Both need the fresh-auth window.
       allow delete: if isAdmin() || (isAuthenticated() && request.auth.uid == providerId && hasFreshAuth());
