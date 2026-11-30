@@ -61,10 +61,43 @@ function asText(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-/** The district a job belongs to, normalised to the exact string the catalogue is keyed by. */
+/**
+ * Reduce a district/neighbourhood name to its comparable key.
+ *
+ * The two sides of the alert match are written by DIFFERENT code and never agreed:
+ *
+ *   - `pipeline` writes a job's `district` from a fixed picker list ("Nakawa", "Kawempe", ...),
+ *     because the VM takes it from the filter state.
+ *   - `LocationHelper.resolveNeighborhoodName` writes the provider's `neighborhood` from the
+ *     Android geocoder, and appends a literal " District" suffix ("Nakawa District", and
+ *     "Sunnyside District" on failure/absence of the geocoder).
+ *
+ * `where("neighborhood", "==", "Nakawa")` could therefore never match a row that says
+ * "Nakawa District", so `selectSmsRecipients` found zero candidates for every job -- the same
+ * silent-zero-recipient failure N10 fixed for `kycStatus`, one field over.
+ *
+ * Case, padding and that suffix are what actually vary, so they are what get folded. Nothing else
+ * is guessed: a genuine mismatch still mismatches rather than being coerced into a match.
+ */
+function districtKey(value: unknown): string {
+  return asText(value)
+    .toLowerCase()
+    .replace(/\s+district\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The district a job belongs to, reduced to the key the catalogue is compared against. */
 export function jobDistrict(job: JobAlertFacts): string {
   const district = asText(job.district);
   return district.length > 0 ? district : DEFAULT_DISTRICT;
+}
+
+/** True when a provider's neighbourhood and a job's district name the same place. */
+export function isSameDistrict(neighborhood: unknown, district: unknown): boolean {
+  const a = districtKey(neighborhood);
+  const b = districtKey(district);
+  return a.length > 0 && a === b;
 }
 
 /**
@@ -153,8 +186,7 @@ export function selectSmsRecipients(
     if (topics.length >= limit) break;
     // Deactivated workers must not be woken: `setWorkerActivationStatus(false)` is a suspension.
     if (row?.isActivated === false) continue;
-    const neighborhood = asText(row?.neighborhood);
-    if (neighborhood !== district) continue;
+    if (!isSameDistrict(row?.neighborhood, district)) continue;
 
     const explicitTopic = asText(row?.dispatchTopic);
     const topic = explicitTopic.length > 0 ? explicitTopic : districtDispatchTopic(district);

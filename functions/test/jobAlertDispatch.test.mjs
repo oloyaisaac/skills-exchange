@@ -18,6 +18,7 @@ import {
   formatJobAmountUgx,
   jobDistrict,
   selectSmsRecipients,
+  isSameDistrict,
   DEFAULT_DISTRICT,
   JOB_CURRENCY,
 } from "../src/jobAlertDispatch.ts";
@@ -150,4 +151,47 @@ test("N10: topics are safe as provider topic names", () => {
 
 test("N10: an empty catalogue produces no recipients rather than throwing", () => {
   assert.deepEqual(selectSmsRecipients(job(), []), { topics: [], phones: [] });
+});
+
+// ---- the two sides of the alert match are written by different code -------------------------
+//
+// A job's `district` comes from a picker list ("Nakawa"). A provider's `neighborhood` comes from
+// `LocationHelper.resolveNeighborhoodName`, which appends a literal " District" ("Nakawa District").
+// Exact equality therefore never matched, so every job alerted nobody.
+test("alerts: a geocoded neighbourhood matches the picker's district name", () => {
+  assert.equal(isSameDistrict("Nakawa District", "Nakawa"), true);
+  assert.equal(isSameDistrict("Sunnyside District", "Sunnyside"), true);
+  assert.equal(isSameDistrict("Kampala Central District", "Kampala Central"), true);
+});
+
+test("alerts: case and padding do not decide whether help is dispatched", () => {
+  assert.equal(isSameDistrict(" nakawa  district ", "NAKAWA"), true);
+  assert.equal(isSameDistrict("Nakawa", "nakawa"), true);
+});
+
+test("alerts: genuinely different districts still do not match", () => {
+  assert.equal(isSameDistrict("Kawempe District", "Nakawa"), false);
+  assert.equal(isSameDistrict("", "Nakawa"), false);
+  assert.equal(isSameDistrict("Nakawa", ""), false);
+  assert.equal(isSameDistrict(undefined, "Nakawa"), false);
+});
+
+test("alerts: a provider in the geocoded spelling is actually selected", () => {
+  const selected = selectSmsRecipients(
+    { district: "Nakawa", budget: 50000 },
+    [
+      { neighborhood: "Nakawa District", isActivated: true, dispatchTopic: "nakawa" },
+      { neighborhood: "Nakawa", isActivated: true },
+      { neighborhood: "Kawempe District", isActivated: true },
+    ]
+  );
+  // Both Nakawa rows contribute: one via its explicit topic, one via the derived default. What
+  // matters is that the geocoded spelling was SELECTED at all -- it never was before.
+  assert.equal(selected.topics.includes("nakawa"), true);
+  assert.equal(selected.topics.includes("district_nakawa"), true);
+  assert.equal(
+    selected.topics.some((topic) => topic.includes("kawempe")),
+    false,
+    "the Kawempe provider must not receive a Nakawa job"
+  );
 });

@@ -1906,13 +1906,29 @@ export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRIC
     const district = jobDistrict(job);
 
     // Query providers in the same district. Activation, not the unwritten kycStatus, is the gate.
-    const providersSnapshot = await db
-      .collection("providers")
+    //
+    // The `where` cannot carry the comparison any more: a provider's `neighborhood` comes from the
+    // Android geocoder ("Nakawa District") while a job's `district` comes from a picker list
+    // ("Nakawa"), so an exact-equality query matched no rows for ANY job. Both spellings are queried
+    // and `selectSmsRecipients` decides with `isSameDistrict`, which folds the case, padding and
+    // " District" suffix that actually vary. The equality form is kept first so the common case
+    // still uses the index; the second read is bounded and only buys the cases it exists for.
+    const providersRef = db.collection("providers");
+    const exactSnapshot = await providersRef
       .where("neighborhood", "==", district)
       .limit(50)
       .get();
+    const suffixedSnapshot = district.toLowerCase().endsWith("district")
+      ? { docs: [] as typeof exactSnapshot.docs }
+      : await providersRef.where("neighborhood", "==", `${district} District`).limit(50).get();
 
-    const directory = providersSnapshot.docs.map((doc) => doc.data() as ProviderDirectoryRow);
+    const seenIds = new Set<string>();
+    const directory: ProviderDirectoryRow[] = [];
+    for (const doc of [...exactSnapshot.docs, ...suffixedSnapshot.docs]) {
+      if (seenIds.has(doc.id)) continue;
+      seenIds.add(doc.id);
+      directory.push(doc.data() as ProviderDirectoryRow);
+    }
     const { topics, phones } = selectSmsRecipients(job, directory);
 
     const message = buildJobSmsMessage(job);
