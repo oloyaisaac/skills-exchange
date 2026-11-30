@@ -175,9 +175,16 @@ verifying the list above. Each is a defect that would affect real users or real 
 
 ## CI status, measured (not assumed)
 
-**Current: all nine checks pass** at `a92d596` — PR #60, run
-[46307247205](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247205) (CI) and
-[46307247269](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247269) (Android build).
+**Current: all nine checks pass** on PR #61, run
+[46465281960](https://github.com/oloyaisaac/skills-exchange/actions/runs/46465281960) (CI) and
+[46465281678](https://github.com/oloyaisaac/skills-exchange/actions/runs/46465281678) (Android build).
+This covers N2/N6/N7/N8/N9. Note the `CI` workflow runs **only on `pull_request`**, so pushes alone
+never execute the rules emulator or the callable handler suites — the N8 rules change in particular
+is only verifiable through a PR.
+
+Earlier: PR #60 was green at `a92d596` — runs
+[46307247205](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247205) and
+[46307247269](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247269).
 
 The table below is kept as the record of **why** each check was red, because the causes were not
 obvious and three of them were repo defects, not flakiness. It was measured at `fc78372`.
