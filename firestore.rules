@@ -494,22 +494,22 @@ service cloud.firestore {
       //
       // The allowlist below is precisely what `syncProviderToFirestore` writes; anything else is
       // server- or admin-owned and can only be changed by the Admin SDK, which bypasses these rules.
-      // NOTE: this list must stay a superset of what `FirebaseService.syncProviderToFirestore`
-      // writes, or the app's own sync is denied. It always writes `id`, and `updatedAt`/`dispatchTopic`
-      // may be present on a document it merges into; every other field is server-owned.
+      // EXACTLY the keys `FirebaseService.syncProviderToFirestore` writes -- no more. The merge in
+      // that function only touches the keys present in its map, so nothing else can legitimately
+      // appear as affected. `dispatchTopic` in particular is SERVER-OWNED: `jobAlertDispatch` reads
+      // it to decide which SMS topic a worker's job alerts go to, so a worker writing it would
+      // redirect dispatch. It must never be added here.
       function isProviderSelfEditable() {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(
           ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'rating',
-           'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv', 'dispatchTopic',
-           'updatedAt']);
+           'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv']);
       }
       // A new row may not arrive pre-activated or pre-approved either: `isActivated`/`kycStatus`
       // are absent from the permitted set, so a create carrying them is refused by the same check.
       function isProviderSelfCreatable() {
         return request.resource.data.keys().hasOnly(
           ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'rating',
-           'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv', 'dispatchTopic',
-           'updatedAt']);
+           'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv']);
       }
       // An admin may change anything, including isActivated/kycStatus: `setWorkerActivationStatus`,
       // `resolveDispute` (WORKER_SUSPENDED) and the dispute console all write these from the client

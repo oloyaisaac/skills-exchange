@@ -21,6 +21,25 @@ const check = (condition, message) => {
   if (!condition) failures.push(message);
 };
 
+// 0. The admin helper must read the claim with `.get()`.
+//
+// `request.auth.token.admin` RAISES on a token with no `admin` claim, and an erroring subexpression
+// denies the whole rule. Most call sites here evaluate `isAdmin()` first (`isAdmin() || (...)`), so
+// the erroring form denies ordinary owners their own uploads instead of falling through to the
+// owner branch. `firestore.rules` had the identical defect and it was caught by the emulator; this
+// file has no executable suite, so the shape is pinned here instead.
+check(
+  source.includes("request.auth.token.get('admin', false) == true"),
+  "isAdmin() must read the admin claim with .get('admin', false); dot access raises on an absent claim"
+);
+// Strip comments first: the file *documents* the forbidden form, and a naive match would flag the
+// explanation rather than a real call site.
+const sourceWithoutComments = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+check(
+  !/\.token\.admin\b/.test(sourceWithoutComments),
+  "request.auth.token.admin must not be used: it raises on an absent claim and denies the rule"
+);
+
 // 1. Split the file into match blocks by their header lines.
 const headerLines = source
   .split("\n")

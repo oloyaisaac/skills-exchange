@@ -2797,6 +2797,16 @@ export const submitGuarantorVerification = functions.runWith(callable()).https.o
   if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(consentVersion)) {
     throw new functions.https.HttpsError("failed-precondition", "Record your guarantors' consent first.");
   }
+  // A receipt from a SUPERSEDED policy is not consent to the current one. Checking only for a
+  // receipt's existence let a worker file against any version they had ever recorded, including one
+  // captured before the policy changed -- the version tag was reported to the client and never
+  // compared here.
+  if (consentVersion !== CONSENT_VERSION) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "The guarantor consent on file is for an older policy. Ask each guarantor again, then retry."
+    );
+  }
   const receipt = await db
     .collection("users")
     .doc(workerUid)

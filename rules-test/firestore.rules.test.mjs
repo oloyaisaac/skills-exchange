@@ -861,3 +861,25 @@ test("an admin can still clear an incident", async () => {
     updateDoc(doc(as(ADMIN, adminAuth()), "sosIncidents", "sos_worker"), { status: "CLEARED" })
   );
 });
+
+test("a worker cannot redirect dispatch by writing dispatchTopic", async () => {
+  // `jobAlertDispatch.selectSmsRecipients` reads `dispatchTopic` to choose which SMS topic a
+  // worker's job alerts go to. It is server-owned; a client write would redirect dispatch.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { dispatchTopic: "someone_elses_topic" })
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { dispatchPhone: "+256700000000" })
+  );
+});
+
+test("a worker cannot re-suspend-proof their own row while editing the catalogue", async () => {
+  // The allowlist is EXACTLY the fields the client syncs, so bundling a server-owned field with a
+  // legitimate edit must be rejected wholesale rather than applied partially.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), {
+      name: "Worker",
+      isActivated: true,
+    })
+  );
+});

@@ -12,7 +12,12 @@ service firebase.storage {
     }
 
     function isAdmin() {
-      return isAuthenticated() && request.auth.token.admin == true;
+      // `.get()` with a default, NOT `request.auth.token.admin`. Dot access on a token that has no
+      // `admin` claim raises "Property admin is undefined on object", and an erroring subexpression
+      // denies the whole rule. Most call sites here evaluate `isAdmin()` FIRST (`isAdmin() || (...)`),
+      // so the erroring form would deny ordinary owners their own uploads rather than falling
+      // through to the owner branch. Same defect and same fix as `firestore.rules`.
+      return isAuthenticated() && request.auth.token.get('admin', false) == true;
     }
 
     // REM-014: job-photo authorization is derived from the Firestore job document, never from
