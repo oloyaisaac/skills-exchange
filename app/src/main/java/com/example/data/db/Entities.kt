@@ -154,7 +154,10 @@ data class ServiceProviderEntity(
     var kycStatus: String = "APPROVED", // "UNVERIFIED", "PENDING_REVIEW", "APPROVED", "REJECTED"
     var isActivated: Boolean = false,
     // Mobile Money Wallet Schema
-    var momoNumber: String = "+256 772 198 420",
+    // N7: no default number. A real-looking constant here meant every row created without an
+    // explicit value carried the same stranger's MoMo number, and the payment sheet pre-fills from
+    // it. Empty means "not provided", which the UI can ask about; a constant means "wrong".
+    var momoNumber: String = "",
     var momoProvider: String = "MTN_MOMO", // "MTN_MOMO", "AIRTEL_MONEY"
     /** Legacy REAL value, not proven synchronized with the ledger. Never authorize cashouts with it. */
     var walletBalanceDisplay: Double = 185.0
@@ -274,7 +277,8 @@ data class JobPostEntity(
     var emergencyAddonReceiptUrl: String = "",
     var emergencyAddonStatus: String = "NONE", // "NONE", "PENDING", "APPROVED", "REJECTED"
     var paymentChannel: String = "MTN_MOMO", // "MTN_MOMO", "AIRTEL_MONEY", "CARD"
-    var momoPhoneNumber: String = "+256 772 198 420",
+    // N7: empty, not a constant. See UserProfileEntity.momoNumber.
+    var momoPhoneNumber: String = "",
     var escrowStatus: String = "QUOTE_PENDING", // "QUOTE_PENDING", "DEPOSIT_PROMPTED", "FUNDS_LOCKED_IN_ESCROW", "WORK_IN_PROGRESS", "PROOF_SUBMITTED", "RELEASED_TO_WORKER"
     // Real-World Operational Safeguards
     //
@@ -517,7 +521,7 @@ data class GuarantorEntity(
 )
 data class UserProfileEntity(
     @PrimaryKey val id: String = "user_default_me",
-    var phoneNumber: String = "+256 772 198 420",
+    var phoneNumber: String = "",
     var fullName: String = "Sarah Namukasa",
     var district: String = "Sunnyside",
     var initialRole: String = "CLIENT", // "CLIENT" or "WORKER"
@@ -533,7 +537,10 @@ data class UserProfileEntity(
     // REG-003: optional worker backup contact; empty strings = not set.
     var backupContactName: String = "",
     var backupContactPhone: String = "",
-    var momoNumber: String = "+256 772 198 420",
+    // N7: no default number. A real-looking constant here meant every row created without an
+    // explicit value carried the same stranger's MoMo number, and the payment sheet pre-fills from
+    // it. Empty means "not provided", which the UI can ask about; a constant means "wrong".
+    var momoNumber: String = "",
     var momoProvider: String = "MTN_MOMO",
     /** Legacy REAL value, not proven synchronized with the ledger. Never authorize cashouts with it. */
     var walletBalanceDisplay: Double = 185.0,

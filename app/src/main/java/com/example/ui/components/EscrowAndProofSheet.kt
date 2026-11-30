@@ -38,6 +38,7 @@ import com.example.ui.a11y.minTouchTarget
 import com.example.ui.a11y.sectionHeading
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
+import com.example.util.ProfileValidators
 import com.example.util.SecureScreen
 
 // Brand colors
@@ -91,7 +92,10 @@ fun EscrowAndProofSheet(
     // R02-P2-06: identity/PIN surface — block screenshots and recents preview.
     SecureScreen()
     var selectedChannel by remember { mutableStateOf(job.paymentChannel) }
-    var phoneNumber by remember { mutableStateOf(job.momoPhoneNumber) }
+    // N7: jobs posted before the fix still carry the old hard-coded placeholder in Room and in
+    // Firestore. It belongs to nobody, so pre-filling the PAY-FROM field with it would invite the
+    // resident to pay from a stranger's wallet. Treat it exactly like "no number saved".
+    var phoneNumber by remember { mutableStateOf(ProfileValidators.effectivePaymentNumber(job.momoPhoneNumber)) }
 
     var activeRegion by remember { mutableStateOf(CurrencyRegion.currentRegion) }
 
@@ -978,6 +982,12 @@ fun EscrowAndProofSheet(
                 }
             }
 
+            // N7: one rule for "there is no usable number saved", shared with the pre-fill above.
+            // A job written before the fix carries the retired placeholder, which is not anybody's
+            // number; a job written after it may genuinely have none. Both mean "ask the resident".
+            val payFromNumberNotSaved =
+                ProfileValidators.effectivePaymentNumber(job.momoPhoneNumber).isEmpty()
+
             // Mobile Money Phone Input
             OutlinedTextField(
                 value = phoneNumber,
@@ -986,6 +996,19 @@ fun EscrowAndProofSheet(
                     onUpdatePaymentChannel(selectedChannel, it)
                 },
                 label = { Text("Mobile Money Phone Number (+256)", fontSize = 11.sp) },
+                // N7: this field is pre-filled from the job, which used to be a hard-coded number
+                // belonging to nobody. It is now the resident's own number, and may legitimately be
+                // empty when no number is saved -- say so instead of showing a silent blank box.
+                placeholder = if (payFromNumberNotSaved) {
+                    { Text("Enter the number to pay from", fontSize = 11.sp) }
+                } else {
+                    null
+                },
+                supportingText = if (payFromNumberNotSaved) {
+                    { Text("No number saved on your profile yet.", fontSize = 10.sp) }
+                } else {
+                    null
+                },
                 leadingIcon = {
                     Icon(imageVector = Icons.Default.PhoneAndroid, contentDescription = "Phone", tint = Slate500)
                 },

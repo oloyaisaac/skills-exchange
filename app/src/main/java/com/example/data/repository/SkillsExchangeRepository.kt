@@ -28,6 +28,7 @@ import com.example.util.JobMoney
 import com.example.util.JobStatusVocabulary
 import com.example.util.LocalIds
 import com.example.util.Money
+import com.example.util.ProfileValidators
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -571,9 +572,7 @@ class SkillsExchangeRepository(
      * a job with no provable owner can never be cancelled, edited or attributed, so creating it
      * would be worse than refusing it.
      *
-     * `postedByResident` remains a pure display string; it is never an ownership key. The
-     * hardcoded `momoPhoneNumber` below is left untouched — payment contact is a separate finding
-     * and changing it here would alter behaviour beyond F4's scope.
+     * `postedByResident` remains a pure display string; it is never an ownership key.
      */
 
     suspend fun addJobPost(
@@ -599,6 +598,17 @@ class SkillsExchangeRepository(
         // name/district, never "unknown"/"system"/a synthetic or anonymous id.
         val ownerUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
             ?: return null
+        // N7: the payment number is the RESIDENT'S OWN, never a constant.
+        //
+        // This used to hard-code "+256 772 198 420" on every job, and EscrowAndProofSheet pre-fills
+        // the pay-from field with job.momoPhoneNumber. A resident tapping through the payment sheet
+        // would have paid from a stranger's number, and the number travelled to Firestore with every
+        // job document. Reading it from the owner's profile means the field starts as the account
+        // that is actually signed in, and stays empty (never wrong) when no number is saved -- the
+        // sheet then asks for one.
+        val ownerMomoNumber = ProfileValidators.effectivePaymentNumber(
+            db.userProfileDao().getUserProfile(ownerUid).first()?.momoNumber.orEmpty()
+        )
         // This id is the Room primary key AND the Firestore document id (`jobs/<newJobId>`), so a
         // millisecond-only value let a second post in the same tick overwrite the first document.
         val newJobId = LocalIds.of("job")
@@ -654,7 +664,7 @@ class SkillsExchangeRepository(
             platformFee = platformFee,
             grandTotal = grandTotal,
             paymentChannel = "MTN_MOMO",
-            momoPhoneNumber = "+256 772 198 420",
+            momoPhoneNumber = ownerMomoNumber,
             escrowStatus = "QUOTE_PENDING",
             doorstepPin = randomDoorstepPin,
             jobType = jobType,
@@ -2058,7 +2068,9 @@ class SkillsExchangeRepository(
                 beforePhotoUrl = "img_before_leak",
                 afterPhotoUrl = "img_after_repair",
                 paymentChannel = "MTN_MOMO",
-                momoPhoneNumber = "+256 772 198 420",
+                // Demo data. Not a live resident's number: sample numbers use the 700 000 xxx range
+                // reserved for examples, so a seeded job can never point a payment at a real person.
+                momoPhoneNumber = "+256 700 000 001",
                 escrowStatus = "FUNDS_LOCKED_IN_ESCROW"
             ),
             JobPostEntity(

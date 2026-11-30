@@ -124,10 +124,14 @@ object DataBackupHelper {
     private const val EXPORT_DIR = "exports"
 
     /**
-     * The placeholder every seeded provider row carries (`ServiceProviderEntity.momoNumber`
-     * default). It is not anybody's phone number, so a catalogue export must not present it as one.
+     * N7: the retired placeholder that seeded provider rows used to carry. It is not anybody's
+     * phone number, so a catalogue export must not present it as one.
+     *
+     * Rows written since N7 default to `""` instead, and this exclusion is retained because rows
+     * already on devices still hold the value. Single-sourced from
+     * [ProfileValidators.LEGACY_PLACEHOLDER_MOMO_NUMBER] so the two can never drift apart.
      */
-    private const val SEEDED_MOMO_NUMBER = "+256 772 198 420"
+    private const val SEEDED_MOMO_NUMBER = ProfileValidators.LEGACY_PLACEHOLDER_MOMO_NUMBER
 
     fun exportAndShareBackup(context: Context, jsonString: String) {
         val sendIntent = Intent().apply {
