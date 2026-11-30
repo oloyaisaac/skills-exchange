@@ -136,6 +136,29 @@ interface JobPostDao {
         laborHours: Double
     )
 
+    /**
+     * N2: assign the worker whose QUOTE the resident just accepted.
+     *
+     * `assignedProviderUid` is the canonical authorization identity (H7 / AUDIT-A-SOS) and the key
+     * `getJobsVisibleTo` uses, so leaving it NULL meant the hired worker could never see the job they
+     * had been hired for: `hireProviderForJob` writes it, but the quote-acceptance path — the one
+     * that actually prices the job and notifies the worker — did not. Both now write it.
+     *
+     * `quote.workerId` IS a Firebase UID (set from `resolveAuthoritativeUid` in `submitQuote`), so
+     * it can be copied directly. `assignedProviderId` is a catalogue id and is deliberately left
+     * alone here: a UID and a catalogue id are different identity classes and joining them would
+     * reintroduce the identity-semantics bug that field exists to prevent.
+     *
+     * Only NULL-owner rows and rows with no existing assignment are touched; a job that is already
+     * assigned to a different worker must not be silently reassigned by accepting a stale quote.
+     */
+    @Query(
+        "UPDATE job_posts SET assignedProviderUid = :workerUid, assignedProviderName = :workerName " +
+            "WHERE id = :jobId AND (assignedProviderUid IS NULL OR assignedProviderUid = '' " +
+            "OR assignedProviderUid = :workerUid)"
+    )
+    suspend fun assignAcceptedQuoteWorker(jobId: String, workerUid: String, workerName: String): Int
+
     @Query("UPDATE job_posts SET beforePhotoUrl = :beforeUrl, afterPhotoUrl = :afterUrl WHERE id = :jobId")
     suspend fun updateJobPhotos(jobId: String, beforeUrl: String?, afterUrl: String?)
 

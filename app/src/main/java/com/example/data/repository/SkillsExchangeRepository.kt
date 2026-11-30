@@ -1508,6 +1508,21 @@ class SkillsExchangeRepository(
                     laborRate = quote.proposedRate,
                     laborHours = quote.proposedHours
                 )
+                // N2: assignment and pricing commit together. Accepting a quote IS hiring the worker
+                // who submitted it: the worker is told "your quote has been accepted", so the job
+                // must record them as the assigned provider in the same transaction. It previously
+                // did not, and `getJobsVisibleTo` keys on `assignedProviderUid`, so a hired worker
+                // could never see the job they had just been hired for.
+                //
+                // `quote.workerId` is a Firebase UID, not a catalogue id -- see the DAO contract.
+                val workerUid = resolveAuthoritativeUid(quote.workerId)
+                if (workerUid != null) {
+                    db.jobPostDao().assignAcceptedQuoteWorker(
+                        jobId = jobId,
+                        workerUid = workerUid,
+                        workerName = quote.workerName
+                    )
+                }
             }
             true
         }
