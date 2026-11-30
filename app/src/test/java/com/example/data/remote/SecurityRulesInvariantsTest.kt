@@ -177,6 +177,14 @@ class SecurityRulesInvariantsTest {
         val editableFunction = block(firestore, "function isProviderSelfEditable()")
         assertFalse("isActivated is server-owned", editableFunction.contains("\"isActivated\""))
         assertFalse("kycStatus is server-owned", editableFunction.contains("\"kycStatus\""))
+        assertFalse("dispatchPhone is server-owned", editableFunction.contains("\"dispatchPhone\""))
+
+        // The allowlist must stay a superset of the client payload, or the app's own catalogue sync
+        // is denied. `id` was missing once and CI caught it; assert it is covered explicitly.
+        assertTrue(
+            "id is written by syncProviderToFirestore and must be allowed",
+            editableFunction.contains("'id'")
+        )
     }
 
     @Test
