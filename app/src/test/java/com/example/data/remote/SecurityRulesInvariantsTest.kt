@@ -178,6 +178,9 @@ class SecurityRulesInvariantsTest {
         assertFalse("isActivated is server-owned", editableFunction.contains("\"isActivated\""))
         assertFalse("kycStatus is server-owned", editableFunction.contains("\"kycStatus\""))
         assertFalse("dispatchPhone is server-owned", editableFunction.contains("\"dispatchPhone\""))
+        // `jobAlertDispatch` reads dispatchTopic to choose which SMS topic a worker's alerts go to.
+        // It was briefly allowlisted by mistake; it must never be.
+        assertFalse("dispatchTopic is server-owned", editableFunction.contains("\"dispatchTopic\""))
 
         // The allowlist must stay a superset of the client payload, or the app's own catalogue sync
         // is denied. `id` was missing once and CI caught it; assert it is covered explicitly.
