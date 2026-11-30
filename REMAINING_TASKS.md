@@ -136,6 +136,26 @@ implements it is quoted above with a file and line reference.*
 These are **not** in the original 19 tasks and are not covered by them. They were found while
 verifying the list above. Each is a defect that would affect real users or real money.
 
+**Every defect-level finding N1–N11 and N13 is now fixed.** What remains is not a code defect except
+N12, but it still blocks: the rules are written, tested and deployed by a pipeline that has never
+run, because the service account does not exist yet.
+
+| Finding | Was | Now |
+|---|---|---|
+| N1 | An accepted quote never became the job's price. | Pricing and status commit in one transaction. |
+| N2 | A hired worker could not see the job they were hired for. | Assignment commits with the pricing write. |
+| N3 | The provider browse feed was permanently empty (0 of 8 visible). | 8 of 8. |
+| N4 | No live status value could enter the state machine. | One legal, owner-authorised edge per tap. |
+| N5 | `worker_kyc` create was unconstrained. | Guarded, and now actually executed. |
+| N6 | An approved worker could never reach the dashboard. | The admin's grants are read and applied. |
+| N7 | Every job carried a stranger's MoMo number as its payer. | The resident's own number; the constant is retired by identity. |
+| N8 | The `job_quotes` update rule allowed only no-ops. | Dead branch removed; six emulator tests pin it. |
+| N9 | No deploy pipeline, so the rules never reached the project. | Pipeline written — **needs the owner's service account**. |
+| N10 | New-job SMS alerts could never reach a worker. | Activation-gated, district-addressed, quoted in UGX. |
+| N11 | Abandoned offline work was invisible. | Surfaced in the banner, separate from "still waiting". |
+| N12 | No JDK locally. | **Still true** — Android claims are CI-verified, not local. |
+| N13 | Root `google-services.json` broke hygiene checks. | Removed. |
+
 | # | Item | Why it blocks production | Evidence |
 |---|---|---|---|
 | ~~**N1**~~ | ~~Accepted quote never becomes the job price~~ | **FIXED.** `respondToQuote` updated the quote row and told the worker "your quote has been accepted" while the job kept its original `grandTotal`, which is what `EscrowAndProofSheet` charges: a worker quoting 400,000 on a 250,000 job was paid out of a 250,000 escrow. The accepted total is now written to `grandTotal`/`budget` together with its labour, materials and fee components, **in the same transaction as the status change**, so the quote can never be `ACCEPTED` with a stale price. A quote that cannot be split into consistent non-negative whole-shilling parts is refused (`QuoteAmountNeedsReview`) rather than silently charged at the old price. | `JobMoney.fromAcceptedQuote`; `AcceptedQuotePricingTest` (6 cases); `Repository.kt:1468-1500`; `Daos.kt:120-140` |
@@ -165,10 +185,13 @@ verifying the list above. Each is a defect that would affect real users or real 
 
 1. ~~**Fix N5**~~ — **done**, and now proven by an executing rules suite rather than by reading.
 2. ~~Fix N2~~ — **done**; assignment and pricing now commit together when a quote is accepted.
-3. **Fix N3/N4** — the browse feed is empty and the state machine is unreachable.
+3. ~~**Fix N3/N4**~~ — **done**; the feed shows 8 of 8 seeded providers and the board walks one
+   legal, owner-authorised edge per tap.
 4. **Deploy the rules (N9)** — a rules file that is never deployed protects nothing. This is now the
-   highest-value item left: the rules compile and pass their tests, so deploying them is a
-   deploy-pipeline problem, not a correctness one.
+   **only** item between this codebase and a defensible production posture: the rules compile and
+   pass their emulator suite, and `.github/workflows/deploy.yml` will ship them on the next `main`
+   push — the moment someone creates the `FIREBASE_SERVICE_ACCOUNT` secret. Until then nothing this
+   repo does reaches the live project.
 ~~5. Remove the root `google-services.json` (N13)~~ — **done at `fc78372`**.
 
 ---
