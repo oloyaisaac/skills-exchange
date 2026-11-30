@@ -522,16 +522,26 @@ data class GuarantorEntity(
 data class UserProfileEntity(
     @PrimaryKey val id: String = "user_default_me",
     var phoneNumber: String = "",
-    var fullName: String = "Sarah Namukasa",
-    var district: String = "Sunnyside",
+    // F-3.1: a demo person's name and district were the defaults here, so an account that had not
+    // finished onboarding presented as a real-looking identity. Empty is the honest value; the UI
+    // already falls back to initials and prompts for the district.
+    var fullName: String = "",
+    var district: String = "",
     var initialRole: String = "CLIENT", // "CLIENT" or "WORKER"
     var currentActiveMode: String = "CLIENT", // "CLIENT" or "WORKER"
     var workerKycStatus: String = "NOT_APPLIED", // "NOT_APPLIED", "UNVERIFIED", "PENDING_REVIEW", "CHANGES_REQUIRED", "APPROVED", "REJECTED", "SUSPENDED"
     var isWorkerActivated: Boolean = false,
     var trainingCompleted: Boolean = false,
-    var nationalIdNumber: String = "UG-8829104-B",
-    var primarySkill: String? = "Electrical",
-    var additionalSkillsCsv: String = "Plumbing,Home Repair",
+    // N7 follow-up (F-3.1): these were demo-seed values ("UG-8829104-B", "Electrical",
+    // "Plumbing,Home Repair") sitting in the CONSTRUCTOR. Both paths that build a real profile --
+    // `resolveAuthenticatedProfile` and `FirebaseService.toUserProfileEntity` -- omit them, so every
+    // newly created or restored account silently inherited a stranger's national ID and a
+    // prefabricated skill list. Nothing uploads `nationalIdNumber`, which is why this was never a
+    // data breach; it is still wrong, and a pre-filled NIN is the kind of field a later feature
+    // would trust. Empty means "not provided", exactly as N7 established for `momoNumber`.
+    var nationalIdNumber: String = "",
+    var primarySkill: String? = null,
+    var additionalSkillsCsv: String = "",
     // REG-004: empty = no photo uploaded yet (UI falls back to initials).
     var avatarUrl: String = "",
     // REG-003: optional worker backup contact; empty strings = not set.
@@ -542,8 +552,14 @@ data class UserProfileEntity(
     // it. Empty means "not provided", which the UI can ask about; a constant means "wrong".
     var momoNumber: String = "",
     var momoProvider: String = "MTN_MOMO",
-    /** Legacy REAL value, not proven synchronized with the ledger. Never authorize cashouts with it. */
-    var walletBalanceDisplay: Double = 185.0,
+    /**
+     * Legacy REAL value, not proven synchronized with the ledger. Never authorize cashouts with it.
+     *
+     * F-3.1: the default was `185.0`, a demo balance that every new account inherited. It reads as
+     * money and is not money, so it now starts at zero. The ledger (`getWallet`) is the only
+     * authority for a balance and was always the only thing the cashout path consulted.
+     */
+    var walletBalanceDisplay: Double = 0.0,
     var latitude: Double? = null,
     var longitude: Double? = null,
     var address: String? = null,

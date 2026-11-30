@@ -45,6 +45,7 @@ import com.example.data.repository.SkillsExchangeRepository
 import com.example.util.AdminDisputeDecisions
 import com.example.util.AudioRecorderHelper
 import com.example.util.CurrencyRegion
+import com.example.util.DistrictVocabulary
 import com.example.util.DistanceUtil
 import com.example.util.LocalIds
 import com.example.util.ProfileValidators
@@ -882,7 +883,18 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         photos: List<String> = emptyList()
     ) {
         viewModelScope.launch {
+            // F-8.1: `filterState.district` starts as the literal "Current Location", a UI
+            // placeholder for "we have not resolved one yet". It was written straight into the job
+            // row, so a resident who never granted GPS and never picked a manual district posted a
+            // job whose district was the word "Current Location". Nothing downstream matches on it,
+            // so that job reached no provider and could not be corrected afterwards. A job without a
+            // real district is refused here, at the single write boundary, rather than persisted and
+            // silently undeliverable.
             val district = filterState.value.district
+            if (!DistrictVocabulary.isReal(district)) {
+                quickRequestError.value = "Choose your district before posting, so nearby workers can see this job."
+                return@launch
+            }
             val jobId = repository.addJobPost(
                 title = title,
                 category = category,

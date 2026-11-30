@@ -159,4 +159,41 @@ class AcceptedQuoteAssignmentN2Test {
         )
         assertEquals("worker_uid", db.jobPostDao().getJobById("job_hired")!!.assignedProviderUid)
     }
+
+    @Test
+    fun `the catalogue hire path records the canonical status, not the display label`() = runBlocking {
+        // F-10.3: `assignProvider` used to write the display string 'Accepted' straight into SQL,
+        // which neither the state machine nor `firestore.rules` recognises (both use
+        // ACCEPTED_FUNDED). The stored value must be the canonical one.
+        db.jobPostDao().insertJob(job("hire_status", status = "REQUESTED"))
+        db.jobPostDao().assignProvider(
+            jobId = "hire_status",
+            providerId = "prov_1",
+            workerUid = null,
+            providerName = "Elena Rostova",
+            status = "ACCEPTED_FUNDED",
+            escrowStatus = "DEPOSIT_PROMPTED"
+        )
+        val stored = db.jobPostDao().getJobById("hire_status")
+        assertEquals("ACCEPTED_FUNDED", stored?.status)
+        assertEquals("DEPOSIT_PROMPTED", stored?.escrowStatus)
+        assertEquals("prov_1", stored?.assignedProviderId)
+    }
+
+    @Test
+    fun `a resolved worker uid is persisted by the catalogue hire path`() = runBlocking {
+        // F-10.2: omitting assignedProviderUid made the job invisible to the worker, because
+        // getJobsVisibleTo keys "my assigned work" on that column.
+        db.jobPostDao().insertJob(job("hire_uid", status = "REQUESTED"))
+        db.jobPostDao().assignProvider(
+            jobId = "hire_uid",
+            providerId = "prov_1",
+            workerUid = "worker_firebase_uid",
+            providerName = "Elena Rostova",
+            status = "ACCEPTED_FUNDED",
+            escrowStatus = "DEPOSIT_PROMPTED"
+        )
+        val stored = db.jobPostDao().getJobById("hire_uid")
+        assertEquals("worker_firebase_uid", stored?.assignedProviderUid)
+    }
 }
