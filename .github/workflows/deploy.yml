@@ -13,8 +13,11 @@
 #   * Manual dispatch is available but must be pointed at a ref explicitly.
 #   * It re-runs the same verification CI already gates on, in this job, so a deployment can never
 #     ship something the checks would have rejected. It does not trust "CI was green earlier".
-#   * It only *checks* instead of deploying when the service-account secret is absent, and says so,
-#     rather than silently passing and leaving the rules undeployed again.
+#   * It only *checks* instead of deploying when the service-account secret is absent, and says so
+#     prominently (warning annotation + workflow summary + step name), rather than silently passing
+#     and leaving the rules undeployed again. This is deliberately NOT a job failure: the gap would
+#     otherwise paint `main` red on every push, and a real deploy failure would then be
+#     indistinguishable from it.
 #
 # Required repository configuration (one-time, by an owner):
 #   secret   FIREBASE_SERVICE_ACCOUNT       JSON key for a service account with the roles
@@ -159,17 +162,38 @@ jobs:
             --project "$(node -p "require('./.firebaserc').projects.default")" \
             --non-interactive --force
 
-      # A missing credential is a configuration gap, not a deploy failure, and it is already the
-      # expected state until an owner provisions the secret. It is reported here as an error so it is
-      # impossible to miss, and the job stops -- but it is deliberately NOT `failure()`, so the
-      # diagnostics step below cannot fire and overwrite the explanation with a git error.
+      # A missing credential is a CONFIGURATION GAP, not a deploy failure.
+      #
+      # This step used to `exit 1` to make the gap impossible to miss. The cost was measured and it
+      # was not worth it: `main` went red on every single push (four consecutive runs), so a real
+      # deploy failure — the only thing this workflow exists to catch — would have been
+      # indistinguishable from the known gap. A permanently red default branch trains people to
+      # ignore it, which is the opposite of the intent.
+      #
+      # The gap is still impossible to miss without failing the build: a warning annotation on the
+      # run, an explicit notice on the workflow summary page, the step name itself, and the job's
+      # own `deploy` output staying false. Nothing here can be mistaken for "deployed".
       - name: Report that nothing was deployed
         if: steps.credential.outputs.present != 'true'
         run: |
-          echo "::error::Deployment skipped: FIREBASE_SERVICE_ACCOUNT is not configured, so NOTHING was deployed."
-          echo "The security rules in this repository compile and pass their emulator suite, but they are NOT live on the project."
-          echo "An owner must add the secret described at the top of .github/workflows/deploy.yml; this job will then deploy automatically."
-          exit 1
+          {
+            echo "## Nothing was deployed"
+            echo ""
+            echo "\`FIREBASE_SERVICE_ACCOUNT\` is not configured, so this run deployed **nothing**."
+            echo ""
+            echo "The security rules in this repository compile and pass their emulator suite, but they"
+            echo "are **not live** on \`skills-exchange-f9189\`."
+            echo ""
+            echo "An owner must add the secret described at the top of \`.github/workflows/deploy.yml\`."
+            echo "Once it exists, the next push to \`main\` deploys automatically with no code change."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=Nothing deployed::FIREBASE_SERVICE_ACCOUNT is not configured, so NOTHING was deployed and the rules are NOT live."
+
+      - name: Note the configuration gap in the job summary
+        if: steps.credential.outputs.present != 'true'
+        run: |
+          echo "Deploy job outcome: skipped (configuration gap, not a failure)." >> "$GITHUB_STEP_SUMMARY"
+          echo "A real deploy failure still fails this job — see the diagnostics step below." >> "$GITHUB_STEP_SUMMARY"
 
       # Only reached when an actual deployment attempt failed: `cancelled()` keeps a superseded run
       # from pushing noise, and `credential.present` keeps the configuration gap out of this path.
