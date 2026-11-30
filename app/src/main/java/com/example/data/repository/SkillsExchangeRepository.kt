@@ -28,6 +28,7 @@ import com.example.util.JobMoney
 import com.example.util.JobStatusVocabulary
 import com.example.util.LocalIds
 import com.example.util.Money
+import com.example.util.ProfileValidators
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -511,6 +512,19 @@ class SkillsExchangeRepository(
     }
 
     /**
+     * N6: read the ADMIN-granted worker privileges (`worker_kyc.status`, `providers.isActivated`)
+     * for [userId] from the server.
+     *
+     * Read-only by design. The grants belong to the admin callables and `firestore.rules` forbids a
+     * client from writing them; this only makes the client able to SEE a decision that was already
+     * made. It fails closed for every unknown case and never returns `APPROVED` unless the server
+     * document says exactly that.
+     */
+    suspend fun fetchWorkerPrivilegesFromServer(userId: String): FirebaseService.WorkerPrivileges {
+        return firebaseService.fetchWorkerPrivileges(userId)
+    }
+
+    /**
      * C2-1: server-side phone lookup. NON-AUTHORITATIVE — retained for future migration work
      * only. It must never be used as an ownership gate: the authenticated Firebase UID is the
      * only identity allowed to own a profile or inherit privileged state.
@@ -571,9 +585,7 @@ class SkillsExchangeRepository(
      * a job with no provable owner can never be cancelled, edited or attributed, so creating it
      * would be worse than refusing it.
      *
-     * `postedByResident` remains a pure display string; it is never an ownership key. The
-     * hardcoded `momoPhoneNumber` below is left untouched — payment contact is a separate finding
-     * and changing it here would alter behaviour beyond F4's scope.
+     * `postedByResident` remains a pure display string; it is never an ownership key.
      */
 
     suspend fun addJobPost(
@@ -599,6 +611,17 @@ class SkillsExchangeRepository(
         // name/district, never "unknown"/"system"/a synthetic or anonymous id.
         val ownerUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
             ?: return null
+        // N7: the payment number is the RESIDENT'S OWN, never a constant.
+        //
+        // This used to hard-code "+256 772 198 420" on every job, and EscrowAndProofSheet pre-fills
+        // the pay-from field with job.momoPhoneNumber. A resident tapping through the payment sheet
+        // would have paid from a stranger's number, and the number travelled to Firestore with every
+        // job document. Reading it from the owner's profile means the field starts as the account
+        // that is actually signed in, and stays empty (never wrong) when no number is saved -- the
+        // sheet then asks for one.
+        val ownerMomoNumber = ProfileValidators.effectivePaymentNumber(
+            db.userProfileDao().getUserProfile(ownerUid).first()?.momoNumber.orEmpty()
+        )
         // This id is the Room primary key AND the Firestore document id (`jobs/<newJobId>`), so a
         // millisecond-only value let a second post in the same tick overwrite the first document.
         val newJobId = LocalIds.of("job")
@@ -654,7 +677,7 @@ class SkillsExchangeRepository(
             platformFee = platformFee,
             grandTotal = grandTotal,
             paymentChannel = "MTN_MOMO",
-            momoPhoneNumber = "+256 772 198 420",
+            momoPhoneNumber = ownerMomoNumber,
             escrowStatus = "QUOTE_PENDING",
             doorstepPin = randomDoorstepPin,
             jobType = jobType,
@@ -1498,6 +1521,21 @@ class SkillsExchangeRepository(
                     laborRate = quote.proposedRate,
                     laborHours = quote.proposedHours
                 )
+                // N2: assignment and pricing commit together. Accepting a quote IS hiring the worker
+                // who submitted it: the worker is told "your quote has been accepted", so the job
+                // must record them as the assigned provider in the same transaction. It previously
+                // did not, and `getJobsVisibleTo` keys on `assignedProviderUid`, so a hired worker
+                // could never see the job they had just been hired for.
+                //
+                // `quote.workerId` is a Firebase UID, not a catalogue id -- see the DAO contract.
+                val workerUid = resolveAuthoritativeUid(quote.workerId)
+                if (workerUid != null) {
+                    db.jobPostDao().assignAcceptedQuoteWorker(
+                        jobId = jobId,
+                        workerUid = workerUid,
+                        workerName = quote.workerName
+                    )
+                }
             }
             true
         }
@@ -1543,6 +1581,27 @@ class SkillsExchangeRepository(
 
     fun getPendingActions(): Flow<List<PendingActionEntity>> {
         return db.pendingActionDao().getPendingActions()
+    }
+
+    /**
+     * N11: the work that was abandoned, not the work still waiting.
+     *
+     * A queued action that exhausts its retries is dead-lettered as `FAILED`, and until now nothing
+     * could read that status: every query filtered on `PENDING`, so an action could be given up on
+     * with no screen, banner or message ever mentioning it. Exposing the rows is what lets the app
+     * tell the user their action will not happen on its own.
+     */
+    fun getFailedActions(): Flow<List<PendingActionEntity>> {
+        return db.pendingActionDao().getFailedActions()
+    }
+
+    /**
+     * N11: discard a dead letter the user has acknowledged. Returns false when nothing was deleted,
+     * which is the honest answer for an unknown id or a row that is not actually `FAILED` -- the
+     * DAO's `AND status = 'FAILED'` means this can never delete work that may still be executed.
+     */
+    suspend fun discardFailedAction(actionId: String): Boolean {
+        return db.pendingActionDao().discardFailedAction(actionId) == 1
     }
 
     /**
@@ -2058,7 +2117,9 @@ class SkillsExchangeRepository(
                 beforePhotoUrl = "img_before_leak",
                 afterPhotoUrl = "img_after_repair",
                 paymentChannel = "MTN_MOMO",
-                momoPhoneNumber = "+256 772 198 420",
+                // Demo data. Not a live resident's number: sample numbers use the 700 000 xxx range
+                // reserved for examples, so a seeded job can never point a payment at a real person.
+                momoPhoneNumber = "+256 700 000 001",
                 escrowStatus = "FUNDS_LOCKED_IN_ESCROW"
             ),
             JobPostEntity(
@@ -3150,7 +3211,10 @@ class SkillsExchangeRepository(
             retryScheduled = mirror.retryScheduled,
             abandoned = mirror.abandoned + unsupportedAbandoned,
             unsupported = unsupported,
-            remaining = db.pendingActionDao().countPendingActions()
+            remaining = db.pendingActionDao().countPendingActions(),
+            // N11: counted after the loop, so it includes this pass's dead letters as well as any
+            // left over from earlier drains.
+            failedTotal = db.pendingActionDao().countFailedActions()
         )
     }
 
@@ -3161,10 +3225,20 @@ class SkillsExchangeRepository(
         val retryScheduled: Int = 0,
         val abandoned: Int = 0,
         val unsupported: Int = 0,
-        val remaining: Int = 0
+        val remaining: Int = 0,
+        /**
+         * N11: how many actions are sitting dead-lettered, across all earlier drains too -- not just
+         * the ones abandoned in this pass. `abandoned` alone would forget yesterday's losses when a
+         * later drain found nothing to do, and the banner would fall silent while the rows remained.
+         */
+        val failedTotal: Int = 0
     ) {
         val didNothing: Boolean
-            get() = attempted == 0 && unsupported == 0 && remaining == 0
+            get() = attempted == 0 && unsupported == 0 && remaining == 0 && failedTotal == 0
+
+        /** True when the user has lost queued work that only they can now act on. */
+        val hasAbandonedWork: Boolean
+            get() = failedTotal > 0
     }
 
     // ==================== AUDIT-W-CASHOUT: WORKER WALLET CASHOUT ====================

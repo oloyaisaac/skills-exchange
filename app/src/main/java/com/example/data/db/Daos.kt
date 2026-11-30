@@ -136,6 +136,29 @@ interface JobPostDao {
         laborHours: Double
     )
 
+    /**
+     * N2: assign the worker whose QUOTE the resident just accepted.
+     *
+     * `assignedProviderUid` is the canonical authorization identity (H7 / AUDIT-A-SOS) and the key
+     * `getJobsVisibleTo` uses, so leaving it NULL meant the hired worker could never see the job they
+     * had been hired for: `hireProviderForJob` writes it, but the quote-acceptance path — the one
+     * that actually prices the job and notifies the worker — did not. Both now write it.
+     *
+     * `quote.workerId` IS a Firebase UID (set from `resolveAuthoritativeUid` in `submitQuote`), so
+     * it can be copied directly. `assignedProviderId` is a catalogue id and is deliberately left
+     * alone here: a UID and a catalogue id are different identity classes and joining them would
+     * reintroduce the identity-semantics bug that field exists to prevent.
+     *
+     * Only NULL-owner rows and rows with no existing assignment are touched; a job that is already
+     * assigned to a different worker must not be silently reassigned by accepting a stale quote.
+     */
+    @Query(
+        "UPDATE job_posts SET assignedProviderUid = :workerUid, assignedProviderName = :workerName " +
+            "WHERE id = :jobId AND (assignedProviderUid IS NULL OR assignedProviderUid = '' " +
+            "OR assignedProviderUid = :workerUid)"
+    )
+    suspend fun assignAcceptedQuoteWorker(jobId: String, workerUid: String, workerName: String): Int
+
     @Query("UPDATE job_posts SET beforePhotoUrl = :beforeUrl, afterPhotoUrl = :afterUrl WHERE id = :jobId")
     suspend fun updateJobPhotos(jobId: String, beforeUrl: String?, afterUrl: String?)
 
@@ -259,6 +282,31 @@ interface PendingActionDao {
 
     @Query("SELECT COUNT(*) FROM pending_actions WHERE status = 'PENDING'")
     suspend fun countPendingActions(): Int
+
+    /**
+     * N11: the dead-letter list.
+     *
+     * Rows are dead-lettered as `FAILED` when they exhaust their retries, but NO query could read
+     * that status — `getPendingActions` and `getPendingActionsList` both filter on `'PENDING'`, and
+     * the count did too. The rows were therefore write-only: queued work was abandoned in place,
+     * invisible to the user and to every screen, while the banner said "0 queued". Bounded, like
+     * every other list query in this DAO.
+     */
+    @Query("SELECT * FROM pending_actions WHERE status = 'FAILED' ORDER BY createdAt ASC LIMIT 100")
+    fun getFailedActions(): Flow<List<PendingActionEntity>>
+
+    /** N11: how much work was abandoned, so the UI can say so instead of implying nothing was lost. */
+    @Query("SELECT COUNT(*) FROM pending_actions WHERE status = 'FAILED'")
+    suspend fun countFailedActions(): Int
+
+    /**
+     * N11: discard one dead letter the user has been told about.
+     *
+     * Deliberately scoped to `FAILED`: this can never delete queued work that is still going to be
+     * executed, so acknowledging a failure cannot lose an action that might yet succeed.
+     */
+    @Query("DELETE FROM pending_actions WHERE id = :id AND status = 'FAILED'")
+    suspend fun discardFailedAction(id: String): Int
 
     @Query("DELETE FROM pending_actions")
     suspend fun clearAll()

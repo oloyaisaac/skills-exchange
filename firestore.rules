@@ -215,16 +215,22 @@ service cloud.firestore {
         && request.resource.data.proposedHours > 0
         && request.resource.data.totalQuoteMinor is number
         && request.resource.data.totalQuoteMinor > 0;
-      allow update: if isAuthenticated() && (
-        // Allowlist: only explicitly permitted fields may be updated on a PENDING quote.
-        // Workers may not change any quote fields — the allowed set is empty.
-        // hasOnly([]) returns true only when no keys were affected (no field changes).
-        (resource.data.status == 'PENDING'
-          && request.resource.data.workerId == request.auth.uid
-          && resource.data.workerId == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([]))
-          || isAdmin()
-      );
+      // N8: this branch used to read `hasOnly([])`, which is true only when NO field changed at
+      // all. It therefore allowed exactly the writes that do nothing and denied every real edit --
+      // the opposite of what its own comment claimed, so the "allowlist" protected nothing.
+      //
+      // There is no client-side quote edit to allow: nothing in the app or the functions writes
+      // `job_quotes` (the client keeps quotes in Room; the resident's decision goes through the
+      // repository, and the worker can only create or delete). `WITHDRAWN` exists in the status
+      // vocabulary but no action produces it, so permitting it here would be inventing a write path
+      // to make an empty rule observable. The branch is therefore removed outright rather than
+      // widened: clients cannot update a quote, and the admin override is kept because admins
+      // genuinely do resolve disputes and abuse reports.
+      //
+      // A rule that cannot be exercised is not a guard; the accompanying emulator tests assert both
+      // halves (client update denied, admin update allowed) so this cannot silently regress to a
+      // no-op that looks permissive.
+      allow update: if isAdmin();
       allow delete: if isAdmin() || (isAuthenticated() && resource.data.workerId == request.auth.uid && hasFreshAuth());
     }
 

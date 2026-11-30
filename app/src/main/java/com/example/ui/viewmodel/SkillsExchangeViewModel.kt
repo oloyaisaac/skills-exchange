@@ -216,6 +216,19 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         MutableStateFlow(com.example.data.repository.SkillsExchangeRepository.PendingDrainReport())
 
     /**
+     * N11: queued actions that were given up on and will never run by themselves.
+     *
+     * Dead-lettered rows are a data-loss event, not a status detail: the user's action was accepted
+     * offline, retried to exhaustion and then abandoned. Nothing surfaced it before -- the banner
+     * counted only `PENDING`, so it showed "0 queued" while the app still held the failed rows. This
+     * is published separately so the banner can say the work was lost rather than imply all is well.
+     */
+    val failedActionCount = MutableStateFlow(0)
+
+    /** N11: the failed actions themselves, so a screen can list what was lost and let it be cleared. */
+    val failedActions = MutableStateFlow<List<com.example.data.db.PendingActionEntity>>(emptyList())
+
+    /**
      * STEP 0 (offline queue data-loss fix): single-flight guard for [flushPendingActions].
      * Reconnect events must never run overlapping flushes against the same Room queue.
      * `tryLock` semantics are used at the call site so a second trigger is skipped,
@@ -445,6 +458,24 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                                 ?: if (userRoleMode.value == "Offer Skills") "WORKER" else "CLIENT"
                         } else "CLIENT"
                     ).also { repository.saveUserProfile(it) }
+
+                // N6: apply the admin's decisions from the server onto this worker's own row.
+                //
+                // Without this, an approved worker was still refused the dashboard: `isWorkerAuthorized`
+                // requires `workerKycStatus == "APPROVED"` and `isWorkerActivated == true`, and nothing
+                // in the app ever wrote either. Both grants already existed server-side and were
+                // already written by admin callables; nothing read them back.
+                //
+                // Only ever UPGRADES on an explicit server value, and only for the authenticated uid's
+                // own row. A failed or offline read leaves the local values untouched (fail closed),
+                // which is what the surrounding restore already does for every other privileged field.
+                val workerRow = resolveWorkerPrivileges(
+                    row = restoredProfile,
+                    privileges = repository.fetchWorkerPrivilegesFromServer(authoritativeUid)
+                )
+                if (workerRow != restoredProfile) {
+                    repository.saveUserProfile(workerRow)
+                }
 
                 // C2-2 Fix #2 (F2): the restore is only "signed in" with the Firebase UID as the
                 // identity; the values below all come from the UID-keyed profile.
@@ -2890,6 +2921,29 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * publishes what is left, so the banner can say how much is waiting instead of the app quietly
      * holding work forever. A [Mutex] single-flight guard keeps reconnect triggers from overlapping.
      */
+    /**
+     * N11: clear one dead letter after the user has been told about it.
+     *
+     * Only `FAILED` rows can be discarded (the DAO scopes the delete), so acknowledging a loss can
+     * never remove work that might still be executed.
+     */
+    fun discardFailedAction(actionId: String) {
+        viewModelScope.launch {
+            try {
+                if (repository.discardFailedAction(actionId)) {
+                    // One read for both, so the count and the list can never disagree.
+                    val remaining = repository.getFailedActions().first()
+                    failedActions.value = remaining
+                    failedActionCount.value = remaining.size
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e("SkillsExchangeViewModel", "failed-action discard failed", error)
+            }
+        }
+    }
+
     fun flushPendingActions() {
         viewModelScope.launch {
             if (!flushMutex.tryLock()) return@launch
@@ -2897,6 +2951,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 val report = repository.drainPendingActionQueue()
                 pendingActionCount.value = report.remaining
                 lastDrainReport.value = report
+                // N11: publish the abandoned count too. Reporting only `remaining` is what let the
+                // app show "0 queued" while silently holding work it had already given up on.
+                val failed = repository.getFailedActions().first()
+                failedActions.value = failed
+                // Prefer the live row count: `failedTotal` was counted inside the drain, and a row
+                // could have been discarded from another screen between then and now.
+                failedActionCount.value = failed.size
                 if (!report.didNothing) {
                     android.util.Log.d(
                         "SkillsExchangeViewModel",
@@ -3364,6 +3425,32 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
          * or `NOT_APPLIED` (CLIENT), `isWorkerActivated = false`, `trainingCompleted = false`; the
          * admin-approved `worker_kyc/{uid}` record remains the gate (see [isWorkerAuthorized]).
          */
+        /**
+         * N6: merge the server's admin-granted worker privileges into the restored row.
+         *
+         * Only `workerKycStatus` and `isWorkerActivated` are touched, and only in the UPGRADE
+         * direction: the local row already fails closed (new and restored identities are
+         * `UNVERIFIED` / `false`), so the only reachable change is the one the admin actually made.
+         * A row that does not belong to [privileges]' owner, or an already-granted row, is returned
+         * unchanged -- this never revokes state the surrounding restore decided to keep, and never
+         * manufactures a grant.
+         *
+         * Deliberately pure: the decision is testable without Firebase, and the caller decides
+         * whether to persist it.
+         */
+        fun resolveWorkerPrivileges(
+            row: UserProfileEntity,
+            privileges: FirebaseService.WorkerPrivileges
+        ): UserProfileEntity {
+            if (row.id.isBlank() || row.id == DEMO_PROFILE_ID) return row
+            // The server's answer already collapses anything that is not exactly APPROVED, so this
+            // only has to guard against a locally-held grant being downgraded by a failed read.
+            val kyc = if (privileges.kycStatus == "APPROVED") "APPROVED" else row.workerKycStatus
+            val activated = row.isWorkerActivated || privileges.isActivated
+            if (kyc == row.workerKycStatus && activated == row.isWorkerActivated) return row
+            return row.copy(workerKycStatus = kyc, isWorkerActivated = activated)
+        }
+
         fun resolveAuthenticatedProfile(
             authenticatedUid: String,
             existing: UserProfileEntity?,

@@ -1,0 +1,178 @@
+# N9: deploy the security rules, indexes and Cloud Functions to Firebase.
+#
+# Why this exists: `firebase.json` has declared the targets all along, but nothing in the repository
+# ever ran `firebase deploy`. CI compiled the functions and executed both rule suites against the
+# emulator, and the hardened `firestore.rules` — the file that stops a user granting themselves KYC
+# approval — was never applied to any project. A rules file that is never deployed protects nothing.
+# (A non-compiling rules file also cannot be deployed, which is how that defect stayed invisible: see
+# PR #60, `const` / `is array` in firestore.rules.)
+#
+# This workflow is deliberately conservative:
+#
+#   * `main` only. A pull request never deploys, and nor does any other branch.
+#   * Manual dispatch is available but must be pointed at a ref explicitly.
+#   * It re-runs the same verification CI already gates on, in this job, so a deployment can never
+#     ship something the checks would have rejected. It does not trust "CI was green earlier".
+#   * It only *checks* instead of deploying when the service-account secret is absent, and says so,
+#     rather than silently passing and leaving the rules undeployed again.
+#
+# Required repository configuration (one-time, by an owner):
+#   secret   FIREBASE_SERVICE_ACCOUNT       JSON key for a service account with the roles
+#                                           "Firebase Rules Admin", "Cloud Functions Admin",
+#                                           "Service Account User" and "Cloud Datastore Index Admin"
+#                                           on project skills-exchange-f9189.
+#   secret   GEMINI_API_KEY                 the transcription key (functions define it as a secret)
+#   secret   AFRICASTALKING_API_KEY         optional: SMS dispatch
+#   secret   AFRICASTALKING_USERNAME        optional: SMS dispatch
+#
+# The project id comes from `.firebaserc` (`skills-exchange-f9189`), by design, so the deployed target
+# is reviewable in the repository rather than hidden in CI settings.
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Ref to deploy (must be a commit already on main)"
+        required: true
+        type: string
+
+# Never let two deployments race: two concurrent `firebase deploy` runs on the same project can
+# interleave rules and functions and leave the project in a mixed state.
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify before deploying
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # The rules must COMPILE before anything is shipped. N9 existed partly because the rules had
+      # never been applied, and they could not have been applied because they did not parse; this
+      # gate makes that failure mode impossible to reintroduce silently.
+      - name: Rules compile and their suite passes
+        run: |
+          set -euo pipefail
+          npm ci --prefix rules-test
+          npm install --no-save --no-audit --no-fund firebase-tools@13
+          npx firebase emulators:exec --config firebase.json --only firestore \
+            --project demo-skills-exchange "npm --prefix rules-test test"
+
+      - name: Storage rules structural check
+        run: node rules-test/storage.rules.check.mjs
+
+      - name: Functions build and their tests pass
+        run: |
+          set -euo pipefail
+          npm ci --prefix functions
+          npm --prefix functions run build
+          npm --prefix functions test
+
+  deploy:
+    name: Deploy rules, indexes and functions
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # A ref that is not on main must never be deployed, even by manual dispatch: the dispatch input
+      # is user-supplied and this is the one gate that cannot be skipped.
+      - name: Refuse to deploy anything not reachable from main
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin main
+          target="${{ github.event.inputs.ref || github.sha }}"
+          if ! git merge-base --is-ancestor "$target" FETCH_HEAD; then
+            echo "::error::$target is not on main; refusing to deploy"
+            exit 1
+          fi
+          echo "deploying $target (reachable from main)"
+
+      - name: Check the deploy credential is configured
+        id: credential
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "${SERVICE_ACCOUNT:-}" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::FIREBASE_SERVICE_ACCOUNT is not set, so nothing was deployed. The rules in this repository are NOT currently live. See the header of .github/workflows/deploy.yml for the service-account roles required."
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install firebase-tools
+        if: steps.credential.outputs.present == 'true'
+        run: npm install --no-save --no-audit --no-fund firebase-tools@13
+
+      - name: Prepare functions and secrets
+        if: steps.credential.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          npm ci --prefix functions
+          npm --prefix functions run build
+
+      - name: Deploy
+        if: steps.credential.outputs.present == 'true'
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ github.workspace }}/.firebase-service-account.json
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          # Written to a file outside version control and deleted in a trap, so the key cannot leak
+          # into later steps, artefacts or logs.
+          umask 077
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+
+          # Rules and indexes first: if the function deploy fails afterwards, the security boundary is
+          # already the hardened one rather than the stale one.
+          npx firebase deploy --only firestore:rules,firestore:indexes,storage \
+            --project "$(node -p "require('./.firebaserc').projects.default")" --non-interactive
+
+          npx firebase deploy --only functions \
+            --project "$(node -p "require('./.firebaserc').projects.default")" \
+            --non-interactive --force
+
+      - name: Report that nothing was deployed
+        if: steps.credential.outputs.present != 'true'
+        run: |
+          echo "::error::Deployment skipped: FIREBASE_SERVICE_ACCOUNT is not configured."
+          echo "The security rules on main compile and pass their tests, but they are not live."
+          exit 1
+
+      - name: Publish deploy diagnostics on failure
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        run: |
+          # Same channel CI uses: this sandbox cannot read Actions log blobs, so a failure must leave
+          # a readable record on the `ci-logs` branch.
+          mkdir -p ci-logs
+          {
+            printf 'run: %s\ncommit: %s\nsource: deploy\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"
+          } > ci-logs/deploy.README.txt
+          git config user.email "ci@users.noreply.github.com"
+          git config user.name "CI diagnostics"
+          git checkout --orphan ci-logs-deploy
+          git add -f ci-logs
+          git commit -m "ci: deploy diagnostics for $GITHUB_SHA"
+          git push -f origin HEAD:ci-logs

@@ -370,7 +370,14 @@ fun MainScreen(
         ) {
             // Real-Time Offline Network Indicator
             val queuedActions by viewModel.pendingActionCount.collectAsStateWithLifecycle()
-            OfflineStatusBar(isOnline = isOnline, queuedActions = queuedActions)
+            // N11: work that exhausted its retries. Shown separately from the queued count so the
+            // banner can say it will not happen on its own instead of implying it is still waiting.
+            val failedActions by viewModel.failedActionCount.collectAsStateWithLifecycle()
+            OfflineStatusBar(
+                isOnline = isOnline,
+                queuedActions = queuedActions,
+                failedActions = failedActions
+            )
 
             // Automatic GPS Geolocation Soft Banner / Pre-Prompt
             GpsLocationBanner(

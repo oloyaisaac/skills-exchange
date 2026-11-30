@@ -1829,6 +1829,64 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * N6: the two admin-controlled privileges the worker dashboard requires, read from the server.
+     *
+     * `isWorkerAuthorized` requires `workerKycStatus == "APPROVED"` and `isWorkerActivated == true`,
+     * and NEITHER had a writer anywhere in the app: `workerKycStatus` is only ever set to
+     * `UNVERIFIED`/`NOT_APPLIED`/`SUBMITTED`, and no code set `isWorkerActivated` to true at all.
+     * The two server-side sources already existed and were already being written by admin
+     * callables -- `worker_kyc/{uid}.status` (by `reviewWorkerApplication`) and
+     * `providers/{uid}.isActivated` (by `setWorkerActivationStatus`) -- but no client code ever
+     * read them, so an approved, activated worker still failed two of the six dashboard gates.
+     *
+     * This READS the server's decision; it never invents one. Both fields default to the
+     * fail-closed value, and a missing document, a missing field, a network error or an unexpected
+     * type all leave the privilege NOT granted. `firestore.rules` permits the owner to read the
+     * `worker_kyc` document (`isDocOwner`) and any authenticated user to read `providers`, so this
+     * needs no rule change and cannot read anyone else's KYC.
+     */
+    suspend fun fetchWorkerPrivileges(userId: String): WorkerPrivileges {
+        // Fail closed when unauthenticated or offline: absence of evidence is not approval.
+        val db = firestore ?: return WorkerPrivileges.NONE
+        if (userId.isBlank()) return WorkerPrivileges.NONE
+
+        val kycStatus = try {
+            val doc = db.collection("worker_kyc").document(userId).get().await()
+            if (doc.exists()) doc.getString("status")?.trim().orEmpty() else ""
+        } catch (e: Exception) {
+            Log.d("FirebaseService", "Fetch worker KYC status error: ${e.message}")
+            ""
+        }
+
+        val activated = try {
+            val doc = db.collection("providers").document(userId).get().await()
+            if (doc.exists()) doc.getBoolean("isActivated") == true else false
+        } catch (e: Exception) {
+            Log.d("FirebaseService", "Fetch worker activation error: ${e.message}")
+            false
+        }
+
+        return WorkerPrivileges(
+            // Only the exact server-approved value unlocks the gate; anything else stays unverified.
+            kycStatus = if (kycStatus == "APPROVED") "APPROVED" else "UNVERIFIED",
+            isActivated = activated
+        )
+    }
+
+    /**
+     * The server's answer to "may this worker use the worker dashboard?".
+     *
+     * Deliberately a pair of raw facts rather than a boolean: the caller decides how to merge them
+     * into the local row, and a test can assert each half independently.
+     */
+    data class WorkerPrivileges(val kycStatus: String, val isActivated: Boolean) {
+        companion object {
+            /** Nothing granted. The default for every unauthenticated, offline or unknown case. */
+            val NONE = WorkerPrivileges(kycStatus = "UNVERIFIED", isActivated = false)
+        }
+    }
+
+    /**
      * Maps a `users/{uid}` document to a local profile row.
      *
      * Worker privileges deliberately fail closed: `workerKycStatus` is reset to
