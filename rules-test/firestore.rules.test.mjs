@@ -36,6 +36,7 @@ const ADMIN = "admin_uid";
 const JOB = "job_completed";     // COMPLETED, proof submitted: the escrow-forgery scenario
 const JOB_LIVE = "job_live";     // ACCEPTED_FUNDED: the provider's own progress scenario
 const JOB_REQUEST = "job_request"; // REQUESTED: the owner's own pricing scenario
+const QUOTE = "quote_1";         // N8: a PENDING quote owned by WORKER
 
 let env;
 
@@ -101,6 +102,16 @@ test.beforeEach(async () => {
     await setDoc(doc(db, "reconciliation_cases", "case1"), { status: "AWAITING_EVIDENCE", openedBy: ADMIN });
     await setDoc(doc(db, "reconciliation_cases", "case1", "evidence_fingerprints", "e1"), { sha256: "a".repeat(64) });
     await setDoc(doc(db, "jobs", JOB, "messages", "m1"), { senderId: OWNER, senderName: "Owner", body: "hi" });
+    // N8: a PENDING quote on the live job, submitted by WORKER.
+    await setDoc(doc(db, "job_quotes", QUOTE), {
+      jobId: JOB_LIVE,
+      workerId: WORKER,
+      workerName: "Worker",
+      proposedRate: 20000,
+      proposedHours: 2,
+      totalQuoteMinor: 40000,
+      status: "PENDING",
+    });
   });
 });
 
@@ -553,4 +564,58 @@ test("guarantor intake audit is operator evidence, never client data", async () 
   await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "guarantor_intake_audit", "a1")));
   await assertFails(getDoc(doc(as(WORKER, freshAuth()), "guarantor_intake_audit", "a1")));
   await assertFails(setDoc(doc(as(WORKER, freshAuth()), "guarantor_intake_audit", "forged"), { accepted: true }));
+});
+
+// ---- N8: the job_quotes update rule -------------------------------------------------------
+
+test("N8: a client cannot edit the priced terms of a pending quote", async () => {
+  // The rule used to be `hasOnly([])`: true only when nothing changed, so it allowed the no-op and
+  // denied real edits. Widening it must not mean letting a worker rewrite their own price.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "job_quotes", QUOTE), { totalQuoteMinor: 1 })
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER), "job_quotes", QUOTE), { proposedRate: 1, proposedHours: 1 })
+  );
+});
+
+test("N8: a client cannot decide their own quote", async () => {
+  // Accepting or rejecting is the resident's decision, and it is made through the repository
+  // (server-side). A worker must not be able to mark their quote ACCEPTED.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "job_quotes", QUOTE), { status: "ACCEPTED" })
+  );
+});
+
+test("N8: a no-op update is denied, which is exactly what the old rule allowed", async () => {
+  // `hasOnly([])` was true here and false for every real edit — the inverse of an allowlist. The
+  // no-op must be refused too, so that "the rule permits only nothing" can never come back.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "job_quotes", QUOTE), { workerName: "Worker" })
+  );
+});
+
+test("N8: the resident cannot rewrite a worker's quote", async () => {
+  await assertFails(
+    updateDoc(doc(as(OWNER, freshAuth()), "job_quotes", QUOTE), { totalQuoteMinor: 1 })
+  );
+});
+
+test("N8: an unrelated account cannot touch the quote at all", async () => {
+  await assertFails(
+    updateDoc(doc(as(STRANGER), "job_quotes", QUOTE), { status: "REJECTED" })
+  );
+});
+
+test("N8: an admin may still resolve a quote", async () => {
+  // Admins genuinely resolve disputes and abuse reports, so the override is kept and pinned.
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "job_quotes", QUOTE), { status: "REJECTED" })
+  );
+});
+
+test("N8: a worker may still delete their own quote with fresh auth", async () => {
+  await assertSucceeds(
+    deleteDoc(doc(as(WORKER, freshAuth()), "job_quotes", QUOTE))
+  );
 });
