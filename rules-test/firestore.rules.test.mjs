@@ -780,3 +780,84 @@ test("a merged catalogue sync leaves the server-owned fields untouched", async (
     assert.equal(snap.data().isActivated, false, "a catalogue sync must not clear a suspension");
   });
 });
+
+// ---- sosIncidents: either party may raise, so "the raiser is a party" is the rule ----------
+
+test("a WORKER may raise an SOS and the mirror is accepted", async () => {
+  // This is the case that was broken: `postedByUid` carries the JOB OWNER, so the old
+  // `postedByUid == request.auth.uid` create rule denied the worker's alarm and queued it for
+  // retry forever -- and the worker is the likeliest person to press the panic button.
+  await assertSucceeds(
+    setDoc(doc(as(WORKER), "sosIncidents", "sos_worker"), {
+      postedByUid: OWNER,
+      jobOwnerUid: OWNER,
+      jobId: JOB_LIVE,
+      status: "ACTIVE",
+      assignedProviderUid: WORKER,
+    })
+  );
+});
+
+test("a STRANGER cannot raise an SOS on someone else's job", async () => {
+  await assertFails(
+    setDoc(doc(as(STRANGER), "sosIncidents", "sos_foreign"), {
+      postedByUid: OWNER,
+      jobId: JOB_LIVE,
+      status: "ACTIVE",
+    })
+  );
+});
+
+test("an SOS cannot be mirrored against a job that does not exist", async () => {
+  await assertFails(
+    setDoc(doc(as(WORKER), "sosIncidents", "sos_none"), {
+      postedByUid: OWNER,
+      jobId: "job_that_does_not_exist",
+      status: "ACTIVE",
+    })
+  );
+});
+
+test("either party of the job can read its incident, a stranger cannot", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "sosIncidents", "sos_worker"), {
+      postedByUid: OWNER, jobOwnerUid: OWNER, jobId: JOB_LIVE, status: "ACTIVE",
+      assignedProviderUid: WORKER,
+    });
+    await setDoc(doc(context.firestore(), "sosIncidents", "sos_owner"), {
+      postedByUid: OWNER, jobOwnerUid: OWNER, jobId: JOB_LIVE, status: "ACTIVE",
+      assignedProviderUid: WORKER,
+    });
+  });
+
+  await assertSucceeds(getDoc(doc(as(WORKER), "sosIncidents", "sos_worker")));
+  await assertSucceeds(getDoc(doc(as(OWNER), "sosIncidents", "sos_worker")));
+  await assertSucceeds(getDoc(doc(as(OWNER), "sosIncidents", "sos_owner")));
+  await assertSucceeds(getDoc(doc(as(WORKER), "sosIncidents", "sos_owner")));
+  await assertFails(getDoc(doc(as(STRANGER), "sosIncidents", "sos_worker")));
+});
+
+test("a client cannot mutate an incident's lifecycle", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "sosIncidents", "sos_worker"), {
+      postedByUid: OWNER, jobOwnerUid: OWNER, jobId: JOB_LIVE, status: "ACTIVE",
+    });
+  });
+  await assertFails(
+    updateDoc(doc(as(WORKER), "sosIncidents", "sos_worker"), { status: "CLEARED" })
+  );
+  await assertFails(
+    updateDoc(doc(as(OWNER), "sosIncidents", "sos_worker"), { status: "CLEARED" })
+  );
+});
+
+test("an admin can still clear an incident", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "sosIncidents", "sos_worker"), {
+      postedByUid: OWNER, jobOwnerUid: OWNER, jobId: JOB_LIVE, status: "ACTIVE",
+    });
+  });
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "sosIncidents", "sos_worker"), { status: "CLEARED" })
+  );
+});

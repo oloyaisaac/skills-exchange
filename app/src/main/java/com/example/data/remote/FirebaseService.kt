@@ -1015,10 +1015,16 @@ class FirebaseService(private val context: Context? = null) {
     suspend fun syncSosIncidentToFirestore(incident: SosIncidentEntity): Boolean {
         val db = firestore ?: return false
         try {
+            // AUDIT-A-SOS: `postedByUid` here is the JOB OWNER, not the raiser (see raiseSos). The
+            // create rule used to require `postedByUid == request.auth.uid`, so the mirror was
+            // denied -- and retried forever -- whenever the WORKER raised the alarm, which is the
+            // likeliest case. `jobOwnerUid` is now sent explicitly and the rule binds the raiser
+            // through `isJobParticipant`, so both parties' alarms mirror correctly.
             val incidentData = mapOf(
                 "id" to incident.id,
                 "jobId" to incident.jobId,
                 "postedByUid" to incident.postedByUid,
+                "jobOwnerUid" to incident.postedByUid,
                 "assignedProviderId" to incident.assignedProviderId,
                 "assignedProviderUid" to incident.assignedProviderUid,
                 "status" to incident.status,

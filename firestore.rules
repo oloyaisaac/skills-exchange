@@ -649,15 +649,22 @@ service cloud.firestore {
     // `assignedProviderId` is the service_providers catalog foreign key (display/join id,
     // e.g. "prov_1") — never an authorization key, never compared against request.auth.uid.
     match /sosIncidents/{incidentId} {
-      allow read: if isAuthenticated() &&
-        (resource.data.postedByUid == request.auth.uid ||
-         resource.data.assignedProviderUid == request.auth.uid ||
-         isAdmin());
+      // AUDIT-A-SOS: `postedByUid` here is the JOB OWNER, not necessarily the raiser (raiseSos
+      // records the job, and either party may raise). Binding create to
+      // `postedByUid == request.auth.uid` therefore denied -- and retried forever -- every alarm
+      // raised by the WORKER, who is the likeliest to press it. The property that actually matters
+      // is "the raiser is a party to this job", which `isJobParticipant` already decides from the
+      // job document itself rather than from anything the client asserts.
+      allow read: if isAdmin() ||
+        (isAuthenticated() && (
+          resource.data.postedByUid == request.auth.uid ||
+          resource.data.get('jobOwnerUid', '') == request.auth.uid ||
+          resource.data.assignedProviderUid == request.auth.uid));
       allow create: if isAuthenticated() &&
-        request.resource.data.postedByUid == request.auth.uid &&
         request.resource.data.jobId is string &&
         request.resource.data.status == 'ACTIVE' &&
-        exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId));
+        exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)) &&
+        isJobParticipant(request.resource.data.jobId);
       // Only admins may mutate lifecycle state (ack/cleared timestamps). Clients may only
       // raise via create (owner bound). No client may rewrite actor/job/id/raisedAt or
       // arbitrary status/resolved fields.
