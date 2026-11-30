@@ -311,8 +311,17 @@ jobs:
           cd /tmp/metrics
           git init -q .
           git add -A
-          git -c user.email=ci@users.noreply.github.com -c user.name="CI metrics" \
-            commit -qm "ci: release size for $GITHUB_SHA"
+          # Every commit is built twice (a push run and a pull_request run), and the metrics file is
+          # named by commit, so the second run stages byte-identical content. `git commit` then exits
+          # non-zero with "nothing to commit" and this publishing step -- which is informational, not
+          # a gate -- turned the whole Release build red. Commit only when there is something to
+          # commit; a real failure still fails.
+          if git diff --cached --quiet; then
+            echo "size metrics for ${GITHUB_SHA:0:7} already published; nothing to commit"
+          else
+            git -c user.email=ci@users.noreply.github.com -c user.name="CI metrics" \
+              commit -qm "ci: release size for $GITHUB_SHA"
+          fi
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" \
             HEAD:ci-metrics
 
