@@ -41,7 +41,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 29 | Build, Release and Deployment | **REPORT VERIFIED** | `audit/REVIEWER_29.md` |
 | 30 | Complete End-to-End Production Readiness | NOT STARTED | — |
 
-**Progress:** 11 of 30 `REPORT VERIFIED` · 0 `IN PROGRESS` · 19 `NOT STARTED`
+**Progress:** 24 of 30 `REPORT VERIFIED` · 2 `INVESTIGATION COMPLETE` · 0 `IN PROGRESS` · 4 `NOT STARTED`
 
 ## Cross-references (findings owned by another reviewer)
 

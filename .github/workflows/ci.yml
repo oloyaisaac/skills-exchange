@@ -314,6 +314,9 @@ jobs:
       # AUDIT-R29: the deploy gate answers an ancestry question, so it must widen the clone first.
       - run: node scripts/check_deploy_ref_gate.mjs --selftest
       - run: node scripts/check_deploy_ref_gate.mjs
+      # AUDIT-R30: the audit's own progress line must match its own table.
+      - run: node scripts/check_review_progress.mjs --selftest
+      - run: node scripts/check_review_progress.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
