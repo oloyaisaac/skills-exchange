@@ -20,7 +20,13 @@ import java.util.Locale
 data class DeviceLocationResult(
     val latitude: Double,
     val longitude: Double,
-    val neighborhoodName: String,
+    /**
+     * R13-P2-01: null when the coordinates are real but no place name could be resolved for them.
+     * A real fix and a named place are two different facts; conflating them is how a fabricated
+     * "Sunnyside District" became a stored district. Callers must handle null by keeping whatever
+     * the user chose and asking them to confirm, never by substituting a default place.
+     */
+    val neighborhoodName: String?,
     val accuracy: Float,
     val isRealGps: Boolean
 )
@@ -125,7 +131,7 @@ object LocationHelper {
         }
     }
 
-    fun resolveNeighborhoodName(context: Context, lat: Double, lng: Double): String {
+    fun resolveNeighborhoodName(context: Context, lat: Double, lng: Double): String? {
         return try {
             if (Geocoder.isPresent()) {
                 val geocoder = Geocoder(context, Locale.getDefault())
@@ -145,9 +151,15 @@ object LocationHelper {
                     }
                 }
             }
-            "Sunnyside District"
+            // R13-P2-01: the geocoder not knowing the name is not the same as the place being a real
+            // district. This used to answer "Sunnyside District", a plausible-looking name that the
+            // ViewModel stored as the user's district and posted with their job. A wrong district
+            // routes work to the wrong neighbourhood and looks like a genuine choice afterwards,
+            // which is worse than no district at all -- the caller can ask the user, but it cannot
+            // tell a fabricated answer from a real one.
+            null
         } catch (e: Exception) {
-            "Sunnyside District"
+            null
         }
     }
 

@@ -87,6 +87,44 @@ class UploadEvidenceContractTest {
     }
 
     @Test
+    fun `no upload reads a whole file before checking its size`() {
+        // F-14.1: both image uploads called `readBytes()` and compared `bytes.size` afterwards. The
+        // comparison was right and pointless -- the allocation had already happened, so the limit
+        // bounded uploading, not memory. A `Uri` is answered by whatever provider the picked file
+        // came from, so its size is not this app's to assume, and an unbounded read is an
+        // `OutOfMemoryError` on a low-memory device.
+        //
+        // The fix is a bounded read, so the assertion is on the ORDER: a size comparison that sits
+        // after the read in the same function is the defect, whatever the constant says.
+        for (name in listOf("uploadProfilePhoto", "uploadJobPostPhoto")) {
+            val body = functionBody(name)
+            val readAt = body.indexOf("readBytes()")
+            if (readAt < 0) continue // a bounded read does not call it at all -- the fix
+            val guardAt = body.indexOf(".size >")
+            assertTrue(
+                "$name compares bytes.size after readBytes() has already allocated the whole file",
+                guardAt < 0 || guardAt < readAt
+            )
+        }
+    }
+
+    @Test
+    fun `the bounded read refuses one byte over the limit`() {
+        // The helper must read limit+1 bytes so "too large" is detectable without reading further,
+        // and must compare with `>` rather than `>=` -- a file of exactly the limit is allowed by
+        // storage.rules, so refusing it here would be a client-side limit tighter than the server's.
+        val source = serviceSource
+        assertTrue(
+            "the bounded reader no longer allocates limit + 1 to detect an oversized file",
+            source.contains("ByteArray(limit + 1)")
+        )
+        assertTrue(
+            "the bounded reader no longer rejects anything over the limit",
+            source.contains("total > limit -> null")
+        )
+    }
+
+    @Test
     fun `every returned storage path comes from a reference that was written`() {
         // The general shape of the same defect: a `ref.path` is only honest if the same `ref` was
         // just written. Any upload function that returns `.path` without a put call is lying.

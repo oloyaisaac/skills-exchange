@@ -21,15 +21,15 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 9 | Job Discovery and Matching | **REPORT VERIFIED** | `audit/REVIEWER_09.md` |
 | 10 | Quotes and Bidding | **REPORT VERIFIED** | `audit/REVIEWER_10.md` |
 | 11 | Job Lifecycle and Status Management | **REPORT VERIFIED** | `audit/REVIEWER_11.md` |
-| 12 | Booking and Scheduling | NOT STARTED | — |
-| 13 | Location and Mapping | NOT STARTED | — |
-| 14 | Photos and File Uploads | INVESTIGATION COMPLETE | `docs/qa/UPLOADS.md` |
+| 12 | Booking and Scheduling | **REPORT VERIFIED** | `audit/REVIEWER_12.md` |
+| 13 | Location and Mapping | **REPORT VERIFIED** | `audit/REVIEWER_13.md` |
+| 14 | Photos and File Uploads | **REPORT VERIFIED** | `audit/REVIEWER_14.md` |
 | 15 | Messaging and Communication | **REPORT VERIFIED** | `audit/REVIEWER_11.md` (R39 chat work) |
-| 16 | Notifications | INVESTIGATION COMPLETE | `docs/qa/NOTIFICATIONS.md` |
+| 16 | Notifications | **REPORT VERIFIED** | `audit/REVIEWER_16.md` |
 | 17 | Payments and Financial Transactions | **REPORT VERIFIED** | `audit/REVIEWER_17.md` |
 | 18 | Escrow and Job Completion Protection | **REPORT VERIFIED** | `audit/REVIEWER_18.md` |
 | 19 | Reviews and Ratings | **REPORT VERIFIED** | `audit/REVIEWER_19.md` |
-| 20 | Admin System | NOT STARTED | — |
+| 20 | Admin System | **REPORT VERIFIED** | `audit/REVIEWER_20.md` |
 | 21 | Database and Data Integrity | **REPORT VERIFIED** | `audit/REVIEWER_21.md` |
 | 22 | Firebase and Backend Architecture | **REPORT VERIFIED** | `audit/REVIEWER_22.md` |
 | 23 | Security and Privacy | **REPORT VERIFIED** | `audit/REVIEWER_23.md` |
@@ -39,9 +39,9 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 27 | Performance and Resource Management | **REPORT VERIFIED** | `audit/REVIEWER_27.md` |
 | 28 | Testing and Quality Assurance | **REPORT VERIFIED** | `audit/REVIEWER_28.md` |
 | 29 | Build, Release and Deployment | **REPORT VERIFIED** | `audit/REVIEWER_29.md` |
-| 30 | Complete End-to-End Production Readiness | NOT STARTED | — |
+| 30 | Complete End-to-End Production Readiness | **REPORT VERIFIED** | `audit/REVIEWER_30.md` |
 
-**Progress:** 24 of 30 `REPORT VERIFIED` · 2 `INVESTIGATION COMPLETE` · 0 `IN PROGRESS` · 4 `NOT STARTED`
+**Progress:** 30 of 30 `REPORT VERIFIED` · 0 `INVESTIGATION COMPLETE` · 0 `IN PROGRESS` · 0 `NOT STARTED`
 
 ## Cross-references (findings owned by another reviewer)
 

@@ -9,8 +9,8 @@ All are in `app/src/main/java/com/example/data/remote/FirebaseService.kt`.
 
 | Function | Path written | Size/type check | Auth check | Call sites |
 |---|---|---|---|---|
-| `uploadProfilePhoto` | `avatars/{uid}/…` | `image/*`, non-empty bytes | uid present **and** `uid == userId` | 1 (reachable) |
-| `uploadJobPostPhoto` | `jobs/{jobId}/initial_photos/…` | `image/*`, ≤ 10 MB | signed-in user | 1 (reachable) |
+| `uploadProfilePhoto` | `avatars/{uid}/…` | `image/*`, ≤ 10 MB, bounded read | uid present **and** `uid == userId` | 1 (reachable) |
+| `uploadJobPostPhoto` | `jobs/{jobId}/initial_photos/…` | `image/*`, ≤ 10 MB, bounded read | signed-in user | 1 (reachable) |
 | `uploadGuarantorPhoto` | `users/{uid}/guarantors/…` | slot name must be a known photo slot | uid present **and** `uid == workerId` (**added in R39**) | 1 (reachable via guarantor filing) |
 | `uploadQualificationEvidence` | `users/{uid}/certificates/…` | `fileBytes` required for a certificate | uid from `FirebaseAuth` in the caller | 1, **itself unreachable** (§3) |
 | `uploadKycDocument` | `users/{uid}/kyc/…` | doc type non-blank | uid present **and** `uid == userId` (**added in R39**) | **0 — dead code** |
@@ -47,6 +47,31 @@ closed) and passes them.
 another user's prefix, so there was no disclosure — but the caller is written to handle `null`, and
 instead it got an exception from the storage layer. It now checks that a uid exists **and** that it
 is the worker whose prefix is being written, exactly as `uploadProfilePhoto` does.
+
+### 2.4 The size limit ran after the file had already been read (R14)
+
+Both image uploads read the whole file and *then* compared its size:
+
+```kotlin
+val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+if (bytes.size > 10 * 1024 * 1024) return null
+```
+
+The comparison is correct and useless. `readBytes()` has already put the entire file in a
+`ByteArray` by the time it runs, so the limit decides whether the buffer is *uploaded* and not
+whether it is *allocated*. A `Uri` is answered by whatever content provider the picked file came
+from — a hostile app or a user choosing a large file by mistake — so its size is not this app's to
+assume. On a low-memory device an unbounded read is an `OutOfMemoryError`, which no `catch` in this
+class can meaningfully handle.
+
+The original author had already and correctly rejected the alternative: the comment said *"using
+`readBytes()`, NOT `available()`"*, because `available()` returns a hint rather than a length. The
+right answer is neither — read at most `limit + 1` bytes, so "too large" is detectable without
+reading further. `readImageBytesAtMost` now does that for both callers, with the 10 MB ceiling in one
+constant so the client and `storage.rules` cannot drift apart.
+
+`check_upload_size_bound.mjs` pins the *order* rather than the constant: a `.size >` comparison that
+appears after a `readBytes()` in the same function is the defect, whatever number it names.
 
 ## 3. What is unreachable, and is therefore unverified
 

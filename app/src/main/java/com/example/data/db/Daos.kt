@@ -457,6 +457,15 @@ interface UserProfileDao {
     fun getUserProfile(userId: String): Flow<UserProfileEntity?>
 
     /**
+     * F-16.1: does this device hold an account with this id?
+     *
+     * A one-shot existence check, deliberately a suspend function rather than a Flow: the caller is
+     * deciding whether a foreign-key insert can succeed, and needs the answer now, not later.
+     */
+    @Query("SELECT EXISTS(SELECT 1 FROM user_profiles WHERE id = :userId)")
+    suspend fun profileExists(userId: String): Int
+
+    /**
      * C2-2 Fix #7 (F3 remainder): LEGACY / NON-AUTHORITATIVE. This query answers "the most recently
      * updated REAL profile row on this device", which is a cache of device state, NOT an identity.
      *

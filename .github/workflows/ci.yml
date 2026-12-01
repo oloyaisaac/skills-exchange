@@ -325,6 +325,18 @@ jobs:
       # defaulted that compiles, so the call silently stops testing what it was written to test.
       - run: node scripts/check_trailing_lambda.mjs --selftest
       - run: node scripts/check_trailing_lambda.mjs
+      # AUDIT-R14: an upload's size limit must run while reading, not after reading.
+      - run: node scripts/check_upload_size_bound.mjs --selftest
+      - run: node scripts/check_upload_size_bound.mjs
+      # AUDIT-R16: a local notification may only be addressed to an account this device holds.
+      - run: node scripts/check_notification_recipient.mjs --selftest
+      - run: node scripts/check_notification_recipient.mjs
+      # AUDIT-R12: a choice called "Scheduled" must be backed by a moment and confirmed as one.
+      - run: node scripts/check_schedule_promise.mjs --selftest
+      - run: node scripts/check_schedule_promise.mjs
+      # AUDIT-R13: an unknown location must be reported, never replaced by a plausible place name.
+      - run: node scripts/check_location_fabrication.mjs --selftest
+      - run: node scripts/check_location_fabrication.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.

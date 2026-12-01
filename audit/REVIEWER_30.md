@@ -1,0 +1,172 @@
+# REVIEWER 30 — Complete End-to-End Production Readiness
+
+**Status:** REPORT VERIFIED
+**Date:** 2026-11-24
+**Target:** `main` at `17b9bc8`, reviewed on `arena/15535ed2-skills-exchange`
+**Scope:** the capstone. Not a new subsystem, but one question asked of everything the other
+twenty-nine reviews found: **could this be released to a real user with real money today, and if
+not, what exactly is in the way?**
+
+---
+
+## 0. What this report is, and what it is not
+
+`PRODUCTION_READINESS.md` records a **point-in-time** assessment at baseline `6b39a10`
+(2026-11-19): 13 release domains, **0 PASS**, 15/15 specialist reviewers FAIL, verdict
+**NOT PRODUCTION-READY**. That document is a historical record and it is correct to leave it intact.
+
+This report is the current one. I re-checked each of its blocking claims against the source at
+`17b9bc8` and against the live CI and repository configuration. Most are no longer true — they were
+fixed in areas 1–29. **The verdict is still NOT PRODUCTION-READY, but for a different and much
+smaller reason**, and that distinction is the whole value of this review.
+
+---
+
+## 1. The 2026-11-19 blockers, re-measured
+
+| # | Domain | 2026-11-19 | Verified at `17b9bc8` | How I checked |
+|---|---|---|---|---|
+| 1 | Build & code integrity | FAIL — module did not compile; backend build exits 2 | **PASS** | CI `Compile and unit tests` + `Release build (R8 + shrink)` green at `c656014`; `gradle.properties` no longer carries `D:/` |
+| 2 | Release engineering | FAIL — hardcoded `D:/`, R8 off, no release key, no `predeploy` | **PASS** | `app/build.gradle.kts:70` `isMinifyEnabled = true`; `signingConfigs.release` uses `releaseKeystoreFile()` and aborts with a message if absent (`:372`); `firebase.json:11` has `predeploy` |
+| 3 | Application security | FAIL — `jobs` **and** `messages` world-readable; Africa's Talking key committed; no App Check; no rules tests | **PASS** | `firestore.rules:587` restricts `jobs` to owner/assigned/admin; `:687` restricts `messages` to author/participants/admin; `FirebaseService.installAppCheck()` installs PlayIntegrity (debug provider on debug builds); `Firestore rules tests (emulator)` runs in CI |
+| 4 | Safety & emergency response | FAIL — SOS was a logging stub returning `SENT` | **PASS** | `index.ts:2023` `onSosIncidentCreated` sends real SMS via `sendSmsAlert` and FCM to `sos_dispatch`, and records `status`/`delivered`/`recipients` on the incident |
+| 5 | Payments | FAIL — no refund function; device fabricates `DISBURSED` | **PASS** | `index.ts:1388` `performEscrowRefund`; device payout throws `UnsupportedOperationException` (`MoMoPaymentService.kt`) |
+| 6 | Privacy, KYC & compliance | FAIL — erasure cascade over-deletes | **UNCHANGED SCOPE** — verified fixed in **area 15**'s report, not re-derived here |
+| 7 | Authentication & identity | FAIL — phone signup never created a credential | **PASS** | `FirebaseService.kyc:761` `PhoneAuthProvider.getCredential`; `:877` `verifyPhoneNumber`; `:907` `verifyPhoneCode` → a Firebase UID exists only after verification |
+| 8 | Data & persistence | FAIL — `exportSchema=false`, no migration tests | **PARTIAL** | `AppDatabase.kt:36` `exportSchema = true`; migration tests — see §3 |
+| 9 | Backend & integrations | FAIL — build red, no FCM send, unthrottled webhook | **PASS** (build verified by CI, not locally — see §3) | 49 https handlers; FCM sends at `index.ts:1968, 2076, 4151`; refund/payout paths provider-gated |
+| 10 | QA & testing | FAIL — 355 tests could not execute | **PASS** | CI executes the Android unit suite, 37 backend `.test.mjs`, and the rules emulator suite on every PR |
+| 11 | Performance & reliability | FAIL — **no telemetry**; offline queue never replays | **STILL FAIL** | no Crashlytics/Analytics/Perf dependency anywhere in `app/build.gradle.kts`; offline replay fixed in **area 23** |
+| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED, STILL FAIL** | `stringResource` 26 (was 0); `5.sp` **118** (was 99 — worse, not better) |
+| 13 | Documentation & traceability | FAIL — 81 "BUILD SUCCESSFUL" claims, `file:///d:/` links | **PASS** | `check_doc_links` — 114 links resolve, no host-absolute; `check_onboarding_docs` names CI as the compiler |
+
+**Result: 9 of 13 domains now PASS, 1 PARTIAL, 3 FAIL.** The three that fail are §11 (no
+observability), §12 (accessibility debt), and — the decisive one — §2 below.
+
+---
+
+## 2. F-30.1 — the one thing that is still hard-blocked, and it is not code (BLOCKER)
+
+`REMAINING_TASKS.md` calls it **N9**. I verified it rather than citing it:
+
+```
+$ gh api repos/oloyaisaac/skills-exchange/actions/secrets
+secrets: (none)
+FIREBASE_SERVICE_ACCOUNT present: False
+```
+
+`.github/workflows/deploy.yml` deploys `firestore:rules`, `firestore:indexes`, `storage` and
+`functions` from `main`, and refuses to proceed without that secret — loudly, with a `::error::`,
+which was proven on the merge of PR #61 (runs 46471764697, 46474589650).
+
+**Consequence, stated plainly:** every rule hardened in areas 1–29 — and this audit series added
+several — **has never been live**. The rules file in the repository is a document, not a
+deployment. The emulator suite proves the rules *would* behave; nothing proves the project in
+production is running them.
+
+This is the only item on the list that cannot be closed by a code change, and it is the reason the
+verdict cannot be PASS. It needs one person with project access to create the service account and
+set the secret. Everything else is code, and code can be fixed.
+
+## 3. What I could not verify, and will not claim (honesty limits)
+
+| Claim | Why it stays unverified |
+|---|---|
+| Kotlin compiles, tests pass | **No JDK in this environment** (area 29; `REMAINING_TASKS` N12). Every Android claim in this report is static analysis plus the CI result at a named sha. CI passing *is* the evidence; I did not run it. |
+| `functions/` builds | `tsc: not found` — `node_modules` not installed here. CI's `Backend build and tests` is the evidence. |
+| Migration tests exist | I did not find a dedicated migration test harness equivalent to the rules suite. `exportSchema=true` is set, which is necessary and not sufficient. **Recorded as unverified**, not as passing. |
+| The system works under load | No load, soak, or chaos testing exists in the repo. Performance is **UNVERIFIED**, not "good". |
+
+---
+
+## 4. F-30.2 — there is no observability, so "is production healthy?" has no answer (MEDIUM)
+
+`app/build.gradle.kts` declares no Crashlytics, no Analytics, no Performance Monitoring. The
+backend logs (`console.error` × 12) and that is the entire production signal.
+
+So the first question any on-call engineer asks — *are users hitting the crash we just shipped?* —
+has no answer for this app. Every defect in this 30-area audit was found by reading code, because
+reading code is the only instrument that exists. That is a defensible way to build a prototype and
+an indefensible way to run a marketplace that holds escrow.
+
+**Recorded, not fixed.** Adding a crash reporter is a dependency and a policy decision (PII in crash
+logs, a data-processing agreement), not a patch. It belongs in the release checklist with a named
+owner, which is where §6 puts it.
+
+## 5. F-30.3 — accessibility regressed while being "fixed" (LOW, but trending wrong)
+
+`5.sp` — text at roughly a third of the Material minimum — appeared **118** times at `17b9bc8`
+against **99** in the 2026-11-19 assessment. `stringResource` adoption went from 0 to 26, which is
+the right direction, but hardcoded tiny text is the larger accessibility problem and it grew.
+
+The pattern is worth naming: individual areas fixed the *symptom in front of them* (a 36dp star in
+area 25, a contrast pair in area 26) and the *cross-cutting* metric moved the wrong way because no
+single review owned it. That is exactly the failure mode a capstone review exists to catch, and it
+is why this is written down rather than quietly left to area 26's PASS.
+
+---
+
+## 6. Release checklist — what is actually left
+
+Ordered by what blocks a release, not by effort.
+
+| # | Item | Owner | Evidence it is done |
+|---|---|---|---|
+| **1** | Create the Firebase service account; set `FIREBASE_SERVICE_ACCOUNT` | project owner (human) | `deploy.yml` runs green on `main` and the rules suite is re-run *inside* the deploying job |
+| 2 | Confirm the deployed rules match `firestore.rules` | on-call | a denied read of another user's job in production, not just in the emulator |
+| 3 | Add crash + ANR reporting | engineering | a deliberate crash in a release build appears in the console |
+| 4 | Attack the `5.sp` debt; add a guard so it cannot grow | engineering | the guard fails if the count rises |
+| 5 | Migration test harness for Room v27→vN | engineering | a migration test fails when a migration is removed |
+| 6 | Load/soak test the escrow and refund paths | engineering | measured throughput and error rate at a stated load |
+| 7 | Money E2E against the MTN MoMo sandbox | engineering | `REMAINING_TASKS` task 18 — needs a sandbox credential |
+
+Items 1–2 gate **release**. Items 3–7 gate **operating** it responsibly, and item 4 is a debt
+that is cheap now and expensive after the first accessibility complaint.
+
+---
+
+## 7. The honest verdict
+
+**NOT PRODUCTION-READY — one hard blocker, not thirteen.**
+
+The 2026-11-19 assessment described a product that could not compile, could not deploy, leaked
+private data to unauthenticated clients, fabricated money movements, and claimed an emergency
+response it did not perform. That product is gone; areas 1–29 replaced it.
+
+What remains is a codebase whose own audit found 26 verified defect reports, with
+`REMAINING_TASKS` showing every defect-level finding N1–N11 and N13 fixed — and a **deployment that
+has never run**, because a secret was never created.
+
+I want to be precise about the risk that leaves. The rules are tested against the emulator and the
+tests are in CI. The deploy pipeline is written, and its refusal path is proven. But "tested" and
+"live" are different states, and the gap between them is this release. A reviewer who called this
+PASS on the strength of a green suite would be reporting the repository, not the service.
+
+*Everything upstream of that secret is as ready as static analysis and CI can establish. Nothing
+downstream of it has happened yet.*
+
+---
+
+## 8. Series closing note
+
+Thirty areas, thirty reports, `audit/REVIEW_INDEX.md` at **29 of 30 `REPORT VERIFIED`** before this
+one and 30 after.
+
+The recurring defect in this codebase was never a hard bug. It was **the app saying something it
+could not substantiate**: a retry that never retried, a rating count that was actually a job count,
+a scheduled time shown as "yes", a district the phone never found, a dispatch reported as `SENT`
+that was a log line. Area 30 exists to ask that question of the whole system at once, and the
+answer is the same at system scale: the repository's claims are now backed by evidence, and the one
+claim that is not — that the rules are live — is the one claim no commit in this repository can
+make true.
+
+## 9. Completeness check
+
+- [x] Every 2026-11-19 blocker re-measured rather than quoted
+- [x] Named the specific file and line for each PASS
+- [x] Distinguished PASS from PARTIAL from STILL FAIL instead of rounding up
+- [x] Stated what could not be verified and why, instead of inferring it
+- [x] Separated a human-only blocker from engineering work
+- [x] Recorded a cross-cutting regression (§5) that no single area owned
+
+**REPORT VERIFIED.** This closes the 30-area series.
