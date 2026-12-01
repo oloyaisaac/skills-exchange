@@ -995,7 +995,7 @@ export const releaseEscrowToWorker = functions.runWith(providerCallable()).https
       "Missing required parameters: jobId, workerId."
     );
   }
-  return performEscrowRelease(jobId, workerId, context.auth.uid, provider, (context.auth.token as { auth_time?: unknown }).auth_time);
+  return performEscrowRelease(jobId, workerId, context.auth.uid, provider, callerAuthTime(context));
 });
 
 // =====================================================================================
@@ -3698,7 +3698,7 @@ export const createMoMoPayout = functions.runWith(providerCallable()).https.onCa
     );
   }
 
-  const result = await performEscrowRelease(jobId, workerId, context.auth.uid, provider, (context.auth.token as { auth_time?: unknown }).auth_time);
+  const result = await performEscrowRelease(jobId, workerId, context.auth.uid, provider, callerAuthTime(context));
   return {
     success: true,
     payoutRef: result.payoutRef,
@@ -4727,6 +4727,11 @@ async function assertSessionNotRevoked(context: functions.https.CallableContext)
  * one handler meant the `createMoMoPayout` alias -- a documented wrapper around the same core --
  * bypassed it entirely. The core now enforces, so a wrapper cannot forget.
  */
+/** The `auth_time` claim, or undefined when a test context carries no token. */
+function callerAuthTime(context: functions.https.CallableContext): unknown {
+  return (context.auth?.token as { auth_time?: unknown } | undefined)?.auth_time;
+}
+
 async function assertUidSessionNotRevoked(uid: string, authTime: unknown): Promise<void> {
   try {
     const snap = await db.collection(REVOCATION_COLLECTION).doc(uid).get();
