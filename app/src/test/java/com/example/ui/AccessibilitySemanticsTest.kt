@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -129,9 +130,11 @@ class AccessibilitySemanticsTest {
      */
     @Test
     fun `every rating star is at least 48dp tall`() {
-        // `job()` already assigns prov_1 / Elena Rostova; the rating entry point only needs an
-        // assigned provider and the callback, so this is the state a client actually has.
-        val job = job()
+        // `job()` already assigns prov_1 / Elena Rostova, but it leaves escrow at PROOF_SUBMITTED and
+        // the "Rate <name>" button only renders inside the RELEASED_TO_WORKER branch. Rendering the
+        // proof-submitted state therefore produced no rating entry point at all and the click failed
+        // with "could not find any node" -- the state a client rates from is the one after release.
+        val job = job().apply { escrowStatus = "RELEASED_TO_WORKER" }
         compose.setContent {
             EscrowAndProofSheet(
                 job = job,
@@ -146,7 +149,13 @@ class AccessibilitySemanticsTest {
                 onDismiss = {}
             )
         }
-        compose.onNodeWithText("Rate ${job.assignedProviderName ?: "Worker"}").performClick()
+        // The sheet is a vertical scroll container. The rating button lives below the proof and
+        // payment sections, so on a Pixel-sized surface it is composed but off-screen, and
+        // `performClick` on an off-screen node does not open the dialog -- the click reported no
+        // error and the assertion then failed on the missing "1 star". Scroll it into view first.
+        compose.onNodeWithText("Rate ${job.assignedProviderName ?: "Worker"}")
+            .performScrollTo()
+            .performClick()
         // The stars are labelled 1..5 by contentDescription.
         for (star in 1..5) {
             compose.onNodeWithContentDescription("$star star")

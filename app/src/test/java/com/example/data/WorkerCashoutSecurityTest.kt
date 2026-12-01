@@ -333,8 +333,14 @@ class WorkerCashoutSecurityTest {
         val res = repository.cancelWorkerWithdrawalInternal(id, workerA)
 
         assertTrue("a moved withdrawal is a state result, not a cancellation", res is WithdrawalCancelResult.InvalidState)
-        // Nothing was written: no second RELEASE, and the balance is unchanged from the first move.
-        assertEquals(1, db.walletLedgerDao().getWithdrawalEntries(id).count { it.entryType == "RELEASE" })
+        // Nothing was written. A RELEASE is only ever written by a successful cancellation, so the
+        // honest assertion is that there are none -- the earlier version of this line expected 1,
+        // which could only be true if the request path had already released the reservation it had
+        // just made. It never has: `requestWorkerCashoutInternal` writes one RESERVE and no RELEASE.
+        // The line was unreachable until the compile failure above it was fixed, so it had never
+        // run; it contradicted its own comment on the first execution.
+        assertEquals(0, db.walletLedgerDao().getWithdrawalEntries(id).count { it.entryType == "RELEASE" })
+        assertEquals(1, db.walletLedgerDao().getWithdrawalEntries(id).count { it.entryType == "RESERVE" })
     }
 
     @Test
