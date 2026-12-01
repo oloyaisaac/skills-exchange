@@ -302,6 +302,11 @@ jobs:
       # number, a national ID, and a "APPROVED" KYC verdict that certified eight seeded providers.
       - run: node scripts/check_entity_defaults.mjs --selftest
       - run: node scripts/check_entity_defaults.mjs
+      # AUDIT-R25: a catch (Exception) inside a suspend fun must rethrow cancellation first.
+      # CancellationException extends Exception, so a bare catch turns a cancelled coroutine into
+      # one that keeps running -- and CallableRetry would have retried it.
+      - run: node scripts/check_cancellation_propagated.mjs --selftest
+      - run: node scripts/check_cancellation_propagated.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.

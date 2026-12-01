@@ -3616,7 +3616,15 @@ class SkillsExchangeRepository(
                 id = withdrawalId, fromStatus = WithdrawalStatus.PENDING.value,
                 toStatus = WithdrawalStatus.CANCELLED.value, timestamp = now
             )
-            if (updated != 1) throw java.util.concurrent.CancellationException("withdrawal_already_moved")
+            // F-25.2: this used to `throw java.util.concurrent.CancellationException(...)` as a way
+            // to roll the transaction back. `CancellationException` is how the coroutine machinery
+            // unwinds a coroutine, so what actually left this function was a cancellation: the
+            // caller's `runBlocking`/scope treated the cancel as its own cancellation rather than a
+            // failed operation, and any `catch (e: Exception)` between here and the UI swallowed it
+            // as one. The transaction still rolls back if we return early -- `withTransaction` only
+            // commits a normal return -- so the outcome can simply be the result that already
+            // exists for "the withdrawal moved under us".
+            if (updated != 1) return@withTransaction WithdrawalCancelResult.InvalidState
             db.walletLedgerDao().insertEntry(WalletLedgerEntity(
                 id = "led_${withdrawalId}_release", workerId = uid,
                 entryType = LedgerEntryType.RELEASE.value, amountMinor = withdrawal.amountMinor,
@@ -3676,6 +3684,8 @@ class SkillsExchangeRepository(
                         )
                     )
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 // The mirror is only a local convenience; the server record is authoritative.
             }

@@ -62,6 +62,8 @@ class GeminiAudioTranscriptionService(
                 suggestedBudget = budget,
                 suggestedDescription = data["suggestedDescription"] as? String ?: transcript
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.w("GeminiAudioService", "Voice transcription unavailable: ${e.message}")
             null

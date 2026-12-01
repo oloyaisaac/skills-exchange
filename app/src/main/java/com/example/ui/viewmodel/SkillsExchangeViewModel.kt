@@ -278,6 +278,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     private fun syncPushTopic(uid: String?) {
         val messaging = try {
             com.google.firebase.messaging.FirebaseMessaging.getInstance()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return
         }
@@ -313,6 +315,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // logs instead of crashing the screen.
             try {
                 repository.seedInitialDataIfNeeded()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 android.util.Log.e("SkillsExchangeViewModel", "Initial data seeding failed", error)
             }
@@ -555,6 +559,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     isOnboardingCompleted.value = true
                 }
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             // Session restoration failed, user needs to re-authenticate
             sessionManager.clearSession()
@@ -816,6 +822,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 // R05-P2-04/-05: server-side, grounded-only; failures come back as an error result.
                 mapsSearchResults.value =
                     geminiMapsService.searchLocalPlacesWithMaps(query, currentDistrict)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 // The service already never throws, but a crash here would take the search sheet down.
                 android.util.Log.w("SkillsExchangeViewModel", "Nearby place search failed", error)
@@ -1310,6 +1318,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             _adminSosError.value = null
             try {
                 _adminSosQueue.value = repository.getActiveSosIncidents().first()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (t: Throwable) {
                 _adminSosError.value = "Could not load incident queue."
             } finally {
@@ -3115,6 +3125,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                             "It will be retried while you are online."
                     )
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 disputeSubmissionState.value = DisputeSubmissionState.Error(e.message ?: "Failed to submit dispute")
             }
@@ -3169,6 +3181,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                         onResult(false, error)
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 val error = e.message ?: "Failed to send OTP"
                 authState.value = AuthState.Error(error)
@@ -3218,6 +3232,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                         onResult(false, error)
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 val error = e.message ?: "Verification failed"
                 authState.value = AuthState.Error(error)
@@ -3421,6 +3437,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     is com.example.data.repository.SkillsExchangeRepository.RatingResult.NotRecorded ->
                         RatingSubmissionState.Error(result.message)
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 ratingSubmissionState.value = RatingSubmissionState.Error(e.message ?: "Failed to submit rating")
             }
