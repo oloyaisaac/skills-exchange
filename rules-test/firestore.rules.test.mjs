@@ -930,8 +930,10 @@ test("a merged catalogue sync leaves the server-owned fields untouched", async (
       category: "PLUMBING",
       neighborhood: "Kawempe",
       hourlyRate: 30000,
-      rating: 4.8,
-      completedJobsCount: 12,
+      // AUDIT-R39: `rating` and `completedJobsCount` are deliberately NOT here any more. They were
+      // in the allowlist and in the mirror, which is exactly how a worker could set their own
+      // reputation; the client no longer sends them and this rule no longer accepts them. This
+      // fixture has to describe the payload the app sends TODAY or it tests a sync that cannot run.
       isVerifiedResident: true,
       bio: "Fifteen years",
       skillsCsv: "Plumbing",

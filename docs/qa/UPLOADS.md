@@ -13,7 +13,7 @@ All are in `app/src/main/java/com/example/data/remote/FirebaseService.kt`.
 | `uploadJobPostPhoto` | `jobs/{jobId}/initial_photos/…` | `image/*`, ≤ 10 MB | signed-in user | 1 (reachable) |
 | `uploadGuarantorPhoto` | `users/{uid}/guarantors/…` | slot name must be a known photo slot | uid present **and** `uid == workerId` (**added in R39**) | 1 (reachable via guarantor filing) |
 | `uploadQualificationEvidence` | `users/{uid}/certificates/…` | `fileBytes` required for a certificate | uid from `FirebaseAuth` in the caller | 1, **itself unreachable** (§3) |
-| `uploadKycDocument` | `users/{uid}/kyc/…` | none | **none** | **0 — dead code** |
+| `uploadKycDocument` | `users/{uid}/kyc/…` | doc type non-blank | uid present **and** `uid == userId` (**added in R39**) | **0 — dead code** |
 
 The Storage rules that back these are `storage.rules:40-130`: the `users/{userId}/{kyc,guarantors,
 certificates,verification}` prefixes are owner-or-admin, `jobs/{jobId}/` is participant-or-admin, and
@@ -53,9 +53,11 @@ is the worker whose prefix is being written, exactly as `uploadProfilePhoto` doe
 - **`QualificationEvidenceSheet` has no call site.** `grep -rn "QualificationEvidenceSheet("` matches
   only its own declaration. The whole qualification-evidence flow — including the two defects in
   §2.1 and §2.2 — cannot be reached by a user of this build.
-- **`uploadKycDocument` has no call site and no test.** It is the only upload with no size or type
-  check at all. It is left in place rather than deleted: the KYC flow is admin-driven in this build
-  and the function is plausibly the intended seam, but nothing calls it today.
+- **`uploadKycDocument` has no call site and no test of its own.** It was the last upload with no
+  authentication check at all; R39 gave it the same uid binding as its siblings (and a non-blank doc
+  type), which the contract test now enforces for all five. It is left in place rather than deleted:
+  the KYC flow is admin-driven in this build and the function is plausibly the intended seam, but
+  nothing calls it today, so its behaviour is unverified beyond that shape.
 - No upload has been executed against a real bucket from this environment: there is no project
   credential and no device. Every statement above about what Storage *does* is read from
   `storage.rules`, and every statement about what the app *sends* is read from the Kotlin.

@@ -1100,6 +1100,15 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     suspend fun uploadKycDocument(userId: String, docType: String, fileBytes: ByteArray): String? {
+        // AUDIT-R39: this was the last upload in the class with no authentication check at all --
+        // no uid test, no size bound, no content-type test. `storage.rules` still refuses a write
+        // to another user's prefix, so nothing could be exfiltrated; the defect is that an
+        // unauthenticated or cross-account call reached Storage and came back as a generic
+        // exception instead of the `null` every caller is written to handle. Matches its four
+        // siblings now: the uid must be present and must be the user whose prefix is written.
+        val uid = auth?.currentUser?.uid
+        if (uid == null || uid.isBlank() || uid != userId) return null
+        if (docType.isBlank()) return null
         val storageInstance = storage ?: return null
         return try {
             val fileName = "${docType}_${System.currentTimeMillis()}.jpg"
@@ -1113,6 +1122,12 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     suspend fun uploadQualificationEvidence(userId: String, evidenceType: String, fileBytes: ByteArray? = null, videoUrl: String? = null): String? {
+        // AUDIT-R39: like `uploadKycDocument`, this trusted its caller for identity. The ViewModel
+        // does resolve the uid from FirebaseAuth, so no rule was bypassed -- but an upload helper
+        // must not depend on every future caller being as careful, which is precisely the bug the
+        // guarantor upload had. All five uploads in this class now check the same thing.
+        val uid = auth?.currentUser?.uid
+        if (uid == null || uid.isBlank() || uid != userId) return null
         val storageInstance = storage ?: return null
         return try {
             val path = when (evidenceType) {

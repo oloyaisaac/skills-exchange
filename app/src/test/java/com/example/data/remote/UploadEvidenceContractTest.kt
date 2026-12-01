@@ -142,13 +142,24 @@ class UploadEvidenceContractTest {
     }
 
     @Test
-    fun `the guarantor upload binds the uid to the worker it writes under`() {
-        // The prefix is derived from `workerId`, so checking a uid exists is not enough: it must
-        // be THAT worker's uid, exactly as `uploadProfilePhoto` does.
-        val body = functionBody("uploadGuarantorPhoto")
-        assertTrue(
-            "uploadGuarantorPhoto must reject a workerId that is not the caller's own uid",
-            body.contains("uid != workerId")
+    fun `every upload that derives its prefix from a uid binds the uid to it`() {
+        // Checking that *someone* is signed in is not enough: if the Storage prefix is built from a
+        // `userId`/`workerId` argument, that argument must be the caller's own uid, or an upload
+        // helper trusts its caller for authorization. `uploadJobPostPhoto` is the one exception and
+        // is deliberately absent: its prefix is `jobs/{jobId}/`, which `storage.rules` authorizes
+        // by job participation, not by uid ownership.
+        val uidScoped = mapOf(
+            "uploadKycDocument" to "uid != userId",
+            "uploadQualificationEvidence" to "uid != userId",
+            "uploadProfilePhoto" to "uid != userId",
+            "uploadGuarantorPhoto" to "uid != workerId"
         )
+        for ((name, expected) in uidScoped) {
+            assertTrue(
+                "$name builds its prefix from a uid argument but does not require that the " +
+                    "argument IS the caller's uid",
+                functionBody(name).contains(expected)
+            )
+        }
     }
 }
