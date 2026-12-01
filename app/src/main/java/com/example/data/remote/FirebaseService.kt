@@ -1113,8 +1113,13 @@ class FirebaseService(private val context: Context? = null) {
         return try {
             val path = when (evidenceType) {
                 "VIDEO" -> {
+                    // AUDIT-R39: this branch returned a GENERATED storage path without uploading
+                    // anything, so the caller persisted a path pointing at no object --
+                    // qualification evidence that looks submitted and can never be opened. The
+                    // video is a link the worker hosts elsewhere; nothing belongs in Storage.
+                    // Returning null stops the caller rather than handing it a path that lies.
                     if (videoUrl.isNullOrBlank()) return null
-                    "users/$userId/certificates/video_${System.currentTimeMillis()}"
+                    return null
                 }
                 else -> {
                     if (fileBytes == null) return null
@@ -1276,6 +1281,13 @@ class FirebaseService(private val context: Context? = null) {
     suspend fun uploadGuarantorPhoto(workerId: String, slot: String, photoUri: Uri): String? {
         if (workerId.isBlank() || photoUri.toString().isBlank()) return null
         if (slot !in GuarantorValidators.PHOTO_SLOTS) return null
+        // AUDIT-R39: every sibling upload in this class checks who is doing the uploading;
+        // this one did not. `storage.rules` already refuses a write to another user's prefix,
+        // so nothing could be stolen with it -- the failure mode was a generic exception from
+        // the storage layer instead of the fail-closed `null` the caller expects. Same shape as
+        // `uploadProfilePhoto`: a uid must be present AND be this worker's.
+        val uid = auth?.currentUser?.uid
+        if (uid == null || uid.isBlank() || uid != workerId) return null
         val storageInstance = storage ?: return null
         return try {
             val storageRef = storageInstance.reference

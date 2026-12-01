@@ -724,6 +724,9 @@ fun QualificationEvidenceSheet(
     var videoUrl by remember { mutableStateOf("") }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
     var isUploading by remember { mutableStateOf(false) }
+    // AUDIT-R39: the certificate bytes have to be read from the picked URI somewhere, and this
+    // composable is where the URI lives.
+    val sheetContext = LocalContext.current
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -833,8 +836,22 @@ fun QualificationEvidenceSheet(
                 Button(
                     onClick = {
                         isUploading = true
+                        // AUDIT-R39: `fileBytes` was never passed, so the CERTIFICATE branch --
+                        // which requires it -- always returned null and Submit could never
+                        // finish. The picked URI was held in state and then ignored. Read the
+                        // bytes here, where the URI is, and hand them to the ViewModel.
                         viewModel.uploadQualificationEvidence(
                             evidenceType = evidenceType,
+                            fileBytes = if (evidenceType == "CERTIFICATE") {
+                                selectedImageUri?.let { uri ->
+                                    runCatching {
+                                        sheetContext.contentResolver
+                                            .openInputStream(uri)?.use { it.readBytes() }
+                                    }.getOrNull()
+                                }
+                            } else {
+                                null
+                            },
                             videoUrl = if (evidenceType == "VIDEO") videoUrl else null,
                             onResult = { path ->
                                 isUploading = false
