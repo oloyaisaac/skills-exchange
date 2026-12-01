@@ -23,20 +23,36 @@ import org.junit.Test
  */
 class ChatPerspectiveContractTest {
 
-    private fun repoFile(relative: String): String {
-        val candidates = listOf("app/src/main", "app/src/test", ".")
-        for (base in candidates) {
-            val file = File(base, relative)
-            if (file.exists()) return file.readText()
+    /**
+     * Locate a source file regardless of the test worker's working directory.
+     *
+     * Gradle runs unit tests with the module directory (`app/`) as the working directory, not the
+     * repository root, and a test cannot assume that away. Walk upward to the directory holding
+     * `settings.gradle.kts` — the same helper `DoorstepPinAndScopeTest` already uses in this repo,
+     * so there is one answer to this question rather than two. The first version of this method
+     * tried three fixed relative bases and failed in CI for exactly this reason.
+     */
+    private fun repoRoot(): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null) {
+            if (File(dir, "settings.gradle.kts").exists()) return dir
+            dir = dir.parentFile
         }
-        throw AssertionError("could not locate $relative")
+        throw AssertionError(
+            "could not find the repository root from ${System.getProperty("user.dir")}"
+        )
     }
 
-    private val repository =
-        repoFile("java/com/example/data/repository/SkillsExchangeRepository.kt")
-    private val service = repoFile("java/com/example/data/remote/FirebaseService.kt")
-    private val viewModel =
-        repoFile("java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt")
+    private fun repoFile(relative: String): String {
+        val file = File(repoRoot(), relative)
+        if (!file.exists()) throw AssertionError("could not locate $relative under ${repoRoot()}")
+        return file.readText()
+    }
+
+    private val sources = "app/src/main/java/com/example"
+    private val repository = repoFile("$sources/data/repository/SkillsExchangeRepository.kt")
+    private val service = repoFile("$sources/data/remote/FirebaseService.kt")
+    private val viewModel = repoFile("$sources/ui/viewmodel/SkillsExchangeViewModel.kt")
 
     /** The braces of the function named `name`, so assertions cannot match a neighbour. */
     private fun functionBody(source: String, signatureFragment: String): String {
