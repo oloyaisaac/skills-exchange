@@ -121,7 +121,7 @@ the migration chain, the queue cap, and the dead-letter accounting are all corre
 
 | Belongs to | Observation |
 | --- | --- |
-| R22 | The SOS rule lives in the backend review; F-21.1 is its data-integrity half. |
+| R22 | The SOS rule lives in the backend review; F-21.1 is its data-integrity half. R22 also found the index file inverted — see `audit/REVIEWER_22.md`, F-22.1. |
 | R24 | Offline synchronisation is the same queue seen from the client side. |
 | R16 | Notifications for SOS outcomes are separate from the incident record. |
 | R11 | `escrowStatus` has a second writer in `Daos.kt:196`, the same class of bypass. |

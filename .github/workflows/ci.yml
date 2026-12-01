@@ -292,6 +292,12 @@ jobs:
       - run: node scripts/check_doorstep_pin_atomic.mjs
       # AUDIT-R29: every callable declares a runtime and spreads App Check.
       - run: node scripts/check_function_runtime.mjs
+      # AUDIT-R22: firestore.indexes.json must describe the queries the backend runs. A missing
+      # index fails the query at runtime, and an unnecessary one is refused by the deploy with
+      # HTTP 400 and aborts the whole step. The emulator creates indexes on demand, so neither
+      # direction is visible in any emulator test.
+      - run: node scripts/check_firestore_indexes.mjs --selftest
+      - run: node scripts/check_firestore_indexes.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.

@@ -13,7 +13,7 @@ for one, so every command here is a procedure to be run by an operator, not a re
 | Piece | Where | State |
 |---|---|---|
 | Firestore rules | `firestore.rules` | deployed by `firebase deploy --only firestore:rules` |
-| Firestore indexes | `firestore.indexes.json` (4 composite indexes) | deployed by `firebase deploy --only firestore:indexes`; no longer console-only |
+| Firestore indexes | `firestore.indexes.json` (7 composite indexes) | deployed by `firebase deploy --only firestore:indexes`; no longer console-only. Every entry must be one a query in `functions/src` actually needs — `scripts/check_firestore_indexes.mjs` fails the build otherwise, because Firestore rejects an unnecessary composite with HTTP 400 and aborts the whole deploy step |
 | Storage rules | `storage.rules` | static-checked in CI (`rules-test/storage.rules.check.mjs`), never executed against the emulator |
 | Cloud Functions | `functions/` | `predeploy` runs `npm --prefix "$RESOURCE_DIR" run build`, so a stale `lib/` cannot ship |
 | Emulators | `emulators` block in `firebase.json` | Firestore 8080, Storage 9199, UI disabled, single-project mode |
