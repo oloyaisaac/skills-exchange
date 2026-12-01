@@ -333,7 +333,16 @@ class FirebaseService(private val context: Context? = null) {
     suspend fun releaseEscrowToWorker(jobId: String, workerId: String): Pair<Boolean, String> =
         Pair(false, "Payouts are unavailable pending payment safety review.")
 
-    /** REM-024: revoke refresh tokens server-side so a copied session cannot outlive logout. */
+    /**
+     * REM-024: revoke the account's refresh tokens server-side, and record when.
+     *
+     * AUDIT-R23: the previous wording here -- "so a copied session cannot outlive logout" -- claimed
+     * more than the mechanism delivers. `revokeRefreshTokens` stops NEW tokens being minted; an ID
+     * token already issued stays valid until it expires (up to an hour), and the Firestore/Storage
+     * access it authorises keeps working. The server now also persists the revocation time and the
+     * money-moving callables refuse a token older than it. Direct-SDK access cannot be withdrawn
+     * before expiry on the client -- closing the app and clearing local data is what limits it.
+     */
     suspend fun revokeMyTokens(reason: String = "LOGOUT"): Boolean {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()

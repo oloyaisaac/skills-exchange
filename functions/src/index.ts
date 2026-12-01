@@ -124,6 +124,7 @@ import type { SmsTransport } from "./sms";
 import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
 import { hasAdminClaim } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
+import { isTokenRevoked, REVOKED_MESSAGE } from "./sessionRevocation";
 import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
 import { decideEscrowRelease } from "./escrowRelease";
 import {
@@ -651,6 +652,8 @@ export const getMoMoCollectionStatus = functions.runWith(callable()).https.onCal
 const WALLET_ENTRIES = "wallet_entries";
 const WALLETS = "wallets";
 const WITHDRAWALS = "wallet_withdrawals";
+/** AUDIT-R23: one document per account, holding when that account last revoked its sessions. */
+const REVOCATION_COLLECTION = "session_revocations";
 
 interface WalletDoc {
   uid?: string;
@@ -972,6 +975,8 @@ export const releaseEscrowToWorker = functions.runWith(providerCallable()).https
       "Authentication required to release escrow."
     );
   }
+  // AUDIT-R23: money movement is exactly what a stolen, still-valid token would be used for.
+  await assertSessionNotRevoked(context);
   // REM-026: the client supplies only identifiers; amount and wallet are server-derived.
   const { jobId, workerId, provider } = data || {};
   if (!jobId || !workerId) {
@@ -1152,6 +1157,8 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Authentication required to withdraw.");
   }
+  // AUDIT-R23: a withdrawal is the highest-value action a stolen session could take.
+  await assertSessionNotRevoked(context);
   const uid = context.auth.uid;
   const { amountUgx, requestId } = data || {};
   if (typeof requestId !== "string" || requestId.trim().length < 8) {
@@ -4559,6 +4566,28 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
 // REM-024: session revocation.
 // =====================================================================================
 
+/**
+ * AUDIT-R23: refuse a caller whose token predates their last logout.
+ *
+ * `revokeRefreshTokens` cannot invalidate an ID token that has already been issued, so for the
+ * endpoints where a stolen session does real damage we compare the token's `auth_time` against the
+ * persisted revocation record. Cheap (one document read) and fails open on an unreadable record.
+ */
+async function assertSessionNotRevoked(context: functions.https.CallableContext): Promise<void> {
+  if (!context.auth) return;
+  try {
+    const snap = await db.collection(REVOCATION_COLLECTION).doc(context.auth.uid).get();
+    if (!snap.exists) return;
+    if (isTokenRevoked(snap.get("revokedAt"), (context.auth.token as { auth_time?: unknown }).auth_time)) {
+      throw new functions.https.HttpsError("unauthenticated", REVOKED_MESSAGE);
+    }
+  } catch (error) {
+    if (error instanceof functions.https.HttpsError) throw error;
+    // A read failure must not break a legitimate request; the refresh token is still revoked.
+    console.warn("Session revocation check unavailable", { uid: context.auth.uid });
+  }
+}
+
 export const revokeMyTokens = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to end the session");
@@ -4569,6 +4598,20 @@ export const revokeMyTokens = functions.runWith(callable()).https.onCall(async (
     Date.now()
   );
   await admin.auth().revokeRefreshTokens(record.uid);
+  // AUDIT-R23: `revokeRefreshTokens` only stops NEW tokens being minted from the refresh token. An
+  // already-issued ID token -- and therefore the Firestore/Storage SDK it authorises -- keeps working
+  // until it expires (up to an hour). The record this function already built was logged and thrown
+  // away, so nothing could ever compare a token against it. Persisting it makes the revocation
+  // observable, so the sensitive callables below can refuse a token older than the logout.
+  await db.collection(REVOCATION_COLLECTION).doc(record.uid).set(
+    {
+      uid: record.uid,
+      revokedAt: record.revokedAt,
+      reason: record.reason,
+      updatedAtTimestamp: record.revokedAt,
+    },
+    { merge: true }
+  );
   console.info("Refresh tokens revoked", { uid: record.uid, reason: record.reason });
   return { revoked: true, at: record.revokedAt };
 });
