@@ -203,8 +203,8 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 67" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 67" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 71" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 71" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
@@ -286,6 +286,8 @@ jobs:
       - run: node scripts/check_doorstep_pin_atomic.mjs
       # AUDIT-R29: every callable declares a runtime and spreads App Check.
       - run: node scripts/check_function_runtime.mjs
+      # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
+      - run: node scripts/check_rules_test_coverage.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:
