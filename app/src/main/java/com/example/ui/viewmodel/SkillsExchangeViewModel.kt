@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.db.AppDatabase
 import com.example.data.db.ChatMessageEntity
 import com.example.data.db.DisputeEntity
+import com.example.data.db.NotificationEntity
 import com.example.data.db.DisputeReason
 import com.example.data.db.DisputeStatus
 import com.example.data.db.SosIncidentEntity
@@ -129,6 +130,28 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             repository.getCurrentUserByUid(user?.uid)
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /**
+     * F-27.1: notifications for whoever is signed in, switching cleanly when that changes.
+     *
+     * The init block used to collect [currentUserByUid] and then collect this query *inside* that
+     * collect. `currentUserByUid` is a StateFlow and never completes, so the outer block never
+     * returned: every sign-in, sign-out or account switch started another live Room query and left
+     * the previous one subscribed, because nothing cancels a child of a collect that will not
+     * finish. All of them kept writing `notifications`; only the last was useful.
+     *
+     * `flatMapLatest` cancels the previous inner flow on each new user, which is the same shape the
+     * three existing switches in this class already use.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val notificationsForCurrentUser: Flow<List<NotificationEntity>> = currentUserByUid
+        .flatMapLatest { user ->
+            val userId = user?.id
+            // Explicit element type: `flowOf(emptyList())` alone infers List<Nothing>, which does
+            // not unify with the DAO's Flow<List<NotificationEntity>>.
+            if (userId == null) kotlinx.coroutines.flow.flowOf(emptyList<NotificationEntity>())
+            else repository.getNotificationsForUser(userId)
+        }
 
     /**
      * C2-2 Fix #3 (F7): the authenticated Firebase UID, or `null` when there is none — callers
@@ -2948,11 +2971,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
         viewModelScope.launch {
             // C2-2 Fix #3 (F7): notifications are read for the AUTHENTICATED uid only.
-            currentUserByUid.collect { user ->
-                val userId = user?.id ?: return@collect
-                repository.getNotificationsForUser(userId).collect { notifList ->
-                    notifications.value = notifList
-                }
+            notificationsForCurrentUser.collect { notifList ->
+                notifications.value = notifList
             }
         }
         viewModelScope.launch {
