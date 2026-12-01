@@ -122,7 +122,7 @@ import {
 import { loadSmsConfig, createSmsSender } from "./sms";
 import type { SmsTransport } from "./sms";
 import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
-import { hasAdminClaim } from "./admin";
+import { hasAdminClaim, buildAdminAuditRecord } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
 import { isTokenRevoked, REVOKED_MESSAGE } from "./sessionRevocation";
 import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
@@ -2291,10 +2291,25 @@ export const reviewWorkerApplication = functions.runWith(callable()).https.onCal
   const newStatus = statusMap[decision];
   const now = admin.firestore.FieldValue.serverTimestamp();
 
+  // AUDIT-R24: read the prior status so the audit line records what actually changed.
+  const priorKyc = await db.collection("worker_kyc").doc(userId).get();
+  const previousKycStatus = priorKyc.data()?.status ?? "NOT_STARTED";
   await db.collection("worker_kyc").doc(userId).update({
     status: newStatus,
     reviewFeedback: feedback || "",
-    reviewedAt: now
+    reviewedAt: now,
+    // AUDIT-R24: `reviewedAt` said WHEN; nothing said WHO. KYC approval is what unlocks bidding.
+    reviewedBy: context.auth?.uid ?? ""
+  });
+
+  await recordAdminDecision({
+    action:
+      decision === "APPROVE" ? "KYC_APPROVE" : decision === "REJECT" ? "KYC_REJECT" : "KYC_RESUBMIT",
+    targetUid: userId,
+    actor: context.auth?.uid,
+    reason: feedback,
+    before: { status: previousKycStatus },
+    after: { status: newStatus },
   });
 
   await db.collection("notifications").add({
@@ -2366,6 +2381,16 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
   await db.collection("providers").doc(userId).update({
     isActivated: activate,
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
+  });
+
+  // AUDIT-R24: this is the gate on job alerts, i.e. on the worker's income. Record who decided it.
+  await recordAdminDecision({
+    action: activate ? "WORKER_ACTIVATE" : "WORKER_SUSPEND",
+    targetUid: userId,
+    actor: context.auth?.uid,
+    reason: data?.reason,
+    before: { isActivated: !activate },
+    after: { isActivated: activate },
   });
 
   await db.collection("notifications").add({
@@ -2683,6 +2708,17 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
     requireRefundsEnabled();
   }
   const now = admin.firestore.FieldValue.serverTimestamp();
+
+  // AUDIT-R24: a dispute resolution can move money. Record it on the same trail as the rest of the
+  // console's decisions, so `resolvedBy` is not the only trace of who decided it.
+  await recordAdminDecision({
+    action: "DISPUTE_RESOLVE",
+    targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
+    actor: context.auth?.uid,
+    reason: adminNotes || resolutionType || resolution,
+    before: { status: String(disputeData?.status || "") },
+    after: { status: String(resolution || ""), resolutionType: resolutionType || "" },
+  });
 
   // Update dispute status
   await db.collection("disputes").doc(disputeId).update({
@@ -3176,32 +3212,41 @@ export const submitRating = functions.runWith(callable()).https.onCall(async (da
   } catch (error) {
     throw new functions.https.HttpsError("invalid-argument", (error as Error).message);
   }
-  const existing = await db.collection("ratings").doc(ratingId).get();
-
-  const decision = reviewRating(
-    { raterUid, subjectUid, stars: data?.stars, review: data?.review },
-    job,
-    existing.exists ? ratingId : null
-  );
-  if (!decision.ok) {
-    throw new functions.https.HttpsError(
-      decision.code === "JOB_NOT_FOUND" ? "not-found" : "failed-precondition",
-      decision.message || "That rating cannot be recorded.",
-      { code: decision.code }
-    );
-  }
+  const ratingRef = db.collection("ratings").doc(ratingId);
 
   const now = Date.now();
   const statsRef = db.collection("worker_stats").doc(subjectUid);
-  let average = 0;
-  await db.runTransaction(async (transaction) => {
-    const stats = await transaction.get(statsRef);
+
+  // AUDIT-R27: the duplicate check and the write must be one transaction.
+  //
+  // "One rating per job per direction, so a rater cannot stack stars" was enforced by a read *outside*
+  // the transaction, followed by a `set()` inside it. Two concurrent submissions both saw "no existing
+  // rating", and because `set()` overwrites, both wrote the same document id -- so the record count
+  // stayed at one and looked correct, while `worker_stats` was incremented twice and the visible
+  // average was folded on top of itself. The rating a worker is judged by could be inflated by a
+  // client that simply retried.
+  //
+  // `create()` makes the duplicate impossible at the storage layer; the in-transaction read keeps the
+  // friendly `ALREADY_RATED` code for the ordinary sequential retry.
+  const outcome = await db.runTransaction(async (transaction) => {
+    const [stats, existing] = await Promise.all([
+      transaction.get(statsRef),
+      transaction.get(ratingRef),
+    ]);
+
+    const decision = reviewRating(
+      { raterUid, subjectUid, stars: data?.stars, review: data?.review },
+      job,
+      existing.exists ? ratingId : null
+    );
+    if (!decision.ok) return { average: 0, refused: decision as (typeof decision & { ok: false }) };
+
     const aggregate = applyRating(
       stats.exists ? { count: stats.get("count"), sum: stats.get("sum") } : undefined,
       decision.stars,
       now
     );
-    transaction.set(db.collection("ratings").doc(ratingId), {
+    transaction.create(ratingRef, {
       jobId,
       fromUid: raterUid,
       toUid: subjectUid,
@@ -3214,10 +3259,19 @@ export const submitRating = functions.runWith(callable()).https.onCall(async (da
       { count: aggregate.count, sum: aggregate.sum, average: aggregate.average, updatedAt: now },
       { merge: true }
     );
-    average = aggregate.average;
+    return { average: aggregate.average, refused: null };
   });
 
-  return { recorded: true, ratingId, average };
+  const refusal = outcome.refused;
+  if (refusal) {
+    throw new functions.https.HttpsError(
+      refusal.code === "JOB_NOT_FOUND" ? "not-found" : "failed-precondition",
+      refusal.message || "That rating cannot be recorded.",
+      { code: refusal.code }
+    );
+  }
+
+  return { recorded: true, ratingId, average: outcome.average };
 });
 
 /**
@@ -4567,6 +4621,51 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
 // =====================================================================================
 
 /**
+ * AUDIT-R24: write the operator's decision to `admin_audit` before the caller returns.
+ *
+ * `admin_audit` already existed and `firestore.rules` makes it admin-readable and never
+ * client-writable, but only `scripts/grant-admin.js` ever wrote to it -- so every console decision
+ * changed what an account could do with no record of who decided it. Suspending a worker removes the
+ * job alerts that are their income, and KYC approval unlocks bidding; both were unattributable.
+ *
+ * Called AFTER the mutation: a failed write to the target must not leave an audit line claiming a
+ * decision that did not happen. A failure to write the audit line is logged loudly rather than
+ * throwing, so it can never make a completed decision look failed to the operator.
+ */
+async function recordAdminDecision(input: {
+  action: Parameters<typeof buildAdminAuditRecord>[0]["action"];
+  targetUid: string;
+  actor: string | undefined;
+  reason?: unknown;
+  before?: unknown;
+  after?: unknown;
+}): Promise<void> {
+  try {
+    // An admin callable always has context.auth (isAdmin() checked it), so `actor` is the operator's
+    // uid; the fallback exists only so a mis-wired call throws inside buildAdminAuditRecord instead
+    // of silently writing "admin" as the actor.
+    const record = buildAdminAuditRecord(
+      {
+        action: input.action,
+        targetUid: input.targetUid,
+        actor: input.actor,
+        reason: input.reason,
+        before: input.before,
+        after: input.after,
+      },
+      Date.now()
+    );
+    await db.collection("admin_audit").add(record);
+  } catch (error) {
+    console.error("ADMIN AUDIT FAILED", {
+      action: input.action,
+      targetUid: input.targetUid,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
  * AUDIT-R23: refuse a caller whose token predates their last logout.
  *
  * `revokeRefreshTokens` cannot invalidate an ID token that has already been issued, so for the
@@ -4947,35 +5046,59 @@ export const verifyDoorstepPin = functions.runWith(callable()).https.onCall(asyn
   }
 
   const secretRef = db.collection("job_secrets").doc(jobId);
-  const secretDoc = await secretRef.get();
-  if (!secretDoc.exists) {
+  const now = Date.now();
+
+  // AUDIT-R26: the attempt counter is read-modify-written inside a transaction.
+  //
+  // It used to be a plain `get()` followed by a separate `set()`, which makes `MAX_ATTEMPTS` advisory
+  // rather than binding: two concurrent calls both read `attempts: 4`, both compute `5`, and the two
+  // writes collapse into one. That turns a 4-digit shared secret into one an attacker can grind, since
+  // the whole defence is a bounded number of guesses in bounded time.
+  //
+  // `applyAttempt` already models the "last wrong attempt starts a lockout" rule; running the same
+  // pure decision table under optimistic concurrency is what actually enforces it.
+  const decision = await db.runTransaction(async (transaction) => {
+    const secretDoc = await transaction.get(secretRef);
+    if (!secretDoc.exists) {
+      return { missing: true as const };
+    }
+    const secret = (secretDoc.data() || {}) as Record<string, unknown>;
+    const state = attemptStateOf(secret);
+
+    if (lockRemainingMs(state, now) > 0) {
+      return { missing: false as const, locked: true as const, outcome: applyAttempt(state, false, now) };
+    }
+
+    const success = isValidPin(pin) && pinMatches(pin, secret["salt"], secret["pinHash"]);
+    const outcome = applyAttempt(state, success, now);
+
+    // Every attempt -- right or wrong -- is persisted here, so a retry of the transaction recomputes
+    // from the committed counter instead of a stale read.
+    transaction.set(
+      secretRef,
+      success
+        ? { attempts: 0, lockedUntil: 0, verifiedAt: now, verifiedBy: uid, updatedAt: now }
+        : { attempts: outcome.attempts, lockedUntil: outcome.lockedUntil, updatedAt: now },
+      { merge: true }
+    );
+    return { missing: false as const, locked: false as const, success, outcome };
+  });
+
+  if (decision.missing) {
     throw new functions.https.HttpsError(
       "failed-precondition",
       "This job has no doorstep PIN on file yet.",
       { code: "PIN_NOT_REGISTERED" }
     );
   }
-  const secret = secretDoc.data() || {};
-  const now = Date.now();
-  const state = attemptStateOf(secret as Record<string, unknown>);
-
-  const lockedFor = lockRemainingMs(state, now);
-  if (lockedFor > 0) {
-    const outcome = applyAttempt(state, false, now);
-    throw new functions.https.HttpsError("resource-exhausted", refusalMessage(outcome), {
+  if (decision.locked) {
+    throw new functions.https.HttpsError("resource-exhausted", refusalMessage(decision.outcome), {
       code: "PIN_LOCKED",
-      retryAfterMs: outcome.retryAfterMs,
+      retryAfterMs: decision.outcome.retryAfterMs,
     });
   }
-
-  const success = isValidPin(pin) && pinMatches(pin, secret["salt"], secret["pinHash"]);
-  const outcome = applyAttempt(state, success, now);
-
-  if (!success) {
-    await secretRef.set(
-      { attempts: outcome.attempts, lockedUntil: outcome.lockedUntil, updatedAt: now },
-      { merge: true }
-    );
+  if (!decision.success) {
+    const outcome = decision.outcome;
     throw new functions.https.HttpsError(
       outcome.locked ? "resource-exhausted" : "permission-denied",
       refusalMessage(outcome),
@@ -4987,7 +5110,6 @@ export const verifyDoorstepPin = functions.runWith(callable()).https.onCall(asyn
     );
   }
 
-  await secretRef.set({ attempts: 0, lockedUntil: 0, verifiedAt: now, verifiedBy: uid, updatedAt: now }, { merge: true });
   // The success path is the only place a job may move to IN_PROGRESS on a PIN event.
   const updates: Record<string, unknown> = {
     isDoorstepVerified: true,
