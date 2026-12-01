@@ -432,6 +432,20 @@ test("a brand-new account cannot be created with privileged flags already set", 
   }
 });
 
+// AUDIT-R23: the revocation record is server-only. A client able to write `revokedAt` could clear
+// its own revocation; one able to read it would learn when another account last signed out.
+test("session revocations are server-written and unreadable from a client", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "session_revocations", OWNER), { uid: OWNER, revokedAt: Date.now() });
+  });
+  const owner = as(OWNER, freshAuth());
+  await assertFails(getDoc(doc(owner, "session_revocations", OWNER)));
+  await assertFails(setDoc(doc(owner, "session_revocations", OWNER), { revokedAt: 0 }));
+  await assertFails(updateDoc(doc(owner, "session_revocations", OWNER), { revokedAt: 0 }));
+  const stranger = as(STRANGER, freshAuth());
+  await assertFails(getDoc(doc(stranger, "session_revocations", OWNER)));
+});
+
 test("notifications are server-written; owners may only mark them read", async () => {
   const db = as(OWNER, freshAuth());
   await assertFails(setDoc(doc(db, "notifications", "forged"), { userId: OWNER, body: "x" }));

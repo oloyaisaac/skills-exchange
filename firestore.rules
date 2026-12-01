@@ -481,6 +481,14 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // AUDIT-R23: one document per account recording when it last revoked its sessions, written by
+    // the `revokeMyTokens` callable (Admin SDK). No client may read or write it: a client able to
+    // write `revokedAt` could clear its own revocation, and one able to read it would learn when
+    // another account last signed out.
+    match /session_revocations/{uid} {
+      allow read, write: if false;
+    }
+
     // REM-023: provisioning audit trail. Written only by scripts/grant-admin.js through the
     // Admin SDK; readable by administrators, never writable from a client.
     // REM-027: refunds are server-written only; admins can read the trail.

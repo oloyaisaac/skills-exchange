@@ -265,6 +265,8 @@ jobs:
       - run: node scripts/check_rules_assertion_freshness.mjs
       # AUDIT-R22: every per-account table must be cleared at sign-out or explicitly retained.
       - run: node scripts/check_logout_clears_account_tables.mjs
+      # AUDIT-R23: session revocation must be persisted AND enforced where money moves.
+      - run: node scripts/check_revocation_enforced.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:
