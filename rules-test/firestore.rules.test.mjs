@@ -869,6 +869,42 @@ test("a provider may still create their own plain catalogue row", async () => {
   );
 });
 
+test("a worker cannot set their own reputation", async () => {
+  // AUDIT-R39: `rating` and `completedJobsCount` were in the self-editable allowlist, and nothing
+  // on the server writes either -- `syncProviderToFirestore` runs on the worker's own device. Every
+  // screen that shows a provider reads `rating`, so a modified client could award itself 5.0 stars.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { rating: 5.0 })
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { completedJobsCount: 9999 })
+  );
+  // Not smuggled alongside a legitimate edit: the diff is checked, not the document.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { bio: "Fifteen years", rating: 5.0 })
+  );
+});
+
+test("a provider cannot be created with a reputation already attached", async () => {
+  // A brand-new row claiming 5.0 stars and a job history it never had.
+  await assertFails(
+    setDoc(doc(as(STRANGER), "providers", STRANGER), {
+      id: STRANGER,
+      name: "New Worker",
+      rating: 5.0,
+      completedJobsCount: 500,
+    })
+  );
+});
+
+test("an admin may still correct a reputation derived from the ratings", async () => {
+  // The Admin SDK bypasses these rules, so a function-written aggregate is unaffected; this checks
+  // the admin-claim client path that the dispute console uses is not accidentally narrowed.
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "providers", WORKER), { rating: 4.2 })
+  );
+});
+
 test("one provider cannot edit another provider's row", async () => {
   await assertFails(
     updateDoc(doc(as(WORKER), "providers", OWNER), { name: "Hijacked" })

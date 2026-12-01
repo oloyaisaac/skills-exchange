@@ -975,8 +975,12 @@ class FirebaseService(private val context: Context? = null) {
                 "category" to provider.category,
                 "neighborhood" to provider.neighborhood,
                 "hourlyRate" to provider.hourlyRate,
-                "rating" to provider.rating,
-                "completedJobsCount" to provider.completedJobsCount,
+                // AUDIT-R39: `rating` and `completedJobsCount` are deliberately NOT mirrored. The
+                // worker's own device was the only writer of both, so a modified client could set
+                // its own reputation, and every screen that shows a provider reads this field.
+                // firestore.rules now refuses them from a client; withholding them here means the
+                // merged write stays accepted instead of being rejected wholesale. Reputation is
+                // maintained server-side (`worker_stats` from `submitRating`).
                 "isVerifiedResident" to provider.isVerifiedResident,
                 "bio" to provider.bio,
                 "skillsCsv" to provider.skillsCsv

@@ -526,17 +526,26 @@ service cloud.firestore {
       // appear as affected. `dispatchTopic` in particular is SERVER-OWNED: `jobAlertDispatch` reads
       // it to decide which SMS topic a worker's job alerts go to, so a worker writing it would
       // redirect dispatch. It must never be added here.
+      // AUDIT-R39: `rating` and `completedJobsCount` were in this allowlist, and NOTHING on the
+      // server writes them: `syncProviderToFirestore` is the only writer of either, and it runs on
+      // the worker's own device. So a worker could set their own reputation -- 5.0 stars and any
+      // job count they liked -- and every screen that shows a provider reads exactly this field
+      // (`ProviderCard`, `ProviderDetailSheet`, `InteractiveMapView`). The server's honest
+      // aggregate in `worker_stats` is computed by `submitRating` and read by nothing, which is why
+      // the fake field was the one on display. Reputation is now derived-only: the Admin SDK
+      // maintains it and a client may not touch it.
       function isProviderSelfEditable() {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'rating',
-           'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv']);
+          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate',
+           'isVerifiedResident', 'bio', 'skillsCsv']);
       }
       // A new row may not arrive pre-activated or pre-approved either: `isActivated`/`kycStatus`
       // are absent from the permitted set, so a create carrying them is refused by the same check.
+      // Same exclusion on create: a brand-new row must not arrive with a reputation it never earned.
       function isProviderSelfCreatable() {
         return request.resource.data.keys().hasOnly(
-          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'rating',
-           'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv']);
+          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate',
+           'isVerifiedResident', 'bio', 'skillsCsv']);
       }
       // An admin may change anything, including isActivated/kycStatus: `setWorkerActivationStatus`,
       // `resolveDispute` (WORKER_SUSPENDED) and the dispute console all write these from the client
