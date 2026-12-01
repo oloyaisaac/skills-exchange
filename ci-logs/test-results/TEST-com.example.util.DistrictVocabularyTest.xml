@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.DistrictVocabularyTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.423Z" hostname="runnervm3lb7s" time="0.002">
+  <properties/>
+  <testcase name="a district containing 'location' as a word is still a real place" classname="com.example.util.DistrictVocabularyTest" time="0.001"/>
+  <testcase name="empty and blank are not districts" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="the Current Location placeholder is not a district" classname="com.example.util.DistrictVocabularyTest" time="0.001"/>
+  <testcase name="sentinel words that name no place are rejected" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="real district names from the picker are accepted" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

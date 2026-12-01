@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.db.AcceptedQuoteAssignmentN2Test" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:04.574Z" hostname="runnervm3lb7s" time="0.244">
+  <properties/>
+  <testcase name="an already-assigned job is not silently reassigned by a stale quote" classname="com.example.data.db.AcceptedQuoteAssignmentN2Test" time="0.037"/>
+  <testcase name="assigning the accepted quote's worker makes the job visible to that worker" classname="com.example.data.db.AcceptedQuoteAssignmentN2Test" time="0.036"/>
+  <testcase name="the catalogue hire path records the canonical status, not the display label" classname="com.example.data.db.AcceptedQuoteAssignmentN2Test" time="0.032"/>
+  <testcase name="before assignment the hired worker cannot see the job" classname="com.example.data.db.AcceptedQuoteAssignmentN2Test" time="0.036"/>
+  <testcase name="a resolved worker uid is persisted by the catalogue hire path" classname="com.example.data.db.AcceptedQuoteAssignmentN2Test" time="0.034"/>
+  <testcase name="re-assigning the same worker is idempotent" classname="com.example.data.db.AcceptedQuoteAssignmentN2Test" time="0.032"/>
+  <testcase name="a different worker still cannot see a job assigned to someone else" classname="com.example.data.db.AcceptedQuoteAssignmentN2Test" time="0.033"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

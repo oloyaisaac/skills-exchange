@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.GuarantorVerificationPersistenceTest" tests="14" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:30:54.877Z" hostname="runnervm3lb7s" time="0.643">
+  <properties/>
+  <testcase name="clearing one worker's guarantors leaves every other worker intact" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.069"/>
+  <testcase name="room schema matches every column added by the guarantor migration" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.044"/>
+  <testcase name="guarantor phone number index exists for duplicate lookups" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.043"/>
+  <testcase name="a guarantor row cannot exist without its worker kyc record" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.061"/>
+  <testcase name="admin nin decision is applied only to that worker's rows" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.057"/>
+  <testcase name="migration eighteen to nineteen is additive and registered" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.04"/>
+  <testcase name="migration nineteen to twenty is additive and registered" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.034"/>
+  <testcase name="group photo and guarantor status persist on the worker's own kyc row" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.035"/>
+  <testcase name="changes required decision keeps the data for correction and resubmission" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.042"/>
+  <testcase name="approved guarantors alone never satisfy the worker activation gate (SEC-009)" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.044"/>
+  <testcase name="resubmitting the same guarantors replaces the rows instead of duplicating them" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.046"/>
+  <testcase name="migration twenty to twenty one is additive and registered" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.034"/>
+  <testcase name="one worker's guarantor rows are never returned for another worker" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.048"/>
+  <testcase name="both guarantors with nin and photographs persist and reload" classname="com.example.data.GuarantorVerificationPersistenceTest" time="0.034"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

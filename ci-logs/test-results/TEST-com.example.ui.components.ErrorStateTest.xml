@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ui.components.ErrorStateTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.249Z" hostname="runnervm3lb7s" time="0.002">
+  <properties/>
+  <testcase name="messages are expected to be non-blank" classname="com.example.ui.components.ErrorStateTest" time="0.002"/>
+  <testcase name="retryable defaults to a try-again label" classname="com.example.ui.components.ErrorStateTest" time="0.0"/>
+  <testcase name="retryable label can be specialised for the action" classname="com.example.ui.components.ErrorStateTest" time="0.0"/>
+  <testcase name="retryable and terminal are distinct even with identical messages" classname="com.example.ui.components.ErrorStateTest" time="0.0"/>
+  <testcase name="terminal always carries guidance" classname="com.example.ui.components.ErrorStateTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

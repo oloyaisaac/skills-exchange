@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.JobStatusAttributionF6SecurityTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:30:55.760Z" hostname="runnervm3lb7s" time="0.231">
+  <properties/>
+  <testcase name="test D an invalid firebase uid fails closed" classname="com.example.data.JobStatusAttributionF6SecurityTest" time="0.034"/>
+  <testcase name="test G an invalid transition is still rejected while unauthenticated" classname="com.example.data.JobStatusAttributionF6SecurityTest" time="0.033"/>
+  <testcase name="test E historical legacy audit records are never rewritten" classname="com.example.data.JobStatusAttributionF6SecurityTest" time="0.03"/>
+  <testcase name="test C no authenticated user writes no audit record" classname="com.example.data.JobStatusAttributionF6SecurityTest" time="0.033"/>
+  <testcase name="test B the newer room profile never becomes the actor" classname="com.example.data.JobStatusAttributionF6SecurityTest" time="0.043"/>
+  <testcase name="test F a display name is never stored as the actor" classname="com.example.data.JobStatusAttributionF6SecurityTest" time="0.033"/>
+  <testcase name="test A the actor is the authenticated firebase uid" classname="com.example.data.JobStatusAttributionF6SecurityTest" time="0.021"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.JobMoneyTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.438Z" hostname="runnervm3lb7s" time="0.001">
+  <properties/>
+  <testcase name="large odd labor value and fee are computed with safe integer arithmetic" classname="com.example.util.JobMoneyTest" time="0.0"/>
+  <testcase name="every component and the total are whole shillings" classname="com.example.util.JobMoneyTest" time="0.0"/>
+  <testcase name="a fractional rate is rounded before anything is collected" classname="com.example.util.JobMoneyTest" time="0.0"/>
+  <testcase name="a budget below labour never creates negative materials" classname="com.example.util.JobMoneyTest" time="0.0"/>
+  <testcase name="resident-supplied materials are never charged" classname="com.example.util.JobMoneyTest" time="0.0"/>
+  <testcase name="total is the sum of the rounded components" classname="com.example.util.JobMoneyTest" time="0.0"/>
+  <testcase name="the platform fee is ten percent of labour, rounded" classname="com.example.util.JobMoneyTest" time="0.0"/>
+  <testcase name="invalid and unrepresentable inputs fail without fabricated totals" classname="com.example.util.JobMoneyTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

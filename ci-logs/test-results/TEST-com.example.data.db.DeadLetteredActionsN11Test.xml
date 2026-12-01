@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.db.DeadLetteredActionsN11Test" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:08.626Z" hostname="runnervm3lb7s" time="0.19">
+  <properties/>
+  <testcase name="the two counts are independent, so neither can mask the other" classname="com.example.data.db.DeadLetteredActionsN11Test" time="0.021"/>
+  <testcase name="a dead-lettered action is not counted as queued" classname="com.example.data.db.DeadLetteredActionsN11Test" time="0.02"/>
+  <testcase name="discarding a dead letter removes only that row" classname="com.example.data.db.DeadLetteredActionsN11Test" time="0.024"/>
+  <testcase name="the failure survives a later drain finding nothing to do" classname="com.example.data.db.DeadLetteredActionsN11Test" time="0.022"/>
+  <testcase name="discarding can never delete queued work" classname="com.example.data.db.DeadLetteredActionsN11Test" time="0.023"/>
+  <testcase name="discarding an unknown id is a no-op, not an error" classname="com.example.data.db.DeadLetteredActionsN11Test" time="0.021"/>
+  <testcase name="a drain report with only failures is not treated as doing nothing" classname="com.example.data.db.DeadLetteredActionsN11Test" time="0.018"/>
+  <testcase name="the failed list exposes exactly the dead letters" classname="com.example.data.db.DeadLetteredActionsN11Test" time="0.035"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

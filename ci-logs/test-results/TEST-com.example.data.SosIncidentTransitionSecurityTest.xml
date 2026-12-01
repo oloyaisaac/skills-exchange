@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.SosIncidentTransitionSecurityTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:30:58.440Z" hostname="runnervm3lb7s" time="3.036">
+  <properties/>
+  <testcase name="acknowledge transitions an ACTIVE incident and records the actor" classname="com.example.data.SosIncidentTransitionSecurityTest" time="2.717"/>
+  <testcase name="acknowledge rejects an unauthenticated actor" classname="com.example.data.SosIncidentTransitionSecurityTest" time="0.054"/>
+  <testcase name="resolve transitions an ACTIVE incident and records the actor" classname="com.example.data.SosIncidentTransitionSecurityTest" time="0.045"/>
+  <testcase name="acknowledge rejects unknown incident id" classname="com.example.data.SosIncidentTransitionSecurityTest" time="0.046"/>
+  <testcase name="incident identity cannot be rewritten through resolve" classname="com.example.data.SosIncidentTransitionSecurityTest" time="0.043"/>
+  <testcase name="acknowledge rejects an already-resolved incident" classname="com.example.data.SosIncidentTransitionSecurityTest" time="0.037"/>
+  <testcase name="resolve rejects an already-resolved incident" classname="com.example.data.SosIncidentTransitionSecurityTest" time="0.039"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

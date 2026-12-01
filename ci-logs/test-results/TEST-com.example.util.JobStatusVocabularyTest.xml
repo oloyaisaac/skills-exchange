@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.JobStatusVocabularyTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.440Z" hostname="runnervm3lb7s" time="0.003">
+  <properties/>
+  <testcase name="canonical values round-trip so the normaliser is idempotent" classname="com.example.util.JobStatusVocabularyTest" time="0.001"/>
+  <testcase name="an unknown or blank status still fails closed" classname="com.example.util.JobStatusVocabularyTest" time="0.0"/>
+  <testcase name="the value sent to Firestore matches the rules vocabulary" classname="com.example.util.JobStatusVocabularyTest" time="0.0"/>
+  <testcase name="display labels keep old rows recognisable to the board" classname="com.example.util.JobStatusVocabularyTest" time="0.0"/>
+  <testcase name="every label the kanban sends resolves to a canonical status" classname="com.example.util.JobStatusVocabularyTest" time="0.0"/>
+  <testcase name="the stored creation value 'Requested' resolves instead of blocking every transition" classname="com.example.util.JobStatusVocabularyTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

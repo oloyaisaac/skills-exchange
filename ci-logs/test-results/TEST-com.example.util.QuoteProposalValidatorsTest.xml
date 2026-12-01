@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.QuoteProposalValidatorsTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.471Z" hostname="runnervm3lb7s" time="0.004">
+  <properties/>
+  <testcase name="preview and stored conversion agree for every value the sheet can produce" classname="com.example.util.QuoteProposalValidatorsTest" time="0.003"/>
+  <testcase name="notes are optional but length-capped" classname="com.example.util.QuoteProposalValidatorsTest" time="0.0"/>
+  <testcase name="every backend result maps to a readable message" classname="com.example.util.QuoteProposalValidatorsTest" time="0.0"/>
+  <testcase name="total formats from minor units with grouping" classname="com.example.util.QuoteProposalValidatorsTest" time="0.0"/>
+  <testcase name="safe total multiplies rate by hours" classname="com.example.util.QuoteProposalValidatorsTest" time="0.0"/>
+  <testcase name="invalid rate is rejected" classname="com.example.util.QuoteProposalValidatorsTest" time="0.0"/>
+  <testcase name="invalid hours are rejected" classname="com.example.util.QuoteProposalValidatorsTest" time="0.0"/>
+  <testcase name="preview uses the storage rounding rule, not truncation" classname="com.example.util.QuoteProposalValidatorsTest" time="0.001"/>
+  <testcase name="valid hours are accepted" classname="com.example.util.QuoteProposalValidatorsTest" time="0.0"/>
+  <testcase name="form blocker requires rate and hours" classname="com.example.util.QuoteProposalValidatorsTest" time="0.0"/>
+  <testcase name="valid rate is accepted" classname="com.example.util.QuoteProposalValidatorsTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

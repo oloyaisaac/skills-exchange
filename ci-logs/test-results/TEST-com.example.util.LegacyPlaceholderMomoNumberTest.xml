@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.LegacyPlaceholderMomoNumberTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.444Z" hostname="runnervm3lb7s" time="0.001">
+  <properties/>
+  <testcase name="a resident's own number passes through unchanged" classname="com.example.util.LegacyPlaceholderMomoNumberTest" time="0.0"/>
+  <testcase name="the placeholder is well formed, which is why identity must exclude it" classname="com.example.util.LegacyPlaceholderMomoNumberTest" time="0.001"/>
+  <testcase name="the retired placeholder is pinned to the exact historical value" classname="com.example.util.LegacyPlaceholderMomoNumberTest" time="0.0"/>
+  <testcase name="an absent number stays absent" classname="com.example.util.LegacyPlaceholderMomoNumberTest" time="0.0"/>
+  <testcase name="the placeholder resolves to empty rather than to a payable number" classname="com.example.util.LegacyPlaceholderMomoNumberTest" time="0.0"/>
+  <testcase name="normalising the placeholder still equals the retired value" classname="com.example.util.LegacyPlaceholderMomoNumberTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

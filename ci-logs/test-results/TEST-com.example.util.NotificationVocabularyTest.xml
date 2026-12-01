@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.NotificationVocabularyTest" tests="16" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.462Z" hostname="runnervm3lb7s" time="0.003">
+  <properties/>
+  <testcase name="an unknown type is not treated as known and opens nothing" classname="com.example.util.NotificationVocabularyTest" time="0.001"/>
+  <testcase name="a firestore timestamp becomes the same epoch milliseconds" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="an epoch-millisecond timestamp is accepted as-is" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="an account decision opens the identity sheet" classname="com.example.util.NotificationVocabularyTest" time="0.001"/>
+  <testcase name="case and padding do not change the destination" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="the safety desk mailbox is not an account" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="an unaddressed row is refused" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="a real uid is an addressee" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="a blank type opens nothing" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="every declared type is routable or deliberately unrouted" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="an absent or nonsensical time is null rather than an invented date" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="a payment notification opens the wallet instead of nothing" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="every type the backend is known to write is declared" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="a dispute or safety notification opens trust and safety" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="every quote outcome opens the comparison for its job" classname="com.example.util.NotificationVocabularyTest" time="0.0"/>
+  <testcase name="the two vocabularies overlap in more than one place" classname="com.example.util.NotificationVocabularyTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

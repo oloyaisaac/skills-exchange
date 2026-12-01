@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.AcceptedQuotePricingTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.328Z" hostname="runnervm3lb7s" time="0.004">
+  <properties/>
+  <testcase name="nonsense inputs are refused rather than producing a price" classname="com.example.util.AcceptedQuotePricingTest" time="0.001"/>
+  <testcase name="a quote that cannot be split consistently is refused, never silently repriced" classname="com.example.util.AcceptedQuotePricingTest" time="0.0"/>
+  <testcase name="the components sum back to the accepted total exactly" classname="com.example.util.AcceptedQuotePricingTest" time="0.001"/>
+  <testcase name="the accepted total becomes the grand total, not the original budget" classname="com.example.util.AcceptedQuotePricingTest" time="0.0"/>
+  <testcase name="a whole-shilling quote stays a whole number of shillings" classname="com.example.util.AcceptedQuotePricingTest" time="0.001"/>
+  <testcase name="labour plus its fee cannot exceed the agreed total" classname="com.example.util.AcceptedQuotePricingTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.ExternalLinksTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.426Z" hostname="runnervm3lb7s" time="0.001">
+  <properties/>
+  <testcase name="interior whitespace and control characters cannot smuggle a scheme past the check" classname="com.example.util.ExternalLinksTest" time="0.001"/>
+  <testcase name="a host is required and credentials in the authority are refused" classname="com.example.util.ExternalLinksTest" time="0.0"/>
+  <testcase name="a normal Google Maps https link is openable" classname="com.example.util.ExternalLinksTest" time="0.0"/>
+  <testcase name="surrounding whitespace is trimmed, not rejected" classname="com.example.util.ExternalLinksTest" time="0.0"/>
+  <testcase name="other schemes are refused" classname="com.example.util.ExternalLinksTest" time="0.0"/>
+  <testcase name="openableMapUri returns the trimmed value or null" classname="com.example.util.ExternalLinksTest" time="0.0"/>
+  <testcase name="blank and scheme-relative values are not links" classname="com.example.util.ExternalLinksTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

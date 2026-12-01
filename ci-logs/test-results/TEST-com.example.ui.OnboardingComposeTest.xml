@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ui.OnboardingComposeTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.088Z" hostname="runnervm3lb7s" time="0.16">
+  <properties/>
+  <testcase name="onboarding restores after instance state is recreated" classname="com.example.ui.OnboardingComposeTest" time="0.094"/>
+  <testcase name="role selection renders all three entry choices" classname="com.example.ui.OnboardingComposeTest" time="0.064"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

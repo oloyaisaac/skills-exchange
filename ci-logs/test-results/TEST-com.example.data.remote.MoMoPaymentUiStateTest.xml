@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.MoMoPaymentUiStateTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:09.434Z" hostname="runnervm3lb7s" time="0.003">
+  <properties/>
+  <testcase name="backend PENDING maps to PENDING" classname="com.example.data.remote.MoMoPaymentUiStateTest" time="0.001"/>
+  <testcase name="old misleading failure and unlocked success messages are overridden" classname="com.example.data.remote.MoMoPaymentUiStateTest" time="0.0"/>
+  <testcase name="mapping is case and whitespace insensitive for the three real states" classname="com.example.data.remote.MoMoPaymentUiStateTest" time="0.0"/>
+  <testcase name="garbage status maps to NEEDS_ATTENTION - never success" classname="com.example.data.remote.MoMoPaymentUiStateTest" time="0.0"/>
+  <testcase name="unknown pending or successful payments cannot start another request" classname="com.example.data.remote.MoMoPaymentUiStateTest" time="0.001"/>
+  <testcase name="provider success without recorded escrow lock needs attention" classname="com.example.data.remote.MoMoPaymentUiStateTest" time="0.0"/>
+  <testcase name="null status maps to NEEDS_ATTENTION - never success" classname="com.example.data.remote.MoMoPaymentUiStateTest" time="0.0"/>
+  <testcase name="recorded FAILED needs reconciliation" classname="com.example.data.remote.MoMoPaymentUiStateTest" time="0.0"/>
+  <testcase name="backend NEEDS_RECONCILIATION maps to NEEDS_ATTENTION - never success" classname="com.example.data.remote.MoMoPaymentUiStateTest" time="0.0"/>
+  <testcase name="backend UNKNOWN maps to NEEDS_ATTENTION - never success" classname="com.example.data.remote.MoMoPaymentUiStateTest" time="0.0"/>
+  <testcase name="backend SUCCESSFUL maps to SUCCESSFUL" classname="com.example.data.remote.MoMoPaymentUiStateTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

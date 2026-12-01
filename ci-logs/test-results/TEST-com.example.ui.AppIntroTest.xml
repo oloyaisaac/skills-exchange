@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ui.AppIntroTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:13.679Z" hostname="runnervm3lb7s" time="0.313">
+  <properties/>
+  <testcase name="introCannotBeSkippedAndShowsLoadingOnlyWhenNeeded" classname="com.example.ui.AppIntroTest" time="0.093"/>
+  <testcase name="completionDoesNotEndIntroBeforeEightSeconds" classname="com.example.ui.AppIntroTest" time="0.062"/>
+  <testcase name="stalledPlaybackCannotBlockApp" classname="com.example.ui.AppIntroTest" time="0.153"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

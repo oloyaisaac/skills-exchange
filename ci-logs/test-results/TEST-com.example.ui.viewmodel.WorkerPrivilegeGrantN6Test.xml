@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.324Z" hostname="runnervm3lb7s" time="0.002">
+  <properties/>
+  <testcase name="approval alone is not enough - the dashboard still needs activation" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.001"/>
+  <testcase name="the server's approval and activation unlock the dashboard" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="training is a separate gate the server decision cannot bypass" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="a failed read never revokes a grant the local row already holds" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="the demo placeholder row is never granted anything" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="an unread or failed lookup grants nothing" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="the defect is real - a restored worker fails authorization before the merge" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="only the exact server-approved value unlocks KYC" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

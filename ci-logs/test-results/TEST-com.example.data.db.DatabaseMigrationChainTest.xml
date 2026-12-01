@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.db.DatabaseMigrationChainTest" tests="19" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:04.846Z" hostname="runnervm3lb7s" time="3.777">
+  <properties/>
+  <testcase name="SQLite migration rounding and wallet conversion agree on binary-exact ties" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.026"/>
+  <testcase name="migration 29 to 30 rolls back if dependent row restore fails" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.605"/>
+  <testcase name="migration 32 to 33 preserves unrepresentable dispute amounts without syncing a fake zero" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.145"/>
+  <testcase name="migration 27 to 28 converts wallet money to exact minor units" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.142"/>
+  <testcase name="each exported legacy entry version preserves related money records and recovery" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.336"/>
+  <testcase name="migration 28 to 29 clears the shared default door PIN and leaves real ones alone" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.053"/>
+  <testcase name="v11 quote with fractional minor unit survives full chain in recovery" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.071"/>
+  <testcase name="a v11 database migrates to the current version and keeps its data" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.07"/>
+  <testcase name="existing v31 database gains empty recovery table" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.043"/>
+  <testcase name="interrupted quote and dispute conversions roll back originals and recover on reopen" classname="com.example.data.db.DatabaseMigrationChainTest" time="1.119"/>
+  <testcase name="the migrated database accepts new rows and viewer-scoped queries" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.079"/>
+  <testcase name="older converted wallets are quarantined when provenance is unknown" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.202"/>
+  <testcase name="migration 29 to 30 preserves parents and all dependent rows" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.057"/>
+  <testcase name="migration 30 to 31 preserves quote values and ordering" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.051"/>
+  <testcase name="failed wallet conversion rolls back originals and successful reopen is idempotent" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.574"/>
+  <testcase name="representable negative dispute survives migration and requires review" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.048"/>
+  <testcase name="every consecutive version from 11 to 34 has exactly one migration" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.018"/>
+  <testcase name="migration retains unrepresentable quotes and opens database" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.06"/>
+  <testcase name="legacy wallet migration quarantines incompatible values across full chain" classname="com.example.data.db.DatabaseMigrationChainTest" time="0.066"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

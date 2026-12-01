@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.DataBackupHelperTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.354Z" hostname="runnervm3lb7s" time="0.065">
+  <properties/>
+  <testcase name="legacy REAL amounts are exported under names that do not claim settled money" classname="com.example.util.DataBackupHelperTest" time="0.025"/>
+  <testcase name="a seeded placeholder momo number is not exported as personal data" classname="com.example.util.DataBackupHelperTest" time="0.019"/>
+  <testcase name="the export declares its scope and is not presented as a subject-access export" classname="com.example.util.DataBackupHelperTest" time="0.018"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

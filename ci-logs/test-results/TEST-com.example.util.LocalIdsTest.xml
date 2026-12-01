@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.LocalIdsTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:17.446Z" hostname="runnervm3lb7s" time="0.009">
+  <properties/>
+  <testcase name="prefix is preserved for each kind" classname="com.example.util.LocalIdsTest" time="0.001"/>
+  <testcase name="ids stay in time order across a clock tick" classname="com.example.util.LocalIdsTest" time="0.002"/>
+  <testcase name="chat ids keep a 13-digit millisecond stamp after the prefix" classname="com.example.util.LocalIdsTest" time="0.001"/>
+  <testcase name="ids are unique even when generated in the same millisecond" classname="com.example.util.LocalIdsTest" time="0.005"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

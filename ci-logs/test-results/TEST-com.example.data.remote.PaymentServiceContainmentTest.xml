@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.PaymentServiceContainmentTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:09.445Z" hostname="runnervm3lb7s" time="0.05">
+  <properties/>
+  <testcase name="collection status stays unverified without consulting an old server" classname="com.example.data.remote.PaymentServiceContainmentTest" time="0.026"/>
+  <testcase name="collection payout and refund decisions are refused without a backend" classname="com.example.data.remote.PaymentServiceContainmentTest" time="0.021"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

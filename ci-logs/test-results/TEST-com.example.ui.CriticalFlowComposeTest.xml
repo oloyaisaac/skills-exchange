@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ui.CriticalFlowComposeTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-01T12:31:14.003Z" hostname="runnervm3lb7s" time="2.161">
+  <properties/>
+  <testcase name="unknown dispute amount is flagged even without a resolution type" classname="com.example.ui.CriticalFlowComposeTest" time="0.107"/>
+  <testcase name="quote submit sheet previews the stored amount once both fields are entered" classname="com.example.ui.CriticalFlowComposeTest" time="0.443"/>
+  <testcase name="job posting stays disabled until the required fields are valid" classname="com.example.ui.CriticalFlowComposeTest" time="0.451"/>
+  <testcase name="invalid price is explained and request is not submitted" classname="com.example.ui.CriticalFlowComposeTest" time="0.417"/>
+  <testcase name="quote submit sheet refuses a total it cannot store instead of showing one" classname="com.example.ui.CriticalFlowComposeTest" time="0.179"/>
+  <testcase name="quote comparison shows the worker quote and accepts it" classname="com.example.ui.CriticalFlowComposeTest" time="0.106"/>
+  <testcase name="pipeline renders the job and opens it" classname="com.example.ui.CriticalFlowComposeTest" time="0.126"/>
+  <testcase name="quote sheet displays minor units and returns the shown terms" classname="com.example.ui.CriticalFlowComposeTest" time="0.129"/>
+  <testcase name="invalid legacy quote displays review notice and cannot be accepted" classname="com.example.ui.CriticalFlowComposeTest" time="0.087"/>
+  <testcase name="negative dispute resolution is shown as needing review" classname="com.example.ui.CriticalFlowComposeTest" time="0.11"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
