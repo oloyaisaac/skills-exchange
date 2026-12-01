@@ -288,6 +288,16 @@ jobs:
       - run: node scripts/check_function_runtime.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
+      # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
+      - run: node scripts/check_guard_wiring.mjs
+      # AUDIT-R38: the client and backend notification vocabularies must agree, and every type
+      # must state where a tap goes — the two sides were built independently and never compared.
+      - run: node scripts/check_notification_vocabulary.mjs
+      - run: node scripts/check_notification_vocabulary.mjs --selftest
+      # AUDIT-R38: Kotlin nests block comments, so a doc line containing the two characters that
+      # open one swallows the rest of the file. The compiler reports the file's last line instead.
+      - run: node scripts/check_comment_nesting.mjs --selftest
+      - run: node scripts/check_comment_nesting.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:
