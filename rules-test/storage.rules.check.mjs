@@ -107,6 +107,30 @@ for (const prefix of ["kyc", "guarantors", "certificates", "verification"]) {
   }
 }
 
+// 3b. AUDIT-R36: `private_docs/` is the other owner-writable private prefix, and it was the only one
+// this structural check did not pin.
+//
+// Nothing writes to it today, which is exactly why it is easy to leave ungated: the rule is the only
+// thing standing between a future writer and a public bucket. `accountDeletion` already treats it as
+// personal data (it is in `storagePurgePrefixes`), and DSAR/RETENTION both list it, so an owner-or-
+// admin rule is the documented contract -- but nothing asserted it.
+for (const header of ["match /private_docs/{userId}/{allPaths=**}"]) {
+  const block = blocks.find((entry) => entry.header.includes(header));
+  check(Boolean(block), `missing private prefix rule: ${header}`);
+  if (block) {
+    check(
+      /allow read: if isOwner\(userId\) \|\| isAdmin\(\)/.test(block.body),
+      "private_docs read must be owner-or-admin"
+    );
+    check(
+      /allow write: if isOwner\(userId\) \|\| isAdmin\(\)/.test(block.body),
+      "private_docs write must be owner-or-admin"
+    );
+    check(!block.body.includes("allow read: if true"), "private_docs must not be public");
+    check(!/allow write: if isAuthenticated\(\)/.test(block.body), "private_docs write must not be any session");
+  }
+}
+
 // 4. Job evidence is participant-scoped, immutable and size/content-type bounded.
 const jobs = blocks.find((entry) => entry.header.includes("match /jobs/{jobId}/"));
 check(Boolean(jobs), "missing job evidence rule");
