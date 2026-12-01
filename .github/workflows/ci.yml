@@ -308,6 +308,11 @@ jobs:
       # one's log and still reported success. A red job's evidence has to survive the next red job.
       - run: node scripts/check_publish_refs.mjs --selftest
       - run: node scripts/check_publish_refs.mjs
+      # AUDIT-R39: `OUTBOUND_PAYOUTS_ENABLED = false` is the only thing preventing a double payment
+      # -- the provider is called before any payout record is committed, so two concurrent releases
+      # both pass the duplicate gate and both pay. Enabling payouts now requires the fix.
+      - run: node scripts/check_payout_enablement.mjs --selftest
+      - run: node scripts/check_payout_enablement.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:

@@ -3541,6 +3541,14 @@ function toPayoutRecord(data: Record<string, unknown>): PayoutRecord {
 
 // Fail-closed until outbound reservation, uncertainty and reconciliation are independently verified.
 // This is deliberately not an environment switch: enabling it requires a reviewed code change.
+//
+// AUDIT-R39: the missing "outbound reservation" is not a formality. `submitDisbursement` calls the
+// provider (step 4) before it writes any payout record (step 5), so the duplicate gate at step 2
+// reads a collection that two concurrent callers both find empty. Both then pay, and the
+// deterministic `PAYOUT-<jobId>` id means the second write overwrites the first -- one record, two
+// payments, undetectable from the ledger. Setting this to true without moving the reservation
+// ahead of `requestPayout` fails `scripts/check_payout_enablement.mjs` in CI; that is intentional,
+// because the alternative is discovering it from a provider statement.
 const OUTBOUND_PAYOUTS_ENABLED = false;
 // Refund submission has the same unresolved pre-provider reservation and timeout problems.
 const REFUNDS_ENABLED = false;

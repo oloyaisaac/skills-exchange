@@ -26,7 +26,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 14 | Photos and File Uploads | INVESTIGATION COMPLETE | `docs/qa/UPLOADS.md` |
 | 15 | Messaging and Communication | **REPORT VERIFIED** | `audit/REVIEWER_11.md` (R39 chat work) |
 | 16 | Notifications | INVESTIGATION COMPLETE | `docs/qa/NOTIFICATIONS.md` |
-| 17 | Payments and Financial Transactions | NOT STARTED | — |
+| 17 | Payments and Financial Transactions | **REPORT VERIFIED** | `audit/REVIEWER_17.md` |
 | 18 | Escrow and Job Completion Protection | NOT STARTED | — |
 | 19 | Reviews and Ratings | **REPORT VERIFIED** | `audit/REVIEWER_19.md` |
 | 20 | Admin System | NOT STARTED | — |
