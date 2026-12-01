@@ -92,3 +92,86 @@ test("release refuses fractional and unsafe legacy money amounts", () => {
   }
   assert.equal(decideEscrowRelease(job({ laborTotal: 25005 }), "worker_1", "+256700000001").amount, 25005);
 });
+
+// AUDIT-R19: the real client writes `users/{uid}.phoneNumber` (FirebaseService.saveUserIdentity).
+// Nothing writes a top-level `momoNumber`/`phone`. The payout lookup read only those two names, so it
+// returned "" and every release was rejected -- while the emulator tests stayed green because they
+// seeded the fields the client never writes.
+import { readWorkerMsisdn } from "../lib/workerMsisdn.js";
+
+const fakeDoc = (fields) => ({ get: (k) => fields[k] });
+
+test("readWorkerMsisdn finds the field the client actually writes (phoneNumber)", () => {
+  assert.equal(readWorkerMsisdn(fakeDoc({ phoneNumber: "+256700000000" })), "+256700000000");
+});
+
+test("readWorkerMsisdn trims and prefers phoneNumber over a stale legacy phone", () => {
+  assert.equal(
+    readWorkerMsisdn(fakeDoc({ phoneNumber: " +256700000001 ", phone: "+256799999999" })),
+    "+256700000001"
+  );
+});
+
+test("readWorkerMsisdn still accepts legacy momoNumber/phone documents", () => {
+  assert.equal(readWorkerMsisdn(fakeDoc({ momoNumber: "+256700000002" })), "+256700000002");
+  assert.equal(readWorkerMsisdn(fakeDoc({ phone: "+256700000003" })), "+256700000003");
+});
+
+test("readWorkerMsisdn returns empty for an account with no number on file", () => {
+  assert.equal(readWorkerMsisdn(fakeDoc({})), "");
+  assert.equal(readWorkerMsisdn(fakeDoc({ phoneNumber: "   " })), "");
+});
+
+test("a phoneNumber-only account passes the release policy (the production shape)", () => {
+  const scheduled = {
+    status: "COMPLETED",
+    escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    assignedProviderUid: "worker_1",
+    laborTotal: 60_000,
+  };
+  const msisdn = readWorkerMsisdn(fakeDoc({ phoneNumber: "+256700000000" }));
+  const decision = decideEscrowRelease(scheduled, "worker_1", msisdn);
+  assert.equal(decision.kind, "RELEASE");
+  assert.equal(decision.amount, 60_000);
+});
+
+// AUDIT-R19: the cashout gate requires a VERIFIED destination, and the flag it reads must actually be
+// written by the verification flow. Before the fix nothing wrote `phoneVerified`, so
+// `decideCashoutDestination` refused every withdrawal with "Verify your phone number" no matter how
+// many times the user completed OTP.
+import { verifyOtpDestinationFields } from "../lib/workerMsisdn.js";
+import { decideCashoutDestination } from "../lib/wallet.js";
+
+test("verifyOtp records the flags the cashout gate reads", () => {
+  const fields = verifyOtpDestinationFields("+256700000000", 1_700_000_000_000);
+  assert.equal(fields.phoneVerified, true);
+  assert.equal(fields.momoNumberVerified, true);
+  assert.equal(fields.phoneNumber, "+256700000000");
+  // The cool-off reads this timestamp; if it is never stamped the cool-off is dead code.
+  assert.equal(fields.momoNumberUpdatedAt, 1_700_000_000_000);
+});
+
+test("the document produced by verifyOtp passes the cashout gate end to end", () => {
+  const now = 1_700_000_000_000;
+  const fields = verifyOtpDestinationFields("+256700000000", now);
+  // `readWorkerMsisdn` + the `verified` expression are exactly what index.ts feeds the policy.
+  const doc = { get: (k) => fields[k] };
+  const destination = decideCashoutDestination({
+    storedMsisdn: readWorkerMsisdn(doc),
+    verified: fields.phoneVerified === true || fields.momoNumberVerified === true,
+    lastChangedAt: fields.momoNumberUpdatedAt,
+    now: now + 48 * 60 * 60 * 1000,
+    allowList: [],
+  });
+  assert.equal(destination.ok, true);
+});
+
+test("an unverified account is still refused (the gate is not weakened)", () => {
+  const destination = decideCashoutDestination({
+    storedMsisdn: "+256700000000",
+    verified: false,
+    now: 1_700_000_000_000,
+  });
+  assert.equal(destination.ok, false);
+  assert.equal(destination.code, "unverified_destination");
+});

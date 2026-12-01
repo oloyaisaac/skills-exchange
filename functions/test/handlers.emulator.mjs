@@ -91,9 +91,12 @@ async function seedJob(overrides = {}) {
     escrowAmount: 50_000,
     ...overrides,
   });
+  // AUDIT-R19: seed the field the REAL client writes (`phoneNumber`, see
+  // FirebaseService.saveUserIdentity). The previous fixture seeded only `momoNumber`/`phone`, which
+  // nothing in the client writes -- so the payout lookup could be broken for every real account and
+  // the suite stayed green.
   await db.collection("users").doc("worker_1").set({
-    momoNumber: "+256700000000",
-    phone: "+256700000000",
+    phoneNumber: "+256700000000",
   });
 }
 

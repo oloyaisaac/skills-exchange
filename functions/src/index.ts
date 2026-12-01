@@ -124,6 +124,7 @@ import type { SmsTransport } from "./sms";
 import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
 import { hasAdminClaim } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
+import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
 import { decideEscrowRelease } from "./escrowRelease";
 import {
   earningEntry,
@@ -833,7 +834,7 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
  * R08-P2-01: the release DISBURSES. The provider is asked before the job is marked released, so a
  * provider failure leaves the escrow funded instead of reporting a payment that never happened.
  */
-async function performEscrowRelease(
+  async function performEscrowRelease(
   jobId: string,
   workerId: string,
   callerUid: string,
@@ -866,11 +867,9 @@ async function performEscrowRelease(
     );
   }
 
-  // REM-026: the amount and wallet are read server-side; the policy is shared with the tests.
+// REM-026: the amount and wallet are read server-side; the policy is shared with the tests.
   const workerDoc = await db.collection("users").doc(workerId).get();
-  const workerMomoNumber = String(
-    workerDoc.get("momoNumber") || workerDoc.get("phone") || ""
-  ).trim();
+  const workerMomoNumber = readWorkerMsisdn(workerDoc);
   const decision = decideEscrowRelease(jobData, workerId, workerMomoNumber);
   if (decision.kind === "ALREADY_RELEASED") {
     return {
@@ -1118,7 +1117,8 @@ export const getWallet = functions.runWith(callable()).https.onCall(async (data,
   const balanceUgx = wallet.balanceUgx;
 
   const userSnap = await db.collection("users").doc(uid).get();
-  const storedMsisdn = String(userSnap.get("momoNumber") || userSnap.get("phone") || "").trim();
+  // AUDIT-R19: the client writes `phoneNumber`; `momoNumber`/`phone` are legacy fallbacks only.
+  const storedMsisdn = readWorkerMsisdn(userSnap);
 
   return {
     balanceUgx,
@@ -1171,7 +1171,7 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
       ? changedAtRaw.toMillis()
       : null;
   const destination = decideCashoutDestination({
-    storedMsisdn: userSnap.get("momoNumber") || userSnap.get("phone"),
+    storedMsisdn: readWorkerMsisdn(userSnap),
     verified: userSnap.get("phoneVerified") === true || userSnap.get("momoNumberVerified") === true,
     lastChangedAt: changedAt,
     now: Date.now(),
@@ -3662,9 +3662,7 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
 
     // The payee is the worker on the job record, never a number supplied by the caller.
     const workerDoc = await db.collection("users").doc(decision.workerUid).get();
-    const workerMomoNumber = String(
-      workerDoc.get("momoNumber") || workerDoc.get("phone") || ""
-    ).trim();
+    const workerMomoNumber = readWorkerMsisdn(workerDoc);
     if (!workerMomoNumber) {
       throw new functions.https.HttpsError(
         "failed-precondition",
@@ -4208,6 +4206,21 @@ export const verifyOtp = functions.runWith(providerCallable({ secrets: AFRICA_TA
 
   const user = await findOrCreateUserByPhone(phone);
   const token = await admin.auth().createCustomToken(user.uid);
+
+  // AUDIT-R19: record the verified payout destination. `decideCashoutDestination` has always
+  // required `phoneVerified === true || momoNumberVerified === true` on `users/{uid}`, but NOTHING
+  // ever wrote either field -- so every withdrawal was refused with "Verify your phone number before
+  // withdrawing", however many times the user verified. The OTP this code just accepted is exactly
+  // that verification, so the flag is set here, and `momoNumberUpdatedAt` (read by the destination
+  // cool-off, also previously never written) is stamped with it.
+  //
+  // `merge` is deliberate: the account may not exist yet (findOrCreateUserByPhone creates the auth
+  // record, and the client writes the profile document), and this must not clobber it. `phoneNumber`
+  // is the field name the client uses, so writing it here keeps one shape for the payout resolver.
+  await db.collection("users").doc(user.uid).set(
+    verifyOtpDestinationFields(phone, Date.now()),
+    { merge: true }
+  );
 
   return { token, uid: user.uid, isNewUser: user.isNewUser };
 });
