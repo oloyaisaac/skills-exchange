@@ -72,6 +72,12 @@ class FirebaseService(private val context: Context? = null) {
         @Volatile
         private var appCheckInstalled = false
 
+        /**
+         * F-14.1: the 10 MB ceiling `storage.rules` enforces on `avatars/{userId}` and `jobs/{jobId}`.
+         * Kept in one place so the client check and the rule cannot disagree silently.
+         */
+        private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
         /** Firebase SMS code lifetime (Google's default is 60s). */
         private const val PHONE_VERIFICATION_TIMEOUT_SECONDS = 60L
 
@@ -1220,6 +1226,44 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * F-14.1: read an image URI, refusing to hold more than [limit] bytes.
+     *
+     * The previous code called `readBytes()` and then compared `bytes.size` against the limit. By the
+     * time the comparison ran, the allocation had already happened, so the limit governed only
+     * whether the object was uploaded and not how much memory the app spent deciding. A `Uri` comes
+     * from whatever content provider answers it, which may be a hostile app or simply a user who
+     * picked a large file by mistake; on a low-memory Android device an unbounded read is an
+     * `OutOfMemoryError`, which is not catchable in any useful way and takes the process down.
+     *
+     * Reads up to `limit + 1` bytes, so "too large" is detectable without reading the rest. Returns
+     * null for an empty file, an unreadable URI, or anything over the limit -- the same fail-closed
+     * shape the callers already use.
+     */
+    private fun readImageBytesAtMost(uri: Uri, limit: Int): ByteArray? {
+        val resolver = context?.contentResolver ?: return null
+        return try {
+            resolver.openInputStream(uri)?.use { stream ->
+                val buffer = ByteArray(limit + 1)
+                var total = 0
+                while (total <= limit) {
+                    val read = stream.read(buffer, total, buffer.size - total)
+                    if (read <= 0) break
+                    total += read
+                }
+                when {
+                    total == 0 -> null
+                    total > limit -> null
+                    else -> buffer.copyOf(total)
+                }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
      * REG-004: Uploads the signed-in user's profile photo to the public avatars bucket
      * scoped to their own UID (`avatars/{userId}/`, owner-only write per storage.rules)
      * and returns the download URL to persist on the profile.
@@ -1237,12 +1281,14 @@ class FirebaseService(private val context: Context? = null) {
     val contentType = context?.contentResolver?.getType(photoUri) ?: ""
     if (!contentType.startsWith("image/")) return null
 
-    // Read image bytes and validate size (max 10MB) using readBytes(), NOT available()
-    val inputStream = context?.contentResolver?.openInputStream(photoUri)
-    val bytes = inputStream?.use { it?.readBytes() } ?: return null
-    inputStream?.close()
-    if (bytes.isEmpty()) return null
-    if (bytes.size > 10 * 1024 * 1024) return null // 10MB limit
+    // F-14.1: the size limit used to be checked AFTER `readBytes()` had already materialised the
+    // whole file in a ByteArray. The check then only decided whether to upload -- it never bounded
+    // the memory the app spent deciding. A picked "image" is a URI the user chose, so its size is
+    // attacker-controlled to the extent that a hostile or merely unusual content provider can hand
+    // over gigabytes; the guard has to run while reading, not after. (`available()` was already and
+    // correctly rejected here -- it returns a hint, not a length -- so the fix is a bounded read,
+    // not a metadata read.)
+    val bytes = readImageBytesAtMost(photoUri, MAX_IMAGE_BYTES) ?: return null
 
     // Generate unique filename with timestamp
     val photoId = java.util.UUID.randomUUID().toString()
@@ -1278,14 +1324,8 @@ class FirebaseService(private val context: Context? = null) {
         val contentType = resolver.getType(photoUri) ?: ""
         if (!contentType.startsWith("image/")) return null
 
-        val bytes = try {
-            resolver.openInputStream(photoUri)?.use { it.readBytes() }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            null
-        } ?: return null
-        if (bytes.size > 10 * 1024 * 1024) return null
+        // F-14.1: bounded while reading, for the same reason as `uploadProfilePhoto`.
+        val bytes = readImageBytesAtMost(photoUri, MAX_IMAGE_BYTES) ?: return null
 
         val photoId = java.util.UUID.randomUUID().toString()
         return try {
