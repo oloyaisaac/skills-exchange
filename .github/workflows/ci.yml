@@ -337,6 +337,9 @@ jobs:
       # AUDIT-R13: an unknown location must be reported, never replaced by a plausible place name.
       - run: node scripts/check_location_fabrication.mjs --selftest
       - run: node scripts/check_location_fabrication.mjs
+      # AUDIT-R15: one notification tap clears one badge; test alerts never reach a release build.
+      - run: node scripts/check_notification_read_state.mjs --selftest
+      - run: node scripts/check_notification_read_state.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.

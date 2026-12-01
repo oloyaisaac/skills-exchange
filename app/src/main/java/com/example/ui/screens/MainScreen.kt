@@ -854,7 +854,9 @@ fun MainScreen(
     // refers to (resolved from its type + jobId) instead of only marking
     // everything read. Unresolvable targets fall back to mark-read-only.
     fun handleNotificationClick(notification: NotificationEntity) {
-        viewModel.markAllNotificationsRead()
+        // R15-P2-01: opening one notification clears one badge. This used to mark ALL of them read,
+        // so a tap on a single message silently cleared the unread state of every other one.
+        viewModel.markNotificationRead(notification.id)
         viewModel.setNotificationDrawerOpen(false)
         val job = jobs.firstOrNull { it.id == notification.jobId }
         when (NotificationRouting.targetFor(notification.type)) {
