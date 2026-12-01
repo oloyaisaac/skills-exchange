@@ -1012,11 +1012,16 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // REM-026: completing a job as its client releases escrow on the server. The client
             // never computes the payout amount; it only names the job and worker. A failed release
             // is surfaced and leaves the local escrow untouched so it can be retried.
+            // AUDIT-R17/R18: name the worker by CANONICAL uid. `assignedProviderId` may be a seed
+            // catalogue id (`prov_1`) that has no `users/{id}` document, so paying against it found
+            // no payee; the uid is what `decideEscrowRelease` and the rules authorise against.
+            val canonicalWorkerUid = currentJob?.assignedProviderUid?.takeIf { it.isNotBlank() }
+                ?: currentJob?.assignedProviderId?.takeIf { it.isNotBlank() }
             if (newStatus == "COMPLETED" &&
                 currentJob?.postedByUid == firebaseService.getCurrentUser()?.uid &&
-                !currentJob?.assignedProviderId.isNullOrBlank()
+                !canonicalWorkerUid.isNullOrBlank()
             ) {
-                val workerId = currentJob?.assignedProviderId!!
+                val workerId = canonicalWorkerUid
                 val (released, message) = firebaseService.releaseEscrowToWorker(jobId, workerId)
                 if (released) {
                     repository.applyServerConfirmedEscrowRelease(jobId, message)
@@ -1086,7 +1091,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             escrowReleaseState.value = EscrowReleaseState.Releasing
             val job = repository.jobs.first().find { it.id == jobId }
-            val workerId = job?.assignedProviderId
+            // AUDIT-R17/R18: prefer the canonical worker uid; see the completion path above.
+            val workerId = job?.assignedProviderUid?.takeIf { it.isNotBlank() }
+                ?: job?.assignedProviderId
             if (job == null) {
                 escrowReleaseState.value = EscrowReleaseState.Failed("Job not found on this device.")
                 return@launch

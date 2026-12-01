@@ -904,6 +904,13 @@ class FirebaseService(private val context: Context? = null) {
                 // syncing a display label ("Requested") that the rules cannot match.
                 "status" to JobStatusVocabulary.firestoreValue(job.status),
                 "assignedProviderId" to (job.assignedProviderId ?: ""),
+                // AUDIT-R17/R18: `assignedProviderUid` is the CANONICAL worker identity and the field
+                // `firestore.rules` (`isJobParticipant`) and `decideEscrowRelease` authorise against --
+                // but it was never mirrored, so the server could only ever match the catalogue id
+                // stored in `assignedProviderId`. A catalogue id (`prov_1`) is seed data with no
+                // `users/{id}` document behind it, so the payee lookup found nothing and the release
+                // would fail for every real worker. Sending the uid lets the server resolve the payee.
+                "assignedProviderUid" to (job.assignedProviderUid ?: ""),
                 "assignedProviderName" to (job.assignedProviderName ?: ""),
                 "createdTimestamp" to job.createdTimestamp,
                 "grandTotal" to job.grandTotal,

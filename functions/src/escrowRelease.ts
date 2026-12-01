@@ -11,6 +11,12 @@ export interface ReleaseJobView {
   assignedWorkerId?: unknown;
   /** The field the Android client actually writes (`job_posts.assignedProviderId`). */
   assignedProviderId?: unknown;
+  /**
+   * The CANONICAL worker identity: a Firebase UID. `assignedProviderId` may hold a catalogue id
+   * (`prov_1`) with no `users/{id}` document, so paying against it found no payee. The client
+   * mirrors this field so the release can resolve the worker's mobile-money number.
+   */
+  assignedProviderUid?: unknown;
   escrowAmount?: unknown;
   budget?: unknown;
   /**
@@ -58,11 +64,15 @@ export function decideEscrowRelease(
       message: `Escrow cannot be released for job in status: ${String(job.status)}.`,
     };
   }
-  if (
-    job.assignedProvider !== workerId &&
-    job.assignedWorkerId !== workerId &&
-    job.assignedProviderId !== workerId
-  ) {
+  // AUDIT-R17/R18: when the CANONICAL uid is present it is authoritative and the legacy fields are
+  // ignored. A plain OR across all four fields let a catalogue id (`prov_1`, seed data with no
+  // `users/{id}` document) satisfy the worker gate, so the owner could mark escrow RELEASED without
+  // the assigned worker ever being paid. The legacy fields are only consulted for rows written
+  // before the uid was mirrored.
+  const assignees = job.assignedProviderUid
+    ? [job.assignedProviderUid]
+    : [job.assignedProvider, job.assignedWorkerId, job.assignedProviderId];
+  if (!assignees.some((assigned) => assigned === workerId)) {
     return {
       kind: "REJECT",
       code: "failed-precondition",

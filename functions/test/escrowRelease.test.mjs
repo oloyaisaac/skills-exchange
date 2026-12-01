@@ -55,6 +55,36 @@ test("the client field name assignedProviderId authorizes the assigned worker", 
 });
 
 
+// AUDIT-R17/R18: `assignedProviderUid` is the canonical worker identity. Before the client mirrored
+// it, only the catalogue id (`assignedProviderId`, e.g. "prov_1") reached Firestore -- and that id has
+// no `users/{id}` document, so the payee lookup found no mobile-money number.
+test("the canonical assignedProviderUid authorizes the worker even when the catalogue id is a seed id", () => {
+  const seedJob = {
+    status: "COMPLETED",
+    escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    assignedProviderId: "prov_1",
+    assignedProviderUid: "worker_1",
+    escrowAmount: 50_000,
+  };
+  assert.equal(decideEscrowRelease(seedJob, "worker_1", "+256700000000").kind, "RELEASE");
+  // A stranger must still be refused, even when the job only carries a seed catalogue id.
+  const stranger = decideEscrowRelease(seedJob, "worker_2", "+256700000009");
+  assert.equal(stranger.kind, "REJECT");
+  assert.match(stranger.message, /does not match assigned worker/);
+});
+
+test("a seed catalogue id alone never authorizes a worker when a uid is present", () => {
+  const seedJob = {
+    status: "COMPLETED",
+    escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    assignedProviderId: "prov_1",
+    assignedProviderUid: "worker_1",
+    escrowAmount: 50_000,
+  };
+  // "prov_1" is not the assigned worker, so it must not release the money.
+  assert.equal(decideEscrowRelease(seedJob, "prov_1", "+256700000000").kind, "REJECT");
+});
+
 test("release refuses fractional and unsafe legacy money amounts", () => {
   for (const amount of [1.125, Number.MAX_SAFE_INTEGER + 1, Infinity, -1, 0]) {
     const decision = decideEscrowRelease(job({ laborTotal: amount }), "worker_1", "+256700000001");
