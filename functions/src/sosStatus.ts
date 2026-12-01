@@ -93,9 +93,14 @@ export function describeSosDispatch(dispatch: unknown, now: number): SosDispatch
   if (status === "NO_RECIPIENTS") {
     return {
       state: "NO_RECIPIENTS",
+      // This used to tell the user to "add an emergency contact in your profile". We verified that
+      // no such control exists anywhere in the app, and nothing ever writes
+      // `emergencyContactPhone` -- so that instruction sent someone, mid-emergency, to a screen that
+      // cannot do what it says. It now states what actually happened and gives the only advice that
+      // is actionable from that screen.
       message:
-        "No emergency contact is configured for your account, so no SMS was sent. Add an emergency " +
-        "contact in your profile — and " + DIRECT_CALL.toLowerCase(),
+        "No SMS was sent: no emergency contact is on file for this account, and the platform's " +
+        "alert numbers are not configured. " + DIRECT_CALL,
       recipients: 0,
       delivered: 0,
       attemptedAt,

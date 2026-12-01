@@ -103,8 +103,31 @@ interface JobPostDao {
     @Query("UPDATE job_posts SET status = :status WHERE id = :jobId")
     suspend fun updateJobStatus(jobId: String, status: String)
 
-    @Query("UPDATE job_posts SET assignedProviderId = :providerId, assignedProviderName = :providerName, status = 'Accepted', escrowStatus = 'DEPOSIT_PROMPTED' WHERE id = :jobId")
-    suspend fun assignProvider(jobId: String, providerId: String, providerName: String)
+    /**
+     * F-10.2 / F-10.3 / F-11.2: the catalogue-hire path.
+     *
+     * This is the ONLY writer that used to leave a job's canonical worker identity unset. It writes
+     * `assignedProviderId` (a catalogue id such as `prov_1`) and never `assignedProviderUid`, while
+     * `getJobsVisibleTo` keys "my assigned work" on `assignedProviderUid` — so a job hired this way
+     * was invisible to the worker and stuck in a state the open-work branch does not show either.
+     * It also set the raw display strings `'Accepted'` / `'DEPOSIT_PROMPTED'` directly in SQL,
+     * bypassing `JobStatusVocabulary` and the transition guard entirely.
+     *
+     * `workerUid` is now passed explicitly. Under the current product a catalogue row is seed data
+     * with no account behind it, so callers may pass a null UID — the row is still assigned for
+     * display — but the value is no longer silently omitted: the caller must have resolved it or
+     * decided there is none. The status is written through the canonical vocabulary so the stored
+     * value is `ACCEPTED_FUNDED`, matching what the quote-acceptance path and the rules expect.
+     */
+    @Query("UPDATE job_posts SET assignedProviderId = :providerId, assignedProviderUid = :workerUid, assignedProviderName = :providerName, status = :status, escrowStatus = :escrowStatus WHERE id = :jobId")
+    suspend fun assignProvider(
+        jobId: String,
+        providerId: String,
+        workerUid: String?,
+        providerName: String,
+        status: String,
+        escrowStatus: String
+    )
 
     @Query("UPDATE job_posts SET workerLatitude = :latitude, workerLongitude = :longitude, workerLocationUpdatedAt = :timestamp WHERE id = :jobId")
     suspend fun updateWorkerLocation(jobId: String, latitude: Double, longitude: Double, timestamp: Long = System.currentTimeMillis())
@@ -141,8 +164,10 @@ interface JobPostDao {
      *
      * `assignedProviderUid` is the canonical authorization identity (H7 / AUDIT-A-SOS) and the key
      * `getJobsVisibleTo` uses, so leaving it NULL meant the hired worker could never see the job they
-     * had been hired for: `hireProviderForJob` writes it, but the quote-acceptance path — the one
-     * that actually prices the job and notifies the worker — did not. Both now write it.
+     * had been hired for. The quote-acceptance path — the one that actually prices the job and
+     * notifies the worker — did not write it either. (An earlier version of this comment claimed
+     * `hireProviderForJob` already did; it did not, which is why the defect survived N2. Both paths
+     * write it now.)
      *
      * `quote.workerId` IS a Firebase UID (set from `resolveAuthoritativeUid` in `submitQuote`), so
      * it can be copied directly. `assignedProviderId` is a catalogue id and is deliberately left

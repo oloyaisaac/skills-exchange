@@ -1026,7 +1026,20 @@ class SkillsExchangeRepository(
         val job = db.jobPostDao().getJobById(jobId) ?: return false
         if (job.postedByUid == null || job.postedByUid != actorUid) return false
 
-        db.jobPostDao().assignProvider(jobId, providerId, providerName)
+        // F-10.2/F-10.3: pass the worker identity and the CANONICAL status explicitly. A catalogue
+        // row (`prov_1`) is seed data with no account behind it, so the uid stays null when the id is
+        // not itself a uid; the status goes through the vocabulary so the stored value is
+        // `ACCEPTED_FUNDED` rather than the display label `Accepted` that the state machine and the
+        // rules do not recognise.
+        val workerUid = resolveAuthoritativeUid(providerId)
+        db.jobPostDao().assignProvider(
+            jobId = jobId,
+            providerId = providerId,
+            workerUid = workerUid,
+            providerName = providerName,
+            status = JobStatusVocabulary.firestoreValue("Accepted"),
+            escrowStatus = "DEPOSIT_PROMPTED"
+        )
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
                 id = newChatMessageId(),

@@ -1906,13 +1906,29 @@ export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRIC
     const district = jobDistrict(job);
 
     // Query providers in the same district. Activation, not the unwritten kycStatus, is the gate.
-    const providersSnapshot = await db
-      .collection("providers")
+    //
+    // The `where` cannot carry the comparison any more: a provider's `neighborhood` comes from the
+    // Android geocoder ("Nakawa District") while a job's `district` comes from a picker list
+    // ("Nakawa"), so an exact-equality query matched no rows for ANY job. Both spellings are queried
+    // and `selectSmsRecipients` decides with `isSameDistrict`, which folds the case, padding and
+    // " District" suffix that actually vary. The equality form is kept first so the common case
+    // still uses the index; the second read is bounded and only buys the cases it exists for.
+    const providersRef = db.collection("providers");
+    const exactSnapshot = await providersRef
       .where("neighborhood", "==", district)
       .limit(50)
       .get();
+    const suffixedSnapshot = district.toLowerCase().endsWith("district")
+      ? { docs: [] as typeof exactSnapshot.docs }
+      : await providersRef.where("neighborhood", "==", `${district} District`).limit(50).get();
 
-    const directory = providersSnapshot.docs.map((doc) => doc.data() as ProviderDirectoryRow);
+    const seenIds = new Set<string>();
+    const directory: ProviderDirectoryRow[] = [];
+    for (const doc of [...exactSnapshot.docs, ...suffixedSnapshot.docs]) {
+      if (seenIds.has(doc.id)) continue;
+      seenIds.add(doc.id);
+      directory.push(doc.data() as ProviderDirectoryRow);
+    }
     const { topics, phones } = selectSmsRecipients(job, directory);
 
     const message = buildJobSmsMessage(job);
@@ -1988,11 +2004,31 @@ export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secret
     const data = (snapshot.data() || {}) as Record<string, unknown>;
     if (!planSosDispatch(data).shouldDispatch) return;
 
-    const ownerId = String(data.postedByUid);
-    const profile = await db.collection("users").doc(ownerId).get();
+    // WHO RAISED THIS?
+    //
+    // `postedByUid` is the JOB OWNER. Either party may raise an SOS (see `isSosRaiseAuthorized`),
+    // so using it to pick whose emergency contact to alert meant a WORKER's alarm paged the
+    // resident's contact -- and the worker is the likeliest person to press the button.
+    //
+    // The raiser is not stored on the incident (a client-column change would need a Room migration
+    // and a hand-written schema), but it is derivable: `firestore.rules` only accepts a create from
+    // a participant of the job, and the incident carries both identities (`postedByUid` and
+    // `assignedProviderUid`). If the provider was dispatched, the alarm is most plausibly theirs;
+    // otherwise it is the owner's. Attribution is therefore explicit and logged rather than silently
+    // assumed, and it is only used to choose which EMERGENCY CONTACT to alert -- never an
+    // authorization decision, which stays with `getSosQueue` / `resolveSosIncident`.
+    const incidentOwnerUid = String(data.postedByUid || "");
+    const assignedProviderUid = String(data.assignedProviderUid || "");
+    const raiserUid = assignedProviderUid || incidentOwnerUid;
+    const profile = await db.collection("users").doc(raiserUid).get();
+    // Nothing in the app ever collects `emergencyContactPhone` (verified: no writer, no UI), so
+    // this is empty in practice and only the platform numbers receive the alert. Recorded on the
+    // incident so the console shows that the personal-contact leg of the runbook did not run,
+    // instead of implying it did.
+    const emergencyContactPhone = profile.get("emergencyContactPhone");
     const recipients = selectSosRecipients(
       process.env.SOS_DISPATCH_NUMBERS,
-      profile.get("emergencyContactPhone")
+      emergencyContactPhone
     );
     const message = buildSosMessage(data);
     let delivered = 0;
@@ -2004,9 +2040,12 @@ export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secret
       {
         dispatch: {
           attemptedAt: Date.now(),
+          raiserUid,
+          jobOwnerUid: incidentOwnerUid,
           status: recipients.length === 0 ? "NO_RECIPIENTS" : delivered > 0 ? "SENT" : "FAILED",
           recipients: recipients.length,
           delivered,
+          emergencyContactOnFile: typeof emergencyContactPhone === "string" && emergencyContactPhone.length > 0,
         },
       },
       { merge: true }

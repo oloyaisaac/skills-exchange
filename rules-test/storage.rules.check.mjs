@@ -40,6 +40,25 @@ check(
   "request.auth.token.admin must not be used: it raises on an absent claim and denies the rule"
 );
 
+// F-6.6: verification evidence must be append-only.
+//
+// A blanket `allow write` on `certificates` let an owner replace an approved certificate with
+// different bytes after review, so the approval described a file that no longer exists. The client
+// always uploads to a fresh timestamped path, so denying update costs nothing legitimate.
+const certStart = source.indexOf("match /users/{userId}/certificates");
+// Slice to the next `match /` header rather than the first `}`: this block contains no nested
+// braces, so searching for one ran to the end of the file and picked up unrelated rules.
+const certNext = source.indexOf("\n    match /", certStart + 10);
+const certBody = source.slice(certStart, certNext === -1 ? undefined : certNext);
+check(
+  !/allow write:/.test(certBody),
+  "certificates must not be blanket-writable: an approved certificate could be replaced after review"
+);
+check(
+  /allow update: if isAdmin\(\)/.test(certBody),
+  "certificates must deny update except to an admin"
+);
+
 // 1. Split the file into match blocks by their header lines.
 const headerLines = source
   .split("\n")
