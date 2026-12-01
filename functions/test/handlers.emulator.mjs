@@ -135,6 +135,8 @@ const RESET_COLLECTIONS = [
   // AUDIT-R31: admin_audit accumulated across tests, because this list predates R24 adding the
   // audit trail. A test asserting "no suspension was recorded" then saw the previous test's record.
   "admin_audit",
+  // AUDIT-R32: a revocation written by one test would refuse every later test's session.
+  "session_revocations",
 ];
 
 async function reset() {
@@ -664,6 +666,39 @@ test("an unfunded job cannot be released", async () => {
     callable.release({ jobId: "job_1", workerId: "worker_1" }, { auth: { uid: "owner_1" } }),
     /Escrow is not funded/
   );
+});
+
+// AUDIT-R32: the revocation check was in `releaseEscrowToWorker`'s handler, but `createMoMoPayout`
+// is an alias that calls the same `performEscrowRelease` core directly. A revoked session could still
+// move money through the alias. The check now lives in the core, so both doors refuse.
+test("a revoked session cannot release escrow through either door", async () => {
+  await reset();
+  await seedJob();
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  await db.collection("session_revocations").doc("owner_1").set({
+    uid: "owner_1",
+    revokedAt: Date.now(),
+    reason: "LOGOUT",
+  });
+
+  // issued BEFORE the revocation, which is exactly the token a stolen session holds.
+  const staleSession = {
+    auth: { uid: "owner_1", token: { auth_time: nowSeconds - 600 } },
+  };
+
+  for (const [name, invoke] of [
+    ["releaseEscrowToWorker", () => callable.release({ jobId: "job_1", workerId: "worker_1" }, staleSession)],
+    ["createMoMoPayout", () => callable.legacyPayout({ jobId: "job_1", workerId: "worker_1" }, staleSession)],
+  ]) {
+    await assert.rejects(invoke, (error) => {
+      assert.equal(error.code, "unauthenticated", `${name} must refuse a revoked session`);
+      return true;
+    });
+  }
+
+  const payouts = await db.collection("payouts").get();
+  assert.equal(payouts.size, 0, "no payout may be created for a revoked session");
 });
 
 test("createMoMoPayout is the same core: a client amount and wallet cannot buy a payout", async () => {

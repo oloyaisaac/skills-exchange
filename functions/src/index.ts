@@ -842,8 +842,16 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
   jobId: string,
   workerId: string,
   callerUid: string,
-  provider?: string
+  provider?: string,
+  callerAuthTime?: unknown
 ): Promise<{ success: true; payoutRef: string; message: string } | { success: true; alreadyReleased: true; payoutRef: string; message: string }> {
+  // AUDIT-R32: the revocation check belongs here, not in the caller.
+  //
+  // R23 put `assertSessionNotRevoked(context)` in `releaseEscrowToWorker`'s handler, but
+  // `createMoMoPayout` is a documented alias that calls THIS function directly -- so a revoked
+  // session could still move money through the alias. Enforcement on a shared money core has to live
+  // in the core, or every alias is a bypass that looks like a wrapper.
+  await assertUidSessionNotRevoked(callerUid, callerAuthTime);
   // SEC-004: Verify job ownership - only job owner can release escrow
   const jobDoc = await db.collection("jobs").doc(jobId).get();
   if (!jobDoc.exists) {
@@ -976,8 +984,9 @@ export const releaseEscrowToWorker = functions.runWith(providerCallable()).https
       "Authentication required to release escrow."
     );
   }
-  // AUDIT-R23: money movement is exactly what a stolen, still-valid token would be used for.
-  await assertSessionNotRevoked(context);
+  // AUDIT-R23/R32: money movement is exactly what a stolen, still-valid token would be used for.
+  // The check lives in `performEscrowRelease` (below), not here: it was in this handler, so the
+  // `createMoMoPayout` alias -- which calls the same core -- silently skipped it.
   // REM-026: the client supplies only identifiers; amount and wallet are server-derived.
   const { jobId, workerId, provider } = data || {};
   if (!jobId || !workerId) {
@@ -986,7 +995,7 @@ export const releaseEscrowToWorker = functions.runWith(providerCallable()).https
       "Missing required parameters: jobId, workerId."
     );
   }
-  return performEscrowRelease(jobId, workerId, context.auth.uid, provider);
+  return performEscrowRelease(jobId, workerId, context.auth.uid, provider, (context.auth.token as { auth_time?: unknown }).auth_time);
 });
 
 // =====================================================================================
@@ -3689,7 +3698,7 @@ export const createMoMoPayout = functions.runWith(providerCallable()).https.onCa
     );
   }
 
-  const result = await performEscrowRelease(jobId, workerId, context.auth.uid, provider);
+  const result = await performEscrowRelease(jobId, workerId, context.auth.uid, provider, (context.auth.token as { auth_time?: unknown }).auth_time);
   return {
     success: true,
     payoutRef: result.payoutRef,
@@ -4708,16 +4717,27 @@ async function recordAdminDecision(input: {
  */
 async function assertSessionNotRevoked(context: functions.https.CallableContext): Promise<void> {
   if (!context.auth) return;
+  await assertUidSessionNotRevoked(context.auth.uid, (context.auth.token as { auth_time?: unknown }).auth_time);
+}
+
+/**
+ * AUDIT-R32: the same check, keyed on a uid, for shared money cores.
+ *
+ * A core called by two handlers cannot take a `CallableContext`, and R23's placement of the check in
+ * one handler meant the `createMoMoPayout` alias -- a documented wrapper around the same core --
+ * bypassed it entirely. The core now enforces, so a wrapper cannot forget.
+ */
+async function assertUidSessionNotRevoked(uid: string, authTime: unknown): Promise<void> {
   try {
-    const snap = await db.collection(REVOCATION_COLLECTION).doc(context.auth.uid).get();
+    const snap = await db.collection(REVOCATION_COLLECTION).doc(uid).get();
     if (!snap.exists) return;
-    if (isTokenRevoked(snap.get("revokedAt"), (context.auth.token as { auth_time?: unknown }).auth_time)) {
+    if (isTokenRevoked(snap.get("revokedAt"), authTime)) {
       throw new functions.https.HttpsError("unauthenticated", REVOKED_MESSAGE);
     }
   } catch (error) {
     if (error instanceof functions.https.HttpsError) throw error;
     // A read failure must not break a legitimate request; the refresh token is still revoked.
-    console.warn("Session revocation check unavailable", { uid: context.auth.uid });
+    console.warn("Session revocation check unavailable", { uid });
   }
 }
 

@@ -28,6 +28,18 @@ const MODULE = "functions/src/sessionRevocation.ts";
 /** Endpoints that must refuse a revoked session. */
 const MUST_ENFORCE = ["releaseEscrowToWorker", "requestWalletCashout"];
 
+/**
+ * AUDIT-R32: shared money cores that must enforce, and the aliases that reach them.
+ *
+ * R23 put the check in `releaseEscrowToWorker`'s handler. `createMoMoPayout` is a documented alias
+ * that calls the same `performEscrowRelease` core directly, so a revoked session could still move
+ * money through it -- the check was on one door and the other was open. Enforcement on a shared core
+ * has to live in the core, and this map records which handlers reach each one.
+ */
+const SHARED_CORES = [
+  { core: "performEscrowRelease", reachedFrom: ["releaseEscrowToWorker", "createMoMoPayout"] },
+];
+
 const errors = [];
 
 function read(rel) {
@@ -81,10 +93,54 @@ for (const fn of MUST_ENFORCE) {
     i += 1;
   }
   const body = index.slice(start, i);
-  if (!/assertSessionNotRevoked\s*\(\s*context\s*\)/.test(body)) {
+  // A handler satisfies this either by checking directly, or by delegating to a shared core that
+  // checks for itself (AUDIT-R32) -- the second is the stronger form, since it cannot be bypassed.
+  const checksDirectly = /assertSessionNotRevoked\s*\(\s*context\s*\)/.test(body);
+  const delegatesToCheckedCore = SHARED_CORES.some(
+    ({ core }) => new RegExp(`\\b${core}\\s*\\(`).test(body)
+  );
+  if (!checksDirectly && !delegatesToCheckedCore) {
     errors.push(
-      `\`${fn}\` does not call \`assertSessionNotRevoked(context)\`. A revoked session could still ` +
-        `move money with an ID token issued before the logout.`
+      `\`${fn}\` does not call \`assertSessionNotRevoked(context)\` and does not delegate to a ` +
+        `shared core that enforces it. A revoked session could still move money with an ID token ` +
+        `issued before the logout.`
+    );
+  }
+}
+
+// 3. A shared money core enforces for itself, so no alias can bypass it.
+for (const { core, reachedFrom } of SHARED_CORES) {
+  const decl = new RegExp(`(?:async\\s+)?function\\s+${core}\\s*\\(`);
+  const found = decl.exec(index);
+  if (!found) {
+    errors.push(`${INDEX}: could not locate the shared core \`${core}\``);
+    continue;
+  }
+  // The body opens after the parameter list AND the return type, which itself may contain braces
+  // (`Promise<{ ... }>`). Scan for the first `{` that is NOT inside angle brackets.
+  let j = found.index + found[0].length;
+  let angle = 0;
+  while (j < index.length) {
+    const ch = index[j];
+    if (ch === "<") angle += 1;
+    else if (ch === ">") angle = Math.max(0, angle - 1);
+    else if (ch === "{" && angle === 0) break;
+    j += 1;
+  }
+  const braceStart = j;
+  let depth = 1;
+  let i = braceStart + 1;
+  while (i < index.length && depth > 0) {
+    if (index[i] === "{") depth += 1;
+    else if (index[i] === "}") depth -= 1;
+    i += 1;
+  }
+  const body = index.slice(braceStart, i);
+  if (!/assertUidSessionNotRevoked\s*\(/.test(body)) {
+    errors.push(
+      `Shared money core \`${core}\` does not enforce the revocation check itself. It is reached ` +
+        `from ${reachedFrom.map((n) => `\`${n}\``).join(" and ")}; a check in one caller leaves the ` +
+        `others as bypasses that look like wrappers.`
     );
   }
 }
