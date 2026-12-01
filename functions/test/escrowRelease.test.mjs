@@ -97,7 +97,7 @@ test("release refuses fractional and unsafe legacy money amounts", () => {
 // Nothing writes a top-level `momoNumber`/`phone`. The payout lookup read only those two names, so it
 // returned "" and every release was rejected -- while the emulator tests stayed green because they
 // seeded the fields the client never writes.
-import { readWorkerMsisdn } from "../lib/index.js";
+import { readWorkerMsisdn } from "../lib/workerMsisdn.js";
 
 const fakeDoc = (fields) => ({ get: (k) => fields[k] });
 

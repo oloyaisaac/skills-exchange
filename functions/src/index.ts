@@ -124,6 +124,7 @@ import type { SmsTransport } from "./sms";
 import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
 import { hasAdminClaim } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
+import { readWorkerMsisdn } from "./workerMsisdn";
 import { decideEscrowRelease } from "./escrowRelease";
 import {
   earningEntry,
@@ -833,26 +834,7 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
  * R08-P2-01: the release DISBURSES. The provider is asked before the job is marked released, so a
  * provider failure leaves the escrow funded instead of reporting a payment that never happened.
  */
-  /**
- * AUDIT-R19/R17: resolve a worker's mobile-money number from `users/{uid}`.
- *
- * The client's only writer of that document (`FirebaseService.saveUserIdentity`) persists the field
- * as `phoneNumber`. Nothing in the tree ever writes a top-level `momoNumber` or `phone` field -- but
- * every payout path read only those two, so the lookup always came back empty and `decideEscrowRelease`
- * rejected every release with "no valid mobile-money number on file". The seed provider rows
- * (`service_providers.momoNumber`) are a different collection and were never the source here.
- *
- * `phoneNumber` is therefore the PRIMARY source; the legacy names stay as fallbacks for documents
- * written by an older build. Ordering matters: a stale `phone` must not shadow the real `phoneNumber`.
- */
-export function readWorkerMsisdn(doc: {
-  get: (field: string) => unknown;
-}): string {
-  const candidate = doc.get("phoneNumber") || doc.get("momoNumber") || doc.get("phone") || "";
-  return String(candidate).trim();
-}
-
-async function performEscrowRelease(
+  async function performEscrowRelease(
   jobId: string,
   workerId: string,
   callerUid: string,
