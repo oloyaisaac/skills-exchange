@@ -1420,7 +1420,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun onGpsLocationAcquired(lat: Double, lng: Double, neighborhood: String, accuracy: Float) {
+    fun onGpsLocationAcquired(lat: Double, lng: Double, neighborhood: String?, accuracy: Float) {
+        // R13-P2-01: the fix is real even when the place name is not known, and the two used to be
+        // conflated -- an unresolvable coordinate arrived here as "Sunnyside District" and became
+        // the user's district. Keep the coordinates, keep whatever district the user already had,
+        // and say plainly that the name could not be resolved so they can pick one.
         gpsLocationState.update {
             it.copy(
                 isLocating = false,
@@ -1428,12 +1432,16 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 isUsingCurrentLocation = true,
                 latitude = lat,
                 longitude = lng,
-                detectedNeighborhood = neighborhood,
+                detectedNeighborhood = neighborhood ?: it.detectedNeighborhood,
                 accuracyMeters = accuracy,
-                errorMessage = null
+                errorMessage = if (neighborhood == null) {
+                    "Found your position, but not which district it is in. Choose your district."
+                } else {
+                    null
+                }
             )
         }
-        setDistrict(neighborhood)
+        if (neighborhood != null) setDistrict(neighborhood)
     }
 
     /**

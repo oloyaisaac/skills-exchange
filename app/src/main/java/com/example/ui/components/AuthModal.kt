@@ -81,10 +81,14 @@ fun AuthModal(
             LocationHelper.getCurrentLocation(
                 context = context,
                 onLocationReceived = { locResult ->
-                    selectedDistrict = locResult.neighborhoodName
+                    // R13-P2-01: only a resolved name may replace the user's choice.
+                    locResult.neighborhoodName?.let { selectedDistrict = it }
                 },
                 onError = {
-                    selectedDistrict = "Sunnyside"
+                    // R13-P2-01: a failed GPS read is not a place. This used to write the literal
+                    // "Sunnyside" into the district field, which the user then submitted as their
+                    // real district -- an account created in a neighbourhood nobody chose, silently.
+                    // Keep whatever the user had already picked and let them correct it.
                 }
             )
         }
@@ -132,10 +136,14 @@ fun AuthModal(
             LocationHelper.getCurrentLocation(
                 context = context,
                 onLocationReceived = { locResult ->
-                    selectedDistrict = locResult.neighborhoodName
+                    // R13-P2-01: only a resolved name may replace the user's choice.
+                    locResult.neighborhoodName?.let { selectedDistrict = it }
                 },
                 onError = {
-                    selectedDistrict = "Sunnyside"
+                    // R13-P2-01: a failed GPS read is not a place. This used to write the literal
+                    // "Sunnyside" into the district field, which the user then submitted as their
+                    // real district -- an account created in a neighbourhood nobody chose, silently.
+                    // Keep whatever the user had already picked and let them correct it.
                 }
             )
         } else {

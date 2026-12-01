@@ -100,7 +100,8 @@ fun OnboardingScreen(
             LocationHelper.getCurrentLocation(
                 context = context,
                 onLocationReceived = { locResult ->
-                    selectedDistrict = locResult.neighborhoodName
+                    // R13-P2-01: only a resolved name may replace the user's choice.
+                    locResult.neighborhoodName?.let { selectedDistrict = it }
                 },
                 onError = {
                     // Keep the current selection; a GPS failure is not a district.
@@ -169,7 +170,8 @@ fun OnboardingScreen(
             LocationHelper.getCurrentLocation(
                 context = context,
                 onLocationReceived = { locResult ->
-                    selectedDistrict = locResult.neighborhoodName
+                    // R13-P2-01: only a resolved name may replace the user's choice.
+                    locResult.neighborhoodName?.let { selectedDistrict = it }
                 },
                 onError = {
                     // Keep the current selection; a GPS failure is not a district.
