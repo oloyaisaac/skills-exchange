@@ -24,7 +24,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 12 | Booking and Scheduling | **REPORT VERIFIED** | `audit/REVIEWER_12.md` |
 | 13 | Location and Mapping | **REPORT VERIFIED** | `audit/REVIEWER_13.md` |
 | 14 | Photos and File Uploads | **REPORT VERIFIED** | `audit/REVIEWER_14.md` |
-| 15 | Messaging and Communication | **REPORT VERIFIED** | `audit/REVIEWER_11.md` (R39 chat work) |
+| 15 | Messaging and Communication | **REPORT VERIFIED** | `audit/REVIEWER_15.md` |
 | 16 | Notifications | **REPORT VERIFIED** | `audit/REVIEWER_16.md` |
 | 17 | Payments and Financial Transactions | **REPORT VERIFIED** | `audit/REVIEWER_17.md` |
 | 18 | Escrow and Job Completion Protection | **REPORT VERIFIED** | `audit/REVIEWER_18.md` |
