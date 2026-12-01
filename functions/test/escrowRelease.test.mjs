@@ -134,3 +134,44 @@ test("a phoneNumber-only account passes the release policy (the production shape
   assert.equal(decision.kind, "RELEASE");
   assert.equal(decision.amount, 60_000);
 });
+
+// AUDIT-R19: the cashout gate requires a VERIFIED destination, and the flag it reads must actually be
+// written by the verification flow. Before the fix nothing wrote `phoneVerified`, so
+// `decideCashoutDestination` refused every withdrawal with "Verify your phone number" no matter how
+// many times the user completed OTP.
+import { verifyOtpDestinationFields } from "../lib/workerMsisdn.js";
+import { decideCashoutDestination } from "../lib/wallet.js";
+
+test("verifyOtp records the flags the cashout gate reads", () => {
+  const fields = verifyOtpDestinationFields("+256700000000", 1_700_000_000_000);
+  assert.equal(fields.phoneVerified, true);
+  assert.equal(fields.momoNumberVerified, true);
+  assert.equal(fields.phoneNumber, "+256700000000");
+  // The cool-off reads this timestamp; if it is never stamped the cool-off is dead code.
+  assert.equal(fields.momoNumberUpdatedAt, 1_700_000_000_000);
+});
+
+test("the document produced by verifyOtp passes the cashout gate end to end", () => {
+  const now = 1_700_000_000_000;
+  const fields = verifyOtpDestinationFields("+256700000000", now);
+  // `readWorkerMsisdn` + the `verified` expression are exactly what index.ts feeds the policy.
+  const doc = { get: (k) => fields[k] };
+  const destination = decideCashoutDestination({
+    storedMsisdn: readWorkerMsisdn(doc),
+    verified: fields.phoneVerified === true || fields.momoNumberVerified === true,
+    lastChangedAt: fields.momoNumberUpdatedAt,
+    now: now + 48 * 60 * 60 * 1000,
+    allowList: [],
+  });
+  assert.equal(destination.ok, true);
+});
+
+test("an unverified account is still refused (the gate is not weakened)", () => {
+  const destination = decideCashoutDestination({
+    storedMsisdn: "+256700000000",
+    verified: false,
+    now: 1_700_000_000_000,
+  });
+  assert.equal(destination.ok, false);
+  assert.equal(destination.code, "unverified_destination");
+});

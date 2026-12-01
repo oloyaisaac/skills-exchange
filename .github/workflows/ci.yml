@@ -256,6 +256,8 @@ jobs:
       - run: node scripts/check_money_representation.mjs
       # AUDIT-R19: the create/update privileged-field guards in firestore.rules must not drift.
       - run: node scripts/check_rules_field_parity.mjs
+      # AUDIT-R19: payout fields the server reads must have a writer somewhere.
+      - run: node scripts/check_payout_field_writers.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:

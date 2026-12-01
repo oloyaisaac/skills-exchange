@@ -124,7 +124,7 @@ import type { SmsTransport } from "./sms";
 import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
 import { hasAdminClaim } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
-import { readWorkerMsisdn } from "./workerMsisdn";
+import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
 import { decideEscrowRelease } from "./escrowRelease";
 import {
   earningEntry,
@@ -1117,7 +1117,8 @@ export const getWallet = functions.runWith(callable()).https.onCall(async (data,
   const balanceUgx = wallet.balanceUgx;
 
   const userSnap = await db.collection("users").doc(uid).get();
-  const storedMsisdn = String(userSnap.get("momoNumber") || userSnap.get("phone") || "").trim();
+  // AUDIT-R19: the client writes `phoneNumber`; `momoNumber`/`phone` are legacy fallbacks only.
+  const storedMsisdn = readWorkerMsisdn(userSnap);
 
   return {
     balanceUgx,
@@ -1170,7 +1171,7 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
       ? changedAtRaw.toMillis()
       : null;
   const destination = decideCashoutDestination({
-    storedMsisdn: userSnap.get("momoNumber") || userSnap.get("phone"),
+    storedMsisdn: readWorkerMsisdn(userSnap),
     verified: userSnap.get("phoneVerified") === true || userSnap.get("momoNumberVerified") === true,
     lastChangedAt: changedAt,
     now: Date.now(),
@@ -4205,6 +4206,21 @@ export const verifyOtp = functions.runWith(providerCallable({ secrets: AFRICA_TA
 
   const user = await findOrCreateUserByPhone(phone);
   const token = await admin.auth().createCustomToken(user.uid);
+
+  // AUDIT-R19: record the verified payout destination. `decideCashoutDestination` has always
+  // required `phoneVerified === true || momoNumberVerified === true` on `users/{uid}`, but NOTHING
+  // ever wrote either field -- so every withdrawal was refused with "Verify your phone number before
+  // withdrawing", however many times the user verified. The OTP this code just accepted is exactly
+  // that verification, so the flag is set here, and `momoNumberUpdatedAt` (read by the destination
+  // cool-off, also previously never written) is stamped with it.
+  //
+  // `merge` is deliberate: the account may not exist yet (findOrCreateUserByPhone creates the auth
+  // record, and the client writes the profile document), and this must not clobber it. `phoneNumber`
+  // is the field name the client uses, so writing it here keeps one shape for the payout resolver.
+  await db.collection("users").doc(user.uid).set(
+    verifyOtpDestinationFields(phone, Date.now()),
+    { merge: true }
+  );
 
   return { token, uid: user.uid, isNewUser: user.isNewUser };
 });

@@ -38,3 +38,21 @@ export function readWorkerMsisdn(doc: MsisdnSource): string {
   }
   return "";
 }
+
+/**
+ * AUDIT-R19: the exact document shape a successful OTP verification writes to `users/{uid}`.
+ *
+ * Extracted so the write and the cashout gate can be tested against each other. Keeping this as a
+ * literal inside the callable is what let the two drift: the gate required `phoneVerified`, nothing
+ * wrote it, and no test could see the gap because the fixture seeded the flag directly.
+ */
+export function verifyOtpDestinationFields(phone: string, verifiedAt: number) {
+  return {
+    phoneNumber: phone,
+    phoneVerified: true,
+    momoNumber: phone,
+    momoNumberVerified: true,
+    momoNumberUpdatedAt: verifiedAt,
+    updatedAtTimestamp: verifiedAt,
+  };
+}
