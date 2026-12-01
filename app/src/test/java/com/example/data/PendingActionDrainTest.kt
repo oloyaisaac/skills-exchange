@@ -195,6 +195,10 @@ class PendingActionDrainTest {
                 materialsCost = 0.0,
                 safetyFee = 0.0,
                 status = "Requested",
+                // Both nullable columns have no default, deliberately: a job row must state who it
+                // is assigned to rather than inherit silence. Nothing is assigned at creation.
+                assignedProviderId = null,
+                assignedProviderName = null,
                 createdTimestamp = 1L
             )
         )
@@ -232,6 +236,10 @@ class PendingActionDrainTest {
                 materialsCost = 0.0,
                 safetyFee = 0.0,
                 status = "Requested",
+                // Both nullable columns have no default, deliberately: a job row must state who it
+                // is assigned to rather than inherit silence. Nothing is assigned at creation.
+                assignedProviderId = null,
+                assignedProviderName = null,
                 createdTimestamp = 1L
             )
         )
