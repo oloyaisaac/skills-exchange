@@ -1991,6 +1991,13 @@ class SkillsExchangeRepository(
             return isOwner || isAssignedProvider
         }
 
+        // F-23.1 / F-8.6: the seed states `kycStatus = "APPROVED"` on every row, and that is the
+        // whole of what makes these demo providers visible. It used to be a constructor default,
+        // which meant two things at once: eight invented people were certified to every user, AND
+        // the browse feed (`getApprovedProviders`, filtering on APPROVED) was non-empty only because
+        // of it -- nothing in the app can ever move a provider into APPROVED (F-8.6, F-20.1). The
+        // default is gone; the intent is unchanged and now written down where it is decided, so a
+        // reader can see that these rows are demo content rather than real verification.
         val initialProviders = listOf(
             ServiceProviderEntity(
                 id = "prov_1",
@@ -2010,7 +2017,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Pipe Leak Repair, Drain Clearing, Water Heater Install, Garbage Disposal Fix",
                 latitude = 37.7749,
                 longitude = -122.4194,
-                endorsementsCount = 31
+                endorsementsCount = 31,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_2",
@@ -2030,7 +2038,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "240V EV Charging, Panel Upgrades, Recessed Lighting, Ceiling Fans",
                 latitude = 37.7810,
                 longitude = -122.4110,
-                endorsementsCount = 45
+                endorsementsCount = 45,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_3",
@@ -2050,7 +2059,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Brake Replacement, Battery Swap, Oil & Filter, Engine Diagnostics",
                 latitude = 37.7650,
                 longitude = -122.4280,
-                endorsementsCount = 22
+                endorsementsCount = 22,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_4",
@@ -2070,7 +2080,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "AP Calculus, AP Physics, SAT Math Prep, Geometry",
                 latitude = 37.7710,
                 longitude = -122.4160,
-                endorsementsCount = 52
+                endorsementsCount = 52,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_5",
@@ -2090,7 +2101,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Deep Cleaning, Eco Sanitation, Move-Out Prep, Carpet Washing",
                 latitude = 37.7680,
                 longitude = -122.4050,
-                endorsementsCount = 18
+                endorsementsCount = 18,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_6",
@@ -2110,7 +2122,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Custom Shelving, Trim & Crown Molding, Hardwood Repair, Door Framing",
                 latitude = 37.7890,
                 longitude = -122.4350,
-                endorsementsCount = 38
+                endorsementsCount = 38,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_7",
@@ -2130,7 +2143,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Irrigation Repair, Lawn Aeration, Hedge Trimming, Garden Prep",
                 latitude = 37.7730,
                 longitude = -122.4220,
-                endorsementsCount = 27
+                endorsementsCount = 27,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_8",
@@ -2150,7 +2164,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Washer/Dryer Fix, Refrigerator Repair, Dishwasher Service",
                 latitude = 37.7610,
                 longitude = -122.4200,
-                endorsementsCount = 29
+                endorsementsCount = 29,
+                kycStatus = "APPROVED"
             )
         )
 

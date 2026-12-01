@@ -298,6 +298,10 @@ jobs:
       # direction is visible in any emulator test.
       - run: node scripts/check_firestore_indexes.mjs --selftest
       - run: node scripts/check_firestore_indexes.mjs
+      # AUDIT-R23: no demo value in a Room entity constructor. Found three times by eye -- a MoMo
+      # number, a national ID, and a "APPROVED" KYC verdict that certified eight seeded providers.
+      - run: node scripts/check_entity_defaults.mjs --selftest
+      - run: node scripts/check_entity_defaults.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.

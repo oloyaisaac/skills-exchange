@@ -148,10 +148,26 @@ data class ServiceProviderEntity(
     var longitude: Double,
     var endorsementsCount: Int,
     // KYC & Verification Layer
-    var nationalIdNumber: String = "UG-8829104-B",
-    var idDocumentUrl: String = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=400&q=80",
-    var selfieVerificationUrl: String = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80",
-    var kycStatus: String = "APPROVED", // "UNVERIFIED", "PENDING_REVIEW", "APPROVED", "REJECTED"
+    //
+    // F-23.1: these three were demo-seed values sitting in the CONSTRUCTOR, the same defect N7 and
+    // F-3.1 already removed from `UserProfileEntity` and `momoNumber` — and this copy outlived that
+    // fix. All eight rows in `initialProviders` omit the field, so every seeded provider carried the
+    // same stranger's national ID and the same stock photographs as their "verified" documents.
+    //
+    // `kycStatus = "APPROVED"` was the worst of the three. `SkillsExchangeViewModel` gates provider
+    // discovery on exactly that value (`N3`), and `ProviderDetailSheet` renders "National ID
+    // Verified (<number>)" from the other one — so the placeholder was not cosmetic: it certified
+    // eight invented people as identity-verified, to any signed-in user, with a plausible NIN
+    // printed next to the badge. The real status is `UNVERIFIED`; approval comes from `worker_kyc`
+    // (`F-20.1`), never from a constructor default.
+    //
+    // Empty means "not provided", as everywhere else. Room does not record Kotlin defaults in the
+    // exported schema (`34.json` shows `default: None` for all four columns), so this changes no
+    // table and needs no migration.
+    var nationalIdNumber: String = "",
+    var idDocumentUrl: String = "",
+    var selfieVerificationUrl: String = "",
+    var kycStatus: String = "UNVERIFIED", // "UNVERIFIED", "PENDING_REVIEW", "APPROVED", "REJECTED"
     var isActivated: Boolean = false,
     // Mobile Money Wallet Schema
     // N7: no default number. A real-looking constant here meant every row created without an
@@ -159,8 +175,15 @@ data class ServiceProviderEntity(
     // it. Empty means "not provided", which the UI can ask about; a constant means "wrong".
     var momoNumber: String = "",
     var momoProvider: String = "MTN_MOMO", // "MTN_MOMO", "AIRTEL_MONEY"
-    /** Legacy REAL value, not proven synchronized with the ledger. Never authorize cashouts with it. */
-    var walletBalanceDisplay: Double = 185.0
+    /**
+     * Legacy REAL value, not proven synchronized with the ledger. Never authorize cashouts with it.
+     *
+     * F-23.1: defaulted to `185.0` — a demo balance. `UserProfileEntity`'s copy was fixed to zero
+     * under F-3.1 and this one was missed, so every seeded provider still carried a balance that
+     * reads as money on the one column the wallet screens treat as a balance. Zero is the only
+     * honest default; the ledger (`getWallet`) is the authority.
+     */
+    var walletBalanceDisplay: Double = 0.0
 )
 
 @Entity(

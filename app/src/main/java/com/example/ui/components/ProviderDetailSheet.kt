@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import com.example.data.remote.ReportCategories
+import com.example.util.GuarantorValidators
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -256,7 +257,26 @@ fun ProviderDetailSheet(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (provider.kycStatus == "APPROVED") "National ID Verified (${provider.nationalIdNumber})" else "KYC ${provider.kycStatus}",
+                            // F-23.1, two defects in one line.
+                            //
+                            // The number was never gated on being present, and it was printed in
+                            // FULL to every signed-in user who opened a provider's card -- this is a
+                            // browsing surface, not a verification desk. A national ID is the
+                            // identifier an impersonation attempt needs, so the badge's job is to say
+                            // the check happened, not to republish the evidence. `GuarantorValidators
+                            // .maskIdentifier` is the masking the admin queue already uses for the
+                            // same field; it was written and tested and had no production caller.
+                            //
+                            // The second defect was the empty case: rendering "National ID Verified
+                            // ()" for an approved provider with no stored number invites the reader to
+                            // assume a check that has no evidence behind it.
+                            text = if (provider.kycStatus == "APPROVED" && provider.nationalIdNumber.isNotBlank()) {
+                                "National ID Verified (${GuarantorValidators.maskIdentifier(provider.nationalIdNumber)})"
+                            } else if (provider.kycStatus == "APPROVED") {
+                                "National ID Verified"
+                            } else {
+                                "KYC ${provider.kycStatus}"
+                            },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = SignalBlueDark
