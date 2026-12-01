@@ -2217,7 +2217,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 escrowStatus = newEscrowStatus
             )
             repository.insertJob(updated)
-            firebaseService.syncJobToFirestore(updated)
+            // AUDIT-R20: a rejected mirror means the server did not accept this transition. The
+            // local row is kept (it is what the UI reads) but the divergence is surfaced instead of
+            // disappearing into a debug log -- previously the board showed one state while the
+            // server held another, with nothing to reconcile them.
+            if (!firebaseService.syncJobToFirestore(updated)) {
+                quickRequestError.value =
+                    "Saved on this device, but the server did not accept this status change. " +
+                        "It will be retried; pull to refresh if the job looks out of date."
+            }
         }
     }
 
@@ -3043,7 +3051,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     updatedAt = System.currentTimeMillis()
                 )
 
-                repository.createDispute(dispute)
+                // AUDIT-R20: a rejected mirror means the case never reached the admin desk, even
+                // though it is filed locally. Surface it rather than letting the filer believe the
+                // dispute was delivered.
+                val deliveredToDesk = repository.createDispute(dispute)
+                if (!deliveredToDesk) {
+                    quickRequestError.value =
+                        "Dispute saved on this device, but it could not be sent to the review desk yet. " +
+                            "Check your connection — it will be retried."
+                }
 
                 // DISP-005: Notify both parties about new dispute
                 val jobPost = repository.jobs.first().find { it.id == jobId }

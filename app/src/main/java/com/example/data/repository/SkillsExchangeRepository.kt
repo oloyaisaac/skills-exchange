@@ -2607,13 +2607,19 @@ class SkillsExchangeRepository(
 
     suspend fun getDisputeForJob(jobId: String): DisputeEntity? = db.disputeDao().getDisputeForJob(jobId)
 
-    suspend fun createDispute(dispute: DisputeEntity) {
+    /**
+     * Files a dispute locally and mirrors it to Firestore.
+     *
+     * AUDIT-A-ARBITRATE: the mirror is what feeds the admin `getDisputesQueue` callable; without it
+     * the arbitration console shows an empty queue forever.
+     *
+     * AUDIT-R20: returns whether the mirror was ACCEPTED. This used to be fire-and-forget, so a
+     * rejected write looked identical to a delivered dispute and the filer had no way to know their
+     * case had not reached the desk. Room stays the local record either way.
+     */
+    suspend fun createDispute(dispute: DisputeEntity): Boolean {
         db.disputeDao().insertDispute(dispute)
-        // AUDIT-A-ARBITRATE: mirror the filed dispute to Firestore so the admin
-        // `getDisputesQueue` callable (which reads the `disputes` collection) actually
-        // receives it — otherwise the arbitration console always shows an empty queue.
-        // Best-effort like the job/provider syncs; Room stays the local record.
-        firebaseService.syncDisputeToFirestore(dispute)
+        return firebaseService.syncDisputeToFirestore(dispute)
     }
 
     suspend fun updateDisputeStatus(disputeId: String, status: String, adminNotes: String = "", resolutionType: String = "", amount: Double = 0.0, resolvedBy: String = "") {

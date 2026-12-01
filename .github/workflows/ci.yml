@@ -258,6 +258,8 @@ jobs:
       - run: node scripts/check_rules_field_parity.mjs
       # AUDIT-R19: payout fields the server reads must have a writer somewhere.
       - run: node scripts/check_payout_field_writers.mjs
+      # AUDIT-R20: a mirror write must report whether the server accepted it.
+      - run: node scripts/check_sync_outcome_reported.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:
