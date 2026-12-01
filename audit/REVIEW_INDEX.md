@@ -22,7 +22,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 10 | Quotes and Bidding | **REPORT VERIFIED** | `audit/REVIEWER_10.md` |
 | 11 | Job Lifecycle and Status Management | **REPORT VERIFIED** | `audit/REVIEWER_11.md` |
 | 12 | Booking and Scheduling | **REPORT VERIFIED** | `audit/REVIEWER_12.md` |
-| 13 | Location and Mapping | NOT STARTED | — |
+| 13 | Location and Mapping | **REPORT VERIFIED** | `audit/REVIEWER_13.md` |
 | 14 | Photos and File Uploads | **REPORT VERIFIED** | `audit/REVIEWER_14.md` |
 | 15 | Messaging and Communication | **REPORT VERIFIED** | `audit/REVIEWER_11.md` (R39 chat work) |
 | 16 | Notifications | **REPORT VERIFIED** | `audit/REVIEWER_16.md` |
@@ -41,7 +41,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 29 | Build, Release and Deployment | **REPORT VERIFIED** | `audit/REVIEWER_29.md` |
 | 30 | Complete End-to-End Production Readiness | NOT STARTED | — |
 
-**Progress:** 27 of 30 `REPORT VERIFIED` · 0 `INVESTIGATION COMPLETE` · 0 `IN PROGRESS` · 3 `NOT STARTED`
+**Progress:** 28 of 30 `REPORT VERIFIED` · 0 `INVESTIGATION COMPLETE` · 0 `IN PROGRESS` · 2 `NOT STARTED`
 
 ## Cross-references (findings owned by another reviewer)
 
