@@ -13,6 +13,15 @@
  *
  * It is deliberately narrow: the point is that the OUTCOME of a mirror is observable, not that every
  * sync is retried -- retry policy belongs to the caller, as it does for SOS.
+ *
+ * R24 added the third rule, because the first two were satisfied and the defect still shipped: a
+ * mirror that returns Boolean to a caller which discards it is exactly as unobservable as one that
+ * returns Unit. `syncJobToFirestore` gained its Boolean under AUDIT-R20 and the job-creation path
+ * (`VM:931`) still calls it as a statement, so a job the server refused is created locally, closed
+ * over, and never mentioned again. Worse, the two paths that DO check the result tell the user "it
+ * will be retried" when nothing in the app retries a failed job or dispute mirror -- the offline
+ * queue's only supported action type is the SOS re-mirror. A promise of retry that no code keeps is
+ * a worse outcome than silence, because it stops the user from acting.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -90,6 +99,60 @@ for (const match of source.matchAll(/suspend fun (sync\w*ToFirestore)\s*\([\s\S]
   }
 }
 
+/**
+ * A Boolean return nobody reads is a Unit return with extra steps. Every call to a mirror declared
+ * to return Boolean must be consumed -- assigned, returned, negated, or compared. A bare statement
+ * call is the AUDIT-R20 defect one layer up.
+ */
+const CALLER_ROOTS = [
+  "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+  "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt",
+];
+
+const mirrorNames = new Set(declarations.map(([, name]) => name));
+let callSites = 0;
+
+for (const file of CALLER_ROOTS) {
+  let callers;
+  try {
+    callers = readFileSync(join(root, file), "utf8");
+  } catch {
+    errors.push(`${file} is missing -- the caller half of this guard would silently pass`);
+    continue;
+  }
+  const lines = callers.split("\n");
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    for (const name of mirrorNames) {
+      const at = line.indexOf(`${name}(`);
+      if (at === -1) continue;
+      // Ignore the declaration itself and any KDoc/comment mention.
+      if (/^\s*(\*|\/\/)/.test(line)) continue;
+      callSites++;
+      // Strip a receiver (`firebaseService.`, `repository.`) so `!x.syncY(...)` and
+      // `return x.syncY(...)` are judged on the operator that precedes the whole call.
+      const before = line.slice(0, at).trimEnd().replace(/[A-Za-z_][A-Za-z0-9_]*\.$/, "");
+      if (/fun\s*$/.test(before)) continue; // the declaration itself
+      const consumed =
+        /!\s*$/.test(before) || // if (!syncX(...))
+        /=\s*$/.test(before) || // val ok = syncX(...)
+        /return\s*$/.test(before) || // return syncX(...)
+        /\{\s*$/.test(before) || // lambda body `{ x.syncY(it) }` -- its value is the lambda's
+        /\(\s*$/.test(before); // wrapping call, value used by an enclosing expression
+      if (!consumed) {
+        errors.push(
+          `${file}:${n + 1} calls ${name}() and discards the result. It returns Boolean so a ` +
+            `rejected write can be surfaced or retried; called as a statement it cannot be either.`
+        );
+      }
+    }
+  }
+}
+
+if (callSites === 0) {
+  errors.push("no mirror call sites were found in the caller files -- this guard would silently pass");
+}
+
 if (errors.length) {
   for (const error of errors) console.error(`  \u2716 ${error}`);
   console.error(`\ncheck_sync_outcome_reported: FAILED (${errors.length} problem(s))`);
@@ -97,6 +160,6 @@ if (errors.length) {
 }
 
 console.log(
-  `check_sync_outcome_reported: OK (${declarations.length} mirror(s) report their outcome: ` +
-    `${declarations.map((d) => d[1]).join(", ")})`
+  `check_sync_outcome_reported: OK (${declarations.length} mirror(s) report their outcome and ` +
+    `${callSites} call site(s) consume it: ${declarations.map((d) => d[1]).join(", ")})`
 );

@@ -33,7 +33,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 21 | Database and Data Integrity | **REPORT VERIFIED** | `audit/REVIEWER_21.md` |
 | 22 | Firebase and Backend Architecture | **REPORT VERIFIED** | `audit/REVIEWER_22.md` |
 | 23 | Security and Privacy | **REPORT VERIFIED** | `audit/REVIEWER_23.md` |
-| 24 | Offline Functionality and Synchronization | NOT STARTED | — |
+| 24 | Offline Functionality and Synchronization | **REPORT VERIFIED** | `audit/REVIEWER_24.md` |
 | 25 | Error Handling and Reliability | NOT STARTED | — |
 | 26 | User Interface and User Experience | NOT STARTED | — |
 | 27 | Performance and Resource Management | NOT STARTED | — |

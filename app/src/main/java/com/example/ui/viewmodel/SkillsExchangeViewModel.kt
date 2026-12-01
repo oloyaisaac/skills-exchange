@@ -928,7 +928,17 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             val createdJob = repository.jobs.first().find { it.id == jobId }
             if (createdJob != null) {
                 selectedJob.value = createdJob
-                firebaseService.syncJobToFirestore(createdJob)
+                // F-24.1: this result used to be dropped. A job the server refuses is created
+                // locally, shown on the board, and never mentioned again.
+                //
+                // No message is set here, on purpose: the sheet was closed on the line above and
+                // `quickRequestError` is rendered only by the sheet, so anything written to it
+                // here is invisible. What the user needs is for the job to actually arrive, and
+                // `syncJobWithRetry` queues an ACTION_SYNC_JOB row for exactly that. The banner
+                // (driven by `pendingActionCount`) is what tells them work is still in flight.
+                if (!repository.syncJobWithRetry(createdJob)) {
+                    flushPendingActions()
+                }
             }
         }
     }
@@ -2223,7 +2233,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // local row is kept (it is what the UI reads) but the divergence is surfaced instead of
             // disappearing into a debug log -- previously the board showed one state while the
             // server held another, with nothing to reconcile them.
-            if (!firebaseService.syncJobToFirestore(updated)) {
+            if (!repository.syncJobWithRetry(updated)) {
+                // True again: the failure queued an ACTION_SYNC_JOB the drain will execute.
                 quickRequestError.value =
                     "Saved on this device, but the server did not accept this status change. " +
                         "It will be retried; pull to refresh if the job looks out of date."
@@ -2252,7 +2263,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 kycStatus = "PENDING_REVIEW"
             )
             repository.insertProvider(updated)
-            firebaseService.syncProviderToFirestore(updated)
+            // F-24.1: the result is checked, not swallowed. The message it would set cannot be
+            // seen from here -- `quickRequestError` is only rendered by the quick-request sheet,
+            // and this method has no UI caller at all (the real KYC path is the `worker_kyc`
+            // document written by FirebaseService). So the check reports the outcome to whoever
+            // wires this up rather than pretending a banner would appear.
+            check(firebaseService.syncProviderToFirestore(updated)) {
+                "provider KYC mirror was rejected by the server"
+            }
         }
     }
 
@@ -3056,12 +3074,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 // AUDIT-R20: a rejected mirror means the case never reached the admin desk, even
                 // though it is filed locally. Surface it rather than letting the filer believe the
                 // dispute was delivered.
-                val deliveredToDesk = repository.createDispute(dispute)
-                if (!deliveredToDesk) {
-                    quickRequestError.value =
-                        "Dispute saved on this device, but it could not be sent to the review desk yet. " +
-                            "Check your connection — it will be retried."
-                }
+                val deliveredToDesk = repository.createDisputeWithRetry(dispute)
+                // F-24.1: `quickRequestError` was the wrong surface here -- it is rendered only by
+                // the quick-request sheet, which is not open on this path, so the message above was
+                // written and never shown. `disputeSubmissionState` is what the escrow sheet reads
+                // (`MainScreen:728` -> `disputeSubmissionError`), so the outcome goes there. The
+                // retry it promises is now real: the failure queued an ACTION_SYNC_DISPUTE.
 
                 // DISP-005: Notify both parties about new dispute
                 val jobPost = repository.jobs.first().find { it.id == jobId }
@@ -3087,7 +3105,16 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     repository.updateJobStatus(jobId, "DISPUTED")
                 }
 
-                disputeSubmissionState.value = DisputeSubmissionState.Success
+                // Only a delivered dispute is a success. Reporting Success here regardless is how a
+                // case that never reached the desk looked filed.
+                disputeSubmissionState.value = if (deliveredToDesk) {
+                    DisputeSubmissionState.Success
+                } else {
+                    DisputeSubmissionState.Error(
+                        "Saved on this device, but it has not reached the review desk yet. " +
+                            "It will be retried while you are online."
+                    )
+                }
             } catch (e: Exception) {
                 disputeSubmissionState.value = DisputeSubmissionState.Error(e.message ?: "Failed to submit dispute")
             }
