@@ -810,6 +810,32 @@ test("a second rating in the same direction is refused and changes no aggregate"
   assert.equal(stats.sum, 5);
 });
 
+// AUDIT-R27: the duplicate check must be inside the same transaction as the write.
+//
+// It used to read `ratings/{job}_{rater}` outside the transaction and then `set()` (an overwrite)
+// inside it. Concurrent submissions therefore all saw "no existing rating", all wrote the same
+// document id -- so the count stayed at one and looked right -- and each still folded its stars into
+// `worker_stats`. The average a worker is judged by could be inflated by a client that retried.
+test("concurrent duplicate ratings cannot inflate the aggregate", async () => {
+  await reset();
+  await seedCompletedJob();
+
+  const results = await Promise.all(
+    Array.from({ length: 8 }, () =>
+      callable.submitRating({ jobId: "job_r1", subjectUid: "worker_1", stars: 5 }, RESIDENT).then(
+        () => "recorded",
+        (error) => error.details?.code || error.code
+      )
+    )
+  );
+
+  assert.equal(results.filter((r) => r === "recorded").length, 1, "exactly one rating may be recorded");
+  assert.equal((await db.collection("ratings").get()).size, 1, "one record per job per direction");
+  const stats = (await db.collection("worker_stats").doc("worker_1").get()).data();
+  assert.equal(stats.count, 1, "the aggregate counts the rating once, not once per retry");
+  assert.equal(stats.sum, 5, "eight retries of 5 stars must not sum to 40");
+});
+
 test("an unfinished job cannot be rated", async () => {
   await reset();
   await seedCompletedJob({ status: "IN_PROGRESS" });

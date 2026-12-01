@@ -3212,32 +3212,41 @@ export const submitRating = functions.runWith(callable()).https.onCall(async (da
   } catch (error) {
     throw new functions.https.HttpsError("invalid-argument", (error as Error).message);
   }
-  const existing = await db.collection("ratings").doc(ratingId).get();
-
-  const decision = reviewRating(
-    { raterUid, subjectUid, stars: data?.stars, review: data?.review },
-    job,
-    existing.exists ? ratingId : null
-  );
-  if (!decision.ok) {
-    throw new functions.https.HttpsError(
-      decision.code === "JOB_NOT_FOUND" ? "not-found" : "failed-precondition",
-      decision.message || "That rating cannot be recorded.",
-      { code: decision.code }
-    );
-  }
+  const ratingRef = db.collection("ratings").doc(ratingId);
 
   const now = Date.now();
   const statsRef = db.collection("worker_stats").doc(subjectUid);
-  let average = 0;
-  await db.runTransaction(async (transaction) => {
-    const stats = await transaction.get(statsRef);
+
+  // AUDIT-R27: the duplicate check and the write must be one transaction.
+  //
+  // "One rating per job per direction, so a rater cannot stack stars" was enforced by a read *outside*
+  // the transaction, followed by a `set()` inside it. Two concurrent submissions both saw "no existing
+  // rating", and because `set()` overwrites, both wrote the same document id -- so the record count
+  // stayed at one and looked correct, while `worker_stats` was incremented twice and the visible
+  // average was folded on top of itself. The rating a worker is judged by could be inflated by a
+  // client that simply retried.
+  //
+  // `create()` makes the duplicate impossible at the storage layer; the in-transaction read keeps the
+  // friendly `ALREADY_RATED` code for the ordinary sequential retry.
+  const outcome = await db.runTransaction(async (transaction) => {
+    const [stats, existing] = await Promise.all([
+      transaction.get(statsRef),
+      transaction.get(ratingRef),
+    ]);
+
+    const decision = reviewRating(
+      { raterUid, subjectUid, stars: data?.stars, review: data?.review },
+      job,
+      existing.exists ? ratingId : null
+    );
+    if (!decision.ok) return { average: 0, refused: decision as (typeof decision & { ok: false }) };
+
     const aggregate = applyRating(
       stats.exists ? { count: stats.get("count"), sum: stats.get("sum") } : undefined,
       decision.stars,
       now
     );
-    transaction.set(db.collection("ratings").doc(ratingId), {
+    transaction.create(ratingRef, {
       jobId,
       fromUid: raterUid,
       toUid: subjectUid,
@@ -3250,10 +3259,19 @@ export const submitRating = functions.runWith(callable()).https.onCall(async (da
       { count: aggregate.count, sum: aggregate.sum, average: aggregate.average, updatedAt: now },
       { merge: true }
     );
-    average = aggregate.average;
+    return { average: aggregate.average, refused: null };
   });
 
-  return { recorded: true, ratingId, average };
+  const refusal = outcome.refused;
+  if (refusal) {
+    throw new functions.https.HttpsError(
+      refusal.code === "JOB_NOT_FOUND" ? "not-found" : "failed-precondition",
+      refusal.message || "That rating cannot be recorded.",
+      { code: refusal.code }
+    );
+  }
+
+  return { recorded: true, ratingId, average: outcome.average };
 });
 
 /**
