@@ -2868,8 +2868,41 @@ class SkillsExchangeRepository(
 
     suspend fun getUnreadNotificationCount(userId: String): Int = db.notificationDao().getUnreadCountForUser(userId)
 
-    suspend fun createNotification(notification: NotificationEntity) {
+    /**
+     * Store an in-app notification for **this device's own account**.
+     *
+     * F-16.1: the `notifications` table has a foreign key to `user_profiles(userId)`, and the drawer
+     * only ever reads rows for the signed-in uid (`getNotificationsForUser`). Six call sites were
+     * addressed to *somebody else*: `updateEscrowStatus` and `applyServerConfirmedEscrowRelease`
+     * notify `assignedProviderId`, `respondToQuoteInternal` notifies the worker who quoted, and
+     * `updateDisputeStatus` notifies `reportedBy`. A worker's profile is not in `user_profiles` on
+     * the resident's device -- providers are seeded into `service_providers`, and only the account
+     * that has actually signed in on this device has a profile row -- so those inserts violated the
+     * foreign key.
+     *
+     * `updateEscrowStatus` is not inside a transaction and its ViewModel caller is a bare
+     * `viewModelScope.launch`, so the resulting `SQLiteConstraintException` was not caught anywhere:
+     * the crash landed on the coroutine and could take the process down in the middle of a real
+     * escrow transition that had *already* been written. A notification nobody can see is not worth
+     * risking the operation it is attached to.
+     *
+     * So the rule is stated once, here: a row is written only when it is addressed to an account
+     * this device holds, which is also the only kind of row the drawer can show. A notification for
+     * another user is the server's job (`sendUserPush` plus the `notifications` collection), not a
+     * local write pretending to deliver one. Returns whether a row was stored.
+     */
+    suspend fun createNotification(notification: NotificationEntity): Boolean {
+        val recipient = notification.userId
+        if (recipient.isBlank()) return false
+        if (db.userProfileDao().profileExists(recipient) == 0) {
+            Log.d(
+                "SkillsExchangeRepository",
+                "Skipped an in-app notification for an account this device does not hold"
+            )
+            return false
+        }
         db.notificationDao().insertNotification(notification)
+        return true
     }
 
     suspend fun markNotificationRead(notificationId: String) {

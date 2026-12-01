@@ -89,8 +89,27 @@ This is the same class of defect as the F7 fix (`C2-2 Fix #3`) that made the dra
 authenticated uid's rows: the *read* is scoped correctly, so these rows are invisible rather than
 leaking. They are dead writes, not a disclosure.
 
-**Status: not fixed in R38.** Removing them changes what a quote response writes; it belongs with
-the read-path work in §2.1.
+**Status: fixed in R16.** The read is scoped correctly, so the rows were invisible rather than
+leaking — but "invisible" was not the whole cost. `notifications.userId` is a foreign key to
+`user_profiles(id)`, and a provider has no profile row on the resident's device (providers live in
+`service_providers`; a `user_profiles` row exists only for an account that has signed in there). So
+the insert did not merely store an unread row: it **violated the constraint**.
+
+That made this a crash, not a dead write. `updateEscrowStatus` is not inside a transaction, and its
+ViewModel caller is a bare `viewModelScope.launch` with no `try`, so the `SQLiteConstraintException`
+propagated to the coroutine after the escrow transition had already been committed. Six sites were
+addressed this way — the escrow pair, the quote response, the dispute-status update, and two in the
+ViewModel (`fileDispute`'s "other party", and a job-status change).
+
+`createNotification` now refuses to write a row this device cannot hold, returning whether it stored
+one. That is also the only kind of row the drawer can display, so nothing renderable is lost: a
+notification for another account is the server's job (`sendUserPush` plus the `notifications`
+collection), not a local write pretending to deliver one.
+
+`NotificationRecipientF16Test` drives the real database with foreign keys enforced: the undeliverable
+call returns rather than throws, the raw DAO insert still throws (proving the guard is load-bearing
+rather than decorative), the device's own account is still stored, and the drawer still reads only
+its own rows. `check_notification_recipient.mjs` pins the shape of `createNotification`.
 
 ## 3. What R38 changed
 
