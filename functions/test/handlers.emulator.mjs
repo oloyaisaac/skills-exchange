@@ -491,6 +491,64 @@ test("disabled dispute refund leaves the dispute unmodified", async () => {
   assert.equal((await db.collection("refunds").get()).size, 0);
 });
 
+// AUDIT-R31: suspending a worker through a dispute must be attributable to the worker.
+//
+// `resolveDispute` with WORKER_SUSPENDED sets `providers/{uid}.isActivated = false` -- revoking the
+// job alerts that are a worker's income -- in a direct write that bypasses
+// `setWorkerActivationStatus`. The trail recorded DISPUTE_RESOLVE against `reportedBy`, the person who
+// FILED the dispute, so the worker who was actually suspended was named nowhere.
+test("a dispute that suspends a worker records a suspension against that worker", async () => {
+  await reset();
+  await db.collection("disputes").doc("case_s").set({
+    jobId: "job_1",
+    status: "OPEN",
+    reportedBy: "owner_1",
+    reportedUserId: "worker_1",
+  });
+  await db.collection("providers").doc("worker_1").set({ isActivated: true });
+
+  await callable.dispute(
+    { disputeId: "case_s", resolution: "RESOLVED", resolutionType: "WORKER_SUSPENDED" },
+    ADMIN
+  );
+
+  const provider = await db.collection("providers").doc("worker_1").get();
+  assert.equal(provider.get("isActivated"), false, "the suspension must actually apply");
+
+  const audit = await db.collection("admin_audit").get();
+  const rows = audit.docs.map((doc) => doc.data());
+  const suspension = rows.find((row) => row.action === "WORKER_SUSPEND");
+  assert.ok(suspension, "the suspension must be recorded as a suspension, not only as a dispute");
+  assert.equal(suspension.targetUid, "worker_1", "the record must name the worker it was applied to");
+  assert.equal(suspension.actor, "admin_1", "the trail must name the operator");
+  assert.equal(suspension.before.isActivated, true);
+  assert.equal(suspension.after.isActivated, false);
+
+  const resolution = rows.find((row) => row.action === "DISPUTE_RESOLVE");
+  assert.ok(resolution, "the dispute decision itself is still recorded");
+  assert.equal(resolution.after.suspendedWorker, "worker_1");
+});
+
+test("a dispute that suspends nobody records no suspension", async () => {
+  await reset();
+  await db.collection("disputes").doc("case_n").set({
+    jobId: "job_1",
+    status: "OPEN",
+    reportedBy: "owner_1",
+    reportedUserId: "worker_1",
+  });
+
+  await callable.dispute({ disputeId: "case_n", resolution: "DISMISSED" }, ADMIN);
+
+  const rows = (await db.collection("admin_audit").get()).docs.map((doc) => doc.data());
+  assert.equal(
+    rows.filter((row) => row.action === "WORKER_SUSPEND").length,
+    0,
+    "a dismissal must not appear as a suspension"
+  );
+  assert.equal(rows.filter((row) => row.action === "DISPUTE_RESOLVE").length, 1);
+});
+
 test("wallet never derives an aggregate from the capped recent statement", async () => {
   await reset();
   const batch = db.batch();

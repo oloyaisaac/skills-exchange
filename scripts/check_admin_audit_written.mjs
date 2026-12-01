@@ -111,6 +111,54 @@ for (const name of READ_ONLY) {
   }
 }
 
+// R31: an audit record must describe what HAPPENED, not what was about to be attempted.
+//
+// `resolveDispute` recorded DISPUTE_RESOLVE before it touched anything. If a later write failed, the
+// trail would claim a resolution that never took place. The helper's own contract says it records
+// "post-mutation"; this makes that a checked property rather than a comment.
+for (const name of MUST_AUDIT) {
+  const body = callableBody(index, name);
+  if (!body) continue;
+  const auditAt = body.search(/\brecordAdminDecision\(/);
+  if (auditAt === -1) continue;
+  const writes = ["update(", "delete(", "performEscrowRefund(", "applyRefundToEscrow("];
+  const before = body.slice(0, auditAt);
+  const isReadOnlyPrefix = !writes.some((needle) => before.includes(needle));
+  if (isReadOnlyPrefix) {
+    // With one audit call and no mutation before it, the audit is describing intent.
+    const auditCalls = body.match(/\brecordAdminDecision\(/g) ?? [];
+    if (auditCalls.length === 1) {
+      errors.push(
+        `\`${name}\` records its audit entry before it mutates anything. If a later write fails, the ` +
+          `trail claims a decision that never took effect. Record it after the mutation.`
+      );
+    }
+  }
+}
+
+// R31: a privileged state change reached OUTSIDE the callable that owns it must still be attributed.
+//
+// `resolveDispute` with resolutionType WORKER_SUSPENDED sets `providers.isActivated = false` -- it
+// revokes a worker's job alerts, i.e. their income -- in a direct write that never goes through
+// `setWorkerActivationStatus`. The audit described the dispute and named `reportedBy` (the person who
+// filed), so the suspended worker appeared nowhere. Any caller that writes the activation flag must
+// leave a WORKER_SUSPEND/WORKER_ACTIVATE record of its own.
+for (const match of index.matchAll(/export const (\w+)\s*=[\s\S]*?https\.onCall\(/g)) {
+  const name = match[1];
+  if (name === "setWorkerActivationStatus") continue; // the owner of the flag; checked above
+  const body = callableBody(index, name);
+  if (!body) continue;
+  const writesActivation = /isActivated\s*:\s*(true|false)/.test(body);
+  if (!writesActivation) continue;
+  if (!/action:\s*["']WORKER_(SUSPEND|ACTIVATE)["']/.test(body)) {
+    errors.push(
+      `\`${name}\` writes \`isActivated\` directly but records no WORKER_SUSPEND/WORKER_ACTIVATE ` +
+        `entry. Suspending a worker revokes their income; it must be attributable to a named actor ` +
+        `and a reason, and it must name the worker it was applied to.`
+    );
+  }
+}
+
 // The audit helper must itself write to the collection, or every call above is decorative.
 if (!/collection\(\s*["']admin_audit["']\s*\)\s*\.add\(/.test(index)) {
   errors.push(`${INDEX}: recordAdminDecision does not write to admin_audit`);

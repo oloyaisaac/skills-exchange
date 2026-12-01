@@ -2714,17 +2714,6 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
   }
   const now = admin.firestore.FieldValue.serverTimestamp();
 
-  // AUDIT-R24: a dispute resolution can move money. Record it on the same trail as the rest of the
-  // console's decisions, so `resolvedBy` is not the only trace of who decided it.
-  await recordAdminDecision({
-    action: "DISPUTE_RESOLVE",
-    targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
-    actor: context.auth?.uid,
-    reason: adminNotes || resolutionType || resolution,
-    before: { status: String(disputeData?.status || "") },
-    after: { status: String(resolution || ""), resolutionType: resolutionType || "" },
-  });
-
   // Update dispute status
   await db.collection("disputes").doc(disputeId).update({
     status: resolution,
@@ -2764,12 +2753,52 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
   }
 
   // If worker suspended
+  //
+  // AUDIT-R31: this branch revokes a worker's ability to be alerted about jobs -- their income --
+  // through a direct write that bypasses `setWorkerActivationStatus`. The audit trail recorded
+  // `DISPUTE_RESOLVE` against `reportedBy`, i.e. against the person who FILED the dispute, so the
+  // worker who was actually suspended was not named anywhere. `setWorkerActivationStatus` records
+  // this as WORKER_SUSPEND; doing it here without the matching record left the most consequential
+  // suspension a reviewer can trigger visible only as a side effect of a dispute.
   if (resolutionType === "WORKER_SUSPENDED") {
-    await db.collection("providers").doc(disputeData?.reportedUserId).update({
-      isActivated: false,
-      updatedAt: now
-    });
+    const suspendedUid = String(disputeData?.reportedUserId || "");
+    if (suspendedUid) {
+      const providerDoc = await db.collection("providers").doc(suspendedUid).get();
+      const wasActivated = providerDoc.exists && providerDoc.get("isActivated") === true;
+      await db.collection("providers").doc(suspendedUid).update({
+        isActivated: false,
+        updatedAt: now
+      });
+      // Recorded after the write, so the trail describes a suspension that happened rather than
+      // one that was about to be attempted -- the same contract `recordAdminDecision` documents.
+      await recordAdminDecision({
+        action: "WORKER_SUSPEND",
+        targetUid: suspendedUid,
+        actor: context.auth?.uid,
+        reason: adminNotes || `dispute ${disputeId} resolved as ${resolutionType}`,
+        before: { isActivated: wasActivated },
+        after: { isActivated: false },
+      });
+    }
   }
+
+  // AUDIT-R24/R31: the dispute decision itself, recorded AFTER the status and money mutations so it
+  // describes what happened rather than what was intended. `targetUid` is the decision's subject --
+  // the dispute -- and the worker-facing consequence is recorded separately above.
+  await recordAdminDecision({
+    action: "DISPUTE_RESOLVE",
+    targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
+    actor: context.auth?.uid,
+    reason: adminNotes || resolutionType || resolution,
+    before: { status: String(disputeData?.status || "") },
+    after: {
+      status: String(resolution || ""),
+      resolutionType: resolutionType || "",
+      suspendedWorker: resolutionType === "WORKER_SUSPENDED"
+        ? String(disputeData?.reportedUserId || "") || null
+        : null,
+    },
+  });
 
   // Notify parties
   await db.collection("notifications").add({
