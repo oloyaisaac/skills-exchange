@@ -280,6 +280,8 @@ jobs:
       - run: node scripts/check_suite_counts.mjs
       # AUDIT-R26: a bounded-guess secret must count its attempts inside a transaction.
       - run: node scripts/check_doorstep_pin_atomic.mjs
+      # AUDIT-R29: every callable declares a runtime and spreads App Check.
+      - run: node scripts/check_function_runtime.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:
