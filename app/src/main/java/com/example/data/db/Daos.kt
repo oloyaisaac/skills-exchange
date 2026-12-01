@@ -489,7 +489,11 @@ interface UserProfileDao {
      * mislabelling the message.
      */
     @Query(
-        "SELECT id, phoneNumber, fullName, district FROM user_profiles WHERE id = :uid LIMIT 1"
+        "SELECT id, phoneNumber, fullName, district, initialRole, currentActiveMode, workerKycStatus, " +
+            "isWorkerActivated, trainingCompleted, nationalIdNumber, additionalSkillsCsv, avatarUrl, " +
+            "backupContactName, backupContactPhone, momoNumber, momoProvider, walletBalanceDisplay, " +
+            "isOnboardingCompleted, createdAtTimestamp, updatedAtTimestamp " +
+            "FROM user_profiles WHERE id = :uid LIMIT 1"
     )
     suspend fun getUserProfileByIdOnce(uid: String): UserProfileEntity?
 
