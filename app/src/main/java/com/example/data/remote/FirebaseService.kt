@@ -887,6 +887,10 @@ class FirebaseService(private val context: Context? = null) {
      * Returning `false` is NOT an error the caller must abort on: the Room row stays the source of
      * truth for the UI, exactly as before. It exists so a caller can surface or retry the divergence
      * instead of losing it.
+     *
+     * NOTE: do not name the sibling mirrors in KDoc here. `JobSyncPolicyTest` slices the source
+     * between `syncJobToFirestore` and the next mirror's declaration, and a doc link would match
+     * that marker first, inverting the slice.
      */
     suspend fun syncJobToFirestore(job: JobPostEntity): Boolean {
         val db = firestore ?: return false
