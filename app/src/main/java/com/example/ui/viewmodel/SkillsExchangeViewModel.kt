@@ -3299,6 +3299,26 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             currentTraining.value = null
             fcmToken.value = null
             hasNotificationPermission.value = false
+            // AUDIT-R39: operator state is session state and was never cleared. `isAdminVerified`
+            // is a plain `MutableStateFlow(false)` that only ever flips inside `verifyAdminAccess`,
+            // so after an administrator signed out the flag stayed true: the next account to sign in
+            // on that device saw the Operator badge in the navigation drawer and a console unlocked
+            // for decisions on the previous operator's queue. The callables behind the buttons check
+            // the `admin` claim, so nothing was authorized that should not be -- but a non-admin was
+            // shown another operator's masked IDs and private document paths, and was told they had
+            // operator access.
+            //
+            // The same leak ran through every other operator queue, so they are cleared together:
+            // the SOS queue holds live emergency incidents with their locations, the dispute queue
+            // holds two other people's arbitration, and `selectedDispute`/`arbitrationResult` hold a
+            // decision in progress. None of it belongs to the next account on the device.
+            isAdminVerified.value = false
+            adminVerificationQueue.value = emptyList()
+            _adminSosQueue.value = emptyList()
+            _adminSosError.value = null
+            adminDisputeQueue.value = emptyList()
+            selectedDispute.value = null
+            arbitrationResult.value = null
         }
     }
 
