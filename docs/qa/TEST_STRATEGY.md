@@ -14,7 +14,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `cd functions && npm test` | **405** in 37 files | local + CI (`Backend build and tests`), count pinned to 405 in CI | yes |
 | Backend coverage floor | same files | `npm run test:coverage` | 405 | CI, same job | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **49** | CI (`Backend handler tests`), count pinned to 49 in CI | yes |
-| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **71** | CI (`Firestore rules tests`), count pinned to 71 in CI | yes |
+| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **73** | CI (`Firestore rules tests`), count pinned to 73 in CI | yes |
 | Storage rules | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
 | Android JVM + Robolectric + Compose | `app/src/test` (80 files) | `./gradlew :app:testDebugUnitTest` | measured per run (no pinned count) | CI (`Compile and unit tests`) | yes |
 | Android coverage | `:app:jacocoTestReport` / `:app:jacocoTestCoverageVerification` | `./gradlew :app:jacocoTestReport :app:jacocoTestCoverageVerification` | measured per run | CI, uploaded as `android-coverage` | yes (floor) |
@@ -152,7 +152,7 @@ Claims found in the repository that the committed code did not support, and what
 
 | Claim | Where it was | What was true | Resolution |
 |---|---|---|---|
-| "171 tests" (backend) | `README.md` | 310 at the time of this round | README no longer states a count; it names the command |
+| "173 tests" (backend) | `README.md` | 310 at the time of this round | README no longer states a count; it names the command |
 | "355 tests" (Android) | `README.md` | 478 at R11, 489 after the R12 suites, 494 after R13 | same |
 | "The Android job is intentionally absent until REM-001…" | `ci.yml` header | the Android job has existed since R01 | header rewritten |
 | "The rules job arrives with REM-019" | `ci.yml` header | arrived in R07 | header rewritten |

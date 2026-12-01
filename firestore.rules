@@ -666,9 +666,14 @@ service cloud.firestore {
           request.resource.data.senderName is string &&
           request.resource.data.jobId == jobId &&
           isJobParticipant(jobId);
-        allow update: if isAuthenticated() &&
-          resource.data.senderId == request.auth.uid &&
-          request.resource.data.senderId == resource.data.senderId;
+        // AUDIT-R39: `update` used to be granted to the author with only `senderId` pinned, so
+        // an author could rewrite `text` (or `body`) and even move the message to another
+        // `jobId`, after which any participant of the DESTINATION job could read it. Nothing in
+        // this repository updates a message: the client only ever `.add()`s one, and no Cloud
+        // Function writes here. The grant was therefore dead code that widened the attack surface
+        // if a future build grew an edit button. Chat is an audit trail, like `dispute` and
+        // `admin_audit`: it is append-only.
+        allow update: if false;
         allow delete: if false;
       }
     }
