@@ -89,7 +89,12 @@ class FirestoreUsersReadPrivacyTest {
     @Test
     fun `owner-only writes and privileged field protection are unchanged`() {
         val block = usersBlock()
-        assertTrue(block.contains("allow create: if isDocOwner(userId);"))
+        // AUDIT-R19: `create` used to be owner-only with NO field restriction, so a brand-new
+        // account could be born carrying `admin: true`. It now carries the same guard as `update`.
+        assertTrue(
+            "create must stay owner-only AND refuse privileged fields",
+            block.contains("allow create: if isDocOwner(userId) && !createsPrivilegedUserFields();")
+        )
         assertTrue(block.contains("allow update: if isDocOwner(userId) && !touchesPrivilegedUserFields();"))
         assertTrue(
             "the privileged-field guard must still cover the worker authorization fields",
