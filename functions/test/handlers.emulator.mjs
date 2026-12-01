@@ -132,6 +132,9 @@ const RESET_COLLECTIONS = [
   "worker_stats",
   "sosIncidents",
   "job_secrets",
+  // AUDIT-R31: admin_audit accumulated across tests, because this list predates R24 adding the
+  // audit trail. A test asserting "no suspension was recorded" then saw the previous test's record.
+  "admin_audit",
 ];
 
 async function reset() {
