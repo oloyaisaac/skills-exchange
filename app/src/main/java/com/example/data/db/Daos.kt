@@ -880,6 +880,17 @@ interface SosIncidentDao {
     @Query("SELECT * FROM sos_incidents WHERE firestoreMirrored = 0 ORDER BY raisedAt ASC LIMIT 100")
     suspend fun getUnmirroredIncidents(): List<SosIncidentEntity>
 
+    /**
+     * AUDIT-R22: removes this device's SOS history on sign-out / account deletion.
+     *
+     * An incident carries the raiser's uid plus `latitude`/`longitude`. Without this the previous
+     * account's emergency log -- including where they were when they raised it -- stayed in Room
+     * after logout and after a completed account deletion, because `clearAllUserData()` has no way
+     * to reach a table with no bulk-delete method.
+     */
+    @Query("DELETE FROM sos_incidents")
+    suspend fun clearAllSosIncidents()
+
     @Query("UPDATE sos_incidents SET status = :status, acknowledgedAt = :acknowledgedAt, clearedAt = :clearedAt, clearedBy = :clearedBy WHERE id = :id")
     suspend fun updateSosIncidentStatus(
         id: String,

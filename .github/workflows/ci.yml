@@ -260,6 +260,11 @@ jobs:
       - run: node scripts/check_payout_field_writers.mjs
       # AUDIT-R20: a mirror write must report whether the server accepted it.
       - run: node scripts/check_sync_outcome_reported.mjs
+      # AUDIT-R21: the JVM suite's rules assertions must still match firestore.rules. This runs
+      # OUTSIDE Gradle on purpose -- those assertions are the ones a build-cache replay can skip.
+      - run: node scripts/check_rules_assertion_freshness.mjs
+      # AUDIT-R22: every per-account table must be cleared at sign-out or explicitly retained.
+      - run: node scripts/check_logout_clears_account_tables.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:

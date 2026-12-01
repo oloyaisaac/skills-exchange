@@ -34,6 +34,11 @@ export const QUERY_DELETIONS = [
   { collection: "disputes", field: "reportedBy" },
   { collection: "disputes", field: "reportedUserId" },
   { collection: "job_quotes", field: "workerId" },
+  // AUDIT-R22: SOS incidents were never purged. The document carries `postedByUid` (who raised it)
+  // plus `latitude`/`longitude` -- the most sensitive location data the app holds, and the raiser may
+  // not be the job owner, so deleting the job does not reach it. A departed account's emergency
+  // history therefore survived deletion indefinitely.
+  { collection: "sosIncidents", field: "postedByUid" },
 ] as const;
 
 /**

@@ -87,9 +87,18 @@ test("every personal collection the client wrote is covered by the purge", () =>
     "notifications",
     "disputes",
     "job_quotes",
+    // AUDIT-R22: the emergency log. Carries `postedByUid` plus latitude/longitude, and the raiser
+    // may not be the job owner -- so deleting the job never reached it.
+    "sosIncidents",
   ]) {
     assert.ok(collections.has(name), `${name} must be purged`);
   }
+});
+
+test("a SOS incident is purged by its raiser, not only by job ownership", () => {
+  const rule = QUERY_DELETIONS.find((r) => r.collection === "sosIncidents");
+  assert.ok(rule, "sosIncidents must be covered by the purge");
+  assert.equal(rule.field, "postedByUid", "the incident is keyed to whoever raised it");
 });
 
 test("the deletion callable refuses a stale session and keeps auth as the last step", () => {

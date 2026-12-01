@@ -3004,6 +3004,12 @@ class SkillsExchangeRepository(
 
     suspend fun clearAllUserData() {
         // Profile parents of local wallet/recovery rows must survive logout's cache clearing.
+        //
+        // AUDIT-R22: `sos_incidents` is cleared here by name. It is a per-account record (raiser uid
+        // + GPS coordinates), so it must not outlive the session -- and until now nothing cleared it
+        // on logout OR after a completed account deletion. The wallet/recovery tables below stay by
+        // design: they are unreconciled evidence, and `hasLocalWalletHistory` depends on them.
+        db.sosIncidentDao().clearAllSosIncidents()
         db.userProfileDao().clearAll()
         db.workerKycDao().clearAll()
         db.guarantorDao().clearAll()
