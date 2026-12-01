@@ -106,12 +106,33 @@ jobs:
 
       # A ref that is not on main must never be deployed, even by manual dispatch: the dispatch input
       # is user-supplied and this is the one gate that cannot be skipped.
+      #
+      # R29: this used to fetch `--depth=1`. `merge-base --is-ancestor` can only answer from the
+      # commit graph it has, and a depth-1 clone of main contains exactly one commit -- so the check
+      # was really "is the target main's tip", and every other legitimate main commit was refused as
+      # "not on main". It failed closed, which is why it was never noticed: the guard was safe and
+      # quietly unusable, and a release engineer rolling back to an earlier good commit on main got
+      # told they were deploying something unreviewed. Fetch full history for the branch being
+      # checked. Reproduced in a scratch repo: an older on-main commit was REFUSED at depth 1 and
+      # ACCEPTED once the history was there.
+      #
+      # The two failure modes are now reported differently, because "you may not deploy this" and
+      # "this checkout cannot prove where the commit came from" need different fixes.
       - name: Refuse to deploy anything not reachable from main
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin main
           target="${{ github.event.inputs.ref || github.sha }}"
-          if ! git merge-base --is-ancestor "$target" FETCH_HEAD; then
+          # `actions/checkout` gives a depth-1 clone, and a plain `git fetch` into a shallow clone
+          # stays shallow -- the history is still absent and the check still refuses everyone but the
+          # tip. This has to widen the clone, which is the only way `--is-ancestor` has anything to
+          # walk. Cheap: main's full history is a few hundred commits.
+          git fetch --no-tags --unshallow --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main \
+            || git fetch --no-tags --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main
+          if ! git cat-file -e "${target}^{commit}" 2>/dev/null; then
+            echo "::error::commit $target is not present after fetching main; cannot verify it, refusing"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$target" origin/main; then
             echo "::error::$target is not on main; refusing to deploy"
             exit 1
           fi

@@ -311,6 +311,9 @@ jobs:
       # emission started another live query that nothing cancelled.
       - run: node scripts/check_nested_collect.mjs --selftest
       - run: node scripts/check_nested_collect.mjs
+      # AUDIT-R29: the deploy gate answers an ancestry question, so it must widen the clone first.
+      - run: node scripts/check_deploy_ref_gate.mjs --selftest
+      - run: node scripts/check_deploy_ref_gate.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
