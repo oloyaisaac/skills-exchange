@@ -129,9 +129,11 @@ class AccessibilitySemanticsTest {
      */
     @Test
     fun `every rating star is at least 48dp tall`() {
-        // `job()` already assigns prov_1 / Elena Rostova; the rating entry point only needs an
-        // assigned provider and the callback, so this is the state a client actually has.
-        val job = job()
+        // `job()` already assigns prov_1 / Elena Rostova, but it leaves escrow at PROOF_SUBMITTED and
+        // the "Rate <name>" button only renders inside the RELEASED_TO_WORKER branch. Rendering the
+        // proof-submitted state therefore produced no rating entry point at all and the click failed
+        // with "could not find any node" -- the state a client rates from is the one after release.
+        val job = job().apply { escrowStatus = "RELEASED_TO_WORKER" }
         compose.setContent {
             EscrowAndProofSheet(
                 job = job,

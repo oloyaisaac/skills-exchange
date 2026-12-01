@@ -321,6 +321,10 @@ jobs:
       # compile is six minutes away; this is instant.
       - run: node scripts/check_entity_constructors.mjs --selftest
       - run: node scripts/check_entity_constructors.mjs
+      # AUDIT-R29b: a trailing lambda binds to the LAST function parameter. With every parameter
+      # defaulted that compiles, so the call silently stops testing what it was written to test.
+      - run: node scripts/check_trailing_lambda.mjs --selftest
+      - run: node scripts/check_trailing_lambda.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
