@@ -36,6 +36,16 @@ const PAYOUT_FIELDS = {
   momoNumberUpdatedAt: "the destination cool-off timestamp",
 };
 
+/**
+ * Known, deliberate exceptions: read by the server, written by nothing, and correct that way.
+ * Each entry must say why the permanently-absent value is handled rather than assumed.
+ */
+const ALLOWED_UNWRITTEN = {
+  emergencyContactPhone:
+    "nothing collects it; index.ts:2024 reports `emergencyContactOnFile: false` from the absence " +
+    "rather than assuming a contact exists (see also sosStatus.ts:98)",
+};
+
 const errors = [];
 
 function read(relative) {
@@ -71,6 +81,13 @@ function sources(dir) {
 }
 
 const files = [...sources(SERVER_SRC), ...sources(CLIENT_SRC)];
+const serverText = files
+  .filter((f) => f.startsWith(SERVER_SRC))
+  .map((f) => read(f))
+  .join("\n");
+const readNames = new Set(
+  [...serverText.matchAll(/\.get\("([A-Za-z][A-Za-z0-9_]*)"\)/g)].map((m) => m[1])
+);
 const corpus = files.map((f) => ({ file: f, text: read(f) }));
 
 /**
@@ -117,6 +134,15 @@ for (const [field, why] of Object.entries(PAYOUT_FIELDS)) {
   }
 }
 
+// Advisory sweep: every OTHER field the server reads, so a new dead read cannot hide outside the
+// list above. Not fatal -- most server-side reads are subcollections or job documents -- so this
+// prints rather than fails, and the explicit list stays the enforceable gate.
+const advisories = [];
+for (const field of readNames) {
+  if (PAYOUT_FIELDS[field] || ALLOWED_UNWRITTEN[field]) continue;
+  if (!hasWriter(field)) advisories.push(field);
+}
+
 if (errors.length) {
   for (const error of errors) console.error(`  \u2716 ${error}`);
   console.error(`\ncheck_payout_field_writers: FAILED (${errors.length} problem(s))`);
@@ -125,3 +151,8 @@ if (errors.length) {
 
 const listed = Object.keys(PAYOUT_FIELDS).join(", ");
 console.log(`check_payout_field_writers: OK (${listed} all have writers)`);
+if (advisories.length) {
+  console.log(
+    `  note: ${advisories.length} other server-read field(s) have no writer: ${advisories.join(", ")}`
+  );
+}
