@@ -132,6 +132,11 @@ const RESET_COLLECTIONS = [
   "worker_stats",
   "sosIncidents",
   "job_secrets",
+  // AUDIT-R31: admin_audit accumulated across tests, because this list predates R24 adding the
+  // audit trail. A test asserting "no suspension was recorded" then saw the previous test's record.
+  "admin_audit",
+  // AUDIT-R32: a revocation written by one test would refuse every later test's session.
+  "session_revocations",
 ];
 
 async function reset() {
@@ -491,6 +496,64 @@ test("disabled dispute refund leaves the dispute unmodified", async () => {
   assert.equal((await db.collection("refunds").get()).size, 0);
 });
 
+// AUDIT-R31: suspending a worker through a dispute must be attributable to the worker.
+//
+// `resolveDispute` with WORKER_SUSPENDED sets `providers/{uid}.isActivated = false` -- revoking the
+// job alerts that are a worker's income -- in a direct write that bypasses
+// `setWorkerActivationStatus`. The trail recorded DISPUTE_RESOLVE against `reportedBy`, the person who
+// FILED the dispute, so the worker who was actually suspended was named nowhere.
+test("a dispute that suspends a worker records a suspension against that worker", async () => {
+  await reset();
+  await db.collection("disputes").doc("case_s").set({
+    jobId: "job_1",
+    status: "OPEN",
+    reportedBy: "owner_1",
+    reportedUserId: "worker_1",
+  });
+  await db.collection("providers").doc("worker_1").set({ isActivated: true });
+
+  await callable.dispute(
+    { disputeId: "case_s", resolution: "RESOLVED", resolutionType: "WORKER_SUSPENDED" },
+    ADMIN
+  );
+
+  const provider = await db.collection("providers").doc("worker_1").get();
+  assert.equal(provider.get("isActivated"), false, "the suspension must actually apply");
+
+  const audit = await db.collection("admin_audit").get();
+  const rows = audit.docs.map((doc) => doc.data());
+  const suspension = rows.find((row) => row.action === "WORKER_SUSPEND");
+  assert.ok(suspension, "the suspension must be recorded as a suspension, not only as a dispute");
+  assert.equal(suspension.targetUid, "worker_1", "the record must name the worker it was applied to");
+  assert.equal(suspension.actor, "admin_1", "the trail must name the operator");
+  assert.equal(suspension.before.isActivated, true);
+  assert.equal(suspension.after.isActivated, false);
+
+  const resolution = rows.find((row) => row.action === "DISPUTE_RESOLVE");
+  assert.ok(resolution, "the dispute decision itself is still recorded");
+  assert.equal(resolution.after.suspendedWorker, "worker_1");
+});
+
+test("a dispute that suspends nobody records no suspension", async () => {
+  await reset();
+  await db.collection("disputes").doc("case_n").set({
+    jobId: "job_1",
+    status: "OPEN",
+    reportedBy: "owner_1",
+    reportedUserId: "worker_1",
+  });
+
+  await callable.dispute({ disputeId: "case_n", resolution: "REJECTED" }, ADMIN);
+
+  const rows = (await db.collection("admin_audit").get()).docs.map((doc) => doc.data());
+  assert.equal(
+    rows.filter((row) => row.action === "WORKER_SUSPEND").length,
+    0,
+    "a rejection must not appear as a suspension"
+  );
+  assert.equal(rows.filter((row) => row.action === "DISPUTE_RESOLVE").length, 1);
+});
+
 test("wallet never derives an aggregate from the capped recent statement", async () => {
   await reset();
   const batch = db.batch();
@@ -603,6 +666,39 @@ test("an unfunded job cannot be released", async () => {
     callable.release({ jobId: "job_1", workerId: "worker_1" }, { auth: { uid: "owner_1" } }),
     /Escrow is not funded/
   );
+});
+
+// AUDIT-R32: the revocation check was in `releaseEscrowToWorker`'s handler, but `createMoMoPayout`
+// is an alias that calls the same `performEscrowRelease` core directly. A revoked session could still
+// move money through the alias. The check now lives in the core, so both doors refuse.
+test("a revoked session cannot release escrow through either door", async () => {
+  await reset();
+  await seedJob();
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  await db.collection("session_revocations").doc("owner_1").set({
+    uid: "owner_1",
+    revokedAt: Date.now(),
+    reason: "LOGOUT",
+  });
+
+  // issued BEFORE the revocation, which is exactly the token a stolen session holds.
+  const staleSession = {
+    auth: { uid: "owner_1", token: { auth_time: nowSeconds - 600 } },
+  };
+
+  for (const [name, invoke] of [
+    ["releaseEscrowToWorker", () => callable.release({ jobId: "job_1", workerId: "worker_1" }, staleSession)],
+    ["createMoMoPayout", () => callable.legacyPayout({ jobId: "job_1", workerId: "worker_1" }, staleSession)],
+  ]) {
+    await assert.rejects(invoke, (error) => {
+      assert.equal(error.code, "unauthenticated", `${name} must refuse a revoked session`);
+      return true;
+    });
+  }
+
+  const payouts = await db.collection("payouts").get();
+  assert.equal(payouts.size, 0, "no payout may be created for a revoked session");
 });
 
 test("createMoMoPayout is the same core: a client amount and wallet cannot buy a payout", async () => {

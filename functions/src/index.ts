@@ -842,8 +842,16 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
   jobId: string,
   workerId: string,
   callerUid: string,
-  provider?: string
+  provider?: string,
+  callerAuthTime?: unknown
 ): Promise<{ success: true; payoutRef: string; message: string } | { success: true; alreadyReleased: true; payoutRef: string; message: string }> {
+  // AUDIT-R32: the revocation check belongs here, not in the caller.
+  //
+  // R23 put `assertSessionNotRevoked(context)` in `releaseEscrowToWorker`'s handler, but
+  // `createMoMoPayout` is a documented alias that calls THIS function directly -- so a revoked
+  // session could still move money through the alias. Enforcement on a shared money core has to live
+  // in the core, or every alias is a bypass that looks like a wrapper.
+  await assertUidSessionNotRevoked(callerUid, callerAuthTime);
   // SEC-004: Verify job ownership - only job owner can release escrow
   const jobDoc = await db.collection("jobs").doc(jobId).get();
   if (!jobDoc.exists) {
@@ -976,8 +984,9 @@ export const releaseEscrowToWorker = functions.runWith(providerCallable()).https
       "Authentication required to release escrow."
     );
   }
-  // AUDIT-R23: money movement is exactly what a stolen, still-valid token would be used for.
-  await assertSessionNotRevoked(context);
+  // AUDIT-R23/R32: money movement is exactly what a stolen, still-valid token would be used for.
+  // The check lives in `performEscrowRelease` (below), not here: it was in this handler, so the
+  // `createMoMoPayout` alias -- which calls the same core -- silently skipped it.
   // REM-026: the client supplies only identifiers; amount and wallet are server-derived.
   const { jobId, workerId, provider } = data || {};
   if (!jobId || !workerId) {
@@ -986,7 +995,7 @@ export const releaseEscrowToWorker = functions.runWith(providerCallable()).https
       "Missing required parameters: jobId, workerId."
     );
   }
-  return performEscrowRelease(jobId, workerId, context.auth.uid, provider);
+  return performEscrowRelease(jobId, workerId, context.auth.uid, provider, callerAuthTime(context));
 });
 
 // =====================================================================================
@@ -2714,17 +2723,6 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
   }
   const now = admin.firestore.FieldValue.serverTimestamp();
 
-  // AUDIT-R24: a dispute resolution can move money. Record it on the same trail as the rest of the
-  // console's decisions, so `resolvedBy` is not the only trace of who decided it.
-  await recordAdminDecision({
-    action: "DISPUTE_RESOLVE",
-    targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
-    actor: context.auth?.uid,
-    reason: adminNotes || resolutionType || resolution,
-    before: { status: String(disputeData?.status || "") },
-    after: { status: String(resolution || ""), resolutionType: resolutionType || "" },
-  });
-
   // Update dispute status
   await db.collection("disputes").doc(disputeId).update({
     status: resolution,
@@ -2764,12 +2762,52 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
   }
 
   // If worker suspended
+  //
+  // AUDIT-R31: this branch revokes a worker's ability to be alerted about jobs -- their income --
+  // through a direct write that bypasses `setWorkerActivationStatus`. The audit trail recorded
+  // `DISPUTE_RESOLVE` against `reportedBy`, i.e. against the person who FILED the dispute, so the
+  // worker who was actually suspended was not named anywhere. `setWorkerActivationStatus` records
+  // this as WORKER_SUSPEND; doing it here without the matching record left the most consequential
+  // suspension a reviewer can trigger visible only as a side effect of a dispute.
   if (resolutionType === "WORKER_SUSPENDED") {
-    await db.collection("providers").doc(disputeData?.reportedUserId).update({
-      isActivated: false,
-      updatedAt: now
-    });
+    const suspendedUid = String(disputeData?.reportedUserId || "");
+    if (suspendedUid) {
+      const providerDoc = await db.collection("providers").doc(suspendedUid).get();
+      const wasActivated = providerDoc.exists && providerDoc.get("isActivated") === true;
+      await db.collection("providers").doc(suspendedUid).update({
+        isActivated: false,
+        updatedAt: now
+      });
+      // Recorded after the write, so the trail describes a suspension that happened rather than
+      // one that was about to be attempted -- the same contract `recordAdminDecision` documents.
+      await recordAdminDecision({
+        action: "WORKER_SUSPEND",
+        targetUid: suspendedUid,
+        actor: context.auth?.uid,
+        reason: adminNotes || `dispute ${disputeId} resolved as ${resolutionType}`,
+        before: { isActivated: wasActivated },
+        after: { isActivated: false },
+      });
+    }
   }
+
+  // AUDIT-R24/R31: the dispute decision itself, recorded AFTER the status and money mutations so it
+  // describes what happened rather than what was intended. `targetUid` is the decision's subject --
+  // the dispute -- and the worker-facing consequence is recorded separately above.
+  await recordAdminDecision({
+    action: "DISPUTE_RESOLVE",
+    targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
+    actor: context.auth?.uid,
+    reason: adminNotes || resolutionType || resolution,
+    before: { status: String(disputeData?.status || "") },
+    after: {
+      status: String(resolution || ""),
+      resolutionType: resolutionType || "",
+      suspendedWorker: resolutionType === "WORKER_SUSPENDED"
+        ? String(disputeData?.reportedUserId || "") || null
+        : null,
+    },
+  });
 
   // Notify parties
   await db.collection("notifications").add({
@@ -3660,7 +3698,7 @@ export const createMoMoPayout = functions.runWith(providerCallable()).https.onCa
     );
   }
 
-  const result = await performEscrowRelease(jobId, workerId, context.auth.uid, provider);
+  const result = await performEscrowRelease(jobId, workerId, context.auth.uid, provider, callerAuthTime(context));
   return {
     success: true,
     payoutRef: result.payoutRef,
@@ -4679,16 +4717,32 @@ async function recordAdminDecision(input: {
  */
 async function assertSessionNotRevoked(context: functions.https.CallableContext): Promise<void> {
   if (!context.auth) return;
+  await assertUidSessionNotRevoked(context.auth.uid, (context.auth.token as { auth_time?: unknown }).auth_time);
+}
+
+/**
+ * AUDIT-R32: the same check, keyed on a uid, for shared money cores.
+ *
+ * A core called by two handlers cannot take a `CallableContext`, and R23's placement of the check in
+ * one handler meant the `createMoMoPayout` alias -- a documented wrapper around the same core --
+ * bypassed it entirely. The core now enforces, so a wrapper cannot forget.
+ */
+/** The `auth_time` claim, or undefined when a test context carries no token. */
+function callerAuthTime(context: functions.https.CallableContext): unknown {
+  return (context.auth?.token as { auth_time?: unknown } | undefined)?.auth_time;
+}
+
+async function assertUidSessionNotRevoked(uid: string, authTime: unknown): Promise<void> {
   try {
-    const snap = await db.collection(REVOCATION_COLLECTION).doc(context.auth.uid).get();
+    const snap = await db.collection(REVOCATION_COLLECTION).doc(uid).get();
     if (!snap.exists) return;
-    if (isTokenRevoked(snap.get("revokedAt"), (context.auth.token as { auth_time?: unknown }).auth_time)) {
+    if (isTokenRevoked(snap.get("revokedAt"), authTime)) {
       throw new functions.https.HttpsError("unauthenticated", REVOKED_MESSAGE);
     }
   } catch (error) {
     if (error instanceof functions.https.HttpsError) throw error;
     // A read failure must not break a legitimate request; the refresh token is still revoked.
-    console.warn("Session revocation check unavailable", { uid: context.auth.uid });
+    console.warn("Session revocation check unavailable", { uid });
   }
 }
 

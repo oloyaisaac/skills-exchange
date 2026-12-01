@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,6 +27,7 @@ import com.example.data.db.ServiceProviderEntity
 import com.example.data.remote.MapsGroundingResult
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
+import com.example.util.ExternalLinks
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,6 +41,10 @@ fun SearchModal(
     isMapsSearching: Boolean,
     onDismiss: () -> Unit
 ) {
+    // AUDIT-R34: the "Open in Google Maps" label was rendered with no click handler at all, so it
+    // looked like a button and did nothing. Opening it needs a scheme check first: the URI is model
+    // grounding output, not a constant.
+    val uriHandler = LocalUriHandler.current
     var selectedTab by remember { mutableStateOf(0) } // 0 = Skill Providers, 1 = Google Maps Grounding
 
     ModalBottomSheet(
@@ -324,13 +331,19 @@ if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
                                                 Text(text = place.address, fontSize = 11.sp, color = Slate600)
                                             }
                                         }
-                                        if (place.mapsUrl != null) {
+                                        val openable = ExternalLinks.openableMapUri(place.mapsUrl)
+                                        if (openable != null) {
                                             Spacer(modifier = Modifier.height(6.dp))
                                             Text(
                                                 text = "Open in Google Maps",
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = SignalBlue
+                                                color = SignalBlue,
+                                                modifier = Modifier.clickable {
+                                                    // A link that fails to resolve must not take the
+                                                    // search screen down with it.
+                                                    runCatching { uriHandler.openUri(openable) }
+                                                }
                                             )
                                         }
                                     }
