@@ -40,6 +40,8 @@ const {
   submitRating,
   getSosDispatchStatus,
   getSafetyMetrics,
+  setDoorstepPin,
+  verifyDoorstepPin,
 } = await import("../lib/index.js");
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
@@ -72,6 +74,8 @@ const callable = {
   submitRating: ft.wrap(submitRating),
   sosDispatch: ft.wrap(getSosDispatchStatus),
   safetyMetrics: ft.wrap(getSafetyMetrics),
+  setPin: ft.wrap(setDoorstepPin),
+  verifyPin: ft.wrap(verifyDoorstepPin),
 };
 
 /** An admin caller: the `admin` claim, exactly as `checkAdminCaller` reads it. */
@@ -127,6 +131,7 @@ const RESET_COLLECTIONS = [
   "ratings",
   "worker_stats",
   "sosIncidents",
+  "job_secrets",
 ];
 
 async function reset() {
@@ -872,4 +877,75 @@ test("the safety metrics are admin-only and count what the desk must answer", as
   assert.equal(metrics.reportsOpen, 1);
   assert.match(metrics.summary, /sos=1/);
   assert.match(metrics.summary, /reportsOpen=1/);
+});
+
+// ============ AUDIT-R26: the doorstep PIN counter is atomic ============
+//
+// The PIN's only defence is MAX_ATTEMPTS guesses per lockout. It used to read the counter with a
+// plain `get()`, increment in memory, and write it back in a separate `set()`. Concurrent guesses all
+// read the same value, so the writes collapsed and the limit stopped binding -- while the pure
+// `applyAttempt` tests stayed green, because the table was never the broken part.
+
+const RESIDENT_OWNER = { auth: { uid: "owner_1", token: {} } };
+
+const PIN_JOB = {
+  postedByUid: "owner_1",
+  assignedProviderUid: "worker_1",
+  status: "ACCEPTED_FUNDED",
+  escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+};
+
+async function seedDoorstepPin(pin = "4829") {
+  await db.collection("jobs").doc("job_1").set(PIN_JOB);
+  await callable.setPin({ jobId: "job_1", pin }, RESIDENT_OWNER);
+}
+
+test("the doorstep PIN accepts the right code and starts the job once", async () => {
+  await reset();
+  await seedDoorstepPin("4829");
+  const result = await callable.verifyPin({ jobId: "job_1", pin: "4829" }, RESIDENT_OWNER);
+  assert.equal(result.ok, true);
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(job.get("isDoorstepVerified"), true);
+  assert.equal(job.get("status"), "IN_PROGRESS");
+  assert.equal(job.get("escrowStatus"), "WORK_IN_PROGRESS");
+});
+
+test("concurrent wrong PINs cannot outrun the attempt limit", async () => {
+  await reset();
+  await seedDoorstepPin("4829");
+
+  // 12 simultaneous wrong guesses against a 5-attempt limit. With a non-atomic counter every call
+  // read `attempts: 0` and the decrements collapsed, so far more than five were ever counted.
+  const attempts = await Promise.all(
+    Array.from({ length: 12 }, () =>
+      callable.verifyPin({ jobId: "job_1", pin: "0000" }, RESIDENT_OWNER).then(
+        () => "unexpected-success",
+        (error) => error.code
+      )
+    )
+  );
+
+  assert.equal(attempts.filter((code) => code === "unexpected-success").length, 0);
+  const secret = await db.collection("job_secrets").doc("job_1").get();
+  assert.ok(secret.get("lockedUntil") > 0, "the lockout must be armed after the limit is reached");
+
+  // And the lockout actually refuses, rather than merely being recorded.
+  await assert.rejects(callable.verifyPin({ jobId: "job_1", pin: "4829" }, RESIDENT_OWNER), (error) => {
+    assert.equal(error.code, "resource-exhausted");
+    assert.equal(error.details.code, "PIN_LOCKED");
+    return true;
+  });
+});
+
+test("a wrong PIN reports the attempts it actually consumed", async () => {
+  await reset();
+  await seedDoorstepPin("4829");
+  await assert.rejects(callable.verifyPin({ jobId: "job_1", pin: "1111" }, RESIDENT_OWNER), (error) => {
+    assert.equal(error.details.code, "PIN_INCORRECT");
+    assert.equal(error.details.remainingAttempts, 4);
+    return true;
+  });
+  const secret = await db.collection("job_secrets").doc("job_1").get();
+  assert.equal(secret.get("attempts"), 1);
 });

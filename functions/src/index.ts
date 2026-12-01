@@ -5028,35 +5028,59 @@ export const verifyDoorstepPin = functions.runWith(callable()).https.onCall(asyn
   }
 
   const secretRef = db.collection("job_secrets").doc(jobId);
-  const secretDoc = await secretRef.get();
-  if (!secretDoc.exists) {
+  const now = Date.now();
+
+  // AUDIT-R26: the attempt counter is read-modify-written inside a transaction.
+  //
+  // It used to be a plain `get()` followed by a separate `set()`, which makes `MAX_ATTEMPTS` advisory
+  // rather than binding: two concurrent calls both read `attempts: 4`, both compute `5`, and the two
+  // writes collapse into one. That turns a 4-digit shared secret into one an attacker can grind, since
+  // the whole defence is a bounded number of guesses in bounded time.
+  //
+  // `applyAttempt` already models the "last wrong attempt starts a lockout" rule; running the same
+  // pure decision table under optimistic concurrency is what actually enforces it.
+  const decision = await db.runTransaction(async (transaction) => {
+    const secretDoc = await transaction.get(secretRef);
+    if (!secretDoc.exists) {
+      return { missing: true as const };
+    }
+    const secret = (secretDoc.data() || {}) as Record<string, unknown>;
+    const state = attemptStateOf(secret);
+
+    if (lockRemainingMs(state, now) > 0) {
+      return { missing: false as const, locked: true as const, outcome: applyAttempt(state, false, now) };
+    }
+
+    const success = isValidPin(pin) && pinMatches(pin, secret["salt"], secret["pinHash"]);
+    const outcome = applyAttempt(state, success, now);
+
+    // Every attempt -- right or wrong -- is persisted here, so a retry of the transaction recomputes
+    // from the committed counter instead of a stale read.
+    transaction.set(
+      secretRef,
+      success
+        ? { attempts: 0, lockedUntil: 0, verifiedAt: now, verifiedBy: uid, updatedAt: now }
+        : { attempts: outcome.attempts, lockedUntil: outcome.lockedUntil, updatedAt: now },
+      { merge: true }
+    );
+    return { missing: false as const, locked: false as const, success, outcome };
+  });
+
+  if (decision.missing) {
     throw new functions.https.HttpsError(
       "failed-precondition",
       "This job has no doorstep PIN on file yet.",
       { code: "PIN_NOT_REGISTERED" }
     );
   }
-  const secret = secretDoc.data() || {};
-  const now = Date.now();
-  const state = attemptStateOf(secret as Record<string, unknown>);
-
-  const lockedFor = lockRemainingMs(state, now);
-  if (lockedFor > 0) {
-    const outcome = applyAttempt(state, false, now);
-    throw new functions.https.HttpsError("resource-exhausted", refusalMessage(outcome), {
+  if (decision.locked) {
+    throw new functions.https.HttpsError("resource-exhausted", refusalMessage(decision.outcome), {
       code: "PIN_LOCKED",
-      retryAfterMs: outcome.retryAfterMs,
+      retryAfterMs: decision.outcome.retryAfterMs,
     });
   }
-
-  const success = isValidPin(pin) && pinMatches(pin, secret["salt"], secret["pinHash"]);
-  const outcome = applyAttempt(state, success, now);
-
-  if (!success) {
-    await secretRef.set(
-      { attempts: outcome.attempts, lockedUntil: outcome.lockedUntil, updatedAt: now },
-      { merge: true }
-    );
+  if (!decision.success) {
+    const outcome = decision.outcome;
     throw new functions.https.HttpsError(
       outcome.locked ? "resource-exhausted" : "permission-denied",
       refusalMessage(outcome),
@@ -5068,7 +5092,6 @@ export const verifyDoorstepPin = functions.runWith(callable()).https.onCall(asyn
     );
   }
 
-  await secretRef.set({ attempts: 0, lockedUntil: 0, verifiedAt: now, verifiedBy: uid, updatedAt: now }, { merge: true });
   // The success path is the only place a job may move to IN_PROGRESS on a PIN event.
   const updates: Record<string, unknown> = {
     isDoorstepVerified: true,

@@ -141,7 +141,7 @@ jobs:
           grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/handlers.log"
           # The step only passes when exactly the handler tests ran and none failed: an exact count
           # makes a suite that silently runs nothing a failure rather than a green check.
-          grep -qx "# pass 42" "$RUNNER_TEMP/handlers.log"
+          grep -qx "# pass 45" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
@@ -278,6 +278,8 @@ jobs:
       - run: node scripts/check_admin_audit_written.mjs
       # AUDIT-R25: the exact pass counts pinned by the emulator jobs must match the tests present.
       - run: node scripts/check_suite_counts.mjs
+      # AUDIT-R26: a bounded-guess secret must count its attempts inside a transaction.
+      - run: node scripts/check_doorstep_pin_atomic.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:
