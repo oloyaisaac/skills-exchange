@@ -35,7 +35,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 23 | Security and Privacy | **REPORT VERIFIED** | `audit/REVIEWER_23.md` |
 | 24 | Offline Functionality and Synchronization | **REPORT VERIFIED** | `audit/REVIEWER_24.md` |
 | 25 | Error Handling and Reliability | **REPORT VERIFIED** | `audit/REVIEWER_25.md` |
-| 26 | User Interface and User Experience | NOT STARTED | — |
+| 26 | User Interface and User Experience | **REPORT VERIFIED** | `audit/REVIEWER_26.md` |
 | 27 | Performance and Resource Management | NOT STARTED | — |
 | 28 | Testing and Quality Assurance | NOT STARTED | — |
 | 29 | Build, Release and Deployment | NOT STARTED | — |
