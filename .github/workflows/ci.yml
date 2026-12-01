@@ -288,6 +288,8 @@ jobs:
       - run: node scripts/check_function_runtime.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
+      # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
+      - run: node scripts/check_guard_wiring.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:
