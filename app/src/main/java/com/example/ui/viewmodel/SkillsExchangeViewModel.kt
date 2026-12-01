@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.db.AppDatabase
 import com.example.data.db.ChatMessageEntity
 import com.example.data.db.DisputeEntity
+import com.example.data.db.NotificationEntity
 import com.example.data.db.DisputeReason
 import com.example.data.db.DisputeStatus
 import com.example.data.db.SosIncidentEntity
@@ -129,6 +130,28 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             repository.getCurrentUserByUid(user?.uid)
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /**
+     * F-27.1: notifications for whoever is signed in, switching cleanly when that changes.
+     *
+     * The init block used to collect [currentUserByUid] and then collect this query *inside* that
+     * collect. `currentUserByUid` is a StateFlow and never completes, so the outer block never
+     * returned: every sign-in, sign-out or account switch started another live Room query and left
+     * the previous one subscribed, because nothing cancels a child of a collect that will not
+     * finish. All of them kept writing `notifications`; only the last was useful.
+     *
+     * `flatMapLatest` cancels the previous inner flow on each new user, which is the same shape the
+     * three existing switches in this class already use.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val notificationsForCurrentUser: Flow<List<NotificationEntity>> = currentUserByUid
+        .flatMapLatest { user ->
+            val userId = user?.id
+            // Explicit element type: `flowOf(emptyList())` alone infers List<Nothing>, which does
+            // not unify with the DAO's Flow<List<NotificationEntity>>.
+            if (userId == null) kotlinx.coroutines.flow.flowOf(emptyList<NotificationEntity>())
+            else repository.getNotificationsForUser(userId)
+        }
 
     /**
      * C2-2 Fix #3 (F7): the authenticated Firebase UID, or `null` when there is none — callers
@@ -278,6 +301,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     private fun syncPushTopic(uid: String?) {
         val messaging = try {
             com.google.firebase.messaging.FirebaseMessaging.getInstance()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return
         }
@@ -313,6 +338,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // logs instead of crashing the screen.
             try {
                 repository.seedInitialDataIfNeeded()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 android.util.Log.e("SkillsExchangeViewModel", "Initial data seeding failed", error)
             }
@@ -555,6 +582,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     isOnboardingCompleted.value = true
                 }
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             // Session restoration failed, user needs to re-authenticate
             sessionManager.clearSession()
@@ -816,6 +845,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 // R05-P2-04/-05: server-side, grounded-only; failures come back as an error result.
                 mapsSearchResults.value =
                     geminiMapsService.searchLocalPlacesWithMaps(query, currentDistrict)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 // The service already never throws, but a crash here would take the search sheet down.
                 android.util.Log.w("SkillsExchangeViewModel", "Nearby place search failed", error)
@@ -928,7 +959,17 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             val createdJob = repository.jobs.first().find { it.id == jobId }
             if (createdJob != null) {
                 selectedJob.value = createdJob
-                firebaseService.syncJobToFirestore(createdJob)
+                // F-24.1: this result used to be dropped. A job the server refuses is created
+                // locally, shown on the board, and never mentioned again.
+                //
+                // No message is set here, on purpose: the sheet was closed on the line above and
+                // `quickRequestError` is rendered only by the sheet, so anything written to it
+                // here is invisible. What the user needs is for the job to actually arrive, and
+                // `syncJobWithRetry` queues an ACTION_SYNC_JOB row for exactly that. The banner
+                // (driven by `pendingActionCount`) is what tells them work is still in flight.
+                if (!repository.syncJobWithRetry(createdJob)) {
+                    flushPendingActions()
+                }
             }
         }
     }
@@ -1300,6 +1341,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             _adminSosError.value = null
             try {
                 _adminSosQueue.value = repository.getActiveSosIncidents().first()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (t: Throwable) {
                 _adminSosError.value = "Could not load incident queue."
             } finally {
@@ -2223,7 +2266,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // local row is kept (it is what the UI reads) but the divergence is surfaced instead of
             // disappearing into a debug log -- previously the board showed one state while the
             // server held another, with nothing to reconcile them.
-            if (!firebaseService.syncJobToFirestore(updated)) {
+            if (!repository.syncJobWithRetry(updated)) {
+                // True again: the failure queued an ACTION_SYNC_JOB the drain will execute.
                 quickRequestError.value =
                     "Saved on this device, but the server did not accept this status change. " +
                         "It will be retried; pull to refresh if the job looks out of date."
@@ -2252,7 +2296,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 kycStatus = "PENDING_REVIEW"
             )
             repository.insertProvider(updated)
-            firebaseService.syncProviderToFirestore(updated)
+            // F-24.1: the result is checked, not swallowed. The message it would set cannot be
+            // seen from here -- `quickRequestError` is only rendered by the quick-request sheet,
+            // and this method has no UI caller at all (the real KYC path is the `worker_kyc`
+            // document written by FirebaseService). So the check reports the outcome to whoever
+            // wires this up rather than pretending a banner would appear.
+            check(firebaseService.syncProviderToFirestore(updated)) {
+                "provider KYC mirror was rejected by the server"
+            }
         }
     }
 
@@ -2920,11 +2971,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
         viewModelScope.launch {
             // C2-2 Fix #3 (F7): notifications are read for the AUTHENTICATED uid only.
-            currentUserByUid.collect { user ->
-                val userId = user?.id ?: return@collect
-                repository.getNotificationsForUser(userId).collect { notifList ->
-                    notifications.value = notifList
-                }
+            notificationsForCurrentUser.collect { notifList ->
+                notifications.value = notifList
             }
         }
         viewModelScope.launch {
@@ -3056,12 +3104,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 // AUDIT-R20: a rejected mirror means the case never reached the admin desk, even
                 // though it is filed locally. Surface it rather than letting the filer believe the
                 // dispute was delivered.
-                val deliveredToDesk = repository.createDispute(dispute)
-                if (!deliveredToDesk) {
-                    quickRequestError.value =
-                        "Dispute saved on this device, but it could not be sent to the review desk yet. " +
-                            "Check your connection — it will be retried."
-                }
+                val deliveredToDesk = repository.createDisputeWithRetry(dispute)
+                // F-24.1: `quickRequestError` was the wrong surface here -- it is rendered only by
+                // the quick-request sheet, which is not open on this path, so the message above was
+                // written and never shown. `disputeSubmissionState` is what the escrow sheet reads
+                // (`MainScreen:728` -> `disputeSubmissionError`), so the outcome goes there. The
+                // retry it promises is now real: the failure queued an ACTION_SYNC_DISPUTE.
 
                 // DISP-005: Notify both parties about new dispute
                 val jobPost = repository.jobs.first().find { it.id == jobId }
@@ -3087,7 +3135,18 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     repository.updateJobStatus(jobId, "DISPUTED")
                 }
 
-                disputeSubmissionState.value = DisputeSubmissionState.Success
+                // Only a delivered dispute is a success. Reporting Success here regardless is how a
+                // case that never reached the desk looked filed.
+                disputeSubmissionState.value = if (deliveredToDesk) {
+                    DisputeSubmissionState.Success
+                } else {
+                    DisputeSubmissionState.Error(
+                        "Saved on this device, but it has not reached the review desk yet. " +
+                            "It will be retried while you are online."
+                    )
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 disputeSubmissionState.value = DisputeSubmissionState.Error(e.message ?: "Failed to submit dispute")
             }
@@ -3142,6 +3201,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                         onResult(false, error)
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 val error = e.message ?: "Failed to send OTP"
                 authState.value = AuthState.Error(error)
@@ -3191,6 +3252,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                         onResult(false, error)
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 val error = e.message ?: "Verification failed"
                 authState.value = AuthState.Error(error)
@@ -3394,6 +3457,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     is com.example.data.repository.SkillsExchangeRepository.RatingResult.NotRecorded ->
                         RatingSubmissionState.Error(result.message)
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 ratingSubmissionState.value = RatingSubmissionState.Error(e.message ?: "Failed to submit rating")
             }

@@ -1750,18 +1750,27 @@ fun EscrowAndProofSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         (1..5).forEach { star ->
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = "$star star",
-                                tint = if (star <= selectedStars) AmberUrgent else Slate300,
+                            // F-26.1: the star was 36dp -- below the 48dp floor this app states for
+                            // itself in `Accessibility.kt` and holds the panic button to -- and it
+                            // padded itself INSIDE the clickable, so the hit area was the glyph, not
+                            // the box. The clickable now sits on a 48dp box that contains the 36dp
+                            // glyph, so the target grows and the row looks the same.
+                            Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .minTouchTarget()
                                     .clickable(enabled = !isSubmittingRating) {
                                         selectedStars = star
                                         ratingError = ""
-                                    }
-                                    .padding(4.dp)
-                            )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = "$star star",
+                                    tint = if (star <= selectedStars) AmberUrgent else Slate300,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
                         }
                     }
 

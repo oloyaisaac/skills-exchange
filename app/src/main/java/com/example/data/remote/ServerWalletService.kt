@@ -66,6 +66,8 @@ class ServerWalletService(
         } catch (error: FirebaseFunctionsException) {
             Log.w("ServerWalletService", "$name refused: ${error.code} ${error.message}")
             Result.failure(ServerWalletException(error.message ?: "The request was refused.", error.code.name))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             Log.e("ServerWalletService", "$name failed: ${error.message}")
             Result.failure(ServerWalletException(error.message ?: "The request failed.", "UNAVAILABLE"))

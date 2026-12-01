@@ -62,6 +62,8 @@ object PushTokenRegistrar {
         }
         val signedIn = try {
             FirebaseAuth.getInstance().currentUser != null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             false
         }
@@ -85,6 +87,8 @@ object PushTokenRegistrar {
             val acknowledged = (result.data as? Map<*, *>)?.get("success") == true
             Log.d(TAG, "Registered device token ${redacted(token)} (acknowledged=$acknowledged)")
             acknowledged
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             Log.w(TAG, "Device token registration failed (${error::class.java.simpleName})")
             false
@@ -102,6 +106,8 @@ object PushTokenRegistrar {
             SkillsExchangeMessagingService.getToken { token ->
                 if (token != null) registerInBackground(token)
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             Log.w(TAG, "Could not read the device token (${error::class.java.simpleName})")
         }

@@ -292,6 +292,31 @@ jobs:
       - run: node scripts/check_doorstep_pin_atomic.mjs
       # AUDIT-R29: every callable declares a runtime and spreads App Check.
       - run: node scripts/check_function_runtime.mjs
+      # AUDIT-R22: firestore.indexes.json must describe the queries the backend runs. A missing
+      # index fails the query at runtime, and an unnecessary one is refused by the deploy with
+      # HTTP 400 and aborts the whole step. The emulator creates indexes on demand, so neither
+      # direction is visible in any emulator test.
+      - run: node scripts/check_firestore_indexes.mjs --selftest
+      - run: node scripts/check_firestore_indexes.mjs
+      # AUDIT-R23: no demo value in a Room entity constructor. Found three times by eye -- a MoMo
+      # number, a national ID, and a "APPROVED" KYC verdict that certified eight seeded providers.
+      - run: node scripts/check_entity_defaults.mjs --selftest
+      - run: node scripts/check_entity_defaults.mjs
+      # AUDIT-R25: a catch (Exception) inside a suspend fun must rethrow cancellation first.
+      # CancellationException extends Exception, so a bare catch turns a cancelled coroutine into
+      # one that keeps running -- and CallableRetry would have retried it.
+      - run: node scripts/check_cancellation_propagated.mjs --selftest
+      - run: node scripts/check_cancellation_propagated.mjs
+      # AUDIT-R27: no flow collected inside another collector. A StateFlow never completes, so each
+      # emission started another live query that nothing cancelled.
+      - run: node scripts/check_nested_collect.mjs --selftest
+      - run: node scripts/check_nested_collect.mjs
+      # AUDIT-R29: the deploy gate answers an ancestry question, so it must widen the clone first.
+      - run: node scripts/check_deploy_ref_gate.mjs --selftest
+      - run: node scripts/check_deploy_ref_gate.mjs
+      # AUDIT-R30: the audit's own progress line must match its own table.
+      - run: node scripts/check_review_progress.mjs --selftest
+      - run: node scripts/check_review_progress.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.

@@ -119,6 +119,8 @@ class MoMoPaymentService {
                 status = snapshot.getString("status") ?: "QUEUED",
                 timestamp = snapshot.getLong("createdAt") ?: System.currentTimeMillis()
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e("MoMoPaymentService", "getPayoutStatus failed: ${e.message}")
             null

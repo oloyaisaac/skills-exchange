@@ -8,6 +8,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -112,6 +114,45 @@ class AccessibilitySemanticsTest {
     fun `the panic button is at least 48dp tall`() {
         escrow()
         compose.onNodeWithText("SOS PANIC").assertExists().assertHeightIsAtLeast(48.dp)
+    }
+
+    /**
+     * F-26.1: the rating stars are held to the same 48dp floor as the panic button.
+     *
+     * They were 36dp, and padded themselves *inside* the clickable, so the target was the glyph
+     * rather than the box. `Accessibility.kt` states 48dp as this app's floor and the a11y suite
+     * already enforced it for one control; the stars were the one the suite did not look at.
+     *
+     * The dialog is opened by the button inside the sheet, so the test walks the same path a user
+     * does rather than rendering the dialog in isolation -- otherwise it would pass even if nothing
+     * could ever reach it.
+     */
+    @Test
+    fun `every rating star is at least 48dp tall`() {
+        // `job()` already assigns prov_1 / Elena Rostova; the rating entry point only needs an
+        // assigned provider and the callback, so this is the state a client actually has.
+        val job = job()
+        compose.setContent {
+            EscrowAndProofSheet(
+                job = job,
+                onUpdateEscrowStatus = {},
+                onUpdatePhotos = { _, _ -> },
+                onRequestEmergencyAddon = { _, _ -> },
+                onRespondEmergencyAddon = {},
+                onUpdatePaymentChannel = { _, _ -> },
+                onInitiateMobileMoneyPayment = {},
+                onReleaseFunds = {},
+                onSubmitRating = { _, _ -> },
+                onDismiss = {}
+            )
+        }
+        compose.onNodeWithText("Rate ${job.assignedProviderName ?: "Worker"}").performClick()
+        // The stars are labelled 1..5 by contentDescription.
+        for (star in 1..5) {
+            compose.onNodeWithContentDescription("$star star")
+                .assertExists()
+                .assertHeightIsAtLeast(48.dp)
+        }
     }
 
     /** A disabled control that says nothing is a dead end; this one says what it is doing. */

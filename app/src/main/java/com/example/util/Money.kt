@@ -17,7 +17,7 @@ package com.example.util
  * Dispute resolution amounts are stored as nullable resolutionAmountMinor INTEGER; null requires
  * review, and their original legacy values are retained in dispute_amount_recovery. Quote, dispute, and wallet
  * recovery tables may contain original REAL values and are not used as payment authority.
- * The two walletBalanceDisplay columns (named walletBalance before migration 29→30) default to 185.0 and a DAO setter exists; they are not known to
+ * The two walletBalanceDisplay columns (named walletBalance before migration 29→30) both default to 0.0 since F-3.1 and F-23.1; a DAO setter exists, and they are not known to
  * be synchronized with the ledger. They must not be used for cashout authorization.
  *
  * The schema guard is a heuristic: it checks money-shaped column names, direct Kotlin member

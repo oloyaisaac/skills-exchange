@@ -31,6 +31,8 @@ class AfricaTalkingService(
                 requestId = data["requestId"] as? String,
                 expiresIn = (data["expiresIn"] as? Number)?.toInt()
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.d("AfricaTalkingService", "sendOtp failed: ${e.message}")
             OtpResponse.Error(e.userMessage("Could not send the verification code"))
@@ -61,6 +63,8 @@ class AfricaTalkingService(
             // REM-022: the only way this flow signs a user in is Firebase's own credential exchange.
             auth.signInWithCustomToken(token).await()
             VerificationResponse.Valid(userId = auth.currentUser?.uid ?: uid)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.d("AfricaTalkingService", "verifyOtp failed: ${e.message}")
             VerificationResponse.Error(e.userMessage("That code is not valid"))

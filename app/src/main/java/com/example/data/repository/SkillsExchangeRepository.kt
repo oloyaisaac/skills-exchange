@@ -1991,6 +1991,13 @@ class SkillsExchangeRepository(
             return isOwner || isAssignedProvider
         }
 
+        // F-23.1 / F-8.6: the seed states `kycStatus = "APPROVED"` on every row, and that is the
+        // whole of what makes these demo providers visible. It used to be a constructor default,
+        // which meant two things at once: eight invented people were certified to every user, AND
+        // the browse feed (`getApprovedProviders`, filtering on APPROVED) was non-empty only because
+        // of it -- nothing in the app can ever move a provider into APPROVED (F-8.6, F-20.1). The
+        // default is gone; the intent is unchanged and now written down where it is decided, so a
+        // reader can see that these rows are demo content rather than real verification.
         val initialProviders = listOf(
             ServiceProviderEntity(
                 id = "prov_1",
@@ -2010,7 +2017,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Pipe Leak Repair, Drain Clearing, Water Heater Install, Garbage Disposal Fix",
                 latitude = 37.7749,
                 longitude = -122.4194,
-                endorsementsCount = 31
+                endorsementsCount = 31,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_2",
@@ -2030,7 +2038,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "240V EV Charging, Panel Upgrades, Recessed Lighting, Ceiling Fans",
                 latitude = 37.7810,
                 longitude = -122.4110,
-                endorsementsCount = 45
+                endorsementsCount = 45,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_3",
@@ -2050,7 +2059,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Brake Replacement, Battery Swap, Oil & Filter, Engine Diagnostics",
                 latitude = 37.7650,
                 longitude = -122.4280,
-                endorsementsCount = 22
+                endorsementsCount = 22,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_4",
@@ -2070,7 +2080,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "AP Calculus, AP Physics, SAT Math Prep, Geometry",
                 latitude = 37.7710,
                 longitude = -122.4160,
-                endorsementsCount = 52
+                endorsementsCount = 52,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_5",
@@ -2090,7 +2101,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Deep Cleaning, Eco Sanitation, Move-Out Prep, Carpet Washing",
                 latitude = 37.7680,
                 longitude = -122.4050,
-                endorsementsCount = 18
+                endorsementsCount = 18,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_6",
@@ -2110,7 +2122,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Custom Shelving, Trim & Crown Molding, Hardwood Repair, Door Framing",
                 latitude = 37.7890,
                 longitude = -122.4350,
-                endorsementsCount = 38
+                endorsementsCount = 38,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_7",
@@ -2130,7 +2143,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Irrigation Repair, Lawn Aeration, Hedge Trimming, Garden Prep",
                 latitude = 37.7730,
                 longitude = -122.4220,
-                endorsementsCount = 27
+                endorsementsCount = 27,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_8",
@@ -2150,7 +2164,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Washer/Dryer Fix, Refrigerator Repair, Dishwasher Service",
                 latitude = 37.7610,
                 longitude = -122.4200,
-                endorsementsCount = 29
+                endorsementsCount = 29,
+                kycStatus = "APPROVED"
             )
         )
 
@@ -3167,6 +3182,19 @@ class SkillsExchangeRepository(
     /** Action type used by the durable retry queue for un-mirrored SOS incidents. */
     private val ACTION_SYNC_SOS = "SYNC_SOS_INCIDENT"
 
+    /**
+     * F-24.1: a job mirror the server refused, retried through the same capped queue.
+     *
+     * Two paths told the user "it will be retried" and nothing retried them, because the queue's
+     * only executable type was the SOS re-mirror. Rather than weaken the message, the job path now
+     * joins the queue: `drainPendingActionQueue` gains one more executable branch, and an unknown
+     * type keeps its existing bounded-retry-then-dead-letter treatment.
+     */
+    private val ACTION_SYNC_JOB = "SYNC_JOB_POST"
+
+    /** F-24.1: a dispute the review desk never received, retried through the same capped queue. */
+    private val ACTION_SYNC_DISPUTE = "SYNC_DISPUTE"
+
     /** What one reconciliation pass did. Returned so callers/tests can see it, never inferred. */
     internal data class MirrorReconciliationReport(
         val adopted: Int = 0,
@@ -3175,6 +3203,62 @@ class SkillsExchangeRepository(
         val retryScheduled: Int = 0,
         val abandoned: Int = 0
     )
+
+    /** Queue one job re-mirror, idempotently: the id is derived so a second failure cannot double-queue. */
+    private suspend fun enqueueJobMirrorRetry(jobId: String) {
+        val actionId = "sync_job_$jobId"
+        val existing = db.pendingActionDao().getPendingActionsList()
+            .any { it.id == actionId || (it.actionType == ACTION_SYNC_JOB && it.payloadJson == jobId) }
+        if (existing) return
+        db.pendingActionDao().insertAction(
+            PendingActionEntity(
+                id = actionId,
+                actionType = ACTION_SYNC_JOB,
+                payloadJson = jobId,
+                status = "PENDING"
+            )
+        )
+    }
+
+    /**
+     * Mirrors a job and, when the server refuses it, queues the retry it promised.
+     *
+     * Returns the server's answer so a caller can still surface it immediately; the queue is what
+     * makes the promise true rather than optimistic.
+     */
+    suspend fun syncJobWithRetry(job: JobPostEntity): Boolean {
+        val accepted = firebaseService.syncJobToFirestore(job)
+        if (!accepted) enqueueJobMirrorRetry(job.id)
+        return accepted
+    }
+
+    /** Queue one dispute re-mirror, idempotently. */
+    private suspend fun enqueueDisputeMirrorRetry(disputeId: String) {
+        val actionId = "sync_dispute_$disputeId"
+        val existing = db.pendingActionDao().getPendingActionsList()
+            .any { it.id == actionId || (it.actionType == ACTION_SYNC_DISPUTE && it.payloadJson == disputeId) }
+        if (existing) return
+        db.pendingActionDao().insertAction(
+            PendingActionEntity(
+                id = actionId,
+                actionType = ACTION_SYNC_DISPUTE,
+                payloadJson = disputeId,
+                status = "PENDING"
+            )
+        )
+    }
+
+    /**
+     * Files a dispute and, when the review desk is unreachable, queues the retry the UI promises.
+     *
+     * The local row stays either way: it is what the filer sees, and losing the case because the
+     * network was down would be worse than delivering it late.
+     */
+    suspend fun createDisputeWithRetry(dispute: DisputeEntity): Boolean {
+        val delivered = createDispute(dispute)
+        if (!delivered) enqueueDisputeMirrorRetry(dispute.id)
+        return delivered
+    }
 
     private suspend fun enqueueMirrorRetry(incidentId: String) {
         val actionId = "sync_sos_$incidentId"
@@ -3264,38 +3348,86 @@ class SkillsExchangeRepository(
      * "how much is still queued", which the UI now shows.
      */
     internal suspend fun drainPendingActionQueue(
-        syncIncident: suspend (SosIncidentEntity) -> Boolean = { firebaseService.syncSosIncidentToFirestore(it) }
+        syncIncident: suspend (SosIncidentEntity) -> Boolean = { firebaseService.syncSosIncidentToFirestore(it) },
+        // Inside the drain the action row is what owns the retry, so the sync must NOT re-enqueue
+        // on failure -- that would reset the row it is already stepping toward its cap.
+        syncJob: suspend (JobPostEntity) -> Boolean = { firebaseService.syncJobToFirestore(it) },
+        syncDispute: suspend (DisputeEntity) -> Boolean = { firebaseService.syncDisputeToFirestore(it) }
     ): PendingDrainReport {
-        // 1. The one supported action type: re-mirror un-synced SOS incidents (idempotent, capped).
+        // 1. Re-mirror un-synced SOS incidents (idempotent, capped).
         val mirror = reconcilePendingMirrors(syncIncident)
 
-        // 2. Anything else: bounded retries, then dead-letter. Never deleted while still PENDING.
+        // 2. Job mirrors the server refused (F-24.1). The queues that tell a user "it will be
+        //    retried" need something that retries; this is it, with the same cap and dead-letter
+        //    treatment as every other action type.
+        var attempted = mirror.attempted
+        var succeeded = mirror.succeeded
+        var retryScheduled = mirror.retryScheduled
+        var abandoned = mirror.abandoned
         var unsupported = 0
-        var unsupportedAbandoned = 0
-        val unknowns = db.pendingActionDao().getPendingActionsList()
-            .filter { it.actionType != ACTION_SYNC_SOS }
-        for (action in unknowns) {
-            unsupported++
-            val nextRetry = action.retryCount + 1
-            if (nextRetry >= action.maxRetries) {
-                db.pendingActionDao().updateActionStatus(action.id, "FAILED", nextRetry)
-                unsupportedAbandoned++
+
+        for (action in db.pendingActionDao().getPendingActionsList().filter { it.actionType == ACTION_SYNC_JOB }) {
+            val job = db.jobPostDao().getJobById(action.payloadJson)
+            attempted++
+            if (job != null && syncJob(job)) {
+                db.pendingActionDao().deleteAction(action.id)
+                succeeded++
+            } else if (advanceOrDeadLetter(action)) {
+                abandoned++
             } else {
-                db.pendingActionDao().updateActionStatus(action.id, "PENDING", nextRetry)
+                retryScheduled++
             }
         }
 
+        // 3. Disputes the review desk never received (F-24.1). Same cap, same dead-letter.
+        for (action in db.pendingActionDao().getPendingActionsList().filter { it.actionType == ACTION_SYNC_DISPUTE }) {
+            val dispute = db.disputeDao().getDisputeById(action.payloadJson)
+            attempted++
+            if (dispute != null && syncDispute(dispute)) {
+                db.pendingActionDao().deleteAction(action.id)
+                succeeded++
+            } else if (advanceOrDeadLetter(action)) {
+                abandoned++
+            } else {
+                retryScheduled++
+            }
+        }
+
+        // 4. Anything else: bounded retries, then dead-letter. Never deleted while still PENDING.
+        for (action in db.pendingActionDao().getPendingActionsList().filter {
+            it.actionType != ACTION_SYNC_SOS && it.actionType != ACTION_SYNC_JOB && it.actionType != ACTION_SYNC_DISPUTE
+        }) {
+            unsupported++
+            if (advanceOrDeadLetter(action)) abandoned++
+        }
+
         return PendingDrainReport(
-            attempted = mirror.attempted,
-            succeeded = mirror.succeeded,
-            retryScheduled = mirror.retryScheduled,
-            abandoned = mirror.abandoned + unsupportedAbandoned,
+            attempted = attempted,
+            succeeded = succeeded,
+            retryScheduled = retryScheduled,
+            abandoned = abandoned,
             unsupported = unsupported,
             remaining = db.pendingActionDao().countPendingActions(),
             // N11: counted after the loop, so it includes this pass's dead letters as well as any
             // left over from earlier drains.
             failedTotal = db.pendingActionDao().countFailedActions()
         )
+    }
+
+    /**
+     * One retry step for a queued action: increment, dead-letter at the cap, otherwise re-pend.
+     * Returns true when the action has just been abandoned, so the caller's count stays honest
+     * without duplicating the cap rule in three places.
+     */
+    private suspend fun advanceOrDeadLetter(action: PendingActionEntity): Boolean {
+        val nextRetry = action.retryCount + 1
+        return if (nextRetry >= action.maxRetries) {
+            db.pendingActionDao().updateActionStatus(action.id, "FAILED", nextRetry)
+            true
+        } else {
+            db.pendingActionDao().updateActionStatus(action.id, "PENDING", nextRetry)
+            false
+        }
     }
 
     /** What one drain pass did. Returned so the caller can show it, never inferred from a log. */
@@ -3484,7 +3616,15 @@ class SkillsExchangeRepository(
                 id = withdrawalId, fromStatus = WithdrawalStatus.PENDING.value,
                 toStatus = WithdrawalStatus.CANCELLED.value, timestamp = now
             )
-            if (updated != 1) throw java.util.concurrent.CancellationException("withdrawal_already_moved")
+            // F-25.2: this used to `throw java.util.concurrent.CancellationException(...)` as a way
+            // to roll the transaction back. `CancellationException` is how the coroutine machinery
+            // unwinds a coroutine, so what actually left this function was a cancellation: the
+            // caller's `runBlocking`/scope treated the cancel as its own cancellation rather than a
+            // failed operation, and any `catch (e: Exception)` between here and the UI swallowed it
+            // as one. The transaction still rolls back if we return early -- `withTransaction` only
+            // commits a normal return -- so the outcome can simply be the result that already
+            // exists for "the withdrawal moved under us".
+            if (updated != 1) return@withTransaction WithdrawalCancelResult.InvalidState
             db.walletLedgerDao().insertEntry(WalletLedgerEntity(
                 id = "led_${withdrawalId}_release", workerId = uid,
                 entryType = LedgerEntryType.RELEASE.value, amountMinor = withdrawal.amountMinor,
@@ -3544,6 +3684,8 @@ class SkillsExchangeRepository(
                         )
                     )
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 // The mirror is only a local convenience; the server record is authoritative.
             }
