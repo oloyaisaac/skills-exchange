@@ -29,7 +29,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Story status and coverage | `scripts/check_story_status.mjs`, `scripts/check_story_coverage.mjs` | part of the documentation job | 185 stories, one vocabulary, 27 areas | CI (`Documentation checks`) | yes |
 | Money representation | `scripts/check_money_representation.mjs` | part of the documentation job | newest exported Room schema | CI (`Documentation checks`) | yes |
 | Onboarding docs | `scripts/check_onboarding_docs.mjs` | part of the documentation job | 3 documents | CI | yes |
-| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 34 guards (15 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
+| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 35 guards (16 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
 | Instrumented (device) tests | `app/src/androidTest` | — | 1 template | nowhere | **no** — see §7 |
 
 The backend suite count is asserted nowhere by hand: `npm test` discovers `test/*.test.mjs`, and
@@ -41,19 +41,27 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (310), the same suite repeated three times with an
+1. `functions`: install, `tsc` build, `npm test` (405), the same suite repeated three times with an
    identical pass count, and `npm run test:coverage` against the floors in §3.
-2. `functions-handlers`: the 19 handler tests on the Firestore emulator; the step asserts
-   `# pass 19` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
-3. `rules`: 26 emulator tests asserted `# fail 0`, plus the static Storage-rules check.
+2. `functions-handlers`: the 49 handler tests on the Firestore emulator; the step asserts
+   `# pass 49` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
+3. `rules`: 76 emulator tests asserted `# tests 76`, `# pass 76` and `# fail 0`, plus the static
+   Storage-rules check. The count is pinned twice because the suite prints it twice; both pins are
+   checked, because a guard that reads one of two tripwires cannot be right about the pair.
 4. `android`: `:app:compileDebugKotlin`, `:app:testDebugUnitTest`, then
    `:app:jacocoTestCoverageVerification`.
 5. `documentation`: link integrity, document map, traceability, README claims, architecture guards,
    query limits, consent version, backup policy, test registration and UI copy (each with a self-test),
    and the secret scan.
 
-Non-blocking (run but do not gate): the `ci-schema` and `ci-logs` publication steps, the diagnostic
-uploads, and `CodeRabbit`.
+Non-blocking (run but do not gate): the `ci-schema` publication step, the failure-log publication
+steps (each to its own `ci-logs-<source>` branch), the diagnostic uploads, and `CodeRabbit`.
+
+The failure logs are published **per source**. All five publishers used to force-push the single
+`ci-logs` branch, so each publish replaced the whole branch and only the last job to finish kept its
+log — while every one of those steps reported success. A failing rules run was therefore
+undiagnosable from the place the workflow said its evidence would be. `check_publish_refs.mjs`
+enforces one ref per publisher.
 
 **Not a gate, and not claimed as one:** instrumented/device tests, screenshot diffing against a
 baseline, provider sandbox calls, and any test that would need a real SMS, FCM or Mobile Money round

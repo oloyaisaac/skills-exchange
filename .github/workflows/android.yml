@@ -199,7 +199,7 @@ jobs:
           git checkout --orphan ci-logs-publish
           git add -f ci-logs
           git commit -m "ci: android diagnostics for $GITHUB_SHA"
-          git push -f origin HEAD:ci-logs
+          git push -f origin HEAD:ci-logs-android
 
       - name: Upload lint report
         if: always()

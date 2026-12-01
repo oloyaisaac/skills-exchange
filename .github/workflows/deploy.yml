@@ -212,4 +212,4 @@ jobs:
           git checkout --orphan ci-logs-deploy
           git add -f ci-logs
           git commit -m "ci: deploy diagnostics for $GITHUB_SHA"
-          git push -f origin HEAD:ci-logs
+          git push -f origin HEAD:ci-logs-deploy

@@ -149,14 +149,20 @@ jobs:
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
-      # blobs, so the log is published to the `ci-logs` branch (the Android job does the same) and an
-      # operator can read the assertion that failed straight out of the repository.
+      # blobs, so the log is published to its OWN branch (`ci-logs-handlers`) and an operator can
+      # read the assertion that failed straight out of the repository.
+      #
+      # AUDIT-R39: `ci-logs` was ONE branch force-pushed by five publishers across three workflows
+      # -- handlers, rules, Android, release and deploy. Each publish replaced the whole branch, so
+      # whichever job finished last was the only one whose log survived, and the step still reported
+      # success. That is why a failing rules run was undiagnosable: the rules log was pushed and then
+      # erased by the Android job minutes later. One branch per publisher, which is what "one file
+      # per source" was trying to achieve from the wrong layer.
       - name: Publish the handler log on failure
         if: failure()
         working-directory: ${{ github.workspace }}
         run: |
-          # One file per source: both emulator jobs can fail in the same run, and a shared README.txt
-          # meant whichever ran last erased the other's diagnostics.
+          # Own branch: see the note above. Both emulator jobs can fail in the same run.
           mkdir -p ci-logs
           cp "$RUNNER_TEMP/handlers.log" ci-logs/handlers.log 2>/dev/null || true
           printf 'run: %s\ncommit: %s\nsource: handlers\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/handlers.README.txt
@@ -165,7 +171,7 @@ jobs:
           git checkout --orphan ci-logs-publish
           git add -f ci-logs
           git commit -m "ci: handler diagnostics for $GITHUB_SHA"
-          git push -f origin HEAD:ci-logs
+          git push -f origin HEAD:ci-logs-handlers
 
   rules:
     # publishes its failure log to `ci-logs`
@@ -221,7 +227,7 @@ jobs:
           git checkout --orphan ci-logs-publish
           git add -f ci-logs
           git commit -m "ci: firestore rules diagnostics for $GITHUB_SHA"
-          git push -f origin HEAD:ci-logs
+          git push -f origin HEAD:ci-logs-rules
       - name: Static Storage-rules check
         run: node rules-test/storage.rules.check.mjs
 
@@ -298,6 +304,10 @@ jobs:
       # open one swallows the rest of the file. The compiler reports the file's last line instead.
       - run: node scripts/check_comment_nesting.mjs --selftest
       - run: node scripts/check_comment_nesting.mjs
+      # AUDIT-R39: five jobs force-pushed to one `ci-logs` ref, so each publish erased the previous
+      # one's log and still reported success. A red job's evidence has to survive the next red job.
+      - run: node scripts/check_publish_refs.mjs --selftest
+      - run: node scripts/check_publish_refs.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:
