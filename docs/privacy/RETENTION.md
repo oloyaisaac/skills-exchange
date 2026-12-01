@@ -47,10 +47,15 @@ the duration.
 
 `applyRetentionPolicy` is a scheduled function (`every 24 hours`) that, per category:
 
-1. reads at most `RETENTION_BATCH_SIZE` (200) documents older than the cutoff, ordered oldest first;
-2. decides per document with `decideRetention` — **a document that cannot be dated is retained and
-   counted as `undated`**, never purged (a missing timestamp is not an age, and a purge that treats it
-   as one deletes live records);
+1. reads at most `RETENTION_BATCH_SIZE` (200) documents older than the cutoff, ordered oldest first.
+   The query filters on the category's timestamp field (`where(timestampField, "<", cutoff)`), so
+   **a document with no usable timestamp is never returned as a candidate**;
+2. decides per document with `decideRetention` — a document that cannot be dated is retained, never
+   purged (a missing timestamp is not an age, and a purge that treats it as one deletes live
+   records). Because of step 1 this branch is a fail-safe for malformed values rather than a routine
+   outcome, and the `undated` count is therefore **structurally 0 in a normal run**: an undated
+   document is invisible to the sweep, not counted by it. Those documents are still aged out by
+   account deletion, and they are not silently deleted by the sweep;
 3. applies either `delete()` (PURGE) or `anonymisePatch()` (ANONYMISE), and stops at `maxActions` so
    one run cannot exhaust the function's time budget;
 4. reports counts and errors per category into `retention_reports`, with a log line that carries
