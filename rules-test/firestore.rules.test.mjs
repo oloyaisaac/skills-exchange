@@ -110,6 +110,15 @@ test.beforeEach(async () => {
     await setDoc(doc(db, "reconciliation_cases", "case1"), { status: "AWAITING_EVIDENCE", openedBy: ADMIN });
     await setDoc(doc(db, "reconciliation_cases", "case1", "evidence_fingerprints", "e1"), { sha256: "a".repeat(64) });
     await setDoc(doc(db, "jobs", JOB, "messages", "m1"), { senderId: OWNER, senderName: "Owner", body: "hi" });
+    // AUDIT-R35: these four collections carried real access rules and appeared in no test at all.
+    await setDoc(doc(db, "disputes", "d1"), {
+      jobId: JOB, reportedBy: OWNER, reportedUserId: WORKER, status: "OPEN",
+    });
+    await setDoc(doc(db, "refunds", "r1"), { jobId: JOB, amount: 50000, status: "PENDING" });
+    await setDoc(doc(db, "momo_payouts", "p1"), { jobId: JOB, workerId: WORKER, amount: 25000 });
+    await setDoc(doc(db, "admin_audit", "a1"), {
+      action: "WORKER_SUSPEND", targetUid: WORKER, actor: ADMIN, reason: "audit",
+    });
     // N8: a PENDING quote on the live job, submitted by WORKER.
     await setDoc(doc(db, "job_quotes", QUOTE), {
       jobId: JOB_LIVE,
@@ -974,4 +983,63 @@ test("a worker cannot re-suspend-proof their own row while editing the catalogue
       isActivated: true,
     })
   );
+});
+
+// ---------------------------------------------------------------- AUDIT-R35 coverage gaps
+//
+// These four collections had non-trivial rules and were referenced by no test. A rule nobody
+// exercises is a rule nobody has verified -- the emulator would have said "green" whether the
+// scoping below worked or not.
+
+test("a dispute is readable only by its own parties and an admin", async () => {
+  const dispute = (db) => doc(db, "disputes", "d1");
+  await assertFails(getDoc(dispute(anon())));
+  await assertFails(getDoc(dispute(as(STRANGER, freshAuth()))));
+  // Both sides of the dispute, not just the filer.
+  await assertSucceeds(getDoc(dispute(as(OWNER, freshAuth()))));
+  await assertSucceeds(getDoc(dispute(as(WORKER, freshAuth()))));
+  await assertSucceeds(getDoc(dispute(as(ADMIN, adminAuth()))));
+});
+
+test("a dispute can only be filed in your own name, and only an admin may resolve it", async () => {
+  const asOwner = as(OWNER, freshAuth());
+  // Filing against someone else's identity is refused at the boundary.
+  await assertFails(
+    setDoc(doc(asOwner, "disputes", "forged"), { jobId: JOB, reportedBy: WORKER, status: "OPEN" })
+  );
+  // Filing in your own name is allowed.
+  await assertSucceeds(
+    setDoc(doc(asOwner, "disputes", "mine"), { jobId: JOB, reportedBy: OWNER, status: "OPEN" })
+  );
+  // Nobody resolves their own dispute from a client.
+  await assertFails(updateDoc(doc(asOwner, "disputes", "d1"), { status: "RESOLVED" }));
+  await assertSucceeds(updateDoc(doc(as(ADMIN, adminAuth()), "disputes", "d1"), { status: "RESOLVED" }));
+});
+
+test("the refund ledger and the admin audit trail are admin-read and never client-written", async () => {
+  for (const [collectionName, id] of [["refunds", "r1"], ["admin_audit", "a1"]]) {
+    const ref = (db) => doc(db, collectionName, id);
+    await assertFails(getDoc(ref(anon())));
+    await assertFails(getDoc(ref(as(OWNER, freshAuth()))));
+    await assertFails(getDoc(ref(as(WORKER, freshAuth()))));
+    await assertSucceeds(getDoc(ref(as(ADMIN, adminAuth()))));
+
+    // Not writable by anyone through the client, including an admin -- only the Admin SDK writes
+    // these, which bypasses rules entirely.
+    await assertFails(setDoc(ref(as(ADMIN, adminAuth())), { forged: true }));
+    await assertFails(updateDoc(ref(as(ADMIN, adminAuth())), { forged: true }));
+    await assertFails(getDoc(ref(as(OWNER, freshAuth()))));
+  }
+});
+
+test("momo payouts are limited to the parties and created only by an admin", async () => {
+  const payout = (db) => doc(db, "momo_payouts", "p1");
+  await assertFails(getDoc(payout(anon())));
+  await assertFails(getDoc(payout(as(STRANGER, freshAuth()))));
+  await assertSucceeds(getDoc(payout(as(WORKER, freshAuth()))));
+  await assertSucceeds(getDoc(payout(as(ADMIN, adminAuth()))));
+
+  // A client cannot mint a payout, and nobody can delete one.
+  await assertFails(setDoc(doc(as(OWNER, freshAuth()), "momo_payouts", "forged"), { amount: 1 }));
+  await assertFails(deleteDoc(doc(as(ADMIN, adminAuth()), "momo_payouts", "p1")));
 });

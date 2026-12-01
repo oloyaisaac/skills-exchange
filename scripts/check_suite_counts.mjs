@@ -109,6 +109,37 @@ if (workflow !== "") {
   }
 }
 
+// AUDIT-R35: `docs/qa/TEST_STRATEGY.md` quotes a count per layer. It read 318/19/26 while the suites
+// actually held 405/49/71 -- three stale numbers in the document that tells a reader how much
+// evidence the project has. The pin in CI and the number in the doc must not disagree.
+const STRATEGY = "docs/qa/TEST_STRATEGY.md";
+try {
+  const doc = readFileSync(join(root, STRATEGY), "utf8");
+  const rows = [
+    { name: "Backend unit (node:test)", label: "Backend units (pure TypeScript cores)", row: /Backend units \(pure TypeScript cores\)[^\n]*?\*\*(\d+)\*\*/ },
+    { name: "Backend handlers (emulator)", label: "Callable handlers", row: /Callable handlers[^\n]*?\*\*(\d+)\*\*/ },
+    { name: "Firestore rules (emulator)", label: "Firestore rules (emulator)", row: /Firestore rules \(emulator\)[^\n]*?\*\*(\d+)\*\*/ },
+  ];
+  for (const { name, label, row } of rows) {
+    const suite = SUITES.find((s) => s.name === name);
+    if (!suite) continue;
+    const actual = countTests(suite);
+    const quoted = row.exec(doc);
+    if (!quoted) {
+      errors.push(`${STRATEGY}: no count quoted for "${label}" -- restore the row so the doc states what it has`);
+      continue;
+    }
+    if (Number(quoted[1]) !== actual) {
+      errors.push(
+        `${STRATEGY}: "${label}" is quoted as ${quoted[1]} tests but the suite holds ${actual}. ` +
+          `A stale count in the document that describes the evidence is a claim the code no longer supports.`
+      );
+    }
+  }
+} catch {
+  errors.push(`${STRATEGY} is missing`);
+}
+
 if (errors.length) {
   for (const error of errors) console.error(`  \u2716 ${error}`);
   console.error(`\ncheck_suite_counts: FAILED (${errors.length} problem(s))`);
