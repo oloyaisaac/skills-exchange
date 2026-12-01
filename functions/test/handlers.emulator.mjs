@@ -538,13 +538,13 @@ test("a dispute that suspends nobody records no suspension", async () => {
     reportedUserId: "worker_1",
   });
 
-  await callable.dispute({ disputeId: "case_n", resolution: "DISMISSED" }, ADMIN);
+  await callable.dispute({ disputeId: "case_n", resolution: "REJECTED" }, ADMIN);
 
   const rows = (await db.collection("admin_audit").get()).docs.map((doc) => doc.data());
   assert.equal(
     rows.filter((row) => row.action === "WORKER_SUSPEND").length,
     0,
-    "a dismissal must not appear as a suspension"
+    "a rejection must not appear as a suspension"
   );
   assert.equal(rows.filter((row) => row.action === "DISPUTE_RESOLVE").length, 1);
 });
