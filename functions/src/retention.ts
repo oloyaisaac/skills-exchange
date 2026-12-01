@@ -290,6 +290,25 @@ export function summariseRetention(
   };
 }
 
+/**
+ * Group candidates by their plan id, keeping EVERY document that shares one.
+ *
+ * A sweep plan carries bare Firestore document ids, which are unique only within a collection. The
+ * `chat_messages` category is a collection-group sweep (`messages` under every job), where two jobs
+ * can hold the same id. Resolving an id to a single ref there is a guess -- and the wrong guess
+ * anonymises or purges a document the plan never selected. Grouping keeps every match, because each
+ * one was individually decided as due.
+ */
+export function groupCandidatesById<T>(candidates: ReadonlyArray<{ id: string; ref: T }>): Map<string, T[]> {
+  const byId = new Map<string, T[]>();
+  for (const candidate of candidates) {
+    const list = byId.get(candidate.id) ?? [];
+    list.push(candidate.ref);
+    byId.set(candidate.id, list);
+  }
+  return byId;
+}
+
 /** One line for the operator log: counts only, never a document id or a personal value. */
 export function retentionReportLine(report: RetentionReport): string {
   return (

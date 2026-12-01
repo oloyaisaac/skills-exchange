@@ -149,6 +149,7 @@ import {
   categoryById,
   planRetentionSweep,
   retentionReportLine,
+  groupCandidatesById,
   summariseRetention,
 } from "./retention";
 import {
@@ -1729,20 +1730,24 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
         docs: candidates.map((candidate) => ({ id: candidate.id, data: candidate.data })),
         maxActions: RETENTION_BATCH_SIZE,
       });
-      const refs = new Map(candidates.map((candidate) => [candidate.id, candidate.ref]));
-
+      // AUDIT-R28: a plan carries bare Firestore document ids, which are only unique WITHIN a
+      // collection. `chat_messages` is swept as a collection group (`messages` under every job),
+      // where the map keyed by `doc.id` could resolve a planned id to a DIFFERENT document's ref --
+      // anonymising, or purging, a message that the plan never selected. Resolve by matching every
+      // candidate with that id instead of guessing, since each was individually decided as due.
+      const byId = groupCandidatesById(candidates);
       for (const id of plan.purgeIds) {
-        const ref = refs.get(id);
-        if (!ref) continue;
-        await ref.delete();
-        entry.purged += 1;
+        for (const ref of byId.get(id) ?? []) {
+          await ref.delete();
+          entry.purged += 1;
+        }
       }
       const patch = anonymisePatch(category.id);
       for (const id of plan.anonymiseIds) {
-        const ref = refs.get(id);
-        if (!ref) continue;
-        await ref.set(patch, { merge: true });
-        entry.anonymised += 1;
+        for (const ref of byId.get(id) ?? []) {
+          await ref.set(patch, { merge: true });
+          entry.anonymised += 1;
+        }
       }
       entry.retained = plan.retained;
       entry.undated = plan.undatedIds.length;
