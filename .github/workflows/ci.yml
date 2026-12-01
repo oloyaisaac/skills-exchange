@@ -313,6 +313,10 @@ jobs:
       # both pass the duplicate gate and both pay. Enabling payouts now requires the fix.
       - run: node scripts/check_payout_enablement.mjs --selftest
       - run: node scripts/check_payout_enablement.mjs
+      # AUDIT-R39: `worker_kyc` has two status vocabularies; the rules gate reads the one nothing
+      # writes. Both half-fixes are wrong, so the split is pinned rather than quietly renamed.
+      - run: node scripts/check_kyc_vocabulary.mjs --selftest
+      - run: node scripts/check_kyc_vocabulary.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:

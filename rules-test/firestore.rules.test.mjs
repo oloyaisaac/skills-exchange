@@ -84,6 +84,13 @@ test.beforeEach(async () => {
       assignedProviderId: null,
     }));
     await setDoc(doc(db, "users", OWNER), { fullName: "Owner", phoneNumber: "+256700000001" });
+    // AUDIT-R39: this seeds `kycStatus: 'APPROVED'` WITH RULES BYPASSED, which is a state NO writer
+    // in the repository can produce. The client is the only producer of `kycStatus`, and its creation
+    // rule requires `kycStatus != 'APPROVED'`; the admin review callable writes `status`, not
+    // `kycStatus`. So in production `isWorkerKycApproved()` is false for every account and the
+    // transitions behind it never fire. Seeding it here makes those transitions testable at all --
+    // which is exactly why the suite could not detect the split. The split is documented in
+    // firestore.rules and pinned by scripts/check_kyc_vocabulary.mjs.
     await setDoc(doc(db, "worker_kyc", OWNER), { kycStatus: "APPROVED" });
     await setDoc(doc(db, "worker_kyc", WORKER), { kycStatus: "APPROVED" });
     // F-4.2: the real field is `status` (the activation gate reads exactly that); the old fixture
