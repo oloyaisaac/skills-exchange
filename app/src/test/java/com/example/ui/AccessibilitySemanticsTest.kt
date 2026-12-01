@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -148,7 +149,13 @@ class AccessibilitySemanticsTest {
                 onDismiss = {}
             )
         }
-        compose.onNodeWithText("Rate ${job.assignedProviderName ?: "Worker"}").performClick()
+        // The sheet is a vertical scroll container. The rating button lives below the proof and
+        // payment sections, so on a Pixel-sized surface it is composed but off-screen, and
+        // `performClick` on an off-screen node does not open the dialog -- the click reported no
+        // error and the assertion then failed on the missing "1 star". Scroll it into view first.
+        compose.onNodeWithText("Rate ${job.assignedProviderName ?: "Worker"}")
+            .performScrollTo()
+            .performClick()
         // The stars are labelled 1..5 by contentDescription.
         for (star in 1..5) {
             compose.onNodeWithContentDescription("$star star")
