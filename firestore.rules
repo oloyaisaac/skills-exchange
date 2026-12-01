@@ -108,6 +108,15 @@ service cloud.firestore {
         .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted']);
     }
 
+    // AUDIT-R19: the create-side twin of the rule above. `create` has no prior document, so it cannot
+    // use a diff -- a brand-new account simply must not be born carrying one of these keys. Rules have
+    // no array constants, so the list is repeated; `scripts/check_rules_field_parity.mjs` fails the
+    // build if the two helpers ever diverge.
+    function createsPrivilegedUserFields() {
+      return request.resource.data.keys()
+        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted']);
+    }
+
     // SEC-006: Rules for worker_kyc collection
     match /worker_kyc/{userId} {
       allow read: if isDocOwner(userId) || isAdmin();
@@ -415,7 +424,17 @@ service cloud.firestore {
       // Admin SDK (rules bypassed) and admin clients carry the `admin` custom claim
       // (see isAdmin()); no client needs another user's private account document.
       allow read: if isDocOwner(userId) || isAdmin();
-      allow create: if isDocOwner(userId);
+      // AUDIT-R19 (Admin): `create` used to be owner-only with NO field restriction, so a brand-new
+      // account could be created already carrying `workerKycStatus: "APPROVED"`,
+      // `isWorkerActivated: true` or `admin: true` -- a privilege claim the `update` rule explicitly
+      // forbids. Nothing currently trusts those document fields for authorisation (every admin gate
+      // uses the `admin` custom claim, and KYC decisions are read from `worker_kyc`), so this was not
+      // exploitable -- but the asymmetry is a trap for the next feature that reads them. Client
+      // writers (`FirebaseService.saveUserIdentity`) never set these fields, so this costs nothing.
+      //
+      // Reuses the top-level `createsPrivilegedUserFields()` helper, whose field list is shared with
+      // `touchesPrivilegedUserFields()` so create and update cannot drift apart.
+      allow create: if isDocOwner(userId) && !createsPrivilegedUserFields();
       // REG-002 / SEC-006: owner-managed profile fields, but the verification and
       // activation decisions are admin-owned. A worker can never flip their own
       // workerKycStatus / isWorkerActivated / admin flag through a profile write.

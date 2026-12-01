@@ -354,6 +354,33 @@ test("nobody can grant themselves a privileged flag", async () => {
   await assertFails(updateDoc(doc(db, "users", OWNER), { workerKycStatus: "APPROVED" }));
 });
 
+// AUDIT-R19 (Admin): `create` was owner-only with no field restriction, so the very first write of a
+// brand-new account could carry a privileged flag that `update` would refuse. Same five fields.
+test("a brand-new account cannot be created with privileged flags already set", async () => {
+  for (const userId of ["newbie_admin", "newbie_kyc", "newbie_activated", "newbie_training"]) {
+    const db = as(userId, freshAuth());
+    const privileged = {
+      newbie_admin: { admin: true },
+      newbie_kyc: { workerKycStatus: "APPROVED" },
+      newbie_activated: { isWorkerActivated: true },
+      newbie_training: { trainingCompleted: true },
+    }[userId];
+    await assertFails(
+      setDoc(doc(db, "users", userId), { fullName: "New", phoneNumber: "+256700000009", ...privileged })
+    );
+    // The ordinary sign-up document (exactly what `saveUserIdentity` writes) still succeeds.
+    await assertSucceeds(
+      setDoc(doc(db, "users", userId), {
+        uid: userId,
+        fullName: "New",
+        phoneNumber: "+256700000009",
+        district: "Kampala",
+        initialRole: "CLIENT",
+      })
+    );
+  }
+});
+
 test("notifications are server-written; owners may only mark them read", async () => {
   const db = as(OWNER, freshAuth());
   await assertFails(setDoc(doc(db, "notifications", "forged"), { userId: OWNER, body: "x" }));

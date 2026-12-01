@@ -833,6 +833,25 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
  * R08-P2-01: the release DISBURSES. The provider is asked before the job is marked released, so a
  * provider failure leaves the escrow funded instead of reporting a payment that never happened.
  */
+  /**
+ * AUDIT-R19/R17: resolve a worker's mobile-money number from `users/{uid}`.
+ *
+ * The client's only writer of that document (`FirebaseService.saveUserIdentity`) persists the field
+ * as `phoneNumber`. Nothing in the tree ever writes a top-level `momoNumber` or `phone` field -- but
+ * every payout path read only those two, so the lookup always came back empty and `decideEscrowRelease`
+ * rejected every release with "no valid mobile-money number on file". The seed provider rows
+ * (`service_providers.momoNumber`) are a different collection and were never the source here.
+ *
+ * `phoneNumber` is therefore the PRIMARY source; the legacy names stay as fallbacks for documents
+ * written by an older build. Ordering matters: a stale `phone` must not shadow the real `phoneNumber`.
+ */
+export function readWorkerMsisdn(doc: {
+  get: (field: string) => unknown;
+}): string {
+  const candidate = doc.get("phoneNumber") || doc.get("momoNumber") || doc.get("phone") || "";
+  return String(candidate).trim();
+}
+
 async function performEscrowRelease(
   jobId: string,
   workerId: string,
@@ -866,11 +885,9 @@ async function performEscrowRelease(
     );
   }
 
-  // REM-026: the amount and wallet are read server-side; the policy is shared with the tests.
+// REM-026: the amount and wallet are read server-side; the policy is shared with the tests.
   const workerDoc = await db.collection("users").doc(workerId).get();
-  const workerMomoNumber = String(
-    workerDoc.get("momoNumber") || workerDoc.get("phone") || ""
-  ).trim();
+  const workerMomoNumber = readWorkerMsisdn(workerDoc);
   const decision = decideEscrowRelease(jobData, workerId, workerMomoNumber);
   if (decision.kind === "ALREADY_RELEASED") {
     return {
@@ -3662,9 +3679,7 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
 
     // The payee is the worker on the job record, never a number supplied by the caller.
     const workerDoc = await db.collection("users").doc(decision.workerUid).get();
-    const workerMomoNumber = String(
-      workerDoc.get("momoNumber") || workerDoc.get("phone") || ""
-    ).trim();
+    const workerMomoNumber = readWorkerMsisdn(workerDoc);
     if (!workerMomoNumber) {
       throw new functions.https.HttpsError(
         "failed-precondition",

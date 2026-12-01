@@ -254,6 +254,8 @@ jobs:
       # R04/VC-06: money has one representation per role, read from the exported Room schema.
       - run: node scripts/check_money_representation.mjs --selftest
       - run: node scripts/check_money_representation.mjs
+      # AUDIT-R19: the create/update privileged-field guards in firestore.rules must not drift.
+      - run: node scripts/check_rules_field_parity.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:

@@ -92,3 +92,45 @@ test("release refuses fractional and unsafe legacy money amounts", () => {
   }
   assert.equal(decideEscrowRelease(job({ laborTotal: 25005 }), "worker_1", "+256700000001").amount, 25005);
 });
+
+// AUDIT-R19: the real client writes `users/{uid}.phoneNumber` (FirebaseService.saveUserIdentity).
+// Nothing writes a top-level `momoNumber`/`phone`. The payout lookup read only those two names, so it
+// returned "" and every release was rejected -- while the emulator tests stayed green because they
+// seeded the fields the client never writes.
+import { readWorkerMsisdn } from "../lib/index.js";
+
+const fakeDoc = (fields) => ({ get: (k) => fields[k] });
+
+test("readWorkerMsisdn finds the field the client actually writes (phoneNumber)", () => {
+  assert.equal(readWorkerMsisdn(fakeDoc({ phoneNumber: "+256700000000" })), "+256700000000");
+});
+
+test("readWorkerMsisdn trims and prefers phoneNumber over a stale legacy phone", () => {
+  assert.equal(
+    readWorkerMsisdn(fakeDoc({ phoneNumber: " +256700000001 ", phone: "+256799999999" })),
+    "+256700000001"
+  );
+});
+
+test("readWorkerMsisdn still accepts legacy momoNumber/phone documents", () => {
+  assert.equal(readWorkerMsisdn(fakeDoc({ momoNumber: "+256700000002" })), "+256700000002");
+  assert.equal(readWorkerMsisdn(fakeDoc({ phone: "+256700000003" })), "+256700000003");
+});
+
+test("readWorkerMsisdn returns empty for an account with no number on file", () => {
+  assert.equal(readWorkerMsisdn(fakeDoc({})), "");
+  assert.equal(readWorkerMsisdn(fakeDoc({ phoneNumber: "   " })), "");
+});
+
+test("a phoneNumber-only account passes the release policy (the production shape)", () => {
+  const scheduled = {
+    status: "COMPLETED",
+    escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    assignedProviderUid: "worker_1",
+    laborTotal: 60_000,
+  };
+  const msisdn = readWorkerMsisdn(fakeDoc({ phoneNumber: "+256700000000" }));
+  const decision = decideEscrowRelease(scheduled, "worker_1", msisdn);
+  assert.equal(decision.kind, "RELEASE");
+  assert.equal(decision.amount, 60_000);
+});
