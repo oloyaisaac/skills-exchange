@@ -218,25 +218,35 @@ test("the owner cannot forge payment received: FUNDS_LOCKED_IN_ESCROW is denied"
 // and local/server state silently diverged.
 test("QUOTED can advance to ACCEPTED_FUNDED so hiring a selected worker is mirrored", async () => {
   const db = as(OWNER, freshAuth());
+  // A job can only be CREATED as REQUESTED (the create rule says so), so reach QUOTED the way the
+  // product does: create, then let the owner move it one edge.
   await setDoc(doc(db, "jobs", "job_quoted"), baseJob({
-    status: "QUOTED",
+    status: "REQUESTED",
     escrowStatus: "QUOTE_PENDING",
     budget: 50000,
     grandTotal: 55000,
   }));
+  await assertSucceeds(
+    updateDoc(doc(db, "jobs", "job_quoted"), { status: "QUOTED", escrowStatus: "QUOTE_PENDING" })
+  );
+  // The edge the bug blocked: hiring the selected worker.
   await assertSucceeds(
     updateDoc(doc(db, "jobs", "job_quoted"), { status: "ACCEPTED_FUNDED", escrowStatus: "QUOTE_PENDING" })
   );
 });
 
 test("a QUOTED job still cannot be advanced by anyone but its owner", async () => {
+  // Seed via the rules-admin context: the create rule pins status to REQUESTED, and an unrelated
+  // account cannot move the job to QUOTED either.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "jobs", "job_quoted_2"), baseJob({
+      status: "QUOTED",
+      escrowStatus: "QUOTE_PENDING",
+      budget: 50000,
+      grandTotal: 55000,
+    }));
+  });
   const db = as(STRANGER, freshAuth());
-  await setDoc(doc(db, "jobs", "job_quoted_2"), baseJob({
-    status: "QUOTED",
-    escrowStatus: "QUOTE_PENDING",
-    budget: 50000,
-    grandTotal: 55000,
-  }));
   await assertFails(
     updateDoc(doc(db, "jobs", "job_quoted_2"), { status: "ACCEPTED_FUNDED", escrowStatus: "QUOTE_PENDING" })
   );
