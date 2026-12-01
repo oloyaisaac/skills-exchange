@@ -1091,7 +1091,7 @@ class SkillsExchangeRepository(
         )
         db.chatMessageDao().insertMessage(msg)
 
-        firebaseService.sendChatMessage(jobId, authorUid, text = text)
+        firebaseService.sendChatMessage(jobId = jobId, senderId = authorUid, text = text)
         return true
     }
 

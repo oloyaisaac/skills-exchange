@@ -1435,7 +1435,7 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
-    suspend fun sendChatMessage(jobId: String, senderId: String, senderName: String, text: String) {
+    suspend fun sendChatMessage(jobId: String, senderId: String, text: String) {
         val db = firestore ?: return
         try {
             // AUDIT-R39: `senderName` and `isFromUser` used to be written here from the SENDER's
