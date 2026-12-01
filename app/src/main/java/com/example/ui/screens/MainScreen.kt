@@ -649,6 +649,14 @@ fun MainScreen(
         }
         EscrowAndProofSheet(
             job = liveJob,
+            // AUDIT-R39: the evidence and progress states belong to the assigned worker. The sheet
+            // renders from the job's status, so without this the resident was shown the worker's
+            // own buttons. Identity is the authenticated profile's id, matching the comparison the
+            // repository now enforces.
+            canClaimWorkProgress = currentUserProfile?.id?.let { viewer ->
+                viewer.isNotBlank() &&
+                    (viewer == liveJob.assignedProviderUid || viewer == liveJob.assignedProviderId)
+            } ?: false,
             onUpdateEscrowStatus = { newEscrowStatus ->
                 viewModel.updateEscrowStatus(liveJob.id, newEscrowStatus)
             },

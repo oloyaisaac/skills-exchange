@@ -742,6 +742,30 @@ class SkillsExchangeRepository(
             Log.w("SkillsExchangeRepository", "Refused client-side release for $jobId")
             return
         }
+        // AUDIT-R39: worker-progress escrow states were writable by ANYONE holding the sheet, and
+        // `EscrowAndProofSheet` takes no role -- the owner sees the same "Begin Labor" and "Submit
+        // proof" buttons, because it renders from the status, not from who is looking. The status
+        // write immediately below has always been owner-gated; this one was not, so the resident
+        // could stamp "the worker has started" and "the worker submitted proof" on the worker's
+        // behalf. Locally that makes the job appear in job history (which filters on
+        // `escrowStatus == "RELEASED_TO_WORKER"`) and shows a proof-submitted badge for proof that
+        // nobody captured. The server boundary is correct -- `escrowTransitionAllowed()` permits
+        // these only for the assigned worker -- so the write was denied and then swallowed, which
+        // is the divergence pattern this codebase has fixed elsewhere rather than a data breach.
+        // The authorisation now matches the rule: these two states are the worker's to claim.
+        if (newEscrowStatus == "WORK_IN_PROGRESS" || newEscrowStatus == "PROOF_SUBMITTED") {
+            val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
+            val job = db.jobPostDao().getJobById(jobId)
+            val workerUid = job?.assignedProviderUid
+                ?: job?.assignedProviderId
+            if (actorUid == null || workerUid == null || actorUid != workerUid) {
+                Log.w(
+                    "SkillsExchangeRepository",
+                    "Refused $newEscrowStatus for $jobId: only the assigned worker may claim it"
+                )
+                return
+            }
+        }
         db.jobPostDao().updateEscrowStatus(jobId, newEscrowStatus)
 
         val notificationMsg = when (newEscrowStatus) {
