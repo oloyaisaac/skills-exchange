@@ -267,6 +267,8 @@ jobs:
       - run: node scripts/check_logout_clears_account_tables.mjs
       # AUDIT-R23: session revocation must be persisted AND enforced where money moves.
       - run: node scripts/check_revocation_enforced.mjs
+      # AUDIT-R24: every mutating admin callable must leave an attributable audit record.
+      - run: node scripts/check_admin_audit_written.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:

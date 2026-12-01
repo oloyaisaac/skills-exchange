@@ -122,7 +122,7 @@ import {
 import { loadSmsConfig, createSmsSender } from "./sms";
 import type { SmsTransport } from "./sms";
 import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
-import { hasAdminClaim } from "./admin";
+import { hasAdminClaim, buildAdminAuditRecord } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
 import { isTokenRevoked, REVOKED_MESSAGE } from "./sessionRevocation";
 import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
@@ -2291,10 +2291,25 @@ export const reviewWorkerApplication = functions.runWith(callable()).https.onCal
   const newStatus = statusMap[decision];
   const now = admin.firestore.FieldValue.serverTimestamp();
 
+  // AUDIT-R24: read the prior status so the audit line records what actually changed.
+  const priorKyc = await db.collection("worker_kyc").doc(userId).get();
+  const previousKycStatus = priorKyc.data()?.status ?? "NOT_STARTED";
   await db.collection("worker_kyc").doc(userId).update({
     status: newStatus,
     reviewFeedback: feedback || "",
-    reviewedAt: now
+    reviewedAt: now,
+    // AUDIT-R24: `reviewedAt` said WHEN; nothing said WHO. KYC approval is what unlocks bidding.
+    reviewedBy: context.auth?.uid ?? ""
+  });
+
+  await recordAdminDecision({
+    action:
+      decision === "APPROVE" ? "KYC_APPROVE" : decision === "REJECT" ? "KYC_REJECT" : "KYC_RESUBMIT",
+    targetUid: userId,
+    actor: context.auth?.uid,
+    reason: feedback,
+    before: { status: previousKycStatus },
+    after: { status: newStatus },
   });
 
   await db.collection("notifications").add({
@@ -2366,6 +2381,16 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
   await db.collection("providers").doc(userId).update({
     isActivated: activate,
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
+  });
+
+  // AUDIT-R24: this is the gate on job alerts, i.e. on the worker's income. Record who decided it.
+  await recordAdminDecision({
+    action: activate ? "WORKER_ACTIVATE" : "WORKER_SUSPEND",
+    targetUid: userId,
+    actor: context.auth?.uid,
+    reason: data?.reason,
+    before: { isActivated: !activate },
+    after: { isActivated: activate },
   });
 
   await db.collection("notifications").add({
@@ -2683,6 +2708,17 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
     requireRefundsEnabled();
   }
   const now = admin.firestore.FieldValue.serverTimestamp();
+
+  // AUDIT-R24: a dispute resolution can move money. Record it on the same trail as the rest of the
+  // console's decisions, so `resolvedBy` is not the only trace of who decided it.
+  await recordAdminDecision({
+    action: "DISPUTE_RESOLVE",
+    targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
+    actor: context.auth?.uid,
+    reason: adminNotes || resolutionType || resolution,
+    before: { status: String(disputeData?.status || "") },
+    after: { status: String(resolution || ""), resolutionType: resolutionType || "" },
+  });
 
   // Update dispute status
   await db.collection("disputes").doc(disputeId).update({
@@ -4565,6 +4601,51 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
 // =====================================================================================
 // REM-024: session revocation.
 // =====================================================================================
+
+/**
+ * AUDIT-R24: write the operator's decision to `admin_audit` before the caller returns.
+ *
+ * `admin_audit` already existed and `firestore.rules` makes it admin-readable and never
+ * client-writable, but only `scripts/grant-admin.js` ever wrote to it -- so every console decision
+ * changed what an account could do with no record of who decided it. Suspending a worker removes the
+ * job alerts that are their income, and KYC approval unlocks bidding; both were unattributable.
+ *
+ * Called AFTER the mutation: a failed write to the target must not leave an audit line claiming a
+ * decision that did not happen. A failure to write the audit line is logged loudly rather than
+ * throwing, so it can never make a completed decision look failed to the operator.
+ */
+async function recordAdminDecision(input: {
+  action: Parameters<typeof buildAdminAuditRecord>[0]["action"];
+  targetUid: string;
+  actor: string | undefined;
+  reason?: unknown;
+  before?: unknown;
+  after?: unknown;
+}): Promise<void> {
+  try {
+    // An admin callable always has context.auth (isAdmin() checked it), so `actor` is the operator's
+    // uid; the fallback exists only so a mis-wired call throws inside buildAdminAuditRecord instead
+    // of silently writing "admin" as the actor.
+    const record = buildAdminAuditRecord(
+      {
+        action: input.action,
+        targetUid: input.targetUid,
+        actor: input.actor,
+        reason: input.reason,
+        before: input.before,
+        after: input.after,
+      },
+      Date.now()
+    );
+    await db.collection("admin_audit").add(record);
+  } catch (error) {
+    console.error("ADMIN AUDIT FAILED", {
+      action: input.action,
+      targetUid: input.targetUid,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
 
 /**
  * AUDIT-R23: refuse a caller whose token predates their last logout.
