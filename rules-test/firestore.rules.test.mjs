@@ -84,6 +84,13 @@ test.beforeEach(async () => {
       assignedProviderId: null,
     }));
     await setDoc(doc(db, "users", OWNER), { fullName: "Owner", phoneNumber: "+256700000001" });
+    // AUDIT-R39: this seeds `kycStatus: 'APPROVED'` WITH RULES BYPASSED, which is a state NO writer
+    // in the repository can produce. The client is the only producer of `kycStatus`, and its creation
+    // rule requires `kycStatus != 'APPROVED'`; the admin review callable writes `status`, not
+    // `kycStatus`. So in production `isWorkerKycApproved()` is false for every account and the
+    // transitions behind it never fire. Seeding it here makes those transitions testable at all --
+    // which is exactly why the suite could not detect the split. The split is documented in
+    // firestore.rules and pinned by scripts/check_kyc_vocabulary.mjs.
     await setDoc(doc(db, "worker_kyc", OWNER), { kycStatus: "APPROVED" });
     await setDoc(doc(db, "worker_kyc", WORKER), { kycStatus: "APPROVED" });
     // F-4.2: the real field is `status` (the activation gate reads exactly that); the old fixture
@@ -109,7 +116,12 @@ test.beforeEach(async () => {
     await setDoc(doc(db, "reconciliation_reports", "r1"), { checked: 1 });
     await setDoc(doc(db, "reconciliation_cases", "case1"), { status: "AWAITING_EVIDENCE", openedBy: ADMIN });
     await setDoc(doc(db, "reconciliation_cases", "case1", "evidence_fingerprints", "e1"), { sha256: "a".repeat(64) });
-    await setDoc(doc(db, "jobs", JOB, "messages", "m1"), { senderId: OWNER, senderName: "Owner", body: "hi" });
+    // AUDIT-R39: the payload mirrors `FirebaseService.sendChatMessage`, which writes `text` (not
+    // `body`) plus `timestamp` and `jobId`. A seed using a field the app never writes tests a
+    // document shape that does not exist.
+    await setDoc(doc(db, "jobs", JOB, "messages", "m1"), {
+      senderId: OWNER, senderName: "Owner", text: "hi", jobId: JOB, timestamp: 1,
+    });
     // AUDIT-R35: these four collections carried real access rules and appeared in no test at all.
     await setDoc(doc(db, "disputes", "d1"), {
       jobId: JOB, reportedBy: OWNER, reportedUserId: WORKER, status: "OPEN",
@@ -184,6 +196,28 @@ test("chat messages are readable only by a job participant or the author", async
   await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "jobs", JOB, "messages", "m1")));
   await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "jobs", JOB, "messages", "m1")));
   await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "jobs", JOB, "messages", "m1")));
+});
+
+test("a chat message is append-only: the author cannot rewrite it or move it", async () => {
+  // AUDIT-R39: `update` was granted to the author with only `senderId` pinned. That let an author
+  // rewrite the words after the other party had read them, and — because `update` cannot change
+  // which document a write targets but CAN change a field the rules compare — move the message to
+  // another `jobId`, where a different set of participants could read it. Nothing in this repo
+  // updates a message, so the grant was dead code that widened the attack surface.
+  await assertFails(updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB, "messages", "m1"), { text: "rewritten" }));
+  await assertFails(updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB, "messages", "m1"), { jobId: JOB_LIVE }));
+  // Not even a participant who is not the author.
+  await assertFails(updateDoc(doc(as(WORKER, freshAuth()), "jobs", JOB, "messages", "m1"), { text: "x" }));
+  // Not an admin either: the conversation is evidence, and an operator must not be able to edit it.
+  await assertFails(updateDoc(doc(as(ADMIN, adminAuth()), "jobs", JOB, "messages", "m1"), { text: "x" }));
+});
+
+test("a chat message cannot be deleted, by anyone", async () => {
+  // Deletion would destroy the record the other party is relying on. The `delete: if false` was
+  // already correct; it simply had no test, so a future edit could have removed it silently.
+  await assertFails(deleteDoc(doc(as(OWNER, freshAuth()), "jobs", JOB, "messages", "m1")));
+  await assertFails(deleteDoc(doc(as(WORKER, freshAuth()), "jobs", JOB, "messages", "m1")));
+  await assertFails(deleteDoc(doc(as(ADMIN, adminAuth()), "jobs", JOB, "messages", "m1")));
 });
 
 test("account documents, notifications and the money ledger are owner-scoped", async () => {
@@ -471,7 +505,7 @@ test("the MoMo ledger cannot be written by a client", async () => {
 test("a chat message cannot be posted as another account", async () => {
   const db = as(STRANGER, freshAuth());
   await assertFails(
-    setDoc(doc(db, "jobs", JOB, "messages", "forged"), { senderId: OWNER, senderName: "Owner", body: "x" })
+    setDoc(doc(db, "jobs", JOB, "messages", "forged"), { senderId: OWNER, senderName: "Owner", text: "x" })
   );
 });
 
@@ -842,6 +876,42 @@ test("a provider may still create their own plain catalogue row", async () => {
   );
 });
 
+test("a worker cannot set their own reputation", async () => {
+  // AUDIT-R39: `rating` and `completedJobsCount` were in the self-editable allowlist, and nothing
+  // on the server writes either -- `syncProviderToFirestore` runs on the worker's own device. Every
+  // screen that shows a provider reads `rating`, so a modified client could award itself 5.0 stars.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { rating: 5.0 })
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { completedJobsCount: 9999 })
+  );
+  // Not smuggled alongside a legitimate edit: the diff is checked, not the document.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { bio: "Fifteen years", rating: 5.0 })
+  );
+});
+
+test("a provider cannot be created with a reputation already attached", async () => {
+  // A brand-new row claiming 5.0 stars and a job history it never had.
+  await assertFails(
+    setDoc(doc(as(STRANGER), "providers", STRANGER), {
+      id: STRANGER,
+      name: "New Worker",
+      rating: 5.0,
+      completedJobsCount: 500,
+    })
+  );
+});
+
+test("an admin may still correct a reputation derived from the ratings", async () => {
+  // The Admin SDK bypasses these rules, so a function-written aggregate is unaffected; this checks
+  // the admin-claim client path that the dispute console uses is not accidentally narrowed.
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "providers", WORKER), { rating: 4.2 })
+  );
+});
+
 test("one provider cannot edit another provider's row", async () => {
   await assertFails(
     updateDoc(doc(as(WORKER), "providers", OWNER), { name: "Hijacked" })
@@ -867,8 +937,10 @@ test("a merged catalogue sync leaves the server-owned fields untouched", async (
       category: "PLUMBING",
       neighborhood: "Kawempe",
       hourlyRate: 30000,
-      rating: 4.8,
-      completedJobsCount: 12,
+      // AUDIT-R39: `rating` and `completedJobsCount` are deliberately NOT here any more. They were
+      // in the allowlist and in the mirror, which is exactly how a worker could set their own
+      // reputation; the client no longer sends them and this rule no longer accepts them. This
+      // fixture has to describe the payload the app sends TODAY or it tests a sync that cannot run.
       isVerifiedResident: true,
       bio: "Fifteen years",
       skillsCsv: "Plumbing",

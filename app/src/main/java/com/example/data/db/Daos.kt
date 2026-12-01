@@ -481,6 +481,22 @@ interface UserProfileDao {
     @Query("SELECT * FROM user_profiles WHERE id = :uid LIMIT 1")
     fun getCurrentUserById(uid: String): Flow<UserProfileEntity?>
 
+    /**
+     * AUDIT-R39: a chat bubble needs the author's display name for an author who is not the
+     * reader, and a `Flow` is the wrong shape for that inside a per-emission mapping loop. This is
+     * a one-shot read by the same authoritative key; it returns null rather than another row when
+     * the uid has no local profile, so the caller degrades to a nameless bubble instead of
+     * mislabelling the message.
+     */
+    @Query(
+        "SELECT id, phoneNumber, fullName, district, initialRole, currentActiveMode, workerKycStatus, " +
+            "isWorkerActivated, trainingCompleted, nationalIdNumber, additionalSkillsCsv, avatarUrl, " +
+            "backupContactName, backupContactPhone, momoNumber, momoProvider, walletBalanceDisplay, " +
+            "isOnboardingCompleted, createdAtTimestamp, updatedAtTimestamp " +
+            "FROM user_profiles WHERE id = :uid LIMIT 1"
+    )
+    suspend fun getUserProfileByIdOnce(uid: String): UserProfileEntity?
+
     // SQLite REPLACE deletes the old profile before inserting it, cascading into the wallet
     // ledger, quarantine and recovery tables. Insert or update by primary key without deletion.
     @Insert(onConflict = OnConflictStrategy.IGNORE)

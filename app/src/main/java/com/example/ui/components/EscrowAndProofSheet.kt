@@ -50,6 +50,19 @@ val AirtelRed = Color(0xFFE21833)
 @Composable
 fun EscrowAndProofSheet(
     job: JobPostEntity,
+    /**
+     * AUDIT-R39: whether the VIEWER is the assigned worker, and therefore the only party entitled
+     * to claim `WORK_IN_PROGRESS` or `PROOF_SUBMITTED`.
+     *
+     * This sheet renders from `job.escrowStatus` and knows nothing about who is looking, so the
+     * resident used to see the worker's own "Begin Labor" and "Submit Proof" buttons and could
+     * press them: the local row recorded work and evidence that nobody produced, and the server
+     * (whose rule reserves both states for the assignee) denied the mirror. The repository now
+     * refuses the write regardless; this flag means the buttons are not offered in the first
+     * place. Defaulted to `false` so a caller that has not been updated shows nothing rather than
+     * everything.
+     */
+    canClaimWorkProgress: Boolean = false,
     onUpdateEscrowStatus: (String) -> Unit,
     onUpdatePhotos: (beforeUrl: String?, afterUrl: String?) -> Unit,
     onRequestEmergencyAddon: (amount: Double, reason: String) -> Unit,
@@ -1118,13 +1131,15 @@ fun EscrowAndProofSheet(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = { onUpdateEscrowStatus("WORK_IN_PROGRESS") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
-                    ) {
-                        Text(text = "Begin Labor (Start Work in Progress)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    if (canClaimWorkProgress) {
+                        Button(
+                            onClick = { onUpdateEscrowStatus("WORK_IN_PROGRESS") },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
+                        ) {
+                            Text(text = "Begin Labor (Start Work in Progress)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
 
@@ -1152,19 +1167,22 @@ fun EscrowAndProofSheet(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    Button(
-                        onClick = { onUpdateEscrowStatus("WORK_IN_PROGRESS") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
-                    ) {
-                        Text(text = "Begin Labor (Start Work in Progress)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    if (canClaimWorkProgress) {
+                        Button(
+                            onClick = { onUpdateEscrowStatus("WORK_IN_PROGRESS") },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
+                        ) {
+                            Text(text = "Begin Labor (Start Work in Progress)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
 
                 "WORK_IN_PROGRESS" -> {
                     val canSubmitProof = afterPhoto.isNotBlank()
 
+                    if (canClaimWorkProgress) {
                     Button(
                         onClick = {
                             if (canSubmitProof) {
@@ -1196,6 +1214,7 @@ fun EscrowAndProofSheet(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(top = 4.dp)
                         )
+                    }
                     }
                 }
 

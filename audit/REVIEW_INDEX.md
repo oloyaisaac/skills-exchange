@@ -23,12 +23,12 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 11 | Job Lifecycle and Status Management | **REPORT VERIFIED** | `audit/REVIEWER_11.md` |
 | 12 | Booking and Scheduling | NOT STARTED | — |
 | 13 | Location and Mapping | NOT STARTED | — |
-| 14 | Photos and File Uploads | NOT STARTED | — |
-| 15 | Messaging and Communication | NOT STARTED | — |
-| 16 | Notifications | NOT STARTED | — |
-| 17 | Payments and Financial Transactions | NOT STARTED | — |
-| 18 | Escrow and Job Completion Protection | NOT STARTED | — |
-| 19 | Reviews and Ratings | NOT STARTED | — |
+| 14 | Photos and File Uploads | INVESTIGATION COMPLETE | `docs/qa/UPLOADS.md` |
+| 15 | Messaging and Communication | **REPORT VERIFIED** | `audit/REVIEWER_11.md` (R39 chat work) |
+| 16 | Notifications | INVESTIGATION COMPLETE | `docs/qa/NOTIFICATIONS.md` |
+| 17 | Payments and Financial Transactions | **REPORT VERIFIED** | `audit/REVIEWER_17.md` |
+| 18 | Escrow and Job Completion Protection | **REPORT VERIFIED** | `audit/REVIEWER_18.md` |
+| 19 | Reviews and Ratings | **REPORT VERIFIED** | `audit/REVIEWER_19.md` |
 | 20 | Admin System | NOT STARTED | — |
 | 21 | Database and Data Integrity | NOT STARTED | — |
 | 22 | Firebase and Backend Architecture | NOT STARTED | — |

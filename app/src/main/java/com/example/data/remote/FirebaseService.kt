@@ -975,8 +975,12 @@ class FirebaseService(private val context: Context? = null) {
                 "category" to provider.category,
                 "neighborhood" to provider.neighborhood,
                 "hourlyRate" to provider.hourlyRate,
-                "rating" to provider.rating,
-                "completedJobsCount" to provider.completedJobsCount,
+                // AUDIT-R39: `rating` and `completedJobsCount` are deliberately NOT mirrored. The
+                // worker's own device was the only writer of both, so a modified client could set
+                // its own reputation, and every screen that shows a provider reads this field.
+                // firestore.rules now refuses them from a client; withholding them here means the
+                // merged write stays accepted instead of being rejected wholesale. Reputation is
+                // maintained server-side (`worker_stats` from `submitRating`).
                 "isVerifiedResident" to provider.isVerifiedResident,
                 "bio" to provider.bio,
                 "skillsCsv" to provider.skillsCsv
@@ -1096,6 +1100,15 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     suspend fun uploadKycDocument(userId: String, docType: String, fileBytes: ByteArray): String? {
+        // AUDIT-R39: this was the last upload in the class with no authentication check at all --
+        // no uid test, no size bound, no content-type test. `storage.rules` still refuses a write
+        // to another user's prefix, so nothing could be exfiltrated; the defect is that an
+        // unauthenticated or cross-account call reached Storage and came back as a generic
+        // exception instead of the `null` every caller is written to handle. Matches its four
+        // siblings now: the uid must be present and must be the user whose prefix is written.
+        val uid = auth?.currentUser?.uid
+        if (uid == null || uid.isBlank() || uid != userId) return null
+        if (docType.isBlank()) return null
         val storageInstance = storage ?: return null
         return try {
             val fileName = "${docType}_${System.currentTimeMillis()}.jpg"
@@ -1109,12 +1122,23 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     suspend fun uploadQualificationEvidence(userId: String, evidenceType: String, fileBytes: ByteArray? = null, videoUrl: String? = null): String? {
+        // AUDIT-R39: like `uploadKycDocument`, this trusted its caller for identity. The ViewModel
+        // does resolve the uid from FirebaseAuth, so no rule was bypassed -- but an upload helper
+        // must not depend on every future caller being as careful, which is precisely the bug the
+        // guarantor upload had. All five uploads in this class now check the same thing.
+        val uid = auth?.currentUser?.uid
+        if (uid == null || uid.isBlank() || uid != userId) return null
         val storageInstance = storage ?: return null
         return try {
             val path = when (evidenceType) {
                 "VIDEO" -> {
+                    // AUDIT-R39: this branch returned a GENERATED storage path without uploading
+                    // anything, so the caller persisted a path pointing at no object --
+                    // qualification evidence that looks submitted and can never be opened. The
+                    // video is a link the worker hosts elsewhere; nothing belongs in Storage.
+                    // Returning null stops the caller rather than handing it a path that lies.
                     if (videoUrl.isNullOrBlank()) return null
-                    "users/$userId/certificates/video_${System.currentTimeMillis()}"
+                    return null
                 }
                 else -> {
                     if (fileBytes == null) return null
@@ -1276,6 +1300,13 @@ class FirebaseService(private val context: Context? = null) {
     suspend fun uploadGuarantorPhoto(workerId: String, slot: String, photoUri: Uri): String? {
         if (workerId.isBlank() || photoUri.toString().isBlank()) return null
         if (slot !in GuarantorValidators.PHOTO_SLOTS) return null
+        // AUDIT-R39: every sibling upload in this class checks who is doing the uploading;
+        // this one did not. `storage.rules` already refuses a write to another user's prefix,
+        // so nothing could be stolen with it -- the failure mode was a generic exception from
+        // the storage layer instead of the fail-closed `null` the caller expects. Same shape as
+        // `uploadProfilePhoto`: a uid must be present AND be this worker's.
+        val uid = auth?.currentUser?.uid
+        if (uid == null || uid.isBlank() || uid != workerId) return null
         val storageInstance = storage ?: return null
         return try {
             val storageRef = storageInstance.reference
@@ -1404,14 +1435,22 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
-    suspend fun sendChatMessage(jobId: String, senderId: String, senderName: String, text: String, isFromUser: Boolean) {
+    suspend fun sendChatMessage(jobId: String, senderId: String, text: String) {
         val db = firestore ?: return
         try {
+            // AUDIT-R39: `senderName` and `isFromUser` used to be written here from the SENDER's
+            // point of view and then rendered verbatim on the RECEIVER's screen. The name sent was
+            // the literal string "You (<district>)", and every message was written with
+            // `isFromUser = true`, so the other party opened a thread in which every bubble -- both
+            // sides -- was labelled "You" and aligned to their own right edge. A message cannot
+            // carry a perspective; it carries an author. The author is `senderId`, the UI decides
+            // which side a bubble sits on by comparing that against the reader, and the display name
+            // is resolved from the sender's profile at render time rather than trusted from the
+            // payload. Neither field is written any more.
+            require(senderId.isNotBlank()) { "a message needs an authoritative author" }
             val messageData = mapOf(
                 "senderId" to senderId,
-                "senderName" to senderName,
                 "text" to maskPhoneNumbers(text),
-                "isFromUser" to isFromUser,
                 "timestamp" to System.currentTimeMillis(),
                 "jobId" to jobId
             )

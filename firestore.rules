@@ -85,6 +85,28 @@ service cloud.firestore {
          resource.data.escrowStatus == 'QUOTE_PENDING');
     }
 
+    // AUDIT-R39: this predicate reads `kycStatus`, and NOTHING writes `kycStatus: 'APPROVED'`.
+    //
+    // `worker_kyc` has two vocabularies in one document. The client-submitted shape (the create
+    // rule's allowlist) carries `kycStatus`, and that rule explicitly forbids `'APPROVED'`. The
+    // admin review callable writes `status` instead (`kyc_review`, index.ts, `{ status: newStatus }`),
+    // and the activation gate reads `status` for exactly that reason. So `kycStatus` is frozen at
+    // whatever a worker submitted, and the only value that satisfies this predicate is one the
+    // creation rule refuses to accept.
+    //
+    // Consequence: this predicate is false for every account, so the transitions that depend on it
+    // -- ACCEPTED_FUNDED to IN_PROGRESS for the assigned worker, and the guarantor-submission
+    // create -- are unreachable. The rules suite never caught it because its fixture seeds
+    // `{ kycStatus: 'APPROVED' }` with rules bypassed: a value no writer in the repository produces.
+    // That is the same shape of defect as the `worker_training` fixture noted below, which had been
+    // asserting a gate on a field the writer never set.
+    //
+    // NOT changed here, deliberately. Making this predicate read `status` would silently ENABLE a
+    // transition that has never run in production, on a build where escrow collections and payouts
+    // are both switched off -- a behavioural change disguised as a rename. The correct fix is one
+    // KYC vocabulary across the client shape, the admin writer and this predicate, which is a
+    // migration rather than a rule edit. `scripts/check_kyc_vocabulary.mjs` pins the split so it
+    // cannot be forgotten and cannot be "fixed" by quietly editing one side.
     function isWorkerKycApproved() {
       return isAuthenticated() &&
         exists(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)) &&
@@ -526,17 +548,26 @@ service cloud.firestore {
       // appear as affected. `dispatchTopic` in particular is SERVER-OWNED: `jobAlertDispatch` reads
       // it to decide which SMS topic a worker's job alerts go to, so a worker writing it would
       // redirect dispatch. It must never be added here.
+      // AUDIT-R39: `rating` and `completedJobsCount` were in this allowlist, and NOTHING on the
+      // server writes them: `syncProviderToFirestore` is the only writer of either, and it runs on
+      // the worker's own device. So a worker could set their own reputation -- 5.0 stars and any
+      // job count they liked -- and every screen that shows a provider reads exactly this field
+      // (`ProviderCard`, `ProviderDetailSheet`, `InteractiveMapView`). The server's honest
+      // aggregate in `worker_stats` is computed by `submitRating` and read by nothing, which is why
+      // the fake field was the one on display. Reputation is now derived-only: the Admin SDK
+      // maintains it and a client may not touch it.
       function isProviderSelfEditable() {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'rating',
-           'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv']);
+          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate',
+           'isVerifiedResident', 'bio', 'skillsCsv']);
       }
       // A new row may not arrive pre-activated or pre-approved either: `isActivated`/`kycStatus`
       // are absent from the permitted set, so a create carrying them is refused by the same check.
+      // Same exclusion on create: a brand-new row must not arrive with a reputation it never earned.
       function isProviderSelfCreatable() {
         return request.resource.data.keys().hasOnly(
-          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'rating',
-           'completedJobsCount', 'isVerifiedResident', 'bio', 'skillsCsv']);
+          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate',
+           'isVerifiedResident', 'bio', 'skillsCsv']);
       }
       // An admin may change anything, including isActivated/kycStatus: `setWorkerActivationStatus`,
       // `resolveDispute` (WORKER_SUSPENDED) and the dispute console all write these from the client
@@ -666,9 +697,14 @@ service cloud.firestore {
           request.resource.data.senderName is string &&
           request.resource.data.jobId == jobId &&
           isJobParticipant(jobId);
-        allow update: if isAuthenticated() &&
-          resource.data.senderId == request.auth.uid &&
-          request.resource.data.senderId == resource.data.senderId;
+        // AUDIT-R39: `update` used to be granted to the author with only `senderId` pinned, so
+        // an author could rewrite `text` (or `body`) and even move the message to another
+        // `jobId`, after which any participant of the DESTINATION job could read it. Nothing in
+        // this repository updates a message: the client only ever `.add()`s one, and no Cloud
+        // Function writes here. The grant was therefore dead code that widened the attack surface
+        // if a future build grew an edit button. Chat is an audit trail, like `dispute` and
+        // `admin_audit`: it is append-only.
+        allow update: if false;
         allow delete: if false;
       }
     }
