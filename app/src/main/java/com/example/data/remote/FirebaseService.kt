@@ -1435,14 +1435,22 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
-    suspend fun sendChatMessage(jobId: String, senderId: String, senderName: String, text: String, isFromUser: Boolean) {
+    suspend fun sendChatMessage(jobId: String, senderId: String, senderName: String, text: String) {
         val db = firestore ?: return
         try {
+            // AUDIT-R39: `senderName` and `isFromUser` used to be written here from the SENDER's
+            // point of view and then rendered verbatim on the RECEIVER's screen. The name sent was
+            // the literal string "You (<district>)", and every message was written with
+            // `isFromUser = true`, so the other party opened a thread in which every bubble -- both
+            // sides -- was labelled "You" and aligned to their own right edge. A message cannot
+            // carry a perspective; it carries an author. The author is `senderId`, the UI decides
+            // which side a bubble sits on by comparing that against the reader, and the display name
+            // is resolved from the sender's profile at render time rather than trusted from the
+            // payload. Neither field is written any more.
+            require(senderId.isNotBlank()) { "a message needs an authoritative author" }
             val messageData = mapOf(
                 "senderId" to senderId,
-                "senderName" to senderName,
                 "text" to maskPhoneNumbers(text),
-                "isFromUser" to isFromUser,
                 "timestamp" to System.currentTimeMillis(),
                 "jobId" to jobId
             )

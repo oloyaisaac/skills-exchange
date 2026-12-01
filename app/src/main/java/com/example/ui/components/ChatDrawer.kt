@@ -170,7 +170,16 @@ fun ChatDrawer(
                             horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
                         ) {
                             Text(
-                                text = "${msg.senderName} • ${msg.timestampText}",
+                                // AUDIT-R39: the name is now resolved from the author's profile
+                                // and can legitimately be absent (a legacy message, or an author
+                                // with no local profile). Rendering the template anyway would put a
+                                // leading "• 14:32" under a nameless bubble, so the separator is
+                                // part of the conditional rather than the template.
+                                text = if (msg.senderName.isBlank()) {
+                                    msg.timestampText
+                                } else {
+                                    "${msg.senderName} • ${msg.timestampText}"
+                                },
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Slate500,

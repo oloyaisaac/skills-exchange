@@ -1067,8 +1067,6 @@ class SkillsExchangeRepository(
      */
     suspend fun sendChatMessage(
         jobId: String,
-        senderName: String,
-        isFromUser: Boolean,
         text: String
     ): Boolean {
         // F5: the ONLY acceptable author identity. Never the newest Room row, never a display
@@ -1076,21 +1074,24 @@ class SkillsExchangeRepository(
         val authorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
             ?: return false
 
+        // AUDIT-R39: the local row also stops carrying a perspective. `senderName` here was the
+        // sender's own "You (<district>)" label and `isFromUser` was the sender's `true`; the local
+        // copy is only ever read by the sender, so it was merely wrong rather than misleading --
+        // but it was the same two fields, and keeping them would keep the next reader guessing.
         val msg = ChatMessageEntity(
             id = newChatMessageId(),
             jobId = jobId,
             // F5: authoritative authorship (authenticated uid).
             senderId = authorUid,
-            // F5: DISPLAY-ONLY text — never an identity.
-            senderName = senderName,
-            isFromUser = isFromUser,
+            senderName = "",
+            isFromUser = false,
             message = text,
             timestampText = "Just now",
             isSystemNotification = false
         )
         db.chatMessageDao().insertMessage(msg)
 
-        firebaseService.sendChatMessage(jobId, authorUid, senderName, text, isFromUser)
+        firebaseService.sendChatMessage(jobId, authorUid, text = text)
         return true
     }
 
@@ -1112,15 +1113,41 @@ class SkillsExchangeRepository(
 
     fun getRealtimeChatMessages(jobId: String): Flow<List<ChatMessageEntity>> {
         return getFirestoreChatMessages(jobId).map { firestoreMessages ->
+            // AUDIT-R39: `isFromUser` and `senderName` are now derived HERE, for the reader, instead
+            // of being read back from the document. The stored values were whatever the sender
+            // meant: the name was the literal "You (<district>)" and `isFromUser` was always true,
+            // so the receiving party saw every bubble -- theirs and mine -- labelled "You" and
+            // aligned right. A stored message has an author, not a point of view; the point of view
+            // belongs to whoever is reading, which is this loop.
+            val readerUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
+            // Resolve each distinct other-author name ONCE per emission, not once per message: a
+            // 200-message thread between two people has one name to look up, not 200.
+            val authorNames = firestoreMessages
+                .mapNotNull { it["senderId"] as? String }
+                .filter { it.isNotBlank() && it != readerUid }
+                .distinct()
+                .associateWith { uid ->
+                    db.userProfileDao().getUserProfileByIdOnce(uid)?.fullName?.takeIf { it.isNotBlank() }
+                }
             firestoreMessages.mapNotNull { msg ->
                 val id = msg["docId"] as? String ?: "msg_${msg["timestamp"] ?: System.currentTimeMillis()}"
-                val senderName = msg["senderName"] as? String ?: "Unknown"
                 // C2-2 Fix #5 (F5): preserve the authenticated author through deserialization.
                 // Legacy documents have no `senderId` key, so this stays null = unknown author —
                 // it is NEVER back-filled from senderName, and a null never means "mine".
                 val senderId = msg["senderId"] as? String
                 val text = msg["text"] as? String ?: ""
-                val isFromUser = msg["isFromUser"] as? Boolean ?: false
+                // Fail closed: an unknown author is never "me". A legacy document with no senderId
+                // therefore renders on the left with no name, rather than claiming to be mine.
+                val isFromUser = readerUid != null && senderId == readerUid
+                // Display text only; it is never identity. `senderName` written by older builds is
+                // ignored on purpose -- it was the sender's own "You (<district>)" label, which is
+                // wrong on the other party's screen. A name that cannot be resolved degrades to a
+                // nameless bubble: never the uid, and never a label borrowed from another field.
+                val senderName = when {
+                    isFromUser -> "You"
+                    senderId == null -> ""
+                    else -> authorNames[senderId].orEmpty()
+                }
                 val timestamp = msg["timestamp"] as? Long ?: System.currentTimeMillis()
                 ChatMessageEntity(
                     id = id,

@@ -1344,13 +1344,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         if (messageText.isBlank()) return
         viewModelScope.launch {
             // C2-2 Fix #5 (F5): the repository fails closed when Firebase has no authenticated
-            // uid — nothing is written and nothing is sent. `senderName` stays display text.
-            repository.sendChatMessage(
-                jobId = jobId,
-                senderName = "You (${filterState.value.district})",
-                isFromUser = true,
-                text = messageText
-            )
+            // uid — nothing is written and nothing is sent.
+            //
+            // AUDIT-R39: this used to also pass a sender-side display label and a perspective flag
+            // (see the removed arguments in git history). Both were the SENDER's frame of reference,
+            // written to a document the OTHER party reads, where "You" and a right-aligned bubble
+            // describe somebody else.
+            // The author is the authenticated uid the repository already resolves; the view decides
+            // which side a bubble is on, and the name is looked up from the author's profile.
+            repository.sendChatMessage(jobId = jobId, text = messageText)
         }
     }
 
