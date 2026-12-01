@@ -175,7 +175,7 @@ import {
   triageMessage,
 } from "./reports";
 import type { ReportRecord, ReportStatus } from "./reports";
-import { applyRating, ratingDocumentId, reviewRating } from "./ratingsCore";
+import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
 import { decideRefund, buildRefundPayload } from "./refund";
 import { decideRefundStatus, applyRefundToEscrow } from "./refundStatus";
@@ -3302,6 +3302,31 @@ export const submitRating = functions.runWith(callable()).https.onCall(async (da
       { count: aggregate.count, sum: aggregate.sum, average: aggregate.average, updatedAt: now },
       { merge: true }
     );
+    // AUDIT-R39: mirror the aggregate onto the provider row every screen actually reads.
+    // `providers.rating` is what ProviderCard, ProviderDetailSheet and InteractiveMapView display,
+    // and until now the ONLY writer of it was `syncProviderToFirestore` running on the worker's own
+    // device -- so a worker could award themselves 5.0 stars, and this honest aggregate was written
+    // to `worker_stats` and read by nobody. The client no longer sends `rating` and the rules no
+    // longer accept it from a client; this is the path that sets it, from real ratings, server-side.
+    // `displayRating` (the rounding/validity helper already in ratingsCore) decides the shown number
+    // so the rule for "no ratings yet" lives in one place: null, not 0.0, which would read as a
+    // terrible score rather than an absent one.
+    const shown = displayRating({ count: aggregate.count, average: aggregate.average });
+    if (shown !== null) {
+      // `completedJobsCount` is written here as the number of ratings, which is NOT what its name
+      // says. That is deliberate and it is the lesser evil for now: ProviderCard renders the two
+      // fields as `4.9 (42)` -- the count immediately beside the stars, read as "from 42 reviews" --
+      // and `aggregate.count` is exactly that number. Writing the true completed-job count here
+      // instead would require a separate server-maintained counter, and leaving the field alone
+      // leaves the paired number frozen at whatever the worker last set locally. The rename to
+      // `ratingsCount` is the correct fix and is recorded as debt in docs/qa/RATINGS.md; a schema
+      // rename touches the Room entity and its migration chain, which is a change of its own.
+      transaction.set(
+        db.collection("providers").doc(subjectUid),
+        { rating: shown, completedJobsCount: aggregate.count },
+        { merge: true }
+      );
+    }
     return { average: aggregate.average, refused: null };
   });
 

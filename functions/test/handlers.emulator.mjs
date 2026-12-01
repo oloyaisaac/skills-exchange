@@ -889,6 +889,33 @@ test("a completed job is rated once and the aggregate is derived on the server",
   assert.equal(rating.fromUid, "resident_1");
   assert.equal(rating.toUid, "worker_1");
   assert.equal(rating.stars, 5);
+
+  // AUDIT-R39: the aggregate must reach `providers.rating`, because that -- not `worker_stats` --
+  // is the field ProviderCard, ProviderDetailSheet and InteractiveMapView render. Until this was
+  // wired up the honest aggregate was written and read by nobody, while the displayed number was
+  // whatever the worker's own device had last pushed.
+  const provider = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(provider.rating, 5, "the displayed rating comes from the real aggregate");
+  assert.equal(provider.completedJobsCount, 1, "paired count matches the number of ratings");
+});
+
+test("the mirrored rating is the rounded average, not the sum and not a client number", async () => {
+  // `displayRating` rounds to one decimal for display. Two 5s and a 4 average 4.666..., which the UI
+  // must show as 4.7. The point is that the number on the card is derived server-side, so a worker
+  // cannot nudge it.
+  await reset();
+  await seedCompletedJob();
+  await db.collection("providers").doc("worker_1").set({ name: "Worker", rating: 5.0 });
+  await db.collection("worker_stats").doc("worker_1").set({ count: 2, sum: 9, average: 4.5 });
+
+  await callable.submitRating({ jobId: "job_r1", subjectUid: "worker_1", stars: 5 }, RESIDENT);
+
+  const stats = (await db.collection("worker_stats").doc("worker_1").get()).data();
+  assert.equal(stats.count, 3);
+  assert.equal(stats.sum, 14);
+  const provider = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(provider.rating, 4.7, "14/3 rounds to one decimal for display");
+  assert.equal(provider.completedJobsCount, 3);
 });
 
 test("a second rating in the same direction is refused and changes no aggregate", async () => {

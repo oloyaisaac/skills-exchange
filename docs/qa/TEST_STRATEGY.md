@@ -13,7 +13,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 |---|---|---|---|---|---|
 | Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `cd functions && npm test` | **405** in 37 files | local + CI (`Backend build and tests`), count pinned to 405 in CI | yes |
 | Backend coverage floor | same files | `npm run test:coverage` | 405 | CI, same job | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **49** | CI (`Backend handler tests`), count pinned to 49 in CI | yes |
+| Callable handlers | `functions/test/handlers.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **50** | CI (`Backend handler tests`), count pinned to 50 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **76** | CI (`Firestore rules tests`), count pinned to 76 in CI | yes |
 | Storage rules | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
 | Android JVM + Robolectric + Compose | `app/src/test` (80 files) | `./gradlew :app:testDebugUnitTest` | measured per run (no pinned count) | CI (`Compile and unit tests`) | yes |
@@ -43,8 +43,8 @@ A gate is a command that fails the pull request. The following are blocking toda
 
 1. `functions`: install, `tsc` build, `npm test` (405), the same suite repeated three times with an
    identical pass count, and `npm run test:coverage` against the floors in §3.
-2. `functions-handlers`: the 49 handler tests on the Firestore emulator; the step asserts
-   `# pass 49` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
+2. `functions-handlers`: the 50 handler tests on the Firestore emulator; the step asserts
+   `# pass 50` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: 76 emulator tests asserted `# tests 76`, `# pass 76` and `# fail 0`, plus the static
    Storage-rules check. The count is pinned twice because the suite prints it twice; both pins are
    checked, because a guard that reads one of two tripwires cannot be right about the pair.
