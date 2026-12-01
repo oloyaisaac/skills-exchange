@@ -537,6 +537,21 @@ fun QuickRequestDrawer(
         else -> 0L
     }
 
+    // F-12.1: the review step said only "Scheduled: yes". The user had picked a date and a time from
+    // two pickers; the confirmation showed neither, so there was no way to notice a wrong day before
+    // posting. It now shows the moment that will be stored, in the device's own zone.
+    val scheduledDisplay: String = when {
+        scheduledAt <= 0 -> "as soon as possible"
+        else -> {
+            val moment = Instant.ofEpochMilli(scheduledAt).atZone(ZoneId.systemDefault())
+            moment.format(DateTimeFormatter.ofPattern("EEE d MMM, HH:mm"))
+        }
+    }
+    // A date already in the past is accepted by the picker, stored, and sent to Firestore -- where
+    // nothing reads it -- so the app must not present it as a real appointment. Warn at the point of
+    // confirmation instead of silently posting a job for a moment that has already happened.
+    val scheduledInPast = scheduledAt in 1..(System.currentTimeMillis() - 60_000L)
+
     val budgetValue = budgetText.toDoubleOrNull()
     val laborHours = laborHoursText.toDoubleOrNull() ?: 0.0
     val laborRate = laborRateText.toDoubleOrNull() ?: 0.0
@@ -564,7 +579,11 @@ fun QuickRequestDrawer(
 
     val canContinue = when (step) {
         1 -> title.isNotBlank() && description.isNotBlank() && budgetValue != null && budgetValue > 0
-        2 -> true
+        // F-12.2: "Scheduled" was one of the three urgency choices and step 2 -- the step that owns
+        // the date and time pickers -- accepted anything. A user could therefore post a request that
+        // announces itself as scheduled while carrying no moment at all, and the review step's only
+        // hint was the word "Scheduled" next to urgency. Require the thing the word promises.
+        2 -> urgency != "Scheduled" || scheduledAt > 0
         else -> true
     }
 
@@ -816,7 +835,15 @@ fun QuickRequestDrawer(
                 ReviewRow("Job type", if (jobType == "RECURRING") "Recurring ($recurringSchedule)" else "One-time")
                 ReviewRow("Address", listOf(streetAddress, apartmentSuite, landmarkDirections)
                     .filter { it.isNotBlank() }.joinToString(", ").ifBlank { "not set" })
-                ReviewRow("Scheduled", if (scheduledAt > 0) "yes" else "as soon as possible")
+                ReviewRow("Scheduled", scheduledDisplay)
+                if (scheduledInPast) {
+                    Text(
+                        "That time has already passed. Pick a later one, or leave the date empty for " +
+                            "\"as soon as possible\".",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 11.sp
+                    )
+                }
                 ReviewRow("Photos", "${photoUris.size} selected (not uploaded yet)")
                 if (pricingError) {
                     Text("Check the budget, hours and rate: the price must be positive and within the supported range.", color = MaterialTheme.colorScheme.error)

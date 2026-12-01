@@ -331,6 +331,9 @@ jobs:
       # AUDIT-R16: a local notification may only be addressed to an account this device holds.
       - run: node scripts/check_notification_recipient.mjs --selftest
       - run: node scripts/check_notification_recipient.mjs
+      # AUDIT-R12: a choice called "Scheduled" must be backed by a moment and confirmed as one.
+      - run: node scripts/check_schedule_promise.mjs --selftest
+      - run: node scripts/check_schedule_promise.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
