@@ -2503,8 +2503,18 @@ class SkillsExchangeRepository(
      * R10-P2-03: record a system line in a job's chat.
      *
      * Used for outcomes that must survive the screen that produced them — the dispatch result of an
-     * emergency, for instance. The message is not user-authored (`isFromUser = false`), so it carries
-     * no authorship claim and cannot be mistaken for a participant's words.
+     * emergency, for instance. The message is not user-authored, so it carries no authorship claim
+     * and cannot be mistaken for a participant's words.
+     *
+     * AUDIT-R39: it used to be MIRRORED to Firestore with `senderId = "system"`. That both invented
+     * an account that does not exist and wrote a message the read path would then attribute to
+     * whoever it liked: the old reader took `isFromUser` from the document (`false` here, so a
+     * system line appeared as the other participant's words) and under the new reader `"system"` is
+     * not the reader's uid, so it correctly resolves to "not mine" — but with no profile behind it,
+     * so it renders nameless. A system line is local-only by design: it records what THIS device
+     * observed, and the other party learns the outcome from the job, the notification and the SOS
+     * queue rather than from a chat bubble with no author. It is therefore inserted locally and not
+     * mirrored.
      */
     suspend fun appendSystemChatMessage(jobId: String, senderName: String, message: String) {
         if (jobId.isBlank() || message.isBlank()) return
@@ -2512,19 +2522,13 @@ class SkillsExchangeRepository(
             ChatMessageEntity(
                 id = newChatMessageId(),
                 jobId = jobId,
+                senderId = null,
                 senderName = senderName,
                 isFromUser = false,
                 message = message,
                 timestampText = "Just now",
                 isSystemNotification = true
             )
-        )
-        firebaseService.sendChatMessage(
-            jobId = jobId,
-            senderId = "system",
-            senderName = senderName,
-            text = message,
-            isFromUser = false
         )
     }
 
