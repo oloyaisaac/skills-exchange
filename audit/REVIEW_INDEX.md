@@ -30,7 +30,7 @@ Allowed statuses: `NOT STARTED` · `IN PROGRESS` · `INVESTIGATION COMPLETE` · 
 | 18 | Escrow and Job Completion Protection | **REPORT VERIFIED** | `audit/REVIEWER_18.md` |
 | 19 | Reviews and Ratings | **REPORT VERIFIED** | `audit/REVIEWER_19.md` |
 | 20 | Admin System | NOT STARTED | — |
-| 21 | Database and Data Integrity | NOT STARTED | — |
+| 21 | Database and Data Integrity | **REPORT VERIFIED** | `audit/REVIEWER_21.md` |
 | 22 | Firebase and Backend Architecture | NOT STARTED | — |
 | 23 | Security and Privacy | NOT STARTED | — |
 | 24 | Offline Functionality and Synchronization | NOT STARTED | — |
