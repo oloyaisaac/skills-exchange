@@ -876,8 +876,20 @@ class FirebaseService(private val context: Context? = null) {
 
     // --- Firestore Data Operations ---
 
-    suspend fun syncJobToFirestore(job: JobPostEntity) {
-        val db = firestore ?: return
+    /**
+     * Mirrors a job into Firestore.
+     *
+     * AUDIT-R20: returns whether the server ACCEPTED the write. It used to return `Unit` and swallow
+     * every failure at debug level, so a rules denial (a transition the server does not permit, or a
+     * stale row) left the local job in a state the server had refused with nothing to reconcile them.
+     * The SOS path already had this shape -- record the outcome, queue a retry -- and jobs did not.
+     *
+     * Returning `false` is NOT an error the caller must abort on: the Room row stays the source of
+     * truth for the UI, exactly as before. It exists so a caller can surface or retry the divergence
+     * instead of losing it.
+     */
+    suspend fun syncJobToFirestore(job: JobPostEntity): Boolean {
+        val db = firestore ?: return false
         try {
             val jobData = mapOf(
                 "id" to job.id,
@@ -930,13 +942,18 @@ class FirebaseService(private val context: Context? = null) {
                 .set(writable, com.google.firebase.firestore.SetOptions.merge())
                 .await()
             Log.d("FirebaseService", "Successfully synced job ${job.id} to Firestore")
+            return true
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firestore sync job notice: ${e.message}")
+            // Deliberately not silent: a DENIED write means the server state and the local row have
+            // diverged, which is the one thing an offline-first sync must not hide.
+            Log.w("FirebaseService", "Firestore sync job REJECTED ${job.id}: ${e.message}")
+            return false
         }
     }
 
-    suspend fun syncProviderToFirestore(provider: ServiceProviderEntity) {
-        val db = firestore ?: return
+    /** AUDIT-R20: returns whether the server accepted the mirror; see [syncJobToFirestore]. */
+    suspend fun syncProviderToFirestore(provider: ServiceProviderEntity): Boolean {
+        val db = firestore ?: return false
         try {
             val providerData = mapOf(
                 "id" to provider.id,
@@ -961,8 +978,11 @@ class FirebaseService(private val context: Context? = null) {
                 .document(provider.id)
                 .set(providerData, com.google.firebase.firestore.SetOptions.merge())
                 .await()
+            return true
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firestore sync provider notice: ${e.message}")
+            // AUDIT-R20: not silent -- a denied provider write diverges the account's presence.
+            Log.w("FirebaseService", "Firestore sync provider REJECTED ${provider.id}: ${e.message}")
+            return false
         }
     }
 
@@ -978,10 +998,13 @@ class FirebaseService(private val context: Context? = null) {
      * `reportedBy` must equal the caller's uid); the server-side `resolveDispute` callable
      * gated by `isAdmin()` remains the only writer of any resolution outcome.
      */
-    suspend fun syncDisputeToFirestore(dispute: DisputeEntity) {
-        // A quarantined legacy amount must never be sent as a fabricated zero.
-        val amountUgx = com.example.util.DisputeMoney.toFirestoreUgx(dispute.resolutionAmountMinor) ?: return
-        val db = firestore ?: return
+    /** AUDIT-R20: returns whether the server accepted the mirror; see [syncJobToFirestore]. */
+    suspend fun syncDisputeToFirestore(dispute: DisputeEntity): Boolean {
+        // A quarantined legacy amount must never be sent as a fabricated zero. Reporting `false`
+        // keeps that a visible refusal rather than a silent success.
+        val amountUgx = com.example.util.DisputeMoney.toFirestoreUgx(dispute.resolutionAmountMinor)
+            ?: return false
+        val db = firestore ?: return false
         try {
             val disputeData = mapOf(
                 "id" to dispute.id,
@@ -1005,8 +1028,11 @@ class FirebaseService(private val context: Context? = null) {
                 .set(disputeData)
                 .await()
             Log.d("FirebaseService", "Successfully synced dispute ${dispute.id} to Firestore")
+            return true
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firestore sync dispute notice: ${e.message}")
+            // AUDIT-R20: not silent -- a denied dispute write is a divergence a desk must see.
+            Log.w("FirebaseService", "Firestore sync dispute REJECTED ${dispute.id}: ${e.message}")
+            return false
         }
     }
 

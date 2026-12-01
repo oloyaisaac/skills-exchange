@@ -597,7 +597,17 @@ service cloud.firestore {
         jobMoneyPinned() &&
         (
         // Case 1: Client accepting quote -> ACCEPTED_FUNDED (OWNER ONLY)
-        (resource.data.status == 'REQUESTED' && request.resource.data.status in ['QUOTED', 'ACCEPTED_FUNDED'] &&
+        //
+        // AUDIT-R20: this used to require `resource.status == 'REQUESTED'`, so REQUESTED was the only
+        // state that could reach QUOTED -- and QUOTED could then go nowhere but CANCELLED/DISPUTED.
+        // A job whose status had advanced to QUOTED (the vocabulary `JobStatusVocabulary` sends for
+        // the client's QUOTING state) was STUCK at the server boundary: hiring the selected worker
+        // writes QUOTED -> ACCEPTED_FUNDED, which no case permitted. The client believed the hire
+        // succeeded (its own `isJobTransitionAuthorized` allows QUOTING -> WORKER_SELECTED) and
+        // mirrored it; the rules denied the write and the client swallowed the denial, so local and
+        // server silently diverged.
+        (resource.data.status in ['REQUESTED', 'QUOTED'] &&
+          request.resource.data.status in ['QUOTED', 'ACCEPTED_FUNDED'] &&
           request.auth.uid == resource.data.postedByUid) ||
 
         // Case 2: Worker starting work -> IN_PROGRESS (Must be hired worker and KYC Approved)

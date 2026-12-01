@@ -211,6 +211,47 @@ test("the owner cannot forge payment received: FUNDS_LOCKED_IN_ESCROW is denied"
   );
 });
 
+// AUDIT-R20 (Offline/sync): `REQUESTED` used to be the ONLY source that could reach `QUOTED`, so a
+// job that had advanced to QUOTED was stuck at the server boundary -- QUOTED could go nowhere but
+// CANCELLED/DISPUTED. Hiring the selected worker writes QUOTED -> ACCEPTED_FUNDED, which no case
+// permitted. The client allows QUOTING -> WORKER_SELECTED and mirrors it, so the denial was invisible
+// and local/server state silently diverged.
+test("QUOTED can advance to ACCEPTED_FUNDED so hiring a selected worker is mirrored", async () => {
+  const db = as(OWNER, freshAuth());
+  await setDoc(doc(db, "jobs", "job_quoted"), baseJob({
+    status: "QUOTED",
+    escrowStatus: "QUOTE_PENDING",
+    budget: 50000,
+    grandTotal: 55000,
+  }));
+  await assertSucceeds(
+    updateDoc(doc(db, "jobs", "job_quoted"), { status: "ACCEPTED_FUNDED", escrowStatus: "QUOTE_PENDING" })
+  );
+});
+
+test("a QUOTED job still cannot be advanced by anyone but its owner", async () => {
+  const db = as(STRANGER, freshAuth());
+  await setDoc(doc(db, "jobs", "job_quoted_2"), baseJob({
+    status: "QUOTED",
+    escrowStatus: "QUOTE_PENDING",
+    budget: 50000,
+    grandTotal: 55000,
+  }));
+  await assertFails(
+    updateDoc(doc(db, "jobs", "job_quoted_2"), { status: "ACCEPTED_FUNDED", escrowStatus: "QUOTE_PENDING" })
+  );
+});
+
+// AUDIT-R20: the reverse direction the state machine deliberately supports is COMPLETED -> DISPUTED.
+// It stays legal, and escrow must be unchanged by it, so a finished job cannot be walked back into a
+// payable state.
+test("a completed job may be disputed, but the dispute does not move escrow", async () => {
+  const db = as(OWNER, freshAuth());
+  await assertSucceeds(
+    updateDoc(doc(db, "jobs", JOB), { status: "DISPUTED", escrowStatus: "PROOF_SUBMITTED" })
+  );
+});
+
 test("an unrelated account cannot move escrow or status", async () => {
   const db = as(STRANGER, freshAuth());
   await assertFails(updateDoc(doc(db, "jobs", JOB_LIVE), { status: "IN_PROGRESS", escrowStatus: "WORK_IN_PROGRESS" }));
