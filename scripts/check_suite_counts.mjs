@@ -37,7 +37,14 @@ const SUITES = [
     name: "Firestore rules (emulator)",
     source: "rules-test/firestore.rules.test.mjs",
     testPattern: /^\s*test\(/gm,
-    ciPattern: /grep -qx "# pass (\d+)" "\$RUNNER_TEMP\/rules\.log"/,
+    // AUDIT-R39: this job pins the count TWICE -- `tests` and `pass` -- and they must agree with
+    // each other and with the suite. This guard used to read only the `pass` line, so it went green
+    // on a commit that added two tests, bumped `pass` to 73, and left `tests` at 71. CI caught it
+    // and the guard did not, which is the wrong way round. Every pinned count is listed here.
+    ciPatterns: [
+      /grep -qx "# pass (\d+)" "\$RUNNER_TEMP\/rules\.log"/,
+      /grep -qx "# tests (\d+)" "\$RUNNER_TEMP\/rules\.log"/,
+    ],
   },
   {
     name: "Backend handlers (emulator)",
@@ -57,6 +64,12 @@ const SUITES = [
     ciPattern: /grep -qx "# pass (\d+)" "\/tmp\/unit-run-\$run\.log"/,
   },
 ];
+
+/** Every `(label, pattern)` pair a suite pins, so a second pin cannot be forgotten. */
+function ciPatternsFor(suite) {
+  if (suite.ciPatterns) return suite.ciPatterns.map((p) => ({ label: "# pass", pattern: p }));
+  return suite.ciPattern ? [{ label: "# pass", pattern: suite.ciPattern }] : [];
+}
 
 /** Count test declarations for a suite, whether it is one file or a directory of them. */
 function countTests(suite) {
@@ -90,21 +103,32 @@ if (workflow !== "") {
       continue;
     }
 
-    const pinned = suite.ciPattern.exec(workflow);
-    if (!pinned) {
+    const pins = ciPatternsFor(suite);
+    if (pins.length === 0) {
       errors.push(
-        `ci.yml no longer pins a pass count for "${suite.name}". \`# fail 0\` alone is also what a ` +
-          `suite that ran nothing prints; restore the \`grep -qx "# pass ${actual}"\` tripwire.`
+        `"${suite.name}" has no ciPattern(s) configured in this guard -- add the exact grep line ` +
+          `the workflow uses. A suite with no pin configured is a suite this guard does not check.`
       );
       continue;
     }
 
-    const pinnedCount = Number(pinned[1]);
-    if (pinnedCount !== actual) {
-      errors.push(
-        `"${suite.name}": ci.yml pins # pass ${pinnedCount} but ${where} declares ${actual} ` +
-          `test(s). Update the pinned number in .github/workflows/ci.yml to ${actual}.`
-      );
+    for (const { label, pattern } of pins) {
+      const pinned = pattern.exec(workflow);
+      if (!pinned) {
+        errors.push(
+          `ci.yml no longer pins a count for "${suite.name}". \`# fail 0\` alone is also what a ` +
+            `suite that ran nothing prints; restore the \`grep -qx "... ${actual}"\` tripwire.`
+        );
+        continue;
+      }
+      const pinnedCount = Number(pinned[1]);
+      if (pinnedCount !== actual) {
+        errors.push(
+          `"${suite.name}": ci.yml pins ${pinnedCount} but ${where} declares ${actual} ` +
+            `test(s). Update EVERY pinned number for this suite in .github/workflows/ci.yml to ` +
+            `${actual} — a suite pinned twice must not disagree with itself.`
+        );
+      }
     }
   }
 }
