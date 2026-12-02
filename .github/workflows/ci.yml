@@ -286,6 +286,11 @@ jobs:
       # REM-003: the import graph a Gradle split would follow. This one does gate.
       - run: node scripts/check_module_boundaries.mjs --selftest
       - run: node scripts/check_module_boundaries.mjs
+      # REM-003: "navigation typed". The compiler would catch a missing `when` branch; what it would
+      # NOT catch is a `when` that keeps a bare `else ->`, which compiles and quietly restores the
+      # old "any unknown tab renders the provider list" behaviour.
+      - run: node scripts/check_typed_navigation.mjs --selftest
+      - run: node scripts/check_typed_navigation.mjs
       # R12: locale parity, the inline-copy baseline and the palette's text tones.
       - run: node scripts/check_ui_copy.mjs --selftest
       - run: node scripts/check_ui_copy.mjs

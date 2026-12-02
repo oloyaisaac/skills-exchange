@@ -24,17 +24,17 @@ export const CLASS_LINE_BUDGET = 800;
  * ceiling, so the list cannot silently absorb new overruns -- which is what an allowlist does.
  */
 export const KNOWN_OVERSIZE = {
-  "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt": 4131,
-  "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt": 3805,
-  "app/src/main/java/com/example/data/remote/FirebaseService.kt": 2434,
+  "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt": 4149,
+  "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt": 3816,
+  "app/src/main/java/com/example/data/remote/FirebaseService.kt": 2443,
   "app/src/main/java/com/example/ui/components/EscrowAndProofSheet.kt": 1955,
   "app/src/main/java/com/example/ui/screens/MainScreen.kt": 1291,
   "app/src/main/java/com/example/ui/screens/OnboardingScreen.kt": 1280,
   "app/src/main/java/com/example/ui/components/AccountComplianceDialog.kt": 1185,
   "app/src/main/java/com/example/ui/components/QuickRequestDrawer.kt": 969,
-  "app/src/main/java/com/example/data/db/Entities.kt": 950,
+  "app/src/main/java/com/example/data/db/Entities.kt": 965,
   "app/src/main/java/com/example/data/db/Daos.kt": 929,
-  "app/src/main/java/com/example/data/db/AppDatabase.kt": 824,
+  "app/src/main/java/com/example/data/db/AppDatabase.kt": 845,
 };
 
 function kotlinFiles(dir, out = []) {

@@ -1,5 +1,45 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [REM-003] Navigation was a String, and every unknown tab silently became the provider list
+
+- **The criterion is "navigation typed", and it was NOT ASSESSED.** Checking it found there was no
+  navigation graph at all — `androidx.navigation` is commented out in `app/build.gradle.kts` and zero
+  source files import it. The app's primary destination was `activeMobileTab = MutableStateFlow("List")`
+  with the valid values living in a **trailing comment**, and the two `when (activeMobileTab)` blocks in
+  `MainScreen` each ended in a bare `else ->` that drew the provider list.
+- **So "unknown" and "List" were the same state.** A typo ("Job") rendered the provider list, so tapping
+  Jobs and getting providers looked like a layout bug rather than a wrong word. `activeMobileTab ==
+  "List"` was true both when the user chose the list and for any value that merely failed the second
+  comparison — which is why the map's load gate `== "List" || == "Map"` also had to be rewritten, not
+  just retyped.
+- **`MobileTab` is the destination as a closed set**, in `util/` with no Android imports so it is
+  unit-testable without a device. `fromId` returns `null` for an unknown id rather than the default:
+  falling back there would recreate the bug wearing a type. The first destination is named `Providers`,
+  not `List` — as a nested object, `List` shadows `kotlin.collections.List` inside the type, which is a
+  footgun for no benefit, and "List" was a layout mode rather than a name for the thing.
+- **No speculative API.** I wrote an `orDefault` helper, then deleted it: nothing persists the selected
+  tab, so `fromId` has no production caller either and saying so in its doc is more honest than
+  shipping two untested-in-production entry points. `fromId` stays because it is the boundary for the
+  day a restore or deep link exists, and because the "refuse, don't fall back" decision belongs in one
+  tested place rather than being re-decided then.
+- **Both `when`s are exhaustive with no `else`**, and the bottom bar is built from `MobileTab.entries`,
+  so a destination cannot exist in the bar and be unknown to the renderer (or the reverse). The icon
+  mapping moved to `ui/components/MobileTabIcon.kt` — one more `when` for the compiler to check, and it
+  let `MainScreen` come back to its recorded ceiling instead of raising it.
+- **7 unit tests, 4 mutants, 4 killed** — fall back to the default instead of refusing; exact-match only;
+  accept a label as an id; prefix-match ("Job" → Jobs). (A fifth mutant died with `orDefault`.)
+- **One of my own tests was wrong and the mutants found it.** I asserted `fromId("Jobs ")` must be
+  refused; it trims and resolves, so that assertion tested my formatting, not the destination set. A
+  faithful port of the resolution logic failed against the *correct* implementation, which is how it
+  surfaced — the mutants alone would not have shown it.
+- **New guard `check_typed_navigation.mjs`** (with a 7-case self-test) because the compiler catches a
+  *missing* branch but not a `when` that keeps a bare `else ->` — that compiles and restores the old
+  behaviour the moment someone adds a fourth tab. Verified by reinstating the `else` in `MainScreen`,
+  which it caught by file and expression.
+- **Still not met:** "no production class over 800 lines" (11 over) and "modules build independently"
+  (needs a JDK). REM-003 stays **IN_PROGRESS**; this closes the third criterion and removes a whole
+  class of silent misrouting from the first screen a user sees.
+
 ### [2026-11-24] [PROMPT-6 / D-2026-11-24-2] Automatic dispatch could never run for a real job
 
 - **The engine was built, tested, and never reachable.** `DECISIONS.md` D-2026-11-24-2 says the client
