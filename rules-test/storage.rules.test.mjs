@@ -38,7 +38,7 @@ import { fileURLToPath } from "node:url";
 
 import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { doc, getDoc, setDoc } from "firebase/firestore";
-import { deleteObject, getBytes, getStorage, ref, uploadString } from "@firebase/storage";
+import { connectStorageEmulator, deleteObject, getBytes, getStorage, ref, uploadString } from "@firebase/storage";
 import { deleteApp, initializeApp } from "firebase/app";
 
 const here = dirname(fileURLToPath(import.meta.url));
