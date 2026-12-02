@@ -79,18 +79,31 @@ class SkillsExchangeMessagingService : FirebaseMessagingService() {
             PushPayloadSanitiser.MAX_BODY_LENGTH
         )
         val jobId = PushPayloadSanitiser.sanitiseJobId(notificationData["jobId"])
+        // MATCH-011: an opportunity push names the attempt, and without it the notification can open
+        // the job but not the offer -- the worker taps, lands on a job list, and the 25-second window
+        // runs out while they look for the button.
+        val attemptNumber = PushPayloadSanitiser.sanitiseAttemptNumber(notificationData["attemptNumber"])
 
         // Show notification
-        showNotification(title, body, jobId, type)
+        showNotification(title, body, jobId, type, attemptNumber)
     }
 
-    private fun showNotification(title: String, body: String, jobId: String, type: String) {
+    private fun showNotification(
+        title: String,
+        body: String,
+        jobId: String,
+        type: String,
+        attemptNumber: Int? = null
+    ) {
         createNotificationChannel()
 
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("jobId", jobId)
             putExtra("notificationType", type)
+            // Only set when the push actually named an attempt; an absent extra is how MainActivity
+            // distinguishes "open this job" from "open the offer on this job".
+            attemptNumber?.let { putExtra("attemptNumber", it) }
         }
 
         val pendingIntent = PendingIntent.getActivity(

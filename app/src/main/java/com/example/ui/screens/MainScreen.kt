@@ -49,6 +49,20 @@ fun MainScreen(
     val providers by viewModel.providers.collectAsStateWithLifecycle()
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
 
+    // MATCH-011: the offer, and a tick that re-derives its countdown.
+    //
+    // The tick is one second and it only runs while an offer is on screen. `refreshOpportunity` reads
+    // the clock; this composable does not, so the deadline comparison exists in exactly one place.
+    val liveOpportunity by viewModel.opportunity.collectAsStateWithLifecycle()
+    val opportunityResponsePending by viewModel.opportunityResponsePending.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(liveOpportunity) {
+        if (liveOpportunity == null) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(1_000)
+            viewModel.refreshOpportunity()
+        }
+    }
+
     val selectedProvider by viewModel.selectedProvider.collectAsStateWithLifecycle()
     val selectedJob by viewModel.selectedJob.collectAsStateWithLifecycle()
 
@@ -415,6 +429,11 @@ fun MainScreen(
                             jobs = jobs,
                             isOnline = isWorkerOnline,
                             onToggleOnline = { viewModel.toggleWorkerOnline() },
+                            // MATCH-011: the offer, if the server has one for this worker.
+                            opportunity = liveOpportunity,
+                            opportunityResponsePending = opportunityResponsePending,
+                            onAcceptOpportunity = { viewModel.acceptOpportunity() },
+                            onDeclineOpportunity = { viewModel.declineOpportunity() },
                             // AUDIT-W-QUOTE-UI: Submit Quote opens the quote proposal
                             // sheet, NOT the escrow sheet. Escrow stays reachable
                             // from the Jobs pipeline (onOpenEscrowSheet below).
@@ -641,6 +660,12 @@ fun MainScreen(
     if (isEscrowSheetOpen && escrowJobTarget != null) {
         // Find latest updated job state from repository
         val liveJob = jobs.find { it.id == escrowJobTarget!!.id } ?: escrowJobTarget!!
+        // MATCH-010: one refresh per open sheet, so the state is the backend's rather than a remembered
+        // one. It is keyed by job id and re-read on open, which is what makes it survive a restart.
+        val matchingStates by viewModel.matchingStates.collectAsStateWithLifecycle()
+        androidx.compose.runtime.LaunchedEffect(liveJob.id) {
+            viewModel.refreshMatchingState(liveJob.id)
+        }
         val disputeState by viewModel.disputeSubmissionState.collectAsStateWithLifecycle()
         val ratingState by viewModel.ratingSubmissionState.collectAsStateWithLifecycle()
         val sosClearState by viewModel.sosClearState.collectAsStateWithLifecycle()
@@ -751,6 +776,9 @@ fun MainScreen(
             isSubmittingRating = ratingState is SkillsExchangeViewModel.RatingSubmissionState.Submitting,
             ratingSubmissionSuccess = ratingState is SkillsExchangeViewModel.RatingSubmissionState.Success,
             ratingSubmissionError = (ratingState as? SkillsExchangeViewModel.RatingSubmissionState.Error)?.message,
+            // MATCH-010: read from the job document, never invented. The map is keyed by job id so two
+            // open jobs cannot render each other's state.
+            matchingState = matchingStates[liveJob.id],
             isClearingSos = sosClearState is SkillsExchangeViewModel.SosClearState.Clearing,
             sosClearError = (sosClearState as? SkillsExchangeViewModel.SosClearState.Error)?.message,
             // R10-P2-03: the dispatch outcome, in the server's words.

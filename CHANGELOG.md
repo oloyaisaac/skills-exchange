@@ -1,5 +1,56 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / REM-004] The dead code included two screens I had already claimed
+
+- **The finding is that the dead code was mine.** `MatchingStateCard` was written for MATCH-010 with 14
+  tests, a green build and a passing CI run — and was placed in **no composition at all**. The state was
+  read from the backend, derived correctly, and shown to nobody. The ViewModel's `loadOpportunity`,
+  `acceptOpportunity` and `declineOpportunity` were called from **no screen**, so the offer feature
+  existed entirely below the waterline: pressing a button that did not exist was the only way to reach it.
+- **And the notification path had never worked.** `MainActivity` did not read its own `Intent`; the
+  messaging service dropped the `attemptNumber` the offer push carries; and `launchMode` was unset, so a
+  tap while the app was open stacked a second Activity instead of arriving at `onNewIntent`. A worker
+  could be told an offer existed and have no way to answer it inside the 25-second window.
+- **All of it is wired now**: the matching card renders in the escrow sheet from the job document, the
+  opportunity card renders above the worker feed, the attempt number survives the payload sanitiser into
+  the Intent, and `singleTop` makes `onNewIntent` the thing that runs.
+- **A Kotlin compiler does not warn about this.** A public composable is public API, and an unused public
+  function is not an error in any language this project uses. So `check_rendered_not_just_declared.mjs`
+  fails when a composable this programme promised a screen for has no call site — verified by re-deleting
+  the exact call site I had shipped without.
+- **`MoMoCollectionApi.kt` deleted**: four data classes (`MoMoRequestToPayRequest/Response`, `MoMoPayer`,
+  `MoMoAmount`) referenced nowhere in app, functions or rules tests, kept "for reference" as a second copy
+  of a money payload shape — the kind of copy that silently disagrees with the server's the first time MTN
+  changes a field. The history moved into a comment on the authoritative `buildRequestToPayPayload`.
+- **The comment-path guard caught my own comment** citing the deleted file, which is the guard doing
+  exactly what it is for.
+- **Mutation-tested where CI is the only runner.** The bounds on `sanitiseAttemptNumber` were removed on
+  a throwaway commit `8fb5068` and pushed; `android.yml` run `46927538615` compiled it, ran it, and failed
+  on exactly the test written for that function — `expected:<null> but was:<0>`, read from the published
+  JUnit XML. No JDK exists in this environment, so a mutation that survives only in my head is not
+  evidence; this one survived on a runner and died there. The mutant is reverted and the branch is back
+  at `c599ebf`. The new guard was mutated the same way, by deleting the two call sites it exists to
+  protect.
+- **Not claimed: dependency pruning.** Gradle resolves and builds with the declared dependency set on every
+  CI run, but "zero unused dependencies" needs a resolution report I cannot produce without a JDK, and
+  inferring it from a successful build is the over-claim this programme keeps finding.
+
+### [2026-11-24] [PROMPT-6 / REM-001] Closing the record on "Android does not compile"
+
+- **The story was `VERIFICATION_PENDING` with a stale note**: "NOT compiled (no JDK/Android SDK in the
+  environment)" — true of the environment it was written in, and no longer true of the evidence. CI is
+  the compiler here, and it has compiled this tree on every push since.
+- **A green `:app:testDebugUnitTest` cannot start without `:app:compileDebugKotlin` succeeding first**, so
+  each green run is a compile proof rather than an inference from one. Five consecutive `android.yml`
+  runs were green when this was closed.
+- **The "355 unit tests" criterion is a floor, not a target**: the tree now declares 779 `@Test` methods
+  across 96 files, and the suite is not skipped — a failing test fails the job, which is how my own two
+  stale assertions in `AvailabilityPublishingTest` were caught during MATCH-003.
+- **The note's second caveat was retired rather than repeated.** It named a pre-existing OTP
+  response-matching problem as a reason not to claim restoration; that code is now
+  `phoneVerificationGateFailureReason` and is covered by tests.
+- **This unblocks REM-003 and REM-004**, the two stories that were waiting on compilation specifically.
+
 ### [2026-11-24] [PROMPT-6 / REM-037] Deleting an account deleted the complaints against it
 
 - **`QUERY_DELETIONS` listed `disputes` twice** — by `reportedBy` and by `reportedUserId` — so

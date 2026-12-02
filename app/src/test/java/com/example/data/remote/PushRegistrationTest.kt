@@ -95,6 +95,38 @@ class PushRegistrationTest {
     }
 
     @Test
+    fun `an attempt number is parsed as a bounded positive integer or dropped`() {
+        // MATCH-011: the number selects which dispatch attempt document the offer screen reads. A
+        // payload carrying a path or a negative number must not reach the document reference.
+        assertEquals(1, PushPayloadSanitiser.sanitiseAttemptNumber("1"))
+        assertEquals(12, PushPayloadSanitiser.sanitiseAttemptNumber(" 12 "))
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber(null))
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber(""))
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber("0"))
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber("-1"))
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber("1/../../users/x"))
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber("1e3"))
+        // Beyond any configured ladder: an attempt number that cannot exist is not an offer.
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber("1001"))
+        assertEquals(1000, PushPayloadSanitiser.sanitiseAttemptNumber("1000"))
+    }
+
+    @Test
+    fun `an offer push carries the attempt number through to the Intent`() {
+        // Without this extra the notification opens the job but not the offer, and the worker spends
+        // the 25-second window looking for a button.
+        val source = repoFile("app/src/main/java/com/example/data/remote/SkillsExchangeMessagingService.kt").readText()
+        assertTrue(
+            "the attempt number must be read from the payload",
+            source.contains("sanitiseAttemptNumber(notificationData[\"attemptNumber\"])")
+        )
+        assertTrue(
+            "it must reach the Intent",
+            source.contains("putExtra(\"attemptNumber\", it)")
+        )
+    }
+
+    @Test
     fun `a notification type is upper snake case or GENERAL`() {
         assertEquals("PAYMENT_STATUS", PushPayloadSanitiser.sanitiseType("payment_status"))
         assertEquals("GENERAL", PushPayloadSanitiser.sanitiseType("has spaces"))

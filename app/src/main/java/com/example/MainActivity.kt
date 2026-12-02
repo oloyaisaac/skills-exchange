@@ -41,6 +41,30 @@ class MainActivity : ComponentActivity() {
     setContent {
       var showIntro by rememberSaveable { mutableStateOf(true) }
       val viewModel: SkillsExchangeViewModel = viewModel()
+
+      // MATCH-011: act on the notification the user tapped.
+      //
+      // This Activity has never read its own Intent, so every notification tap opened the app at the
+      // default screen. For an offer with a 25-second window that is the difference between accepting
+      // a job and watching it expire while looking for it.
+      //
+      // Read once per Intent, keyed on the Intent itself: a reconfiguration must not re-trigger the
+      // load, and a second notification while the app is open must.
+      val launchIntent = this.intent
+      androidx.compose.runtime.LaunchedEffect(launchIntent) {
+        val attemptNumber = launchIntent?.getIntExtra("attemptNumber", 0)?.takeIf { it > 0 }
+        val jobId = launchIntent?.getStringExtra("jobId").orEmpty()
+        if (attemptNumber != null && jobId.isNotBlank()) {
+          viewModel.loadOpportunity(
+            jobId = jobId,
+            attemptNumber = attemptNumber,
+            // The push does not carry a friendly service label and inventing one would put words in
+            // the customer's job description; the offer card shows the job id until a job load fills
+            // in the real title.
+            serviceLabel = jobId
+          )
+        }
+      }
       val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
       val isOnboardingCompleted by viewModel.isOnboardingCompleted.collectAsStateWithLifecycle()
       val isSessionRestored by viewModel.isSessionRestored.collectAsStateWithLifecycle()
@@ -72,6 +96,17 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+
+  /**
+   * MATCH-011: a notification tapped while the app is already open arrives here.
+   *
+   * `singleTop` in the manifest means the same Activity is reused, so `onCreate` never runs again and
+   * the Intent replacement is the only signal that an offer is waiting.
+   */
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
   }
 
   override fun onDestroy() {

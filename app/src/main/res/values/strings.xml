@@ -124,4 +124,10 @@
     <string name="matching_error">Matching stopped unexpectedly</string>
     <string name="matching_error_hint">Something went wrong while looking for workers. Post the job again or contact support.</string>
     <string name="safety_dial_emergency">Call the emergency line (999)</string>
+    <string name="opportunity_seconds_remaining">%1$d seconds left to respond</string>
+    <string name="opportunity_expired">This offer has expired</string>
+    <string name="opportunity_accepted">You accepted this job</string>
+    <string name="opportunity_declined">You declined this job</string>
+    <string name="opportunity_accept">Accept</string>
+    <string name="opportunity_decline">Decline</string>
 </resources>

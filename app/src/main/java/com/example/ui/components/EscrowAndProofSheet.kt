@@ -98,6 +98,12 @@ fun EscrowAndProofSheet(
     viewerIsResident: Boolean = true,
     onRequestMaterialAdvance: ((amount: Double) -> Unit)? = null,
     onRespondMaterialAdvance: ((approve: Boolean) -> Unit)? = null,
+    /**
+     * MATCH-010: what the backend says about this job's matching, or null when the caller does not
+     * supply it. Rendered near the top because "is anyone coming?" is the first question a customer
+     * has while a job is open.
+     */
+    matchingState: com.example.util.CustomerMatchingState? = null,
     onTriggerSosAlert: (() -> Unit)? = null,
     onClearSosAlert: (() -> Unit)? = null,
     onSubmitDispute: ((reason: com.example.data.db.DisputeReason, description: String) -> Unit)? = null,
@@ -786,6 +792,11 @@ fun EscrowAndProofSheet(
                         }
 
                         HorizontalDivider(color = Slate200, modifier = Modifier.padding(vertical = 4.dp))
+                    }
+
+                    // MATCH-010: the matching state, from the backend, above everything else.
+                    if (matchingState != null) {
+                        MatchingStateCard(state = matchingState)
                     }
 
                     // SOS Panic Button & Location Telemetry Bar

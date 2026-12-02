@@ -622,7 +622,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 
 | Task | Priority | Reviewer | Task title | Depends on | Status |
 |---|---|---|---|---|---|
-| REM-001 | CRITICAL | R01 | Restore Android compilation | - | VERIFICATION_PENDING |
+| REM-001 | CRITICAL | R01 | Restore Android compilation | - | DONE — CI compiles the app and runs 779 declared tests on every push; five consecutive green android.yml runs at the time of writing |
 | REM-002 | CRITICAL | R03 | Restore the backend build | - | DONE |
 | REM-010 | CRITICAL | R07 | Close public Firestore reads | - | DONE |
 | REM-022 | CRITICAL | R06 | Make OTP produce a Firebase identity | REM-011; REM-002 | VERIFICATION_PENDING |
@@ -664,7 +664,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-065 | HIGH | R11 | Add coverage and critical-path E2E | REM-064 | IN_PROGRESS |
 | REM-067 | HIGH | R15 | Replace unverifiable build claims | REM-001; REM-002 | DONE |
 | REM-068 | HIGH | R15 | Reconcile PRD status with evidence | REM-067 | DONE |
-| REM-004 | MEDIUM | R01 | Remove dead code and duplicate configuration | REM-001 | NOT_STARTED |
+| REM-004 | MEDIUM | R01 | Remove dead code and duplicate configuration | REM-001 | VERIFICATION_PENDING — 4 dead MoMo data classes deleted; two UI surfaces I had written and never rendered are now wired (matching card, opportunity card, notification Intent); dependency pruning NOT done and not claimed |
 | REM-008 | MEDIUM | R14 | Remediate vulnerable and mismatched dependencies | REM-002 | IN_PROGRESS |
 | REM-009 | MEDIUM | R03 | Add predeploy, staging and rollback | REM-002; REM-005 | IN_PROGRESS |
 | REM-018 | MEDIUM | R07 | Persist abuse reports for moderators | REM-010; REM-023 | DONE |

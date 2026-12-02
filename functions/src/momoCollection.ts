@@ -323,6 +323,16 @@ export interface RequestToPayPayload {
   payeeNote: string;
 }
 
+/**
+ * REM-004: the server-side RequestToPay payload, and the only implementation of it.
+ *
+ * The client used to carry its own `MoMoRequestToPayRequest`/`Response`/`MoMoPayer`/`MoMoAmount` data
+ * classes, in a file named for this gateway. Nothing constructed them: all collection traffic went
+ * through the `createMoMoCollection` callable, which builds the payload here with the backend as the
+ * authority. They were deleted in REM-004 rather than kept "for reference", because a second copy of a
+ * money payload shape is a copy that will silently disagree with this one the first time MTN changes a
+ * field. Git history has them; the code does not.
+ */
 export function buildRequestToPayPayload(input: {
   amountUgx: number;
   externalId: string;
