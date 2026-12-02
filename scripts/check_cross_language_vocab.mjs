@@ -25,6 +25,13 @@ const KOTLIN = "app/src/main/java/com/example/data/remote/SafetyOutcomes.kt";
 const ADMIN_DECISIONS = "app/src/main/java/com/example/util/AdminQueueDecisions.kt";
 const REPORTS_TS = "functions/src/reports.ts";
 const GUARANTOR_TS = "functions/src/guarantorReview.ts";
+// MATCH-003: the reasons a worker's device reports it cannot produce a fix. A value the app sends
+// that the server's `failureEffect` switch does not recognise is a location failure the server
+// silently ignores -- the worker stays "available" with a position they have withdrawn consent for.
+const AVAILABILITY_KT = "app/src/main/java/com/example/util/AvailabilityPublishing.kt";
+// The contract is the CALLABLE's `allowed` list, not the reasons it stores. A client that sends the
+// stored `LOCATION_*` form is rejected with invalid-argument while the position stays on the row.
+const AVAILABILITY_TS = "functions/src/index.ts";
 
 /** Parse a TS `export const NAME = [ "A", "B", ... ] as const` into its string members. */
 function tsStringArray(source, name) {
@@ -94,6 +101,56 @@ function compare(label, appVals, serverVals, problems, mode = "equal") {
   }
 }
 
+/**
+ * Wire values from a Kotlin enum whose entries are declared `NAME("WIRE_VALUE"),`.
+ *
+ * Returns null -- not an empty list -- when the enum cannot be read, because `compare` treats null as
+ * "the guard has gone stale" while an empty list compares equal to nothing and passes vacuously. An
+ * earlier version of this function returned `[]` on a regex miss and the check silently approved.
+ */
+function kotlinEnumWireValues(source, enumName) {
+  const head = source.indexOf(`enum class ${enumName}`);
+  if (head === -1) return null;
+  const open = source.indexOf("{", head);
+  if (open === -1) return null;
+  // Walk to the matching close brace so a trailing declaration cannot be swallowed.
+  let depth = 0;
+  let close = -1;
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === "{") depth++;
+    else if (source[i] === "}") {
+      depth--;
+      if (depth === 0) {
+        close = i;
+        break;
+      }
+    }
+  }
+  if (close === -1) return null;
+  const body = source.slice(open + 1, close);
+  const values = [...body.matchAll(/^\s*([A-Z][A-Z0-9_]*)\("([^"]+)"\)/gm)].map((m) => m[2]).sort();
+  return values.length > 0 ? values : null;
+}
+
+/** Every `reason: "LOCATION_..."` a server function returns. */
+/**
+ * The `allowed: LocationFailure[] = [...]` list `reportWorkerLocationFailure` validates against.
+ * Returns null when the function or its list cannot be found -- null means "the guard has gone
+ * stale", while an empty list would compare equal to nothing and pass vacuously.
+ */
+function tsAllowedLocationFailures(text) {
+  const at = text.indexOf("reportWorkerLocationFailure");
+  if (at === -1) return null;
+  const m = /allowed: LocationFailure\[\] = \[([\s\S]*?)\];/.exec(text.slice(at, at + 2000));
+  if (m === null) return null;
+  const values = [...m[1].matchAll(/"([A-Z_]+)"/g)].map((v) => v[1]).sort();
+  return values.length > 0 ? values : null;
+}
+
+function tsReasonStrings(text) {
+  return [...new Set([...text.matchAll(/reason:\s*"(LOCATION_[A-Z_]+)"/g)].map((m) => m[1]))].sort();
+}
+
 function audit(root = ROOT) {
   const problems = [];
   const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
@@ -125,6 +182,22 @@ function audit(root = ROOT) {
     tsStringArray(guarantor, "GUARANTOR_DECISIONS"),
     problems
   );
+  // The server's `failureEffect` returns one reason per failure mode; the app holds the same strings
+  // in an enum. Equality, both directions: a reason the app can send but the server cannot answer is
+  // a silent no-op, and a reason the server can answer but the app never sends is dead code that
+  // looks like coverage.
+  // The server has no exported array of these; they are the `reason:` values returned by
+  // `failureEffect`. Reading them from the function body rather than asking for a new constant keeps
+  // the check honest -- it asserts what the switch actually returns, not what someone declares.
+  // The Kotlin side is an enum, so its values are read from the `("WIRE_VALUE")` constructor
+  // arguments rather than a `listOf(...)`; a list that mirrored the enum would be a second place to
+  // forget to update.
+  compare(
+    "availability block reasons",
+    kotlinEnumWireValues(read(AVAILABILITY_KT), "AvailabilityBlockReason"),
+    tsAllowedLocationFailures(read(AVAILABILITY_TS)),
+    problems
+  );
 
   return problems;
 }
@@ -138,8 +211,8 @@ function main() {
     console.error(`\ncheck_cross_language_vocab: ${problems.length} mismatch(es) between app and server`);
     process.exit(1);
   }
-  console.log("check_cross_language_vocab: OK (report categories, triage decisions and guarantor " +
-    "decisions agree across app and server)");
+  console.log("check_cross_language_vocab: OK (report categories, triage decisions, guarantor " +
+    "decisions and availability block reasons agree across app and server)");
 }
 
 function selftest() {
@@ -177,12 +250,47 @@ export const REPORT_STATUS = {
   dismissed: "DISMISSED",
 };`);
     write(GUARANTOR_TS, `export const GUARANTOR_DECISIONS: readonly string[] = ["APPROVE", "REJECT", "CHANGES_REQUIRED"];`);
+    // MATCH-003's pair. The fixture must exist or `read` throws, and the agreeing case must actually
+    // compare -- an extractor that silently returns nothing would pass every case below.
+    write(AVAILABILITY_KT, `enum class AvailabilityBlockReason(val wireValue: String) {
+    PERMISSION_DENIED("PERMISSION_DENIED"),
+    PERMISSION_REVOKED("PERMISSION_REVOKED"),
+    SERVICES_OFF("PROVIDER_DISABLED"),
+    SETTINGS_INSUFFICIENT("SETTINGS_INSUFFICIENT"),
+}`);
+    write(AVAILABILITY_TS, `export const reportWorkerLocationFailure = functions.https.onCall(async (data) => {
+  const failure = String((data ?? {}).failure || "");
+  const allowed: LocationFailure[] = [
+    "PERMISSION_DENIED",
+    "PERMISSION_REVOKED",
+    "PROVIDER_DISABLED",
+    "SETTINGS_INSUFFICIENT",
+  ];
+  return failure;
+});`);
     for (const [rel, body] of Object.entries(overrides)) write(rel, body);
     const found = audit(tmp);
     cases.push({ name, ok: expectFail ? found.length > 0 : found.length === 0, detail: found.join("; ") });
   };
 
   run("agreeing vocabularies pass", {}, false);
+
+  run(
+    "a renamed availability reason is caught on both sides",
+    { [AVAILABILITY_KT]: `enum class AvailabilityBlockReason(val wireValue: String) {
+    PERMISSION_DENIED("PERMISSION_DENIED"),
+    PERMISSION_REVOKED("PERMISSION_REVOKED"),
+    SERVICES_OFF("PROVIDER_DISABLED_RENAMED"),
+    SETTINGS_INSUFFICIENT("SETTINGS_INSUFFICIENT"),
+}` },
+    true
+  );
+
+  run(
+    "an unreadable availability enum fails rather than passing vacuously",
+    { [AVAILABILITY_KT]: `/* the enum was moved or renamed */` },
+    true
+  );
 
   run(
     "an extra app category is caught",

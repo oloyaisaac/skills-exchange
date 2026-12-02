@@ -64,6 +64,9 @@ fun MainScreen(
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val isNavigationDrawerOpen by viewModel.isNavigationDrawerOpen.collectAsStateWithLifecycle()
     val isWorkerOnline by viewModel.isWorkerOnline.collectAsStateWithLifecycle()
+    // MATCH-003: a blocked location means the backend has cleared availability even though the local
+    // toggle may still read online. Surfaced next to the toggle so the two cannot disagree silently.
+    val availabilityBlockedReason by viewModel.availabilityBlockedReason.collectAsStateWithLifecycle()
 
     // AUDIT FIX (H3/H7/M1): data backing the Account & Services drawer destinations.
     val myDisputes by viewModel.myDisputes.collectAsStateWithLifecycle()
@@ -285,7 +288,8 @@ fun MainScreen(
                 onLogout = { viewModel.logoutUser() },
                 onOpenNavigationDrawer = { viewModel.setNavigationDrawerOpen(true) },
                 isWorkerOnline = isWorkerOnline,
-                onToggleWorkerOnline = { viewModel.toggleWorkerOnline() }
+                onToggleWorkerOnline = { viewModel.toggleWorkerOnline() },
+                availabilityBlockedReason = availabilityBlockedReason
             )
         },
         floatingActionButton = {

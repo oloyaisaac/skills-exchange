@@ -1,5 +1,37 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-003] The toggle the header was handed was never rendered
+
+**Status: done, on CI evidence.** The Kotlin was written without a JDK in this environment; CI then
+compiled it with no errors (run 46899314506) and passed its tests after I corrected two stale
+assertions of my own (run 46900248745). The device behaviour — permission grant, revocation,
+GPS-off — has still never run on hardware, and the readiness document says so.
+
+- **The UI received `onToggleWorkerOnline` and drew nothing for it.** `TopHeaderBar` declared the
+  parameter, `MainScreen` passed it, and no control existed — so a worker had no way to leave or
+  rejoin dispatch from the app. Every dispatch story below this one was unreachable in practice: the
+  backend refuses to dispatch to an unavailable worker, and nobody could become available.
+- **The toggle only flipped a local flag.** `toggleWorkerOnline` wrote SharedPreferences and never
+  told the server, so a worker could believe they were online for as long as the app stayed
+  installed. It now calls `setMyAvailability` and **reverts the local state if the server refuses** —
+  the two disagreeing silently is the failure mode.
+- **The publisher loop now exists.** A coroutine ticks while available, decides with the pure
+  `AvailabilityPublishing.nextTick`, publishes through `publishWorkerLocation`, and reports device
+  failures through `reportWorkerLocationFailure`. It restarts after a session restore, so a worker who
+  chose to be available is not left looking online with an ageing fix.
+- **Two vocabularies, and I got them wrong first.** The callable takes `PERMISSION_DENIED`; it stores
+  `LOCATION_PERMISSION_DENIED`. My first draft sent the stored form, which the callable rejects with
+  `invalid-argument` **while leaving the position on the row**. `check_cross_language_vocab.mjs` now
+  compares the Kotlin enum with the callable's own `allowed` list, in both directions, with the
+  selftest proving it flags a rename and fails loudly rather than vacuously.
+- **CI compiled it and found two of my own mistakes.** Run 46899314506 built `:app:compileDebugKotlin`
+  with **no errors** — the Kotlin is sound — and ran 726 JVM tests, 2 of which failed. Both were stale
+  assertions I wrote against the *old* wire vocabulary and forgot to update when I switched to the
+  callable's form. The production code was right; the tests now pin the callable's names and one
+  asserts that no reason is ever sent in the stored `LOCATION_*` form.
+- **Evidence:** 14 Kotlin tests (12 passed, 2 corrected), `check_availability_wiring.mjs` for the
+  disconnections a compiler cannot see, cross-language guard for the wire values.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-016] A readiness document that cannot quietly become false
 
 - **The three states are kept apart.** `docs/ops/MATCHING_READINESS.md` has one table for

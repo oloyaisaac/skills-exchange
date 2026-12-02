@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.GpsLocationState
 
@@ -42,7 +44,13 @@ fun TopHeaderBar(
     onLogout: () -> Unit = {},
     onOpenNavigationDrawer: () -> Unit = {},
     isWorkerOnline: Boolean = true,
-    onToggleWorkerOnline: () -> Unit = {}
+    onToggleWorkerOnline: () -> Unit = {},
+    /**
+     * MATCH-003: why the worker is not currently being matched, in the callable's vocabulary. Null
+     * when nothing is blocked. A worker whose toggle reads "online" while the backend has cleared
+     * their availability needs to be told, or they wait for work that cannot arrive.
+     */
+    availabilityBlockedReason: String? = null
 ) {
     var isDistrictDropdownExpanded by remember { mutableStateOf(false) }
     val districts = listOf(
@@ -268,6 +276,28 @@ fun TopHeaderBar(
                 }
             }
 
+            // 2b. Availability switch.
+            //
+            // MATCH-003: before this existed the header received `isWorkerOnline` and
+            // `onToggleWorkerOnline` and rendered neither, so a worker had no way to leave or rejoin
+            // dispatch from the app. The backend refuses to dispatch to an unavailable worker, which
+            // made every dispatch story below this one unreachable in practice.
+            IconButton(
+                onClick = onToggleWorkerOnline,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = if (isWorkerOnline) Icons.Filled.Bolt else Icons.Outlined.Bolt,
+                    contentDescription = if (isWorkerOnline) {
+                        stringResource(R.string.availability_switch_on_description)
+                    } else {
+                        stringResource(R.string.availability_switch_off_description)
+                    },
+                    tint = if (isWorkerOnline) IndustrialEmerald else Slate500,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
             // 3. Right: Notification Bell Button
             Box {
                 IconButton(
@@ -302,5 +332,36 @@ fun TopHeaderBar(
                 }
             }
         }
+
+        // THE TOGGLE AND THE BACKEND CAN DISAGREE. The toggle says the worker wants to be available;
+        // the backend can still have cleared availability because the device stopped producing a
+        // fix. Showing only the toggle would let a worker wait for work that cannot reach them.
+        availabilityBlockedReason?.let { reason ->
+            Surface(
+                color = Slate800,
+                contentColor = Color.White,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = availabilityBlockedMessage(reason),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
     }
+}
+
+/**
+ * The failure vocabulary `reportWorkerLocationFailure` accepts, mapped to the sentence the worker
+ * needs. Unknown values fall through to a neutral sentence rather than crashing or staying silent --
+ * a worker seeing nothing is the state this banner exists to end.
+ */
+@Composable
+private fun availabilityBlockedMessage(reason: String): String = when (reason) {
+    "PERMISSION_DENIED" -> stringResource(R.string.availability_blocked_denied)
+    "PERMISSION_REVOKED" -> stringResource(R.string.availability_blocked_revoked)
+    "PROVIDER_DISABLED" -> stringResource(R.string.availability_blocked_services)
+    "SETTINGS_INSUFFICIENT" -> stringResource(R.string.availability_blocked_insufficient)
+    else -> stringResource(R.string.availability_blocked_insufficient)
 }

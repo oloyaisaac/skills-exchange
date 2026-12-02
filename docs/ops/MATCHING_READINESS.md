@@ -50,9 +50,10 @@ below is confirmed.
    device, and — after the window — either a winner or a recorded `ALL_TIMED_OUT`.
 5. **Send one real FCM message.** This is unverified everywhere so far; the payload, recipient set and
    single-path property are proven, but no test has shown a phone displaying it.
-6. **Enrol the location-permission flow on a device.** The publisher loop that calls
-   `publishWorkerLocation` while available does not exist yet (MATCH-003 remains open), so on a real
-   handset there is no way for a worker to become dispatchable.
+6. **Enrol the location-permission flow on a device.** The publisher loop and the availability
+   control compile and their tests pass in CI, but no device has run them: permission grant,
+   revocation and GPS-off have been exercised only as unit-test inputs. Do this before trusting the
+   availability state of a real worker.
 7. **Run a load test.** No soak test exists. The per-dispatch bounds are provable by reading; how the
    sweep behaves with thousands of open jobs is unknown.
 
@@ -60,7 +61,7 @@ below is confirmed.
 
 | Story | State | What is missing |
 |---|---|---|
-| MATCH-003 | IN_PROGRESS | the Android toggle and the location publisher loop; `FirebaseService` methods exist and nothing calls them |
+| — | — | nothing open in MATCH-003; the client compiles and its tests pass in CI (run 46900248745) |
 | MATCH-010 | NOT_STARTED | customer-facing matching UI |
 | MATCH-011 | NOT_STARTED | worker opportunity UI |
 | MATCH-016 | NOT_STARTED | this document, verified by `scripts/check_matching_readiness_claims.mjs` |

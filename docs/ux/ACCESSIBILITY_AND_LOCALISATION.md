@@ -73,7 +73,7 @@ awaiting review like everything else here. A mistranslation no longer means a co
 a person agreed to something other than what they were shown. Review this text first, and record who
 reviewed it and when.
 
-**The remaining debt is 612 inline sentences** across 101 composables. `scripts/check_ui_copy.mjs`
+**The remaining debt is 612 inline sentences** across 102 composables. `scripts/check_ui_copy.mjs`
 records that number as a baseline and **fails the build if it rises** — so new copy must be a resource
 even while the old copy is still inline. Lowering the baseline is the unfinished half of R12-P2-01.
 
