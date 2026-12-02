@@ -58,6 +58,36 @@ const COPY_SPELLINGS = [
   /message = "[^"]{2,}"/g,
 ];
 
+/**
+ * Copy written as an expression, e.g. `text = if (busy) "Submitting…" else "Submit"`.
+ *
+ * Must stay identical to `countConditionalCopy` in `check_ui_copy.mjs`. The two guards quoting the
+ * same sentence while measuring different things is the exact failure this file was written to catch,
+ * and it has now happened twice — first on directory roots (591 vs 552), now on spellings. Duplicating
+ * the definition is the lesser evil only because a shared import would couple the guards' failure
+ * modes; the arithmetic check below is what keeps them honest.
+ */
+const CONDITIONAL_PARAMS = ["title", "label", "subtitle", "body", "message", "badgeText", "text"];
+const CONDITIONAL_ASSIGN = new RegExp(`\\b(?:${CONDITIONAL_PARAMS.join("|")}) = `);
+const LITERAL = /(?<![\w$])"((?:[^"\\\n]|\\.)*)"/g;
+const CONSTANT_TOKEN = /^[A-Z][A-Z0-9_]{2,}$/;
+
+function countConditionalCopy(source) {
+  let total = 0;
+  for (const line of source.split("\n")) {
+    if (!CONDITIONAL_ASSIGN.test(line)) continue;
+    const afterEquals = line.slice(line.indexOf("= ") + 2);
+    if (afterEquals.startsWith('"')) continue;
+    if (COPY_SPELLINGS.some((pattern) => new RegExp(pattern.source).test(line))) continue;
+    for (const match of afterEquals.matchAll(LITERAL)) {
+      if (match[1].length < 2) continue;
+      if (CONSTANT_TOKEN.test(match[1])) continue;
+      total += 1;
+    }
+  }
+  return total;
+}
+
 function measure(root = ROOT) {
   const files = kotlinFiles(path.join(root, UI));
   let textLiteral = 0;
@@ -68,6 +98,7 @@ function measure(root = ROOT) {
     textLiteral += (source.match(/Text\(\s*"/g) ?? []).length;
     textNamed += (source.match(/text = "/g) ?? []).length;
     for (const pattern of COPY_SPELLINGS) allCopy += (source.match(pattern) ?? []).length;
+    allCopy += countConditionalCopy(source);
   }
   let stringResource = 0;
   for (const file of kotlinFiles(path.join(root, ALL_JAVA))) {
@@ -246,7 +277,7 @@ function main() {
   }
   const m = measure();
   console.log(
-    `check_audit_numbers: OK (${m.allCopy} inline sentences across 7 spellings — ` +
+    `check_audit_numbers: OK (${m.allCopy} inline sentences across 8 spellings — ` +
       `${m.textLiteral} Text( + ${m.textNamed} text = + the rest — ` +
       `${m.stringResource} stringResource sites, ${m.strings} string resources, ${m.locales} locales, ` +
       `${countGuards()} guards, ${countRulesTests()} rules tests)`
