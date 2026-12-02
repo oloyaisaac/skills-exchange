@@ -18,6 +18,7 @@ import path from "node:path";
 
 const ROOT = process.cwd();
 const DOC = "audit/REVIEWER_30.md";
+const UX_DOC = "docs/ux/ACCESSIBILITY_AND_LOCALISATION.md";
 /**
  * Must be the same root `check_ui_copy.mjs` walks — `com/example/ui`, not all of `app/src/main/java`.
  *
@@ -83,6 +84,24 @@ function countConditionalCopy(source) {
       if (match[1].length < 2) continue;
       if (CONSTANT_TOKEN.test(match[1])) continue;
       total += 1;
+    }
+  }
+  return total;
+}
+
+/** `@Composable` functions in the UI tree, for the figure the localisation doc quotes. */
+function countComposables(uiRoot) {
+  let total = 0;
+  for (const file of kotlinFiles(uiRoot)) {
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    for (let i = 0; i < lines.length; i += 1) {
+      if (lines[i].trim() !== "@Composable") continue;
+      for (let j = i + 1; j < Math.min(i + 4, lines.length); j += 1) {
+        if (/^\s*(private |internal |public )?fun /.test(lines[j])) {
+          total += 1;
+          break;
+        }
+      }
     }
   }
   return total;
@@ -253,13 +272,28 @@ function audit(root = ROOT) {
   // Both were quoted at different points in the document's history; only one can be the headline, and
   // the headline must be the one the guard enforces.
   const expectations = [
-    [`${m.allCopy} inline sentences`, `${m.allCopy} inline sentences across seven spellings`],
+    [`${m.allCopy} inline sentences`, `${m.allCopy} inline sentences across eight spellings`],
     [`${m.stringResource} \`stringResource\``, `${m.stringResource} stringResource`],
     [`${m.strings} string resources`, `${m.strings} string resources`],
     [`${m.locales} locales`, `${m.locales} locales`],
   ];
   for (const [needle, label] of expectations) {
     if (!row.includes(needle)) problems.push(`row 12 does not say ${label} (the tree says ${needle})`);
+  }
+
+  // `docs/ux/ACCESSIBILITY_AND_LOCALISATION.md` quotes the same two figures and had drifted two
+  // revisions behind — it still said "472 inline sentences across 34 composables" when the real
+  // numbers were 612 and 101. Nothing checked it, which is why it drifted. It is checked now.
+  const uxDoc = path.join(root, UX_DOC);
+  if (fs.existsSync(uxDoc)) {
+    const ux = fs.readFileSync(uxDoc, "utf8");
+    const composables = countComposables(path.join(root, UI));
+    if (!ux.includes(`${m.allCopy} inline sentences`)) {
+      problems.push(`${UX_DOC} does not say ${m.allCopy} inline sentences`);
+    }
+    if (!ux.includes(`${composables} composables`)) {
+      problems.push(`${UX_DOC} does not say ${composables} composables`);
+    }
   }
   problems.push(...auditGuardCount(root));
   problems.push(...auditRulesTestCount(root));
