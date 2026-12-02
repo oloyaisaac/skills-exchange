@@ -381,10 +381,25 @@ was caught because the two are checked against each other on every run rather th
 
 ### Still not claimed
 
-651 is not the floor. `Text("…")` with a `+` concatenation across lines, string templates built in a
-`remember {}`, and copy assembled in the view model are all outside the definition. The durable part is
-not the number — it is that the definition is now written next to the pattern, which is what every
-previous version of this metric lacked.
+651 is not the floor, but I checked one suspected gap and it is **not** one. Multi-line concatenation
+looked like a blind spot — 13 sites end a copy line with `+` and continue on the next, with a further
+25 fragments. It is not:
+
+```kotlin
+text = "Deleting an account needs a sign-in from the last five minutes. " +
+    "Verify below to continue — you will stay on this screen.",
+```
+
+That is **one sentence** split for readability, and `text = "` matches it once. Counting the
+continuation fragment would count the same sentence twice. The metric measures sentences, not literals,
+and on this shape it is already right.
+
+What genuinely remains outside the definition: string templates assembled in `remember {}` or in the
+view model, and copy held in data rather than composed at a call site. Neither was measured, and I am
+not going to guess a number for them.
+
+The durable part is not the number — it is that the definition is now written next to the pattern,
+which is what every previous version of this metric lacked.
 
 ## 6. Release checklist — what is actually left
 
