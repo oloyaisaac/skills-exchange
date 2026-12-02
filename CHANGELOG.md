@@ -20,6 +20,10 @@
   one more attempt whose per-attempt deadline still applies.
 - **3 mutants, 3 killed** — restoring `?? 0`, treating a null start as exceeded, and reading only
   `createdAt`. 7 new tests, 659 backend tests total.
+- **A cancelled job is not a passing job.** `android.yml` on the merge commit was `cancelled` — it sets
+  `cancel-in-progress: true`, and another push landed on `main` while it ran. I re-ran it (attempt 2)
+  rather than record a cancellation as evidence: `Compile and unit tests` and `Release build` both
+  passed. `ci.yml` on the same commit was 10/10.
 
 ### [2026-11-24] [PROMPT-6 / REM-003] The god classes are still there, and now nobody can pretend otherwise
 
