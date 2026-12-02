@@ -94,7 +94,15 @@ export function withDecline(
 
 export interface DispatchState {
   jobId: string;
-  startedAt: number;
+  /**
+   * When this dispatch began, or `null` when nothing recorded it.
+   *
+   * The duration budget is measured from here. `null` is not "began at the epoch": it means the
+   * budget cannot be evaluated, because no attempt carried a timestamp and the caller had none
+   * either. Treating that as 0 made every `maxTotalDurationMs` comparison instantly true and stopped
+   * the job from ever dispatching again -- see `deserializeDispatchState`.
+   */
+  startedAt: number | null;
   /** Attempts in creation order. */
   attempts: readonly AttemptRecord[];
   /** Cumulative across every attempt for this job. */
@@ -131,12 +139,24 @@ export function activeAttempt(state: DispatchState): AttemptRecord | undefined {
   return state.attempts.find((attempt) => attempt.status === "ACTIVE");
 }
 
+/**
+ * Whether the total dispatch budget has been exceeded.
+ *
+ * An unknown start is NOT an exceeded budget. The two failure modes are not symmetric: saying "no"
+ * on an unknown start stops a job from ever being dispatched, while saying "yes" only risks one more
+ * attempt on a dispatch nobody can date -- and the per-attempt deadline still applies to it.
+ */
+export function totalDurationExceeded(state: DispatchState, config: DispatchConfig, now: number): boolean {
+  if (state.startedAt == null) return false;
+  return now - state.startedAt > config.maxTotalDurationMs;
+}
+
 /** A new attempt may only start when nothing is active. This is the sequential-dispatch invariant. */
 export function canStartAttempt(state: DispatchState, config: DispatchConfig, now: number): boolean {
   if (state.cancelled || state.jobExpired) return false;
   if (activeAttempt(state)) return false;
   if (state.attempts.some((attempt) => attempt.status === "FILLED")) return false;
-  if (now - state.startedAt > config.maxTotalDurationMs) return false;
+  if (totalDurationExceeded(state, config, now)) return false;
   return true;
 }
 
@@ -212,7 +232,7 @@ export function nextDispatchStep(input: {
   if (state.attempts.some((attempt) => attempt.status === "FILLED")) {
     return { action: "STOP", radiusKm: null, candidateUids: [], outcome: "ASSIGNED", reason: "a worker already won" };
   }
-  if (now - state.startedAt > config.maxTotalDurationMs) {
+  if (totalDurationExceeded(state, config, now)) {
     return {
       action: "STOP",
       radiusKm: null,
@@ -300,7 +320,7 @@ export function discoveryNeeded(input: {
   if (state.cancelled) return false;
   if (state.jobExpired) return false;
   if (state.attempts.some((attempt) => attempt.status === "FILLED")) return false;
-  if (now - state.startedAt > config.maxTotalDurationMs) return false;
+  if (totalDurationExceeded(state, config, now)) return false;
   // A live attempt never opens a second group, whatever it can see.
   if (activeAttempt(state)) return false;
   return true;
