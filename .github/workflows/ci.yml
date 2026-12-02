@@ -289,8 +289,10 @@ jobs:
       # AUDIT-R25: the exact pass counts pinned by the emulator jobs must match the tests present.
       - run: node scripts/check_suite_counts.mjs
       # AUDIT-R26: a bounded-guess secret must count its attempts inside a transaction.
+      - run: node scripts/check_doorstep_pin_atomic.mjs --selftest
       - run: node scripts/check_doorstep_pin_atomic.mjs
       # AUDIT-R29: every callable declares a runtime and spreads App Check.
+      - run: node scripts/check_function_runtime.mjs --selftest
       - run: node scripts/check_function_runtime.mjs
       # AUDIT-R22: firestore.indexes.json must describe the queries the backend runs. A missing
       # index fails the query at runtime, and an unnecessary one is refused by the deploy with
@@ -364,6 +366,7 @@ jobs:
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
+      - run: node scripts/check_guard_wiring.mjs --selftest
       - run: node scripts/check_guard_wiring.mjs
       # AUDIT-R38: the client and backend notification vocabularies must agree, and every type
       # must state where a tap goes — the two sides were built independently and never compared.
