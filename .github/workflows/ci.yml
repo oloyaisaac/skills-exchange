@@ -343,6 +343,9 @@ jobs:
       # AUDIT-R30: no text below the app's own 10sp floor (theme labelSmall is 11sp).
       - run: node scripts/check_text_scale_floor.mjs --selftest
       - run: node scripts/check_text_scale_floor.mjs
+      # AUDIT-R30: the deploy runbook must describe the deploy that exists, credential included.
+      - run: node scripts/check_deploy_runbook.mjs --selftest
+      - run: node scripts/check_deploy_runbook.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
