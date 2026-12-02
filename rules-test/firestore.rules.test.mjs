@@ -1,0 +1,1229 @@
+/**
+ * R07: executable Firestore security-rules tests.
+ *
+ * The review's verdict rested on rules behaviour that nobody had executed: "no public read",
+ * "the owner cannot forge escrow", "deletion is possible". Those were read from source. This file
+ * runs them against the local emulator for every actor the rules distinguish: anonymous, an
+ * unrelated signed-in account, the job owner, the assigned provider, the account owner and an admin.
+ *
+ * Each negative test changes exactly one thing relative to a request the rules accept, so a failure
+ * names the rule that denied it (escrow, money, ownership or PIN) rather than "some rule".
+ *
+ * Run with `npm test` inside `rules-test/`; CI wraps it in `firebase emulators:exec`.
+ * Storage rules cannot run here (they need the Storage emulator) and are covered by
+ * `storage.rules.check.mjs`.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+} from "@firebase/rules-unit-testing";
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(here, "..");
+
+const OWNER = "owner_uid";
+const WORKER = "worker_uid";
+const STRANGER = "stranger_uid";
+const ADMIN = "admin_uid";
+const JOB = "job_completed";     // COMPLETED, proof submitted: the escrow-forgery scenario
+const JOB_LIVE = "job_live";     // ACCEPTED_FUNDED: the provider's own progress scenario
+const JOB_REQUEST = "job_request"; // REQUESTED: the owner's own pricing scenario
+const QUOTE = "quote_1";         // N8: a PENDING quote owned by WORKER
+
+let env;
+
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+const freshAuth = () => ({ auth_time: nowSeconds() });
+const staleAuth = () => ({ auth_time: nowSeconds() - 3600 });
+const adminAuth = () => ({ admin: true, auth_time: nowSeconds() });
+
+const baseJob = (overrides = {}) => ({
+  postedByUid: OWNER,
+  assignedProviderUid: WORKER,
+  assignedProviderId: WORKER,
+  status: "COMPLETED",
+  escrowStatus: "PROOF_SUBMITTED",
+  postedByResident: "Resident",
+  budget: 50000,
+  grandTotal: 55000,
+  platformFee: 5000,
+  laborTotal: 50000,
+  materialsSubtotal: 0,
+  ...overrides,
+});
+
+test.before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: "demo-skills-exchange",
+    firestore: { rules: readFileSync(join(repoRoot, "firestore.rules"), "utf8") },
+  });
+});
+
+test.after(async () => {
+  await env?.cleanup();
+});
+
+test.beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "jobs", JOB), baseJob());
+    await setDoc(doc(db, "jobs", JOB_LIVE), baseJob({ status: "ACCEPTED_FUNDED", escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }));
+    await setDoc(doc(db, "jobs", JOB_REQUEST), baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+    }));
+    await setDoc(doc(db, "users", OWNER), { fullName: "Owner", phoneNumber: "+256700000001" });
+    // AUDIT-R39: this seeds `kycStatus: 'APPROVED'` WITH RULES BYPASSED, which is a state NO writer
+    // in the repository can produce. The client is the only producer of `kycStatus`, and its creation
+    // rule requires `kycStatus != 'APPROVED'`; the admin review callable writes `status`, not
+    // `kycStatus`. So in production `isWorkerKycApproved()` is false for every account and the
+    // transitions behind it never fire. Seeding it here makes those transitions testable at all --
+    // which is exactly why the suite could not detect the split. The split is documented in
+    // firestore.rules and pinned by scripts/check_kyc_vocabulary.mjs.
+    await setDoc(doc(db, "worker_kyc", OWNER), { kycStatus: "APPROVED" });
+    await setDoc(doc(db, "worker_kyc", WORKER), { kycStatus: "APPROVED" });
+    // F-4.2: the real field is `status` (the activation gate reads exactly that); the old fixture
+    // used `completed`, so a test could not have caught a rule that gated on the wrong field.
+    await setDoc(doc(db, "worker_training", OWNER), { status: "IN_PROGRESS", totalModules: 3 });
+    await setDoc(doc(db, "worker_training", WORKER), { status: "COMPLETED", totalModules: 3 });
+    await setDoc(doc(db, "providers", OWNER), { name: "Provider", neighborhood: "Kawempe" });
+    // A suspended worker's catalogue row: the state `resolveDispute`/admin writes, which the owner
+    // must not be able to undo from a client.
+    await setDoc(doc(db, "providers", WORKER), {
+      name: "Worker", neighborhood: "Kawempe", isActivated: false,
+    });
+    await setDoc(doc(db, "notifications", "n1"), { userId: OWNER, body: "hello" });
+    await setDoc(doc(db, "momo_transactions", "t1"), { userId: OWNER, amountUgx: 1000 });
+    await setDoc(doc(db, "job_secrets", JOB), { pinHash: "hash", salt: "salt", attempts: 0 });
+    // R08: the money books.
+    await setDoc(doc(db, "wallets", WORKER), { uid: WORKER, balanceUgx: 25000 });
+    await setDoc(doc(db, "wallet_entries", "e1"), { uid: WORKER, kind: "EARNING", amountUgx: 25000, direction: "CREDIT" });
+    await setDoc(doc(db, "wallet_withdrawals", "w1"), { uid: WORKER, amountUgx: 10000, status: "PROCESSING" });
+    await setDoc(doc(db, "payouts", "PAYOUT-1"), { payoutId: "PAYOUT-1", jobId: JOB, workerId: WORKER, amount: 50000 });
+    await setDoc(doc(db, "materialAdvances", JOB), { jobId: JOB, requestedBy: OWNER, workerId: WORKER, advanceAmount: 20000, status: "PENDING" });
+    await setDoc(doc(db, "platform_fees", "FEE-1"), { jobId: JOB, platformFeeUgx: 5000 });
+    await setDoc(doc(db, "reconciliation_reports", "r1"), { checked: 1 });
+    await setDoc(doc(db, "reconciliation_cases", "case1"), { status: "AWAITING_EVIDENCE", openedBy: ADMIN });
+    await setDoc(doc(db, "reconciliation_cases", "case1", "evidence_fingerprints", "e1"), { sha256: "a".repeat(64) });
+    // AUDIT-R39: the payload mirrors `FirebaseService.sendChatMessage`, which writes `text` (not
+    // `body`) plus `timestamp` and `jobId`. A seed using a field the app never writes tests a
+    // document shape that does not exist.
+    await setDoc(doc(db, "jobs", JOB, "messages", "m1"), {
+      senderId: OWNER, senderName: "Owner", text: "hi", jobId: JOB, timestamp: 1,
+    });
+    // AUDIT-R35: these four collections carried real access rules and appeared in no test at all.
+    await setDoc(doc(db, "disputes", "d1"), {
+      jobId: JOB, reportedBy: OWNER, reportedUserId: WORKER, status: "OPEN",
+    });
+    await setDoc(doc(db, "refunds", "r1"), { jobId: JOB, amount: 50000, status: "PENDING" });
+    await setDoc(doc(db, "momo_payouts", "p1"), { jobId: JOB, workerId: WORKER, amount: 25000 });
+    await setDoc(doc(db, "admin_audit", "a1"), {
+      action: "WORKER_SUSPEND", targetUid: WORKER, actor: ADMIN, reason: "audit",
+    });
+    // N8: a PENDING quote on the live job, submitted by WORKER.
+    await setDoc(doc(db, "job_quotes", QUOTE), {
+      jobId: JOB_LIVE,
+      workerId: WORKER,
+      workerName: "Worker",
+      proposedRate: 20000,
+      proposedHours: 2,
+      totalQuoteMinor: 40000,
+      status: "PENDING",
+    });
+  });
+});
+
+const as = (uid, token) => env.authenticatedContext(uid, token).firestore();
+const anon = () => env.unauthenticatedContext().firestore();
+
+test("reconciliation cases require fresh admin reads and are client-immutable", async () => {
+  const caseDoc = (db) => doc(db, "reconciliation_cases", "case1");
+  await assertFails(getDoc(caseDoc(anon())));
+  await assertFails(getDoc(caseDoc(as(OWNER, freshAuth()))));
+  await assertSucceeds(getDoc(caseDoc(as(ADMIN, adminAuth()))));
+  const evidenceDoc = (db) => doc(db, "reconciliation_cases", "case1", "evidence_fingerprints", "e1");
+  await assertFails(getDoc(evidenceDoc(anon())));
+  await assertFails(getDoc(evidenceDoc(as(OWNER, freshAuth()))));
+  await assertSucceeds(getDoc(evidenceDoc(as(ADMIN, adminAuth()))));
+  for (const token of [{ admin: true }, { admin: true, auth_time: nowSeconds() - 3600 },
+    { admin: true, auth_time: nowSeconds() + 120 }, { admin: true, auth_time: "not-a-time" }]) {
+    const db = as(ADMIN, token);
+    await assertFails(getDoc(caseDoc(db)));
+    await assertFails(getDoc(evidenceDoc(db)));
+    await assertFails(getDocs(collection(db, "reconciliation_cases")));
+    await assertFails(getDocs(collection(db, "reconciliation_cases", "case1", "evidence_fingerprints")));
+  }
+  await assertSucceeds(getDocs(collection(as(ADMIN, adminAuth()), "reconciliation_cases")));
+  await assertSucceeds(getDocs(collection(as(ADMIN, adminAuth()), "reconciliation_cases", "case1", "evidence_fingerprints")));
+  for (const client of [as(OWNER, freshAuth()), as(ADMIN, adminAuth())]) {
+    await assertFails(setDoc(doc(client, "reconciliation_cases", "case1", "evidence_fingerprints", "new"), { sha256: "fake" }));
+    await assertFails(updateDoc(evidenceDoc(client), { sha256: "fake" }));
+    await assertFails(deleteDoc(evidenceDoc(client)));
+    await assertFails(setDoc(doc(client, "reconciliation_cases", "new"), { status: "APPROVED" }));
+    await assertFails(updateDoc(caseDoc(client), { status: "APPROVED" }));
+    await assertFails(deleteDoc(caseDoc(client)));
+  }
+});
+
+// ---------------------------------------------------------------- public reads (REM-010)
+
+test("job documents are not world-readable and not readable by unrelated accounts", async () => {
+  await assertFails(getDoc(doc(anon(), "jobs", JOB)));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "jobs", JOB)));
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "jobs", JOB)));
+  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "jobs", JOB)));
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "jobs", JOB)));
+});
+
+test("an unfiltered job listing is denied, so jobs cannot be enumerated", async () => {
+  await assertFails(getDocs(collection(as(OWNER, freshAuth()), "jobs")));
+  await assertFails(getDocs(collection(anon(), "jobs")));
+});
+
+test("chat messages are readable only by a job participant or the author", async () => {
+  await assertFails(getDoc(doc(anon(), "jobs", JOB, "messages", "m1")));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "jobs", JOB, "messages", "m1")));
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "jobs", JOB, "messages", "m1")));
+  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "jobs", JOB, "messages", "m1")));
+});
+
+test("a chat message is append-only: the author cannot rewrite it or move it", async () => {
+  // AUDIT-R39: `update` was granted to the author with only `senderId` pinned. That let an author
+  // rewrite the words after the other party had read them, and — because `update` cannot change
+  // which document a write targets but CAN change a field the rules compare — move the message to
+  // another `jobId`, where a different set of participants could read it. Nothing in this repo
+  // updates a message, so the grant was dead code that widened the attack surface.
+  await assertFails(updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB, "messages", "m1"), { text: "rewritten" }));
+  await assertFails(updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB, "messages", "m1"), { jobId: JOB_LIVE }));
+  // Not even a participant who is not the author.
+  await assertFails(updateDoc(doc(as(WORKER, freshAuth()), "jobs", JOB, "messages", "m1"), { text: "x" }));
+  // Not an admin either: the conversation is evidence, and an operator must not be able to edit it.
+  await assertFails(updateDoc(doc(as(ADMIN, adminAuth()), "jobs", JOB, "messages", "m1"), { text: "x" }));
+});
+
+test("a chat message cannot be deleted, by anyone", async () => {
+  // Deletion would destroy the record the other party is relying on. The `delete: if false` was
+  // already correct; it simply had no test, so a future edit could have removed it silently.
+  await assertFails(deleteDoc(doc(as(OWNER, freshAuth()), "jobs", JOB, "messages", "m1")));
+  await assertFails(deleteDoc(doc(as(WORKER, freshAuth()), "jobs", JOB, "messages", "m1")));
+  await assertFails(deleteDoc(doc(as(ADMIN, adminAuth()), "jobs", JOB, "messages", "m1")));
+});
+
+test("account documents, notifications and the money ledger are owner-scoped", async () => {
+  for (const [collectionName, id] of [
+    ["users", OWNER],
+    ["worker_kyc", OWNER],
+    ["notifications", "n1"],
+    ["momo_transactions", "t1"],
+  ]) {
+    await assertFails(getDoc(doc(anon(), collectionName, id)));
+    await assertFails(getDoc(doc(as(STRANGER, freshAuth()), collectionName, id)));
+    await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), collectionName, id)));
+    await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), collectionName, id)));
+  }
+});
+
+// ---------------------------------------------------------------- R07-P2-03 escrow and money
+
+test("the owner cannot forge a payout: RELEASED + RELEASED_TO_WORKER is denied", async () => {
+  const db = as(OWNER, freshAuth());
+  // The status transition alone is legal (Case 4). Only the escrow rule may deny this.
+  await assertFails(
+    updateDoc(doc(db, "jobs", JOB), { status: "RELEASED", escrowStatus: "RELEASED_TO_WORKER" })
+  );
+});
+
+test("the owner cannot forge payment received: FUNDS_LOCKED_IN_ESCROW is denied", async () => {
+  const db = as(OWNER, freshAuth());
+  await assertFails(
+    updateDoc(doc(db, "jobs", JOB_REQUEST), {
+      status: "ACCEPTED_FUNDED",
+      escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    })
+  );
+});
+
+// AUDIT-R20 (Offline/sync): `REQUESTED` used to be the ONLY source that could reach `QUOTED`, so a
+// job that had advanced to QUOTED was stuck at the server boundary -- QUOTED could go nowhere but
+// CANCELLED/DISPUTED. Hiring the selected worker writes QUOTED -> ACCEPTED_FUNDED, which no case
+// permitted. The client allows QUOTING -> WORKER_SELECTED and mirrors it, so the denial was invisible
+// and local/server state silently diverged.
+test("QUOTED can advance to ACCEPTED_FUNDED so hiring a selected worker is mirrored", async () => {
+  const db = as(OWNER, freshAuth());
+  // A job can only be CREATED as REQUESTED (the create rule says so), so reach QUOTED the way the
+  // product does: create, then let the owner move it one edge.
+  await setDoc(doc(db, "jobs", "job_quoted"), baseJob({
+    status: "REQUESTED",
+    escrowStatus: "QUOTE_PENDING",
+    budget: 50000,
+    grandTotal: 55000,
+  }));
+  await assertSucceeds(
+    updateDoc(doc(db, "jobs", "job_quoted"), { status: "QUOTED", escrowStatus: "QUOTE_PENDING" })
+  );
+  // The edge the bug blocked: hiring the selected worker.
+  await assertSucceeds(
+    updateDoc(doc(db, "jobs", "job_quoted"), { status: "ACCEPTED_FUNDED", escrowStatus: "QUOTE_PENDING" })
+  );
+});
+
+test("a QUOTED job still cannot be advanced by anyone but its owner", async () => {
+  // Seed via the rules-admin context: the create rule pins status to REQUESTED, and an unrelated
+  // account cannot move the job to QUOTED either.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "jobs", "job_quoted_2"), baseJob({
+      status: "QUOTED",
+      escrowStatus: "QUOTE_PENDING",
+      budget: 50000,
+      grandTotal: 55000,
+    }));
+  });
+  const db = as(STRANGER, freshAuth());
+  await assertFails(
+    updateDoc(doc(db, "jobs", "job_quoted_2"), { status: "ACCEPTED_FUNDED", escrowStatus: "QUOTE_PENDING" })
+  );
+});
+
+// AUDIT-R20: the reverse direction the state machine deliberately supports is COMPLETED -> DISPUTED.
+// It stays legal, and escrow must be unchanged by it, so a finished job cannot be walked back into a
+// payable state.
+test("a completed job may be disputed, but the dispute does not move escrow", async () => {
+  const db = as(OWNER, freshAuth());
+  await assertSucceeds(
+    updateDoc(doc(db, "jobs", JOB), { status: "DISPUTED", escrowStatus: "PROOF_SUBMITTED" })
+  );
+});
+
+test("an unrelated account cannot move escrow or status", async () => {
+  const db = as(STRANGER, freshAuth());
+  await assertFails(updateDoc(doc(db, "jobs", JOB_LIVE), { status: "IN_PROGRESS", escrowStatus: "WORK_IN_PROGRESS" }));
+});
+
+test("the assigned provider may record its own non-terminal progress", async () => {
+  const db = as(WORKER, freshAuth());
+  await assertSucceeds(
+    updateDoc(doc(db, "jobs", JOB_LIVE), { status: "IN_PROGRESS", escrowStatus: "WORK_IN_PROGRESS" })
+  );
+});
+
+test("server-owned release and PIN fields cannot be written by a client", async () => {
+  const db = as(OWNER, freshAuth());
+  for (const patch of [
+    { releasedAt: 123 },
+    { releasedBy: STRANGER },
+    { payoutAmountUgx: 999999 },
+    { platformFeeUgx: 0 },
+    { doorstepPin: "1234" },
+    { doorstepPinHash: "forged" },
+    { doorstepPinAttempts: 0 },
+    { doorstepPinLockedUntil: 0 },
+  ]) {
+    await assertFails(updateDoc(doc(db, "jobs", JOB), { status: "DISPUTED", ...patch }));
+  }
+});
+
+test("priced amounts are frozen once money is attached, editable while only requested", async () => {
+  const db = as(OWNER, freshAuth());
+  await assertFails(updateDoc(doc(db, "jobs", JOB), { status: "DISPUTED", grandTotal: 1 }));
+  await assertSucceeds(
+    updateDoc(doc(db, "jobs", JOB_REQUEST), { status: "QUOTED", budget: 60000 })
+  );
+});
+
+test("price cannot change after a payment prompt or funding even if job status is REQUESTED", async () => {
+  const owner = as(OWNER, freshAuth());
+  for (const escrowStatus of ["DEPOSIT_PROMPTED", "FUNDS_LOCKED_IN_ESCROW", "RELEASED_TO_WORKER"]) {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "jobs", `stale_${escrowStatus}`), baseJob({
+        status: "REQUESTED", escrowStatus,
+      }));
+    });
+    await assertFails(updateDoc(doc(owner, "jobs", `stale_${escrowStatus}`), {
+      status: "QUOTED", budget: 1,
+    }));
+  }
+});
+
+test("canonical new request with validated price shape satisfies the create rule", async () => {
+  const owner = as(OWNER, freshAuth());
+  await assertSucceeds(setDoc(doc(owner, "jobs", "new_priced"), baseJob({
+    status: "REQUESTED", escrowStatus: "QUOTE_PENDING", assignedProviderId: null,
+    assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
+    platformFee: 2501, grandTotal: 27506,
+  })));
+  await assertFails(setDoc(doc(as(STRANGER, freshAuth()), "jobs", "forged_priced"), baseJob({
+    status: "REQUESTED", escrowStatus: "QUOTE_PENDING",
+  })));
+});
+
+test("a client cannot create or change collection reservations or alter a reserved job", async () => {
+  const owner = as(OWNER, freshAuth());
+  await assertFails(setDoc(doc(owner, "jobs", "forged_lock"), baseJob({
+    status: "REQUESTED", escrowStatus: "QUOTE_PENDING", activeCollectionId: "forged",
+  })));
+  await assertFails(updateDoc(doc(owner, "jobs", JOB_REQUEST), { status: "QUOTED", activeCollectionId: "forged" }));
+  await env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), "jobs", "reserved_job"), baseJob({
+      status: "REQUESTED", escrowStatus: "QUOTE_PENDING", activeCollectionId: "MOMO-real",
+    }));
+  });
+  for (const patch of [
+    { status: "QUOTED", grandTotal: 1 },
+    { status: "QUOTED", momoPhoneNumber: "+256700000001" },
+    { status: "QUOTED" },
+    { status: "CANCELLED" },
+    { status: "QUOTED", activeCollectionId: "" },
+  ]) await assertFails(updateDoc(doc(owner, "jobs", "reserved_job"), patch));
+});
+
+test("a recorded escrow lock allows normal transitions but not money or assignment changes", async () => {
+  const owner = as(OWNER, freshAuth());
+  await assertFails(setDoc(doc(owner, "jobs", "forged_locked_marker"), baseJob({
+    status: "REQUESTED", escrowStatus: "QUOTE_PENDING", escrowLockedByTransactionId: "fake",
+  })));
+  await env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), "jobs", "funded_reservation"), baseJob({
+      status: "REQUESTED", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", activeCollectionId: "MOMO-real",
+      escrowLockedByTransactionId: "MOMO-real", escrowLockedAt: 1234,
+    }));
+  });
+  const ref = doc(owner, "jobs", "funded_reservation");
+  for (const patch of [
+    { status: "QUOTED", assignedProvider: "stranger" },
+    { status: "QUOTED", assignedWorkerId: "stranger" },
+    { status: "QUOTED", escrowAmount: 999999 },
+    { status: "QUOTED", escrowLockedByTransactionId: "other" },
+  ]) await assertFails(updateDoc(ref, patch));
+  await assertSucceeds(updateDoc(ref, { status: "QUOTED" }));
+});
+
+test("ownership can never be transferred, and jobs are never deleted from a client", async () => {
+  const db = as(OWNER, freshAuth());
+  await assertFails(updateDoc(doc(db, "jobs", JOB), { status: "DISPUTED", postedByUid: STRANGER }));
+  await assertFails(deleteDoc(doc(db, "jobs", JOB)));
+});
+
+// ---------------------------------------------------------------- R07-P2-01 PIN material
+
+test("doorstep PIN material is unreachable from every client, admin included", async () => {
+  for (const actor of [
+    anon(),
+    as(OWNER, freshAuth()),
+    as(WORKER, freshAuth()),
+    as(ADMIN, adminAuth()),
+  ]) {
+    await assertFails(getDoc(doc(actor, "job_secrets", JOB)));
+    await assertFails(setDoc(doc(actor, "job_secrets", JOB), { pinHash: "forged" }));
+  }
+});
+
+// ---------------------------------------------------------------- R07-P2-02 erasure
+
+test("the account owner can erase their own data only with a fresh sign-in", async () => {
+  await assertFails(deleteDoc(doc(as(OWNER, staleAuth()), "users", OWNER)));
+  await assertFails(deleteDoc(doc(as(OWNER, staleAuth()), "worker_kyc", OWNER)));
+  await assertFails(deleteDoc(doc(as(STRANGER, freshAuth()), "users", OWNER)));
+
+  await assertSucceeds(deleteDoc(doc(as(OWNER, freshAuth()), "users", OWNER)));
+  await assertSucceeds(deleteDoc(doc(as(OWNER, freshAuth()), "worker_kyc", OWNER)));
+  await assertSucceeds(deleteDoc(doc(as(OWNER, freshAuth()), "worker_training", OWNER)));
+  await assertSucceeds(deleteDoc(doc(as(OWNER, freshAuth()), "providers", OWNER)));
+});
+
+test("nobody can grant themselves a privileged flag", async () => {
+  const db = as(OWNER, freshAuth());
+  await assertFails(updateDoc(doc(db, "users", OWNER), { admin: true }));
+  await assertFails(updateDoc(doc(db, "users", OWNER), { isWorkerActivated: true }));
+  await assertFails(updateDoc(doc(db, "users", OWNER), { workerKycStatus: "APPROVED" }));
+});
+
+// AUDIT-R19 (Admin): `create` was owner-only with no field restriction, so the very first write of a
+// brand-new account could carry a privileged flag that `update` would refuse. Same five fields.
+test("a brand-new account cannot be created with privileged flags already set", async () => {
+  for (const userId of ["newbie_admin", "newbie_kyc", "newbie_activated", "newbie_training"]) {
+    const db = as(userId, freshAuth());
+    const privileged = {
+      newbie_admin: { admin: true },
+      newbie_kyc: { workerKycStatus: "APPROVED" },
+      newbie_activated: { isWorkerActivated: true },
+      newbie_training: { trainingCompleted: true },
+    }[userId];
+    await assertFails(
+      setDoc(doc(db, "users", userId), { fullName: "New", phoneNumber: "+256700000009", ...privileged })
+    );
+    // The ordinary sign-up document (exactly what `saveUserIdentity` writes) still succeeds.
+    await assertSucceeds(
+      setDoc(doc(db, "users", userId), {
+        uid: userId,
+        fullName: "New",
+        phoneNumber: "+256700000009",
+        district: "Kampala",
+        initialRole: "CLIENT",
+      })
+    );
+  }
+});
+
+// AUDIT-R23: the revocation record is server-only. A client able to write `revokedAt` could clear
+// its own revocation; one able to read it would learn when another account last signed out.
+test("session revocations are server-written and unreadable from a client", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "session_revocations", OWNER), { uid: OWNER, revokedAt: Date.now() });
+  });
+  const owner = as(OWNER, freshAuth());
+  await assertFails(getDoc(doc(owner, "session_revocations", OWNER)));
+  await assertFails(setDoc(doc(owner, "session_revocations", OWNER), { revokedAt: 0 }));
+  await assertFails(updateDoc(doc(owner, "session_revocations", OWNER), { revokedAt: 0 }));
+  const stranger = as(STRANGER, freshAuth());
+  await assertFails(getDoc(doc(stranger, "session_revocations", OWNER)));
+});
+
+test("notifications are server-written; owners may only mark them read", async () => {
+  const db = as(OWNER, freshAuth());
+  await assertFails(setDoc(doc(db, "notifications", "forged"), { userId: OWNER, body: "x" }));
+  await assertSucceeds(updateDoc(doc(db, "notifications", "n1"), { read: true }));
+  await assertFails(updateDoc(doc(db, "notifications", "n1"), { body: "rewritten" }));
+});
+
+test("the MoMo ledger cannot be written by a client", async () => {
+  const db = as(OWNER, freshAuth());
+  await assertFails(setDoc(doc(db, "momo_transactions", "forged"), { userId: OWNER, amountUgx: 1 }));
+  await assertFails(updateDoc(doc(db, "momo_transactions", "t1"), { amountUgx: 1 }));
+});
+
+test("a chat message cannot be posted as another account", async () => {
+  const db = as(STRANGER, freshAuth());
+  await assertFails(
+    setDoc(doc(db, "jobs", JOB, "messages", "forged"), { senderId: OWNER, senderName: "Owner", text: "x" })
+  );
+});
+
+// ---------------------------------------------------------------- R08 money books
+
+test("the wallet balance and its ledger are never readable from a client, not even by the owner", async () => {
+  for (const actor of [anon(), as(WORKER, freshAuth()), as(OWNER, freshAuth())]) {
+    await assertFails(getDoc(doc(actor, "wallets", WORKER)));
+    await assertFails(getDoc(doc(actor, "wallet_entries", "e1")));
+    await assertFails(getDoc(doc(actor, "wallet_withdrawals", "w1")));
+  }
+  // An administrator may read the books for support, and nobody may write them.
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "wallets", WORKER)));
+  for (const actor of [as(WORKER, freshAuth()), as(ADMIN, adminAuth())]) {
+    await assertFails(setDoc(doc(actor, "wallets", WORKER), { balanceUgx: 999999 }));
+    await assertFails(setDoc(doc(actor, "wallet_entries", "forged"), { uid: WORKER, amountUgx: 999999, direction: "CREDIT" }));
+    await assertFails(setDoc(doc(actor, "wallet_withdrawals", "forged"), { uid: WORKER, amountUgx: 1 }));
+    await assertFails(updateDoc(doc(actor, "wallets", WORKER), { balanceUgx: 999999 }));
+  }
+});
+
+test("payout, fee and reconciliation records are admin-readable and never client-written", async () => {
+  for (const path of [["payouts", "PAYOUT-1"], ["platform_fees", "FEE-1"], ["reconciliation_reports", "r1"]]) {
+    await assertFails(getDoc(doc(as(WORKER, freshAuth()), path[0], path[1])));
+    await assertFails(getDoc(doc(as(OWNER, freshAuth()), path[0], path[1])));
+    await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), path[0], path[1])));
+    await assertFails(setDoc(doc(as(ADMIN, adminAuth()), path[0], "forged"), { forged: true }));
+  }
+});
+
+test("a material advance is visible to the resident and the worker, and writable by neither", async () => {
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "materialAdvances", JOB)));
+  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "materialAdvances", JOB)));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "materialAdvances", JOB)));
+
+  const owner = as(OWNER, freshAuth());
+  await assertFails(setDoc(doc(owner, "materialAdvances", "forged"), { jobId: "forged", advanceAmount: 1 }));
+  await assertFails(updateDoc(doc(owner, "materialAdvances", JOB), { advanceAmount: 999999 }));
+});
+
+// ------------------------------------------------------------------ R09 privacy & consent
+
+const guarantorPayload = (overrides = {}) => ({
+  workerKycId: WORKER,
+  fullName: "Third Party",
+  nationalIdNumber: "CM90012345678ABC",
+  phoneNumber: "+256772198420",
+  relationship: "Sister",
+  district: "Nakawa",
+  guarantorPhotoStoragePath: `users/${WORKER}/guarantors/guarantor_1.jpg`,
+  workerWithGuarantorPhotoStoragePath: `users/${WORKER}/guarantors/with_worker_1.jpg`,
+  consentProvided: true,
+  consentVersion: "2026-11-19",
+  consentRecordedAt: 1_760_000_000_000,
+  ninVerificationStatus: "PENDING",
+  ...overrides,
+});
+
+const submissionPayload = (overrides = {}) => ({
+  workerId: WORKER,
+  guarantorCount: 2,
+  consentConfirmed: true,
+  consentVersion: "2026-11-19",
+  consentRecordedAt: 1_760_000_000_000,
+  groupPhotoStoragePath: `users/${WORKER}/guarantors/group_1.jpg`,
+  status: "PENDING_REVIEW",
+  ...overrides,
+});
+
+test("guarantor records are server-written, so a client cannot bypass the duplicate checks", async () => {
+  const worker = as(WORKER, freshAuth());
+
+  // R10-P2-04: the duplicate/collusion checks need to see every account's guarantors, which a client
+  // cannot. The callable owns the write; every client write is denied — including one that looks
+  // perfectly valid, which is the point.
+  await assertFails(setDoc(doc(worker, "guarantors", "g_valid"), guarantorPayload()));
+  await assertFails(setDoc(doc(worker, "guarantor_submissions", WORKER), submissionPayload()));
+  await assertFails(setDoc(doc(as(ADMIN, adminAuth()), "guarantors", "g_admin"), guarantorPayload()));
+
+  // The worker may still read their own rows, and nobody else may.
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "guarantors", "g_seed"), guarantorPayload());
+    await setDoc(doc(db, "guarantor_submissions", WORKER), submissionPayload());
+  });
+  await assertSucceeds(getDoc(doc(worker, "guarantors", "g_seed")));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "guarantors", "g_seed")));
+  await assertSucceeds(getDoc(doc(worker, "guarantor_submissions", WORKER)));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "guarantor_submissions", WORKER)));
+
+  // Nor can a client edit or delete what the server filed.
+  await assertFails(updateDoc(doc(worker, "guarantors", "g_seed"), { ninVerificationStatus: "VERIFIED" }));
+  await assertFails(deleteDoc(doc(worker, "guarantors", "g_seed")));
+  await assertFails(updateDoc(doc(worker, "guarantor_submissions", WORKER), { status: "APPROVED" }));
+});
+
+test("consent receipts are readable by their owner and forgeable by nobody", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users", WORKER, "consents", "2026-11-19"), { version: "2026-11-19", acceptedAt: 1 });
+    await setDoc(doc(db, "users", WORKER, "guarantor_consents", "2026-11-19"), { version: "2026-11-19", recordedAt: 1 });
+  });
+
+  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "users", WORKER, "consents", "2026-11-19")));
+  await assertSucceeds(
+    getDoc(doc(as(WORKER, freshAuth()), "users", WORKER, "guarantor_consents", "2026-11-19"))
+  );
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "users", WORKER, "consents", "2026-11-19")));
+  await assertFails(
+    getDoc(doc(as(STRANGER, freshAuth()), "users", WORKER, "guarantor_consents", "2026-11-19"))
+  );
+
+  const worker = as(WORKER, freshAuth());
+  await assertFails(setDoc(doc(worker, "users", WORKER, "consents", "2026-11-20"), { acceptedAt: 2 }));
+  await assertFails(
+    setDoc(doc(worker, "users", WORKER, "guarantor_consents", "2026-11-20"), { recordedAt: 2 })
+  );
+  await assertFails(deleteDoc(doc(worker, "users", WORKER, "consents", "2026-11-19")));
+  await assertFails(deleteDoc(doc(worker, "users", WORKER, "guarantor_consents", "2026-11-19")));
+  // Withdrawal is a server-written revocation on the same receipt, not a client edit.
+  await assertFails(
+    updateDoc(doc(worker, "users", WORKER, "consents", "2026-11-19"), { revokedAt: 3 })
+  );
+});
+
+test("the retention and erasure reports are admin evidence, never client data", async () => {
+  for (const [collectionName, id] of [["retention_reports", "r1"], ["account_deletions", "d1"]]) {
+    await assertFails(getDoc(doc(as(WORKER, freshAuth()), collectionName, id)));
+    await assertFails(getDoc(doc(as(OWNER, freshAuth()), collectionName, id)));
+    await assertFails(getDoc(doc(anon(), collectionName, id)));
+    await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), collectionName, id)));
+    await assertFails(setDoc(doc(as(WORKER, freshAuth()), collectionName, "forged"), { forged: true }));
+    await assertFails(setDoc(doc(as(ADMIN, adminAuth()), collectionName, "forged"), { forged: true }));
+  }
+});
+
+// ------------------------------------------------------- R10 safety, reports and ratings
+
+test("reports are server-written and readable only by the reporter or an operator", async () => {
+  const report = {
+    reportedBy: OWNER,
+    subjectUid: WORKER,
+    subjectName: "Provider Two",
+    jobId: JOB,
+    category: "SAFETY",
+    details: "They would not leave the compound.",
+    priority: "P0",
+    status: "OPEN",
+    createdAt: 1_760_000_000_000,
+    slaDueAt: 1_760_000_003_600,
+  };
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "reports", "r1"), report);
+  });
+
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "reports", "r1")));
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "reports", "r1")));
+  await assertFails(getDoc(doc(as(WORKER, freshAuth()), "reports", "r1")));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "reports", "r1")));
+  await assertFails(getDoc(doc(anon(), "reports", "r1")));
+
+  // Filing and triage are callables; no client may write a report by hand.
+  for (const actor of [as(OWNER, freshAuth()), as(ADMIN, adminAuth())]) {
+    await assertFails(setDoc(doc(actor, "reports", "forged"), report));
+    await assertFails(updateDoc(doc(actor, "reports", "r1"), { status: "DISMISSED" }));
+    await assertFails(deleteDoc(doc(actor, "reports", "r1")));
+  }
+});
+
+test("ratings and the reputation aggregate are server-owned", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "ratings", `${JOB}_${OWNER}`), {
+      jobId: JOB, fromUid: OWNER, toUid: WORKER, stars: 5, review: "Good work", createdAt: 1,
+    });
+    await setDoc(doc(db, "worker_stats", WORKER), { count: 1, sum: 5, average: 5, updatedAt: 1 });
+  });
+
+  // Participants may read the rating they gave or received; a stranger may not.
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "ratings", `${JOB}_${OWNER}`)));
+  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "ratings", `${JOB}_${OWNER}`)));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "ratings", `${JOB}_${OWNER}`)));
+
+  // The aggregate is public to signed-in accounts, and writable by none of them.
+  await assertSucceeds(getDoc(doc(as(STRANGER, freshAuth()), "worker_stats", WORKER)));
+  for (const actor of [as(OWNER, freshAuth()), as(WORKER, freshAuth()), as(ADMIN, adminAuth())]) {
+    await assertFails(setDoc(doc(actor, "worker_stats", WORKER), { count: 999, sum: 4995, average: 5 }));
+    await assertFails(setDoc(doc(actor, "ratings", `${JOB}_${OWNER}`), { stars: 1 }));
+    await assertFails(setDoc(doc(actor, "ratings", "forged"), { jobId: JOB, fromUid: OWNER, toUid: WORKER, stars: 1 }));
+  }
+});
+
+test("guarantor intake audit is operator evidence, never client data", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "guarantor_intake_audit", "a1"), {
+      workerUid: WORKER, at: 1, accepted: false, rejectionCodes: "DUPLICATE_GUARANTOR", flags: [],
+    });
+  });
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "guarantor_intake_audit", "a1")));
+  await assertFails(getDoc(doc(as(WORKER, freshAuth()), "guarantor_intake_audit", "a1")));
+  await assertFails(setDoc(doc(as(WORKER, freshAuth()), "guarantor_intake_audit", "forged"), { accepted: true }));
+});
+
+// ---- N8: the job_quotes update rule -------------------------------------------------------
+
+test("N8: a client cannot edit the priced terms of a pending quote", async () => {
+  // The rule used to be `hasOnly([])`: true only when nothing changed, so it allowed the no-op and
+  // denied real edits. Widening it must not mean letting a worker rewrite their own price.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "job_quotes", QUOTE), { totalQuoteMinor: 1 })
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER), "job_quotes", QUOTE), { proposedRate: 1, proposedHours: 1 })
+  );
+});
+
+test("N8: a client cannot decide their own quote", async () => {
+  // Accepting or rejecting is the resident's decision, and it is made through the repository
+  // (server-side). A worker must not be able to mark their quote ACCEPTED.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "job_quotes", QUOTE), { status: "ACCEPTED" })
+  );
+});
+
+test("N8: a no-op update is denied, which is exactly what the old rule allowed", async () => {
+  // `hasOnly([])` was true here and false for every real edit — the inverse of an allowlist. The
+  // no-op must be refused too, so that "the rule permits only nothing" can never come back.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "job_quotes", QUOTE), { workerName: "Worker" })
+  );
+});
+
+test("N8: the resident cannot rewrite a worker's quote", async () => {
+  await assertFails(
+    updateDoc(doc(as(OWNER, freshAuth()), "job_quotes", QUOTE), { totalQuoteMinor: 1 })
+  );
+});
+
+test("N8: an unrelated account cannot touch the quote at all", async () => {
+  await assertFails(
+    updateDoc(doc(as(STRANGER), "job_quotes", QUOTE), { status: "REJECTED" })
+  );
+});
+
+test("N8: an admin may still resolve a quote", async () => {
+  // Admins genuinely resolve disputes and abuse reports, so the override is kept and pinned.
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "job_quotes", QUOTE), { status: "REJECTED" })
+  );
+});
+
+test("N8: a worker may still delete their own quote with fresh auth", async () => {
+  await assertSucceeds(
+    deleteDoc(doc(as(WORKER, freshAuth()), "job_quotes", QUOTE))
+  );
+});
+
+// ---- F-4.2: worker_training is server-authoritative ---------------------------------------
+
+test("F-4.2: a worker cannot self-certify their own training", async () => {
+  // `setWorkerActivationStatus` refuses to activate anyone whose training status is not COMPLETED,
+  // so this single field is the gate between an untrained worker and a paid, activated account.
+  await assertFails(
+    updateDoc(doc(as(OWNER), "worker_training", OWNER), { status: "COMPLETED" })
+  );
+});
+
+test("F-4.2: a worker cannot create a COMPLETED training record for themselves", async () => {
+  // create was equally unguarded, so the update fix alone would have left the same hole open.
+  await assertFails(
+    setDoc(doc(as(STRANGER), "worker_training", STRANGER), { status: "COMPLETED", totalModules: 3 })
+  );
+});
+
+test("F-4.2: a worker cannot fabricate a module completion either", async () => {
+  await assertFails(
+    updateDoc(doc(as(OWNER), "worker_training", OWNER), {
+      completedModulesCsv: "1,2,3",
+      currentModuleIndex: 3,
+    })
+  );
+});
+
+test("F-4.2: another account cannot touch a worker's training record", async () => {
+  await assertFails(
+    updateDoc(doc(as(STRANGER), "worker_training", OWNER), { status: "COMPLETED" })
+  );
+});
+
+test("F-4.2: an admin may still correct a training record", async () => {
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "worker_training", OWNER), { status: "COMPLETED" })
+  );
+});
+
+test("F-4.2: the worker can still read their own record, and erasure still works", async () => {
+  // R07-P2-02 requires the account holder to be able to erase their own data; the lock-down must
+  // not undo that.
+  await assertSucceeds(getDoc(doc(as(OWNER), "worker_training", OWNER)));
+  await assertSucceeds(deleteDoc(doc(as(OWNER, freshAuth()), "worker_training", OWNER)));
+});
+
+test("users/{uid}/verification is not a client-writable forgery bucket", async () => {
+  // It had no reader, writer or server consumer, so it protected nothing — but it was an
+  // owner-writable document named "verification", one wiring change away from being trusted.
+  await assertFails(
+    setDoc(doc(as(OWNER), "users", OWNER, "verification", "kyc"), { status: "APPROVED" })
+  );
+  // Another account could never reach it before or after; assert that too.
+  await assertFails(
+    setDoc(doc(as(STRANGER), "users", OWNER, "verification", "kyc"), { status: "APPROVED" })
+  );
+  // The owner may still READ their own verification data; only the write is closed.
+  await assertSucceeds(getDoc(doc(as(OWNER), "users", OWNER, "verification", "kyc")));
+});
+
+// ---- providers: the catalogue row is owned, the decisions about it are not -----------------
+
+test("a worker cannot self-activate through their own catalogue row", async () => {
+  // `isActivated` is what setWorkerActivationStatus refuses to grant without approved KYC and
+  // completed training, and what the client reads back to unlock the worker dashboard.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { isActivated: true })
+  );
+});
+
+test("a suspended worker cannot un-suspend themselves", async () => {
+  // resolveDispute (WORKER_SUSPENDED) and admin action both write isActivated: false. If the owner
+  // could write it, every suspension would be advisory.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { isActivated: true, updatedAt: Date.now() })
+  );
+});
+
+test("a worker cannot self-approve their KYC through the catalogue row", async () => {
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { kycStatus: "APPROVED" })
+  );
+});
+
+test("a provider cannot be created pre-activated", async () => {
+  await assertFails(
+    setDoc(doc(as(STRANGER), "providers", STRANGER), { name: "New", isActivated: true })
+  );
+});
+
+test("a worker cannot make themselves available — availability is a server decision", async () => {
+  // MATCH-003. `isAvailable` must come from the setWorkerAvailability callable: if the owner could
+  // write it, a modified client could appear dispatchable while its consent UI says otherwise, and
+  // the server's "publish only while available" check would be reading a flag the client chose.
+  await assertFails(updateDoc(doc(as(WORKER), "providers", WORKER), { isAvailable: true }));
+});
+
+test("a worker cannot publish their own location through the catalogue row", async () => {
+  // The freshness check is `lastLocationAt`, stamped by the server. A client write could set it to
+  // any value, including one that never goes stale, so the position and its timestamp are
+  // callable-only.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), {
+      latitude: 0.3476,
+      longitude: 32.5825,
+      geohash: "s0x4",
+      lastLocationAt: Date.now(),
+    })
+  );
+});
+
+test("a worker cannot erase a suspension by writing their own location block", async () => {
+  // The blocked reason and its timestamp are server-owned too: a client that could clear them would
+  // make "why is nobody contacting me" a state it could hide.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), {
+      availabilityBlockedReason: null,
+      availabilitySetAt: Date.now(),
+    })
+  );
+});
+
+test("a provider may still edit their own catalogue details", async () => {
+  // The allowlist must match what syncProviderToFirestore actually writes, or the app breaks.
+  await assertSucceeds(
+    updateDoc(doc(as(WORKER), "providers", WORKER), {
+      name: "Worker Renamed",
+      tagline: "Plumber",
+      bio: "Fifteen years",
+      hourlyRate: 30000,
+    })
+  );
+});
+
+test("a provider may still create their own plain catalogue row", async () => {
+  await assertSucceeds(
+    setDoc(doc(as(STRANGER), "providers", STRANGER), {
+      id: STRANGER,
+      name: "New Worker",
+      category: "PLUMBING",
+      neighborhood: "Kawempe",
+      hourlyRate: 25000,
+    })
+  );
+});
+
+test("a worker cannot set their own reputation", async () => {
+  // AUDIT-R39: `rating` and `completedJobsCount` were in the self-editable allowlist, and nothing
+  // on the server writes either -- `syncProviderToFirestore` runs on the worker's own device. Every
+  // screen that shows a provider reads `rating`, so a modified client could award itself 5.0 stars.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { rating: 5.0 })
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { completedJobsCount: 9999 })
+  );
+  // Not smuggled alongside a legitimate edit: the diff is checked, not the document.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { bio: "Fifteen years", rating: 5.0 })
+  );
+});
+
+test("a provider cannot be created with a reputation already attached", async () => {
+  // A brand-new row claiming 5.0 stars and a job history it never had.
+  await assertFails(
+    setDoc(doc(as(STRANGER), "providers", STRANGER), {
+      id: STRANGER,
+      name: "New Worker",
+      rating: 5.0,
+      completedJobsCount: 500,
+    })
+  );
+});
+
+test("an admin may still correct a reputation derived from the ratings", async () => {
+  // The Admin SDK bypasses these rules, so a function-written aggregate is unaffected; this checks
+  // the admin-claim client path that the dispute console uses is not accidentally narrowed.
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "providers", WORKER), { rating: 4.2 })
+  );
+});
+
+test("one provider cannot edit another provider's row", async () => {
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", OWNER), { name: "Hijacked" })
+  );
+});
+
+test("an admin may still suspend a worker", async () => {
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "providers", OWNER), { isActivated: false })
+  );
+});
+
+test("a merged catalogue sync leaves the server-owned fields untouched", async () => {
+  // `syncProviderToFirestore` writes exactly this shape with SetOptions.merge(). The allowlist must
+  // accept it, and the merge must not disturb isActivated/kycStatus -- otherwise a worker re-saving
+  // their profile would silently un-suspend themselves.
+  const db = as(WORKER);
+  await assertSucceeds(
+    setDoc(doc(db, "providers", WORKER), {
+      id: WORKER,
+      name: "Worker",
+      tagline: "Plumber",
+      category: "PLUMBING",
+      neighborhood: "Kawempe",
+      hourlyRate: 30000,
+      // AUDIT-R39: `rating` and `completedJobsCount` are deliberately NOT here any more. They were
+      // in the allowlist and in the mirror, which is exactly how a worker could set their own
+      // reputation; the client no longer sends them and this rule no longer accepts them. This
+      // fixture has to describe the payload the app sends TODAY or it tests a sync that cannot run.
+      isVerifiedResident: true,
+      bio: "Fifteen years",
+      skillsCsv: "Plumbing",
+    }, { merge: true })
+  );
+
+  // The suspension recorded by the admin/dispute path must still be there.
+  await env.withSecurityRulesDisabled(async (context) => {
+    const snap = await getDoc(doc(context.firestore(), "providers", WORKER));
+    assert.equal(snap.data().isActivated, false, "a catalogue sync must not clear a suspension");
+  });
+});
+
+// ---- sosIncidents: either party may raise, so "the raiser is a party" is the rule ----------
+
+test("a WORKER may raise an SOS and the mirror is accepted", async () => {
+  // This is the case that was broken: `postedByUid` carries the JOB OWNER, so the old
+  // `postedByUid == request.auth.uid` create rule denied the worker's alarm and queued it for
+  // retry forever -- and the worker is the likeliest person to press the panic button.
+  await assertSucceeds(
+    setDoc(doc(as(WORKER), "sosIncidents", "sos_worker"), {
+      postedByUid: OWNER,
+      jobOwnerUid: OWNER,
+      jobId: JOB_LIVE,
+      status: "ACTIVE",
+      assignedProviderUid: WORKER,
+    })
+  );
+});
+
+test("a STRANGER cannot raise an SOS on someone else's job", async () => {
+  await assertFails(
+    setDoc(doc(as(STRANGER), "sosIncidents", "sos_foreign"), {
+      postedByUid: OWNER,
+      jobId: JOB_LIVE,
+      status: "ACTIVE",
+    })
+  );
+});
+
+test("an SOS cannot be mirrored against a job that does not exist", async () => {
+  await assertFails(
+    setDoc(doc(as(WORKER), "sosIncidents", "sos_none"), {
+      postedByUid: OWNER,
+      jobId: "job_that_does_not_exist",
+      status: "ACTIVE",
+    })
+  );
+});
+
+test("either party of the job can read its incident, a stranger cannot", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "sosIncidents", "sos_worker"), {
+      postedByUid: OWNER, jobOwnerUid: OWNER, jobId: JOB_LIVE, status: "ACTIVE",
+      assignedProviderUid: WORKER,
+    });
+    await setDoc(doc(context.firestore(), "sosIncidents", "sos_owner"), {
+      postedByUid: OWNER, jobOwnerUid: OWNER, jobId: JOB_LIVE, status: "ACTIVE",
+      assignedProviderUid: WORKER,
+    });
+  });
+
+  await assertSucceeds(getDoc(doc(as(WORKER), "sosIncidents", "sos_worker")));
+  await assertSucceeds(getDoc(doc(as(OWNER), "sosIncidents", "sos_worker")));
+  await assertSucceeds(getDoc(doc(as(OWNER), "sosIncidents", "sos_owner")));
+  await assertSucceeds(getDoc(doc(as(WORKER), "sosIncidents", "sos_owner")));
+  await assertFails(getDoc(doc(as(STRANGER), "sosIncidents", "sos_worker")));
+});
+
+test("a client cannot mutate an incident's lifecycle", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "sosIncidents", "sos_worker"), {
+      postedByUid: OWNER, jobOwnerUid: OWNER, jobId: JOB_LIVE, status: "ACTIVE",
+    });
+  });
+  await assertFails(
+    updateDoc(doc(as(WORKER), "sosIncidents", "sos_worker"), { status: "CLEARED" })
+  );
+  await assertFails(
+    updateDoc(doc(as(OWNER), "sosIncidents", "sos_worker"), { status: "CLEARED" })
+  );
+});
+
+test("an admin can still clear an incident", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "sosIncidents", "sos_worker"), {
+      postedByUid: OWNER, jobOwnerUid: OWNER, jobId: JOB_LIVE, status: "ACTIVE",
+    });
+  });
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "sosIncidents", "sos_worker"), { status: "CLEARED" })
+  );
+});
+
+test("a worker cannot redirect dispatch by writing dispatchTopic", async () => {
+  // `jobAlertDispatch.selectSmsRecipients` reads `dispatchTopic` to choose which SMS topic a
+  // worker's job alerts go to. It is server-owned; a client write would redirect dispatch.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { dispatchTopic: "someone_elses_topic" })
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), { dispatchPhone: "+256700000000" })
+  );
+});
+
+test("a worker cannot re-suspend-proof their own row while editing the catalogue", async () => {
+  // The allowlist is EXACTLY the fields the client syncs, so bundling a server-owned field with a
+  // legitimate edit must be rejected wholesale rather than applied partially.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), {
+      name: "Worker",
+      isActivated: true,
+    })
+  );
+});
+
+// ---------------------------------------------------------------- AUDIT-R35 coverage gaps
+//
+// These four collections had non-trivial rules and were referenced by no test. A rule nobody
+// exercises is a rule nobody has verified -- the emulator would have said "green" whether the
+// scoping below worked or not.
+
+test("a dispute is readable only by its own parties and an admin", async () => {
+  const dispute = (db) => doc(db, "disputes", "d1");
+  await assertFails(getDoc(dispute(anon())));
+  await assertFails(getDoc(dispute(as(STRANGER, freshAuth()))));
+  // Both sides of the dispute, not just the filer.
+  await assertSucceeds(getDoc(dispute(as(OWNER, freshAuth()))));
+  await assertSucceeds(getDoc(dispute(as(WORKER, freshAuth()))));
+  await assertSucceeds(getDoc(dispute(as(ADMIN, adminAuth()))));
+});
+
+test("a dispute can only be filed in your own name, and only an admin may resolve it", async () => {
+  const asOwner = as(OWNER, freshAuth());
+  // Filing against someone else's identity is refused at the boundary.
+  await assertFails(
+    setDoc(doc(asOwner, "disputes", "forged"), { jobId: JOB, reportedBy: WORKER, status: "OPEN" })
+  );
+  // Filing in your own name is allowed.
+  await assertSucceeds(
+    setDoc(doc(asOwner, "disputes", "mine"), { jobId: JOB, reportedBy: OWNER, status: "OPEN" })
+  );
+  // Nobody resolves their own dispute from a client.
+  await assertFails(updateDoc(doc(asOwner, "disputes", "d1"), { status: "RESOLVED" }));
+  await assertSucceeds(updateDoc(doc(as(ADMIN, adminAuth()), "disputes", "d1"), { status: "RESOLVED" }));
+});
+
+test("the refund ledger and the admin audit trail are admin-read and never client-written", async () => {
+  for (const [collectionName, id] of [["refunds", "r1"], ["admin_audit", "a1"]]) {
+    const ref = (db) => doc(db, collectionName, id);
+    await assertFails(getDoc(ref(anon())));
+    await assertFails(getDoc(ref(as(OWNER, freshAuth()))));
+    await assertFails(getDoc(ref(as(WORKER, freshAuth()))));
+    await assertSucceeds(getDoc(ref(as(ADMIN, adminAuth()))));
+
+    // Not writable by anyone through the client, including an admin -- only the Admin SDK writes
+    // these, which bypasses rules entirely.
+    await assertFails(setDoc(ref(as(ADMIN, adminAuth())), { forged: true }));
+    await assertFails(updateDoc(ref(as(ADMIN, adminAuth())), { forged: true }));
+    await assertFails(getDoc(ref(as(OWNER, freshAuth()))));
+  }
+});
+
+test("momo payouts are limited to the parties and created only by an admin", async () => {
+  const payout = (db) => doc(db, "momo_payouts", "p1");
+  await assertFails(getDoc(payout(anon())));
+  await assertFails(getDoc(payout(as(STRANGER, freshAuth()))));
+  await assertSucceeds(getDoc(payout(as(WORKER, freshAuth()))));
+  await assertSucceeds(getDoc(payout(as(ADMIN, adminAuth()))));
+
+  // A client cannot mint a payout, and nobody can delete one.
+  await assertFails(setDoc(doc(as(OWNER, freshAuth()), "momo_payouts", "forged"), { amount: 1 }));
+  await assertFails(deleteDoc(doc(as(ADMIN, adminAuth()), "momo_payouts", "p1")));
+});
+
+// ---- dispatch_attempts: written by the sweep, read by its candidates ------------------------
+
+/** A dispatch attempt, as the Admin SDK writes it. */
+const attemptDoc = (overrides = {}) => ({
+  jobId: "job_completed",
+  attemptNumber: 1,
+  radiusKm: 5,
+  status: "ACTIVE",
+  candidateUids: [WORKER],
+  contactedUids: [WORKER, "another_worker"],
+  deadline: Date.now() + 25_000,
+  createdAt: Date.now(),
+  winnerUid: null,
+  failureReason: null,
+  ...overrides,
+});
+
+test("a candidate can read the attempt that contacted them", async () => {
+  // The opportunity screen needs it: deadline and radius come from here.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
+  });
+  await assertSucceeds(getDoc(doc(as(WORKER, {}), "dispatch_attempts", "dispatch_job_completed_1")));
+});
+
+test("a worker who was not contacted cannot read the attempt", async () => {
+  // It would reveal which other workers were contacted, i.e. the ledger for the whole job.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
+  });
+  await assertFails(getDoc(doc(as(STRANGER, {}), "dispatch_attempts", "dispatch_job_completed_1")));
+});
+
+test("the job owner cannot read the dispatch ledger", async () => {
+  // The customer does not need to see which individual workers were approached and declined; that
+  // is other users' data. They get the outcome, which is recorded on the job.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
+  });
+  await assertFails(getDoc(doc(as(OWNER, {}), "dispatch_attempts", "dispatch_job_completed_1")));
+});
+
+test("an admin can read the dispatch ledger", async () => {
+  // Support needs it to answer "why was nobody sent this job".
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
+  });
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "dispatch_attempts", "dispatch_job_completed_1")));
+});
+
+test("no client can create a dispatch attempt", async () => {
+  // A writable attempt would let a worker add themselves to a group or extend their own deadline.
+  await assertFails(
+    setDoc(doc(as(WORKER, {}), "dispatch_attempts", "dispatch_forged_1"), attemptDoc({ candidateUids: [WORKER] }))
+  );
+});
+
+test("no client can extend their own acceptance deadline", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
+  });
+  await assertFails(
+    updateDoc(doc(as(WORKER, {}), "dispatch_attempts", "dispatch_job_completed_1"), {
+      deadline: Date.now() + 3_600_000,
+    })
+  );
+});
+
+test("no client can mark themselves the dispatch winner", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
+  });
+  await assertFails(
+    updateDoc(doc(as(WORKER, {}), "dispatch_attempts", "dispatch_job_completed_1"), {
+      winnerUid: WORKER,
+      status: "FILLED",
+    })
+  );
+});

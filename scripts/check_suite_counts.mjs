@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+/**
+ * AUDIT-R25: a pinned test count must match the tests that exist.
+ *
+ * Two emulator jobs pin an exact pass count (`grep -qx "# pass 42"`). That is a deliberate tripwire:
+ * `# fail 0` alone is also what a suite that ran NOTHING prints, so without a count a discovery break
+ * (renamed file, moved directory, broken import) reports green while asserting nothing.
+ *
+ * The tripwire has a cost: adding a test means editing the workflow. Left unmanaged, that turns into
+ * either a mysterious red job or -- worse -- someone deleting the count line to unblock themselves,
+ * which removes the protection entirely. This guard makes the coupling explicit and visible in the
+ * documentation job, with a message that says exactly what to change.
+ */
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+const errors = [];
+
+function read(rel) {
+  try {
+    return readFileSync(join(root, rel), "utf8");
+  } catch {
+    errors.push(`${rel} is missing`);
+    return "";
+  }
+}
+
+/**
+ * Suites whose pass count CI pins. `testPattern` counts declarations in the source; `ciPattern`
+ * finds the pinned number in the workflow. Keeping both explicit means a mismatch names the file.
+ */
+const SUITES = [
+  {
+    name: "Firestore rules (emulator)",
+    source: "rules-test/firestore.rules.test.mjs",
+    testPattern: /^\s*test\(/gm,
+    // AUDIT-R39: this job pins the count TWICE -- `tests` and `pass` -- and they must agree with
+    // each other and with the suite. This guard used to read only the `pass` line, so it went green
+    // on a commit that added two tests, bumped `pass` to 73, and left `tests` at 71. CI caught it
+    // and the guard did not, which is the wrong way round. Every pinned count is listed here.
+    ciPatterns: [
+      /grep -qx "# pass (\d+)" "\$RUNNER_TEMP\/rules\.log"/,
+      /grep -qx "# tests (\d+)" "\$RUNNER_TEMP\/rules\.log"/,
+    ],
+  },
+  {
+    name: "Backend handlers (emulator)",
+    source: "functions/test/handlers.emulator.mjs",
+    testPattern: /^\s*test\(/gm,
+    ciPattern: /grep -qx "# pass (\d+)" "\$RUNNER_TEMP\/handlers\.log"/,
+  },
+  {
+    // The unit suite is spread over many files, so it is counted as a directory. CI currently only
+    // asserts `fail 0` and that the three runs AGREE with each other -- which three runs of an empty
+    // suite also satisfy. 403 declarations == 403 executed, so a static count is exact here.
+    name: "Backend unit (node:test)",
+    dir: "functions/test",
+    filePattern: /\.test\.mjs$/,
+    testPattern: /^\s*test\(/gm,
+    // The workflow pins the count inside a `for run in 1 2 3` loop, so the filename carries `$run`.
+    ciPattern: /grep -qx "# pass (\d+)" "\/tmp\/unit-run-\$run\.log"/,
+  },
+];
+
+/** Every `(label, pattern)` pair a suite pins, so a second pin cannot be forgotten. */
+function ciPatternsFor(suite) {
+  if (suite.ciPatterns) return suite.ciPatterns.map((p) => ({ label: "# pass", pattern: p }));
+  return suite.ciPattern ? [{ label: "# pass", pattern: suite.ciPattern }] : [];
+}
+
+/** Count test declarations for a suite, whether it is one file or a directory of them. */
+function countTests(suite) {
+  if (suite.source) {
+    const source = readFileSync(join(root, suite.source), "utf8");
+    return (source.match(suite.testPattern) ?? []).length;
+  }
+  let total = 0;
+  for (const file of readdirSync(join(root, suite.dir))) {
+    if (!suite.filePattern.test(file)) continue;
+    const source = readFileSync(join(root, suite.dir, file), "utf8");
+    total += (source.match(suite.testPattern) ?? []).length;
+  }
+  return total;
+}
+
+const workflow = read(".github/workflows/ci.yml");
+
+if (workflow !== "") {
+  for (const suite of SUITES) {
+    const where = suite.source ?? suite.dir;
+    // A single-file suite must exist; a directory suite is counted from its contents.
+    if (suite.source) {
+      const source = read(suite.source);
+      if (source === "") continue;
+    }
+
+    const actual = countTests(suite);
+    if (actual === 0) {
+      errors.push(`${where}: no test declarations matched -- the guard would pass vacuously`);
+      continue;
+    }
+
+    const pins = ciPatternsFor(suite);
+    if (pins.length === 0) {
+      errors.push(
+        `"${suite.name}" has no ciPattern(s) configured in this guard -- add the exact grep line ` +
+          `the workflow uses. A suite with no pin configured is a suite this guard does not check.`
+      );
+      continue;
+    }
+
+    for (const { label, pattern } of pins) {
+      const pinned = pattern.exec(workflow);
+      if (!pinned) {
+        errors.push(
+          `ci.yml no longer pins a count for "${suite.name}". \`# fail 0\` alone is also what a ` +
+            `suite that ran nothing prints; restore the \`grep -qx "... ${actual}"\` tripwire.`
+        );
+        continue;
+      }
+      const pinnedCount = Number(pinned[1]);
+      if (pinnedCount !== actual) {
+        errors.push(
+          `"${suite.name}": ci.yml pins ${pinnedCount} but ${where} declares ${actual} ` +
+            `test(s). Update EVERY pinned number for this suite in .github/workflows/ci.yml to ` +
+            `${actual} — a suite pinned twice must not disagree with itself.`
+        );
+      }
+    }
+  }
+}
+
+// AUDIT-R35: `docs/qa/TEST_STRATEGY.md` quotes a count per layer. It read 318/19/26 while the suites
+// actually held 405/49/71 -- three stale numbers in the document that tells a reader how much
+// evidence the project has. The pin in CI and the number in the doc must not disagree.
+const STRATEGY = "docs/qa/TEST_STRATEGY.md";
+try {
+  const doc = readFileSync(join(root, STRATEGY), "utf8");
+  const rows = [
+    { name: "Backend unit (node:test)", label: "Backend units (pure TypeScript cores)", row: /Backend units \(pure TypeScript cores\)[^\n]*?\*\*(\d+)\*\*/ },
+    { name: "Backend handlers (emulator)", label: "Callable handlers", row: /Callable handlers[^\n]*?\*\*(\d+)\*\*/ },
+    { name: "Firestore rules (emulator)", label: "Firestore rules (emulator)", row: /Firestore rules \(emulator\)[^\n]*?\*\*(\d+)\*\*/ },
+  ];
+  for (const { name, label, row } of rows) {
+    const suite = SUITES.find((s) => s.name === name);
+    if (!suite) continue;
+    const actual = countTests(suite);
+    const quoted = row.exec(doc);
+    if (!quoted) {
+      errors.push(`${STRATEGY}: no count quoted for "${label}" -- restore the row so the doc states what it has`);
+      continue;
+    }
+    if (Number(quoted[1]) !== actual) {
+      errors.push(
+        `${STRATEGY}: "${label}" is quoted as ${quoted[1]} tests but the suite holds ${actual}. ` +
+          `A stale count in the document that describes the evidence is a claim the code no longer supports.`
+      );
+    }
+  }
+} catch {
+  errors.push(`${STRATEGY} is missing`);
+}
+
+if (errors.length) {
+  for (const error of errors) console.error(`  \u2716 ${error}`);
+  console.error(`\ncheck_suite_counts: FAILED (${errors.length} problem(s))`);
+  process.exit(1);
+}
+
+const summary = SUITES.map((s) => `${countTests(s)} ${s.name}`).join(", ");
+console.log(`check_suite_counts: OK (pinned counts match: ${summary})`);

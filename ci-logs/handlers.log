@@ -1,0 +1,578 @@
+[33m[1m⚠  emulators:[22m[39m You are not currently authenticated so some features may not work correctly. Please run [1mfirebase login[22m to authenticate the CLI.
+[36m[1mi  emulators:[22m[39m Starting emulators: firestore
+[36m[1mi  emulators:[22m[39m Detected demo project ID "demo-skills-exchange", emulated services will use a demo configuration and attempts to access non-emulated services for this project will fail.
+[33m[1m⚠ [22m[39m It appears you are running in a CI environment. You can avoid downloading the Firestore Emulator repeatedly by caching the /home/runner/.cache/firebase/emulators directory.
+[36m[1mi  firestore:[22m[39m downloading cloud-firestore-emulator-v1.19.8.jar...
+
+[36m[1mi  firestore:[22m[39m Firestore Emulator logging to [1mfirestore-debug.log[22m
+[32m[1m✔  firestore:[22m[39m Firestore Emulator UI websocket is running on 9150.
+[36m[1mi [22m[39m Running script: [1mnpm run test:handlers[22m
+
+> test:handlers
+> node --test test/handlers.emulator.mjs
+
+TAP version 13
+# Subtest: provider success and escrow lock commit together with one winner
+ok 1 - provider success and escrow lock commit together with one winner
+  ---
+  duration_ms: 8661.954485
+  type: 'test'
+  ...
+# Subtest: invalid or legacy jobs retain provider success without locking escrow
+ok 2 - invalid or legacy jobs retain provider success without locking escrow
+  ---
+  duration_ms: 869.676591
+  type: 'test'
+  ...
+# Subtest: stale success cannot lock a job after the payment record changes
+ok 3 - stale success cannot lock a job after the payment record changes
+  ---
+  duration_ms: 95.515915
+  type: 'test'
+  ...
+# Subtest: a rejected success write cannot partially lock the job
+ok 4 - a rejected success write cannot partially lock the job
+  ---
+  duration_ms: 87.503138
+  type: 'test'
+  ...
+# Subtest: concurrent confirmation results apply at most once to the same snapshot
+ok 5 - concurrent confirmation results apply at most once to the same snapshot
+  ---
+  duration_ms: 3551.343881
+  type: 'test'
+  ...
+# Subtest: confirmation rejects stale binding changes even when status is unchanged
+ok 6 - confirmation rejects stale binding changes even when status is unchanged
+  ---
+  duration_ms: 85.044586
+  type: 'test'
+  ...
+# Subtest: confirmation refuses terminal records, missing revisions and missing documents
+ok 7 - confirmation refuses terminal records, missing revisions and missing documents
+  ---
+  duration_ms: 79.508854
+  type: 'test'
+  ...
+# Subtest: concurrent collection reservations serialize on the job and preserve one record
+ok 8 - concurrent collection reservations serialize on the job and preserve one record
+  ---
+  duration_ms: 3570.039961
+  type: 'test'
+  ...
+# Subtest: reservation rolls back the job marker if creating its record fails
+ok 9 - reservation rolls back the job marker if creating its record fails
+  ---
+  duration_ms: 90.115283
+  type: 'test'
+  ...
+# Subtest: any legacy collection blocks reservation and a wrong owner learns no reference
+ok 10 - any legacy collection blocks reservation and a wrong owner learns no reference
+  ---
+  duration_ms: 1053.013596
+  type: 'test'
+  ...
+# Subtest: the outbound safety gate refuses a release and nothing is marked paid
+ok 11 - the outbound safety gate refuses a release and nothing is marked paid
+  ---
+  duration_ms: 74.334799
+  type: 'test'
+  ...
+# Subtest: historical collection failure and unverified success need reconciliation without rewriting evidence
+ok 12 - historical collection failure and unverified success need reconciliation without rewriting evidence
+  ---
+  duration_ms: 81.088324
+  type: 'test'
+  ...
+# Subtest: historical payout status requires ownership and does not assert old outcomes
+ok 13 - historical payout status requires ownership and does not assert old outcomes
+  ---
+  duration_ms: 97.66926
+  type: 'test'
+  ...
+# Subtest: reconciliation intake requires fresh admin and cannot settle or alter money
+ok 14 - reconciliation intake requires fresh admin and cannot settle or alter money
+  ---
+  duration_ms: 6990.656903
+  type: 'test'
+  ...
+# Subtest: disabled payout sweep leaves pending historical payout and wallet records unchanged
+ok 15 - disabled payout sweep leaves pending historical payout and wallet records unchanged
+  ---
+  duration_ms: 64.652626
+  type: 'test'
+  ...
+# Subtest: collection is blocked before reserving or sending money while payouts are unavailable
+ok 16 - collection is blocked before reserving or sending money while payouts are unavailable
+  ---
+  duration_ms: 60.005728
+  type: 'test'
+  ...
+# Subtest: legacy admin refund is blocked without creating a refund
+ok 17 - legacy admin refund is blocked without creating a refund
+  ---
+  duration_ms: 67.785198
+  type: 'test'
+  ...
+# Subtest: historical refund status does not confuse collection success with refund success
+ok 18 - historical refund status does not confuse collection success with refund success
+  ---
+  duration_ms: 107.692868
+  type: 'test'
+  ...
+# Subtest: disabled dispute refund leaves the dispute unmodified
+ok 19 - disabled dispute refund leaves the dispute unmodified
+  ---
+  duration_ms: 74.566878
+  type: 'test'
+  ...
+# User push failed {
+#   userId: 'owner_1',
+#   message: 'Credential implementation provided to initializeApp() via the "credential" property failed to fetch a valid Google OAuth2 access token with the following error: "Could not load the default credentials. Browse to https://cloud.google.com/docs/authentication/getting-started for more information.".'
+# }
+# (node:2556) MetadataLookupWarning: received unexpected error = All promises were rejected code = UNKNOWN
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# User push failed {
+#   userId: 'worker_1',
+#   message: 'Credential implementation provided to initializeApp() via the "credential" property failed to fetch a valid Google OAuth2 access token with the following error: "Could not load the default credentials. Browse to https://cloud.google.com/docs/authentication/getting-started for more information.".'
+# }
+# Subtest: a dispute that suspends a worker records a suspension against that worker
+ok 20 - a dispute that suspends a worker records a suspension against that worker
+  ---
+  duration_ms: 112.693075
+  type: 'test'
+  ...
+# User push failed {
+#   userId: 'owner_1',
+#   message: 'Credential implementation provided to initializeApp() via the "credential" property failed to fetch a valid Google OAuth2 access token with the following error: "Could not load the default credentials. Browse to https://cloud.google.com/docs/authentication/getting-started for more information.".'
+# }
+# User push failed {
+#   userId: 'worker_1',
+#   message: 'Credential implementation provided to initializeApp() via the "credential" property failed to fetch a valid Google OAuth2 access token with the following error: "Could not load the default credentials. Browse to https://cloud.google.com/docs/authentication/getting-started for more information.".'
+# }
+# Subtest: a dispute that suspends nobody records no suspension
+ok 21 - a dispute that suspends nobody records no suspension
+  ---
+  duration_ms: 89.635935
+  type: 'test'
+  ...
+# Subtest: wallet never derives an aggregate from the capped recent statement
+ok 22 - wallet never derives an aggregate from the capped recent statement
+  ---
+  duration_ms: 112.569402
+  type: 'test'
+  ...
+# Subtest: wallet rejects malformed aggregates and statement rows rather than inventing values
+ok 23 - wallet rejects malformed aggregates and statement rows rather than inventing values
+  ---
+  duration_ms: 141.060977
+  type: 'test'
+  ...
+# Subtest: disabled cashout leaves the wallet and ledger untouched
+ok 24 - disabled cashout leaves the wallet and ledger untouched
+  ---
+  duration_ms: 58.68731
+  type: 'test'
+  ...
+# Subtest: cancelling an old processing withdrawal cannot compensate an in-flight payout
+ok 25 - cancelling an old processing withdrawal cannot compensate an in-flight payout
+  ---
+  duration_ms: 58.668833
+  type: 'test'
+  ...
+# Subtest: disabled material advance does not claim a slot or make a payout record
+ok 26 - disabled material advance does not claim a slot or make a payout record
+  ---
+  duration_ms: 64.046809
+  type: 'test'
+  ...
+# Subtest: a retried release still refuses and never creates a second record
+ok 27 - a retried release still refuses and never creates a second record
+  ---
+  duration_ms: 88.313201
+  type: 'test'
+  ...
+# Subtest: a non-owner cannot release escrow
+ok 28 - a non-owner cannot release escrow
+  ---
+  duration_ms: 64.254157
+  type: 'test'
+  ...
+# Subtest: an unfunded job cannot be released
+ok 29 - an unfunded job cannot be released
+  ---
+  duration_ms: 64.836459
+  type: 'test'
+  ...
+# Subtest: a revoked session cannot release escrow through either door
+ok 30 - a revoked session cannot release escrow through either door
+  ---
+  duration_ms: 77.77466
+  type: 'test'
+  ...
+# Subtest: createMoMoPayout is the same core: a client amount and wallet cannot buy a payout
+ok 31 - createMoMoPayout is the same core: a client amount and wallet cannot buy a payout
+  ---
+  duration_ms: 68.403072
+  type: 'test'
+  ...
+# Subtest: an unauthenticated caller cannot file a report
+ok 32 - an unauthenticated caller cannot file a report
+  ---
+  duration_ms: 53.125802
+  type: 'test'
+  ...
+# Subtest: a SAFETY report is written with the server's priority and pages the safety desk
+ok 33 - a SAFETY report is written with the server's priority and pages the safety desk
+  ---
+  duration_ms: 75.377539
+  type: 'test'
+  ...
+# Subtest: a report about yourself is refused and nothing is stored
+ok 34 - a report about yourself is refused and nothing is stored
+  ---
+  duration_ms: 86.559057
+  type: 'test'
+  ...
+# Subtest: a report with no explanation is refused
+ok 35 - a report with no explanation is refused
+  ---
+  duration_ms: 61.217718
+  type: 'test'
+  ...
+# Subtest: the report queue is admin-only
+ok 36 - the report queue is admin-only
+  ---
+  duration_ms: 60.848135
+  type: 'test'
+  ...
+# report triaged {
+#   reportId: 'report_resident_1_1796215204585',
+#   status: 'TRIAGING',
+#   priority: 'P0',
+#   operator: 'admin_1'
+# }
+# Subtest: an operator moves a report forward and the sentence names the SLA verdict
+ok 37 - an operator moves a report forward and the sentence names the SLA verdict
+  ---
+  duration_ms: 61.603425
+  type: 'test'
+  ...
+# report triaged {
+#   reportId: 'report_resident_1_1796215204650',
+#   status: 'ACTIONED',
+#   priority: 'P1',
+#   operator: 'admin_1'
+# }
+# Subtest: a closed report cannot be reopened by another call
+ok 38 - a closed report cannot be reopened by another call
+  ---
+  duration_ms: 64.933979
+  type: 'test'
+  ...
+# Subtest: a stranger cannot rate a job they are not part of
+ok 39 - a stranger cannot rate a job they are not part of
+  ---
+  duration_ms: 64.275213
+  type: 'test'
+  ...
+# Subtest: a completed job is rated once and the aggregate is derived on the server
+ok 40 - a completed job is rated once and the aggregate is derived on the server
+  ---
+  duration_ms: 67.180571
+  type: 'test'
+  ...
+# Subtest: the mirrored rating is the rounded average, not the sum and not a client number
+ok 41 - the mirrored rating is the rounded average, not the sum and not a client number
+  ---
+  duration_ms: 66.720239
+  type: 'test'
+  ...
+# Subtest: a second rating in the same direction is refused and changes no aggregate
+ok 42 - a second rating in the same direction is refused and changes no aggregate
+  ---
+  duration_ms: 84.601667
+  type: 'test'
+  ...
+# Subtest: concurrent duplicate ratings cannot inflate the aggregate
+ok 43 - concurrent duplicate ratings cannot inflate the aggregate
+  ---
+  duration_ms: 3509.39338
+  type: 'test'
+  ...
+# Subtest: an unfinished job cannot be rated
+ok 44 - an unfinished job cannot be rated
+  ---
+  duration_ms: 78.232665
+  type: 'test'
+  ...
+# Subtest: a stranger cannot read an alert's dispatch outcome
+ok 45 - a stranger cannot read an alert's dispatch outcome
+  ---
+  duration_ms: 47.155362
+  type: 'test'
+  ...
+# Subtest: the owner is told plainly when no emergency message reached anyone
+ok 46 - the owner is told plainly when no emergency message reached anyone
+  ---
+  duration_ms: 46.959
+  type: 'test'
+  ...
+# safety: sos=1 unacked=1 medianAck=n/as dispatchFailed=1 reportsOpen=1 breachingSla=0
+# Subtest: the safety metrics are admin-only and count what the desk must answer
+ok 47 - the safety metrics are admin-only and count what the desk must answer
+  ---
+  duration_ms: 54.988362
+  type: 'test'
+  ...
+# Subtest: the doorstep PIN accepts the right code and starts the job once
+ok 48 - the doorstep PIN accepts the right code and starts the job once
+  ---
+  duration_ms: 64.88491
+  type: 'test'
+  ...
+# Subtest: concurrent wrong PINs cannot outrun the attempt limit
+ok 49 - concurrent wrong PINs cannot outrun the attempt limit
+  ---
+  duration_ms: 3536.568599
+  type: 'test'
+  ...
+# Subtest: a wrong PIN reports the attempts it actually consumed
+ok 50 - a wrong PIN reports the attempts it actually consumed
+  ---
+  duration_ms: 57.244924
+  type: 'test'
+  ...
+# Subtest: a worker can go available and the backend records the consent
+ok 51 - a worker can go available and the backend records the consent
+  ---
+  duration_ms: 53.445456
+  type: 'test'
+  ...
+# Subtest: a worker who never opted in is not dispatchable
+ok 52 - a worker who never opted in is not dispatchable
+  ---
+  duration_ms: 49.393682
+  type: 'test'
+  ...
+# Subtest: an inactive worker cannot go available
+ok 53 - an inactive worker cannot go available
+  ---
+  duration_ms: 50.946799
+  type: 'test'
+  ...
+# Subtest: availability is not a boolean coercion
+ok 54 - availability is not a boolean coercion
+  ---
+  duration_ms: 46.530985
+  type: 'test'
+  ...
+# Subtest: a location published while available is stamped with server time and indexed
+ok 55 - a location published while available is stamped with server time and indexed
+  ---
+  duration_ms: 57.698973
+  type: 'test'
+  ...
+# Subtest: a location cannot be published while unavailable
+ok 56 - a location cannot be published while unavailable
+  ---
+  duration_ms: 38.895578
+  type: 'test'
+  ...
+# Subtest: the device clock cannot make a fix look fresh
+ok 57 - the device clock cannot make a fix look fresh
+  ---
+  duration_ms: 75.748384
+  type: 'test'
+  ...
+# Subtest: going unavailable erases the stored fix
+ok 58 - going unavailable erases the stored fix
+  ---
+  duration_ms: 64.693065
+  type: 'test'
+  ...
+# Subtest: revoking permission clears availability and erases the fix
+ok 59 - revoking permission clears availability and erases the fix
+  ---
+  duration_ms: 62.165481
+  type: 'test'
+  ...
+# Subtest: an unknown failure reason is refused rather than stored
+ok 60 - an unknown failure reason is refused rather than stored
+  ---
+  duration_ms: 45.814129
+  type: 'test'
+  ...
+# Subtest: a stale fix is not dispatchable
+ok 61 - a stale fix is not dispatchable
+  ---
+  duration_ms: 49.049578
+  type: 'test'
+  ...
+# Subtest: availability is refused for an account with no worker profile
+ok 62 - availability is refused for an account with no worker profile
+  ---
+  duration_ms: 50.56341
+  type: 'test'
+  ...
+# Subtest: availability callables require authentication
+ok 63 - availability callables require authentication
+  ---
+  duration_ms: 43.96916
+  type: 'test'
+  ...
+# Dispatch attempt 1 for job job_dispatch contacted 2 worker(s) within 5 km
+# Dispatch sweep: 1 job(s) (1 new, 0 in flight), 1 dispatched, 0 failed.
+# Subtest: the sweep writes one attempt with a deterministic id
+ok 64 - the sweep writes one attempt with a deterministic id
+  ---
+  duration_ms: 87.471113
+  type: 'test'
+  ...
+# Dispatch sweep: 1 job(s) (1 new, 1 in flight), 0 dispatched, 0 failed.
+# Dispatch sweep: 1 job(s) (1 new, 1 in flight), 0 dispatched, 0 failed.
+# Dispatch sweep: 1 job(s) (1 new, 1 in flight), 0 dispatched, 0 failed.
+# Subtest: a second sweep while the group is open does not contact anyone else
+ok 65 - a second sweep while the group is open does not contact anyone else
+  ---
+  duration_ms: 151.420327
+  type: 'test'
+  ...
+# Dispatch sweep: 1 job(s) (1 new, 1 in flight), 0 dispatched, 0 failed.
+# Subtest: a worker who opted out is not contacted, even inside the radius
+not ok 66 - a worker who opted out is not contacted, even inside the radius
+  ---
+  duration_ms: 77.686927
+  type: 'test'
+  location: '/home/runner/work/skills-exchange/skills-exchange/functions/test/handlers.emulator.mjs:1393:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+      [
+    +   'w1',
+    +   'w2'
+    -   'w_in'
+      ]
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    0: 'w_in'
+  actual:
+    0: 'w1'
+    1: 'w2'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///home/runner/work/skills-exchange/skills-exchange/functions/test/handlers.emulator.mjs:1402:10)
+    process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Dispatch sweep: 1 job(s) (0 new, 1 in flight), 0 dispatched, 0 failed.
+# Subtest: a job with dispatch disabled is never dispatched by the sweep
+not ok 67 - a job with dispatch disabled is never dispatched by the sweep
+  ---
+  duration_ms: 80.482012
+  type: 'test'
+  location: '/home/runner/work/skills-exchange/skills-exchange/functions/test/handlers.emulator.mjs:1405:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    1 !== 0
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 0
+  actual: 1
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///home/runner/work/skills-exchange/skills-exchange/functions/test/handlers.emulator.mjs:1411:10)
+    process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Dispatch sweep: 1 job(s) (1 new, 1 in flight), 0 dispatched, 0 failed.
+# Subtest: a job with no pinned coordinates records NO_LOCATION and dispatches nobody
+not ok 68 - a job with no pinned coordinates records NO_LOCATION and dispatches nobody
+  ---
+  duration_ms: 55.242223
+  type: 'test'
+  location: '/home/runner/work/skills-exchange/skills-exchange/functions/test/handlers.emulator.mjs:1414:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    no worker is contacted
+    
+    1 !== 0
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 0
+  actual: 1
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///home/runner/work/skills-exchange/skills-exchange/functions/test/handlers.emulator.mjs:1421:10)
+    process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Dispatch sweep: 1 job(s) (1 new, 1 in flight), 0 dispatched, 0 failed.
+# Dispatch attempt 2 for job job_dispatch contacted 1 worker(s) within 5 km
+# Dispatch sweep: 1 job(s) (1 new, 1 in flight), 1 dispatched, 0 failed.
+# Subtest: an expired attempt is closed by the sweep and then a new group opens
+ok 69 - an expired attempt is closed by the sweep and then a new group opens
+  ---
+  duration_ms: 125.101908
+  type: 'test'
+  ...
+# Dispatch sweep: 1 job(s) (1 new, 1 in flight), 0 dispatched, 0 failed.
+# Subtest: the attempt carries every field the design requires
+not ok 70 - the attempt carries every field the design requires
+  ---
+  duration_ms: 67.329601
+  type: 'test'
+  location: '/home/runner/work/skills-exchange/skills-exchange/functions/test/handlers.emulator.mjs:1446:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    + actual - expected
+    
+    + 'EXPIRED'
+    - 'ACTIVE'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 'ACTIVE'
+  actual: 'EXPIRED'
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///home/runner/work/skills-exchange/skills-exchange/functions/test/handlers.emulator.mjs:1456:10)
+    process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Dispatch sweep: 1 job(s) (1 new, 2 in flight), 0 dispatched, 0 failed.
+# Subtest: a job with no eligible workers records the outcome on the job
+ok 71 - a job with no eligible workers records the outcome on the job
+  ---
+  duration_ms: 74.537271
+  type: 'test'
+  ...
+1..71
+# tests 71
+# suites 0
+# pass 67
+# fail 4
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 36641.329452
+[33m[1m⚠ [22m[39m Script exited unsuccessfully (code 1)
+[36m[1mi  emulators:[22m[39m Shutting down emulators.
+[36m[1mi  firestore:[22m[39m Stopping Firestore Emulator
+[36m[1mi  hub:[22m[39m Stopping emulator hub
+[36m[1mi  logging:[22m[39m Stopping Logging Emulator
+
+[1m[31mError:[39m[22m Script "[1mnpm run test:handlers[22m" exited with code 1
