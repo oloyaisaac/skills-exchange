@@ -16,6 +16,8 @@ export type SosDispatchState =
   | "PARTIAL"
   | "FAILED"
   | "NO_RECIPIENTS"
+  /** REM-038: the raise was throttled or deduplicated, so no message was sent at all. */
+  | "SUPPRESSED"
   | "STALE"
   | "UNKNOWN";
 
@@ -87,6 +89,28 @@ export function describeSosDispatch(dispatch: unknown, now: number): SosDispatch
       delivered,
       attemptedAt,
       adviseDirectCall: false,
+    };
+  }
+
+  if (status === "SUPPRESSED") {
+    // REM-038: the raise was throttled or recognised as a duplicate of an incident already open on
+    // this job. Saying "SENT" here would be the exact lie this module exists to prevent, and saying
+    // nothing would leave the person believing help is on its way. The incident that was already
+    // dispatched IS being handled, which is the fact worth stating.
+    const reason = typeof record.suppressed === "string" ? record.suppressed.toUpperCase() : "";
+    return {
+      state: "SUPPRESSED",
+      message:
+        reason === "DUPLICATE"
+          ? "This alarm repeats one already open on this job and already sent to operators, so no " +
+            "second message was sent. " + DIRECT_CALL
+          : "Too many alerts were raised from this account in the last hour, so this one was not " +
+            "sent to operators. The earlier alert stands. " + DIRECT_CALL,
+      recipients: 0,
+      delivered: 0,
+      attemptedAt,
+      // Always true: a suppressed alert reached nobody new, so the person must not wait for one.
+      adviseDirectCall: true,
     };
   }
 
@@ -166,6 +190,7 @@ export function dispatchChatMessage(description: SosDispatchDescription, clock: 
     case "PARTIAL":
     case "FAILED":
     case "NO_RECIPIENTS":
+    case "SUPPRESSED":
     case "STALE":
     case "UNKNOWN":
       return `Emergency dispatch: ${description.message} (${clock})`;

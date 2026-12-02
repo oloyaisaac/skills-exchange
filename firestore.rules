@@ -520,8 +520,16 @@ service cloud.firestore {
     }
 
     match /admin_audit/{auditId} {
+      // REM-038: SOS acknowledgement and clearing write here through the Admin SDK, so the trail
+      // outlives the incident document it describes. Append-only from the server; no client write.
       allow read: if isAdmin();
       allow write: if false;
+    }
+
+    // REM-038: the per-user SOS throttle counter. A client that could write this document could
+    // reset its own throttle, which is the same as not having one, so nobody may.
+    match /users/{userId}/sosRateLimits/{docId} {
+      allow read, write: if false;
     }
 
     // Service Providers catalog

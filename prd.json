@@ -5903,7 +5903,7 @@
       "phase": 19,
       "title": "Add SOS throttling, dedup and admin audit",
       "priority": "MEDIUM",
-      "status": "NOT_STARTED",
+      "status": "VERIFICATION_PENDING",
       "depends_on": [
         "REM-034",
         "REM-023"
