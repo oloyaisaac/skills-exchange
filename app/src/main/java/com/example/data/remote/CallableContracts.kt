@@ -99,6 +99,28 @@ object CallableContracts {
             name = "verifyDoorstepPin",
             required = mapOf("jobId" to CallableValueType.STRING, "pin" to CallableValueType.STRING)
         ),
+        // MATCH-003: availability is a server decision. A client write could set `lastLocationAt`
+        // itself, which is the freshness check, so these four are callables by design.
+        CallableContract(
+            name = "setWorkerAvailability",
+            required = mapOf("available" to CallableValueType.BOOLEAN)
+        ),
+        CallableContract(
+            name = "publishWorkerLocation",
+            required = mapOf(
+                "latitude" to CallableValueType.NUMBER,
+                "longitude" to CallableValueType.NUMBER
+            ),
+            optional = mapOf(
+                "accuracyMeters" to CallableValueType.NUMBER,
+                "deviceReportedAt" to CallableValueType.NUMBER
+            )
+        ),
+        CallableContract(
+            name = "reportWorkerLocationFailure",
+            required = mapOf("failure" to CallableValueType.STRING)
+        ),
+        CallableContract(name = "getWorkerAvailability"),
         // R06-P2-04: drop this device's push token before sign-out.
         CallableContract(
             name = "clearMyPushTokens",

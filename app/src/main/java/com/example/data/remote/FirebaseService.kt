@@ -431,6 +431,85 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * MATCH-003: the worker's availability decision, made on the server.
+     *
+     * Availability is consent, so the device does not write it. Going unavailable also erases the
+     * stored position server-side; the client cannot promise that on its own.
+     */
+    suspend fun setMyAvailability(available: Boolean): Result<Boolean> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable("setWorkerAvailability")
+                .call(CallableContracts.payload("setWorkerAvailability", "available" to available))
+                .await()
+            val data = result.data as? Map<*, *>
+            Result.success(data?.get("isAvailable") as? Boolean ?: available)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "setWorkerAvailability failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * MATCH-003: publish a fix while available.
+     *
+     * The device sends its coordinates and accuracy; it never sends a timestamp the server would
+     * use. `deviceReportedAt` is diagnostics only, and the server stamps freshness itself.
+     * A refused fix is a `Result.failure`, not a silent success: appearing available with a
+     * position nobody can dispatch to is worse than an error the worker can act on.
+     */
+    suspend fun publishMyLocation(
+        latitude: Double,
+        longitude: Double,
+        accuracyMeters: Float?,
+        deviceReportedAt: Long
+    ): Result<Boolean> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions.getHttpsCallable("publishWorkerLocation")
+                .call(
+                    CallableContracts.payload(
+                        "publishWorkerLocation",
+                        "latitude" to latitude,
+                        "longitude" to longitude,
+                        "accuracyMeters" to accuracyMeters,
+                        "deviceReportedAt" to deviceReportedAt
+                    )
+                )
+                .await()
+            Result.success(true)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "publishWorkerLocation failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * MATCH-003: tell the server the device can no longer produce a fix.
+     *
+     * Permission denial, revocation and GPS-off are not transient network errors: the server must
+     * stop dispatching to this worker and erase the position it no longer has consent to hold.
+     */
+    suspend fun reportLocationFailure(failure: String): Result<Unit> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions.getHttpsCallable("reportWorkerLocationFailure")
+                .call(CallableContracts.payload("reportWorkerLocationFailure", "failure" to failure))
+                .await()
+            Result.success(Unit)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "reportWorkerLocationFailure failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /**
      * R07-P2-01: ask the server to verify the PIN.
      *
      * The device no longer decides: it sends only the typed code, and the server compares it with the

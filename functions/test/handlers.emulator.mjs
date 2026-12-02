@@ -42,6 +42,10 @@ const {
   getSafetyMetrics,
   setDoorstepPin,
   verifyDoorstepPin,
+  setWorkerAvailability,
+  publishWorkerLocation,
+  reportWorkerLocationFailure,
+  getWorkerAvailability,
 } = await import("../lib/index.js");
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
@@ -76,7 +80,30 @@ const callable = {
   safetyMetrics: ft.wrap(getSafetyMetrics),
   setPin: ft.wrap(setDoorstepPin),
   verifyPin: ft.wrap(verifyDoorstepPin),
+  setAvailability: ft.wrap(setWorkerAvailability),
+  publishLocation: ft.wrap(publishWorkerLocation),
+  locationFailure: ft.wrap(reportWorkerLocationFailure),
+  availability: ft.wrap(getWorkerAvailability),
 };
+
+/**
+ * MATCH-003: a provider row an admin or the owner could plausibly have created.
+ *
+ * `isActivated` is true because the activation gate is a precondition for going available, and
+ * `syncProviderToFirestore` writes the catalogue keys. Nothing here sets availability: that is
+ * what the callable under test is for.
+ */
+async function seedProvider(overrides = {}) {
+  await db.collection("providers").doc("worker_1").set({
+    id: "worker_1",
+    name: "Test Worker",
+    category: "Plumbing",
+    skillsCsv: "plumbing,pipes",
+    isActivated: true,
+    kycStatus: "APPROVED",
+    ...overrides,
+  });
+}
 
 /** An admin caller: the `admin` claim, exactly as `checkAdminCaller` reads it. */
 const ADMIN = { auth: { uid: "admin_1", token: { admin: true } } };
@@ -137,6 +164,9 @@ const RESET_COLLECTIONS = [
   "admin_audit",
   // AUDIT-R32: a revocation written by one test would refuse every later test's session.
   "session_revocations",
+  // MATCH-003: availability state must not leak between tests, or a worker left available by one
+  // test becomes dispatchable in the next.
+  "providers",
 ];
 
 async function reset() {
@@ -1097,4 +1127,183 @@ test("a wrong PIN reports the attempts it actually consumed", async () => {
   });
   const secret = await db.collection("job_secrets").doc("job_1").get();
   assert.equal(secret.get("attempts"), 1);
+});
+
+// ============ MATCH-003: availability and location publication ============
+
+test("a worker can go available and the backend records the consent", async () => {
+  await reset();
+  await seedProvider();
+
+  const result = await callable.setAvailability({ available: true }, WORKER);
+  assert.equal(result.isAvailable, true);
+
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.isAvailable, true);
+  assert.equal(typeof row.availabilitySetAt, "number");
+});
+
+test("a worker who never opted in is not dispatchable", async () => {
+  await reset();
+  await seedProvider();
+
+  const status = await callable.availability({}, WORKER);
+  assert.equal(status.isAvailable, false);
+  assert.equal(status.dispatchable, false);
+  assert.equal(status.blocker, "NOT_AVAILABLE");
+});
+
+test("an inactive worker cannot go available", async () => {
+  await reset();
+  await seedProvider({ isActivated: false });
+
+  await assert.rejects(callable.setAvailability({ available: true }, WORKER), (error) => {
+    assert.equal(error.code, "failed-precondition");
+    return true;
+  });
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.notEqual(row.isAvailable, true);
+});
+
+test("availability is not a boolean coercion", async () => {
+  await reset();
+  await seedProvider();
+  for (const available of ["true", 1, null, undefined]) {
+    await assert.rejects(callable.setAvailability({ available }, WORKER), (error) => {
+      assert.equal(error.code, "invalid-argument");
+      return true;
+    });
+  }
+});
+
+test("a location published while available is stamped with server time and indexed", async () => {
+  await reset();
+  await seedProvider();
+  await callable.setAvailability({ available: true }, WORKER);
+
+  const before = Date.now();
+  const result = await callable.publishLocation(
+    { latitude: 0.3476, longitude: 32.5825, accuracyMeters: 20 },
+    WORKER
+  );
+  const after = Date.now();
+
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.latitude, 0.3476);
+  assert.equal(row.geohash.length, 4);
+  // The stamp is the server's: inside the window the call actually ran in.
+  assert.ok(row.lastLocationAt >= before && row.lastLocationAt <= after, "server time, not device time");
+  assert.equal(result.geohash, row.geohash);
+
+  const status = await callable.availability({}, WORKER);
+  assert.equal(status.dispatchable, true);
+});
+
+test("a location cannot be published while unavailable", async () => {
+  await reset();
+  await seedProvider();
+
+  await assert.rejects(
+    callable.publishLocation({ latitude: 0.3476, longitude: 32.5825 }, WORKER),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    }
+  );
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.latitude, undefined, "no position may be stored without consent");
+});
+
+test("the device clock cannot make a fix look fresh", async () => {
+  await reset();
+  await seedProvider();
+  await callable.setAvailability({ available: true }, WORKER);
+
+  const forged = Date.now() + 365 * 24 * 60 * 60 * 1000;
+  await callable.publishLocation(
+    { latitude: 0.3476, longitude: 32.5825, deviceReportedAt: forged },
+    WORKER
+  );
+
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.ok(row.lastLocationAt < forged, "a future device timestamp must not be stored as freshness");
+});
+
+test("going unavailable erases the stored fix", async () => {
+  await reset();
+  await seedProvider();
+  await callable.setAvailability({ available: true }, WORKER);
+  await callable.publishLocation({ latitude: 0.3476, longitude: 32.5825 }, WORKER);
+
+  const result = await callable.setAvailability({ available: false }, WORKER);
+  assert.equal(result.locationErased, true);
+
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.isAvailable, false);
+  // Erased, not nulled: the key must be gone, because a later reader must not find a position.
+  for (const field of ["latitude", "longitude", "geohash", "lastLocationAt"]) {
+    assert.equal(row[field], undefined, `${field} must be deleted on opt-out`);
+  }
+});
+
+test("revoking permission clears availability and erases the fix", async () => {
+  await reset();
+  await seedProvider();
+  await callable.setAvailability({ available: true }, WORKER);
+  await callable.publishLocation({ latitude: 0.3476, longitude: 32.5825 }, WORKER);
+
+  const result = await callable.locationFailure({ failure: "PERMISSION_REVOKED" }, WORKER);
+  assert.equal(result.isAvailable, false);
+  assert.equal(result.locationErased, true);
+
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.latitude, undefined);
+  assert.equal(row.availabilityBlockedReason, "LOCATION_PERMISSION_REVOKED");
+});
+
+test("an unknown failure reason is refused rather than stored", async () => {
+  await reset();
+  await seedProvider();
+  await assert.rejects(callable.locationFailure({ failure: "SOMETHING_ELSE" }, WORKER), (error) => {
+    assert.equal(error.code, "invalid-argument");
+    return true;
+  });
+});
+
+test("a stale fix is not dispatchable", async () => {
+  await reset();
+  await seedProvider({
+    isAvailable: true,
+    latitude: 0.3476,
+    longitude: 32.5825,
+    geohash: "s0x4",
+    // One millisecond past the window.
+    lastLocationAt: Date.now() - (2 * 60 * 1000 + 1),
+  });
+
+  const status = await callable.availability({}, WORKER);
+  assert.equal(status.dispatchable, false);
+  assert.equal(status.blocker, "STALE_LOCATION");
+});
+
+test("availability is refused for an account with no worker profile", async () => {
+  await reset();
+  await assert.rejects(callable.setAvailability({ available: true }, STRANGER), (error) => {
+    assert.equal(error.code, "failed-precondition");
+    return true;
+  });
+});
+
+test("availability callables require authentication", async () => {
+  await reset();
+  for (const caller of [{}, undefined]) {
+    await assert.rejects(callable.setAvailability({ available: true }, caller), (error) => {
+      assert.equal(error.code, "unauthenticated");
+      return true;
+    });
+    await assert.rejects(callable.publishLocation({ latitude: 0, longitude: 0 }, caller), (error) => {
+      assert.equal(error.code, "unauthenticated");
+      return true;
+    });
+  }
 });
