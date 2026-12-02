@@ -1265,7 +1265,16 @@ class FirebaseService(private val context: Context? = null) {
                 "momoPhoneNumber" to job.momoPhoneNumber,
                 "jobType" to job.jobType,
                 "recurringSchedule" to job.recurringSchedule,
-                "recurringStartDate" to job.recurringStartDate
+                "recurringStartDate" to job.recurringStartDate,
+                // D-2026-11-24-2: the dispatcher reads exactly these two fields off the job document
+                // and finds the point this job is matched around. They were never written, so every
+                // job this app created resolved to NO_LOCATION and automatic dispatch never ran.
+                //
+                // `?: null` rather than a number: (0, 0) is a real coordinate the dispatcher accepts,
+                // so defaulting to zero would send workers to the Gulf of Guinea instead of
+                // reporting that no location is known.
+                "latitude" to (job.latitude ?: null),
+                "longitude" to (job.longitude ?: null)
             )
             // R07-P2-03: withhold the fields the server owns (terminal escrow outcomes, priced
             // amounts after funding). A merge keeps the server's values instead of deleting them —

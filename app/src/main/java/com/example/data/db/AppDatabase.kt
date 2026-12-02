@@ -32,7 +32,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WalletWithdrawalEntity::class,
         SosIncidentEntity::class
     ],
-    version = 34,
+    version = 35,
     exportSchema = true
 )
 @androidx.room.TypeConverters(TypeConverters::class)
@@ -795,6 +795,26 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
+         * D-2026-11-24-2: a job carries the point it is dispatched around.
+         *
+         * `JobPostEntity` gained `latitude`/`longitude`, and without this the whole database fails to
+         * open for anyone upgrading -- `JobPostEntity` would be expected with two columns the table
+         * does not have. The migration chain test caught exactly that, which is what it is for.
+         *
+         * ADD COLUMN with no default and no backfill: every existing job genuinely has no pinned
+         * location, and this column must NOT be 0.0. (0, 0) is a real point in the Gulf of Guinea,
+         * and the dispatcher's `resolveCentre` accepts it -- a zero default would make every old job
+         * look as if it were posted there and dispatch workers around it. NULL is the honest value and
+         * the one the entity already defaults to.
+         */
+        val MIGRATION_34_35 = object : Migration(34, 35) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE job_posts ADD COLUMN latitude REAL")
+                database.execSQL("ALTER TABLE job_posts ADD COLUMN longitude REAL")
+            }
+        }
+
+        /**
          * R04-P2-02: every retained migration, in order. `getDatabase` applies this array and the
          * migration test walks it, so a migration cannot exist without being exercised.
          */
@@ -803,7 +823,8 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19,
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
-            MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34
+            MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34,
+            MIGRATION_34_35
         )
 
         fun getDatabase(context: Context): AppDatabase {

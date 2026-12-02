@@ -1,5 +1,32 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / D-2026-11-24-2] Automatic dispatch could never run for a real job
+
+- **The engine was built, tested, and never reachable.** `DECISIONS.md` D-2026-11-24-2 says the client
+  supplies a job's `latitude`/`longitude` at creation so the dispatcher can measure distance from the
+  point the customer actually pinned. The server half is implemented and tested. The client half was
+  never written: `JobPostEntity` had **no coordinate fields at all**, so `syncJobToFirestore` never
+  wrote them and `firestore.rules` never mentioned them.
+- **The consequence was silent.** `resolveCentre` reads exactly those two fields; absent them the
+  dispatcher records `NO_LOCATION` and stops. So **every job created by this app resolved to
+  NO_LOCATION and automatic matching never ran** — and nothing looked broken, because `NO_LOCATION` is
+  also the correct answer for a job that genuinely has no location. The system could not tell "the
+  customer gave no location" from "the app never asked".
+- **Null is not zero.** (0, 0) is a real point in the Gulf of Guinea that `resolveCentre` *accepts*, so
+  a `0.0` default would dispatch real workers around it. The fields are `Double? = null`, the mirror
+  writes `?: null`, and the ViewModel gates the value on `isUsingCurrentLocation` — false until a real
+  GPS fix has arrived (R10-P2-05) — rather than sending the `GpsLocationState` placeholder.
+- **The rule accepts absence on purpose.** Requiring the pair would deny every job the app posts today,
+  because no client path supplies those fields yet. `hasPinnedJobLocation()` rejects *half* a pair and
+  a non-numeric value, and its comment says plainly when to tighten it.
+- **6 mutants, 6 killed** — mirror dropping latitude; `?: 0.0`; the ViewModel guard removed (both
+  singly and together); the rule's pair requirement dropped; the rule checking presence but not type.
+  Two of my first-pass tests **survived** those mutants and were rewritten to assert on the assignments
+  rather than on the presence of words.
+- **Not claimed:** this makes the job *able* to carry a location; it does not make the job sheet
+  *capture* one. Until the sheet reads a device fix, posts will still carry null and dispatch will
+  still answer NO_LOCATION — honestly, and now visibly.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-007] The duration budget was always already spent, and my note had the wrong cause
 
 - **The tip was right that something was broken and wrong about what.** I had recorded that
