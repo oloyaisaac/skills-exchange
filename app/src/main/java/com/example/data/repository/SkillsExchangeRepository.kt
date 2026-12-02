@@ -600,6 +600,15 @@ class SkillsExchangeRepository(
         landmarkDirections: String = "",
         scheduledAt: Long = 0,
         photos: List<String> = emptyList(),
+        /**
+         * MATCH / D-2026-11-24-2: where the service is needed, from the device's fix at creation time.
+         *
+         * Defaulted to null rather than required so existing call sites and tests keep compiling; a
+         * null here means the job genuinely has no pinned point and the dispatcher will say
+         * NO_LOCATION rather than guess a district centroid.
+         */
+        latitude: Double? = null,
+        longitude: Double? = null,
         materialsProvidedBy: String = "RESIDENT",
         laborHours: Double = 2.0,
         laborRate: Double = 60.0,
@@ -648,6 +657,8 @@ class SkillsExchangeRepository(
         val job = JobPostEntity(
             id = newJobId,
             title = title,
+            latitude = latitude,
+            longitude = longitude,
             category = category,
             description = description,
             // F4: authoritative ownership (immutable authenticated uid).

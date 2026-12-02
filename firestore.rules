@@ -610,6 +610,29 @@ service cloud.firestore {
     }
 
     // --- MODULE 1: JOB LIFECYCLE & ESCROW STATE MACHINE ---
+    /**
+     * D-2026-11-24-2: a job's location is a PAIR, and it is pinned once.
+     *
+     * Three states are legal: both fields present, both absent, or neither. A job with a latitude and
+     * no longitude is not a location, it is a bug, and the dispatcher would silently answer
+     * NO_LOCATION for it rather than say so.
+     *
+     * Absence is allowed ON PURPOSE. The design decision says the client supplies these at creation,
+     * but no client path does yet -- `JobPostEntity` only just gained the fields -- so requiring them
+     * would deny every job the app posts today. When the job sheet captures a device fix, flip this to
+     * require the pair; the dispatcher's NO_LOCATION path is the honest fallback until then.
+     *
+     * NOT pinned on update in this change. Pinning belongs with the client work, and a rule that pins
+     * a field nothing writes is a rule nobody has exercised.
+     */
+    function hasPinnedJobLocation() {
+      return (
+        (!request.resource.data.keys().hasAny(['latitude']) &&
+         !request.resource.data.keys().hasAny(['longitude'])) ||
+        (request.resource.data.latitude is number && request.resource.data.longitude is number)
+      );
+    }
+
     match /jobs/{jobId} {
       // REM-010: previously world-readable. A job document contains streetAddress,
       // apartmentSuite, landmarkDirections and momoPhoneNumber, so reads are now limited to
@@ -627,11 +650,16 @@ service cloud.firestore {
       // behalf by supplying a foreign value. Legacy documents synced before this field existed
       // have it absent/empty, so the update branch compares against resource.data (server-held
       // value) and never lets a caller rewrite ownership.
+      // D-2026-11-24-2: `latitude`/`longitude` are the point the dispatcher matches around, so a
+      // created job may carry them but never a partial pair. `hasPinnedJobLocation` is the one
+      // definition; it accepts their ABSENCE because no client path supplies them yet -- see the
+      // helper's comment. Requiring them here would deny every job this app posts today.
       allow create: if isAuthenticated() &&
         request.resource.data.status == 'REQUESTED' &&
         request.resource.data.escrowStatus == 'QUOTE_PENDING' &&
         !request.resource.data.keys().hasAny(['activeCollectionId', 'escrowLockedAt', 'escrowLockedByTransactionId']) &&
-        request.resource.data.postedByUid == request.auth.uid;
+        request.resource.data.postedByUid == request.auth.uid &&
+        hasPinnedJobLocation();
 
       // State Machine Enforcement on Updates.
       // C2-2 Fix #4 (F4): ownership is immutable once created. Any update that would change

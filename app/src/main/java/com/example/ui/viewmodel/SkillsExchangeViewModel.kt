@@ -1244,6 +1244,19 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 quickRequestError.value = "Choose your district before posting, so nearby workers can see this job."
                 return@launch
             }
+            // D-2026-11-24-2: post the job at the point the device actually knows, or at no point.
+            //
+            // Only a REAL fix is passed. `isUsingCurrentLocation` is false until the GPS callback has
+            // delivered one (R10-P2-05), so reading the coordinates without it would send the 0.0
+            // initial value -- a real point in the Gulf of Guinea that the dispatcher's
+            // `resolveCentre` ACCEPTS, which would dispatch workers around it rather than reporting
+            // that no location is known.
+            //
+            // Null is the honest answer when there is no fix: the matching engine answers
+            // NO_LOCATION and does not run, which is a visible outcome rather than a wrong one.
+            val fix = gpsLocationState.value
+            val jobLatitude = fix.latitude?.takeIf { fix.isUsingCurrentLocation }
+            val jobLongitude = fix.longitude?.takeIf { fix.isUsingCurrentLocation }
             val jobId = repository.addJobPost(
                 title = title,
                 category = category,
@@ -1251,6 +1264,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 budget = budget,
                 urgency = urgency,
                 district = district,
+                latitude = jobLatitude,
+                longitude = jobLongitude,
                 streetAddress = streetAddress,
                 apartmentSuite = apartmentSuite,
                 landmarkDirections = landmarkDirections,

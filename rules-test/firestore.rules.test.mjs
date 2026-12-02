@@ -1170,6 +1170,39 @@ test("the refund ledger and the admin audit trail are admin-read and never clien
   }
 });
 
+test("a job may carry its dispatch location, but never half of one", async () => {
+  // D-2026-11-24-2: latitude/longitude are the point the matching engine distances from. A job with
+  // one and not the other is not a location, it is a bug -- and the dispatcher would answer
+  // NO_LOCATION for it while the customer believed they had pinned a spot.
+  const draft = (extra) => ({
+    postedByUid: OWNER,
+    postedByResident: "Resident",
+    status: "REQUESTED",
+    escrowStatus: "QUOTE_PENDING",
+    budget: 50000,
+    ...extra,
+  });
+
+  // Both present: allowed.
+  await assertSucceeds(
+    setDoc(doc(as(OWNER, freshAuth()), "jobs", "job_located"), draft({ latitude: 0.3476, longitude: 32.5825 }))
+  );
+  // Neither present: also allowed. No client path supplies these yet, so requiring them would deny
+  // every job the app posts today. The dispatcher's NO_LOCATION is the honest fallback.
+  await assertSucceeds(setDoc(doc(as(OWNER, freshAuth()), "jobs", "job_unlocated"), draft({})));
+  // Half a pair: denied, in both directions.
+  await assertFails(
+    setDoc(doc(as(OWNER, freshAuth()), "jobs", "job_half_lat"), draft({ latitude: 0.3476 }))
+  );
+  await assertFails(
+    setDoc(doc(as(OWNER, freshAuth()), "jobs", "job_half_lng"), draft({ longitude: 32.5825 }))
+  );
+  // Present but not a number: denied, so a string cannot reach `resolveCentre`.
+  await assertFails(
+    setDoc(doc(as(OWNER, freshAuth()), "jobs", "job_bad_lat"), draft({ latitude: "0.3476", longitude: 32.5825 }))
+  );
+});
+
 test("the SOS throttle counter is not writable or readable from any client", async () => {
   // REM-038: this document is the per-user raise counter. A client that could write it could reset
   // its own throttle, which is the same as not having one; a client that could read it could watch

@@ -227,6 +227,21 @@ data class SkillEndorsementEntity(
 data class JobPostEntity(
     @PrimaryKey val id: String,
     var title: String,
+    /**
+     * D-2026-11-24-2: the point the customer pinned for this job, or null when none was captured.
+     *
+     * Nullable and defaulted so every existing row and every seeded fixture keeps compiling. The
+     * distinction that matters is null-versus-zero: (0, 0) is a real coordinate in the Gulf of Guinea,
+     * and the dispatcher's `resolveCentre` accepts it, so a 0.0 default would dispatch real workers to
+     * the wrong hemisphere rather than reporting NO_LOCATION.
+     *
+     * The matching engine has always read `jobs.latitude`/`jobs.longitude`; until now nothing in the
+     * app ever wrote them, so every job created here resolved to NO_LOCATION and automatic dispatch
+     * never ran. That failed quietly, because NO_LOCATION is also the correct answer for a job that
+     * genuinely has no location.
+     */
+    var latitude: Double? = null,
+    var longitude: Double? = null,
     var streetAddress: String = "",
     var apartmentSuite: String = "",
     var landmarkDirections: String = "",
