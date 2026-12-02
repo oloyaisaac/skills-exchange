@@ -257,6 +257,10 @@ jobs:
       - run: node scripts/check_concurrency_coverage.mjs
       - run: node scripts/report_match_test_evidence.mjs --selftest
       - run: node scripts/report_match_test_evidence.mjs
+      # MATCH-016: implemented, tested and deployed are separate states, and nothing claims a deploy
+      # that did not happen.
+      - run: node scripts/check_matching_readiness_claims.mjs --selftest
+      - run: node scripts/check_matching_readiness_claims.mjs
       # R12: locale parity, the inline-copy baseline and the palette's text tones.
       - run: node scripts/check_ui_copy.mjs --selftest
       - run: node scripts/check_ui_copy.mjs

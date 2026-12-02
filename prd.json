@@ -7569,7 +7569,8 @@
       "phase": 20,
       "title": "Production readiness and documentation",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "DONE",
+      "verification_note": "evidence: all three criteria are met. (1) Implemented, tested and deployed are stated separately: docs/ops/MATCHING_READINESS.md has one table for implemented-and-tested (each row naming the code, the proof and where the proof ran -- local vs CI), a section stating that NOTHING in this phase is deployed, and a manual-actions section. (2) Manual actions are listed step by step, in order, each naming what it blocks: do not add the composite index (it aborts the deploy with HTTP 400), deploy rules before functions, verify the owner-or-admin provider read against the deployed project, deploy functions and trigger one job, send one real FCM message, enrol the location flow on a device (MATCH-003 is still open, so no worker can become dispatchable), run a load test. (3) No deployment is claimed, and that is enforced rather than asserted: scripts/check_matching_readiness_claims.mjs fails on any unhedged sentence saying the matching backend is deployed, live or in production, and fails if an open MATCH story has no row in the readiness table. Its self-test proves it flags a claim while accepting 'nothing has been deployed' and 'before deploying'; verified against the real document by inserting a false claim (guard fails) and restoring it (guard passes). Applying it immediately found two defects in my own draft: the title said 'what is live' and MATCH-016 had no row.",
       "description": "Record what is implemented, what is tested and where, what is deployed, and the exact manual actions outstanding.",
       "depends_on": [
         "MATCH-015"

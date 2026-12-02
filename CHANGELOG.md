@@ -1,5 +1,23 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-016] A readiness document that cannot quietly become false
+
+- **The three states are kept apart.** `docs/ops/MATCHING_READINESS.md` has one table for
+  implemented-and-tested (each row naming the code, the proof and whether the proof ran locally or in
+  CI), one section stating that **nothing** in this phase is deployed, and the manual actions in
+  order, each naming what it blocks.
+- **"No deployment is claimed" is enforced, not asserted.** `check_matching_readiness_claims.mjs`
+  fails on any unhedged sentence saying the matching backend is deployed/live/in production, and fails
+  if an open MATCH story has no row. Its self-test proves it flags a claim while accepting "nothing has
+  been deployed" and "before deploying" — phrasing it must not punish, or authors would drift into
+  vagueness. Verified against the real document by inserting a false claim (guard fails) and restoring
+  it (guard passes).
+- **Applying the guard to my own draft found two defects in it:** the title said "what is live", and
+  MATCH-016 had no row in its own table. Both fixed.
+- **The honest headline:** 12 of 16 matching stories are DONE, but the backend is not deployed and
+  MATCH-003 remains open, so **no worker can currently become dispatchable** — the availability
+  publisher loop does not exist. Every number is reproducible; every gap is named.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-015] The most important race in the codebase was outside the check
 
 - **The acceptance race was named "at the same moment", and the word list missed it.** The first
