@@ -21,22 +21,15 @@ package com.example.util
 object CrashSafeReporting {
 
     /**
-     * Digit runs that a person would read as one number even though spaces separate them:
-     * `+256 772 198 420`, `0772 198 420`, `256-772-198-420`.
+     * A throwable's message, safe to log or attach to a crash report.
+     *
+     * Delegates to `GuarantorValidators.scrubIdentifiers`, which handles both grouped and consecutive
+     * digit runs. It did not always: grouped numbers (`+256 772 198 420`) passed through untouched
+     * until this file's own test caught it, and the workaround lived here for one commit before being
+     * moved to the helper so the other call sites could not miss it.
      */
-    private val GROUPED_DIGITS = Regex("""\+?\d[\d \-]{6,}\d""")
-
-    /** A throwable's message, safe to log or attach to a crash report. */
-    fun message(error: Throwable): String = scrubGroupedDigits(error.message ?: "unknown")
-
-    /**
-     * `scrubIdentifiers` masks runs of 5+ *consecutive* digits, so a phone number written in the
-     * grouped style this app displays (`+256 772 198 420`) passes through it untouched — each run is
-     * three digits. That is not a hypothetical: the first version of this file shipped exactly that
-     * hole and its own test caught it.
-     */
-    fun scrubGroupedDigits(text: String): String =
-        GuarantorValidators.scrubIdentifiers(GROUPED_DIGITS.replace(text) { "[scrubbed]" })
+    fun message(error: Throwable): String =
+        GuarantorValidators.scrubIdentifiers(error.message ?: "unknown")
 
     /**
      * A throwable's class name only. Preferred over [message] where the cause is what matters:
