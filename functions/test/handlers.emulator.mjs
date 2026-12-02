@@ -211,6 +211,10 @@ const RESET_COLLECTIONS = [
   // MATCH-003: availability state must not leak between tests, or a worker left available by one
   // test becomes dispatchable in the next.
   "providers",
+  // MATCH-007: every dispatch test uses the same job id and the same deterministic attempt id, so a
+  // leftover attempt both inflates candidate lists and makes "no attempt was written" unassertable.
+  // This was missing on the first run and four tests failed for exactly that reason.
+  "dispatch_attempts",
 ];
 
 async function reset() {
