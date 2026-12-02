@@ -1,5 +1,30 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / REM-061] "Timed out" is not "failed", and saying so is the whole point
+
+- **The premise was exactly right.** The client slept and re-queried `getMoMoCollectionStatus` 8 times
+  at 5-second intervals — forty seconds — and then stopped. If MTN took longer, the money left the
+  payer's wallet, the escrow locked server-side, **and the app said nothing further**. The person's
+  next move was to open the app and guess.
+- **The push fires from both settling paths.** The `getMoMoCollectionStatus` callable and the
+  `processMoMoWebhook` callback both call one helper — a push wired into only one of them never
+  arrives when the provider happens to call back first, which is the common case.
+- **Polling stays, and is now bounded on purpose.** FCM is best-effort and notifications can be off,
+  so the poll remains as a fallback — but it stops the moment a push settles the same transaction, and
+  `collectionPollBudget` **clamps** the budget. A caller passing 10,000 attempts would turn a bounded
+  poll into a background drain, which is the exact bug the criterion names.
+- **"Timed out" does not invite a retry.** MTN may still settle a timed-out collection, and telling a
+  payer to try again is how a payer gets charged twice. `NEEDS_RECONCILIATION` produces **no push at
+  all**: the platform does not know what happened, and both "confirmed" and "failed" would be a guess
+  dressed as a fact.
+- **A test caught my own drift before CI did.** My first draft had the poll interval at 15s while the
+  client waits 5s; the test now reads both constants out of the Kotlin source and asserts they match.
+- **5 mutants, 5 killed.** Non-terminal states pushed, `TIMEOUT` inviting a retry, a push with no
+  transaction reference sent anyway, the budget unclamped, the deep link unencoded.
+- **Not claimed:** no JDK here, so the Kotlin — the bus, the two sanitisers, `adoptPushedSettlement`,
+  the poll's early exit and 8 new tests — is **uncompiled**. Nothing is deployed, so the latency and
+  battery half of the verification criterion is **unmeasured**.
+
 ### [2026-11-24] [PROMPT-6 / REM-038] The SOS button could be held down, and the audit trail lived in the document it audited
 
 - **Three holes that compose into a worse one.** No throttle on `sosIncidents` creation, no duplicate

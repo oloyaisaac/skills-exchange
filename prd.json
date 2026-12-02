@@ -6803,7 +6803,7 @@
       "phase": 19,
       "title": "Replace polling with push where possible",
       "priority": "MEDIUM",
-      "status": "NOT_STARTED",
+      "status": "VERIFICATION_PENDING",
       "depends_on": [
         "REM-035"
       ],

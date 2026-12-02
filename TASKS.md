@@ -686,7 +686,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-053 | MEDIUM | R05 | Add provider contract tests and a real Maps key | REM-005 | IN_PROGRESS |
 | REM-057 | MEDIUM | R12 | Standardise money and error presentation | REM-056 | IN_PROGRESS |
 | REM-058 | MEDIUM | R12 | Add UI test hooks and screenshot tests | REM-001; REM-005 | IN_PROGRESS |
-| REM-061 | MEDIUM | R13 | Replace polling with push where possible | REM-035 | NOT_STARTED |
+| REM-061 | MEDIUM | R13 | Replace polling with push where possible | REM-035 | VERIFICATION_PENDING — settlement push from both the callable and the MTN webhook; poll stays as a bounded fallback (8×5s, clamped) and stops on a push; 5/5 mutants killed, 652 backend tests; the Kotlin is uncompiled (no JDK) and latency/battery is unmeasured |
 | REM-062 | MEDIUM | R13 | Reduce APK and asset size | REM-020 | IN_PROGRESS |
 | REM-063 | MEDIUM | R13 | Add retries, circuit breaking and SLOs | REM-059 | IN_PROGRESS |
 | REM-066 | MEDIUM | R11 | Make verification evidence reproducible | REM-005 | IN_PROGRESS |

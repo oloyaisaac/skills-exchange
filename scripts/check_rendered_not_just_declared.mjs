@@ -54,6 +54,9 @@ const MUST_BE_CALLED_FROM_UI = [
   { name: "refreshOpportunity", why: "the countdown never advances" },
   { name: "acceptOpportunity", why: "the offer cannot be accepted" },
   { name: "declineOpportunity", why: "the offer cannot be declined" },
+  // REM-061: a settlement push that no screen adopts is a notification the app drew and then
+  // ignored while its own payment sheet kept asking a question the answer to which had arrived.
+  { name: "adoptPushedSettlement", why: "a settlement push never reaches the payment sheet" },
 ];
 
 const isScreenFile = (file) =>
@@ -109,7 +112,7 @@ function selftest() {
         "app/src/main/java/x/Opp.kt": "fun OpportunityCard(state: Int) { }",
         "app/src/main/java/x/ui/screens/Screen.kt":
           "fun Screen() { MatchingStateCard(1); OpportunityCard(1); vm.refreshMatchingState(\"a\"); " +
-          "vm.loadOpportunity(\"a\", 1, \"l\"); vm.refreshOpportunity(); vm.acceptOpportunity(); vm.declineOpportunity() }",
+          "vm.loadOpportunity(\"a\", 1, \"l\"); vm.refreshOpportunity(); vm.acceptOpportunity(); vm.declineOpportunity(); vm.adoptPushedSettlement() }",
       },
       expect: 0,
     },
@@ -119,7 +122,7 @@ function selftest() {
         "app/src/main/java/x/Card.kt": "fun MatchingStateCard(state: Int) { }",
         "app/src/main/java/x/Opp.kt": "fun OpportunityCard(state: Int) { }",
         "app/src/main/java/x/ui/screens/Screen.kt":
-          "fun Screen() { OpportunityCard(1); vm.refreshMatchingState(\"a\"); vm.loadOpportunity(\"a\", 1, \"l\"); vm.refreshOpportunity(); vm.acceptOpportunity(); vm.declineOpportunity() }",
+          "fun Screen() { OpportunityCard(1); vm.refreshMatchingState(\"a\"); vm.loadOpportunity(\"a\", 1, \"l\"); vm.refreshOpportunity(); vm.acceptOpportunity(); vm.declineOpportunity(); vm.adoptPushedSettlement() }",
       },
       expect: 1,
     },
@@ -129,7 +132,7 @@ function selftest() {
         "app/src/main/java/x/Card.kt": "fun MatchingStateCard(state: Int) { }",
         "app/src/main/java/x/Opp.kt": "fun OpportunityCard(state: Int) { }",
         "app/src/main/java/x/ui/screens/Screen.kt":
-          "fun Screen() { MatchingStateCard(1); OpportunityCard(1); vm.refreshMatchingState(\"a\"); vm.loadOpportunity(\"a\", 1, \"l\"); vm.refreshOpportunity(); vm.acceptOpportunity() }",
+          "fun Screen() { MatchingStateCard(1); OpportunityCard(1); vm.refreshMatchingState(\"a\"); vm.loadOpportunity(\"a\", 1, \"l\"); vm.refreshOpportunity(); vm.acceptOpportunity(); vm.adoptPushedSettlement() }",
         "app/src/main/java/x/SkillsExchangeViewModel.kt": "fun declineOpportunity() { }",
       },
       expect: 1,
@@ -137,8 +140,8 @@ function selftest() {
     {
       name: "a removed composable is reported rather than silently skipped",
       files: { "app/src/main/java/x/ui/screens/Screen.kt": "fun Screen() { }" },
-      // both composables missing (2) plus every ViewModel entry point unreachable (5)
-      expect: 7,
+      // both composables missing (2) plus all six ViewModel entry points unreachable (6)
+      expect: 8,
     },
   ];
 

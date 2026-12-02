@@ -84,6 +84,23 @@ class SkillsExchangeMessagingService : FirebaseMessagingService() {
         // runs out while they look for the button.
         val attemptNumber = PushPayloadSanitiser.sanitiseAttemptNumber(notificationData["attemptNumber"])
 
+        // REM-061: a settlement push ends the payment poll early. Recorded before the notification
+        // is shown, because the notification is for a person and the state is for the app: a push
+        // that only drew a banner would still leave the payment sheet asking the backend a question
+        // whose answer just arrived.
+        if (type == "MOMO_COLLECTION_SETTLED") {
+            val accepted = CollectionSettlementBus.record(
+                transactionRef = PushPayloadSanitiser.sanitiseTransactionRef(notificationData["transactionRef"]),
+                jobId = jobId,
+                status = PushPayloadSanitiser.sanitiseCollectionStatus(notificationData["status"])
+            )
+            if (!accepted) {
+                // A refused settlement payload is worth a log line, not a crash: the poll still
+                // covers it. Logged without the raw value, which is sender-controlled.
+                Log.w(TAG, "Ignored a malformed MOMO_COLLECTION_SETTLED payload")
+            }
+        }
+
         // Show notification
         showNotification(title, body, jobId, type, attemptNumber)
     }

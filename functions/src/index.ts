@@ -122,6 +122,7 @@ import {
 import { loadSmsConfig, createSmsSender } from "./sms";
 import type { SmsTransport } from "./sms";
 import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
+import { buildCollectionSettlementPush } from "./collectionStatusPush";
 import {
   SOS_RATE_COLLECTION,
   buildSosAuditEntry,
@@ -604,6 +605,33 @@ function buildConfirmationDeps(): ConfirmationDeps {
 }
 
 /**
+ * REM-061: push the payer when a collection settles.
+ *
+ * Never throws. The payment already succeeded and the escrow is already locked; a delivery failure is
+ * a notification the person did not get, not a payment that did not happen, and turning it into an
+ * error would make a caller retry a confirmation that already completed.
+ *
+ * `sendUserPush` is reused rather than a second FCM sender: it already deletes tokens FCM reports as
+ * unregistered, which is the cleanup every sender otherwise forgets.
+ */
+async function sendCollectionSettlementPush(input: {
+  status: string;
+  transactionRef: string;
+  payerUid: unknown;
+  jobId: unknown;
+}): Promise<void> {
+  const payerUid = typeof input.payerUid === "string" ? input.payerUid : "";
+  if (!payerUid) return;
+  const content = buildCollectionSettlementPush(input);
+  if (!content) return;
+  try {
+    await sendUserPush(payerUid, content.title, content.body, content.data);
+  } catch (error) {
+    console.error("Collection settlement push failed", scrubForLog((error as Error).message));
+  }
+}
+
+/**
  * PAY-002: trusted payment-status query.
  *
  * Callable-only (authenticated). The caller may pass just the transaction reference
@@ -654,6 +682,22 @@ export const getMoMoCollectionStatus = functions.runWith(callable()).https.onCal
       outcome.error.message
     );
   }
+
+  // REM-061: the payer learns the payment settled without watching a spinner.
+  //
+  // Sent from both settling paths -- this callable and the MTN webhook -- through one helper, because
+  // a push wired into only one of them is a push that never arrives when the provider happens to call
+  // back first. Idempotency is left to the status itself: `sendCollectionSettlementPush` only fires on
+  // a terminal state, and the record is terminal exactly once.
+  await sendCollectionSettlementPush({
+    status: outcome.status,
+    transactionRef: outcome.transactionRef,
+    // `authorizeStatusQuery` has already refused a null record, but TypeScript cannot see through
+    // that; reading it defensively keeps the push from being the thing that throws after a payment
+    // succeeded.
+    payerUid: stored?.clientUid,
+    jobId: stored?.jobId,
+  });
 
   return {
     status: outcome.status,
@@ -1922,6 +1966,18 @@ export const processMoMoWebhook = functions.https.onRequest(
       res.status(502).send({ error: "Confirmation unavailable.", code: outcome.error.code });
       return;
     }
+
+    // REM-061: the other half of the settlement push. MTN calls back before the client's poll
+    // notices, and this is the path where a payer who closed the app would otherwise never be told.
+    // Sent before the response so a slow FCM call cannot outlive the provider's timeout window; the
+    // helper never throws, so a delivery problem cannot turn a settled payment into a 502 that makes
+    // MTN retry it.
+    await sendCollectionSettlementPush({
+      status: outcome.status,
+      transactionRef: outcome.transactionRef,
+      payerUid: stored?.clientUid,
+      jobId: stored?.jobId,
+    });
 
     res.status(200).send({
       status: outcome.status,
