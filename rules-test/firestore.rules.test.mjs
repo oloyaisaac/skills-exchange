@@ -1105,6 +1105,35 @@ test("a dispute is readable only by its own parties and an admin", async () => {
   await assertSucceeds(getDoc(dispute(as(ADMIN, adminAuth()))));
 });
 
+test("a redacted dispute stays readable by the surviving party, and by nobody else", async () => {
+  // REM-037: account deletion redacts a dispute instead of deleting it, so the complaint outlives
+  // whoever closed their account. Two things must hold afterwards.
+  //
+  // 1. The surviving party can still read it. The worker who was complained about is the person the
+  //    record exists to be fair to, and they must be able to see that the complaint against them is
+  //    still on file (with the reporter's identity replaced) rather than watch it vanish.
+  // 2. A stranger still cannot. Redaction replaces uids with a sentinel; if the rule matched on a
+  //    sentinel value rather than a uid, every redacted dispute would become world-readable.
+  await assertSucceeds(
+    setDoc(doc(db, "disputes", "redacted"), {
+      jobId: JOB,
+      reportedBy: "[deleted account]",
+      reportedUserId: WORKER,
+      disputeReason: "WORK_NOT_DONE",
+      description: "[deleted account]",
+      status: "OPEN",
+      redactedForDeletion: true,
+    })
+  );
+  // as(WORKER) is the reported party: still a party to the record.
+  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "disputes", "redacted")));
+  // The reporter is gone; the sentinel is not a uid, so nobody "is" the reporter any more.
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "disputes", "redacted")));
+  await assertFails(getDoc(doc(anon(), "disputes", "redacted")));
+  // The desk can still read it, which is the point of keeping it.
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "disputes", "redacted")));
+});
+
 test("a dispute can only be filed in your own name, and only an admin may resolve it", async () => {
   const asOwner = as(OWNER, freshAuth());
   // Filing against someone else's identity is refused at the boundary.

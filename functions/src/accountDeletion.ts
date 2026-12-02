@@ -8,6 +8,8 @@
 // The rules here are pure so `node --test` can pin them: auth is removable only when nothing is
 // pending, and the list of Storage prefixes is derived, never hand-assembled at the call site.
 
+import { retainedDisputeNotice } from "./disputeRetention.js";
+
 export const FRESH_AUTH_WINDOW_SECONDS = 300;
 
 /** Collections whose document id IS the uid. */
@@ -31,8 +33,15 @@ export const SINGLE_DOC_COLLECTIONS = [
 export const QUERY_DELETIONS = [
   { collection: "guarantors", field: "workerKycId" },
   { collection: "notifications", field: "userId" },
-  { collection: "disputes", field: "reportedBy" },
-  { collection: "disputes", field: "reportedUserId" },
+  // REM-037: `disputes` is deliberately ABSENT from this list.
+  //
+  // It used to appear twice -- by `reportedBy` and by `reportedUserId` -- which meant deleting an account
+  // destroyed every complaint filed AGAINST it. That is the inverse of what a dispute is for: a worker
+  // with three complaints against them could delete their account and the complaints would go too, and
+  // the arbitration history of a job disappeared with whoever closed their account first.
+  //
+  // Disputes are redacted rather than deleted; see `disputeRetention.ts` and the DISPUTE_REDACTION pass
+  // in `deleteMyAccount`.
   { collection: "job_quotes", field: "workerId" },
   // AUDIT-R22: SOS incidents were never purged. The document carries `postedByUid` (who raised it)
   // plus `latitude`/`longitude` -- the most sensitive location data the app holds, and the raiser may
@@ -79,6 +88,16 @@ export interface DeletionProgress {
   firestoreDocsDeleted: number;
   storagePending: number;
   firestorePending: number;
+  /**
+   * REM-037: disputes are redacted rather than deleted, and a redaction that did not land is **unfinished
+   * erasure** -- the departed account's identity is still legible in a complaint. It therefore counts
+   * against the gate exactly like an undeleted document.
+   *
+   * Optional so the existing callers and tests that predate disputes can be updated deliberately rather
+   * than by a compile error in five files at once.
+   */
+  disputesRedacted?: number;
+  disputesRedactionPending?: number;
 }
 
 /**
@@ -87,16 +106,29 @@ export interface DeletionProgress {
  * Anything still pending — a Storage object, a Firestore document — means the account must survive,
  * because deleting it would strip the only actor able to finish the job.
  */
-export function mayDeleteAuthUser(progress: Pick<DeletionProgress, "storagePending" | "firestorePending">): boolean {
-  return progress.storagePending === 0 && progress.firestorePending === 0;
+export function mayDeleteAuthUser(
+  progress: Pick<DeletionProgress, "storagePending" | "firestorePending" | "disputesRedactionPending">
+): boolean {
+  // A pending dispute redaction is unfinished erasure, not a deferrable detail: the departing person's
+  // name and words are still in a complaint a desk can read.
+  return (
+    progress.storagePending === 0 &&
+    progress.firestorePending === 0 &&
+    (progress.disputesRedactionPending ?? 0) === 0
+  );
 }
 
 /** User-facing explanation for a deletion that was refused. */
-export function deletionRefusalReason(progress: Pick<DeletionProgress, "storagePending" | "firestorePending">): string {
+export function deletionRefusalReason(
+  progress: Pick<DeletionProgress, "storagePending" | "firestorePending" | "disputesRedactionPending">
+): string {
   if (mayDeleteAuthUser(progress)) return "";
   const parts: string[] = [];
   if (progress.firestorePending > 0) parts.push(`${progress.firestorePending} record(s)`);
   if (progress.storagePending > 0) parts.push(`${progress.storagePending} file(s)`);
+  if ((progress.disputesRedactionPending ?? 0) > 0) {
+    parts.push(`${progress.disputesRedactionPending} complaint record(s)`);
+  }
   return `Deletion stopped: ${parts.join(" and ")} could not be removed, so your account was kept. Nothing was lost — please try again.`;
 }
 
@@ -150,6 +182,9 @@ export function retainedRecords(): Array<{ category: string; reason: string; ret
       reason: "consent must stay demonstrable for as long as it is relied on",
       retentionDays: 2190,
     },
+    // REM-037: redacted, not deleted. Telling the user "everything was deleted" while complaint records
+    // survive would be a misrepresentation to the one person the notice is written for.
+    retainedDisputeNotice(),
   ];
 }
 
@@ -163,7 +198,8 @@ export const ERASURE_STEPS: readonly string[] = [
   "Purge Cloud Storage: users/{uid}/, avatars/{uid}/ and jobs/{jobId}/ for the verified jobs.",
   "Purge Firestore personal documents (users/{uid} + sub-collections, worker_kyc, worker_training, providers, guarantor_submissions).",
   "Purge chat: every message in the account's own jobs, and every message the account wrote in jobs it worked on.",
-  "Purge query-scoped records: guarantors, notifications, disputes (both sides), job quotes.",
+  "Purge query-scoped records: guarantors, notifications, job quotes.",
+  "Redact -- not delete -- disputes on either side of the account: identity fields are replaced and the complaint, timeline and outcome are kept.",
   "Delete the verified job documents last.",
   "Write an account_deletions audit record with counts, the retained categories and the notice.",
   "Refuse to delete the Firebase Auth user while anything is pending.",

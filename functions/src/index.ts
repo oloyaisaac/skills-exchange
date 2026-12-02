@@ -198,6 +198,7 @@ import {
   applyAttempt,
   refusalMessage,
 } from "./doorstepPin";
+import { redactDisputeForDeletion } from "./disputeRetention.js";
 import {
   FRESH_AUTH_WINDOW_SECONDS,
   ASSIGNED_JOB_FIELD,
@@ -4977,6 +4978,42 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
   for (const rule of QUERY_DELETIONS) {
     await deleteMatches(rule.collection, rule.field);
   }
+
+  // REM-037: disputes are REDACTED, never deleted.
+  //
+  // They used to appear in QUERY_DELETIONS twice, so deleting an account destroyed every complaint filed
+  // against it -- a worker with complaints could close their account and take the complaints with them,
+  // and the arbitration history of a job vanished with whoever deleted first. The record now survives
+  // with every field that identifies the departing person replaced.
+  let disputesRedacted = 0;
+  let disputesRedactionPending = 0;
+  for (const field of ["reportedBy", "reportedUserId"] as const) {
+    try {
+      const snapshot = await db.collection("disputes").where(field, "==", uid).get();
+      for (const doc of snapshot.docs) {
+        const { redacted, changed } = redactDisputeForDeletion(
+          doc.data() as Record<string, unknown>,
+          uid
+        );
+        if (!changed) continue;
+        try {
+          await doc.ref.set(
+            {
+              ...redacted,
+              redactedAt: admin.firestore.FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          );
+          disputesRedacted += 1;
+        } catch {
+          disputesRedactionPending += 1;
+        }
+      }
+    } catch {
+      disputesRedactionPending += 1;
+    }
+  }
+
   for (const jobId of jobIds) {
     await deleteRef(db.collection("jobs").doc(jobId));
   }
@@ -4986,6 +5023,9 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
     firestoreDocsDeleted,
     storagePending,
     firestorePending,
+    // REM-037: redaction counts are part of the record, not a detail of the loop that produced them.
+    disputesRedacted,
+    disputesRedactionPending,
   };
   const complete = mayDeleteAuthUser(progress);
   const retained = retainedRecords();
@@ -5008,6 +5048,8 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
       firestoreDocsDeleted,
       storagePending,
       firestorePending,
+      disputesRedacted,
+      disputesRedactionPending,
       retainedCategories: retained.map((hold) => hold.category),
       steps: ERASURE_STEPS,
       notice,

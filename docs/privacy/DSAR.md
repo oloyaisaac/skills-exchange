@@ -54,8 +54,16 @@ this order:
 5. **Chat:** every message in the account's own jobs, **and** every message the account authored in
    the jobs it was assigned to (`assignedProviderUid`), matched on `senderId`. A legacy message
    attributed only by name is not deleted, because ownership cannot be proven for it.
-6. **Query-scoped records:** `guarantors` (by `workerKycId`), notifications, disputes (both sides),
-   job quotes.
+6. **Query-scoped records:** `guarantors` (by `workerKycId`), notifications, job quotes.
+6a. **Disputes are redacted, not deleted** (REM-037). A dispute is a record about a job and about the
+   *other* party as much as about the departing account, and it is what an arbitrator reads. The
+   complaint, its reason, the job, the timeline, the resolution and the money survive; the departing
+   person's uid, name, phone, free-text description and evidence links are replaced with
+   `[deleted account]`, and the document is marked `redactedForDeletion`. A dispute where the departing
+   account is the *reported party* keeps the reporter's uid, because the desk still needs to know whom
+   the complaint was against; one where the departing account is the *reporter* keeps the subject's uid
+   for the same reason in reverse. A redaction that fails is **unfinished erasure** and blocks the Auth
+   deletion exactly like an undeleted document.
 7. **The job documents** themselves, last.
 8. **An `account_deletions` audit record** is written with the counts, the retained categories and a
    plain-language notice (`buildErasureNotice`).
@@ -75,6 +83,7 @@ the duration, in the deletion notice. Today's categories:
 | Payment, escrow, wallet, payout, fee and refund records | 7 years | AML and tax obligations; they may also show money still owed |
 | Identity-verification evidence (`worker_kyc`, verified guarantor rows) | 5 years | KYC record-keeping |
 | Consent receipts | 6 years | The agreement must stay demonstrable for as long as it is relied on |
+| Complaint and dispute records | 7 years | A dispute is about the job and the other party as much as about the departing account; it is kept **redacted**, never deleted |
 
 The retention sweep and the legal holds are defined in `functions/src/retention.ts`; the deletion
 notice quotes them, so the app cannot claim in one place what another place contradicts.

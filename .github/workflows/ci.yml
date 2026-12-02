@@ -70,7 +70,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 609" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 622" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -209,8 +209,8 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 95" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 95" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 96" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 96" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
@@ -273,6 +273,9 @@ jobs:
       # REM-054: a rotation emptying a form crashes nothing and fails no test, so nothing notices.
       - run: node scripts/check_saveable_state.mjs --selftest
       - run: node scripts/check_saveable_state.mjs
+      # REM-037: a purge list is supposed to be complete, so adding "disputes" to it read as diligence.
+      - run: node scripts/check_dispute_retention.mjs --selftest
+      - run: node scripts/check_dispute_retention.mjs
       # R12: locale parity, the inline-copy baseline and the palette's text tones.
       - run: node scripts/check_ui_copy.mjs --selftest
       - run: node scripts/check_ui_copy.mjs
