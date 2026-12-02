@@ -1,5 +1,34 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [REM-012] The SOS mirror was denied on the jobs most likely to need it
+
+- **The story's third criterion was "provider-only field rejected". Checking it found a defect, not a
+  gap.** The `sosIncidents` read rule trusted `resource.data.assignedProviderUid` — a field the client
+  supplies — and the client's mirror wrote that field as a raw Kotlin `null` whenever no worker had
+  accepted the job.
+- **Null is not "false" in rules. It is an evaluation error**, which denies the entire write. So an
+  owner pressing panic on an unassigned job had their alarm refused outright: the client caught the
+  exception, logged at debug level, returned `false`, and queued it for retry forever — while Room went
+  on showing the incident as raised. **The person at risk got no signal that it never left.** Unassigned
+  is the *commonest* state for a job at the moment someone reaches for the panic button.
+- **It was two asymmetries in one file.** `syncJobToFirestore` had long written nullable fields as
+  `?: ""`; the SOS mirror 150 lines away did not. And the read rule authorised against the incident
+  document's client-written field rather than the job document's assignment, which `isJobParticipant`
+  already treats as the authority and which the raiser cannot write.
+- **Fixed in both places**: the read rule now uses `isJobParticipant(resource.data.jobId)`, and the
+  mirror sends `""` instead of null. A participant asserting `assignedProviderUid` for a job they are
+  not on is still denied — that is the criterion, now executed rather than reasoned about.
+- **Evidence:** 2 emulator tests (an unassigned owner may raise; a non-participant asserting the
+  provider field can neither write nor read) and 4 source-assertion tests, since the two halves are in
+  different languages. **3 mutants, 3 killed**: the read rule trusting the client field again; create
+  comparing a nullable field; the client writing the raw null.
+- **A test of mine extracted an empty string and passed for the wrong reason.** The brace walker
+  anchored on `match /sosIncidents/{incidentId}` — a string that also appears in the *comment above* the
+  block, whose text also contains parentheses. Two assertions were passing against `""`. Now anchored on
+  the keyword, with an assertion that the extracted block is plausibly sized, which is what caught it.
+- **Not claimed:** the rules are source-only — nothing deploys them — so this is executed evidence for
+  a policy that is not yet live. That gap is REM-009's.
+
 ### [2026-11-24] [REM-003] Navigation was a String, and every unknown tab silently became the provider list
 
 - **The criterion is "navigation typed", and it was NOT ASSESSED.** Checking it found there was no

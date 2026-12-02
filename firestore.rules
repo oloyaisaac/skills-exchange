@@ -800,11 +800,22 @@ service cloud.firestore {
       // alarm raised by the WORKER, who is the likeliest to press it. The property that matters is
       // "the raiser is a party to this job", which `isJobParticipant` derives from the job document
       // rather than from anything the client asserts.
+      // REM-012: the provider identity is read from the JOB, never from this document.
+      //
+      // This used to read `resource.data.assignedProviderUid`, a field the client supplies. Two things
+      // were wrong with that. It was forgeable by any job participant (the create rule bound the
+      // raiser, not the field), so an account could in principle manufacture read access to another
+      // household's emergency. And it was NULL for a job nobody had accepted yet -- the most common
+      // time to press panic -- which is not a false comparison in rules but an ERRORING one, so the
+      // create that wrote a null there was denied outright.
+      //
+      // The job document is the authority `isJobParticipant` already uses, and its assignment cannot
+      // be written by the raiser. A missing or null field is never compared.
       allow read: if isAdmin() ||
         (isAuthenticated() && (
-          resource.data.postedByUid == request.auth.uid ||
-          resource.data.get('jobOwnerUid', '') == request.auth.uid ||
-          resource.data.assignedProviderUid == request.auth.uid));
+          isJobParticipant(resource.data.jobId) ||
+          resource.data.get('postedByUid', '') == request.auth.uid ||
+          resource.data.get('jobOwnerUid', '') == request.auth.uid));
       allow create: if isAuthenticated() &&
         request.resource.data.jobId is string &&
         request.resource.data.status == 'ACTIVE' &&

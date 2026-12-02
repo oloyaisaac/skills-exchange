@@ -1034,6 +1034,45 @@ test("an SOS cannot be mirrored against a job that does not exist", async () => 
   );
 });
 
+test("an unassigned job's owner can raise an SOS although there is no provider uid yet", async () => {
+  // THE CASE THAT WAS BROKEN, and it is the common one: a resident presses panic on a job nobody has
+  // accepted yet, so there is no `assignedProviderUid` to send. The client mirror wrote that field as
+  // a raw `null` (the job mirror uses `?: ""`, the SOS mirror did not), and this rule read
+  // `request.resource.data.assignedProviderUid` -- a null -- inside a read branch. Rules do not treat
+  // that as false; the comparison errors, the whole create is denied, and the mirror is retried
+  // forever while the alarm never reaches the admin queue. The person at risk is the resident who
+  // pressed the button, and the failure is invisible: the local incident still shows as raised.
+  await assertSucceeds(
+    setDoc(doc(as(OWNER), "sosIncidents", "sos_unassigned"), {
+      postedByUid: OWNER,
+      jobOwnerUid: OWNER,
+      jobId: JOB_REQUEST,
+      status: "ACTIVE",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+    })
+  );
+});
+
+test("a provider who does not hold the job cannot read the owner's incident by asserting a field", async () => {
+  // ACCEPTANCE CRITERION "provider-only field rejected", measured. `assignedProviderUid` was taken
+  // from whoever wrote the document, and the read rule trusts it -- so an account that is a party to
+  // NO job could read another household's emergency if the create rule ever let it write that field.
+  // The create rule binds the RAISER through `isJobParticipant(jobId)` on the job document, which is
+  // the real fix; this pins the consequence so a future relaxation of create cannot quietly open the
+  // read side.
+  await assertFails(
+    setDoc(doc(as(WORKER), "sosIncidents", "sos_forged_provider"), {
+      postedByUid: OWNER,
+      jobOwnerUid: OWNER,
+      jobId: JOB_REQUEST,          // WORKER is not a participant: no assignment, not the owner
+      status: "ACTIVE",
+      assignedProviderUid: WORKER, // the self-asserted field this used to trust
+    })
+  );
+  await assertFails(getDoc(doc(as(WORKER), "sosIncidents", "sos_forged_provider")));
+});
+
 test("either party of the job can read its incident, a stranger cannot", async () => {
   await env.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), "sosIncidents", "sos_worker"), {
