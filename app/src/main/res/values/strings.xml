@@ -123,4 +123,5 @@
     <string name="matching_no_location_hint">Set your area on the job so we can find workers near it.</string>
     <string name="matching_error">Matching stopped unexpectedly</string>
     <string name="matching_error_hint">Something went wrong while looking for workers. Post the job again or contact support.</string>
+    <string name="safety_dial_emergency">Call the emergency line (999)</string>
 </resources>

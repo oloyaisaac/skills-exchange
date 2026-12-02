@@ -109,4 +109,5 @@
     <string name="matching_no_location_hint">Weka eneo lako kwenye kazi ili tupate wafanyakazi karibu nalo.</string>
     <string name="matching_error">Utafutaji ulisimama bila kutarajiwa</string>
     <string name="matching_error_hint">Kuna hitilafu wakati wa kutafuta wafanyakazi. Tuma kazi tena au wasiliana na msaada.</string>
+    <string name="safety_dial_emergency">Piga simu kwa dharura (999)</string>
 </resources>

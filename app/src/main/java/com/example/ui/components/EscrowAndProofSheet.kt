@@ -37,7 +37,10 @@ import com.example.ui.a11y.emergencyLiveRegion
 import com.example.ui.a11y.minTouchTarget
 import com.example.ui.a11y.sectionHeading
 import com.example.ui.theme.*
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
 import com.example.util.CurrencyRegion
+import com.example.util.DialIntent
 import com.example.util.ProfileValidators
 import com.example.util.SecureScreen
 
@@ -45,6 +48,16 @@ import com.example.util.SecureScreen
 val MtnYellow = Color(0xFFFFCC00)
 val MtnDark = Color(0xFF1B1B1B)
 val AirtelRed = Color(0xFFE21833)
+
+/**
+ * REM-073: the Ugandan emergency number, as a constant rather than a literal buried in a click
+ * handler -- `DialIntent` is unit-tested against it, and a number that cannot be dialled must fail the
+ * tests rather than the panic button.
+ *
+ * 999 is the national number; 112 reaches the same service from mobile networks. 999 is chosen because
+ * it is what the legal copy already tells users to ring.
+ */
+internal const val EMERGENCY_NUMBER = "999"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -829,6 +842,41 @@ fun EscrowAndProofSheet(
                             )
                         }
                     }
+                    // REM-073: the emergency line, as a dialler open rather than a call placed.
+                    //
+                    // `ACTION_DIAL` needs no permission, which is why `CALL_PHONE` could be removed.
+                    // It also shows the number before ringing, which for an emergency line is the
+                    // behaviour you want: a user under stress should see they are about to ring 999.
+                    //
+                    // This exists because the escrow copy already tells users to "call the police or
+                    // an ambulance yourself" while giving them no way to do it from the app.
+                    val context = LocalContext.current
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = {
+                                val uri = DialIntent.dialUri(EMERGENCY_NUMBER)
+                                if (uri != null) {
+                                    // ACTION_DIAL, never ACTION_CALL: the platform refuses to place a
+                                    // call without CALL_PHONE, and it is `requireNotNull` to prove the
+                                    // constant above is dialable rather than to handle a failure.
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_DIAL, android.net.Uri.parse(uri))
+                                    )
+                                }
+                            },
+                            modifier = Modifier.minTouchTarget()
+                        ) {
+                            Text(
+                                text = stringResource(R.string.safety_dial_emergency),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
                     // R10-P2-03: what the platform actually did, in the server's words.
                     if (job.isSosTriggered && sosDispatchMessage != null) {
                         Text(
