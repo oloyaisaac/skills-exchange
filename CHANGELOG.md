@@ -1,5 +1,21 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / REM-001] Closing the record on "Android does not compile"
+
+- **The story was `VERIFICATION_PENDING` with a stale note**: "NOT compiled (no JDK/Android SDK in the
+  environment)" — true of the environment it was written in, and no longer true of the evidence. CI is
+  the compiler here, and it has compiled this tree on every push since.
+- **A green `:app:testDebugUnitTest` cannot start without `:app:compileDebugKotlin` succeeding first**, so
+  each green run is a compile proof rather than an inference from one. Five consecutive `android.yml`
+  runs were green when this was closed.
+- **The "355 unit tests" criterion is a floor, not a target**: the tree now declares 779 `@Test` methods
+  across 96 files, and the suite is not skipped — a failing test fails the job, which is how my own two
+  stale assertions in `AvailabilityPublishingTest` were caught during MATCH-003.
+- **The note's second caveat was retired rather than repeated.** It named a pre-existing OTP
+  response-matching problem as a reason not to claim restoration; that code is now
+  `phoneVerificationGateFailureReason` and is covered by tests.
+- **This unblocks REM-003 and REM-004**, the two stories that were waiting on compilation specifically.
+
 ### [2026-11-24] [PROMPT-6 / REM-037] Deleting an account deleted the complaints against it
 
 - **`QUERY_DELETIONS` listed `disputes` twice** — by `reportedBy` and by `reportedUserId` — so

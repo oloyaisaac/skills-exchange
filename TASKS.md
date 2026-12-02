@@ -622,7 +622,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 
 | Task | Priority | Reviewer | Task title | Depends on | Status |
 |---|---|---|---|---|---|
-| REM-001 | CRITICAL | R01 | Restore Android compilation | - | VERIFICATION_PENDING |
+| REM-001 | CRITICAL | R01 | Restore Android compilation | - | DONE — CI compiles the app and runs 779 declared tests on every push; five consecutive green android.yml runs at the time of writing |
 | REM-002 | CRITICAL | R03 | Restore the backend build | - | DONE |
 | REM-010 | CRITICAL | R07 | Close public Firestore reads | - | DONE |
 | REM-022 | CRITICAL | R06 | Make OTP produce a Firebase identity | REM-011; REM-002 | VERIFICATION_PENDING |
