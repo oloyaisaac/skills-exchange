@@ -25,6 +25,8 @@ const SCREEN = "app/src/main/java/com/example/ui/screens/MainScreen.kt";
 const FIREBASE = "app/src/main/java/com/example/data/remote/FirebaseService.kt";
 const DECISIONS = "app/src/main/java/com/example/util/AvailabilityPublishing.kt";
 const OPPORTUNITY = "app/src/main/java/com/example/util/OpportunityPresentation.kt";
+const CUSTOMER_STATE = "app/src/main/java/com/example/util/CustomerMatchingState.kt";
+const MATCHING_CARD = "app/src/main/java/com/example/ui/components/MatchingStateCard.kt";
 
 export function audit(read) {
   const problems = [];
@@ -123,6 +125,38 @@ export function audit(read) {
   if (!/collection\("dispatch_attempts"\)/.test(firebase)) {
     problems.push("no dispatch attempt is read: the deadline shown would not be the server's");
   }
+  // ---- MATCH-010: the customer's matching state -----------------------------------------------
+  const customerState = read(CUSTOMER_STATE);
+  const card = read(MATCHING_CARD);
+
+  // Criterion 1: states come from the backend. The reader must branch on the stored outcome, not on
+  // a locally-chosen one.
+  // Not merely "mentions dispatchOutcome" -- it appears in the signature either way. The outcome has
+  // to be normalised into a local AND that local has to be what the branch reads, or the parameter is
+  // decoration and every job renders as searching.
+  if (!/val outcome = dispatchOutcome\?\.uppercase\(\)/.test(customerState)) {
+    problems.push("CustomerMatchingState never normalises dispatchOutcome: the state would be invented");
+  }
+  if (!/when \(outcome\)/.test(customerState)) {
+    problems.push("CustomerMatchingState branches on something other than the stored outcome");
+  }
+  // Criterion 3: no fake progress. Nothing may fabricate a worker count or a progress fraction.
+  for (const banned of [/%/, /progressBar/i, /LinearProgressIndicator/]) {
+    if (banned.test(card)) {
+      problems.push(`MatchingStateCard renders ${banned}: the backend sends no progress to render`);
+    }
+  }
+  // The ViewModel must re-read from Firestore rather than transitioning locally.
+  if (!/fun refreshMatchingState\(jobId: String\)[\s\S]{0,900}?loadJobMatchingSnapshot\(/.test(vm)) {
+    problems.push("refreshMatchingState never reads the job: the state could be cached or guessed");
+  }
+  if (!/collection\("jobs"\)/.test(firebase)) {
+    problems.push("no job document is read for the matching screen");
+  }
+  // The card is exhaustive over the enum: every reason must have copy.
+  if (!/when \(reason\)/.test(card)) {
+    problems.push("the card does not branch per reason: distinct outcomes would collapse into one");
+  }
   return problems;
 }
 
@@ -153,4 +187,4 @@ if (problems.length) {
   console.error(`\ncheck_availability_wiring: ${problems.length} problem(s)`);
   process.exit(1);
 }
-console.log("Availability-wiring check passed: the toggle calls the server, the loop starts and stops, the control is rendered, and a blocked device is reported.");
+console.log("Availability-wiring check passed: the toggle calls the server, the loop starts and stops, the control is rendered, a blocked device is reported, both opportunity buttons call the callable, the offer expires at the server deadline, and the customer's matching card reads only values the backend writes.");
