@@ -36,8 +36,13 @@ const DECORATIVE_GLYPHS = ['"•"', '"➔"', '"→"', '"·"'];
  * Was 472 measured over two spellings, then 552 over seven. The rise is not new debt — it is the debt
  * that was always there, made visible. The 472 figure was cited in `audit/REVIEWER_30.md` for several
  * rounds as evidence of progress while the counter was blind to a fifth of the copy.
+ *
+ * Lowered 552 → 542 when the privacy policy moved to resources (#98). The first attempt left it at
+ * 552 with 10 units of slack, which defeats the ratchet: the guard exists to stop the number rising,
+ * and a baseline above the true count lets the next ten strings through unremarked. Whenever the real
+ * count drops, this drops with it in the same commit.
  */
-const HARDCODED_COPY_BASELINE = 552;
+const HARDCODED_COPY_BASELINE = 542;
 
 function readStringNames(file) {
   const text = fs.readFileSync(file, "utf8");
