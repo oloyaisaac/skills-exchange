@@ -6,7 +6,7 @@
       R12-P2-01: the copy a user cannot afford to misunderstand, externalised so it can be translated.
 
       This is a start, not the finish: the app still builds most of its copy inline (the guard
-      `scripts/check_hardcoded_copy.mjs` records how much, and refuses any increase). What is here is
+      `scripts/check_ui_copy.mjs` records how much, and refuses any increase). What is here is
       the safety and money path — the words a Luganda or Swahili speaker needs in their own language
       before they can trust a payment or an emergency button.
     -->
