@@ -1,5 +1,36 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / REM-054] Two forms silently emptied themselves on every rotation
+
+- **The failure class is the one nothing notices.** No crash, no failing test, no log line: the Activity
+  is recreated, every `remember` starts again, and the user finds an empty form. `rememberSaveable` is
+  the one that survives, through the saved-instance bundle.
+- **The guarantor form was the worse case**: two steps collecting names, phone numbers, relationships,
+  districts and **four ID photo URIs**, all in plain `remember` — on the one workflow that makes people
+  rotate the phone, because photographing an ID sideways is how it is done.
+- **The sign-in flow was worse still.** A rotation during phone entry emptied the number; a rotation
+  after the OTP was sent dropped the user back to phone entry, so the code they were waiting for arrived
+  for a screen that had stopped asking for it.
+- **A pure codec rather than a `Saver`.** A `Uri` cannot go into a saved bundle without `Parcelable`
+  plumbing and a data class needs a custom `Saver`; one flat `String` with a pure codec is both smaller
+  and testable without a device. Fields are separated by ASCII unit and record separators, which cannot
+  be typed into these fields and are stripped if present — so no pasted value can forge a boundary and
+  shift every later field by one. A malformed bundle yields a blank draft instead of throwing, because
+  the decode runs during composition from a bundle written by a previous process.
+- **`AuthStep` is stored by name and resolved with `firstOrNull`**, so a step from a different version of
+  the enum falls back to phone entry rather than crashing on open.
+- **"Back closes sheets" needed no change, and saying so is the honest result.** All 24
+  `ModalBottomSheet` sites have a dismiss handler and Material3 handles the Back gesture natively;
+  there is no empty `onDismissRequest = {}` anywhere. Inventing `BackHandler`s over sheets that already
+  dismiss would be churn with a new failure mode.
+- **The new guard found a bug I was not looking for.** `check_saveable_state.mjs` was written for the
+  guarantor form and immediately flagged `AuthModal`, which I had not opened. That is the argument for a
+  guard over a one-off fix.
+- **CI compiled it first time** (run 46917328190 on `39d2d6a`) and passed all 13 tests.
+- **Evidence:** 13 Kotlin tests, 5 selftest cases, both real regressions verified against the files. Not
+  claimed: no device has been rotated, and the saved-bundle round trip has not been exercised in a real
+  process recreation.
+
 ### [2026-11-24] [PROMPT-6 / REM-073] `CALL_PHONE` was a dangerous permission doing nothing
 
 - **The permission granted the right to place a call the user never sees, and no code ever asked for

@@ -656,7 +656,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-046 | HIGH | R04 | Export the Room schema and test migrations | REM-001 | DONE |
 | REM-047 | HIGH | R04 | Move money to integer minor units | REM-046 | DONE |
 | REM-051 | HIGH | R05 | Remove fabricated transcription fallback | - | DONE |
-| REM-054 | HIGH | R02 | Add saveable state and back handling | REM-001 | NOT_STARTED |
+| REM-054 | HIGH | R02 | Add saveable state and back handling | REM-001 | DONE — guarantor form and sign-in flow moved to rememberSaveable with a pure codec; sheets already dismissed on Back (verified, not changed); CI run 46917328190 compiled it and passed the 13 tests |
 | REM-055 | HIGH | R12 | Label all interactive controls | REM-001 | IN_PROGRESS |
 | REM-056 | HIGH | R12 | Fix typography and add localisation | REM-001 | IN_PROGRESS |
 | REM-059 | HIGH | R13 | Add crash, ANR and performance telemetry | REM-001; REM-007 | IN_PROGRESS |

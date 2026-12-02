@@ -270,6 +270,9 @@ jobs:
       # ACTION_CALL and CALL_PHONE are two halves of the same capability.
       - run: node scripts/check_call_permission.mjs --selftest
       - run: node scripts/check_call_permission.mjs
+      # REM-054: a rotation emptying a form crashes nothing and fails no test, so nothing notices.
+      - run: node scripts/check_saveable_state.mjs --selftest
+      - run: node scripts/check_saveable_state.mjs
       # R12: locale parity, the inline-copy baseline and the palette's text tones.
       - run: node scripts/check_ui_copy.mjs --selftest
       - run: node scripts/check_ui_copy.mjs

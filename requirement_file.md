@@ -858,7 +858,7 @@ This section adds requirements; it does not replace or relax any requirement abo
 | Requirement group | Tasks | Requirement statement | Status |
 |---|---|---|---|
 | R01 | REM-001, REM-003, REM-004 | Compilation, modular boundaries and removal of dead/duplicate configuration | NOT_STARTED |
-| R02 | REM-054, REM-073 | Android lifecycle, process-death survival, permissions and onboarding wiring | PARTIAL — REM-073 done (CALL_PHONE removed, dialling via ACTION_DIAL); REM-054 not started |
+| R02 | REM-054, REM-073 | Android lifecycle, process-death survival, permissions and onboarding wiring | DONE — REM-073 removed CALL_PHONE, REM-054 moved the two forms to rememberSaveable |
 | R03 | REM-002, REM-009, REM-021 | Backend build integrity, deploy gating, webhook authentication and reconciliation | IMPLEMENTED (REM-002 complete; REM-009 predeploy done, deploys unverified; webhook auth/re-query in place, webhook throttle open) |
 | R04 | REM-046, REM-047, REM-048, REM-049, REM-050 | Schema export, tested migrations, exact money representation and bounded reads | IMPLEMENTED (schemas exported, all migrations executed in CI, wallet money in minor units; job-pricing fields still Double; on-device upgrade unverified) |
 | R05 | REM-051, REM-033, REM-052, REM-053 | Server-held integration secrets, non-fabricated AI output, contract tests and real channels | IMPLEMENTED (REM-051/033/052 complete: Gemini and Africa's Talking keys server-side, no fabricated AI output, Airtel/card no longer offered, suspend-only client, typed contracts for all 17 callables; REM-053 partial — contract tests exist, no real Maps key can be supplied here; deploy and live provider traffic unverified) |
