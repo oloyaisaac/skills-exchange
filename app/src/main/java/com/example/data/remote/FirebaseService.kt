@@ -1411,8 +1411,13 @@ class FirebaseService(private val context: Context? = null) {
                 "jobId" to incident.jobId,
                 "postedByUid" to incident.postedByUid,
                 "jobOwnerUid" to incident.postedByUid,
-                "assignedProviderId" to incident.assignedProviderId,
-                "assignedProviderUid" to incident.assignedProviderUid,
+                // REM-012: `?: ""` for the same reason the job mirror does it -- a Kotlin null in
+                // this map used to reach Firestore as a null FIELD, and a rule that compares a null
+                // does not get `false`, it gets an EVALUATION ERROR, which denies the whole write.
+                // An unassigned job has no provider uid, which is the commonest moment to press
+                // panic, so the owner's alarm was the one most likely to be refused.
+                "assignedProviderId" to (incident.assignedProviderId ?: ""),
+                "assignedProviderUid" to (incident.assignedProviderUid ?: ""),
                 "status" to incident.status,
                 "latitude" to incident.latitude,
                 "longitude" to incident.longitude,
