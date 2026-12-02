@@ -7548,7 +7548,8 @@
       "phase": 20,
       "title": "Automated and integration testing",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "DONE",
+      "verification_note": "evidence: all three criteria are met. (1) Every executed test is reported with its command and result: scripts/report_match_test_evidence.mjs runs the unit suite, reads node:test's own totals (594/594), and prints the command and location for every suite; docs/qa/MATCHING_TEST_EVIDENCE.md is that output with the unexecuted suites named. (2) Unexecuted tests are named as unexecuted, not reported as pass: the report prints NO with a reason for the two emulator suites, the 712 Android JVM tests and the one instrumented test, and states 594 of 1485 executable here. The one Android instrumented test is unexecuted in EVERY environment -- no workflow invokes connectedDebugAndroidTest -- and is recorded as such rather than counted as coverage. (3) Concurrency is covered by executed tests: five tests claim a race and scripts/check_concurrency_coverage.mjs asserts each issues more than one in-flight call and asserts the aggregate outcome; a self-test proves an awaited loop is flagged. Applying the guard found that the MATCH-008 acceptance race -- the most important one -- was named 'at the same moment' and was outside a narrower word list; the vocabulary was widened and the guard verified against the real file by serialising that test (it fails) and restoring it (it passes). Both guards run in CI with self-tests. NOT CLAIMED: the 891 tests not executable in this environment are CI evidence on merged pull requests, quoted as CI evidence and never re-asserted as observed here.",
       "description": "Cover the matching tests the brief requires, record which actually executed, and separate unit evidence from emulator evidence.",
       "depends_on": [
         "MATCH-005",
