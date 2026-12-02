@@ -105,6 +105,11 @@
       "id": 19,
       "name": "Remediation Programme (2026-11-19)",
       "goal": "Implement the 73 tasks derived from the consolidated review findings. Every task maps 1:1 to a master finding (REM-0NN -> MR-0NN) and starts at NOT_STARTED. Planning only until a task's acceptance criteria and completion evidence are met; no task may be marked COMPLETED on assertion."
+    },
+    {
+      "id": 20,
+      "name": "Intelligent Worker Matching \u0026 Automatic Job Dispatch",
+      "goal": "Find the nearest eligible workers for a posted job, rank them, dispatch small groups progressively, and assign the job to exactly one worker through a server-authoritative transaction. Replaces the district-topic broadcast in onJobCreated, which contacts a whole district with no radius, ranking, acceptance window or record of who was contacted. The dispatch winner writes the same assignedProviderId/assignedProviderUid/status fields the existing owner-hire path writes, so there is one assignment mechanism, not two."
     }],
     "stories": [
         {
@@ -7281,6 +7286,294 @@
       "reviewer": "R02",
       "review_report": "review_results/R02_ANDROID_CLIENT.md",
       "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+    },
+    {
+      "id": "MATCH-001",
+      "phase": 20,
+      "title": "Existing architecture and requirements audit",
+      "priority": "P1",
+      "status": "DONE",
+      "verification_note": "evidence: audit/MATCHING_ASSESSMENT.md records the 15-point assessment with file paths and symbols. Assignment identified as the owner-gated client write hireProviderForJob (SkillsExchangeRepository.kt:1045) -> Daos.assignProvider (Daos.kt:122), mirrored at FirebaseService.kt:960 and gated by firestore.rules job-update Case 1; no Cloud Function assigns. onJobCreated (functions/src/index.ts:1916-1973) broadcasts to a district topic only, contradicting its docstring. Availability, geohash and dispatch attempts do not exist in the schema.",
+      "description": "Inspect the Android client, Firebase backend, Firestore rules and indexes, the job-assignment operation and the existing job-alert broadcast; record what exists, what is missing and what conflicts, before any implementation.",
+      "depends_on": [],
+      "acceptance_criteria": [
+        "The existing architecture, every gap and every conflict is documented with file paths",
+        "The first incomplete story is named",
+        "No implementation began before this was complete"
+      ],
+      "notes": "Assessment recorded in audit/MATCHING_ASSESSMENT.md. Assignment is an owner-gated client write (hireProviderForJob -> Daos.assignProvider), not a Cloud Function. onJobCreated broadcasts one FCM message to a district topic with no radius, ranking, acceptance or contacted-worker record. Worker availability and geohash do not exist. Job documents carry a district string and no coordinates."
+    },
+    {
+      "id": "MATCH-002",
+      "phase": 20,
+      "title": "Matching engine architecture and database design",
+      "priority": "P1",
+      "status": "DONE",
+      "verification_note": "evidence: audit/MATCHING_DESIGN.md fixes the schema per collection, the 9-check eligibility precedence, the ranking weights, the sequential dispatch state machine and the sign-off table D1-D4; decisions D-2026-11-24-1..4 recorded in DECISIONS.md. No second assignment path: the dispatch winner writes the same assignedProvider* fields the owner-hire path writes.",
+      "description": "Decide where geohash, availability and location freshness live; define the dispatch-attempt schema, eligibility precedence, ranking formula and state transitions, and reconcile them with the existing job state machine.",
+      "depends_on": [
+        "MATCH-001"
+      ],
+      "acceptance_criteria": [
+        "Schema changes named per collection and documented",
+        "Eligibility precedence and ranking formula written down",
+        "State transitions mapped to the existing status vocabulary",
+        "No duplicate assignment path introduced"
+      ],
+      "notes": "Design must not add a second job-assignment mechanism: the dispatch winner writes the same assignedProvider* fields the owner-hire path writes."
+    },
+    {
+      "id": "MATCH-003",
+      "phase": 20,
+      "title": "Worker availability and location tracking",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "description": "Add explicit availability consent for workers, publish location only while available, carry a server-authoritative location timestamp, and age out stale fixes on the backend.",
+      "depends_on": [
+        "MATCH-002"
+      ],
+      "acceptance_criteria": [
+        "A worker can toggle availability and the backend honours it",
+        "Location is published only while available",
+        "Stale fixes are excluded by the backend, not only the client",
+        "Permission denial, revocation and GPS-off are handled"
+      ],
+      "notes": "Availability does not exist today. Without explicit consent, 'available' can only be inferred, and inferring it is how workers end up tracked without opting in."
+    },
+    {
+      "id": "MATCH-004",
+      "phase": 20,
+      "title": "Geohash-based geographical discovery",
+      "priority": "P1",
+      "status": "IN_PROGRESS",
+      "verification_note": "Partially implemented: functions/src/matching/geohash.ts and discovery.ts are written and tested. 21 backend tests in functions/test/matchingGeohash.test.mjs and matchingDiscovery.test.mjs cover the published reference vectors, the 90,000-point covering-cell sweep over six centres and radii 1-15 km, cross-cell dedupe, distance confirmation and the 30-cell query budget; four mutations (skip distance check, no dedupe, centre-cell-only query, overlapping attempts) were each caught. REMAINING: the geohash field is not written by any server code and no Firestore index or query is wired, so nothing reads covering cells in production yet.",
+      "description": "Encode worker and job coordinates to geohash, query the covering cell ring for a radius, dedupe, and confirm each candidate with a real distance rather than trusting the cell match.",
+      "depends_on": [
+        "MATCH-002"
+      ],
+      "acceptance_criteria": [
+        "Radius discovery reads only covering cells",
+        "Duplicates across cells are removed",
+        "Every candidate is distance-confirmed",
+        "No full provider-collection scan"
+      ],
+      "notes": "No geohash exists anywhere in the repo. A cell match does not prove two points are within a radius."
+    },
+    {
+      "id": "MATCH-005",
+      "phase": 20,
+      "title": "Worker eligibility filtering",
+      "priority": "P1",
+      "status": "IN_PROGRESS",
+      "verification_note": "Partially implemented: functions/src/matching/eligibility.ts written; 27 tests in functions/test/matchingEligibility.test.mjs exercise each exclusion reason individually in precedence order and prove ineligible workers never reach ranking. Weights are pinned (sum = 1, proximity largest but below the other four combined) so a weight mutation fails a test. REMAINING: the acceptance criterion 'No client can set eligibility fields' is a firestore.rules change and is NOT done.",
+      "description": "Apply the hard eligibility gate before ranking: exists, activated, KYC approved, has the skill, available, not busy, location fresh, inside the radius, not suspended, not already contacted for this job.",
+      "depends_on": [
+        "MATCH-002"
+      ],
+      "acceptance_criteria": [
+        "Each exclusion is individually tested",
+        "Ineligible workers never reach ranking",
+        "No client can set eligibility fields"
+      ],
+      "notes": "Reuses isActivated and kycStatus; introduces no new verification path and no way to write them."
+    },
+    {
+      "id": "MATCH-006",
+      "phase": 20,
+      "title": "Intelligent worker ranking",
+      "priority": "P1",
+      "status": "DONE",
+      "verification_note": "evidence: functions/src/matching/eligibility.ts holds RANKING_WEIGHTS in one place (proximity .35, reliability .25, rating .20, acceptance .10, fairness .10) and rankCandidates breaks ties deterministically by distance then uid. A worker with no ratings is scored NEUTRAL_SCORE, proven by a test that a 2 km proven worker beats a 0.1 km no-history worker. Formula documented in audit/MATCHING_DESIGN.md. Suite green at 478/478.",
+      "description": "Rank eligible candidates by proximity, server-side reliability, ratings with a minimum sample size, acceptance and cancellation history, and a fairness term, with configurable weights and deterministic tie-breaking.",
+      "depends_on": [
+        "MATCH-005"
+      ],
+      "acceptance_criteria": [
+        "Weights are configurable in one place",
+        "A worker with no ratings is not scored zero",
+        "Ties break deterministically",
+        "The formula is documented and unit-tested"
+      ],
+      "notes": "Reputation comes from worker_stats, which submitRating maintains server-side; the provider row's rating field is not trusted because the worker's own device was its only writer."
+    },
+    {
+      "id": "MATCH-007",
+      "phase": 20,
+      "title": "Automatic small-group dispatch",
+      "priority": "P1",
+      "status": "IN_PROGRESS",
+      "verification_note": "Partially implemented: functions/src/matching/dispatch.ts written; 25 tests in functions/test/matchingDispatch.test.mjs prove the sequential invariant (startAttempt refuses while an attempt is ACTIVE), that a contacted worker is never re-contacted, that a passed deadline yields WAIT rather than an overlapping group, and that group size, radius ladder and window come from config. Mutations caught: allowing overlap, ignoring the per-radius budget, expanding before exhausting, dropping the contacted ledger. REMAINING: attempts are not persisted to Firestore and no Cloud Function drives them.",
+      "description": "Create a dispatch attempt for the best small group, record contacted workers, open an acceptance window, and advance to the next group or radius only when the current group is exhausted.",
+      "depends_on": [
+        "MATCH-006"
+      ],
+      "acceptance_criteria": [
+        "Group size, radius ladder and window are configurable",
+        "A worker already contacted for a job is not contacted again",
+        "The next group starts only after the current one is exhausted",
+        "Every attempt records candidates, radius, deadline and status"
+      ],
+      "notes": "Sequential dispatch only: no overlapping attempts, which would allow two winners."
+    },
+    {
+      "id": "MATCH-008",
+      "phase": 20,
+      "title": "Secure atomic job acceptance",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "description": "Add a server-authoritative acceptance callable that re-validates every precondition inside a Firestore transaction and writes the assignment and the attempt winner together, so exactly one worker can win a race.",
+      "depends_on": [
+        "MATCH-007"
+      ],
+      "acceptance_criteria": [
+        "Concurrent acceptances produce exactly one winner",
+        "Duplicate and retried requests are idempotent",
+        "Expired, cancelled and already-assigned jobs are refused",
+        "The winner is decided inside the transaction, never by the client"
+      ],
+      "notes": "Writes the same assignedProviderId/assignedProviderUid/status fields the owner-hire path writes, so the rest of the app is unaffected."
+    },
+    {
+      "id": "MATCH-009",
+      "phase": 20,
+      "title": "Firebase Cloud Messaging integration",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "description": "Send opportunity notifications carrying job and attempt ids, deep-link to the opportunity, close the loop for losing candidates, and clean up invalid tokens.",
+      "depends_on": [
+        "MATCH-008"
+      ],
+      "acceptance_criteria": [
+        "Notifications carry job and attempt ids",
+        "Losing candidates are told the opportunity closed",
+        "Invalid tokens are cleaned up",
+        "Only one notification path exists per job"
+      ],
+      "notes": "Replaces the district-topic broadcast in onJobCreated rather than running beside it, so a worker does not receive two alerts for one job. Real FCM delivery cannot be verified in this environment."
+    },
+    {
+      "id": "MATCH-010",
+      "phase": 20,
+      "title": "Customer matching interface",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "description": "Show backend-driven matching states on the customer side and recover the true state after restart, network loss or navigation.",
+      "depends_on": [
+        "MATCH-009"
+      ],
+      "acceptance_criteria": [
+        "States are read from the backend, never invented",
+        "State survives restart and process death",
+        "No fake progress or worker counts are displayed"
+      ],
+      "notes": ""
+    },
+    {
+      "id": "MATCH-011",
+      "phase": 20,
+      "title": "Worker opportunity interface",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "description": "Show the availability control and the opportunity screen, handle accept and decline, surface expiry, and never present an opportunity the backend would refuse.",
+      "depends_on": [
+        "MATCH-009"
+      ],
+      "acceptance_criteria": [
+        "Accept and decline call the backend",
+        "An expired opportunity cannot be accepted",
+        "The availability control reflects backend truth"
+      ],
+      "notes": ""
+    },
+    {
+      "id": "MATCH-012",
+      "phase": 20,
+      "title": "Dispatch retries and radius expansion",
+      "priority": "P1",
+      "status": "IN_PROGRESS",
+      "verification_note": "Partially implemented in functions/src/matching/dispatch.ts: radius expands only after the current radius is exhausted, per-radius and total-duration limits are enforced, and 10 distinct DispatchOutcome values keep unsuccessful outcomes separate rather than collapsed; the radius-progression and budget mutations are caught by tests. REMAINING: no scheduled or triggered execution, so retries do not run anywhere yet.",
+      "description": "Implement the next-candidate group, progressive 5/10/15 km expansion, retry and duration limits, attempt expiry, and distinct no-worker-available outcomes.",
+      "depends_on": [
+        "MATCH-007"
+      ],
+      "acceptance_criteria": [
+        "Radius expands only after the current radius is exhausted",
+        "Retry and duration limits are enforced",
+        "Each unsuccessful outcome is distinguished, not collapsed into one"
+      ],
+      "notes": ""
+    },
+    {
+      "id": "MATCH-013",
+      "phase": 20,
+      "title": "Firestore security and authorization",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "description": "Extend the rules for availability, dispatch attempts and the contacted ledger, and prove no client can assign a worker or forge a win.",
+      "depends_on": [
+        "MATCH-008"
+      ],
+      "acceptance_criteria": [
+        "No client write can set the assigned worker outside the existing owner path",
+        "Dispatch records are readable only by participants",
+        "Availability is writable only by its owner",
+        "Emulator tests cover each refusal"
+      ],
+      "notes": "firestore.rules is source only and is not deployed; every rules claim describes intent until the deploy gate is opened."
+    },
+    {
+      "id": "MATCH-014",
+      "phase": 20,
+      "title": "Cost optimization and monitoring",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "description": "Bound reads, writes and function invocations per dispatch and document the cost-bearing operations and the limits that keep them bounded.",
+      "depends_on": [
+        "MATCH-007"
+      ],
+      "acceptance_criteria": [
+        "Per-dispatch read and write bounds are documented",
+        "Bounded queries are proven by tests",
+        "No unbounded collection scans"
+      ],
+      "notes": ""
+    },
+    {
+      "id": "MATCH-015",
+      "phase": 20,
+      "title": "Automated and integration testing",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "description": "Cover the matching tests the brief requires, record which actually executed, and separate unit evidence from emulator evidence.",
+      "depends_on": [
+        "MATCH-005",
+        "MATCH-006",
+        "MATCH-007",
+        "MATCH-008"
+      ],
+      "acceptance_criteria": [
+        "Every executed test is reported with its command and result",
+        "Unexecuted tests are named as unexecuted, not reported as pass",
+        "Concurrency is covered by an executed test"
+      ],
+      "notes": "Unit evidence can run here; emulator and Android evidence cannot (no Java, no JDK, no Firebase project)."
+    },
+    {
+      "id": "MATCH-016",
+      "phase": 20,
+      "title": "Production readiness and documentation",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "description": "Record what is implemented, what is tested and where, what is deployed, and the exact manual actions outstanding.",
+      "depends_on": [
+        "MATCH-015"
+      ],
+      "acceptance_criteria": [
+        "Implemented, tested and deployed are stated separately",
+        "Manual actions are listed step by step",
+        "No deployment is claimed"
+      ],
+      "notes": ""
     }],
     "current_story": "R07 (application security) - complete",
   "review_cycle_status": "all_15_reviews_complete_0_pass_15_fail",
@@ -7401,5 +7694,5 @@
     "RVW-013",
     "RVW-015"],
     "blocked_stories": [],
-    "last_updated": "2026-11-24T09:30:00+03:00"
+    "last_updated": "2026-11-24T18:00:00+03:00"
 }
