@@ -251,6 +251,12 @@ jobs:
       - run: node scripts/check_backup_policy.mjs
       - run: node scripts/check_test_registration.mjs --selftest
       - run: node scripts/check_test_registration.mjs
+      # MATCH-015: a race test that awaits in a loop cannot fail; a per-suite report must name what
+      # it could not run rather than counting it as passing.
+      - run: node scripts/check_concurrency_coverage.mjs --selftest
+      - run: node scripts/check_concurrency_coverage.mjs
+      - run: node scripts/report_match_test_evidence.mjs --selftest
+      - run: node scripts/report_match_test_evidence.mjs
       # R12: locale parity, the inline-copy baseline and the palette's text tones.
       - run: node scripts/check_ui_copy.mjs --selftest
       - run: node scripts/check_ui_copy.mjs

@@ -1,5 +1,23 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-015] The most important race in the codebase was outside the check
+
+- **The acceptance race was named "at the same moment", and the word list missed it.** The first
+  version of the concurrency guard looked for `concurrent|race|simultaneous|parallel`; the test that
+  proves exactly one worker can win MATCH-008's dispatch was therefore unchecked. The vocabulary now
+  includes plain-English phrasings, and the guard reports 5 races instead of 4.
+- **A race test that awaits in a loop cannot fail.** `check_concurrency_coverage.mjs` requires each
+  test that claims a race to issue concurrent calls *and* assert the aggregate outcome. Its self-test
+  proves it flags an awaited loop and accepts a real `Promise.all`. Verified against the real file by
+  serialising the acceptance test: the guard fails, and passes again when restored.
+- **`scripts/report_match_test_evidence.mjs` reports from the suites, not from memory.** It runs the
+  unit suite, reads node:test's own totals, and prints `NO` for anything this environment cannot
+  execute. 594 of 1,485 declared tests are executable here; the 891 others are named as unexecuted.
+- **`ExampleInstrumentedTest.kt` is unexecuted everywhere.** No workflow invokes
+  `connectedDebugAndroidTest`, so the one instrumented test has never run. It is recorded as
+  unexecuted rather than counted as coverage.
+- **Evidence:** `docs/qa/MATCHING_TEST_EVIDENCE.md`; both guards wired into CI with self-tests.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-014] The dispatch query had no index, and each tick paid for discovery it discarded
 
 - **I was wrong about the index, and the repo caught me.** I added
