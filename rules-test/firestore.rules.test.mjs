@@ -1227,3 +1227,45 @@ test("no client can mark themselves the dispatch winner", async () => {
     })
   );
 });
+
+// ---- job assignment: only the owner path, never a worker assigning themselves ---------------
+
+test("a worker cannot assign themselves to a job they were dispatched for", async () => {
+  // MATCH-008. Acceptance goes through the `acceptDispatch` transaction, which writes these fields
+  // from the Admin SDK. Directly writing them would bypass the race check entirely, so the rules
+  // must keep refusing it even though dispatch now exists.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "jobs", "job_dispatched"), {
+      postedByUid: OWNER,
+      status: "POSTED",
+      escrowStatus: "QUOTE_PENDING",
+      budget: 50000,
+    });
+  });
+  await assertFails(
+    updateDoc(doc(as(WORKER, {}), "jobs", "job_dispatched"), {
+      assignedProviderUid: WORKER,
+      assignedProviderId: WORKER,
+      status: "ACCEPTED_FUNDED",
+    })
+  );
+});
+
+test("dispatch bookkeeping fields on a job are not client-writable either", async () => {
+  // `dispatchOutcome` is what the customer's screen reads to explain "nobody was found". A client
+  // that could set it could claim a dispatch result that never happened.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "jobs", "job_dispatched"), {
+      postedByUid: OWNER,
+      status: "POSTED",
+      escrowStatus: "QUOTE_PENDING",
+      budget: 50000,
+    });
+  });
+  await assertFails(
+    updateDoc(doc(as(OWNER, {}), "jobs", "job_dispatched"), {
+      dispatchOutcome: "ASSIGNED",
+      assignedProviderUid: WORKER,
+    })
+  );
+});

@@ -1,5 +1,30 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-008] Exactly one worker can win, and a retry converges
+
+- **The race is closed inside a transaction, not hoped for.** `acceptDispatch` reads the job and the
+  attempt, decides, and writes both in one `runTransaction`. Reading the job outside and writing
+  inside would have reintroduced exactly the race the transaction exists to close.
+- **The decision is pure and mutated seven ways.** `matching/acceptance.ts` decides `ACCEPT`,
+  `ALREADY_WON` or a named `REFUSED`. Removing the winner-converges check, the existing-assignment
+  check, the deadline check, the contacted-worker check or the stale-attempt check each fails a test;
+  so does treating every requester as the winner.
+- **Idempotence is asymmetric, deliberately.** The winner's retry returns `alreadyWon: true` and
+  writes nothing. The loser's retry stays refused with `already-exists`. Retrying must not be a way
+  to win after losing.
+- **The worker identity is never a payload field.** It comes from `context.auth.uid`; the callable
+  contract does not accept `workerUid`, and a test sends one anyway to prove it is ignored.
+- **The write is the owner-hire field set.** `assignedProviderId`, `assignedProviderUid`, `status:
+  ACCEPTED_FUNDED`, `escrowStatus: DEPOSIT_PROMPTED` — verified against `Daos.assignProvider` and
+  `hireProviderForJob`, so every existing screen reads a job it already understands. `ACCEPTED_FUNDED`
+  rather than the display label `Accepted`, which is the defect that once made a hired job invisible.
+- **A catalogue row with no uid behind it is not claimable.** `assignProvider` permits a null
+  workerUid for seed data; treating that as "unassigned" would let any candidate take the job.
+- **Evidence:** 21 new pure tests (561/561 pass), 9 new handler tests (80), 2 new rules tests (88).
+  The emulator suite issues two acceptances concurrently and asserts exactly one is fulfilled.
+- **Not claimed:** losers are returned for MATCH-009 to notify; nothing notifies them yet. The
+  emulator suite has not run locally — CI is its only execution.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-007] Dispatch attempts are persisted and driven, and the Timestamp trap is closed
 
 - **The bug that would have shipped silently.** `dispatch.ts` compares epoch milliseconds. Firestore

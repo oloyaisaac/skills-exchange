@@ -1659,3 +1659,31 @@ never start contacting workers because a deploy landed.
 **Consequences.** The first group is contacted within one sweep interval (≤ 1 min) of a job being
 POSTED. That is the accepted latency, and it is why no create-trigger is needed for dispatch itself —
 MATCH-009's trigger will deliver the notifications and can call the same runner.
+
+## D-2026-11-24-11 — Acceptance is a transaction that writes the owner-hire field set
+
+**Context.** MATCH-008 needs exactly one winner when several contacted workers accept at once. The
+app already has an assignment path (`hireProviderForJob` → `Daos.assignProvider`), and the brief
+forbids creating a second one.
+
+**Decision.** `acceptDispatch` performs read-decide-write inside one `runTransaction` and writes
+exactly `assignedProviderId`, `assignedProviderUid`, `status: ACCEPTED_FUNDED`,
+`escrowStatus: DEPOSIT_PROMPTED`. The attempt is closed to `FILLED` with `winnerUid` in the **same**
+transaction.
+
+**Why inside the transaction, not after.** The decision compares the request against the job
+document. Reading the job outside the transaction and writing inside reintroduces precisely the race
+the transaction exists to close: both callers would see an unassigned job and both would write.
+
+**Why both id fields.** `getJobsVisibleTo` keys "my assigned work" on `assignedProviderUid`, while
+the catalogue join reads `assignedProviderId`. Writing only one is the historical defect that made a
+hired job invisible to its own worker.
+
+**Why `ACCEPTED_FUNDED` and not `Accepted`.** The app has three vocabularies (display label,
+`JobStatus` enum, Firestore value). Writing the display label is what once produced a status the
+rules and the state machine did not recognise. The canonical value is used, as
+`JobStatusVocabulary.firestoreValue` does.
+
+**Consequences.** A worker who wins but whose attempt was closed a moment earlier still gets
+`ALREADY_WON` rather than an error: the assignment is the fact that matters, and reporting a lost
+race that was actually won is worse than an idempotent success.

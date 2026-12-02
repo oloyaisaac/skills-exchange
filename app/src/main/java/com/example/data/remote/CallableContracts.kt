@@ -121,6 +121,15 @@ object CallableContracts {
             required = mapOf("failure" to CallableValueType.STRING)
         ),
         CallableContract(name = "getWorkerAvailability"),
+        // MATCH-008: the worker identity is NEVER a field here -- it comes from the auth context.
+        // A contract that accepted a workerUid would invite a client to name its own winner.
+        CallableContract(
+            name = "acceptDispatch",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "attemptNumber" to CallableValueType.NUMBER
+            )
+        ),
         // R06-P2-04: drop this device's push token before sign-out.
         CallableContract(
             name = "clearMyPushTokens",
