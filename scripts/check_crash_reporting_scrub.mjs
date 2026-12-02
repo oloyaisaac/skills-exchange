@@ -32,8 +32,19 @@ const HAS_CLOSING_PAREN = /\)/;
 /** An exception message interpolation, not a class name and not a type. */
 const RAW_MESSAGE = /\$\{[^}]*\.message\b[^}]*\}/;
 
-/** Any call that scrubs first. */
+/**
+ * Any call that scrubs first.
+ *
+ * `scrubIdentifiers` is accepted because the guard should not force a rewrite to be useful, but a
+ * `Log` line that hand-rolls `scrubIdentifiers(e.message ?: "unknown")` is now flagged: two idioms for
+ * one job is how the next reader picks the wrong one, and the crash-report path has exactly one
+ * correct answer. `CrashSafeReporting.message(e)` also handles the grouped-digit case, so the
+ * hand-rolled form was strictly weaker.
+ */
 const SCRUBBED = /\b(?:CrashSafeReporting\s*\.\s*message|scrubIdentifiers|scrubForLog|mask\w*)\s*\(/;
+
+/** A hand-rolled scrub of a nullable exception message, superseded by `CrashSafeReporting.message`. */
+const HAND_ROLLED = /scrubIdentifiers\s*\([^)]*\.message\s*\?:/;
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -64,6 +75,13 @@ export function audit(root = ROOT) {
         const statement = text.slice(start, end);
         if (!HAS_CLOSING_PAREN.test(statement)) continue;
         if (!RAW_MESSAGE.test(statement)) continue;
+        if (HAND_ROLLED.test(statement)) {
+          const line = text.slice(0, start).split("\n").length;
+          problems.push(
+            `${rel}:${line} hand-rolls ` + '`scrubIdentifiers(e.message ?: ...)` — use CrashSafeReporting.message(e)'
+          );
+          continue;
+        }
         if (SCRUBBED.test(statement)) continue;
         const line = text.slice(0, start).split("\n").length;
         problems.push(
@@ -102,8 +120,12 @@ function selftest() {
   const cases = [];
 
   run("a scrubbed message passes", `fun f(e: Exception) { Log.d("T", "x: \${CrashSafeReporting.message(e)}") }`, false);
-  run("the existing helper also passes", `fun f(e: Exception) { Log.d("T", "x: \${GuarantorValidators.scrubIdentifiers(e.message ?: "u")}") }`, false);
   run("a class name needs no scrubbing", `fun f(e: Exception) { Log.w("T", "x: \${e.javaClass.simpleName}") }`, false);
+  run(
+    "the hand-rolled scrub is flagged so one idiom remains",
+    `fun f(e: Exception) { Log.d("T", "x: \${GuarantorValidators.scrubIdentifiers(e.message ?: "unknown")}") }`,
+    true
+  );
   run("a raw e.message fails", `fun f(e: Exception) { Log.d("T", "x: \${e.message}") }`, true);
   run("a raw error.message fails", `fun f(error: Exception) { Log.e("T", "x: \${error.message}") }`, true);
   run("a non-log string mention passes", `val s = "e.message is what failed"`, false);

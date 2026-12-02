@@ -234,8 +234,10 @@ The `scrubIdentifiers` docstring used to claim it stopped identifiers reaching "
 analytics payloads". It cannot be, on its own: it is opt-in and was used at two call sites. That claim
 is now corrected in the source rather than left as a guarantee the next engineer would rely on.
 
-**Step 1 changed the count honestly.** Before: 2 of 102 `Log` sites scrubbed. After: 43
-`CrashSafeReporting.message` sites, and 0 unscrubbed exception messages. What did *not* change is the
+**Step 1 changed the count honestly.** Before: 2 of 102 `Log` sites scrubbed. After: **45**
+`CrashSafeReporting.message` sites — every `Log` line in `app/src/main` that interpolates an exception
+message now goes through the same helper, with no second idiom left beside it — and 0 unscrubbed
+exception messages. What did *not* change is the
 limit of the fix — `scrubIdentifiers` masks digit runs, so names, addresses and free-text chat still
 survive it. Steps 2 and 3 remain, and until step 2 is decided, a crash reporter would still send more
 than the privacy notice describes.
