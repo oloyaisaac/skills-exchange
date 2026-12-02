@@ -42,6 +42,9 @@ const SUITES = [
     // print -- the guard would be wrong, and the fix would be to weaken the pin. It is listed as a
     // skipped source instead, so its presence is still asserted without inflating the count.
     source: "rules-test/firestore.rules.test.mjs",
+    // `node --test` prints `# tests` as EXECUTED + SKIPPED, so the pin is the sum. The reason the two
+    // are counted separately here is that `pass` is only ever the executed number, and conflating
+    // them is how a suite that silently skips everything would still look green.
     skippedSource: "rules-test/storage.rules.test.mjs",
     testPattern: /^\s*test\(/gm,
     // AUDIT-R39: this job pins the count TWICE -- `tests` and `pass` -- and they must agree with
@@ -73,9 +76,26 @@ const SUITES = [
 ];
 
 /** Every `(label, pattern)` pair a suite pins, so a second pin cannot be forgotten. */
-function ciPatternsFor(suite) {
-  if (suite.ciPatterns) return suite.ciPatterns.map((p) => ({ label: "# pass", pattern: p }));
-  return suite.ciPattern ? [{ label: "# pass", pattern: suite.ciPattern }] : [];
+/**
+ * The pins to check, each with what it should equal.
+ *
+ * REM-014 made this necessary: `node --test` reports `# tests` as EXECUTED + SKIPPED (111) while
+ * `# pass` is EXECUTED only (105). A single "everything equals the declaration count" rule cannot
+ * express that, and the wrong fix -- pinning both to 105 -- would make the `tests` line disagree with
+ * the log it is grepping, so CI would go red for telling the truth.
+ *
+ * `expect` is `executed` or `total`. A suite with no skipped tests has them equal, so nothing else in
+ * this guard changes shape.
+ */
+function ciPatternsFor(suite, { executed, total }) {
+  const entries = suite.ciPatterns
+    ? suite.ciPatterns.map((p) => ({ label: "# pass", pattern: p }))
+    : suite.ciPattern ? [{ label: "# pass", pattern: suite.ciPattern }] : [];
+  return entries.map((entry) => ({
+    ...entry,
+    // The `# tests` line counts skipped too; `# pass` never does.
+    expect: /#\s*tests/.test(entry.pattern.source) ? total : executed,
+  }));
 }
 
 /** Count test declarations for a suite, whether it is one file or a directory of them. */
@@ -138,7 +158,10 @@ if (workflow !== "") {
       continue;
     }
 
-    const pins = ciPatternsFor(suite);
+    const total = suite.skippedSource
+      ? actual + (read(suite.skippedSource).match(suite.testPattern) ?? []).length
+      : actual;
+    const pins = ciPatternsFor(suite, { executed: actual, total });
     if (pins.length === 0) {
       errors.push(
         `"${suite.name}" has no ciPattern(s) configured in this guard -- add the exact grep line ` +
@@ -147,21 +170,22 @@ if (workflow !== "") {
       continue;
     }
 
-    for (const { label, pattern } of pins) {
+    for (const { label, pattern, expect: expected } of pins) {
       const pinned = pattern.exec(workflow);
       if (!pinned) {
         errors.push(
           `ci.yml no longer pins a count for "${suite.name}". \`# fail 0\` alone is also what a ` +
-            `suite that ran nothing prints; restore the \`grep -qx "... ${actual}"\` tripwire.`
+            `suite that ran nothing prints; restore the tripwire pinning ${actual}.`
         );
         continue;
       }
       const pinnedCount = Number(pinned[1]);
-      if (pinnedCount !== actual) {
+      if (pinnedCount !== expected) {
         errors.push(
-          `"${suite.name}": ci.yml pins ${pinnedCount} but ${where} declares ${actual} ` +
-            `test(s). Update EVERY pinned number for this suite in .github/workflows/ci.yml to ` +
-            `${actual} — a suite pinned twice must not disagree with itself.`
+          `"${suite.name}": ci.yml pins ${pinnedCount} but ${where} has ${expected} ` +
+            `${expected === total && total !== actual ? "test(s) including skipped" : "executed test(s)"}. ` +
+            `Update EVERY pinned number for this suite in .github/workflows/ci.yml ` +
+            `(\`# tests\` counts skipped, \`# pass\` does not) — a suite pinned twice must not disagree.`
         );
       }
     }
@@ -182,7 +206,11 @@ try {
   for (const { name, label, row } of rows) {
     const suite = SUITES.find((s) => s.name === name);
     if (!suite) continue;
-    const actual = countTests(suite);
+    // The row states what the run PRINTS, which includes skipped tests, so it is the same number
+    // CI's `# tests` pin uses. A doc that said 105 for a suite printing 111 would be describing a
+    // run that does not exist.
+    const actual = countTests(suite) +
+      (suite.skippedSource ? (read(suite.skippedSource).match(suite.testPattern) ?? []).length : 0);
     const quoted = row.exec(doc);
     if (!quoted) {
       errors.push(`${STRATEGY}: no count quoted for "${label}" -- restore the row so the doc states what it has`);
