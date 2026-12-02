@@ -720,6 +720,57 @@ test("guarantor intake audit is operator evidence, never client data", async () 
   await assertFails(setDoc(doc(as(WORKER, freshAuth()), "guarantor_intake_audit", "forged"), { accepted: true }));
 });
 
+// ---- REM-015: quote READS are scoped to the author, the job owner and admins ---------------
+//
+// The update rule below was tested; the READ rule was not tested at all, and the story's second
+// criterion is exactly "unrelated authenticated read denied". A quote carries a worker's price and
+// terms before the job owner has hired them, so an unscoped read leaks every bidder's number.
+
+test("a quote is not readable by an unrelated signed-in account", async () => {
+  await assertFails(getDoc(doc(as(STRANGER), "job_quotes", QUOTE)));
+});
+
+test("a quote is readable by its author and by the owner of the job", async () => {
+  await assertSucceeds(getDoc(doc(as(WORKER), "job_quotes", QUOTE)));
+  await assertSucceeds(getDoc(doc(as(OWNER), "job_quotes", QUOTE)));
+});
+
+test("an unauthenticated reader cannot read a quote, and an admin can", async () => {
+  await assertFails(getDoc(doc(anon(), "job_quotes", QUOTE)));
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "job_quotes", QUOTE)));
+});
+
+test("quoting on someone else's job does not make the quote yours to read", async () => {
+  // The read branch keys on `workerId == request.auth.uid` -- the author -- not on who is looking at
+  // it. Seeded with the rules disabled so this measures the READ rule alone rather than the create
+  // rule that would have refused the write.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "job_quotes", "quote_foreign"), {
+      jobId: JOB_LIVE, workerId: STRANGER, proposedRate: 1, proposedHours: 1, totalQuoteMinor: 100,
+      status: "PENDING",
+    });
+  });
+  // STRANGER authored it, so they may read it; WORKER is a participant in the job but did not author
+  // this one and is not its owner, so they may not.
+  await assertSucceeds(getDoc(doc(as(STRANGER), "job_quotes", "quote_foreign")));
+  await assertFails(getDoc(doc(as(WORKER), "job_quotes", "quote_foreign")));
+});
+
+test("a quote whose parent job is missing cannot be read by a non-owner", async () => {
+  // The owner branch dereferences the parent job. `get()` on a document that does not exist returns
+  // null, and `null.postedByUid` is an evaluation error -- which denies, so the safe direction. This
+  // pins that it denies rather than throwing open.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "job_quotes", "quote_orphan"), {
+      jobId: "job_that_does_not_exist", workerId: WORKER,
+      proposedRate: 1, proposedHours: 1, totalQuoteMinor: 100, status: "PENDING",
+    });
+  });
+  await assertFails(getDoc(doc(as(OWNER), "job_quotes", "quote_orphan")));
+  // The author still reads their own, because that branch never dereferences the job.
+  await assertSucceeds(getDoc(doc(as(WORKER), "job_quotes", "quote_orphan")));
+});
+
 // ---- N8: the job_quotes update rule -------------------------------------------------------
 
 test("N8: a client cannot edit the priced terms of a pending quote", async () => {

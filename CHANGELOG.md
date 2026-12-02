@@ -1,5 +1,29 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [REM-015] The quote READ rule had no tests, so its only claim was that someone read it
+
+- **The note was honest and the gap was real.** REM-015 said `job_quotes` reads are limited to the
+  author, the job owner and admins, and that it was "not emulator-tested". Checking: the UPDATE rule
+  had seven tests, the READ rule had **zero**. The story's second criterion — "unrelated authenticated
+  read denied" — rested entirely on someone reading the source. A quote carries a worker's price and
+  terms before the owner has hired them, so an unscoped read leaks every bidder's number.
+- **Five tests now execute the criterion**: an unrelated signed-in account is denied; the author and
+  the job owner are allowed; an unauthenticated reader is denied and an admin is allowed; a worker who
+  authored a quote reads *their own* while a different participant in the same job cannot; and a quote
+  whose parent job does not exist is denied to the owner while its author still reads it.
+- **The missing-job case is worth naming.** The owner branch dereferences the parent job; `get()` on a
+  document that does not exist returns `null`, and `null.postedByUid` is an evaluation error, which
+  *denies*. That is the safe direction, but nothing was pinning it — a later refactor could as easily
+  make it throw open. It is pinned now.
+- **5 mutants, 5 killed**, each by a distinct claim: read open to any authenticated user; the admin
+  check short-circuiting authentication; the owner branch dropped; the author branch dropped; the owner
+  branch dereferencing a missing job.
+- **The model found two of my own bugs.** First, `a && b` in JavaScript yields `undefined` rather than
+  `false`, and `undefined !== false` made the **correct** rule look wrong — a model that is not boolean
+  is testing itself, not the rule. Second, the "missing job" mutant was originally written *as* the
+  correct guard, so it was not a mutant at all.
+- **Not claimed:** the rules are source-only; nothing deploys them. That gap is REM-009's.
+
 ### [2026-11-24] [REM-012] The SOS mirror was denied on the jobs most likely to need it
 
 - **The story's third criterion was "provider-only field rejected". Checking it found a defect, not a
