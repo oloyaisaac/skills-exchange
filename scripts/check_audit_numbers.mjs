@@ -211,7 +211,14 @@ function countRulesTests(root = ROOT) {
   let total = 0;
   for (const entry of fs.readdirSync(dir)) {
     if (!entry.endsWith(".test.mjs")) continue;
-    total += (fs.readFileSync(path.join(dir, entry), "utf8").match(/^\s*(?:it|test)\s*\(/gm) ?? []).length;
+    const source = fs.readFileSync(path.join(dir, entry), "utf8");
+    // A file whose every test carries an options object is GATED -- REM-014's Storage suite skips
+    // itself unless SKIP_STORAGE_RULES_TESTS=0, because the emulator in CI rejects uploads. Counting
+    // those would state a number of tests that no run produces, which is the kind of claim this
+    // whole guard exists to prevent.
+    const declarations = (source.match(/^\s*(?:it|test)\s*\(/gm) ?? []).length;
+    const skipped = (source.match(/^\s*(?:it|test)\s*\(\s*"[^"]*"\s*,\s*\{\s*skip/gm) ?? []).length;
+    total += declarations - skipped;
   }
   return total;
 }

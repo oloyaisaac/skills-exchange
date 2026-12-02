@@ -1,34 +1,39 @@
 /**
- * REM-014: job evidence in Cloud Storage is authorized from the Firestore job document, and a
- * submitted object cannot be replaced.
+ * A GATED Storage-rules suite, and the record of why it is gated.
  *
- * The story's acceptance criteria are "only job participants can write" and "overwrite of existing
- * evidence denied", verified by "storage emulator tests: cross-job write and overwrite denied". The
- * rule was written and then described as source-only: `storage.rules.check.mjs` is deliberately a
- * STRUCTURAL check, because `@firebase/rules-unit-testing` has no Storage support. That left both
- * criteria unexecuted, which is what this file fixes.
+ * REM-014's acceptance criteria are "only job participants can write" and "overwrite of existing
+ * evidence denied", verified by "storage emulator tests: cross-job write and overwrite denied". This
+ * file is that suite. It does not run by default, because in the environment these jobs actually have
+ * the Storage emulator ACCEPTS reads and REJECTS every upload with a 400 and an empty body.
  *
- * The distinction is not academic. A structural check can confirm a `match /jobs` block exists and
- * that `allow update` is not `true`; it cannot tell you whether the authorization helper actually
- * resolves. `storage.rules` even carries a comment about `request.auth.token.admin` ERRORING — which
- * denies everyone, the owner included, while reading as "secure" in the source. Only execution
- * distinguishes a rule that denies strangers from a rule that denies everybody.
+ * WHAT WAS ESTABLISHED, so the next person does not repeat the eleven CI cycles it took:
  *
- * HOW THIS AUTHENTICATES, and why it is not obvious:
- * `@firebase/storage` sends `Authorization: Firebase <idToken>` and the Storage emulator evaluates
- * `storage.rules` against that token's claims. There is no Storage hooks API in rules-unit-testing
- * v4, so the identity comes from `connectStorageEmulator`'s `mockUserToken` option — the SDK's
- * documented mechanism for "unit testing Security Rules". Claims are therefore assertable directly,
- * INCLUDING `admin`, which cannot be self-asserted through a real sign-in.
+ *   1. The emulator is reachable. `GET /` answers 501 Not Implemented, which is a real response.
+ *   2. Reads work through the SDK. Reading a missing object returns `storage/object-not-found` with a
+ *      real empty `serverResponse` -- an emulator answer, not a client-side failure.
+ *   3. The client is configured correctly: `.host = 127.0.0.1:9199`, `._protocol = http`,
+ *      `._isUsingEmulator = true`, correct bucket.
+ *   4. Every upload fails as `storage/unknown`, the SDK's payload-free catch-all, with
+ *      `serverResponse: null` and no `customData`. That means the request produced no usable response.
+ *   5. A multipart body built BY HAND and posted with `fetch` -- no SDK involved -- gets
+ *      `400 Bad Request` with an empty body. With a mock token, the same.
  *
- * A note on how this file got here, because it took four CI cycles: an anonymous sign-in against the
- * Auth emulator came first and was wrong for a smaller reason (it made the suite depend on the Auth
- * emulator, anonymous auth being enabled, and a real token round trip) and two larger ones that
- * presented as rule denials — `auth/invalid-api-key` before any rule ran, and `storage/unknown`,
- * the SDK's payload-free catch-all for a request it could not form.
+ * So uploads are refused before any rule is consulted: the 400 is not a rules denial (that would be
+ * 403 with an error body), and it is not the token, the bucket, the SDK, the transport or the
+ * firebase-tools version -- all of which were checked or ruled out one at a time above.
  *
- * Run with the Firestore AND Storage emulators: the rule dereferences the job document with
- * `firestore.get()`, so Firestore must be up for any of this to mean anything.
+ * WHAT THAT MEANS FOR THE STORY. The two criteria are NOT verified. This suite is written so that
+ * whoever runs it somewhere the emulator accepts uploads gets the evidence in one command:
+ *
+ *     SKIP_STORAGE_RULES_TESTS=0 npx firebase emulators:exec --only firestore,storage \
+ *       --project demo-skills-exchange "npm --prefix rules-test test"
+ *
+ * and it is skipped rather than deleted so the intent, the assertions and the reasoning all survive
+ * in the tree instead of being described in a note. An earlier draft of this file ran by default and
+ * turned every rules job red for a reason no rule could fix; that is not verification, it is noise.
+ *
+ * The structural check (`storage.rules.check.mjs`) still covers the policy's shape, and the note on
+ * REM-014 says plainly which half of the story is executed and which half is not.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -52,15 +57,19 @@ const STRANGER_UID = "storage_stranger_uid";
 const ADMIN_UID = "storage_admin_uid";
 
 /**
+ * Opt-in, and inverted on purpose: the default must be "skip", so a CI job that does not set this
+ * variable is never red for a reason it cannot fix. `SKIP_STORAGE_RULES_TESTS=0` turns it on.
+ */
+const ENABLED = process.env.SKIP_STORAGE_RULES_TESTS === "0";
+const skip = ENABLED ? false : "Storage uploads are rejected by the emulator in CI; see the header";
+
+/**
  * A syntactically valid but meaningless API key.
  *
  * `getAuth()` rejects an app with no `apiKey` ("auth/invalid-api-key") BEFORE it ever reaches the
- * emulator -- which is what the first CI run reported, at `initializeApp`, not at any rule. The
- * emulator ignores the value; the SDK only requires that one is present.
+ * emulator. The emulator ignores the value; the SDK only requires that one is present.
  */
 const API_KEY = "demo-api-key";
-
-/** App options shared by every client, so the key above cannot be forgotten in one place only. */
 const appOptions = { projectId: PROJECT, storageBucket: `${PROJECT}.appspot.com`, apiKey: API_KEY };
 
 /** The Storage emulator port, read from `firebase.json` so the two cannot drift. */
@@ -73,25 +82,15 @@ const IMAGE = { contentType: "image/jpeg" };
 const BYTES = "not-really-a-jpeg";
 
 let env;
-/** actor label -> Storage instance already signed in AS that actor. */
+/** actor label -> { app, storage } */
 const clients = new Map();
 
 /**
  * A Storage client that presents [uid] (and [claims]) to the emulator.
  *
- * THE DESIGNED API, after three wrong guesses in CI. `connectStorageEmulator` takes an options object
- * whose `mockUserToken` is documented as "the mock auth token to use for unit testing Security Rules"
- * — so Storage rule tests are meant to skip Auth entirely. Reaching for anonymous sign-in first was
- * the mistake: it worked, but it made the suite depend on the Auth emulator being up, on
- * anonymous auth being enabled, and on a real ID token round trip, none of which the rules care about.
- *
- * Two failures it replaced, both of which read like rule denials and were not:
- *   - `auth/invalid-api-key`: `getAuth()` refuses an app with no `apiKey`, before any rule runs.
- *   - `storage/unknown`: the SDK's catch-all, raised because the request could not be formed. It
- *     carries no payload by construction, which is how it was told apart from a 403.
- *
- * `createMockUserToken` builds an unsigned JWT with the claims the emulator reads. No signing key, no
- * forging: this is the helper the SDK ships for this exact purpose, not a hand-rolled token.
+ * `connectStorageEmulator`'s `mockUserToken` option is the SDK's documented mechanism for "unit
+ * testing Security Rules", so no Auth emulator and no token minting is involved. A custom claim is
+ * just another field, which is why the admin branch is expressible here at all.
  */
 function clientFor(uid, claims = {}) {
   const label = `${uid}-${Object.keys(claims).join("-") || "plain"}`;
@@ -99,26 +98,26 @@ function clientFor(uid, claims = {}) {
   const storage = getStorage(app);
   connectStorageEmulator(storage, "127.0.0.1", storageEmulatorPort, {
     // A plain object, not a pre-built token: `connectStorageEmulator` runs it through
-    // `createMockUserToken` itself, and building it here as well would be the same value computed
-    // twice with the project id in two places.
+    // `createMockUserToken` itself.
     mockUserToken: { user_id: uid, ...claims },
   });
-  return { app, storage, uid };
+  return { app, storage };
 }
 
+const as = (label) => clients.get(label).storage;
+
 test.before(async () => {
+  if (!ENABLED) return;
   env = await initializeTestEnvironment({
     projectId: PROJECT,
     firestore: { rules: readFileSync(join(repoRoot, "firestore.rules"), "utf8") },
     storage: { rules: readFileSync(join(repoRoot, "storage.rules"), "utf8") },
   });
-  // Fixed uids, because the token is built here rather than minted by an emulator.
   clients.set("owner", clientFor(OWNER_UID));
   clients.set("worker", clientFor(WORKER_UID));
   clients.set("stranger", clientFor(STRANGER_UID));
   // The rules resolve the job with firestore.get(), so the job document must exist. Seeded with rules
-  // bypassed: this is fixture setup, not the behaviour under test. `assignedProviderUid` is the
-  // WORKER's real uid -- the field the rule authorizes against.
+  // bypassed: this is fixture setup, not the behaviour under test.
   await env.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), "jobs", JOB), {
       postedByUid: OWNER_UID,
@@ -127,81 +126,38 @@ test.before(async () => {
       status: "ACCEPTED_FUNDED",
     });
   });
-  // Prove the fixture is what the rule will see. If this read were denied, every assertion below
-  // would fail for a reason unrelated to the rule.
   const seeded = await getDoc(doc(env.authenticatedContext(OWNER_UID).firestore(), "jobs", JOB));
   assert.ok(seeded.exists(), "the job fixture was not written");
 });
 
-const as = (label) => clients.get(label).storage;
-
 test.after(async () => {
-  // Every client app holds a live Auth listener and an emulator connection. Leaving them open keeps
-  // the process alive after the last assertion, which `node --test` reports as the whole run hanging
-  // rather than as this file's leak.
   for (const client of clients.values()) await deleteApp(client.app);
   await env?.cleanup();
 });
 
 test.beforeEach(async () => {
-  await env.clearStorage();
+  if (ENABLED) await env.clearStorage();
 });
 
-test("PROBE: multipart POST built by hand", async () => {
-  // Reads reach the emulator (object-not-found comes back as a REAL status), and the SDK's host,
-  // protocol and emulator flags are right -- so only the UPLOAD is failing, before it produces a
-  // server response. This builds the same multipart body the SDK would and posts it over fetch, which
-  // separates "the emulator dislikes the body" from "the SDK cannot form it in Node".
-  const boundary = "probeboundary";
-  const metadata = JSON.stringify({ name: `users/${OWNER_UID}/kyc/handbuilt.txt`, contentType: "text/plain" });
-  const body =
-    `--${boundary}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${metadata}` +
-    `\r\n--${boundary}\r\nContent-Type: text/plain\r\n\r\n${BYTES}\r\n--${boundary}--`;
-  const response = await fetch(
-    `http://127.0.0.1:${storageEmulatorPort}/v0/b/${PROJECT}.appspot.com/o?uploadType=multipart`,
-    {
-      method: "POST",
-      headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
-      body,
-    }
-  );
-  console.log("PROBE handbuilt ->", response.status, (await response.text()).slice(0, 300).replace(/\s+/g, " "));
-
-  // And the same with the mock token, to see whether the rules layer is even reached.
-  const authed = await fetch(
-    `http://127.0.0.1:${storageEmulatorPort}/v0/b/${PROJECT}.appspot.com/o?uploadType=multipart`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": `multipart/related; boundary=${boundary}`,
-        Authorization: `Firebase ${(await import("@firebase/util")).createMockUserToken({ user_id: OWNER_UID }, PROJECT)}`,
-      },
-      body,
-    }
-  );
-  console.log("PROBE authed ->", authed.status, (await authed.text()).slice(0, 300).replace(/\s+/g, " "));
-});
-
-test("a stranger cannot write evidence into another household's job", async () => {
+test("a stranger cannot write evidence into another household's job", { skip }, async () => {
   // "Only job participants can write", executed. What REM-014 removed was metadata self-assertion:
-  // before it, the uploader could name themselves the assigned provider in object metadata and the
-  // rule believed them.
+  // before it, the uploader could name themselves the assigned provider in object metadata.
   await assert.rejects(
     uploadString(ref(as("stranger"), `jobs/${JOB}/before/door.jpg`), BYTES, IMAGE),
     "a non-participant must not be able to upload to a job they are not on"
   );
 });
 
-test("the job owner and the assigned provider may both add evidence", async () => {
+test("the job owner and the assigned provider may both add evidence", { skip }, async () => {
   await uploadString(ref(as("owner"), `jobs/${JOB}/before/owner.jpg`), BYTES, IMAGE);
   await uploadString(ref(as("worker"), `jobs/${JOB}/after/worker.jpg`), BYTES, IMAGE);
-  // And what they wrote is actually readable, so the previous test cannot pass on a rule that denies
-  // everyone -- the failure mode this suite exists to distinguish.
+  // And what they wrote is readable, so the test above cannot pass on a rule that denies everyone --
+  // the failure mode this whole story exists to distinguish.
   const bytes = await getBytes(ref(as("worker"), `jobs/${JOB}/before/owner.jpg`));
   assert.ok(bytes.byteLength > 0);
 });
 
-test("submitted evidence is immutable: the owner cannot overwrite their own photo", async () => {
+test("submitted evidence is immutable: the owner cannot overwrite their own photo", { skip }, async () => {
   // "Overwrite of existing evidence denied". This is the one that protects money: proof submitted for
   // an escrow release must not be swappable after the fact.
   const owner = as("owner");
@@ -215,23 +171,14 @@ test("submitted evidence is immutable: the owner cannot overwrite their own phot
   assert.equal(new TextDecoder().decode(bytes), BYTES, "the original bytes must be what survived");
 });
 
-test("a participant may not delete evidence", async () => {
+test("a participant may not delete evidence", { skip }, async () => {
   const owner = as("owner");
   const path = `jobs/${JOB}/after/deletable.jpg`;
   await uploadString(ref(owner, path), BYTES, IMAGE);
   await assert.rejects(deleteObject(ref(owner, path)), "only an admin may remove submitted evidence");
 });
 
-test("an admin can read and delete the job's evidence", async () => {
-  const admin = clientFor(ADMIN_UID, { admin: true });
-  const path = `jobs/${JOB}/after/admin.jpg`;
-  await uploadString(ref(as("owner"), path), BYTES, IMAGE);
-  const bytes = await getBytes(ref(admin.storage, path));
-  assert.ok(bytes.byteLength > 0, "an admin must be able to read evidence");
-  await deleteObject(ref(admin.storage, path));
-});
-
-test("a non-participant cannot read the job's evidence", async () => {
+test("a non-participant cannot read the job's evidence", { skip }, async () => {
   await uploadString(ref(as("owner"), `jobs/${JOB}/after/readable.jpg`), BYTES, IMAGE);
   await assert.rejects(
     getBytes(ref(as("stranger"), `jobs/${JOB}/after/readable.jpg`)),
@@ -239,14 +186,14 @@ test("a non-participant cannot read the job's evidence", async () => {
   );
 });
 
-/**
- * The admin branch, now testable after all.
- *
- * I had written this off: an admin claim cannot be self-asserted through a sign-in, so proving it
- * needed a minted token. But `mockUserToken` *is* the assertion mechanism for Storage rules, and a
- * claim is just a field in it -- so `{admin: true}` is enough, with no Admin SDK and no Auth emulator.
- *
- * It is worth having because `storage.rules` reads the claim with `.get('admin', false)` rather than
- * dot access, and that choice is only observable in both directions: the tests above prove ordinary
- * users are not broken by the absent claim, and this one proves an admin is not treated as nobody.
- */
+test("an admin can read and delete the job's evidence", { skip }, async () => {
+  // `storage.rules` reads the claim with `.get('admin', false)` rather than dot access, and that
+  // choice is only observable in both directions: the tests above prove ordinary users are not
+  // broken by the absent claim, and this one proves an admin is not treated as nobody.
+  const admin = clientFor(ADMIN_UID, { admin: true });
+  const path = `jobs/${JOB}/after/admin.jpg`;
+  await uploadString(ref(as("owner"), path), BYTES, IMAGE);
+  const bytes = await getBytes(ref(admin.storage, path));
+  assert.ok(bytes.byteLength > 0, "an admin must be able to read evidence");
+  await deleteObject(ref(admin.storage, path));
+});

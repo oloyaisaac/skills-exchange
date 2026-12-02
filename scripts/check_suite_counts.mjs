@@ -35,12 +35,14 @@ function read(rel) {
 const SUITES = [
   {
     name: "Firestore rules (emulator)",
-    // REM-014: this suite now spans TWO files -- the Storage rules are executed against the Storage
-    // emulator rather than only inspected. `npm --prefix rules-test test` runs `node --test`, which
-    // discovers both, so the pinned count is their sum. Counting only the Firestore file would have
-    // made the pin wrong the moment the Storage file was added, and the guard would have reported the
-    // workflow as stale instead of itself.
-    sources: ["rules-test/firestore.rules.test.mjs", "rules-test/storage.rules.test.mjs"],
+    // REM-014 added `storage.rules.test.mjs`, and it is deliberately NOT in this list: its six tests
+    // are skipped by default, because the Storage emulator in these jobs rejects every upload with a
+    // 400 (see that file's header). CI pins `# tests N` from `node --test`, which counts EXECUTED
+    // tests, so including a skipped file here would make the guard demand a number the run can never
+    // print -- the guard would be wrong, and the fix would be to weaken the pin. It is listed as a
+    // skipped source instead, so its presence is still asserted without inflating the count.
+    source: "rules-test/firestore.rules.test.mjs",
+    skippedSource: "rules-test/storage.rules.test.mjs",
     testPattern: /^\s*test\(/gm,
     // AUDIT-R39: this job pins the count TWICE -- `tests` and `pass` -- and they must agree with
     // each other and with the suite. This guard used to read only the `pass` line, so it went green
@@ -106,6 +108,19 @@ if (workflow !== "") {
     if (suite.source) {
       const source = read(suite.source);
       if (source === "") continue;
+    }
+    // A skipped source must still EXIST and still declare tests. Without this, deleting the file
+    // would leave the guard green while the intent it records silently disappeared from the tree.
+    if (suite.skippedSource) {
+      if (read(suite.skippedSource) === "") {
+        errors.push(`"${suite.name}": skipped source ${suite.skippedSource} is missing`);
+        continue;
+      }
+      const skipped = (read(suite.skippedSource).match(suite.testPattern) ?? []).length;
+      if (skipped === 0) {
+        errors.push(`"${suite.name}": ${suite.skippedSource} declares no tests -- nothing is being skipped`);
+        continue;
+      }
     }
     // Same for a multi-file suite: every listed file must be present. A typo in one path would
     // otherwise silently drop its tests from the sum and the pin would look low, not broken.
