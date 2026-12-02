@@ -17,10 +17,12 @@
  * HOW THIS AUTHENTICATES, and why it is not obvious:
  * `@firebase/storage` sends `Authorization: Firebase <idToken>` and the Storage emulator evaluates
  * `storage.rules` against that token's claims. There is no hooks API for Storage in
- * rules-unit-testing v4, so the tokens come from the AUTH emulator: each actor signs in anonymously,
- * and the emulator mints a real token whose `uid` is that actor's. `admin` is a custom claim, which
- * requires the Admin SDK to mint the token — `storage.rules` reads it with `.get('admin', false)`,
- * so the test proves the claim is READ correctly rather than proving a dot-access form works.
+ * rules-unit-testing v4, so the tokens come from the AUTH emulator: each actor signs in anonymously
+ * and the emulator mints a real token whose `uid` is that actor's.
+ *
+ * The ADMIN branch is deliberately not tested here. It needs a custom claim, which cannot be
+ * self-asserted — the Auth emulator will not mint one from an anonymous sign-in, and test-environment
+ * rules cannot add one. See the note above `test.before` for what covers it instead.
  *
  * Run with the Firestore AND Auth AND Storage emulators: the rule dereferences the job document with
  * `firestore.get()`, so Firestore must be up for any of this to mean anything.
@@ -42,6 +44,18 @@ const repoRoot = join(here, "..");
 
 const PROJECT = "demo-skills-exchange";
 const JOB = "job_storage_live";
+
+/**
+ * A syntactically valid but meaningless API key.
+ *
+ * `getAuth()` rejects an app with no `apiKey` ("auth/invalid-api-key") BEFORE it ever reaches the
+ * emulator -- which is what the first CI run reported, at `initializeApp`, not at any rule. The
+ * emulator ignores the value; the SDK only requires that one is present.
+ */
+const API_KEY = "demo-api-key";
+
+/** App options shared by every client, so the key above cannot be forgotten in one place only. */
+const appOptions = { projectId: PROJECT, storageBucket: `${PROJECT}.appspot.com`, apiKey: API_KEY };
 
 const emulators = (() => {
   const config = JSON.parse(readFileSync(join(repoRoot, "firebase.json"), "utf8"));
@@ -71,7 +85,7 @@ const clients = new Map();
  * run for a reason that has nothing to do with the rule.
  */
 async function clientFor(label) {
-  const app = initializeApp({ projectId: PROJECT, storageBucket: `${PROJECT}.appspot.com` }, `storage-test-${label}`);
+  const app = initializeApp(appOptions, `storage-test-${label}`);
   const auth = getAuth(app);
   connectAuthEmulator(auth, `http://127.0.0.1:${emulators.auth}`, { disableWarnings: true });
   const credential = await signInAnonymously(auth);
