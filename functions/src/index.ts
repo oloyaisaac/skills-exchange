@@ -240,6 +240,7 @@ import { runDispatchTick, type DispatchPorts } from "./matching/dispatchRunner";
 import { attemptDocumentId, toEpochMs, type AttemptDocument } from "./matching/persistence";
 import { deserializeDispatchState } from "./matching/persistence";
 import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
+import { buildOpportunityNotice, shouldNotifyWorker } from "./matching/opportunity";
 import { resolveConfig, type DispatchConfig, type DispatchOutcome } from "./matching/dispatch";
 
 admin.initializeApp();
@@ -1977,25 +1978,30 @@ export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRIC
       if (await sendSmsAlert(phone, message)) delivered += 1;
     }
 
-    // District topics are the path that actually scales: one broadcast reaches every subscriber,
-    // where the old per-document loop could never exceed the ten rows it happened to read.
-    for (const topic of topics) {
-      try {
-        await admin.messaging().send({ topic, notification: { title: "New job near you", body: message } });
-        delivered += 1;
-      } catch (error) {
-        console.error("District dispatch topic send failed", { topic, error: scrubForLog(error) });
-      }
-    }
+    // MATCH-009: the district FCM topic broadcast that used to live here is REMOVED.
+    //
+    // It sent "New job near you" to every subscriber in a district, with no radius, no ranking, no
+    // acceptance window and no record of who was contacted. MATCH-007 replaces it with a dispatch
+    // that contacts a ranked group of three inside a radius and records them. Keeping both would
+    // mean a worker receives two alerts for one job and cannot tell which one is the real
+    // opportunity -- "only one notification path exists per job" is an acceptance criterion, not a
+    // preference.
+    //
+    // SMS stays, deliberately, and is the reason `topics` is now unused for delivery: it reaches the
+    // cheap 2G handsets this market runs on, which FCM cannot. It is a different CHANNEL for the
+    // same one alert, not a second path -- and `selectJobPhoneRecipients` still bounds it by
+    // district and by explicit opt-in. A worker on both simply gets the message twice in two media,
+    // which is why the SMS body says nothing the push does not.
+    void topics;
 
     if (delivered === 0) {
       // N10: this used to log "dispatched to 0 workers", which read like success. Nobody was
       // reached, so say that plainly instead of reporting a delivery that did not happen.
-      console.warn(`No worker could be alerted for the new job in ${district} (no topic, no opt-in).`);
+      console.warn(`No worker could be alerted for the new job in ${district} (no opt-in phone).`);
       return;
     }
 
-    console.log(`Dispatched new-job alerts for ${district} to ${delivered} recipient(s) [${topics.length} topic(s), ${phones.length} number(s)].`);
+    console.log(`Sent new-job SMS for ${district} to ${delivered} number(s). FCM opportunities are dispatched by the matching sweep.`);
   });
 
 /**
@@ -5606,12 +5612,28 @@ function dispatchPorts(): DispatchPorts {
     },
 
     notifyCandidates: async (input) => {
-      // MATCH-009 owns delivery. Until it exists this is deliberately a no-op rather than a second
-      // notification path, because "only one notification path exists per job" is that story's
-      // criterion and a stopgap here would be exactly the second path it forbids.
-      console.log(
-        `Dispatch attempt ${input.attemptNumber} for job ${input.jobId} contacted ${input.candidateUids.length} worker(s) within ${input.radiusKm} km`
-      );
+      // MATCH-009: the one delivery path for an opportunity. `sendUserPush` is reused rather than
+      // reimplemented -- it already deletes tokens FCM reports as unregistered or invalid, which is
+      // this story's third acceptance criterion, and a second FCM sender would be a second place for
+      // that cleanup to be forgotten.
+      const windowSeconds = Math.max(0, Math.round((input.deadline - Date.now()) / 1000));
+      const content = buildOpportunityNotice({
+        jobId: input.jobId,
+        attemptNumber: input.attemptNumber,
+        serviceLabel: input.serviceLabel,
+        distanceKm: input.radiusKm,
+        windowSeconds,
+      });
+      for (const uid of input.candidateUids) {
+        // Consent is re-checked at the boundary. The dispatcher filtered already; "we filtered
+        // upstream" is exactly the assumption that pushes to somebody who opted out.
+        const row = await db.collection("providers").doc(uid).get();
+        const data = row.data() ?? {};
+        if (!shouldNotifyWorker({ isAvailable: data.isAvailable, isActivated: data.isActivated })) {
+          continue;
+        }
+        await sendUserPush(uid, content.title, content.body, content.data);
+      }
     },
   };
 }
@@ -5810,6 +5832,10 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
       winnerUid: winner,
       attemptNumber: filled?.attempt.attemptNumber ?? attemptNumber,
       losers: filled ? losersToNotify(filled.attempt, winner) : [],
+      // Carried out of the transaction rather than re-read after it: the value must be the one the
+      // decision was made against, and a throw after a committed write would report failure for a
+      // worker who actually won.
+      serviceLabel: String(jobData.skill ?? jobData.category ?? "job"),
     };
   });
 
@@ -5829,14 +5855,27 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
     return { success: true, assigned: true, alreadyWon: true, workerUid: result.workerUid };
   }
 
+  // MATCH-009: tell the losers the opportunity closed. Kept out of the transaction and out of its
+  // failure path: the assignment is durable, and a push that fails must not turn a won race into an
+  // error for the worker who won.
+  for (const uid of result.losers) {
+    // `sendUserPush` never throws: it logs and continues, precisely so a delivery problem cannot
+    // fail the operation that triggered it. No extra guard here, because a redundant one implies a
+    // throw that cannot happen.
+    await sendUserPush(uid, "Opportunity closed", `The ${result.serviceLabel} job was taken by another worker.`, {
+      type: "DISPATCH_CLOSED",
+      jobId,
+      attemptNumber: String(result.attemptNumber),
+      reason: "ASSIGNED",
+    });
+  }
+
   return {
     success: true,
     assigned: true,
     alreadyWon: false,
     workerUid: result.winnerUid,
     attemptNumber: result.attemptNumber,
-    // MATCH-009 delivers these. Returned so the caller can log them now and so the delivery path
-    // uses the same list the transaction closed against.
     losersToNotify: result.losers,
   };
 });

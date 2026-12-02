@@ -71,6 +71,8 @@ export interface DispatchPorts {
     candidateUids: readonly string[];
     deadline: number;
     radiusKm: number;
+    /** What the worker is told the job is. Never the customer's address (MATCH-009). */
+    serviceLabel: string;
   }) => Promise<void>;
 }
 
@@ -255,6 +257,9 @@ export async function runDispatchTick(
         candidateUids: attempt.candidateUids,
         deadline: attempt.deadline,
         radiusKm: attempt.radiusKm,
+        // The skill being dispatched for, which is what the worker recognises. The job's address,
+        // coordinates and customer never leave the server at this stage.
+        serviceLabel: job.skill || job.category,
       });
     } catch {
       // Deliberately swallowed here and reported by the caller's log; see comment above.

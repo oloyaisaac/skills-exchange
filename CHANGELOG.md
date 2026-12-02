@@ -1,5 +1,33 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-009] One notification path per job
+
+- **The district FCM broadcast is removed, not kept beside the new one.** `onJobCreated` sent
+  "New job near you" to every subscriber in a district — no radius, no ranking, no acceptance window
+  and no record of who was contacted. MATCH-007 contacts a ranked group of three inside a radius and
+  records them. Keeping both would give a worker two alerts for one job with no way to tell which is
+  the real opportunity, which is the criterion.
+- **SMS stays, deliberately.** It reaches the 2G handsets this market runs on, which FCM cannot. It
+  is a different channel for the same one alert — still bounded by district and by explicit opt-in —
+  not a second path. `selectSmsRecipients` still computes the topic it used to send to; the caller
+  marks it unused rather than deleting a tested function whose collapse behaviour is still correct.
+- **The payload carries the two ids the criterion requires.** `jobId` and `attemptNumber` are in the
+  FCM data, because the client must call `acceptDispatch` with the exact attempt it was shown; a
+  guessed attempt is refused by the transaction, which reads to the worker as "the job vanished".
+- **The offer carries no address, and a test enforces it.** An opportunity goes to several workers,
+  none assigned, so the builder has no field for a street, landmark or coordinate pair, and the test
+  fails if one is ever added. The closing message never names the winner: two people who have never
+  met must not learn about each other from a push.
+- **Delivery reuses `sendUserPush`,** which already deletes tokens FCM reports as unregistered or
+  invalid — the third criterion, handled once rather than in a second sender. Consent is re-checked
+  at the boundary, because "we filtered upstream" is the assumption that pushes to somebody who
+  opted out.
+- **Evidence:** 17 new pure tests (578/578 pass) and 3 new handler tests (83). Five mutations caught:
+  hardcoding the attempt id, telling the winner they lost, hardcoding the window, notifying without
+  consent, rendering a NaN distance.
+- **Not claimed:** FCM delivery itself cannot be verified in this environment — no provider, no
+  device. What is proven is the payload, the recipient set and the single-path property.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-008] Exactly one worker can win, and a retry converges
 
 - **The race is closed inside a transaction, not hoped for.** `acceptDispatch` reads the job and the
