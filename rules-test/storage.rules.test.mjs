@@ -35,7 +35,7 @@ import { fileURLToPath } from "node:url";
 
 import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { doc, getDoc, setDoc } from "firebase/firestore";
-import { connectStorageEmulator, deleteObject, getBytes, getStorage, ref, uploadString } from "@firebase/storage";
+import { deleteObject, getBytes, getStorage, ref, uploadString } from "@firebase/storage";
 import { connectAuthEmulator, getAuth, signInAnonymously } from "@firebase/auth";
 import { deleteApp, initializeApp } from "firebase/app";
 
@@ -57,12 +57,16 @@ const API_KEY = "demo-api-key";
 /** App options shared by every client, so the key above cannot be forgotten in one place only. */
 const appOptions = { projectId: PROJECT, storageBucket: `${PROJECT}.appspot.com`, apiKey: API_KEY };
 
-const emulators = (() => {
+/**
+ * The Auth emulator port, read from `firebase.json` so the two cannot drift.
+ *
+ * Storage is deliberately absent: `getStorage()` discovers it from FIREBASE_STORAGE_EMULATOR_HOST,
+ * which `initializeTestEnvironment` sets from this same config. Reading the port here as well would
+ * be a second source of truth for a value nothing would then use.
+ */
+const authEmulatorPort = (() => {
   const config = JSON.parse(readFileSync(join(repoRoot, "firebase.json"), "utf8"));
-  return {
-    storage: config.emulators?.storage?.port ?? 9199,
-    auth: config.emulators?.auth?.port ?? 9099,
-  };
+  return config.emulators?.auth?.port ?? 9099;
 })();
 
 const IMAGE = { contentType: "image/jpeg" };
@@ -87,14 +91,18 @@ const clients = new Map();
 async function clientFor(label) {
   const app = initializeApp(appOptions, `storage-test-${label}`);
   const auth = getAuth(app);
-  connectAuthEmulator(auth, `http://127.0.0.1:${emulators.auth}`, { disableWarnings: true });
+  connectAuthEmulator(auth, `http://127.0.0.1:${authEmulatorPort}`, { disableWarnings: true });
   const credential = await signInAnonymously(auth);
   const uid = credential.user.uid;
   assert.ok(uid, `${label} did not receive a uid from the auth emulator`);
+  // NO connectStorageEmulator CALL HERE, and that is the fix for `storage/unknown`.
+  //
+  // `getStorage()` itself reads FIREBASE_STORAGE_EMULATOR_HOST -- which `initializeTestEnvironment`
+  // sets to the configured storage host -- and connects the emulator during construction. Calling
+  // connectStorageEmulator afterwards reaches a component that is already connected, and the failure
+  // surfaces not as "already connected" but as `storage/unknown` on every upload, which reads like a
+  // rules denial and is not one. Two CI cycles went to that.
   const storage = getStorage(app);
-  // `127.0.0.1`, not `localhost`: localhost can resolve to ::1, where the emulator is not listening,
-  // and that failure presents as a rules denial.
-  connectStorageEmulator(storage, "127.0.0.1", emulators.storage);
   return { app, storage, uid };
 }
 
