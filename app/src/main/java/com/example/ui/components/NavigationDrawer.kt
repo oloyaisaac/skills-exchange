@@ -159,7 +159,7 @@ fun AppNavigationDrawer(
                                     )
                                     Text(
                                         text = "Hyperlocal Resident Network",
-                                        fontSize = 9.5.sp,
+                                        fontSize = 10.sp,
                                         color = Slate500
                                     )
                                 }
@@ -689,7 +689,7 @@ private fun DrawerMenuItem(
                         ) {
                             Text(
                                 text = badgeText,
-                                fontSize = 9.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = badgeColor,
                                 maxLines = 1,

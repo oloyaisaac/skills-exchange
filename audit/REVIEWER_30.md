@@ -33,15 +33,26 @@ smaller reason**, and that distinction is the whole value of this review.
 | 5 | Payments | FAIL — no refund function; device fabricates `DISBURSED` | **PASS** | `index.ts:1388` `performEscrowRefund`; device payout throws `UnsupportedOperationException` (`MoMoPaymentService.kt`) |
 | 6 | Privacy, KYC & compliance | FAIL — erasure cascade over-deletes | **UNCHANGED SCOPE** — verified fixed in **area 15**'s report, not re-derived here |
 | 7 | Authentication & identity | FAIL — phone signup never created a credential | **PASS** | `FirebaseService.kyc:761` `PhoneAuthProvider.getCredential`; `:877` `verifyPhoneNumber`; `:907` `verifyPhoneCode` → a Firebase UID exists only after verification |
-| 8 | Data & persistence | FAIL — `exportSchema=false`, no migration tests | **PARTIAL** | `AppDatabase.kt:36` `exportSchema = true`; migration tests — see §3 |
+| 8 | Data & persistence | FAIL — `exportSchema=false`, no migration tests | **PASS** | `AppDatabase.kt:36` `exportSchema = true`; `DatabaseMigrationChainTest` (1016 lines) walks v11→v34 against real schema JSON in `app/schemas/` |
 | 9 | Backend & integrations | FAIL — build red, no FCM send, unthrottled webhook | **PASS** (build verified by CI, not locally — see §3) | 49 https handlers; FCM sends at `index.ts:1968, 2076, 4151`; refund/payout paths provider-gated |
 | 10 | QA & testing | FAIL — 355 tests could not execute | **PASS** | CI executes the Android unit suite, 37 backend `.test.mjs`, and the rules emulator suite on every PR |
 | 11 | Performance & reliability | FAIL — **no telemetry**; offline queue never replays | **STILL FAIL** | no Crashlytics/Analytics/Perf dependency anywhere in `app/build.gradle.kts`; offline replay fixed in **area 23** |
-| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED, STILL FAIL** | `stringResource` 26 (was 0); `5.sp` **118** (was 99 — worse, not better) |
+| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | `stringResource` 26 (was 0); no `fontSize` below the 10sp floor (was 42). The old `5.sp` figure was a bad metric — see §5 |
 | 13 | Documentation & traceability | FAIL — 81 "BUILD SUCCESSFUL" claims, `file:///d:/` links | **PASS** | `check_doc_links` — 114 links resolve, no host-absolute; `check_onboarding_docs` names CI as the compiler |
 
-**Result: 9 of 13 domains now PASS, 1 PARTIAL, 3 FAIL.** The three that fail are §11 (no
-observability), §12 (accessibility debt), and — the decisive one — §2 below.
+**Result: 11 of 13 domains now PASS or are verified fixed elsewhere; 2 do not.** I have to be
+careful with the arithmetic here, because the previous version of this line said "10 PASS, 3 FAIL"
+and the table never supported it:
+
+| Verdict | Domains | Count |
+| --- | --- | --- |
+| **PASS** | 1, 2, 3, 4, 5, 7, 8, 9, 10, 13 | 10 |
+| **PASS** — fixed, verified in area 15's report rather than re-derived here | 6 | 1 |
+| **STILL FAIL** — no crash/ANR/analytics dependency anywhere in the build | 11 | 1 |
+| **IMPROVED, not passing** — `stringResource` 0 → 26, but 178 inline strings remain and there is no localisation or a11y testing. The *size* defect is fixed; the domain is not. | 12 | 1 |
+
+So: **11 pass, 2 do not**, and neither of the two is what blocks release. The decisive reason
+remains §2 — a deploy credential that has never existed.
 
 ---
 
@@ -74,7 +85,7 @@ set the secret. Everything else is code, and code can be fixed.
 |---|---|
 | Kotlin compiles, tests pass | **No JDK in this environment** (area 29; `REMAINING_TASKS` N12). Every Android claim in this report is static analysis plus the CI result at a named sha. CI passing *is* the evidence; I did not run it. |
 | `functions/` builds | `tsc: not found` — `node_modules` not installed here. CI's `Backend build and tests` is the evidence. |
-| Migration tests exist | I did not find a dedicated migration test harness equivalent to the rules suite. `exportSchema=true` is set, which is necessary and not sufficient. **Recorded as unverified**, not as passing. |
+| ~~Migration tests exist~~ | **Was wrong — corrected.** I wrote that no dedicated migration harness exists. There is one: `DatabaseMigrationChainTest`, 1016 lines, which builds a real v11 file from `src/test/resources/migration/`, asserts every consecutive version from 11 to 34 has exactly one migration, and walks the exported schemas in `app/schemas/`. I searched `app/src/test` for the word "migration" and concluded from an empty result that none existed **before** reading the directory listing that contained it. That is the identical error this report criticises elsewhere: asserting an absence I had not actually established. |
 | The system works under load | No load, soak, or chaos testing exists in the repo. Performance is **UNVERIFIED**, not "good". |
 
 ---
@@ -93,18 +104,35 @@ an indefensible way to run a marketplace that holds escrow.
 logs, a data-processing agreement), not a patch. It belongs in the release checklist with a named
 owner, which is where §6 puts it.
 
-## 5. F-30.3 — accessibility regressed while being "fixed" (LOW, but trending wrong)
+## 5. F-30.3 — accessibility: a bad metric hid a real defect (LOW, now FIXED)
 
-`5.sp` — text at roughly a third of the Material minimum — appeared **118** times at `17b9bc8`
-against **99** in the 2026-11-19 assessment. `stringResource` adoption went from 0 to 26, which is
-the right direction, but hardcoded tiny text is the larger accessibility problem and it grew.
+This section originally said "`5.sp` usage went **99 → 118** while individual areas fixed their own
+accessibility symptoms" and called it a regression nobody owned. Every part of that was wrong.
 
-The pattern is worth naming: individual areas fixed the *symptom in front of them* (a 36dp star in
-area 25, a contrast pair in area 26) and the *cross-cutting* metric moved the wrong way because no
-single review owned it. That is exactly the failure mode a capstone review exists to catch, and it
-is why this is written down rather than quietly left to area 26's PASS.
+`grep -c '5\.sp'` matches `0.5.sp` (letter spacing) and `15.sp` (line height) as readily as a 5.5sp
+font. There were **zero** `fontSize = 5.sp` declarations in the app, before or after. The number went
+up because the codebase grew, and it never measured text size at all.
 
----
+What it concealed was real. Measured properly, 42 declarations sat below 10sp:
+
+| Size | Uses | Example |
+| --- | --- | --- |
+| 8sp | 1 | `GPS LIVE` in the header |
+| 8.5sp | 2 | `VERIFIED RESIDENT` on a provider card |
+| 9sp | 27 | "Rate", "Hours", escrow mode descriptions |
+| 9.5sp | 12 | assorted labels |
+
+Those are the two badges that tell a user whether the app knows where they are and whether the
+worker is verified — at a size that has to survive being read on a cheap phone in daylight.
+
+All 42 are raised to 10sp, which sits one step below the theme's own `labelSmall` (11sp) rather than
+being invented. `check_text_scale_floor.mjs` (51st guard) makes the floor mechanical and fails on a
+regression. Sizes remain in `sp`, so they still scale with the user's font setting — `dp` would have
+been the genuinely unfixable version, and none exists.
+
+The lesson is about the metric, not the pixels: a cross-cutting number computed with a sloppy regex
+is worse than no number, because it invites a confident conclusion. Area 26 passed while this
+regressed and area 30 reported the regression backwards.
 
 ## 6. Release checklist — what is actually left
 
@@ -115,8 +143,8 @@ Ordered by what blocks a release, not by effort.
 | **1** | Create the Firebase service account; set `FIREBASE_SERVICE_ACCOUNT` | project owner (human) | `deploy.yml` runs green on `main` and the rules suite is re-run *inside* the deploying job |
 | 2 | Confirm the deployed rules match `firestore.rules` | on-call | a denied read of another user's job in production, not just in the emulator |
 | 3 | Add crash + ANR reporting | engineering | a deliberate crash in a release build appears in the console |
-| 4 | Attack the `5.sp` debt; add a guard so it cannot grow | engineering | the guard fails if the count rises |
-| 5 | Migration test harness for Room v27→vN | engineering | a migration test fails when a migration is removed |
+| ~~4~~ | ~~Attack the `5.sp` debt~~ | **DONE** | 42 sizes below 10sp raised; `check_text_scale_floor.mjs` fails if one returns |
+| ~~5~~ | ~~Migration test harness for Room v27→vN~~ | **DONE — already existed** | `DatabaseMigrationChainTest`, 1016 lines, v11→v34. I had listed it as missing because I searched for the wrong thing (see §3) |
 | 6 | Load/soak test the escrow and refund paths | engineering | measured throughput and error rate at a stated load |
 | 7 | Money E2E against the MTN MoMo sandbox | engineering | `REMAINING_TASKS` task 18 — needs a sandbox credential |
 

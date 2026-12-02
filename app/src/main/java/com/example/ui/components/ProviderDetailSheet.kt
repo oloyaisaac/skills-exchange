@@ -386,7 +386,7 @@ fun ProviderDetailSheet(
                         ) {
                             Text(
                                 text = "ACTIVE",
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
@@ -418,7 +418,7 @@ fun ProviderDetailSheet(
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             Icon(Icons.Default.Shield, contentDescription = null, tint = Emerald600, modifier = Modifier.size(11.dp))
-                            Text("Address Privacy Protected", fontSize = 9.5.sp, color = Emerald600, fontWeight = FontWeight.Bold)
+                            Text("Address Privacy Protected", fontSize = 10.sp, color = Emerald600, fontWeight = FontWeight.Bold)
                         }
                     }
 

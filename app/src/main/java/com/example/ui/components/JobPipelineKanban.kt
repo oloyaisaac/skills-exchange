@@ -235,7 +235,7 @@ fun JobPipelineCard(
                     ) {
                         Text(
                             text = job.category.uppercase(),
-                            fontSize = 9.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.5.sp,
                             color = Slate700,
@@ -251,7 +251,7 @@ fun JobPipelineCard(
                         ) {
                             Text(
                                 text = "🛠️ LABOR ONLY",
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFF1D4ED8),
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -276,7 +276,7 @@ fun JobPipelineCard(
                 ) {
                     Text(
                         text = escrowBadgeText,
-                        fontSize = 9.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = escrowBadgeFg,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -727,15 +727,15 @@ fun QuoteComparisonSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column {
-                                    Text("Rate", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
+                                    Text("Rate", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
                                     Text(if (usableAmount) "UGX ${com.example.util.Money.legacyMajorUnitsText(displayedTerms.rate) ?: "—"}/hr" else "Needs review", fontSize = 12.sp, color = Slate800)
                                 }
                                 Column {
-                                    Text("Hours", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
+                                    Text("Hours", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
                                     Text(if (usableAmount) "${displayedTerms.hours}hrs" else "Needs review", fontSize = 12.sp, color = Slate800)
                                 }
                                 Column {
-                                    Text("Total", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
+                                    Text("Total", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
                                     val totalLabel = if (!usableAmount)
                                         "Amount needs review — request a new quote"
                                     else com.example.util.Money.formatUgx(displayedTerms.totalMinor)

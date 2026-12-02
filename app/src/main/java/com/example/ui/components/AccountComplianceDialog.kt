@@ -1127,7 +1127,7 @@ fun WorkerTrainingScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(module.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate800)
                                 Text(module.description, fontSize = 10.sp, color = Slate500, lineHeight = 14.sp)
-                                Text("${module.durationMinutes} min", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Medium)
+                                Text("${module.durationMinutes} min", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Medium)
                             }
                             if (!isCompleted) {
                                 OutlinedButton(

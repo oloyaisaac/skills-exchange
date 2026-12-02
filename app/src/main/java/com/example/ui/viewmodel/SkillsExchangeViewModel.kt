@@ -3327,6 +3327,26 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /**
+     * R15-P2-01: opening ONE notification clears ONE badge.
+     *
+     * The drawer's only read path was `markAllNotificationsRead()`, called from the click handler,
+     * so tapping a single "your quote was accepted" cleared the badge on every other unread message
+     * too -- including the ones the user had not seen. The per-row repository call already existed
+     * (`markNotificationRead`) and had no caller, which is how a correct primitive goes unused.
+     *
+     * Scoped to the authenticated uid: a notification id from another account must not be editable
+     * here, so the row is marked read only if it belongs to the current user.
+     */
+    fun markNotificationRead(notificationId: String) {
+        viewModelScope.launch {
+            val userId = currentAuthenticatedUid() ?: return@launch
+            val owned = notifications.value.any { it.id == notificationId && it.userId == userId }
+            if (!owned) return@launch
+            repository.markNotificationRead(notificationId)
+        }
+    }
+
     fun markAllNotificationsRead() {
         viewModelScope.launch {
             // C2-2 Fix #3 (F7): only the AUTHENTICATED uid's notifications may be marked read.

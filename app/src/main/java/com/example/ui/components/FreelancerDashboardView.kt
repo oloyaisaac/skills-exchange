@@ -284,7 +284,7 @@ private fun MetricCard(
                 )
                 Text(
                     text = title,
-                    fontSize = 9.sp,
+                    fontSize = 10.sp,
                     color = Slate500,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1
@@ -301,7 +301,7 @@ private fun MetricCard(
 
             Text(
                 text = subtitle,
-                fontSize = 8.5.sp,
+                fontSize = 10.sp,
                 color = Slate500,
                 maxLines = 1
             )
@@ -348,7 +348,7 @@ private fun WorkerJobFeedCard(
                     ) {
                         Text(
                             text = if (job.urgency == "URGENT") "⚡ URGENT NEED" else "📅 SCHEDULED",
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (job.urgency == "URGENT") RedDanger else SignalBlue,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -361,7 +361,7 @@ private fun WorkerJobFeedCard(
                     ) {
                         Text(
                             text = job.category.uppercase(),
-                            fontSize = 9.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate700,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

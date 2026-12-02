@@ -48,6 +48,13 @@
 
 **Result: 0 of 13 release-relevant domains PASS.** 15/15 reviewer verdicts FAIL; gates G0–G8 closed.
 
+> **This table is the 2026-11-19 baseline and is kept as a record, not as the current state.**
+> It was re-measured against the source at `17b9bc8` by reviewer 30, which found **11 of 13 domains
+> now PASS or are verified fixed elsewhere, and 2 that do not** (no observability; accessibility
+> debt) — with the same verdict, **NOT PRODUCTION-READY**, for a different and much smaller reason:
+> the deploy credential has never existed, so no rule in this repository has ever been live. Read `audit/REVIEWER_30.md` for the current position and the
+> release checklist. Do not read a row above as a statement about today's code.
+
 ## 2. Absolute blockers (must be true before any release discussion)
 
 1. **The committed code compiles** from a clean checkout on a standard CI image, proven by a fresh transcript — not a historical log.
