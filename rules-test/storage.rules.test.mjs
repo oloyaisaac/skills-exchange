@@ -150,6 +150,19 @@ test.beforeEach(async () => {
 test("PROBE: is anything listening on the storage port", async () => {
   // Same failure on firebase-tools 15, so the version was not it. The next thing to settle is whether
   // the emulator is up at all, before looking at the SDK again.
+  // The SDK's own view of where it is pointed, which fetch cannot show because the Node build uses
+  // http/https directly rather than global fetch.
+  const owner = as("owner");
+  console.log("PROBE sdk host:", owner.host, "| protocol:", owner._protocol, "| emulator:", owner._isUsingEmulator);
+  console.log("PROBE sdk bucket:", owner.app.options.storageBucket);
+  try {
+    await getBytes(ref(owner, `users/${OWNER_UID}/kyc/nothing.jpg`));
+    console.log("PROBE read: succeeded (unexpected)");
+  } catch (error) {
+    console.log("PROBE read error:", error?.code, "| serverResponse:", JSON.stringify(error?.serverResponse ?? null));
+    console.log("PROBE read cause:", error?.cause?.code ?? error?.cause?.message ?? "(none)");
+  }
+
   const candidates = ["127.0.0.1", "localhost", "0.0.0.0"];
   for (const host of candidates) {
     try {
