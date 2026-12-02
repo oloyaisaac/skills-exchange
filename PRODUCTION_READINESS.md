@@ -15,7 +15,7 @@
 > ### Update, 2026-11-24 — evidence at `a92d596` has closed two of the fail reasons below
 >
 > This assessment is a point-in-time record at baseline `6b39a10`; its verdicts are left intact so the
-> history is not falsified. But six specific factual claims below are now **out of date** or withdrawn, and a
+> history is not falsified. But seven specific factual claims below are now **out of date** or withdrawn, and a
 > reader comparing this document with the repository would otherwise be misled:
 >
 > | Claim below | Current evidence |
@@ -26,6 +26,7 @@
 > | "0 `stringResource` … no localisation" (§1 row 12; §3.12) | **Partly false now.** `stringResource` 0 → 19 against 19 string resources; a Swahili locale exists (`values-sw`). The domain still FAILS: 203 inline `Text("…")` remain, 61 `contentDescription = null`, 0 `testTag`, and the Swahili draft has had no native-speaker review. `scripts/check_ui_copy.mjs` freezes the inline count at 472 so it cannot grow. |
 > | "99 uses of `5.sp`" (§1 row 12) | **Withdrawn as a metric.** `grep -c '5\.sp'` matches `0.5.sp` letter-spacing and `15.sp` line-height; there are zero `fontSize = 5.sp` declarations. The real defect it hid — 42 declarations below the 10sp floor — is fixed; the count is now 0. See `audit/REVIEWER_30.md` §5. |
 > | "59 null content descriptions" (§1 row 12) | **Withdrawn as a metric.** All 61 current sites are decorative icons, where `null` is correct Compose; 0 are unlabelled `IconButton`s. The number grew because the interface gained icons. See §5a. |
+> | "178 inline strings" / "`stringResource` 0 → 26" (§1 row 12) | **Neither re-derives.** Measured: 203 `Text("…")` + 252 `text = "…"` = 459 inline; 19 `stringResource` sites. Both counts are identical at `17b9bc8` and today, so neither was a measurement of this tree. See §5b. |
 >
 > The verdict **NOT PRODUCTION-READY** is **unchanged and correct**. Removing the build and CI
 > blockers did not remove the money, assignment and deployment defects; the current, evidenced list is
