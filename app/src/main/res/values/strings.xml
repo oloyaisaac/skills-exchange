@@ -97,4 +97,11 @@
     <string name="drawer_delete_title">Delete Account &amp; Data</string>
     <string name="drawer_delete_sub">Permanently purge records &amp; profile</string>
     <string name="drawer_delete_badge">Permanent</string>
+    <string name="availability_blocked_denied">Location permission is off, so you cannot be matched with work. Allow location access to go back online.</string>
+    <string name="availability_blocked_revoked">Location access was turned off in settings, so you are no longer being matched with work.</string>
+    <string name="availability_blocked_services">Location services are off on this phone. Turn them on to be matched with work.</string>
+    <string name="availability_blocked_insufficient">We could not get a usable position, so you are not being matched with work right now.</string>
+    <string name="availability_toggle_failed">Could not change availability. Check your connection and try again.</string>
+    <string name="availability_switch_on_description">You are available for work. Tap to stop being matched.</string>
+    <string name="availability_switch_off_description">You are not available for work. Tap to start being matched.</string>
 </resources>

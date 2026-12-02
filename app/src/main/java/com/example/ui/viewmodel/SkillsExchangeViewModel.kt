@@ -45,10 +45,17 @@ import com.example.data.remote.TranscribedVoiceJob
 import com.example.data.repository.SkillsExchangeRepository
 import com.example.util.AdminDisputeDecisions
 import com.example.util.AudioRecorderHelper
+import com.example.util.AvailabilityBlockReason
+import com.example.util.AvailabilityPublishing
+import com.example.util.AvailabilityTick
+import com.example.util.CrashSafeReporting
 import com.example.util.CurrencyRegion
-import com.example.util.DistrictVocabulary
+import com.example.util.DeviceLocationResult
 import com.example.util.DistanceUtil
+import com.example.util.DistrictVocabulary
 import com.example.util.LocalIds
+import com.example.util.LocationCapability
+import com.example.util.LocationHelper
 import com.example.util.ProfileValidators
 import com.google.firebase.auth.FirebaseUser
 import kotlin.coroutines.resume
@@ -516,6 +523,10 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     if (restoredProfile.currentActiveMode == "WORKER") "Offer Skills" else "Hire a Neighbor"
                 // B4: restore the persisted worker online/availability choice (defaults online).
                 isWorkerOnline.value = sessionManager.getWorkerOnline()
+                // MATCH-003: a worker who chose to be available before the app was killed is still
+                // available, and must start publishing again -- otherwise they stay "online" in the
+                // UI while their fix ages out and dispatch stops choosing them.
+                if (isWorkerOnline.value) startAvailabilityPublisher() else stopAvailabilityPublisher()
 
                 if (!cachedIdentityTrusted) {
                     // The cached identity was stale: rewrite it with the AUTHORITATIVE Firebase UID
@@ -830,6 +841,157 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         // B4: persist the availability choice so a paused/offline state survives an app restart
         // instead of silently resetting to online (in-memory only) on every launch.
         viewModelScope.launch { sessionManager.setWorkerOnline(newOnline) }
+        // MATCH-003: the server owns availability. Until this call existed the toggle only changed a
+        // local flag, so a worker could believe they were online -- and be invisible to dispatch --
+        // for as long as the app stayed installed. The callable stamps `lastLocationAt` handling and
+        // erases the stored position when the worker goes offline, neither of which a client can do.
+        // The publisher starts only after the server agrees the worker is available. Starting it
+        // first would publish a fix for a worker the server still considers offline, and stopping it
+        // first would leave the last position stored while the callable is in flight.
+        viewModelScope.launch {
+            val result = firebaseService.setMyAvailability(newOnline)
+            if (result.isSuccess) {
+                if (newOnline) startAvailabilityPublisher() else stopAvailabilityPublisher()
+            }
+            result.exceptionOrNull()?.let { error ->
+                // The local toggle flipped and the server refused. Saying nothing would leave the
+                // worker believing the opposite of what dispatch sees, so it is reverted and stated.
+                isWorkerOnline.value = !newOnline
+                viewModelScope.launch { sessionManager.setWorkerOnline(!newOnline) }
+                authError.value = "Could not change availability: ${CrashSafeReporting.message(error)}"
+            }
+        }
+    }
+
+    // ---- MATCH-003: publish a fix while the worker is available -------------------------------
+    //
+    // The loop lives here rather than in a composable so that leaving the worker screen does not stop
+    // publishing: a worker who is available but has navigated to the chat tab is still dispatchable,
+    // and one whose screen slept would silently stop being reachable.
+    //
+    // It is deliberately state-driven from `isWorkerOnline` (consent) and re-reads the device each
+    // tick. The decision of *what* to do is `AvailabilityPublishing.nextTick`, which is pure and
+    // tested; this only carries it out.
+
+    /**
+     * A device-reported failure, in the `reportWorkerLocationFailure` vocabulary, surfaced so the UI
+     * can tell the worker what to fix. Null means nothing is blocked.
+     */
+    val availabilityBlockedReason = MutableStateFlow<String?>(null)
+
+    private var availabilityJob: kotlinx.coroutines.Job? = null
+
+    private fun startAvailabilityPublisher() {
+        if (availabilityJob?.isActive == true) return
+        availabilityJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            var lastPublishAtMs: Long? = null
+            // Tracks whether the permission was granted at any point, which is the difference between
+            // "never allowed" and "allowed and then withdrawn" -- two different sentences to the user.
+            var everGranted = LocationHelper.hasLocationPermission(appContext)
+            var lastReported: String? = null
+            while (isWorkerOnline.value) {
+                val granted = LocationHelper.hasLocationPermission(appContext)
+                if (granted) everGranted = true
+                val capability = com.example.util.LocationCapability(
+                    permissionGranted = granted,
+                    previouslyGranted = everGranted,
+                    servicesEnabled = locationServicesEnabled()
+                )
+                when (
+                    val tick = AvailabilityPublishing.nextTick(
+                        wantsAvailable = isWorkerOnline.value,
+                        capability = capability,
+                        nowMs = System.currentTimeMillis(),
+                        lastPublishAtMs = lastPublishAtMs,
+                        hasUsableFix = true
+                    )
+                ) {
+                    is AvailabilityTick.Stop -> return@launch
+                    is AvailabilityTick.Idle -> Unit
+                    is AvailabilityTick.RequestFix -> {
+                        val published = requestAndPublishFix()
+                        if (published) {
+                            lastPublishAtMs = System.currentTimeMillis()
+                            availabilityBlockedReason.value = null
+                            lastReported = null
+                        } else {
+                            // A failed fix is reported once, not every tick: repeating it would spam
+                            // the server with writes that all say the same thing.
+                            if (lastReported != AvailabilityBlockReason.SETTINGS_INSUFFICIENT.wireValue) {
+                                lastReported = AvailabilityBlockReason.SETTINGS_INSUFFICIENT.wireValue
+                                availabilityBlockedReason.value = lastReported
+                            }
+                        }
+                    }
+                    is AvailabilityTick.ReportBlocked -> {
+                        if (lastReported != tick.reason.wireValue) {
+                            lastReported = tick.reason.wireValue
+                            availabilityBlockedReason.value = tick.reason.wireValue
+                            // The callable takes the FAILURE, not the stored `LOCATION_*` reason;
+                            // it maps, erases the position and clears availability itself.
+                            firebaseService.reportLocationFailure(tick.reason.wireValue)
+                        }
+                    }
+                }
+                kotlinx.coroutines.delay(AvailabilityPublishing.PUBLISH_INTERVAL_MS / 3)
+            }
+        }
+    }
+
+    private fun stopAvailabilityPublisher() {
+        availabilityJob?.cancel()
+        availabilityJob = null
+    }
+
+    private fun locationServicesEnabled(): Boolean {
+        val manager = appContext.getSystemService(android.content.Context.LOCATION_SERVICE)
+            as? android.location.LocationManager ?: return false
+        return try {
+            manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                manager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+        } catch (error: Exception) {
+            // A platform that throws when asked is a platform we cannot trust to have a fix.
+            false
+        }
+    }
+
+    /**
+     * One fix, published. Returns false when the device could not produce one this round.
+     *
+     * `LocationHelper` already refuses to invent coordinates when location services are off, so a
+     * failure here is a real "no position", never a fabricated one.
+     */
+    private suspend fun requestAndPublishFix(): Boolean {
+        // The repo's own pattern (FirebaseService.kt): resume only while active. Without the guard a
+        // callback landing after cancellation throws, which on a background dispatcher surfaces as an
+        // uncaught coroutine exception rather than a dropped frame.
+        // LocationHelper calls back exactly once on every path (it returns after a last-known fix and
+        // removes the listener otherwise), but `once` makes that an invariant here rather than an
+        // assumption about another file: a second resume on a completed continuation throws.
+        val fix = kotlinx.coroutines.suspendCancellableCoroutine<DeviceLocationResult?> { continuation ->
+            val once = java.util.concurrent.atomic.AtomicBoolean(false)
+            fun finish(result: DeviceLocationResult?) {
+                if (once.compareAndSet(false, true) && continuation.isActive) continuation.resume(result)
+            }
+            LocationHelper.getCurrentLocation(
+                appContext,
+                onLocationReceived = { result -> finish(result) },
+                onError = { finish(null) }
+            )
+        } ?: return false
+        return firebaseService.publishMyLocation(
+            latitude = fix.latitude,
+            longitude = fix.longitude,
+            accuracyMeters = fix.accuracy,
+            deviceReportedAt = System.currentTimeMillis()
+        ).isSuccess
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        // The loop holds no wake lock, so this is not strictly required -- but a tick that lands
+        // after the screen is gone would publish from a scope nobody is watching.
+        stopAvailabilityPublisher()
     }
 
     fun setMobileTab(tab: String) {

@@ -261,6 +261,10 @@ jobs:
       # that did not happen.
       - run: node scripts/check_matching_readiness_claims.mjs --selftest
       - run: node scripts/check_matching_readiness_claims.mjs
+      # MATCH-003: without a JDK here, a Kotlin disconnection is invisible -- these are the ones
+      # that leave a worker believing they are available while dispatch cannot reach them.
+      - run: node scripts/check_availability_wiring.mjs --selftest
+      - run: node scripts/check_availability_wiring.mjs
       # R12: locale parity, the inline-copy baseline and the palette's text tones.
       - run: node scripts/check_ui_copy.mjs --selftest
       - run: node scripts/check_ui_copy.mjs

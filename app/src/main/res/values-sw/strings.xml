@@ -83,4 +83,11 @@
     <string name="drawer_delete_title">Futa Akaunti na Data</string>
     <string name="drawer_delete_sub">Ondoa kumbukumbu na wasifu kabisa</string>
     <string name="drawer_delete_badge">Ya kudumu</string>
+    <string name="availability_blocked_denied">Ruhusa ya mahali imezimwa, kwa hivyo hauwezi kupata kazi. Ruhusu ufikiaji wa mahali ili urudi mtandaoni.</string>
+    <string name="availability_blocked_revoked">Ufikiaji wa mahali umezimwa kwenye mipangilio, kwa hivyo hupati kazi tena.</string>
+    <string name="availability_blocked_services">Huduma za mahali zimezimwa kwenye simu hii. Ziwasha ili upate kazi.</string>
+    <string name="availability_blocked_insufficient">Hatukuweza kupata mahali panapofaa, kwa hivyo hupati kazi kwa sasa.</string>
+    <string name="availability_toggle_failed">Imeshindikana kubadilisha upatikanaji. Angalia muunganisho wako na ujaribu tena.</string>
+    <string name="availability_switch_on_description">Upo tayari kwa kazi. Gusa ili uache kupokea kazi.</string>
+    <string name="availability_switch_off_description">Hupo tayari kwa kazi. Gusa ili uanze kupokea kazi.</string>
 </resources>

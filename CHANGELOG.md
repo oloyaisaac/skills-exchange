@@ -1,5 +1,32 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-003] The toggle the header was handed was never rendered
+
+**Status: `VERIFICATION_PENDING`, not done.** There is no JDK here, so this Kotlin has never been
+compiled and its 14 tests have never run. Only CI can settle that.
+
+- **The UI received `onToggleWorkerOnline` and drew nothing for it.** `TopHeaderBar` declared the
+  parameter, `MainScreen` passed it, and no control existed — so a worker had no way to leave or
+  rejoin dispatch from the app. Every dispatch story below this one was unreachable in practice: the
+  backend refuses to dispatch to an unavailable worker, and nobody could become available.
+- **The toggle only flipped a local flag.** `toggleWorkerOnline` wrote SharedPreferences and never
+  told the server, so a worker could believe they were online for as long as the app stayed
+  installed. It now calls `setMyAvailability` and **reverts the local state if the server refuses** —
+  the two disagreeing silently is the failure mode.
+- **The publisher loop now exists.** A coroutine ticks while available, decides with the pure
+  `AvailabilityPublishing.nextTick`, publishes through `publishWorkerLocation`, and reports device
+  failures through `reportWorkerLocationFailure`. It restarts after a session restore, so a worker who
+  chose to be available is not left looking online with an ageing fix.
+- **Two vocabularies, and I got them wrong first.** The callable takes `PERMISSION_DENIED`; it stores
+  `LOCATION_PERMISSION_DENIED`. My first draft sent the stored form, which the callable rejects with
+  `invalid-argument` **while leaving the position on the row**. `check_cross_language_vocab.mjs` now
+  compares the Kotlin enum with the callable's own `allowed` list, in both directions, with the
+  selftest proving it flags a rename and fails loudly rather than vacuously.
+- **Evidence:** 14 Kotlin tests for the decision object (CI), 528 lines of wiring. **The Kotlin has
+  not been compiled here** — there is no JDK — so `check_availability_wiring.mjs` checks what a
+  compiler cannot: the callable is called, the loop starts and stops, the control is rendered, the
+  blocked reason reaches the screen. It fails on the exact pre-existing bug and passes once fixed.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-016] A readiness document that cannot quietly become false
 
 - **The three states are kept apart.** `docs/ops/MATCHING_READINESS.md` has one table for
