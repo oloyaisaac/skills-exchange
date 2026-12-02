@@ -147,6 +147,21 @@ test.beforeEach(async () => {
   await env.clearStorage();
 });
 
+test("PROBE: is anything listening on the storage port", async () => {
+  // Same failure on firebase-tools 15, so the version was not it. The next thing to settle is whether
+  // the emulator is up at all, before looking at the SDK again.
+  const candidates = ["127.0.0.1", "localhost", "0.0.0.0"];
+  for (const host of candidates) {
+    try {
+      const r = await fetch(`http://${host}:${storageEmulatorPort}/`, { method: "GET" });
+      console.log("PROBE reach", host, "->", r.status, (await r.text()).slice(0, 120).replace(/\s+/g, " "));
+    } catch (error) {
+      console.log("PROBE reach", host, "-> FAILED", error?.cause?.code ?? error?.code ?? error?.name);
+    }
+  }
+  console.log("PROBE env FIREBASE_STORAGE_EMULATOR_HOST:", process.env.FIREBASE_STORAGE_EMULATOR_HOST ?? "(unset)");
+});
+
 test("a stranger cannot write evidence into another household's job", async () => {
   // "Only job participants can write", executed. What REM-014 removed was metadata self-assertion:
   // before it, the uploader could name themselves the assigned provider in object metadata and the
