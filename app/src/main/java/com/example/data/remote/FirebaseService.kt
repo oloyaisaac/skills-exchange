@@ -1429,7 +1429,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Guarantor photo upload failed: ${GuarantorValidators.scrubIdentifiers(e.message ?: "unknown")}")
+            Log.d("FirebaseService", "Guarantor photo upload failed: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -1512,7 +1512,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Guarantor submission failed: ${GuarantorValidators.scrubIdentifiers(e.message ?: "unknown")}")
+            Log.d("FirebaseService", "Guarantor submission failed: ${CrashSafeReporting.message(e)}")
             false
         }
     }
