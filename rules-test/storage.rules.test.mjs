@@ -147,6 +147,29 @@ test.beforeEach(async () => {
   await env.clearStorage();
 });
 
+test("CONTROL: log what the Storage SDK actually sends and receives", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (...args) => {
+    const response = await realFetch(...args);
+    const url = typeof args[0] === "string" ? args[0] : args[0].url;
+    if (url.includes("9199") || url.includes("/v0/b/")) {
+      let body = "";
+      try {
+        body = (await response.clone().text()).slice(0, 300);
+      } catch {}
+      console.log("RESP", response.status, url.slice(0, 160), "|", body.replace(/\s+/g, " "));
+    }
+    return response;
+  };
+  try {
+    await uploadString(ref(as("owner"), `users/${OWNER_UID}/kyc/wire.jpg`), BYTES, IMAGE);
+  } catch (error) {
+    console.log("RESP upload error:", error?.code, error?.message);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("CONTROL: an owner-scoped path with no Firestore lookup works at all", async () => {
   // Decisive diagnostic, kept as a real test because it is one.
   //
