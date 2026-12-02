@@ -197,6 +197,63 @@ This is withdrawn as evidence. Domain 12 still FAILS, on the grounds that surviv
 inline `Text("…")` sentences, no `testTag` for automation, one unreviewed Swahili draft, and no
 TalkBack pass on a device — that last one is the only claim here that no local check can make.
 
+## 5c. F-30.6 — crash reporting is a leak until the app stops logging identifiers (item 3's real blocker)
+
+Item 3 read as a dependency-management task: add `firebase-crashlytics`, apply the plugin, done. The
+dependency work is in fact low-risk now that the library versions have been checked, but the task is
+**not** safe to do first. Adding Crashlytics changes what leaves the device.
+
+Crashlytics uploads two things without being asked: the message of every uncaught exception, and the
+arguments of any `log()` call the app makes. Exception messages are arbitrary interpolated strings. On
+this tree:
+
+| Measure | Count |
+| --- | --- |
+| `Log` call sites in `app/src/main` | 102 |
+| …that interpolate a value | 82 |
+| …that pass the message through `GuarantorValidators.scrubIdentifiers` | **2** |
+
+`NIN CM31019880042E rejected` is the shape of string this app puts in an `Exception` — the existing
+test for `scrubIdentifiers` uses exactly that. A run of five or more digits is an identity or contact
+number in this market, and there is nothing between such a string and the network once a crash reporter
+is installed.
+
+`scripts/check_no_pii_logs.mjs` already closes the part that can be closed by grep: a log line that
+interpolates a **named** sensitive field without a masking call fails the build. It cannot see a value
+that arrives inside an arbitrary message, which is precisely the crash-report channel. So the honest
+sequence is:
+
+1. Route exception reporting through one helper that scrubs before recording, rather than allowing a
+   reporter to see raw throwables.
+2. Decide what the app may send at all — `scrubIdentifiers` masks digit runs, not names, addresses or
+   free-text chat, so the privacy notice has to say what a crash report contains.
+3. Only then add the dependency.
+
+The `scrubIdentifiers` docstring used to claim it stopped identifiers reaching "crash reports [and]
+analytics payloads". It cannot: it is opt-in and used at two call sites. That claim is now corrected in
+the source rather than left as a guarantee the next engineer would rely on.
+
+### On the tooling, which was checked rather than assumed
+
+- **AGP 9.3 compatibility is real but conditional.** The Crashlytics Gradle plugin (3.0.8) works on
+  AGP 9; two failure modes are documented upstream and neither applies here. The mapping-file-ID
+  resource was silently dropped under AGP 9.3.1 ([firebase-android-sdk#8564]) — that report was
+  resolved as a **KTX artifact** problem, and this project uses the main modules only. The
+  `uploadCrashlyticsMappingFile` task is not registered when R8 is enabled through AGP 9.3's new
+  `optimization.enable` DSL ([#8545]) — this project still uses the legacy `isMinifyEnabled` /
+  `isShrinkResources` pair, so it is on the path that works.
+- **There is no `google-services.json` in the repository**, so the plugin runs under
+  `MissingGoogleServicesStrategy.WARN` and Firebase is initialised at runtime. A plugin that needs
+  static configuration must therefore **degrade to "no crash reporting"** rather than fail the build —
+  and the release build in CI has no config, so CI can prove it compiles and nothing more.
+- The repository is not on a KTX artifact anywhere, which is the specific cause behind #8564.
+
+None of that changes the order above. It only means the dependency step, when it is reached, is not a
+version gamble.
+
+[firebase-android-sdk#8564]: https://github.com/firebase/firebase-android-sdk/issues/8564
+[#8545]: https://github.com/firebase/firebase-android-sdk/issues/8545
+
 ## 6. Release checklist — what is actually left
 
 Ordered by what blocks a release, not by effort.
@@ -205,7 +262,7 @@ Ordered by what blocks a release, not by effort.
 |---|---|---|---|
 | **1** | Create the Firebase service account; set `FIREBASE_SERVICE_ACCOUNT` | project owner (human) | `deploy.yml` runs green on `main` and the rules suite is re-run *inside* the deploying job |
 | 2 | Confirm the deployed rules match `firestore.rules` | on-call | a denied read of another user's job in production, not just in the emulator |
-| 3 | Add crash + ANR reporting | engineering | a deliberate crash in a release build appears in the console |
+| 3 | Add crash + ANR reporting — **blocked on a privacy decision, not on tooling** | engineering + privacy | a deliberate crash in a release build appears in the console **having shipped no identifier**: see §5c |
 | ~~4~~ | ~~Attack the `5.sp` debt~~ | **DONE** | 42 sizes below 10sp raised; `check_text_scale_floor.mjs` fails if one returns |
 | ~~5~~ | ~~Migration test harness for Room v27→vN~~ | **DONE — already existed** | `DatabaseMigrationChainTest`, 1016 lines, v11→v34. I had listed it as missing because I searched for the wrong thing (see §3) |
 | 6 | Load/soak test the escrow and refund paths | engineering | measured throughput and error rate at a stated load |
