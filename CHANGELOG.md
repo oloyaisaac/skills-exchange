@@ -26,8 +26,14 @@
   `ACTION_CALL` — re-adding the permission and flipping the SOS sheet to `ACTION_CALL` were each run and
   each caught. It strips XML comments first, because its own explanatory comment names both strings and
   a guard that reads prose as configuration fails on the documentation explaining the absence.
-- **13 Kotlin tests, 5 selftest cases.** Not claimed: the Kotlin has not been compiled here — CI must
-  build it — and no device has opened the dialler.
+- **CI rejected my own comment, and that was the useful part.** The first push failed at
+  `:app:processDebugMainManifest`, not at any test: XML forbids `--` inside a comment and I had used it
+  twice as punctuation. Nothing in the repository parsed XML, so no local check could have seen it. The
+  guard now checks each comment individually — a first attempt used one regex over the whole file and
+  false-positived on the valid markup *between* comments.
+- **Evidence:** 13 Kotlin tests, 6 selftest cases, all three guard regressions run against the real
+  files. CI run 46913900755 on `7f03641` compiled it and passed. Not claimed: no device has opened the
+  dialler.
 
 ### [2026-11-24] [PROMPT-6 / MATCH-010] The matching screen tells the customer only what the backend knows
 
