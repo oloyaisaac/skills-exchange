@@ -149,7 +149,11 @@ class DatabaseMigrationChainTest {
 
     @Test
     fun `each exported legacy entry version preserves related money records and recovery`() = runBlocking {
-        for (version in 27..34) {
+        // 27..33 only. v34 stores money as minor units with no conversion to perform, so it has no
+        // "unrepresentable legacy value" to quarantine and nothing to prove here; the step from 34 to
+        // the current schema has its own test below. Widening this loop to 34 made the quarantine
+        // assertion fail for a reason that was not a migration defect.
+        for (version in 27..33) {
             context.deleteDatabase(dbName)
             val file = context.getDatabasePath(dbName)
             file.parentFile?.mkdirs()
@@ -623,8 +627,22 @@ class DatabaseMigrationChainTest {
             "sos_incidents" to mapOf("id" to "'sos'", "jobId" to "'job'")
         )
         for ((table, overrides) in fixtures) insertV29Fixture(raw, table, overrides)
+        // Compare by NAME, not `SELECT *`.
+        //
+        // D-2026-11-24-2 added `latitude`/`longitude` to `job_posts`, so a wildcard select returns
+        // two extra columns after the migration and the row snapshots stop being comparable -- a
+        // difference in shape, not in data, reported as "values changed". Naming the pre-migration
+        // columns keeps this assertion about what the migration must PRESERVE; the two new columns
+        // are asserted NULL by the 34->35 test, where that is actually the question.
+        fun columnsOf(table: String, db: SQLiteDatabase): List<String> =
+            db.rawQuery("PRAGMA table_info(`$table`)", null).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+        val legacyColumns = fixtures.associate { (table, _) -> table to columnsOf(table, raw) }
         val before = fixtures.associate { (table, _) ->
-            table to raw.rawQuery("SELECT * FROM `$table`", null).use { snapshot(it) }
+            val columns = legacyColumns.getValue(table)
+            table to raw.rawQuery("SELECT ${columns.joinToString(", ") { "`$it`" }} FROM `$table`", null)
+                .use { snapshot(it) }
         }
         raw.close()
 
@@ -638,6 +656,11 @@ class DatabaseMigrationChainTest {
                 assertEquals("row lost from $table", 1, cursor.getInt(0))
             }
             val query = when (table) {
+                "job_posts" -> {
+                    // The pre-migration columns only, by the same names the `before` snapshot used.
+                    val columns = legacyColumns.getValue(table)
+                    "SELECT ${columns.joinToString(", ") { "`$it`" }} FROM job_posts"
+                }
                 "job_quotes" -> "SELECT id, jobId, workerId, workerName, proposedRate, proposedHours, totalQuoteMinor / 100.0, notes, status, submittedAt, respondedAt FROM job_quotes"
                 "disputes" -> "SELECT id, jobId, reportedBy, reportedUserId, disputeReason, description, evidenceUrlsCsv, status, adminNotes, resolutionType, resolutionAmountMinor / 100.0, createdAt, updatedAt, resolvedAt, resolvedBy FROM disputes"
                 else -> "SELECT * FROM `$table`"
@@ -912,6 +935,13 @@ class DatabaseMigrationChainTest {
         db!!.openHelper.writableDatabase.query("PRAGMA foreign_key_check").use { assertEquals(0, it.count) }
     }
 
+    /**
+     * Read every column of every row, by name.
+     *
+     * `SELECT *` is not usable for before/after comparisons across a migration that ADDS a column:
+     * the wildcard silently returns a different shape afterwards, and the row comparison then
+     * reports "values changed" for data that is untouched. Callers name their columns instead.
+     */
     private fun snapshot(cursor: android.database.Cursor): List<List<String?>> {
         val rows = mutableListOf<List<String?>>()
         while (cursor.moveToNext()) {
