@@ -130,6 +130,15 @@ object CallableContracts {
                 "attemptNumber" to CallableValueType.NUMBER
             )
         ),
+        // MATCH-011: a contacted worker says no. Same payload shape as acceptDispatch -- identity
+        // comes from auth, so there is deliberately no workerUid field for a caller to name itself.
+        CallableContract(
+            name = "declineDispatch",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "attemptNumber" to CallableValueType.NUMBER
+            )
+        ),
         // R06-P2-04: drop this device's push token before sign-out.
         CallableContract(
             name = "clearMyPushTokens",

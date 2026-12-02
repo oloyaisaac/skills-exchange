@@ -1,5 +1,30 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-011] `ALL_DECLINED` was a branch nothing could reach
+
+- **A contacted worker had no way to say no.** They could only wait out the 25-second window, and the
+  customer was told `ALL_TIMED_OUT` — "nobody answered" — when in fact everybody had declined. Those
+  are different facts to the customer and lead to different follow-up, which the brief forbids
+  collapsing. `classifyAttemptEnd` has had an `ALL_DECLINED` branch since MATCH-012 and **nothing
+  produced one**, because no attempt record carried a decline and no callable recorded one.
+- **The decline path now exists end to end:** `decideDecline` (pure), `withDecline`, `declinedUids`
+  persisted on the attempt, and a `declineDispatch` callable that mirrors `acceptDispatch`'s
+  transaction shape. The last outstanding decline closes the attempt immediately as `ALL_DECLINED`
+  rather than letting the ladder sit out a window where every candidate has already answered.
+- **The asymmetry is deliberate:** a repeated acceptance by the winner converges; a repeated decline
+  converges too. A double tap on a slow phone is a normal input, not a lost race, and the old failure
+  mode — an error the worker reads as "that didn't work" — is the one to avoid.
+- **The screen never presents an opportunity the backend would refuse.** `OpportunityPresentation` is
+  pure and expires at exactly the server's deadline (`now >= deadline`), matching `decideDecline` to
+  the millisecond, and `canRespond` is the single predicate both the button and the ViewModel use.
+  The countdown rounds **up**, so 200 ms left renders "1 s" rather than "0 s" for an offer the server
+  would still accept.
+- **A client claim withdrawn:** my first draft of `CLOCK_SKEW_TOLERANCE_MS` said it extended what is
+  shown as open. It does not, and it must not — a fast phone seeing a longer window would present an
+  offer the server refuses. It now only decides when to warn, and the comment says so.
+- **Evidence:** 15 pure decline tests (6/6 mutants caught), 13 `OpportunityPresentation` tests, 6 new
+  handler tests. Not claimed: the Kotlin has not been compiled here; CI must build it.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-003] The toggle the header was handed was never rendered
 
 **Status: done, on CI evidence.** The Kotlin was written without a JDK in this environment; CI then

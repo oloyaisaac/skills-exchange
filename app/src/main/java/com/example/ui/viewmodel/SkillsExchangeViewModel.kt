@@ -56,6 +56,8 @@ import com.example.util.DistrictVocabulary
 import com.example.util.LocalIds
 import com.example.util.LocationCapability
 import com.example.util.LocationHelper
+import com.example.util.OpportunityPresentation
+import com.example.util.OpportunityState
 import com.example.util.ProfileValidators
 import com.google.firebase.auth.FirebaseUser
 import kotlin.coroutines.resume
@@ -859,6 +861,124 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 isWorkerOnline.value = !newOnline
                 viewModelScope.launch { sessionManager.setWorkerOnline(!newOnline) }
                 authError.value = "Could not change availability: ${CrashSafeReporting.message(error)}"
+            }
+        }
+    }
+
+    // ---- MATCH-011: opportunity screen ---------------------------------------------------------
+
+    /** The offer on screen, or null when the worker has none. */
+    val opportunity = MutableStateFlow<OpportunityState?>(null)
+
+    /**
+     * The offer's deadline, server-stamped. Kept here rather than inside `opportunity` because the
+     * countdown has to be re-derived as time passes, and a state object holding "seconds remaining"
+     * would go stale between recompositions.
+     */
+    private var opportunityDeadlineMs: Long? = null
+
+    /** True while a response is in flight, so the button cannot be double-tapped into two calls. */
+    val opportunityResponsePending = MutableStateFlow(false)
+
+    /**
+     * Load the opportunity for a job, from the attempt document the push named.
+     *
+     * Returns quietly when there is no offer: an absent opportunity is a normal state (the worker has
+     * not been contacted, or already answered), not an error to show.
+     */
+    fun loadOpportunity(jobId: String, attemptNumber: Int, serviceLabel: String) {
+        viewModelScope.launch {
+            val attempt = firebaseService.loadDispatchAttempt(jobId, attemptNumber)
+            val deadline = attempt?.deadlineMs
+            if (attempt == null || deadline == null) {
+                opportunity.value = null
+                opportunityDeadlineMs = null
+                return@launch
+            }
+            opportunityDeadlineMs = deadline
+            opportunity.value = OpportunityPresentation.present(
+                jobId = jobId,
+                attemptNumber = attemptNumber,
+                serviceLabel = serviceLabel,
+                deadlineMs = deadline,
+                nowMs = System.currentTimeMillis(),
+                myResponse = attempt.myResponse
+            )
+        }
+    }
+
+    /**
+     * Re-derive the countdown. Called on a tick by the screen, not by a timer here, so a backgrounded
+     * app is not doing work nobody sees.
+     */
+    fun refreshOpportunity() {
+        val current = opportunity.value ?: return
+        val deadline = opportunityDeadlineMs ?: return
+        val (jobId, attemptNumber, label) = when (current) {
+            is OpportunityState.Open -> Triple(current.jobId, current.attemptNumber, current.serviceLabel)
+            is OpportunityState.Expired -> Triple(current.jobId, current.attemptNumber, "")
+            is OpportunityState.Answered -> Triple(current.jobId, current.attemptNumber, "")
+        }
+        opportunity.value = OpportunityPresentation.present(
+            jobId = jobId,
+            attemptNumber = attemptNumber,
+            serviceLabel = label,
+            deadlineMs = deadline,
+            nowMs = System.currentTimeMillis(),
+            myResponse = if (current is OpportunityState.Answered) {
+                if (current.accepted) "ACCEPTED" else "DECLINED"
+            } else {
+                null
+            }
+        )
+    }
+
+    /**
+     * Decline the offer on screen.
+     *
+     * Refuses locally when the state is not [OpportunityState.Open], using the same predicate the
+     * button uses -- so a tap that slips through on a stale frame cannot reach the server and be told
+     * something the screen already knew.
+     */
+    fun declineOpportunity() {
+        val current = opportunity.value
+        if (!OpportunityPresentation.canRespond(current ?: return)) return
+        val open = current as OpportunityState.Open
+        if (opportunityResponsePending.value) return
+        opportunityResponsePending.value = true
+        viewModelScope.launch {
+            try {
+                firebaseService.declineDispatch(open.jobId, open.attemptNumber)
+                // Whether it recorded now or had already been recorded, the worker answered: show
+                // that, not the countdown. The server's own view is what matters on a repeat.
+                opportunity.value = OpportunityState.Answered(open.jobId, open.attemptNumber, accepted = false)
+            } finally {
+                opportunityResponsePending.value = false
+            }
+        }
+    }
+
+    /**
+     * Accept the offer on screen. Same local guard as [declineOpportunity]; the server decides.
+     */
+    fun acceptOpportunity() {
+        val current = opportunity.value
+        if (!OpportunityPresentation.canRespond(current ?: return)) return
+        val open = current as OpportunityState.Open
+        if (opportunityResponsePending.value) return
+        opportunityResponsePending.value = true
+        viewModelScope.launch {
+            try {
+                val result = firebaseService.acceptDispatch(open.jobId, open.attemptNumber)
+                if (result.isSuccess) {
+                    opportunity.value = OpportunityState.Answered(open.jobId, open.attemptNumber, accepted = true)
+                } else {
+                    // Lost the race or the window closed: re-derive from the server rather than
+                    // guessing which, because the sentence the worker needs depends on it.
+                    loadOpportunity(open.jobId, open.attemptNumber, open.serviceLabel)
+                }
+            } finally {
+                opportunityResponsePending.value = false
             }
         }
     }

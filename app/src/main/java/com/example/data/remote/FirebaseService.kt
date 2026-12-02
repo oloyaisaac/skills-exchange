@@ -55,6 +55,34 @@ private const val WITHDRAWAL_FAILURE =
 /** R13-P2-03: bound on the live chat tail. Documented in docs/ops/RELIABILITY_AND_PERFORMANCE.md. */
 private const val CHAT_STREAM_LIMIT = 200L
 
+/**
+ * MATCH-011: the attempt document as the opportunity screen needs it.
+ *
+ * Read-only and deliberately narrow: the deadline and this worker's own response. The candidate list
+ * is not read -- who else was contacted is not information a worker needs, and returning it would
+ * mean the rules granting the whole document.
+ */
+data class DispatchAttemptView(
+    val jobId: String,
+    val attemptNumber: Int,
+    val deadlineMs: Long?,
+    val myResponse: String?
+)
+
+/**
+ * MATCH-011: what the server said about a decline.
+ *
+ * The screen needs three facts it must not guess: did it record, was it a repeat, and is the group
+ * now closed. `remainingCandidates` is the server's own count -- a client that subtracted locally
+ * would show a number that disagrees with the next dispatch decision.
+ */
+data class DeclineOutcome(
+    val declined: Boolean,
+    val alreadyDeclined: Boolean,
+    val closesAttempt: Boolean,
+    val remainingCandidates: List<String>
+)
+
 class FirebaseService(private val context: Context? = null) {
 
     companion object {
@@ -484,6 +512,113 @@ class FirebaseService(private val context: Context? = null) {
             throw cancelled
         } catch (e: Exception) {
             Log.w("FirebaseService", "publishWorkerLocation failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * MATCH-011: the attempt document a push named, as the screen needs it.
+     *
+     * Read-only and deliberately narrow: the deadline and this worker's own response. The candidate
+     * list is not read here -- knowing who else was contacted is not something a worker needs, and
+     * the rules would have to grant it to the whole document to return it.
+     */
+    suspend fun loadDispatchAttempt(jobId: String, attemptNumber: Int): DispatchAttemptView? {
+        return try {
+            val doc = db.collection("dispatch_attempts")
+                .document("dispatch_${jobId}_$attemptNumber")
+                .get()
+                .await()
+            if (!doc.exists()) return null
+            val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+            val deadlineMs = (doc.get("deadline") as? com.google.firebase.Timestamp)?.toDate()?.time
+            // `declinedUids` is the only response the attempt records; an acceptance closes the
+            // attempt as FILLED and names the winner, which this worker can read as its own answer.
+            val declined = (doc.get("declinedUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            val myResponse = when {
+                uid == null -> null
+                declined.contains(uid) -> "DECLINED"
+                doc.getString("winnerUid") == uid -> "ACCEPTED"
+                else -> null
+            }
+            DispatchAttemptView(
+                jobId = jobId,
+                attemptNumber = attemptNumber,
+                deadlineMs = deadlineMs,
+                myResponse = myResponse
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "loadDispatchAttempt failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * MATCH-008/011: accept an opportunity.
+     *
+     * The client sends jobId and attemptNumber only. There is no workerUid in the payload: the server
+     * takes the caller from the auth context, so a compromised client cannot name itself the winner.
+     */
+    suspend fun acceptDispatch(jobId: String, attemptNumber: Int): Result<Boolean> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions.getHttpsCallable("acceptDispatch")
+                .call(
+                    CallableContracts.payload(
+                        "acceptDispatch",
+                        "jobId" to jobId,
+                        "attemptNumber" to attemptNumber
+                    )
+                )
+                .await()
+            Result.success(true)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "acceptDispatch failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * MATCH-011: decline an opportunity.
+     *
+     * Deliberately NOT wrapped in a retry. A decline that fails is better left to the window expiring
+     * than surfaced as an error the worker retries -- and the server converges on a repeat anyway, so
+     * the cost of a lost decline is one 25-second window, while the cost of a bad retry loop is a
+     * worker fiddling with a button instead of looking for other work.
+     *
+     * Returns the server's view: whether this was the last outstanding answer, and who is left.
+     * The screen must not guess either.
+     */
+    suspend fun declineDispatch(jobId: String, attemptNumber: Int): Result<DeclineOutcome> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable("declineDispatch")
+                .call(
+                    CallableContracts.payload(
+                        "declineDispatch",
+                        "jobId" to jobId,
+                        "attemptNumber" to attemptNumber
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            Result.success(
+                DeclineOutcome(
+                    declined = data?.get("declined") as? Boolean ?: false,
+                    alreadyDeclined = data?.get("alreadyDeclined") as? Boolean ?: false,
+                    closesAttempt = data?.get("closesAttempt") as? Boolean ?: false,
+                    remainingCandidates = (data?.get("remainingCandidates") as? List<*>)
+                        ?.mapNotNull { it as? String } ?: emptyList()
+                )
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "declineDispatch failed: ${e.javaClass.simpleName}")
             Result.failure(e)
         }
     }
