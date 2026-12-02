@@ -37,7 +37,7 @@ smaller reason**, and that distinction is the whole value of this review.
 | 9 | Backend & integrations | FAIL — build red, no FCM send, unthrottled webhook | **PASS** (build verified by CI, not locally — see §3) | 49 https handlers; FCM sends at `index.ts:1968, 2076, 4151`; refund/payout paths provider-gated |
 | 10 | QA & testing | FAIL — 355 tests could not execute | **PASS** | CI executes the Android unit suite, 37 backend `.test.mjs`, and the rules emulator suite on every PR |
 | 11 | Performance & reliability | FAIL — **no telemetry**; offline queue never replays | **STILL FAIL** | no Crashlytics/Analytics/Perf dependency anywhere in `app/build.gradle.kts`; offline replay fixed in **area 23** |
-| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 29 string resources used at 22 `stringResource` sites across 2 locales; 542 inline sentences across seven spellings, frozen by `check_ui_copy.mjs` at a 542 baseline (no slack — the counter fails on the 543rd); the privacy policy's five sections are now resources in both locales; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
+| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 29 string resources used at 22 `stringResource` sites across 2 locales; 651 inline sentences across eight spellings, frozen by `check_ui_copy.mjs` at a 651 baseline (no slack — the counter fails on the 652nd); the privacy policy's five sections are now resources in both locales; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
 | 13 | Documentation & traceability | FAIL — 81 "BUILD SUCCESSFUL" claims, `file:///d:/` links | **PASS** | `check_doc_links` — 114 links resolve, no host-absolute; `check_onboarding_docs` names CI as the compiler |
 
 **Result: 11 of 13 domains now PASS or are verified fixed elsewhere; 2 do not.** I have to be
@@ -49,7 +49,7 @@ and the table never supported it:
 | **PASS** | 1, 2, 3, 4, 5, 7, 8, 9, 10, 13 | 10 |
 | **PASS** — fixed, verified in area 15's report rather than re-derived here | 6 | 1 |
 | **STILL FAIL** — no crash/ANR/analytics dependency anywhere in the build | 11 | 1 |
-| **IMPROVED, not passing** — 542 inline sentences across seven spellings remain (§5d) and there is no TalkBack pass; the privacy policy is now translated; the *size* defect is fixed and a second locale exists, but the domain is not. The privacy policy itself is inlined and monolingual | 12 | 1 |
+| **IMPROVED, not passing** — 651 inline sentences across eight spellings remain (§5d) and there is no TalkBack pass; the privacy policy is now translated; the *size* defect is fixed and a second locale exists, but the domain is not. The privacy policy itself is inlined and monolingual | 12 | 1 |
 
 So: **11 pass, 2 do not**, and neither of the two is what blocks release. The decisive reason
 remains §2 — a deploy credential that has never existed.
@@ -338,6 +338,53 @@ This is not a metric quibble; it is the one document whose wording has legal eff
 Step 1 is mechanical and would break the build until step 2 or the baseline moves together. Doing it
 properly means one commit that changes the counter *and* states the new number, not a counter that
 suddenly fails for whoever touches the file next.
+
+## 5e. F-30.8 — the eighth spelling: copy written as an expression (MEDIUM, open)
+
+§5d widened the counter from two spellings to seven. Seven was still wrong.
+
+Every one of those patterns requires the quote to follow `=` immediately. The most common button shape
+in the app does not:
+
+```kotlin
+text = if (isSubmitting) "Submitting…" else "Submit"
+```
+
+Measured across `ui/`: **109 literals on 58 lines** matched no spelling. The counter said 542; the
+truth was **651**. A screen of loading-state labels could have been added and the guard would have
+stayed green.
+
+### What was added, and what was deliberately not
+
+`countConditionalCopy` counts a literal only when the line assigns to a copy parameter, no existing
+spelling already matches it, and it is not an `UPPER_CASE` constant. That last exclusion matters:
+`text = if (done) "NOT_STARTED" else "DRAFT"` is a status token, and counting it would put a number in
+the baseline that no translator can ever remove. **12 such constants** were excluded.
+
+The obvious over-correction — count every quoted literal in `ui/` — was measured and rejected: **1,985
+literals**, most of them keys, routes and format fragments. A metric that counts those is not a measure
+of translation debt, and a baseline of 1,985 would never move.
+
+### The number moved the wrong way, again
+
+542 → **651**. Third time in this series that fixing a counter *raised* the figure: 178 → 459 → 552 →
+651. Each rise is not new debt. It is the same debt, counted for the first time. The pattern is worth
+naming plainly: **every number in this document that was produced by a regex has been too low**, and
+the ones that were too high were hand-typed.
+
+### Caught in the act
+
+`check_audit_numbers.mjs` is a second implementation of the same count, on purpose. After the widening
+it still said 542 while the copy guard enforced 651 — the document would have quoted a figure nothing
+enforced. That is the same divergence as §5d's directory-root bug (591 vs 552), one layer along, and it
+was caught because the two are checked against each other on every run rather than trusted.
+
+### Still not claimed
+
+651 is not the floor. `Text("…")` with a `+` concatenation across lines, string templates built in a
+`remember {}`, and copy assembled in the view model are all outside the definition. The durable part is
+not the number — it is that the definition is now written next to the pattern, which is what every
+previous version of this metric lacked.
 
 ## 6. Release checklist — what is actually left
 
