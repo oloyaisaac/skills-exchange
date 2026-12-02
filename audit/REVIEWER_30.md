@@ -37,7 +37,7 @@ smaller reason**, and that distinction is the whole value of this review.
 | 9 | Backend & integrations | FAIL — build red, no FCM send, unthrottled webhook | **PASS** (build verified by CI, not locally — see §3) | 49 https handlers; FCM sends at `index.ts:1968, 2076, 4151`; refund/payout paths provider-gated |
 | 10 | QA & testing | FAIL — 355 tests could not execute | **PASS** | CI executes the Android unit suite, 37 backend `.test.mjs`, and the rules emulator suite on every PR |
 | 11 | Performance & reliability | FAIL — **no telemetry**; offline queue never replays | **STILL FAIL** | no Crashlytics/Analytics/Perf dependency anywhere in `app/build.gradle.kts`; offline replay fixed in **area 23** |
-| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 19 string resources used at 19 `stringResource` sites across 2 locales; 207 `Text("…")` + 252 `text = "…"` = 459 inline sentences, frozen by `check_ui_copy.mjs`; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
+| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 19 string resources used at 19 `stringResource` sites across 2 locales; 552 inline sentences across seven spellings (207 `Text("`)` + 252 `text = ` + 93 passed as `title`/`label`/`subtitle`/`body`/`message`), frozen by `check_ui_copy.mjs` at that baseline; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
 | 13 | Documentation & traceability | FAIL — 81 "BUILD SUCCESSFUL" claims, `file:///d:/` links | **PASS** | `check_doc_links` — 114 links resolve, no host-absolute; `check_onboarding_docs` names CI as the compiler |
 
 **Result: 11 of 13 domains now PASS or are verified fixed elsewhere; 2 do not.** I have to be
@@ -49,7 +49,7 @@ and the table never supported it:
 | **PASS** | 1, 2, 3, 4, 5, 7, 8, 9, 10, 13 | 10 |
 | **PASS** — fixed, verified in area 15's report rather than re-derived here | 6 | 1 |
 | **STILL FAIL** — no crash/ANR/analytics dependency anywhere in the build | 11 | 1 |
-| **IMPROVED, not passing** — 459 inline sentences remain and there is no TalkBack pass; the *size* defect is fixed and a second locale exists, but the domain is not. | 12 | 1 |
+| **IMPROVED, not passing** — 552 inline sentences across seven spellings remain (§5d) and there is no TalkBack pass; the *size* defect is fixed and a second locale exists, but the domain is not. The privacy policy itself is inlined and monolingual | 12 | 1 |
 
 So: **11 pass, 2 do not**, and neither of the two is what blocks release. The decisive reason
 remains §2 — a deploy credential that has never existed.
@@ -165,8 +165,11 @@ the likeliest origin. The direction of the claim was right — copy was not exte
 partially is — but the magnitudes were not derived from anything.
 
 Every figure above is now stated with the counter that produces it, because a bare count invites the
-reader to trust a definition they cannot see. `check_ui_copy.mjs` prints the 459 figure itself, so it
-cannot drift out of the document without the guard saying so.
+reader to trust a definition they cannot see. `check_ui_copy.mjs` prints the figure itself, so it cannot
+drift out of the document without the guard saying so.
+
+**Superseded by §5d.** The guard printing a number only helps if the guard counts everything; it was
+counting two of seven spellings. The 459 is now 552, and the difference is debt that was always there.
 
 ## 5a. F-30.4 — "59 null content descriptions" was also a bad metric (LOW, withdrawn)
 
@@ -272,6 +275,68 @@ build without a row in the processor list, and also fails if a reporter is added
 
 [firebase-android-sdk#8564]: https://github.com/firebase/firebase-android-sdk/issues/8564
 [#8545]: https://github.com/firebase/firebase-android-sdk/issues/8545
+
+## 5d. F-30.7 — the copy counter did not count the privacy policy (MEDIUM, open)
+
+§5b established that the "459 inline sentences" figure is the honest one, and `check_ui_copy.mjs` freezes
+it. Both were measuring a subset. The counter looks for two spellings:
+
+```
+Text(\s*"          text = "
+```
+
+The app passes most of its copy through named composable parameters instead. Measured across
+`app/src/main/java/com/example/ui`:
+
+| Spelling | Count | Counted by the guard? |
+| --- | --- | --- |
+| `Text("…")` | 207 | yes |
+| `text = "…"` | 252 | yes |
+| `title = "…"` | 41 | **no** |
+| `label = "…"` | 30 | **no** |
+| `subtitle = "…"` | 12 | **no** |
+| `body = "…"` | 8 | **no** |
+| `message = "…"` | 2 | **no** |
+| **Total** | **552** | 459 |
+
+So the real debt is ~20% larger than the number the document states and the guard enforces.
+
+### Why this one matters more than the count
+
+The eight `body =` strings are the **entire text of the privacy policy** shown to users, in
+`AccountComplianceDialog.kt:388–430`. They are:
+
+- **inlined**, so not translatable: `app/src/main/res/values*/strings.xml` contains no privacy copy at
+  all;
+- **the legal instrument** a user accepts by tapping "I Understand & Agree", and that acceptance is
+  recorded as a server receipt against `policyVersion`;
+- **long prose**, unlike a title — the thing most likely to be misunderstood by the low-literacy users
+  `docs/safety/SAFETY_DESK_RUNBOOK.md` is written for.
+
+A Swahili speaker reads the terms of their own consent in English, and nothing in the repository says so.
+This is not a metric quibble; it is the one document whose wording has legal effect.
+
+### What is not claimed
+
+- Not claimed: the policy is wrong or misleading. Reading it, it is unusually honest — it names the
+  legal holds, says there is no round-the-clock arbitration, and corrects an earlier "encryption at
+  rest" claim. The *content* is better than most; the *delivery* is monolingual.
+- Not claimed: 552 is the final number. There may be further spellings; this is what a broader pattern
+  finds, and naming the pattern is the durable part.
+
+### The fix, in order
+
+1. ~~Widen the counter to named copy parameters, and move the baseline in the same commit.~~ **DONE** —
+   seven spellings, baseline 472 → 552 in one commit. Verified by adding a `LegalSection(title=…,
+   body=…)`: caught at 554, where the old counter would have seen nothing.
+2. Externalise the five privacy sections to resources first. They are the highest-value strings in the
+   app and the argument for doing them before the other 544 does not need making.
+3. Then the `title`/`label`/`subtitle` sets, which are ordinary UI copy and can follow the existing
+   slow-drain pattern.
+
+Step 1 is mechanical and would break the build until step 2 or the baseline moves together. Doing it
+properly means one commit that changes the counter *and* states the new number, not a counter that
+suddenly fails for whoever touches the file next.
 
 ## 6. Release checklist — what is actually left
 
