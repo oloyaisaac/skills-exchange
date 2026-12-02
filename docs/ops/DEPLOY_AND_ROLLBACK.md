@@ -38,6 +38,88 @@ Before running it:
 4. Secrets (`AFRICA_TALKING_*`, `GEMINI_*`, MTN MoMo credentials) are present in Secret Manager under
    the bindings declared in `functions/src/index.ts`; a missing secret fails closed at the call site.
 
+## 2a. The CI deploy path, and the one credential it needs
+
+`## 2` above describes a **local** `firebase deploy` run by an operator at a terminal. That is not how
+this repository deploys any more, and the difference matters: `.github/workflows/deploy.yml` deploys
+`firestore:rules`, `firestore:indexes`, `storage` and `functions` on every push to `main`, after
+re-running the rules suite, the storage structural check and the function tests **in the deploying
+job** — it does not trust an earlier green run.
+
+That workflow has never deployed anything, because it has no credential. Every run since it was
+written has taken the same branch:
+
+```
+Deploy rules, indexes and functions      success      <- the JOB
+  Install firebase-tools                 skipped
+  Prepare functions and secrets          skipped
+  Deploy                                 skipped      <- the STEP
+  Report that nothing was deployed       success
+```
+
+The job is green and the step is skipped. Two `::warning::` annotations say so on the commit, and the
+workflow summary page says so, but **the check mark is green** and that is what a person skims. So:
+
+> **No rule in `firestore.rules` has ever been applied to `skills-exchange-f9189`.** The file is
+> tested against the emulator and nothing more. Treat every rule as unenforced until §2b is done.
+
+### 2b. One-time setup (an owner, ~10 minutes)
+
+Nothing here can be done by code in this repository; it needs console access to the project. Do it in
+this order.
+
+1. **Create the service account.** Google Cloud console → project `skills-exchange-f9189` → IAM &
+   Admin → Service Accounts → *Create*. Name it e.g. `github-deploy`. No project-level role is
+   needed at creation; the roles below are granted per-resource.
+2. **Grant exactly four roles**, and no more:
+   - `Firebase Rules Admin` — deploy `firestore.rules`, `storage.rules`
+   - `Cloud Functions Admin` — deploy `functions/`
+   - `Service Account User` — lets the deploy act as the functions runtime identity
+   - `Cloud Datastore Index Admin` — deploy `firestore.indexes.json`
+
+   These four are what the workflow header names. Anything broader (Owner, Editor) is unnecessary
+   for a deploy and turns a leaked key into a full project compromise.
+3. **Create a JSON key** for that account and download it once. Treat the file as a production
+   secret: it is a bearer credential.
+4. **Add it as a repository secret** named exactly `FIREBASE_SERVICE_ACCOUNT`
+   (Settings → Secrets and variables → Actions → *New repository secret*), pasting the **whole JSON
+   document**, not a path.
+5. **Verify** by pushing to `main` and opening the run. Success looks like this — the *Deploy* step
+   actually running, not skipped:
+
+   ```
+   Deploy rules, indexes and functions      success
+     Install firebase-tools                 success
+     Prepare functions and secrets          success
+     Deploy                                 success      <- this is the line that matters
+   ```
+
+   Then press `Ctrl`-click the *deploy* job's log and confirm the last line names the rules version
+   that went out.
+
+6. **Prove the rules are live**, because a green deploy step is a claim about a command, not about
+   behaviour. From a device or the console, signed in as a resident, attempt to read another user's
+   job document directly. It must be denied. That is the check `audit/REVIEWER_30.md` §6 item 2 asks
+   for, and the emulator cannot substitute for it.
+
+**Optional secrets**, needed only for the features named:
+
+| Secret | Needed by | Effect if absent |
+|---|---|---|
+| `GEMINI_API_KEY` | voice transcription | transcription fails closed at the call site |
+| `AFRICASTALKING_API_KEY` / `AFRICASTALKING_USERNAME` | SMS dispatch, SOS paging | SMS legs fail; SOS still pushes FCM to `sos_dispatch` |
+
+### 2c. Why this was not simply made a hard failure
+
+`deploy.yml` deliberately does **not** fail when the secret is missing. It did at first, and the cost
+was measured: `main` went red on every single push, so a genuine deploy failure — the only thing the
+workflow exists to catch — would have been indistinguishable from the known gap. A permanently red
+default branch trains people to ignore red.
+
+The trade-off is stated rather than hidden: **a green Deploy check does not mean anything was
+deployed.** Read the step list, not the tick. `audit/REVIEWER_30.md` records this as the single hard
+blocker on release.
+
 ## 3. Promotion and staging — not implemented
 
 There is **no staging project**. `.firebaserc` has a single `default` entry, and adding an alias that
