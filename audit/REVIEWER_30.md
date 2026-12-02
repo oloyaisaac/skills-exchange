@@ -134,6 +134,35 @@ The lesson is about the metric, not the pixels: a cross-cutting number computed 
 is worse than no number, because it invites a confident conclusion. Area 26 passed while this
 regressed and area 30 reported the regression backwards.
 
+## 5a. F-30.4 — "59 null content descriptions" was also a bad metric (LOW, withdrawn)
+
+Area 12 counted 61 `contentDescription = null` declarations and treated the number as evidence of an
+unlabelled interface. It is not. In Compose, a decorative icon **must** have `contentDescription = null`
+so the screen reader skips it; the label belongs to the control, not the glyph. A count of nulls rises
+as an interface adds icons, exactly as the `5.sp` count rose as the codebase grew.
+
+Measured properly, on the current tree:
+
+| Question | Answer |
+| --- | --- |
+| How many `contentDescription = null` sites? | 61 |
+| How many sit inside an `Icon(` / `Image(` call — i.e. decorative by definition? | **60** |
+| The 61st | inside a `when` that picks an icon vector (`WorkerVerificationStatusView.kt:76`) — decorative too, but a naive window scan misses it |
+| How many are inside a button that has a visible `Text` label? | **3** — the label is the button's accessible name, which is correct Compose |
+| How many `IconButton`s have no accessible name at all? | **0** (`check_ui_copy.mjs` scans the whole button block) |
+
+None of them is a defect.
+
+The difference between this and `5.sp` is what was underneath. `5.sp` concealed 42 text sizes below
+the floor; this concealed **nothing** — the one genuinely undetectable-by-grep accessibility defect,
+an icon-only button with no name, was already policed and already clean. The defect was claimed to be
+59 sites of severity and was actually zero. That is a worse error in the same family: the audit
+reported a number it had not measured against the thing it named.
+
+This is withdrawn as evidence. Domain 12 still FAILS, on the grounds that survive measurement: 203
+inline `Text("…")` sentences, no `testTag` for automation, one unreviewed Swahili draft, and no
+TalkBack pass on a device — that last one is the only claim here that no local check can make.
+
 ## 6. Release checklist — what is actually left
 
 Ordered by what blocks a release, not by effort.
