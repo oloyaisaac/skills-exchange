@@ -22,10 +22,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import coil.compose.rememberAsyncImagePainter
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.rememberAsyncImagePainter
+import com.example.R
 import com.example.data.db.UserProfileEntity
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
@@ -438,9 +440,10 @@ fun AppNavigationDrawer(
 
                         DrawerMenuItem(
                             icon = Icons.Outlined.AccountBalanceWallet,
-                            title = "MoMo & Escrow Wallet",
-                            subtitle = if (isAuthenticated) "Amounts unavailable pending reconciliation" else "Sign in for wallet information",
-                            badgeText = "Unavailable",
+                            title = stringResource(R.string.drawer_wallet_title),
+                            subtitle = if (isAuthenticated) stringResource(R.string.drawer_wallet_sub_auth)
+                                else stringResource(R.string.drawer_wallet_sub_guest),
+                            badgeText = stringResource(R.string.drawer_wallet_badge),
                             onClick = {
                                 onDismiss()
                                 onOpenWallet()
@@ -450,8 +453,9 @@ fun AppNavigationDrawer(
                         // REG-003 / REG-004: worker backup contact & profile photo entry point.
                         DrawerMenuItem(
                             icon = Icons.Outlined.ManageAccounts,
-                            title = "Profile Photo & Backup Contact",
-                            subtitle = if (isAuthenticated) "Update photo, backup number & profile" else "Sign in to edit your profile",
+                            title = stringResource(R.string.drawer_profile_title),
+                            subtitle = if (isAuthenticated) stringResource(R.string.drawer_profile_sub_auth)
+                                else stringResource(R.string.drawer_profile_sub_guest),
                             onClick = {
                                 onDismiss()
                                 if (!isAuthenticated) onTriggerAuth() else onOpenProfileSettings()
@@ -460,8 +464,8 @@ fun AppNavigationDrawer(
 
                         DrawerMenuItem(
                             icon = Icons.Outlined.ReceiptLong,
-                            title = "Job History & Material Receipts",
-                            subtitle = "View past contracts & uploaded receipts",
+                            title = stringResource(R.string.drawer_history_title),
+                            subtitle = stringResource(R.string.drawer_history_sub),
                             onClick = {
                                 onDismiss()
                                 onOpenHistory()
@@ -470,11 +474,17 @@ fun AppNavigationDrawer(
 
                         DrawerMenuItem(
                             icon = Icons.Outlined.VerifiedUser,
-                            title = "National ID & Verification",
+                            title = stringResource(R.string.drawer_kyc_title),
                             // AUDIT FIX (H3/G5): report the actual KYC state instead of
                             // unconditionally asserting "Verified" for any signed-in account.
-                            subtitle = if (isAuthenticated) "KYC status: $kycStatusLabel" else "Action required to unlock contact info",
-                            badgeText = if (isKycVerified) "Verified" else if (isAuthenticated) "Pending" else "Guest",
+                            subtitle = if (isAuthenticated) {
+                                stringResource(R.string.drawer_kyc_sub_status, kycStatusLabel)
+                            } else stringResource(R.string.drawer_kyc_sub_guest),
+                            badgeText = stringResource(
+                                if (isKycVerified) R.string.drawer_kyc_badge_verified
+                                else if (isAuthenticated) R.string.drawer_kyc_badge_pending
+                                else R.string.drawer_kyc_badge_guest
+                            ),
                             badgeColor = if (isKycVerified) IndustrialEmerald else AmberUrgent,
                             onClick = {
                                 onDismiss()
@@ -484,8 +494,8 @@ fun AppNavigationDrawer(
 
                         DrawerMenuItem(
                             icon = Icons.Outlined.Shield,
-                            title = "Trust, Safety & Emergency SOS",
-                            subtitle = "Dispute arbitration & job-scoped panic alerts",
+                            title = stringResource(R.string.drawer_safety_title),
+                            subtitle = stringResource(R.string.drawer_safety_sub),
                             onClick = {
                                 onDismiss()
                                 onOpenDisputes()
@@ -496,12 +506,16 @@ fun AppNavigationDrawer(
                         // default; the sheet itself enforces the same lock on actions.
                         DrawerMenuItem(
                             icon = Icons.Outlined.AdminPanelSettings,
-                            title = "Admin Verification Queue",
+                            title = stringResource(R.string.drawer_admin_title),
                             subtitle = if (isAdminUnlocked) {
-                                if (adminPendingCount > 0) "$adminPendingCount application(s) awaiting review"
-                                else "Queue open — none awaiting review"
-                            } else "Operator access locked",
-                            badgeText = if (isAdminUnlocked) "Operator" else "Locked",
+                                if (adminPendingCount > 0) {
+                                    stringResource(R.string.drawer_admin_sub_count, adminPendingCount)
+                                } else stringResource(R.string.drawer_admin_sub_empty)
+                            } else stringResource(R.string.drawer_admin_sub_locked),
+                            badgeText = stringResource(
+                                if (isAdminUnlocked) R.string.drawer_admin_badge_open
+                                else R.string.drawer_admin_badge_locked
+                            ),
                             badgeColor = if (isAdminUnlocked) IndustrialEmerald else Slate500,
                             onClick = {
                                 onDismiss()
@@ -513,8 +527,8 @@ fun AppNavigationDrawer(
                         // visibility only — the `resolveDispute` callable authorizes.
                         DrawerMenuItem(
                             icon = Icons.Outlined.Gavel,
-                            title = "Dispute Arbitration",
-                            subtitle = "Review disputes, evidence, and issue resolutions",
+                            title = stringResource(R.string.drawer_dispute_title),
+                            subtitle = stringResource(R.string.drawer_dispute_sub),
                             onClick = {
                                 onDismiss()
                                 onOpenAdminArbitration()
@@ -525,8 +539,8 @@ fun AppNavigationDrawer(
                         // reporter's phone; this is the operator's view of them.
                         DrawerMenuItem(
                             icon = Icons.Outlined.Report,
-                            title = "Safety Desk",
-                            subtitle = "Triage safety, fraud and abuse reports against their SLA",
+                            title = stringResource(R.string.drawer_desk_title),
+                            subtitle = stringResource(R.string.drawer_desk_sub),
                             onClick = {
                                 onDismiss()
                                 onOpenSafetyDesk()
@@ -535,8 +549,8 @@ fun AppNavigationDrawer(
 
                         DrawerMenuItem(
                             icon = Icons.Outlined.FileDownload,
-                            title = "Data Portability & Backup",
-                            subtitle = "Export database in open JSON format (GDPR)",
+                            title = stringResource(R.string.drawer_backup_title),
+                            subtitle = stringResource(R.string.drawer_backup_sub),
                             onClick = {
                                 onDismiss()
                                 onOpenDataBackup()
@@ -545,8 +559,8 @@ fun AppNavigationDrawer(
 
                         DrawerMenuItem(
                             icon = Icons.Outlined.Policy,
-                            title = "Privacy Policy & Terms",
-                            subtitle = "Data handling, MoMo escrow & safety guidelines",
+                            title = stringResource(R.string.drawer_privacy_title),
+                            subtitle = stringResource(R.string.drawer_privacy_sub),
                             onClick = {
                                 onDismiss()
                                 onOpenPrivacyPolicy()
@@ -558,8 +572,8 @@ fun AppNavigationDrawer(
                             // silently creating a second account on the next Google sign-in.
                             DrawerMenuItem(
                                 icon = Icons.Outlined.Link,
-                                title = "Link Google Sign-In",
-                                subtitle = "Use Google to sign in to this same account",
+                                title = stringResource(R.string.drawer_google_title),
+                                subtitle = stringResource(R.string.drawer_google_sub),
                                 onClick = {
                                     onDismiss()
                                     onOpenLinkGoogle()
@@ -567,9 +581,9 @@ fun AppNavigationDrawer(
                             )
                             DrawerMenuItem(
                                 icon = Icons.Outlined.DeleteForever,
-                                title = "Delete Account & Data",
-                                subtitle = "Permanently purge records & profile",
-                                badgeText = "Permanent",
+                                title = stringResource(R.string.drawer_delete_title),
+                                subtitle = stringResource(R.string.drawer_delete_sub),
+                                badgeText = stringResource(R.string.drawer_delete_badge),
                                 badgeColor = RedDanger,
                                 onClick = {
                                     onDismiss()

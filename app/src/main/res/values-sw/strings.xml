@@ -43,4 +43,44 @@
     <string name="legal_body_your_rights">Unabaki mmiliki wa data yako. Unaweza kupakua nakala ya JSON ya kila kitu tunachoshikilia kukuhusu, na unaweza kufuta akaunti yako, kutoka skrini hii wakati wowote. Ufutaji huondoa kumbukumbu zako, picha zako na ujumbe wako. Kumbukumbu za malipo, uthibitisho wa utambulisho na idhini huhifadhiwa kwa muda unaohitajika na sheria — hadi miaka saba — kisha hufutwa; ufutaji wako utakapokamilika tutakuambia hasa ni aina gani zilihifadhiwa na kwa nini.</string>
     <string name="legal_title_consent_here">5. Idhini Unayotoa Hapa</string>
     <string name="legal_body_consent_here">Kukubali hapa chini kunarekodi makubaliano yako na Masharti, Sera hii ya Faragha na uchakataji ulioelezwa hapo juu, kwenye seva zetu, dhidi ya toleo la sera %1$s, pamoja na muda uliokubali. Nakala inabaki kusomeka kwako. Unaweza kuiondoa wakati wowote; kumbukumbu ya ulichokubali, na ulipoondoa, huhifadhiwa ili makubaliano yabaki yakiweza kuthibitishwa.</string>
+
+    <!-- DRAFT: written for this round, NOT reviewed by a native speaker, same caveat as the rest of
+         this file. R12-P2-01: drawer labels. -->
+
+    <string name="drawer_wallet_title">Pochi ya MoMo na Escrow</string>
+    <string name="drawer_wallet_sub_auth">Kiasi hakipatikani hadi upatanisho ukamilike</string>
+    <string name="drawer_wallet_sub_guest">Ingia ili kuona taarifa za pochi</string>
+    <string name="drawer_wallet_badge">Haipatikani</string>
+    <string name="drawer_profile_title">Picha ya Wasifu na Mawasiliano ya Akiba</string>
+    <string name="drawer_profile_sub_auth">Sasisha picha, namba ya akiba na wasifu</string>
+    <string name="drawer_profile_sub_guest">Ingia ili kuhariri wasifu wako</string>
+    <string name="drawer_history_title">Historia ya Kazi na Risiti za Vifaa</string>
+    <string name="drawer_history_sub">Tazama mikataba ya zamani na risiti zilizopakiwa</string>
+    <string name="drawer_kyc_title">Kitambulisho cha Kitaifa na Uthibitisho</string>
+    <string name="drawer_kyc_sub_status">Hali ya KYC: %1$s</string>
+    <string name="drawer_kyc_sub_guest">Hatua inahitajika kufungua taarifa za mawasiliano</string>
+    <string name="drawer_kyc_badge_verified">Imethibitishwa</string>
+    <string name="drawer_kyc_badge_pending">Inasubiri</string>
+    <string name="drawer_kyc_badge_guest">Mgeni</string>
+    <string name="drawer_safety_title">Uaminifu, Usalama na SOS ya Dharura</string>
+    <string name="drawer_safety_sub">Usuluhishi wa migogoro na tahadhari za hofu kwa kazi</string>
+    <string name="drawer_admin_title">Foleni ya Uthibitisho wa Msimamizi</string>
+    <string name="drawer_admin_sub_count">Maombi %1$d yanasubiri ukaguzi</string>
+    <string name="drawer_admin_sub_empty">Foleni imefunguliwa — hakuna linalosubiri ukaguzi</string>
+    <string name="drawer_admin_sub_locked">Ufikiaji wa mwendeshaji umefungwa</string>
+    <string name="drawer_admin_badge_open">Mwendeshaji</string>
+    <string name="drawer_admin_badge_locked">Imefungwa</string>
+    <string name="drawer_dispute_title">Usuluhishi wa Migogoro</string>
+    <string name="drawer_dispute_sub">Kagua migogoro, ushahidi na maazimio yaliyotolewa</string>
+    <string name="drawer_desk_title">Dawati la Usalama</string>
+    <string name="drawer_desk_sub">Panga ripoti za usalama, udanganyifu na unyanyasaji kwa muda wao</string>
+    <string name="drawer_backup_title">Uhamishaji wa Data na Nakala Rudufu</string>
+    <string name="drawer_backup_sub">Hamisha hifadhidata kwa muundo huria wa JSON (GDPR)</string>
+    <string name="drawer_privacy_title">Sera ya Faragha na Masharti</string>
+    <string name="drawer_privacy_sub">Utunzaji wa data, escrow ya MoMo na miongozo ya usalama</string>
+    <string name="drawer_google_title">Unganisha Kuingia kwa Google</string>
+    <string name="drawer_google_sub">Tumia Google kuingia katika akaunti hii hii</string>
+    <string name="drawer_delete_title">Futa Akaunti na Data</string>
+    <string name="drawer_delete_sub">Ondoa kumbukumbu na wasifu kabisa</string>
+    <string name="drawer_delete_badge">Ya kudumu</string>
 </resources>
