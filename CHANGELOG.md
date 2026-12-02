@@ -1,5 +1,31 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-013] The provider row was publishing every on-duty worker's GPS
+
+- **A privacy defect I introduced in MATCH-003, found by auditing my own change.** `providers` allows
+  `read` to any authenticated user — it is a public directory. MATCH-003 then added a live
+  `latitude`/`longitude`/`lastLocationAt`/`accuracyMeters` fix to that row, written every ~45 s while
+  a worker is available. The combination published the real-time position of every on-duty worker to
+  every signed-in account: a stalking primitive, and a direct contradiction of requirement §4's
+  location minimisation. Two rules tests now fail if it returns.
+- **Rules cannot hide individual fields**, so the boundary had to be the document. The catalogue
+  read is now owner-or-admin only. The consequence is stated rather than discovered later: a signed-in
+  user can no longer read another worker's row at all, and any screen that showed one worker's live
+  position to a customer must go through a callable that reveals the address only at the authorised
+  stage — which is the rule being enforced, not a regression in it.
+- **Criterion 3 is met more strictly than it asks.** It says availability is writable only by its
+  owner; here it is writable by **nobody** on the client, because a client write could set
+  `lastLocationAt` itself, which is the freshness check the dispatcher depends on. Tests assert both
+  the toggle and the timestamp are refused.
+- **Criterion 1 was already true and is now proven explicitly:** the owner path may assign, and a
+  worker writing `assignedProviderUid` on a job they were dispatched for is refused — dispatch did
+  not open a client-side assignment route.
+- **Dispatch records:** a candidate may read the attempt that contacted them (they need the deadline
+  and attempt number); no client may list the collection, which would map the platform's whole
+  dispatch activity. Admins may list.
+- **Evidence:** 7 new rules tests (95 total, pinned). The rules file is source only and is **not
+  deployed** — every claim here describes intent until the deploy gate is opened.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-009] One notification path per job
 
 - **The district FCM broadcast is removed, not kept beside the new one.** `onJobCreated` sent

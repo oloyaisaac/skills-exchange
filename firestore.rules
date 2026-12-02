@@ -531,7 +531,25 @@ service cloud.firestore {
     // session. The synced fields (see FirebaseService.syncProviderToFirestore) contain no
     // phone number, NIN or payout data.
     match /providers/{providerId} {
-      allow read: if isAuthenticated();
+      // MATCH-013 / MATCH-003: the row now carries a LIVE GPS FIX (`latitude`, `longitude`,
+      // `lastLocationAt`, `accuracyMeters`) written by `publishWorkerLocation` while the worker is
+      // available. `allow read: if isAuthenticated()` therefore published the real-time position of
+      // every on-duty worker to every signed-in account -- a stalking primitive, and a direct
+      // contradiction of the location-minimisation rule in requirement §4.
+      //
+      // Firestore rules cannot hide individual FIELDS from a document read, so the boundary is the
+      // document: the catalogue is public to signed-in users (it is a directory), and the
+      // location-bearing version is readable only by its owner, by an admin, and by the server
+      // (the Admin SDK bypasses these rules, which is how the dispatch sweep reads `geohash`).
+      //
+      // The consequence is deliberate and stated: a signed-in user can no longer read another
+      // worker's row at all. Any screen that showed one worker's live position to a customer must
+      // go through a callable that reveals the address only at the authorised stage -- which is the
+      // privacy rule this change is enforcing, not a regression in it.
+      function isOwnLocationRow() {
+        return isAuthenticated() && request.auth.uid == providerId;
+      }
+      allow read: if isAdmin() || isOwnLocationRow();
       // A provider owns their CATALOGUE row, not the decisions made about them.
       //
       // Both create and update were unguarded beyond "you are this uid", so a worker could write

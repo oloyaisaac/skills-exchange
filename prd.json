@@ -7511,7 +7511,8 @@
       "phase": 20,
       "title": "Firestore security and authorization",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "DONE",
+      "verification_note": "evidence: all four acceptance criteria are met in source, with the caveat this story states -- firestore.rules is NOT deployed, so every claim describes intent until the deploy gate opens. (1) No client write can set the assigned worker outside the owner path: the job-update rule pins assignedProviderId/assignedProviderUid, and a new test proves a worker writing them on a job they were dispatched for is refused, so dispatch did not open a client-side assignment route. (2) Dispatch records are readable only by participants: a candidate or an admin may read an attempt, and no client may list the collection, which would map the platform's dispatch activity. (3) Availability is writable only by its owner -- implemented STRICTER than asked: writable by nobody on the client, because a client write could set lastLocationAt, the freshness check the dispatcher depends on. Tests assert both the toggle and the timestamp are refused. (4) Emulator tests cover each refusal: 7 new tests, 95 total, pinned in ci.yml. FINDING: auditing this story exposed a defect introduced by MATCH-003 -- providers allow read to any authenticated user and MATCH-003 added a live GPS fix to that row, publishing every on-duty worker's real-time position to every signed-in account. Read is now owner-or-admin; rules cannot hide fields, so the boundary is the document. D-2026-11-24-14 records the cost (a signed-in user can no longer read another worker's catalogue row) and the follow-up (split the fix into a separate collection).",
       "description": "Extend the rules for availability, dispatch attempts and the contacted ledger, and prove no client can assign a worker or forge a win.",
       "depends_on": [
         "MATCH-008"

@@ -1269,3 +1269,88 @@ test("dispatch bookkeeping fields on a job are not client-writable either", asyn
     })
   );
 });
+
+// ---- MATCH-013: the location-bearing provider row and the dispatch records -------------------
+
+test("a signed-in user cannot read another worker's live position", async () => {
+  // MATCH-003 put a live GPS fix on this row. `allow read: if isAuthenticated()` therefore
+  // published every on-duty worker's real-time position to every signed-in account -- a stalking
+  // primitive and a contradiction of the location-minimisation rule. Rules cannot hide individual
+  // fields, so the boundary is the document.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "providers", WORKER), {
+      name: "Worker",
+      isAvailable: true,
+      latitude: 0.3476,
+      longitude: 32.5825,
+      geohash: "s8p1",
+      lastLocationAt: Date.now(),
+    });
+  });
+  await assertFails(getDoc(doc(as(OWNER, {}), "providers", WORKER)));
+});
+
+test("a worker can still read their own availability row", async () => {
+  // The worker's own screen shows "you are available, last fix 20 s ago". Losing that would make
+  // the toggle unexplainable.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "providers", WORKER), {
+      name: "Worker",
+      isAvailable: true,
+      latitude: 0.3476,
+      longitude: 32.5825,
+    });
+  });
+  await assertSucceeds(getDoc(doc(as(WORKER, {}), "providers", WORKER)));
+});
+
+test("an admin can still read any provider row", async () => {
+  // Support needs the position to answer "the worker says they were nearby".
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "providers", WORKER)));
+});
+
+test("a client cannot write a worker's availability even as the owner", async () => {
+  // Criterion 3 says "availability is writable only by its owner", and this implementation is
+  // STRICTER: it is writable by nobody on the client. A client write could set `lastLocationAt`
+  // itself, which is the freshness check the whole dispatcher depends on.
+  await assertFails(updateDoc(doc(as(WORKER, {}), "providers", WORKER), { isAvailable: true }));
+  await assertFails(updateDoc(doc(as(WORKER, {}), "providers", WORKER), { lastLocationAt: Date.now() }));
+});
+
+test("a candidate can read the attempt that contacted them", async () => {
+  // They need the deadline and the attempt number to render the opportunity and to accept it.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_j1_1"), {
+      jobId: "j1",
+      attemptNumber: 1,
+      radiusKm: 5,
+      status: "ACTIVE",
+      candidateUids: [WORKER, "other_worker"],
+      contactedUids: [WORKER, "other_worker"],
+      deadline: Date.now() + 25_000,
+    });
+  });
+  await assertSucceeds(getDoc(doc(as(WORKER, {}), "dispatch_attempts", "dispatch_j1_1")));
+});
+
+test("a client cannot list the dispatch collection", async () => {
+  // A listen would map the platform's whole dispatch activity: who is contacted, where, how often.
+  // The rule grants reads of a document the caller is a candidate in; it grants no query.
+  await assertFails(getDocs(collection(as(WORKER, {}), "dispatch_attempts")));
+});
+
+test("an admin may list dispatch attempts", async () => {
+  // Support answers "why was nobody contacted for this job" by querying them.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_j1_1"), {
+      jobId: "j1",
+      attemptNumber: 1,
+      radiusKm: 5,
+      status: "ACTIVE",
+      candidateUids: [WORKER],
+      contactedUids: [WORKER],
+      deadline: Date.now() + 25_000,
+    });
+  });
+  await assertSucceeds(getDocs(collection(as(ADMIN, adminAuth()), "dispatch_attempts")));
+});
