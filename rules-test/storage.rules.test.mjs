@@ -147,6 +147,19 @@ test.beforeEach(async () => {
   await env.clearStorage();
 });
 
+test("CONTROL: an owner-scoped path with no Firestore lookup works at all", async () => {
+  // Decisive diagnostic, kept as a real test because it is one.
+  //
+  // `match /users/{userId}/kyc/**` allows `isOwner(userId)`, which needs no Firestore read. The jobs
+  // rule calls `firestore.get()` through a helper. If THIS passes and the job tests fail, the problem
+  // is the cross-service lookup, not the emulator plumbing or the token. If it fails too, nothing
+  // about Storage works here and the job tests are not measuring the rule at all.
+  const owner = as("owner");
+  await uploadString(ref(owner, `users/${OWNER_UID}/kyc/id.jpg`), BYTES, IMAGE);
+  const bytes = await getBytes(ref(owner, `users/${OWNER_UID}/kyc/id.jpg`));
+  assert.ok(bytes.byteLength > 0);
+});
+
 test("a stranger cannot write evidence into another household's job", async () => {
   // "Only job participants can write", executed. What REM-014 removed was metadata self-assertion:
   // before it, the uploader could name themselves the assigned provider in object metadata and the
