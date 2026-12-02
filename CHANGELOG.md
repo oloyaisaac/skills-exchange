@@ -1,5 +1,32 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-010] The matching screen tells the customer only what the backend knows
+
+- **Three criteria, and the third is where most marketplaces lie.** "States read from the backend, never
+  invented" and "state survives restart" are the same requirement seen twice: `CustomerMatchingStateReader.read`
+  is a pure function of the job document, so a restart is just another read and there is no cache to
+  invalidate. The failure it prevents is a screen that enters "searching" locally and keeps spinning on a
+  job nobody is dispatching.
+- **A job that never enabled dispatch renders as `NotDispatched`, not as searching.** That distinction is
+  the whole of criterion one: a spinner on a job the dispatcher will never see is the app inventing
+  activity.
+- **No fake progress.** The server sends no worker count and no fraction, so the card has nothing to
+  render one from — the spinner is indeterminate because a determinate one would need a total that does
+  not exist. Two guards enforce it: a Kotlin test over the rendered text, and a source check that fails if
+  the card grows a `LinearProgressIndicator` or a `%`.
+- **The outcomes are not collapsed.** "Nobody was available near you", "everyone we asked said no" and
+  "we could not use your location" are three different problems with three different next actions, and
+  `ALL_DECLINED` only became reachable in the previous story. An outcome added by a newer backend renders
+  as a neutral failure rather than as success or as searching.
+- **`ASSIGNED` with no winner uid is surfaced as unknown**, not rendered as searching: the two fields
+  disagree, and the honest state is the one that is visibly wrong rather than the one that looks fine.
+- **One of my own guards survived its first mutation.** It grepped for the string `dispatchOutcome`, which
+  appears in the function signature whether or not the outcome is ever read — a vacuous check. It now
+  requires the normalisation and the branch, and the mutant is caught. Guard mutations on the card and the
+  ViewModel were also verified against the real files.
+- **Evidence:** 14 Kotlin tests, 20 new English/Swahili string pairs with locale parity checked. Not
+  claimed: the Kotlin has not been compiled here — CI must build it and run the tests.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-011] `ALL_DECLINED` was a branch nothing could reach
 
 - **A contacted worker had no way to say no.** They could only wait out the 25-second window, and the

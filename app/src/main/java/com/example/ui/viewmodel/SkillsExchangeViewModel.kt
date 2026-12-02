@@ -49,6 +49,8 @@ import com.example.util.AvailabilityBlockReason
 import com.example.util.AvailabilityPublishing
 import com.example.util.AvailabilityTick
 import com.example.util.CrashSafeReporting
+import com.example.util.CustomerMatchingState
+import com.example.util.CustomerMatchingStateReader
 import com.example.util.CurrencyRegion
 import com.example.util.DeviceLocationResult
 import com.example.util.DistanceUtil
@@ -864,6 +866,39 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             }
         }
     }
+
+    // ---- MATCH-010: the customer's view of matching ----------------------------------------------
+
+    /**
+     * Matching state per job, keyed by job id.
+     *
+     * Keyed rather than a single value because the customer may have several open jobs, and a shared
+     * "current job" slot is how one job's state ends up rendered on another's card.
+     */
+    val matchingStates = MutableStateFlow<Map<String, CustomerMatchingState>>(emptyMap())
+
+    /**
+     * Re-read a job's matching state from Firestore.
+     *
+     * There is no local transition here on purpose: the state is derived from the job document every
+     * time, which is what makes it survive a restart, a process death or a network gap without any
+     * cache to invalidate. `read()` is pure and tested; this only fetches.
+     */
+    fun refreshMatchingState(jobId: String) {
+        viewModelScope.launch {
+            val job = firebaseService.loadJobMatchingSnapshot(jobId) ?: return@launch
+            val state = CustomerMatchingStateReader.read(
+                status = job.status,
+                assignedProviderUid = job.assignedProviderUid,
+                assignedProviderName = job.assignedProviderName,
+                dispatchEnabled = job.dispatchEnabled,
+                dispatchOutcome = job.dispatchOutcome
+            )
+            matchingStates.value = matchingStates.value + (jobId to state)
+        }
+    }
+
+    fun matchingStateFor(jobId: String): CustomerMatchingState? = matchingStates.value[jobId]
 
     // ---- MATCH-011: opportunity screen ---------------------------------------------------------
 

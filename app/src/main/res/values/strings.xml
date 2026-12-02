@@ -104,4 +104,23 @@
     <string name="availability_toggle_failed">Could not change availability. Check your connection and try again.</string>
     <string name="availability_switch_on_description">You are available for work. Tap to stop being matched.</string>
     <string name="availability_switch_off_description">You are not available for work. Tap to start being matched.</string>
+    <string name="matching_searching">Looking for workers near you</string>
+    <string name="matching_searching_hint">We will let you know as soon as someone accepts. You can cancel while we are looking.</string>
+    <string name="matching_not_dispatched">This job is not being matched to workers</string>
+    <string name="matching_not_dispatched_hint">Turn on matching to have workers near you contacted.</string>
+    <string name="matching_assigned">A worker accepted your job</string>
+    <string name="matching_cancelled">You cancelled this job</string>
+    <string name="matching_expired">This job expired before anyone accepted</string>
+    <string name="matching_no_workers">Nobody was available near you</string>
+    <string name="matching_no_workers_hint">No available worker was found nearby. Try again later or widen the area.</string>
+    <string name="matching_all_declined">Everyone we asked said no</string>
+    <string name="matching_all_declined_hint">Workers saw your job and declined it. Adding more detail or adjusting the price may help.</string>
+    <string name="matching_all_timed_out">Nobody answered in time</string>
+    <string name="matching_all_timed_out_hint">Workers were contacted but did not respond in time. It is worth trying again.</string>
+    <string name="matching_radii_exhausted">No workers found in any nearby area</string>
+    <string name="matching_attempts_exhausted">We stopped looking after several rounds</string>
+    <string name="matching_no_location">We could not use your location</string>
+    <string name="matching_no_location_hint">Set your area on the job so we can find workers near it.</string>
+    <string name="matching_error">Matching stopped unexpectedly</string>
+    <string name="matching_error_hint">Something went wrong while looking for workers. Post the job again or contact support.</string>
 </resources>

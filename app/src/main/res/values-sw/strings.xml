@@ -90,4 +90,23 @@
     <string name="availability_toggle_failed">Imeshindikana kubadilisha upatikanaji. Angalia muunganisho wako na ujaribu tena.</string>
     <string name="availability_switch_on_description">Upo tayari kwa kazi. Gusa ili uache kupokea kazi.</string>
     <string name="availability_switch_off_description">Hupo tayari kwa kazi. Gusa ili uanze kupokea kazi.</string>
+    <string name="matching_searching">Tunatafuta wafanyakazi karibu nawe</string>
+    <string name="matching_searching_hint">Tutakujulisha mara mtu anapokubali. Unaweza kughairi wakati tunatafuta.</string>
+    <string name="matching_not_dispatched">Kazi hii haitafutwi wafanyakazi</string>
+    <string name="matching_not_dispatched_hint">Washa utafutaji ili wafanyakazi karibu nawe wawasiliane nawe.</string>
+    <string name="matching_assigned">Mfanyakazi amekubali kazi yako</string>
+    <string name="matching_cancelled">Umeghairi kazi hii</string>
+    <string name="matching_expired">Kazi hii ilimalizika kabla mtu yeyote kukubali</string>
+    <string name="matching_no_workers">Hakuna mtu aliyekuwa tayari karibu nawe</string>
+    <string name="matching_no_workers_hint">Hakuna mfanyakazi tayari aliyepatikana karibu. Jaribu tena baadaye au panua eneo.</string>
+    <string name="matching_all_declined">Kila mtu tuliyemuuliza alikataa</string>
+    <string name="matching_all_declined_hint">Wafanyakazi waliona kazi yako na kuikataa. Kuongeza maelezo au kurekebisha bei kunaweza kusaidia.</string>
+    <string name="matching_all_timed_out">Hakuna aliyelijibu kwa wakati</string>
+    <string name="matching_all_timed_out_hint">Wafanyakazi waliwasiliana nao lakini hawakujibu kwa wakati. Inafaa kujaribu tena.</string>
+    <string name="matching_radii_exhausted">Hakuna wafanyakazi waliopatikana katika maeneo yoyote ya karibu</string>
+    <string name="matching_attempts_exhausted">Tuliacha kutafuta baada ya raundi kadhaa</string>
+    <string name="matching_no_location">Hatukuweza kutumia mahali ulipo</string>
+    <string name="matching_no_location_hint">Weka eneo lako kwenye kazi ili tupate wafanyakazi karibu nalo.</string>
+    <string name="matching_error">Utafutaji ulisimama bila kutarajiwa</string>
+    <string name="matching_error_hint">Kuna hitilafu wakati wa kutafuta wafanyakazi. Tuma kazi tena au wasiliana na msaada.</string>
 </resources>

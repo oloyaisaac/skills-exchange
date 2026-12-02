@@ -62,6 +62,21 @@ private const val CHAT_STREAM_LIMIT = 200L
  * is not read -- who else was contacted is not information a worker needs, and returning it would
  * mean the rules granting the whole document.
  */
+/**
+ * MATCH-010: the job fields that decide what the customer is shown, and nothing else.
+ *
+ * Deliberately not the whole job document: the fewer fields the matching screen reads, the fewer can
+ * be stale, and every field here is one the backend writes.
+ */
+data class JobMatchingSnapshot(
+    val jobId: String,
+    val status: String?,
+    val assignedProviderUid: String?,
+    val assignedProviderName: String?,
+    val dispatchEnabled: Boolean,
+    val dispatchOutcome: String?
+)
+
 data class DispatchAttemptView(
     val jobId: String,
     val attemptNumber: Int,
@@ -523,6 +538,35 @@ class FirebaseService(private val context: Context? = null) {
      * list is not read here -- knowing who else was contacted is not something a worker needs, and
      * the rules would have to grant it to the whole document to return it.
      */
+    /**
+     * MATCH-010: read the matching-relevant fields of one job.
+     *
+     * One document read. Returns null when the job is gone or Firestore is unavailable, which the
+     * caller treats as "nothing to show" rather than inventing a state.
+     */
+    suspend fun loadJobMatchingSnapshot(jobId: String): JobMatchingSnapshot? {
+        return try {
+            val store = firestore ?: return null
+            val doc = store.collection("jobs").document(jobId).get().await()
+            if (!doc.exists()) return null
+            JobMatchingSnapshot(
+                jobId = jobId,
+                status = doc.getString("status"),
+                assignedProviderUid = doc.getString("assignedProviderUid"),
+                assignedProviderName = doc.getString("assignedProviderName"),
+                // Only an explicit `true` counts: a missing field means dispatch was never enabled,
+                // and treating that as enabled is how a spinner appears on a job nobody is chasing.
+                dispatchEnabled = doc.getBoolean("dispatchEnabled") == true,
+                dispatchOutcome = doc.getString("dispatchOutcome")
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "loadJobMatchingSnapshot failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
     suspend fun loadDispatchAttempt(jobId: String, attemptNumber: Int): DispatchAttemptView? {
         return try {
             // `firestore` is nullable here (the service is constructible without Firebase for tests),
