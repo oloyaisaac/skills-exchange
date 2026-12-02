@@ -59,6 +59,7 @@ import com.example.util.DistrictVocabulary
 import com.example.util.LocalIds
 import com.example.util.LocationCapability
 import com.example.util.LocationHelper
+import com.example.util.MobileTab
 import com.example.util.OpportunityPresentation
 import com.example.util.OpportunityState
 import com.example.util.ProfileValidators
@@ -209,7 +210,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val gpsLocationState = MutableStateFlow(GpsLocationState())
 
     val userRoleMode = MutableStateFlow("Hire a Neighbor") // "Hire a Neighbor" vs "Offer Skills"
-    val activeMobileTab = MutableStateFlow("List") // "List", "Map", "Jobs"
+    // REM-003: was a String whose valid values lived in a trailing comment. See [MobileTab].
+    val activeMobileTab = MutableStateFlow<MobileTab>(MobileTab.default)
     val themeMode = MutableStateFlow("LIGHT") // "LIGHT", "DARK", "SYSTEM"
     val isNavigationDrawerOpen = MutableStateFlow(false)
     val isWorkerOnline = MutableStateFlow(true)
@@ -1150,7 +1152,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         stopAvailabilityPublisher()
     }
 
-    fun setMobileTab(tab: String) {
+    /** Select a destination; takes the type, so a caller cannot pass a name that matches no tab. */
+    fun setMobileTab(tab: MobileTab) {
         activeMobileTab.value = tab
     }
 

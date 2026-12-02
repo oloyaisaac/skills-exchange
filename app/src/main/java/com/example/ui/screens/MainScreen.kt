@@ -38,7 +38,11 @@ import com.example.util.LocationHelper
 import com.example.util.NetworkConnectivityObserver
 import com.example.util.NotificationRouting
 import com.example.util.NotificationTarget
+import com.example.util.MobileTab
 import com.example.util.SystemNotificationHelper
+
+/** MAP-001: the destinations that own the map pane, so the answer cannot drift from the `when`s. */
+private val MAP_TABS = setOf(MobileTab.Providers, MobileTab.Map)
 
 @Composable
 fun MainScreen(
@@ -347,21 +351,18 @@ fun MainScreen(
                     horizontalArrangement = Arrangement.SpaceAround,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val mobileTabs = listOf(
-                        Triple("List", Icons.Outlined.ListAlt, "Providers"),
-                        Triple("Map", Icons.Outlined.Map, "Map View"),
-                        Triple("Jobs", Icons.Outlined.WorkOutline, "Job Status")
-                    )
-
-                    mobileTabs.forEach { (tabId, icon, label) ->
-                        val isSelected = activeMobileTab == tabId
+                    // REM-003: from the typed set, so the bar cannot offer a destination the
+                    // rendering `when` does not handle, or the reverse.
+                    MobileTab.entries.forEach { tab ->
+                        val label = tab.label
+                        val isSelected = activeMobileTab == tab
                         IconButton(
-                            onClick = { viewModel.setMobileTab(tabId) },
+                            onClick = { viewModel.setMobileTab(tab) },
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(
-                                    imageVector = icon,
+                                    imageVector = tab.icon,
                                     contentDescription = label,
                                     tint = if (isSelected) SignalBlue else Slate400,
                                     modifier = Modifier.size(18.dp)
@@ -488,7 +489,7 @@ fun MainScreen(
                                 .background(Slate50)
                         ) {
                             when (activeMobileTab) {
-                                "Jobs" -> {
+                                MobileTab.Jobs -> {
                             val jobTransitionError by viewModel.jobTransitionError.collectAsStateWithLifecycle()
                             JobPipelineKanban(
                                 jobs = jobs,
@@ -511,7 +512,7 @@ fun MainScreen(
                                 onCancelTask = { job, reason -> viewModel.cancelJob(job.id, reason) }
                             )
                                 }
-                                else -> {
+                                MobileTab.Providers, MobileTab.Map -> {
                                     ProviderListContent(
                                         providers = providers,
                                         onViewProfile = { viewModel.selectProvider(it) },
@@ -525,9 +526,8 @@ fun MainScreen(
 
                         VerticalDivider(thickness = 1.dp, color = Slate300)
 
-                        // MAP-001: Lazy Load Google Maps — Only load map for provider discovery ("List" or "Map" tab)
-                        // Do not load map for "Jobs" (job pipeline) views
-                        if (activeMobileTab == "List" || activeMobileTab == "Map") {
+                        // MAP-001/REM-003: typed set, not `== "List" || == "Map"`.
+                        if (activeMobileTab in MAP_TABS) {
                             InteractiveMapView(
                                 providers = providers,
                                 selectedProvider = selectedProvider,
@@ -550,7 +550,7 @@ fun MainScreen(
                 } else {
                     // Mobile View: Displays content based on activeMobileTab
                     when (activeMobileTab) {
-                        "Map" -> {
+                        MobileTab.Map -> {
                             InteractiveMapView(
                                 providers = providers,
                                 selectedProvider = selectedProvider,
@@ -559,7 +559,7 @@ fun MainScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        "Jobs" -> {
+                        MobileTab.Jobs -> {
                             val mobileJobTransitionError by viewModel.jobTransitionError.collectAsStateWithLifecycle()
                             JobPipelineKanban(
                                 jobs = jobs,
@@ -579,7 +579,7 @@ fun MainScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        else -> {
+                        MobileTab.Providers -> {
                             ProviderListContent(
                                 providers = providers,
                                 onViewProfile = { viewModel.selectProvider(it) },
