@@ -1729,3 +1729,28 @@ sender.
 **Consequences.** The matcher cannot tune FCM options (priority, TTL) per notification without
 touching the shared helper. Accepted: `high` priority is already correct for an opportunity with a
 25-second window.
+
+## D-2026-11-24-14 — The provider document is owner-or-admin readable, because it now holds a live fix
+
+**Context.** `providers` is a directory: `allow read: if isAuthenticated()` was correct while it held
+a name, a category and a rate. MATCH-003 added `latitude`, `longitude`, `lastLocationAt` and
+`accuracyMeters`, written every ~45 s while a worker is available.
+
+**Decision.** Read is restricted to the row's owner and admins. The server is unaffected (the Admin
+SDK bypasses rules), so discovery still works.
+
+**Why not a field-level allowlist.** Firestore rules cannot hide individual fields from a document
+read. There is no way to say "everything except the coordinates". The alternatives were (a) move the
+fix to a separate collection, (b) restrict the document, or (c) leave it and accept the exposure.
+(a) is the right long-term shape and is recorded as the follow-up; (b) is what ships now because it is
+a rule change with no schema migration and no client refactor.
+
+**The cost, stated plainly.** A signed-in user can no longer read another worker's catalogue row.
+Any screen that listed providers across accounts will get permission-denied and must move to a
+callable. There is no such screen in the current app — the two client reads are both self-reads — so
+this is a latent break rather than a live one, but it is the constraint any provider-browsing feature
+must be built against.
+
+**Follow-up (not done).** Split the fix into `worker_locations/{uid}`, readable only by its owner and
+by the server, and return the directory to authenticated read. That is a better boundary than
+hiding a whole document, and it is the design the next change to provider discovery should adopt.

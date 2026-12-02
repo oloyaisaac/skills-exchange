@@ -14,7 +14,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `cd functions && npm test` | **578** in 46 files | local + CI (`Backend build and tests`), count pinned to 578 in CI | yes |
 | Backend coverage floor | same files | `npm run test:coverage` | 578 | CI, same job | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **83** | CI (`Backend handler tests`), count pinned to 83 in CI | yes |
-| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **88** | CI (`Firestore rules tests`), count pinned to 88 in CI | yes |
+| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **95** | CI (`Firestore rules tests`), count pinned to 95 in CI | yes |
 | Storage rules | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
 | Android JVM + Robolectric + Compose | `app/src/test` (91 files) | `./gradlew :app:testDebugUnitTest` | measured per run (no pinned count) | CI (`Compile and unit tests`) | yes |
 | Android coverage | `:app:jacocoTestReport` / `:app:jacocoTestCoverageVerification` | `./gradlew :app:jacocoTestReport :app:jacocoTestCoverageVerification` | measured per run | CI, uploaded as `android-coverage` | yes (floor) |
@@ -45,7 +45,7 @@ A gate is a command that fails the pull request. The following are blocking toda
    identical pass count, and `npm run test:coverage` against the floors in §3.
 2. `functions-handlers`: the 50 handler tests on the Firestore emulator; the step asserts
    `# pass 50` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
-3. `rules`: 88 emulator tests asserted `# tests 88`, `# pass 88` and `# fail 0`, plus the static
+3. `rules`: 95 emulator tests asserted `# tests 95`, `# pass 95` and `# fail 0`, plus the static
    Storage-rules check. The count is pinned twice because the suite prints it twice; both pins are
    checked, because a guard that reads one of two tripwires cannot be right about the pair.
 4. `android`: `:app:compileDebugKotlin`, `:app:testDebugUnitTest`, then
