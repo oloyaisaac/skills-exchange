@@ -204,7 +204,9 @@ object GuarantorValidators {
         "guarantor_${workerId}_${ProfileValidators.normalizePhoneDigits(phoneNumber)}"
 
     /**
-     * Log scrubbing: masks every run of 5+ digits (NIN numbers, contact numbers).
+     * Log scrubbing: masks digit runs that identify a person — both consecutive (5+ digits, the NIN
+     * case) and grouped (`+256 772 198 420`, four runs of three, which the consecutive rule alone
+     * misses entirely).
      *
      * What this does NOT do, stated here because the previous version of this comment claimed it did:
      * it is not applied automatically, so it cannot stop an identifier reaching logcat. Two of this
@@ -218,8 +220,13 @@ object GuarantorValidators {
      * field and no grep can see it. Crashlytics uploads uncaught exception messages verbatim, which
      * would make this a leak rather than a log line. See `audit/REVIEWER_30.md` §6 item 3.
      */
-    fun scrubIdentifiers(text: String): String =
-        Regex("\\d{5,}").replace(text) { "[scrubbed]" }
+    fun scrubIdentifiers(text: String): String {
+        // Grouped runs first: `+256 772 198 420` is four runs of three digits and the 5+ rule below
+        // misses it entirely. This was a real hole — the crash-report helper had to work around it
+        // before the fix landed here, and the two original call sites never had the workaround.
+        val grouped = Regex("""\+?\d[\d \-]{6,}\d""").replace(text) { "[scrubbed]" }
+        return Regex("\\d{5,}").replace(grouped) { "[scrubbed]" }
+    }
 
     /**
      * Masked display form of an identifier for listings: keeps at most the last two
