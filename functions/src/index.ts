@@ -238,6 +238,8 @@ import {
 import { MAX_CELLS } from "./matching/geohash";
 import { runDispatchTick, type DispatchPorts } from "./matching/dispatchRunner";
 import { attemptDocumentId, toEpochMs, type AttemptDocument } from "./matching/persistence";
+import { deserializeDispatchState } from "./matching/persistence";
+import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
 import { resolveConfig, type DispatchConfig, type DispatchOutcome } from "./matching/dispatch";
 
 admin.initializeApp();
@@ -5712,3 +5714,129 @@ export const sweepDispatchWindows = functions
     );
     return null;
   });
+
+// ============ MATCH-008: secure atomic job acceptance ============
+//
+// The decision is `decideAcceptance` (pure, unit-tested). This section is the transaction that makes
+// "exactly one winner" true: the job, the attempt and the acceptance record are read and written
+// together, so two workers accepting in the same millisecond cannot both see an unassigned job.
+//
+// The write is deliberately the same field set `Daos.assignProvider` uses. A second assignment
+// mechanism is the thing the brief forbids most explicitly, and every screen already reads these.
+
+export const acceptDispatch = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Authentication required to accept a job.");
+  }
+  // The worker identity comes from the auth context, never from the payload. A caller naming itself
+  // is the one thing a race must not allow.
+  const workerUid = context.auth.uid;
+  const jobId = String((data ?? {}).jobId || "").trim();
+  const attemptNumber = Number((data ?? {}).attemptNumber);
+
+  if (!jobId) throw new functions.https.HttpsError("invalid-argument", "jobId is required.");
+  if (!Number.isInteger(attemptNumber) || attemptNumber < 1) {
+    throw new functions.https.HttpsError("invalid-argument", "attemptNumber must be a positive integer.");
+  }
+
+  const jobRef = db.collection("jobs").doc(jobId);
+  const attemptRef = db.collection("dispatch_attempts").doc(attemptDocumentId(jobId, attemptNumber));
+
+  const result = await db.runTransaction(async (tx) => {
+    // Both reads happen INSIDE the transaction. Reading the job outside it and writing inside would
+    // reintroduce the race the transaction exists to close.
+    const [jobSnap, attemptSnap] = await Promise.all([tx.get(jobRef), tx.get(attemptRef)]);
+
+    if (!jobSnap.exists) {
+      return { kind: "REFUSED" as const, reason: "JOB_NOT_FOUND", detail: "this job no longer exists" };
+    }
+    const jobData = jobSnap.data() ?? {};
+
+    // The attempt list is rebuilt from the single attempt this acceptance names plus the ledger the
+    // job already carries. A full subcollection read inside a transaction is not possible, and the
+    // pure decision only needs the attempt being accepted -- which is the one the client named and
+    // the one whose id we just read in the same snapshot.
+    const attempts: Record<string, unknown>[] = [];
+    if (attemptSnap.exists) attempts.push({ id: attemptSnap.id, ...(attemptSnap.data() ?? {}) });
+
+    const state = deserializeDispatchState(jobId, attempts, {
+      fallbackStartedAt: toEpochMs(jobData.createdAt) ?? Date.now(),
+    });
+
+    const decision = decideAcceptance({
+      job: {
+        status: String(jobData.status ?? ""),
+        assignedProviderId: (jobData.assignedProviderId as string | null) ?? null,
+        assignedProviderUid: (jobData.assignedProviderUid as string | null) ?? null,
+      },
+      state,
+      workerUid,
+      attemptNumber,
+      now: Date.now(),
+    });
+
+    if (decision.kind === "REFUSED") {
+      return { kind: "REFUSED" as const, reason: decision.reason, detail: decision.detail };
+    }
+    if (decision.kind === "ALREADY_WON") {
+      // A retry that must converge on the same answer. No write: the state is already correct.
+      return { kind: "ALREADY_WON" as const, workerUid: decision.workerUid };
+    }
+
+    const winner = decision.assignment.assignedProviderUid;
+    const filled = filledAttempt(state, winner);
+
+    // Both writes are in the SAME transaction, so a job assigned without its attempt closed (or the
+    // reverse) cannot be observed by a later reader or by the sweep.
+    tx.update(jobRef, {
+      ...decision.assignment,
+      // The display name comes from the provider row the dispatcher already read, so the customer's
+      // job card shows a name without a second client round trip.
+      assignedAt: admin.firestore.FieldValue.serverTimestamp(),
+      dispatchOutcome: "ASSIGNED",
+      dispatchOutcomeAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    if (filled && attemptSnap.exists) {
+      tx.update(attemptRef, {
+        status: "FILLED",
+        winnerUid: winner,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    return {
+      kind: "ACCEPT" as const,
+      winnerUid: winner,
+      attemptNumber: filled?.attempt.attemptNumber ?? attemptNumber,
+      losers: filled ? losersToNotify(filled.attempt, winner) : [],
+    };
+  });
+
+  if (result.kind === "REFUSED") {
+    // `already-exists` maps to a race the worker lost, which the client renders as "someone else
+    // took it" rather than as a network error the user retries forever.
+    const code =
+      result.reason === "JOB_ALREADY_ASSIGNED" || result.reason === "ATTEMPT_CLOSED"
+        ? "already-exists"
+        : result.reason === "WINDOW_EXPIRED"
+          ? "deadline-exceeded"
+          : "failed-precondition";
+    throw new functions.https.HttpsError(code, result.detail);
+  }
+
+  if (result.kind === "ALREADY_WON") {
+    return { success: true, assigned: true, alreadyWon: true, workerUid: result.workerUid };
+  }
+
+  return {
+    success: true,
+    assigned: true,
+    alreadyWon: false,
+    workerUid: result.winnerUid,
+    attemptNumber: result.attemptNumber,
+    // MATCH-009 delivers these. Returned so the caller can log them now and so the delivery path
+    // uses the same list the transaction closed against.
+    losersToNotify: result.losers,
+  };
+});

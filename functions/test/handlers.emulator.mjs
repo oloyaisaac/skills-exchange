@@ -47,6 +47,7 @@ const {
   reportWorkerLocationFailure,
   getWorkerAvailability,
   sweepDispatchWindows,
+  acceptDispatch,
 } = await import("../lib/index.js");
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
@@ -86,7 +87,24 @@ const callable = {
   locationFailure: ft.wrap(reportWorkerLocationFailure),
   availability: ft.wrap(getWorkerAvailability),
   dispatchSweep: ft.wrap(sweepDispatchWindows),
+  accept: ft.wrap(acceptDispatch),
 };
+
+/** An ACTIVE attempt that contacted exactly `uids`, with a deadline `windowMs` from now. */
+async function seedAttempt(uids, { windowMs = 25_000, jobId = "job_dispatch", attemptNumber = 1 } = {}) {
+  await db.collection("dispatch_attempts").doc(`dispatch_${jobId}_${attemptNumber}`).set({
+    jobId,
+    attemptNumber,
+    radiusKm: 5,
+    status: "ACTIVE",
+    candidateUids: uids,
+    contactedUids: uids,
+    deadline: admin.firestore.Timestamp.fromMillis(Date.now() + windowMs),
+    createdAt: admin.firestore.Timestamp.fromMillis(Date.now() - 1000),
+    winnerUid: null,
+    failureReason: null,
+  });
+}
 
 /**
  * MATCH-007: a job the dispatcher may act on.
@@ -1489,4 +1507,143 @@ test("a job with no eligible workers records the outcome on the job", async () =
 
   const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
   assert.ok(job.dispatchOutcome, "a stop reason is recorded where the customer can see it");
+});
+
+// ============ MATCH-008: atomic acceptance ============
+
+test("a contacted worker wins and the job carries the owner-hire field set", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  const result = await callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+  assert.equal(result.assigned, true);
+
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  // Exactly the fields Daos.assignProvider writes, so every existing screen reads a job it knows.
+  assert.equal(job.assignedProviderId, "w1");
+  assert.equal(job.assignedProviderUid, "w1");
+  assert.equal(job.status, "ACCEPTED_FUNDED");
+  assert.equal(job.escrowStatus, "DEPOSIT_PROMPTED");
+
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.equal(attempt.status, "FILLED", "the attempt is closed in the same transaction");
+  assert.equal(attempt.winnerUid, "w1");
+});
+
+test("two workers accepting at the same moment produce exactly one winner", async () => {
+  // The race the story exists for. Both calls are in flight before either writes.
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  const outcomes = await Promise.allSettled([
+    callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } }),
+    callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w2", token: {} } }),
+  ]);
+
+  const fulfilled = outcomes.filter((o) => o.status === "fulfilled");
+  const rejected = outcomes.filter((o) => o.status === "rejected");
+  assert.equal(fulfilled.length, 1, "exactly one acceptance succeeds");
+  assert.equal(rejected.length, 1, "the other is refused, not silently ignored");
+
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  const winner = job.assignedProviderUid;
+  assert.ok(["w1", "w2"].includes(winner));
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.equal(attempt.winnerUid, winner, "the job and the attempt agree on who won");
+});
+
+test("the winner's retry converges instead of double-assigning", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1"]);
+
+  await callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+  const retry = await callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+
+  assert.equal(retry.alreadyWon, true);
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  assert.equal(job.assignedProviderUid, "w1");
+});
+
+test("a loser's retry stays refused", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+  await callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+
+  await assert.rejects(
+    callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w2", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "already-exists");
+      return true;
+    }
+  );
+});
+
+test("an acceptance after the window is refused", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1"], { windowMs: -1000 });
+
+  await assert.rejects(
+    callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "deadline-exceeded");
+      return true;
+    }
+  );
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  assert.equal(job.assignedProviderUid, undefined, "nothing was assigned");
+});
+
+test("a worker who was not contacted cannot accept", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1"]);
+
+  await assert.rejects(
+    callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "stranger", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    }
+  );
+});
+
+test("a cancelled job cannot be accepted", async () => {
+  await reset();
+  await seedDispatchJob({ status: "CANCELLED" });
+  await seedAttempt(["w1"]);
+
+  await assert.rejects(
+    callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    }
+  );
+});
+
+test("the client cannot name itself as the winner", async () => {
+  // The identity comes from the auth context. A payload naming another uid must be ignored.
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  const result = await callable.accept(
+    { jobId: "job_dispatch", attemptNumber: 1, workerUid: "w1" },
+    { auth: { uid: "w2", token: {} } }
+  );
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  assert.equal(job.assignedProviderUid, "w2", "the authenticated caller wins, not the claimed uid");
+  assert.equal(result.workerUid, "w2");
+});
+
+test("acceptance requires authentication", async () => {
+  await assert.rejects(callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, {}), (error) => {
+    assert.equal(error.code, "unauthenticated");
+    return true;
+  });
 });
