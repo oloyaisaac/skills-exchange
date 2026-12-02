@@ -1687,3 +1687,45 @@ rules and the state machine did not recognise. The canonical value is used, as
 **Consequences.** A worker who wins but whose attempt was closed a moment earlier still gets
 `ALREADY_WON` rather than an error: the assignment is the fact that matters, and reporting a lost
 race that was actually won is worse than an idempotent success.
+
+## D-2026-11-24-12 — One FCM path per job; SMS remains a channel, not a path
+
+**Context.** `onJobCreated` broadcast "New job near you" to a district FCM topic and also sent SMS to
+opt-in phone numbers. MATCH-009 requires that only one notification path exist per job, and says it
+"replaces the district-topic broadcast in `onJobCreated` rather than running beside it".
+
+**Decision.** The district **FCM topic send is removed**. The **SMS send stays**.
+
+**Why the FCM broadcast goes.** It had no radius, no ranking, no acceptance window and left no record
+of who was contacted. Once MATCH-007 exists, leaving it running means every worker in a district gets
+an untargeted push plus a targeted one, and the untargeted one cannot be accepted (there is no
+attempt id) so it is a dead end that looks like a live opportunity.
+
+**Why SMS stays.** It reaches the cheap 2G handsets this market actually runs on, which FCM cannot
+reach at all. That makes it a different *channel* for the same single alert, not a second *path*: it
+carries no attempt id, is bounded by district and explicit `dispatchPhone` opt-in, and its body says
+nothing the push does not. Removing it would disconnect exactly the workers least able to afford a
+smartphone. `selectSmsRecipients` still computes the topic (it is pure and tested); the caller marks
+it unused rather than deleting a function whose collapse behaviour is still correct and may be
+wanted if a topic path ever returns.
+
+**Consequences.** A worker registered for both channels may receive the same alert twice in two
+media. That is accepted; the alternative is dropping SMS for the workers who need it. If push and SMS
+ever diverge in content, that is the signal that a second path has crept back in.
+
+## D-2026-11-24-13 — Delivery reuses `sendUserPush` rather than adding a matcher-specific sender
+
+**Context.** MATCH-009 needs token cleanup for unregistered and invalid tokens. `sendUserPush`
+already does exactly that, per user, with a topic fallback.
+
+**Decision.** Reuse it. The matching module owns the *content* and the *recipient policy*; delivery
+stays in one place.
+
+**Why.** A second FCM sender is a second place for token cleanup to be forgotten, and the existing
+one is already the code path every other notification uses — so its behaviour is exercised by more
+than this feature. The pure `opportunity.ts` builds the payload; `index.ts` hands it to the existing
+sender.
+
+**Consequences.** The matcher cannot tune FCM options (priority, TTL) per notification without
+touching the shared helper. Accepted: `high` priority is already correct for an opportunity with a
+25-second window.

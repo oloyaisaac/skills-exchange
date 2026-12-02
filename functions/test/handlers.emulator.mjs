@@ -1647,3 +1647,49 @@ test("acceptance requires authentication", async () => {
     return true;
   });
 });
+
+// ============ MATCH-009: one notification path, and consent at the boundary ============
+
+test("the dispatch attempts table records who was contacted, which is what delivery reads", async () => {
+  // FCM itself cannot be exercised here (no provider, no device). What CAN be proved is that the
+  // delivery path has the ids the criteria require, because they are on the attempt the sweep wrote.
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w1");
+  await seedAvailableWorker("w2");
+  await callable.dispatchSweep();
+
+  const attempt = (await db.collection("dispatch_attempts").get()).docs[0].data();
+  assert.equal(attempt.jobId, "job_dispatch");
+  assert.equal(typeof attempt.attemptNumber, "number");
+  assert.ok(attempt.candidateUids.length > 0);
+  // The opportunity payload is built from exactly these two values plus the deadline.
+  assert.equal(typeof attempt.deadline.toMillis(), "number");
+});
+
+test("a worker who opted out is never a dispatch recipient", async () => {
+  // MATCH-009's consent boundary: delivery re-checks availability, and the dispatcher already
+  // excluded them -- so they must not appear in candidateUids at all.
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w_in");
+  await seedAvailableWorker("w_out", { isAvailable: false });
+  await callable.dispatchSweep();
+
+  const attempt = (await db.collection("dispatch_attempts").get()).docs[0].data();
+  assert.ok(!attempt.candidateUids.includes("w_out"), "an opted-out worker must not be contacted");
+});
+
+test("accepting closes the attempt so the losers can be told", async () => {
+  // The closing message is built from the attempt that was closed. If the attempt stayed ACTIVE,
+  // the losers would never be identified and would sit waiting for an opportunity that is gone.
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+  await callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.equal(attempt.status, "FILLED");
+  assert.equal(attempt.winnerUid, "w1");
+  assert.deepEqual(attempt.candidateUids.filter((uid) => uid !== attempt.winnerUid), ["w2"]);
+});
