@@ -24,8 +24,11 @@
   appears in the function signature whether or not the outcome is ever read — a vacuous check. It now
   requires the normalisation and the branch, and the mutant is caught. Guard mutations on the card and the
   ViewModel were also verified against the real files.
+- **CI compiled it first time** (run 46909927808 on `024cfd5`), unlike the previous story where I wrote a
+  field that did not exist. The difference was reading the surrounding component and service before
+  writing into them rather than after the compiler complained.
 - **Evidence:** 14 Kotlin tests, 20 new English/Swahili string pairs with locale parity checked. Not
-  claimed: the Kotlin has not been compiled here — CI must build it and run the tests.
+  claimed: no device has rendered this card, and the visual copy has not had a native Swahili review.
 
 ### [2026-11-24] [PROMPT-6 / MATCH-011] `ALL_DECLINED` was a branch nothing could reach
 

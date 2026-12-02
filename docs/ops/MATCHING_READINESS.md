@@ -62,7 +62,7 @@ below is confirmed.
 | Story | State | What is missing |
 |---|---|---|
 | — | — | nothing open in MATCH-003; the client compiles and its tests pass in CI (run 46900248745) |
-| MATCH-010 | VERIFICATION_PENDING | the state reader, the ViewModel binding and the card are written; **the Kotlin has not been compiled here**, so CI must build it and run the 14 new tests |
+| — | — | nothing open in MATCH-010; the client compiles and its 14 new tests pass in CI (run 46909927808) |
 | — | — | nothing open in MATCH-011; the client compiles and its 19 new tests pass in CI (run 46906616684) |
 | MATCH-016 | NOT_STARTED | this document, verified by `scripts/check_matching_readiness_claims.mjs` |
 
