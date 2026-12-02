@@ -223,15 +223,22 @@ interpolates a **named** sensitive field without a masking call fails the build.
 that arrives inside an arbitrary message, which is precisely the crash-report channel. So the honest
 sequence is:
 
-1. Route exception reporting through one helper that scrubs before recording, rather than allowing a
-   reporter to see raw throwables.
+1. ~~Route exception reporting through one helper that scrubs before recording.~~ **DONE** —
+   `CrashSafeReporting.message(e)` added; the 41 `Log` sites that interpolated `e.message` now go
+   through it, and `scripts/check_crash_reporting_scrub.mjs` fails if a new one does not.
 2. Decide what the app may send at all — `scrubIdentifiers` masks digit runs, not names, addresses or
    free-text chat, so the privacy notice has to say what a crash report contains.
 3. Only then add the dependency.
 
 The `scrubIdentifiers` docstring used to claim it stopped identifiers reaching "crash reports [and]
-analytics payloads". It cannot: it is opt-in and used at two call sites. That claim is now corrected in
-the source rather than left as a guarantee the next engineer would rely on.
+analytics payloads". It cannot be, on its own: it is opt-in and was used at two call sites. That claim
+is now corrected in the source rather than left as a guarantee the next engineer would rely on.
+
+**Step 1 changed the count honestly.** Before: 2 of 102 `Log` sites scrubbed. After: 43
+`CrashSafeReporting.message` sites, and 0 unscrubbed exception messages. What did *not* change is the
+limit of the fix — `scrubIdentifiers` masks digit runs, so names, addresses and free-text chat still
+survive it. Steps 2 and 3 remain, and until step 2 is decided, a crash reporter would still send more
+than the privacy notice describes.
 
 ### On the tooling, which was checked rather than assumed
 

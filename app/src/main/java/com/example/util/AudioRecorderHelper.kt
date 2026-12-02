@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
 import android.util.Log
+import com.example.util.CrashSafeReporting
 import java.io.File
 import java.io.FileInputStream
 
@@ -33,7 +34,7 @@ class AudioRecorderHelper(private val context: Context) {
             }
             true
         } catch (e: Exception) {
-            Log.e("AudioRecorderHelper", "Failed to start recording: ${e.message}")
+            Log.e("AudioRecorderHelper", "Failed to start recording: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -65,7 +66,7 @@ class AudioRecorderHelper(private val context: Context) {
             }
         } catch (e: Exception) {
             // stop() throws when the recording was shorter than the encoder's minimum frame.
-            Log.e("AudioRecorderHelper", "Recording could not be stopped cleanly: ${e.message}")
+            Log.e("AudioRecorderHelper", "Recording could not be stopped cleanly: ${CrashSafeReporting.message(e)}")
         } finally {
             mediaRecorder = null
         }
@@ -78,7 +79,7 @@ class AudioRecorderHelper(private val context: Context) {
         return try {
             FileInputStream(file).use { it.readBytes() }
         } catch (e: Exception) {
-            Log.e("AudioRecorderHelper", "Could not read the recording: ${e.message}")
+            Log.e("AudioRecorderHelper", "Could not read the recording: ${CrashSafeReporting.message(e)}")
             null
         } finally {
             file.delete()

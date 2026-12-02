@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.util.CrashSafeReporting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -122,7 +123,7 @@ class MoMoPaymentService {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.e("MoMoPaymentService", "getPayoutStatus failed: ${e.message}")
+            Log.e("MoMoPaymentService", "getPayoutStatus failed: ${CrashSafeReporting.message(e)}")
             null
         }
     }

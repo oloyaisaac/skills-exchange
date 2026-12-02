@@ -12,6 +12,7 @@ import com.example.data.db.ServiceProviderEntity
 import com.example.data.db.SosIncidentEntity
 import com.example.data.db.UserProfileEntity
 import com.example.util.GuarantorValidators
+import com.example.util.CrashSafeReporting
 import com.example.util.JobStatusVocabulary
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseException
@@ -217,7 +218,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "FirebaseApp initialization skipped: ${e.message}")
+            Log.d("FirebaseService", "FirebaseApp initialization skipped: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -255,7 +256,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "FirebaseAuth unavailable: ${e.message}")
+            Log.d("FirebaseService", "FirebaseAuth unavailable: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -266,7 +267,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "FirebaseFirestore unavailable: ${e.message}")
+            Log.d("FirebaseService", "FirebaseFirestore unavailable: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -277,7 +278,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "FirebaseStorage unavailable: ${e.message}")
+            Log.d("FirebaseService", "FirebaseStorage unavailable: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -293,7 +294,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firebase Auth listener init: ${e.message}")
+            Log.d("FirebaseService", "Firebase Auth listener init: ${CrashSafeReporting.message(e)}")
         }
     }
 
@@ -328,7 +329,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Anonymous sign-in: ${e.message}")
+            Log.d("FirebaseService", "Anonymous sign-in: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -342,7 +343,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Sign out error: ${e.message}")
+            Log.d("FirebaseService", "Sign out error: ${CrashSafeReporting.message(e)}")
         }
     }
 
@@ -377,7 +378,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "revokeMyTokens failed: ${e.message}")
+            Log.e("FirebaseService", "revokeMyTokens failed: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -398,7 +399,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Delete user error: ${e.message}")
+            Log.d("FirebaseService", "Delete user error: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -814,7 +815,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Google sign-in error: ${e.message}")
+            Log.d("FirebaseService", "Google sign-in error: ${CrashSafeReporting.message(e)}")
             Result.failure(e)
         }
     }
@@ -886,7 +887,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Send phone verification error: ${e.message}")
+            Log.d("FirebaseService", "Send phone verification error: ${CrashSafeReporting.message(e)}")
             clearPendingPhoneVerification()
             Result.failure(Exception(phoneAuthFailureMessage(e)))
         }
@@ -936,7 +937,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (e: Exception) {
             // A rejected code must never leave a previously signed-in identity looking verified.
             clearPendingPhoneVerification()
-            Log.d("FirebaseService", "Verify phone code error: ${e.message}")
+            Log.d("FirebaseService", "Verify phone code error: ${CrashSafeReporting.message(e)}")
             Result.failure(Exception(phoneAuthFailureMessage(e)))
         }
     }
@@ -1019,7 +1020,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (e: Exception) {
             // Deliberately not silent: a DENIED write means the server state and the local row have
             // diverged, which is the one thing an offline-first sync must not hide.
-            Log.w("FirebaseService", "Firestore sync job REJECTED ${job.id}: ${e.message}")
+            Log.w("FirebaseService", "Firestore sync job REJECTED ${job.id}: ${CrashSafeReporting.message(e)}")
             return false
         }
     }
@@ -1060,7 +1061,7 @@ class FirebaseService(private val context: Context? = null) {
             throw cancelled
         } catch (e: Exception) {
             // AUDIT-R20: not silent -- a denied provider write diverges the account's presence.
-            Log.w("FirebaseService", "Firestore sync provider REJECTED ${provider.id}: ${e.message}")
+            Log.w("FirebaseService", "Firestore sync provider REJECTED ${provider.id}: ${CrashSafeReporting.message(e)}")
             return false
         }
     }
@@ -1112,7 +1113,7 @@ class FirebaseService(private val context: Context? = null) {
             throw cancelled
         } catch (e: Exception) {
             // AUDIT-R20: not silent -- a denied dispute write is a divergence a desk must see.
-            Log.w("FirebaseService", "Firestore sync dispute REJECTED ${dispute.id}: ${e.message}")
+            Log.w("FirebaseService", "Firestore sync dispute REJECTED ${dispute.id}: ${CrashSafeReporting.message(e)}")
             return false
         }
     }
@@ -1160,7 +1161,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firestore sync sos incident notice: ${e.message}")
+            Log.d("FirebaseService", "Firestore sync sos incident notice: ${CrashSafeReporting.message(e)}")
             return false
         }
     }
@@ -1184,7 +1185,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "KYC document upload failed: ${e.message}")
+            Log.e("FirebaseService", "KYC document upload failed: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -1220,7 +1221,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "Qualification evidence upload failed: ${e.message}")
+            Log.e("FirebaseService", "Qualification evidence upload failed: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -1534,7 +1535,7 @@ class FirebaseService(private val context: Context? = null) {
                 .limitToLast(CHAT_STREAM_LIMIT)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null) {
-                        Log.d("FirebaseService", "Firestore chat snapshot: ${error.message}")
+                        Log.d("FirebaseService", "Firestore chat snapshot: ${CrashSafeReporting.message(error)}")
                         return@addSnapshotListener
                     }
                     if (snapshot != null) {
@@ -1548,7 +1549,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firestore chat stream listener: ${e.message}")
+            Log.d("FirebaseService", "Firestore chat stream listener: ${CrashSafeReporting.message(e)}")
             awaitClose { }
         }
     }
@@ -1581,7 +1582,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "Failed to send chat message: ${e.message}")
+            Log.e("FirebaseService", "Failed to send chat message: ${CrashSafeReporting.message(e)}")
         }
     }
 
@@ -1728,7 +1729,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "checkAdminAccess failed: ${e.message}")
+            Log.e("FirebaseService", "checkAdminAccess failed: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -1819,7 +1820,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "getReportsQueue failed: ${e.message}")
+            Log.e("FirebaseService", "getReportsQueue failed: ${CrashSafeReporting.message(e)}")
             emptyList()
         }
     }
@@ -1869,7 +1870,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "resolveReport failed: ${e.message}")
+            Log.e("FirebaseService", "resolveReport failed: ${CrashSafeReporting.message(e)}")
             ReportResolutionOutcome.Rejected(
                 e.message ?: "The report could not be updated."
             )
@@ -1895,7 +1896,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "getSafetyMetrics failed: ${e.message}")
+            Log.e("FirebaseService", "getSafetyMetrics failed: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -1920,7 +1921,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "getDisputesQueue failed: ${e.message}")
+            Log.e("FirebaseService", "getDisputesQueue failed: ${CrashSafeReporting.message(e)}")
             emptyList()
         }
     }
@@ -1962,7 +1963,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "resolveDispute failed: ${e.message}")
+            Log.e("FirebaseService", "resolveDispute failed: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -2024,7 +2025,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Save user identity error: ${e.message}")
+            Log.d("FirebaseService", "Save user identity error: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -2041,7 +2042,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Fetch user identity error: ${e.message}")
+            Log.d("FirebaseService", "Fetch user identity error: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -2072,7 +2073,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Fetch user identity by phone error: ${e.message}")
+            Log.d("FirebaseService", "Fetch user identity by phone error: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -2105,7 +2106,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Fetch worker KYC status error: ${e.message}")
+            Log.d("FirebaseService", "Fetch worker KYC status error: ${CrashSafeReporting.message(e)}")
             ""
         }
 
@@ -2115,7 +2116,7 @@ class FirebaseService(private val context: Context? = null) {
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Fetch worker activation error: ${e.message}")
+            Log.d("FirebaseService", "Fetch worker activation error: ${CrashSafeReporting.message(e)}")
             false
         }
 

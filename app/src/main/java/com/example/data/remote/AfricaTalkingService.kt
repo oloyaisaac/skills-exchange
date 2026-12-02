@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.util.CrashSafeReporting
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.tasks.await
@@ -34,7 +35,7 @@ class AfricaTalkingService(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("AfricaTalkingService", "sendOtp failed: ${e.message}")
+            Log.d("AfricaTalkingService", "sendOtp failed: ${CrashSafeReporting.message(e)}")
             OtpResponse.Error(e.userMessage("Could not send the verification code"))
         }
     }  
@@ -66,7 +67,7 @@ class AfricaTalkingService(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("AfricaTalkingService", "verifyOtp failed: ${e.message}")
+            Log.d("AfricaTalkingService", "verifyOtp failed: ${CrashSafeReporting.message(e)}")
             VerificationResponse.Error(e.userMessage("That code is not valid"))
         }
     }
