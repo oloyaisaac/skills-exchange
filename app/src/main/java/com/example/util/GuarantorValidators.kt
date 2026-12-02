@@ -204,8 +204,19 @@ object GuarantorValidators {
         "guarantor_${workerId}_${ProfileValidators.normalizePhoneDigits(phoneNumber)}"
 
     /**
-     * Log scrubbing: masks every run of 5+ digits (NIN numbers, contact numbers) so
-     * identifiers can never reach logcat, crash reports or analytics payloads.
+     * Log scrubbing: masks every run of 5+ digits (NIN numbers, contact numbers).
+     *
+     * What this does NOT do, stated here because the previous version of this comment claimed it did:
+     * it is not applied automatically, so it cannot stop an identifier reaching logcat. Two of this
+     * app's 102 `Log` calls wrap their message in it; the other 100 do not. `scripts/check_no_pii_logs.mjs`
+     * closes the part that can be closed mechanically — a log line that interpolates a *named*
+     * sensitive field (`phoneNumber`, `nationalIdNumber`, `otpCode`, …) without a masking call fails
+     * the build.
+     *
+     * The part no local check covers is the one this app must resolve before adding a crash reporter:
+     * an exception message is an arbitrary string, so a phone number inside `e.message` is not a named
+     * field and no grep can see it. Crashlytics uploads uncaught exception messages verbatim, which
+     * would make this a leak rather than a log line. See `audit/REVIEWER_30.md` §6 item 3.
      */
     fun scrubIdentifiers(text: String): String =
         Regex("\\d{5,}").replace(text) { "[scrubbed]" }
