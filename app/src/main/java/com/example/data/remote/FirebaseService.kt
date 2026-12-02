@@ -525,7 +525,10 @@ class FirebaseService(private val context: Context? = null) {
      */
     suspend fun loadDispatchAttempt(jobId: String, attemptNumber: Int): DispatchAttemptView? {
         return try {
-            val doc = db.collection("dispatch_attempts")
+            // `firestore` is nullable here (the service is constructible without Firebase for tests),
+            // so an absent instance is "no attempt to show", not a crash on a background dispatcher.
+            val store = firestore ?: return null
+            val doc = store.collection("dispatch_attempts")
                 .document("dispatch_${jobId}_$attemptNumber")
                 .get()
                 .await()
@@ -535,10 +538,11 @@ class FirebaseService(private val context: Context? = null) {
             // `declinedUids` is the only response the attempt records; an acceptance closes the
             // attempt as FILLED and names the winner, which this worker can read as its own answer.
             val declined = (doc.get("declinedUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            val winnerUid = doc.get("winnerUid") as? String
             val myResponse = when {
                 uid == null -> null
                 declined.contains(uid) -> "DECLINED"
-                doc.getString("winnerUid") == uid -> "ACCEPTED"
+                winnerUid == uid -> "ACCEPTED"
                 else -> null
             }
             DispatchAttemptView(
