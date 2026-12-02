@@ -279,6 +279,13 @@ jobs:
       # REM-004: a composable no screen renders is dead code that compiles, and Kotlin will not say so.
       - run: node scripts/check_rendered_not_just_declared.mjs --selftest
       - run: node scripts/check_rendered_not_just_declared.mjs
+      # REM-003: the class-size criterion, measured. This PRINTS rather than gates unless --strict,
+      # because a red build does not remove three thousand lines from a ViewModel.
+      - run: node scripts/check_class_sizes.mjs --selftest
+      - run: node scripts/check_class_sizes.mjs
+      # REM-003: the import graph a Gradle split would follow. This one does gate.
+      - run: node scripts/check_module_boundaries.mjs --selftest
+      - run: node scripts/check_module_boundaries.mjs
       # R12: locale parity, the inline-copy baseline and the palette's text tones.
       - run: node scripts/check_ui_copy.mjs --selftest
       - run: node scripts/check_ui_copy.mjs
