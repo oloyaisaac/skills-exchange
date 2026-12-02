@@ -15,15 +15,15 @@
       It is a dangerous permission that grants the ability to place a call without the user seeing
       the dialler, and nothing in this app needs that: the SOS flow raises an alert to the safety desk
       (`triggerSosAlert` -> `raiseSos`) and never dials anyone. The permission was declared anyway,
-      which on a marketplace app is a store-review question with no good answer -- "what do you place
-      calls for?" -- and an unnecessary grant on every install.
+      which on a marketplace app is a store-review question with no good answer ("what do you place
+      calls for?") and an unnecessary grant on every install.
 
       R14-P2-02 had already stopped it from implying telephony hardware, which fixed the *listing*
       consequence without touching the *permission*. This removes the permission itself.
 
       The `<uses-feature android.hardware.telephony required="false"/>` line went with it, because it
       existed only to counteract the feature that `CALL_PHONE` implies. With no declaration there is
-      nothing to counteract, and a `required="false"` feature changes nothing on its own -- but leaving
+      nothing to counteract, and a `required="false"` feature changes nothing on its own, but leaving
       it would suggest this app uses telephony, which is the impression REM-073 exists to remove.
 
       If an in-app "Call" affordance is added later, it must use `Intent.ACTION_DIAL`, which needs no

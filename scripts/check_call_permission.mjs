@@ -69,6 +69,23 @@ function check(root = process.cwd()) {
     );
   }
 
+  // A manifest that does not parse fails the build before any test runs. This is checked here because
+  // it happened: a comment explaining REM-073 used a double hyphen as punctuation, which is illegal
+  // inside an XML comment, and the manifest merger rejected the file. The compile step found it; no
+  // local check could, because nothing here parsed XML. Now something does.
+  // Each comment is examined individually. A single regex over the whole file spanning from one
+  // comment's opening to a later comment's closing matches the text *between* comments, which is
+  // valid markup — that false positive is what this loop replaces.
+  const doubleHyphen = [...manifest.matchAll(/<!--([\s\S]*?)-->/g)].some(([, body]) =>
+    body.includes("--")
+  );
+  if (doubleHyphen) {
+    problems.push(
+      "AndroidManifest.xml has a comment containing '--', which XML forbids: the manifest merger " +
+        "fails to parse the file and the whole build stops before any test runs"
+    );
+  }
+
   for (const sourceRoot of SOURCE_ROOTS) {
     for (const file of kotlinFiles(`${root}/${sourceRoot}`)) {
       const source = readFileSync(file, "utf8");
@@ -113,6 +130,12 @@ function selftest() {
       name: "ACTION_CALL in source fails",
       manifest: "<manifest />",
       source: "package x\nobject A { val i = Intent.ACTION_CALL }",
+      expect: 1,
+    },
+    {
+      name: "a comment with a double hyphen fails, because XML forbids it",
+      manifest: "<manifest><!-- no good answer -- really --></manifest>",
+      source: "",
       expect: 1,
     },
     {
