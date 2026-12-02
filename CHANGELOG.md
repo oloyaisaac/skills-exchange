@@ -21,9 +21,17 @@
   client waits 5s; the test now reads both constants out of the Kotlin source and asserts they match.
 - **5 mutants, 5 killed.** Non-terminal states pushed, `TIMEOUT` inviting a retry, a push with no
   transaction reference sent anyway, the budget unclamped, the deep link unencoded.
-- **Not claimed:** no JDK here, so the Kotlin — the bus, the two sanitisers, `adoptPushedSettlement`,
-  the poll's early exit and 8 new tests — is **uncompiled**. Nothing is deployed, so the latency and
-  battery half of the verification criterion is **unmeasured**.
+- **CI verified it on the way in.** `android.yml` `46931424092` and `46933675294` compiled the Kotlin
+  and ran the JVM suite; on the merge commit `989e2d4` all **ten** checks passed, including the rules
+  emulator at the pinned 97 and backend units at the pinned 652.
+- **And a CI observation worth recording.** `ci.yml` stopped firing on `pull_request` events for this
+  branch after `561c72f` — `total_count: 0` for every later commit, while `android.yml` fired for each.
+  The workflow was active and its YAML parsed; forcing a fresh event with an empty commit did not start
+  it either. It ran normally on `push` to `main` for the merge commit. GitHub-side, not a defect in the
+  diff — but I merged on the strength of `android.yml` plus local `npm test`, and said so at the time.
+- **Not claimed:** nothing is deployed, so no push has ever been delivered through FCM and the latency
+  and battery half of the verification criterion is **unmeasured**. I can show the poll stops early and
+  the budget is bounded; I cannot show a number for battery.
 
 ### [2026-11-24] [PROMPT-6 / REM-038] The SOS button could be held down, and the audit trail lived in the document it audited
 
