@@ -21,15 +21,32 @@ class CrashSafeReportingTest {
     @Test
     fun `an identity number in an exception message is masked`() {
         val reported = CrashSafeReporting.message(Exception("NIN CM31019880042E rejected"))
-        assertFalse("the NIN digits must not survive", reported.contains("31019880042"))
+        assertFalse("the NIN digits must not survive", Regex("\\d{3,}").containsMatchIn(reported))
         assertTrue("the surrounding words are kept", reported.contains("NIN"))
         assertTrue("the rejection reason is kept", reported.contains("rejected"))
     }
 
+    /**
+     * The grouped form is the one this app displays, and it is the one the first version of
+     * `CrashSafeReporting` leaked: `scrubIdentifiers` masks runs of five or more *consecutive* digits,
+     * and `+256 772 198 420` is four runs of three. Asserting on a substring was too weak to catch a
+     * partial pass; these assert that no run of three or more digits survives at all.
+     */
     @Test
-    fun `a phone number in either format is masked`() {
-        assertFalse(CrashSafeReporting.message(Exception("+256 772 198 420 refused")).contains("772"))
-        assertFalse(CrashSafeReporting.message(Exception("call 0772198420")).contains("0772198420"))
+    fun `a phone number in any display format is masked`() {
+        val formats = listOf(
+            "+256 772 198 420 refused",
+            "0772 198 420",
+            "0772198420",
+            "256-772-198-420"
+        )
+        for (format in formats) {
+            val reported = CrashSafeReporting.message(Exception(format))
+            assertFalse(
+                "digits survived scrubbing of \"$format\": $reported",
+                Regex("\\d{3,}").containsMatchIn(reported)
+            )
+        }
     }
 
     @Test

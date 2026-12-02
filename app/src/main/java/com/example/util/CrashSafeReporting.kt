@@ -13,15 +13,30 @@ package com.example.util
  * `scripts/check_crash_reporting_scrub.mjs` fails when a `Log` call interpolates `e.message`
  * (or `error.message`) without going through it.
  *
- * What this does NOT do: `scrubIdentifiers` masks digit runs only. Names, addresses and free-text
- * chat survive it. A crash report's contents still have to be described honestly in the privacy
- * notice before a reporter is added — this is a floor, not a complete redaction.
+ * What this does NOT do: it masks digit runs, grouped or consecutive. Names, addresses and free-text
+ * chat survive it, and a number spelled out in words survives it. A crash report's contents still
+ * have to be described honestly in the privacy notice before a reporter is added — this is a floor,
+ * not a complete redaction.
  */
 object CrashSafeReporting {
 
+    /**
+     * Digit runs that a person would read as one number even though spaces separate them:
+     * `+256 772 198 420`, `0772 198 420`, `256-772-198-420`.
+     */
+    private val GROUPED_DIGITS = Regex("""\+?\d[\d \-]{6,}\d""")
+
     /** A throwable's message, safe to log or attach to a crash report. */
-    fun message(error: Throwable): String =
-        GuarantorValidators.scrubIdentifiers(error.message ?: "unknown")
+    fun message(error: Throwable): String = scrubGroupedDigits(error.message ?: "unknown")
+
+    /**
+     * `scrubIdentifiers` masks runs of 5+ *consecutive* digits, so a phone number written in the
+     * grouped style this app displays (`+256 772 198 420`) passes through it untouched — each run is
+     * three digits. That is not a hypothetical: the first version of this file shipped exactly that
+     * hole and its own test caught it.
+     */
+    fun scrubGroupedDigits(text: String): String =
+        GuarantorValidators.scrubIdentifiers(GROUPED_DIGITS.replace(text) { "[scrubbed]" })
 
     /**
      * A throwable's class name only. Preferred over [message] where the cause is what matters:
