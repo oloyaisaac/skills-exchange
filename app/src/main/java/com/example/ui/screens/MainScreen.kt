@@ -672,6 +672,12 @@ fun MainScreen(
         val sosDispatchInfo by viewModel.sosDispatch.collectAsStateWithLifecycle()
         // PAY-002: provider-verified payment state published by the trusted backend.
         val momoPaymentState by viewModel.momoPaymentState.collectAsStateWithLifecycle()
+        // REM-061: a settlement that arrived by push while this sheet is open is folded into the
+        // state the sheet renders. Keyed on the state itself so an unchanged value does not re-run,
+        // and on the payment flow so a settlement for another transaction is not adopted.
+        androidx.compose.runtime.LaunchedEffect(momoPaymentState) {
+            viewModel.adoptPushedSettlement()
+        }
         val escrowReleaseState by viewModel.escrowReleaseState.collectAsStateWithLifecycle()
         LaunchedEffect(isEscrowSheetOpen) {
             if (isEscrowSheetOpen) viewModel.resetEscrowReleaseState()

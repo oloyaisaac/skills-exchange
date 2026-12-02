@@ -25,6 +25,18 @@ object PushPayloadSanitiser {
      */
     private const val MAX_ATTEMPT_NUMBER = 1000
 
+    /** Long enough for any real MoMo reference, short enough that a payload cannot bloat a state flow. */
+    private const val MAX_TRANSACTION_REF_LENGTH = 128
+
+    private val TRANSACTION_REF_PATTERN = Regex("^[A-Za-z0-9_.-]+$")
+
+    /**
+     * Mirrors `TERMINAL_COLLECTION_STATES` in `functions/src/collectionStatusPush.ts`. Duplicated
+     * deliberately in two places, because the client must not trust the server to be the only
+     * validator of a string it is about to render.
+     */
+    private val TERMINAL_COLLECTION_STATUSES = setOf("SUCCESSFUL", "FAILED", "CANCELLED", "TIMEOUT")
+
     fun sanitiseJobId(raw: String?): String =
         raw?.trim()?.takeIf { JOB_ID_PATTERN.matches(it) } ?: ""
 
@@ -41,6 +53,31 @@ object PushPayloadSanitiser {
     fun sanitiseAttemptNumber(raw: String?): Int? {
         val parsed = raw?.trim()?.toIntOrNull() ?: return null
         return parsed.takeIf { it in 1..MAX_ATTEMPT_NUMBER }
+    }
+
+    /**
+     * REM-061: an MTN transaction reference, or "" when it is not one.
+     *
+     * The reference is the idempotency key the payment screen uses to decide whether a push is about
+     * *its* transaction, so a hostile or corrupt one must not match. MTN references are
+     * alphanumeric with hyphens and underscores; anything else, or anything implausibly long, is
+     * refused rather than trimmed into something that might collide with a real one.
+     */
+    fun sanitiseTransactionRef(raw: String?): String {
+        val candidate = raw?.trim() ?: return ""
+        if (candidate.length !in 1..MAX_TRANSACTION_REF_LENGTH) return ""
+        return candidate.takeIf { TRANSACTION_REF_PATTERN.matches(it) } ?: ""
+    }
+
+    /**
+     * REM-061: a collection status the server is allowed to report, or "" for anything else.
+     *
+     * Allowlisted rather than passed through. The push carries a status that a screen will render as
+     * a statement about somebody's money, and an unvalidated string there is an unvalidated claim.
+     */
+    fun sanitiseCollectionStatus(raw: String?): String {
+        val candidate = raw?.trim()?.uppercase() ?: return ""
+        return candidate.takeIf { it in TERMINAL_COLLECTION_STATUSES } ?: ""
     }
 
     /** An upper-snake-case notification type, or "GENERAL". */

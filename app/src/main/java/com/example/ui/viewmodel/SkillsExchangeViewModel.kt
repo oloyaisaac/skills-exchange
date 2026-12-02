@@ -30,6 +30,7 @@ import com.example.data.remote.AfricaTalkingService
 import com.example.data.remote.AfricaTalkingService.OtpResponse
 import com.example.data.remote.AfricaTalkingService.VerificationResponse
 import com.example.data.remote.DeletionStep
+import com.example.data.remote.CollectionSettlementBus
 import com.example.data.remote.FirebaseService
 import com.example.data.remote.IdentityLinkRules
 import com.example.data.remote.GeminiAudioTranscriptionService
@@ -2697,9 +2698,34 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    /** Retained polling path; the current service returns a local reconciliation warning. */
+    /**
+     * REM-061: the last settlement a push reported, or null.
+     *
+     * Read straight from [CollectionSettlementBus] rather than mirrored into a second flow. The bus
+     * exists because the messaging service cannot hold a ViewModel; a copy here would be a second
+     * source of truth that the poll and the sheet could disagree about.
+     */
+    private val collectionSettledByPush: StateFlow<CollectionSettlementBus.Settlement?> =
+        CollectionSettlementBus.settled
+
+    /**
+     * REM-061: the fallback poll, and only the fallback.
+     *
+     * The settlement push is the primary signal now (`MOMO_COLLECTION_SETTLED` arrives through
+     * [onCollectionSettledPush]) and this loop stops the moment one lands: there is no reason to ask
+     * the backend a question the answer to which is already in hand. It still exists because FCM is
+     * best-effort and a user can have notifications off, and a payment screen that silently stopped
+     * checking would leave a payer with no way to learn their money moved.
+     *
+     * The bound is 8 attempts 5 seconds apart -- forty seconds -- not a magic `repeat(8)`. Past that
+     * the provider has not told us anything, and the honest state is the "check it" message the
+     * caller already shows.
+     */
     private suspend fun pollTrustedMoMoCollectionStatus(transactionRef: String) {
         repeat(MOMO_STATUS_POLL_ATTEMPTS) {
+            // Abandoned the instant a push has already settled this transaction. Checked before the
+            // delay so a push arriving during a sleep is not followed by one more request.
+            if (collectionSettledByPush.value?.transactionRef == transactionRef) return
             delay(MOMO_STATUS_POLL_INTERVAL_MS)
             val statusResult = firebaseService.getMoMoCollectionStatus(transactionRef)
             if (statusResult.status == null) {
@@ -2725,6 +2751,35 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** PAY-002: drop the payment state when the payment sheet closes. */
     fun clearMoMoPaymentState() {
         _momoPaymentState.value = null
+        // REM-061: a settlement belongs to the payment that just closed. Leaving it on the bus would
+        // make the next collection read somebody else's outcome -- the ids are compared before use,
+        // but clearing here is what keeps "compared and equal" from ever being coincidental.
+        CollectionSettlementBus.clear()
+    }
+
+    /**
+     * REM-061: fold a settlement that arrived by push into the state the payment sheet renders.
+     *
+     * The mapping reuses [mapBackendStatusToPhase] rather than translating the four terminal strings
+     * again: a second translation is a second opinion about whether a payment succeeded, and this app
+     * has already been burned once by a screen that was more optimistic than the backend.
+     *
+     * A settlement for a DIFFERENT transaction than the one on screen is ignored -- two payment
+     * sheets can be open in a session, and adopting the wrong one would tell a payer their money
+     * moved when it did not.
+     */
+    fun adoptPushedSettlement() {
+        val settlement = CollectionSettlementBus.settled.value ?: return
+        val current = _momoPaymentState.value
+        // No sheet is open: the push is still evidence, so leave it on the bus for the sheet that
+        // opens next rather than discarding it.
+        if (current == null) return
+        if (current.transactionRef != null && current.transactionRef != settlement.transactionRef) return
+        _momoPaymentState.value = MoMoPaymentUiState(
+            phase = mapBackendStatusToPhase(settlement.status, settlement.status == "SUCCESSFUL"),
+            transactionRef = settlement.transactionRef,
+            message = safeMoMoStatusMessage(settlement.status, settlement.status == "SUCCESSFUL", null)
+        )
     }
 
     // --- MODULE 4: SMS FALLBACK DISPATCH ---
@@ -3845,6 +3900,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
          */
         const val MOMO_STATUS_POLL_ATTEMPTS = 8
         const val MOMO_STATUS_POLL_INTERVAL_MS = 5_000L
+
 
         /**
          * Legacy/seed placeholder profile id. It is never an authenticated account and must never
