@@ -1,5 +1,38 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH] Matching engine: the deciding logic is now executable evidence
+
+- **Design before code.** `audit/MATCHING_DESIGN.md` fixes the schema per collection, the nine-check
+  eligibility precedence, the ranking weights and the sequential dispatch state machine, with
+  decisions D-2026-11-24-1..4 in `DECISIONS.md`. The dispatch winner writes the same
+  `assignedProvider*` fields the owner-hire path writes, so there is still exactly one assignment
+  mechanism.
+- **Geohash, hand-rolled and pinned to the standard.** `functions/src/matching/geohash.ts` reproduces
+  the published reference vectors (`u4pruyd`, `ezs42`, `s0000`, `6gkzwgj`) rather than its own output.
+  The decisive test is empirical: **90,000 sampled points across six global centres and radii 1–15 km,
+  zero misses, every covering ring ≤ 30 cells** (the Firestore `in` budget). Two earlier versions were
+  wrong and were caught by that sweep, not by reading the code — cell-size reasoning missed 45% of
+  in-radius points, and an inverted `precisionForRadius` returned 1 km cells for a 1 km radius.
+- **Discovery is pure and compositional.** `discovery.ts` can only obtain candidates through an
+  injected cell query, so "no full provider-collection scan" holds by construction, not by review.
+  Cross-cell duplicates are collapsed and every survivor is distance-confirmed — a geohash cell is a
+  square and a radius is a circle, so cell membership is a filter, never an answer.
+- **Eligibility is a gate, not a term.** Proximity is check 8 of 9; a worker failing any hard check
+  never reaches scoring. `providers.rating` is deliberately not read for scoring — it was
+  worker-writable until AUDIT-R39, and `worker_stats` is the honest source.
+- **Tests, then mutations of the tests.** 478 backend tests pass. Each guarantee was re-checked by
+  breaking the source on purpose: proximity weight 0.35→0.9, 0.45 and 0.30; overlapping dispatch
+  attempts; ignoring the per-radius budget; expanding radius before exhausting it; dropping the
+  contacted ledger; removing dedupe; loosening distance confirmation; querying only the centre cell.
+  **Every mutation fails at least one test.** Two gaps this exposed were fixed rather than noted: a
+  weight mutation initially passed all 25 eligibility tests, and a dropped contacted-ledger mutation
+  initially passed all 25 dispatch tests.
+- **Evidence:** `cd functions && npx tsc && npm test` → **478/478 pass**, pinned at 478 in `ci.yml`.
+  `node scripts/check_story_status.mjs` and `check_suite_counts.mjs` both pass.
+- **Not claimed:** no callable, trigger, Firestore index, rules change or FCM path is wired, so nothing
+  in the matching engine runs in production yet. MATCH-003, 004, 005, 007, 012 stay IN_PROGRESS with
+  their remaining work named; MATCH-008–011 and 013–016 are untouched.
+
 ### [2026-11-24] [PROMPT-5 / R04 continuation] Displayed money comes from the storage rule
 
 - **The quote sheet preview truncated.** `formatUgxTotal` cast with `toLong()`, so 1.125 UGX/h × 1 h

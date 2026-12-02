@@ -1478,3 +1478,56 @@ the `--%` stop-parsing token or they are mangled into a bogus Gradle task name.
 
 ---
 ---
+
+## D-2026-11-24-1 — Worker availability is explicit consent, written by a callable, not a client set
+
+**Decision** (MATCH-002):
+
+- `providers/{id}.isAvailable` is the only availability flag. It is written by the
+  `setWorkerAvailability` callable (Admin SDK), which records `availabilityChangedAt`.
+- It is **not** added to the `providers` owner allowlist in `firestore.rules`. A worker toggles their
+  own availability, but through a callable that can also refuse — a suspended or deactivated worker
+  cannot mark themselves available by writing the field directly.
+- Rationale: the same defect class as `isActivated` before R07-P2-02. A field the client can write is a
+  field the client can forge, and "available" is what causes a worker to be contacted, so forging it
+  sends them work they did not consent to.
+- Consequence: the rules comment above `isProviderSelfEditable()` must be extended to say why
+  `isAvailable` is absent from the list, or the next agent will add it as an "obvious omission".
+
+## D-2026-11-24-2 — Job coordinates are client-supplied on create and pinned thereafter
+
+**Decision** (MATCH-002):
+
+- `jobs/{id}` gains `latitude`, `longitude`, `geohash`, supplied by the client **at creation only**,
+  because only the device can express "where the service is needed" — the brief is explicit that this
+  is not necessarily the customer's current position.
+- They are added to the create branch of the job rule and **pinned** on update by the same mechanism
+  that pins `grandTotal` in `jobMoneyPinned()`. A job's location cannot move after posting; a moving
+  job would let a request drift into another worker's radius.
+- A job without coordinates produces `NO_LOCATION` and dispatch does not run. No fallback to district
+  centroid: a guess is not a fix, which is the R13-P2-01 lesson.
+
+## D-2026-11-24-3 — Dispatch is behind a per-job flag, default off
+
+**Decision** (MATCH-002):
+
+- `jobs.dispatchEnabled` defaults to `false`. The dispatcher only acts on jobs that set it.
+- Rationale: the existing `onJobCreated` broadcast works (it reaches a district). Enabling automatic
+  dispatch for every job on merge would replace a working path with an unproven one for real users.
+  A flag makes the cutover a decision rather than a deploy side effect, and makes rollback a single
+  field.
+- The flag is server-owned and not client-writable; it is set by whatever rollout process is chosen.
+
+## D-2026-11-24-4 — Build the pure decision core before the location wiring (reorders MATCH-003..006)
+
+**Decision** (MATCH-002):
+
+- The pure halves of MATCH-004/005/006 (geohash, distance, eligibility, ranking, group selection) are
+  built and tested **before** MATCH-003 (availability + location publishing) and the Firestore-touching
+  half of MATCH-004.
+- Rationale: this environment has no JDK, no Java, no Firebase project and no emulator, so the backend
+  unit suite is the only executable evidence available. Those pure functions are exactly what that
+  suite can prove, and they hold the business rules that must not be wrong.
+- This is a reordering of the brief's stated 003→006 sequence, recorded here because the brief asks
+  for the order to change only with a documented reason. The dependency edge is unchanged: MATCH-005
+  still depends on MATCH-002, and MATCH-004's query layer still depends on the geohash primitives.
