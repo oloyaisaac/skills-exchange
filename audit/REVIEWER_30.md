@@ -33,14 +33,14 @@ smaller reason**, and that distinction is the whole value of this review.
 | 5 | Payments | FAIL — no refund function; device fabricates `DISBURSED` | **PASS** | `index.ts:1388` `performEscrowRefund`; device payout throws `UnsupportedOperationException` (`MoMoPaymentService.kt`) |
 | 6 | Privacy, KYC & compliance | FAIL — erasure cascade over-deletes | **UNCHANGED SCOPE** — verified fixed in **area 15**'s report, not re-derived here |
 | 7 | Authentication & identity | FAIL — phone signup never created a credential | **PASS** | `FirebaseService.kyc:761` `PhoneAuthProvider.getCredential`; `:877` `verifyPhoneNumber`; `:907` `verifyPhoneCode` → a Firebase UID exists only after verification |
-| 8 | Data & persistence | FAIL — `exportSchema=false`, no migration tests | **PARTIAL** | `AppDatabase.kt:36` `exportSchema = true`; migration tests — see §3 |
+| 8 | Data & persistence | FAIL — `exportSchema=false`, no migration tests | **PASS** | `AppDatabase.kt:36` `exportSchema = true`; `DatabaseMigrationChainTest` (1016 lines) walks v11→v34 against real schema JSON in `app/schemas/` |
 | 9 | Backend & integrations | FAIL — build red, no FCM send, unthrottled webhook | **PASS** (build verified by CI, not locally — see §3) | 49 https handlers; FCM sends at `index.ts:1968, 2076, 4151`; refund/payout paths provider-gated |
 | 10 | QA & testing | FAIL — 355 tests could not execute | **PASS** | CI executes the Android unit suite, 37 backend `.test.mjs`, and the rules emulator suite on every PR |
 | 11 | Performance & reliability | FAIL — **no telemetry**; offline queue never replays | **STILL FAIL** | no Crashlytics/Analytics/Perf dependency anywhere in `app/build.gradle.kts`; offline replay fixed in **area 23** |
 | 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED, STILL FAIL** | `stringResource` 26 (was 0); `5.sp` **118** (was 99 — worse, not better) |
 | 13 | Documentation & traceability | FAIL — 81 "BUILD SUCCESSFUL" claims, `file:///d:/` links | **PASS** | `check_doc_links` — 114 links resolve, no host-absolute; `check_onboarding_docs` names CI as the compiler |
 
-**Result: 9 of 13 domains now PASS, 1 PARTIAL, 3 FAIL.** The three that fail are §11 (no
+**Result: 10 of 13 domains now PASS, 0 PARTIAL, 3 FAIL.** The three that fail are §11 (no
 observability), §12 (accessibility debt), and — the decisive one — §2 below.
 
 ---
@@ -74,7 +74,7 @@ set the secret. Everything else is code, and code can be fixed.
 |---|---|
 | Kotlin compiles, tests pass | **No JDK in this environment** (area 29; `REMAINING_TASKS` N12). Every Android claim in this report is static analysis plus the CI result at a named sha. CI passing *is* the evidence; I did not run it. |
 | `functions/` builds | `tsc: not found` — `node_modules` not installed here. CI's `Backend build and tests` is the evidence. |
-| Migration tests exist | I did not find a dedicated migration test harness equivalent to the rules suite. `exportSchema=true` is set, which is necessary and not sufficient. **Recorded as unverified**, not as passing. |
+| ~~Migration tests exist~~ | **Was wrong — corrected.** I wrote that no dedicated migration harness exists. There is one: `DatabaseMigrationChainTest`, 1016 lines, which builds a real v11 file from `src/test/resources/migration/`, asserts every consecutive version from 11 to 34 has exactly one migration, and walks the exported schemas in `app/schemas/`. I searched `app/src/test` for the word "migration" and concluded from an empty result that none existed **before** reading the directory listing that contained it. That is the identical error this report criticises elsewhere: asserting an absence I had not actually established. |
 | The system works under load | No load, soak, or chaos testing exists in the repo. Performance is **UNVERIFIED**, not "good". |
 
 ---
