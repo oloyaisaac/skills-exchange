@@ -6530,7 +6530,7 @@
       "phase": 19,
       "title": "Add saveable state and back handling",
       "priority": "HIGH",
-      "status": "NOT_STARTED",
+      "status": "VERIFICATION_PENDING",
       "depends_on": [
         "REM-001"
       ],
@@ -6559,7 +6559,8 @@
       "source_finding": "MR-054",
       "reviewer": "R02",
       "review_report": "review_results/R02_ANDROID_CLIENT.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "verification_note": "the Kotlin is written but has NEVER BEEN COMPILED here -- no JDK, so only CI can settle it. (1) State survives recreation: the two forms that had typed input in plain remember now keep it in rememberSaveable. The guarantor form was the worse case -- two steps collecting names, phone numbers, relationships, districts and FOUR ID photo URIs, all lost to a rotation, on the one workflow that makes people rotate the phone (photographing an ID sideways). The sign-in flow was worse still: a rotation during phone entry emptied the number, and one after the OTP was sent dropped the user back to phone entry, so the code they were waiting for arrived for a screen that had stopped asking. The guarantor state is one saveable String through GuarantorDraft, a pure codec with 13 tests, because a Uri cannot go into the saved bundle without Parcelable plumbing and a data class needs a custom Saver; fields are separated by ASCII unit/record separators, which cannot be typed into these fields and are stripped if present, so no value can forge a boundary and shift every later field by one. The codec returns a blank draft for a malformed bundle rather than throwing, because it runs during composition from a bundle written by a previous process and a crash there is a crash on open after an OS kill. AuthStep is stored by name and resolved with firstOrNull, so a step from a different version of the enum falls back to phone entry instead of crashing. (2) Back closes sheets: verified, not changed -- all 24 ModalBottomSheet sites have a dismiss handler (44 across the tree), Material3 handles the Back gesture natively through onDismissRequest, and there is no empty onDismissRequest = {} anywhere. A guard was added rather than a rewrite, because inventing BackHandlers over sheets that already dismiss would be churn with a new failure mode. New guard check_saveable_state.mjs is CI-invoked with a 5-case selftest; both real regressions were verified against the files -- reverting a typed field in AuthModal to plain remember fails it, and reverting the step to plain remember fails it. It also found the AuthModal bug I had not gone looking for, which is the argument for a guard over a one-off fix. REMAINING: CI must compile the app and run the 13 new tests; no device has been rotated.",
+      "notes": ""
     },
     {
       "id": "REM-055",

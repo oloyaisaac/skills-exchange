@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,6 +42,7 @@ import com.example.ui.theme.*
 import com.example.ui.viewmodel.DataExportState
 import com.example.ui.viewmodel.PrivacyConsentState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
+import com.example.util.GuarantorDraft
 import com.example.util.SecureScreen
 
 /**
@@ -505,24 +507,48 @@ fun GuarantorFormSheet(
     onSubmit: (List<GuarantorEntity>) -> Unit,
     viewModel: SkillsExchangeViewModel
 ) {
-    var currentStep by remember { mutableStateOf(1) }
-    var g1 by remember { mutableStateOf(GuarantorEntry()) }
-    var g2 by remember { mutableStateOf(GuarantorEntry()) }
+    // REM-054: this form used plain `remember` for six typed fields and four ID photos across two
+    // steps, so a rotation emptied it -- and photographing an ID is the one workflow that makes people
+    // rotate the phone. The state is now one saveable string; `GuarantorDraft` is the pure codec.
+    var draftEncoded by rememberSaveable { mutableStateOf(GuarantorDraft.encode(GuarantorDraft.Draft())) }
+    val draft = GuarantorDraft.decode(draftEncoded)
+    // Writes go through one funnel so the codec is the only place the shape is known.
+    fun updateDraft(next: GuarantorDraft.Draft) { draftEncoded = GuarantorDraft.encode(next) }
+
     var activePhotoTarget by remember { mutableStateOf<String?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
-        when (activePhotoTarget) {
-            "g1_front" -> g1 = g1.copy(idFrontUri = uri)
-            "g1_back" -> g1 = g1.copy(idBackUri = uri)
-            "g2_front" -> g2 = g2.copy(idFrontUri = uri)
-            "g2_back" -> g2 = g2.copy(idBackUri = uri)
+        // A null uri means the picker was cancelled. Writing it through would erase an ID photo the
+        // user had already chosen, which is a worse outcome than doing nothing.
+        if (uri != null) {
+            val value = uri.toString()
+            val current = GuarantorDraft.decode(draftEncoded)
+            val next = when (activePhotoTarget) {
+                "g1_front" -> current.copy(first = current.first.copy(idFrontUri = value))
+                "g1_back" -> current.copy(first = current.first.copy(idBackUri = value))
+                "g2_front" -> current.copy(second = current.second.copy(idFrontUri = value))
+                "g2_back" -> current.copy(second = current.second.copy(idBackUri = value))
+                else -> current
+            }
+            updateDraft(next)
         }
         activePhotoTarget = null
     }
 
-    val current = if (currentStep == 1) g1 else g2
+    val currentStep = draft.currentStep
+    val current = if (currentStep == 1) draft.first else draft.second
+
+    /**
+     * REM-054: the only way this form mutates. Writing the whole draft back through the codec keeps one
+     * source of truth, so a field added to the form cannot be silently left out of the saved bundle.
+     */
+    fun writeEntry(next: GuarantorDraft.Entry) {
+        updateDraft(
+            if (currentStep == 1) draft.copy(first = next) else draft.copy(second = next)
+        )
+    }
     val districts = listOf("Kampala Central", "Nakawa", "Makindye", "Kawempe", "Rubaga", "Wakiso", "Entebbe", "Mukono")
 
     ModalBottomSheet(
@@ -549,7 +575,7 @@ fun GuarantorFormSheet(
 
             OutlinedTextField(
                 value = current.fullName,
-                onValueChange = { if (currentStep == 1) g1 = g1.copy(fullName = it) else g2 = g2.copy(fullName = it) },
+                onValueChange = { writeEntry(current.copy(fullName = it)) },
                 label = { Text("Full Name") },
                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = SignalBlue, modifier = Modifier.size(18.dp)) },
                 modifier = Modifier.fillMaxWidth(),
@@ -559,7 +585,7 @@ fun GuarantorFormSheet(
 
             OutlinedTextField(
                 value = current.phoneNumber,
-                onValueChange = { if (currentStep == 1) g1 = g1.copy(phoneNumber = it) else g2 = g2.copy(phoneNumber = it) },
+                onValueChange = { writeEntry(current.copy(phoneNumber = it)) },
                 label = { Text("Phone Number") },
                 leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = SignalBlue, modifier = Modifier.size(18.dp)) },
                 modifier = Modifier.fillMaxWidth(),
@@ -569,7 +595,7 @@ fun GuarantorFormSheet(
 
             OutlinedTextField(
                 value = current.relationship,
-                onValueChange = { if (currentStep == 1) g1 = g1.copy(relationship = it) else g2 = g2.copy(relationship = it) },
+                onValueChange = { writeEntry(current.copy(relationship = it)) },
                 label = { Text("Relationship to Worker") },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp),
@@ -585,7 +611,7 @@ fun GuarantorFormSheet(
                         contentColor = if (isSelected) Color.White else Slate700,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.clickable {
-                            if (currentStep == 1) g1 = g1.copy(district = district) else g2 = g2.copy(district = district)
+                            writeEntry(current.copy(district = district))
                         }
                     ) {
                         Text(
@@ -601,7 +627,7 @@ fun GuarantorFormSheet(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PhotoPickerButton(
                     label = "ID Front",
-                    hasPhoto = current.idFrontUri != null,
+                    hasPhoto = current.idFrontUri.isNotBlank(),
                     onClick = {
                         activePhotoTarget = if (currentStep == 1) "g1_front" else "g2_front"
                         photoPicker.launch("image/*")
@@ -609,7 +635,7 @@ fun GuarantorFormSheet(
                 )
                 PhotoPickerButton(
                     label = "ID Back",
-                    hasPhoto = current.idBackUri != null,
+                    hasPhoto = current.idBackUri.isNotBlank(),
                     onClick = {
                         activePhotoTarget = if (currentStep == 1) "g1_back" else "g2_back"
                         photoPicker.launch("image/*")
@@ -619,7 +645,7 @@ fun GuarantorFormSheet(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (currentStep == 2) {
-                    OutlinedButton(onClick = { currentStep = 1 }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)) {
+                    OutlinedButton(onClick = { updateDraft(draft.copy(currentStep = 1)) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)) {
                         Text("Back")
                     }
                 }
@@ -629,14 +655,14 @@ fun GuarantorFormSheet(
                 Button(
                     onClick = {
                         if (currentStep == 1) {
-                            currentStep = 2
+                            updateDraft(draft.copy(currentStep = 2))
                         } else {
                             // C2-2 Fix #3 (F7): guarantor rows are filed under the AUTHENTICATED
                             // Firebase UID and nothing else — never the newest Room row. Fail closed
                             // when no authenticated identity exists (orphaned A7 dialog path); the
                             // demo placeholder is rejected by the resolver itself.
                             val workerId = viewModel.currentAuthenticatedUid() ?: return@Button
-                            val entities = listOf(g1, g2).mapIndexed { index, entry ->
+                            val entities = listOf(draft.first, draft.second).mapIndexed { index, entry ->
                                 GuarantorEntity(
                                     id = "guarantor_${workerId}_${index + 1}",
                                     workerKycId = workerId,
@@ -644,8 +670,10 @@ fun GuarantorFormSheet(
                                     phoneNumber = entry.phoneNumber,
                                     relationship = entry.relationship,
                                     district = entry.district,
-                                    idFrontStoragePath = entry.idFrontUri?.toString() ?: "",
-                                    idBackStoragePath = entry.idBackUri?.toString() ?: ""
+                                    // Already strings: the draft stores the URI as text so the codec
+                                    // can round-trip it through the saved bundle.
+                                    idFrontStoragePath = entry.idFrontUri,
+                                    idBackStoragePath = entry.idBackUri
                                 )
                             }
                             viewModel.saveGuarantors(workerId, entities)
@@ -693,15 +721,6 @@ private fun RowScope.PhotoPickerButton(label: String, hasPhoto: Boolean, onClick
         }
     }
 }
-
-private data class GuarantorEntry(
-    val fullName: String = "",
-    val phoneNumber: String = "",
-    val relationship: String = "",
-    val district: String = "",
-    val idFrontUri: Uri? = null,
-    val idBackUri: Uri? = null
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
