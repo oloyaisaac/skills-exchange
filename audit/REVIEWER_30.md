@@ -40,8 +40,19 @@ smaller reason**, and that distinction is the whole value of this review.
 | 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | `stringResource` 26 (was 0); no `fontSize` below the 10sp floor (was 42). The old `5.sp` figure was a bad metric — see §5 |
 | 13 | Documentation & traceability | FAIL — 81 "BUILD SUCCESSFUL" claims, `file:///d:/` links | **PASS** | `check_doc_links` — 114 links resolve, no host-absolute; `check_onboarding_docs` names CI as the compiler |
 
-**Result: 10 of 13 domains now PASS, 0 PARTIAL, 3 FAIL.** The three that fail are §11 (no
-observability), §12 (accessibility debt), and — the decisive one — §2 below.
+**Result: 11 of 13 domains now PASS or are verified fixed elsewhere; 2 do not.** I have to be
+careful with the arithmetic here, because the previous version of this line said "10 PASS, 3 FAIL"
+and the table never supported it:
+
+| Verdict | Domains | Count |
+| --- | --- | --- |
+| **PASS** | 1, 2, 3, 4, 5, 7, 8, 9, 10, 13 | 10 |
+| **PASS** — fixed, verified in area 15's report rather than re-derived here | 6 | 1 |
+| **STILL FAIL** — no crash/ANR/analytics dependency anywhere in the build | 11 | 1 |
+| **IMPROVED, not passing** — `stringResource` 0 → 26, but 178 inline strings remain and there is no localisation or a11y testing. The *size* defect is fixed; the domain is not. | 12 | 1 |
+
+So: **11 pass, 2 do not**, and neither of the two is what blocks release. The decisive reason
+remains §2 — a deploy credential that has never existed.
 
 ---
 
@@ -133,7 +144,7 @@ Ordered by what blocks a release, not by effort.
 | 2 | Confirm the deployed rules match `firestore.rules` | on-call | a denied read of another user's job in production, not just in the emulator |
 | 3 | Add crash + ANR reporting | engineering | a deliberate crash in a release build appears in the console |
 | ~~4~~ | ~~Attack the `5.sp` debt~~ | **DONE** | 42 sizes below 10sp raised; `check_text_scale_floor.mjs` fails if one returns |
-| 5 | Migration test harness for Room v27→vN | engineering | a migration test fails when a migration is removed |
+| ~~5~~ | ~~Migration test harness for Room v27→vN~~ | **DONE — already existed** | `DatabaseMigrationChainTest`, 1016 lines, v11→v34. I had listed it as missing because I searched for the wrong thing (see §3) |
 | 6 | Load/soak test the escrow and refund paths | engineering | measured throughput and error rate at a stated load |
 | 7 | Money E2E against the MTN MoMo sandbox | engineering | `REMAINING_TASKS` task 18 — needs a sandbox credential |
 
