@@ -110,4 +110,10 @@
     <string name="matching_error">Utafutaji ulisimama bila kutarajiwa</string>
     <string name="matching_error_hint">Kuna hitilafu wakati wa kutafuta wafanyakazi. Tuma kazi tena au wasiliana na msaada.</string>
     <string name="safety_dial_emergency">Piga simu kwa dharura (999)</string>
+    <string name="opportunity_seconds_remaining">Sekunde %1$d zimebaki kujibu</string>
+    <string name="opportunity_expired">Ofa hii imeisha muda</string>
+    <string name="opportunity_accepted">Umekubali kazi hii</string>
+    <string name="opportunity_declined">Umekataa kazi hii</string>
+    <string name="opportunity_accept">Kubali</string>
+    <string name="opportunity_decline">Kataa</string>
 </resources>

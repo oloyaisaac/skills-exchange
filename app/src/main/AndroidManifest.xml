@@ -61,7 +61,14 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.MyApplication">
+            <!--
+              MATCH-011: singleTop so a notification tapped while the app is open reuses this Activity
+              and arrives at onNewIntent. With the default launch mode a second Activity is stacked on
+              top, onCreate runs again and the offer Intent is handled twice, which for an offer with a
+              25 second window means the countdown restarts from a stale read.
+            -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.util.OpportunityState
 import androidx.compose.ui.unit.sp
 import com.example.data.db.JobPostEntity
 import com.example.ui.theme.*
@@ -35,7 +36,17 @@ fun FreelancerDashboardView(
     isAuthenticated: Boolean,
     onTriggerAuth: (String) -> Unit,
     modifier: Modifier = Modifier,
-    isAuthorized: Boolean = false
+    isAuthorized: Boolean = false,
+    /**
+     * MATCH-011: the offer this worker is currently looking at, if any.
+     *
+     * Nullable and defaulted so every existing call site keeps compiling; when present it is rendered
+     * above the feed, because an offer with a 25-second window is not something to scroll for.
+     */
+    opportunity: OpportunityState? = null,
+    opportunityResponsePending: Boolean = false,
+    onAcceptOpportunity: () -> Unit = {},
+    onDeclineOpportunity: () -> Unit = {}
 ) {
     // SEC-009 / G3 / H1 / H8: Authoritative access-control boundary.
     // Fail closed: never display worker dashboard controls, job lists, or toggle
@@ -236,6 +247,18 @@ fun FreelancerDashboardView(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // MATCH-011: the live offer first. It is the only thing on this screen with a deadline.
+                if (opportunity != null) {
+                    item(key = "opportunity") {
+                        OpportunityCard(
+                            state = opportunity,
+                            onAccept = onAcceptOpportunity,
+                            onDecline = onDeclineOpportunity,
+                            isResponsePending = opportunityResponsePending
+                        )
+                    }
+                }
+
                 items(jobs, key = { it.id }) { job ->
                     WorkerJobFeedCard(
                         job = job,
