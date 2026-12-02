@@ -119,7 +119,7 @@ Recorded here so the current reviewer is never abandoned to chase them.
 
 > **This table is a snapshot taken at the start of the audit and is kept as a record.** The two counts
 > have both moved a long way since: as of `ea94a35` the backend suite is **405 tests, 405 pass** and
-> there are **59 guards**. Re-read them from the tree, not from here — `node scripts/check_guard_wiring.mjs`
+> there are **60 guards**. Re-read them from the tree, not from here — `node scripts/check_guard_wiring.mjs`
 > prints the live guard count. The environment limits below are still true and are why every Android
 > claim in this audit is static analysis plus a cited CI run id.
 
@@ -133,7 +133,7 @@ Commands actually run in this environment:
 | `cd functions && npm ci` | completed |
 | `cd functions && npm run build` | exit 0 (tsc clean) |
 | `cd functions && npm test` | **349 tests, 349 pass, 0 fail** — *at audit start; now 405* |
-| `node scripts/check_*.mjs` (18 guards) | 17 pass, 1 fail (`check_lint_report.mjs` — needs a Gradle lint artefact) — *at audit start; now 59 guards* |
+| `node scripts/check_*.mjs` (18 guards) | 17 pass, 1 fail (`check_lint_report.mjs` — needs a Gradle lint artefact) — *at audit start; now 60 guards* |
 
 **Consequence:** Android compilation, unit tests, lint and instrumentation **cannot be run in this
 environment**. Every Android claim in this audit is therefore static-analysis evidence plus, where
