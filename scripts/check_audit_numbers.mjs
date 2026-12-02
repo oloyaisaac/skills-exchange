@@ -78,6 +78,34 @@ function countGuards(root = ROOT) {
 }
 
 /**
+ * The PRD's tagged requirement IDs, which `PRODUCTION_READINESS.md` now states as four.
+ *
+ * The earlier version said "only 6", which is a different number and was never derived. The useful
+ * claim is not the count on its own but that every ID the PRD does tag reaches the matrix, so both
+ * halves are checked: the stated count, and reachability of each ID into `docs/traceability.md`.
+ */
+function auditRequirementIds(root = ROOT) {
+  const prd = path.join(root, "requirement_file.md");
+  const matrix = path.join(root, "docs/traceability.md");
+  const note = path.join(root, "PRODUCTION_READINESS.md");
+  if (!fs.existsSync(prd) || !fs.existsSync(matrix) || !fs.existsSync(note)) return [];
+  const ids = [...new Set((fs.readFileSync(prd, "utf8").match(/\bREQ-[A-Z]+-\d+/g) ?? []))].sort();
+  const matrixText = fs.readFileSync(matrix, "utf8");
+  const noteText = fs.readFileSync(note, "utf8");
+  const problems = [];
+  const stated = /\*\*It carries (\d+)\*\*/.exec(noteText);
+  if (stated === null) {
+    problems.push("PRODUCTION_READINESS.md no longer states how many requirement IDs the PRD carries");
+  } else if (Number(stated[1]) !== ids.length) {
+    problems.push(`PRODUCTION_READINESS.md says the PRD carries ${stated[1]} requirement IDs; it carries ${ids.length}`);
+  }
+  for (const id of ids) {
+    if (!matrixText.includes(id)) problems.push(`${id} is tagged in the PRD but absent from docs/traceability.md`);
+  }
+  return problems;
+}
+
+/**
  * The number of executable rules tests, which `REMAINING_TASKS.md` states twice.
  *
  * `node:test` declares them with `test(` at any nesting depth; there is no describe wrapper in this
@@ -164,6 +192,7 @@ function audit(root = ROOT) {
   }
   problems.push(...auditGuardCount(root));
   problems.push(...auditRulesTestCount(root));
+  problems.push(...auditRequirementIds(root));
   return problems;
 }
 
@@ -219,6 +248,25 @@ function selftest() {
       detail: relevant.join("; "),
     });
   }
+  write(`requirement_file.md`, `REQ-AAA-01 one\nREQ-BBB-02 two\n`);
+  write(`docs/traceability.md`, `| REQ-AAA-01 | x |\n| REQ-BBB-02 | y |\n`);
+  write(`PRODUCTION_READINESS.md`, `**It carries 2**\n`);
+  {
+    const found = audit(tmp).filter((f) => f.includes("requirement") || f.includes("REQ-"));
+    cases.push({ name: "a matching requirement-ID count passes", ok: found.length === 0, detail: found.join("; ") });
+  }
+  write(`PRODUCTION_READINESS.md`, `**It carries 6**\n`);
+  {
+    const found = audit(tmp).filter((f) => f.includes("requirement IDs"));
+    cases.push({ name: "a wrong requirement-ID count fails", ok: found.length > 0, detail: found.join("; ") });
+  }
+  write(`PRODUCTION_READINESS.md`, `**It carries 2**\n`);
+  write(`requirement_file.md`, `REQ-AAA-01 one\nREQ-CUT-09 orphan\n`);
+  {
+    const found = audit(tmp).filter((f) => f.includes("orphan") || f.includes("REQ-CUT-09"));
+    cases.push({ name: "a PRD ID missing from the matrix fails", ok: found.length > 0, detail: found.join("; ") });
+  }
+
   write(`REMAINING_TASKS.md`, `| 17 | done | \`rules-test/firestore.rules.test.mjs\` (45 tests) |\n`);
   {
     const found = audit(tmp);
