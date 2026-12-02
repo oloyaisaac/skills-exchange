@@ -199,9 +199,19 @@ export function deserializeDispatchState(
 
   contacted = new Set(contacted);
 
+  // `?? 0` was the defect: a state with no usable timestamp started the dispatch epoch, so
+  // `now - state.startedAt` was ~56 years, every `maxTotalDurationMs` comparison was immediately
+  // true, and the dispatcher could never start another attempt. It failed CLOSED, which is why it
+  // never paged anyone -- but it also meant a job whose timestamps were missing or misnamed could
+  // never be dispatched again at all, silently and forever.
+  //
+  // Only reached when neither an attempt nor the caller supplied a timestamp. Nobody can reason
+  // about how long a dispatch has been running if nothing recorded when it started, so the honest
+  // answer is not a number: `null` makes the caller's duration check behave as "no deadline known"
+  // rather than "deadline long past".
   return {
     jobId,
-    startedAt: startedAt ?? options.fallbackStartedAt ?? 0,
+    startedAt: startedAt ?? options.fallbackStartedAt ?? null,
     attempts,
     contactedUids: [...contacted],
   };

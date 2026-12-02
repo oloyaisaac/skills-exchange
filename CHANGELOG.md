@@ -1,5 +1,26 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-007] The duration budget was always already spent, and my note had the wrong cause
+
+- **The tip was right that something was broken and wrong about what.** I had recorded that
+  `deserializeDispatchState` "never persists `startedAt`". It does: `serializeAttempt` stores
+  `createdAt: now` on every attempt and the deserializer reads it correctly. I verified the round trip
+  empirically before changing anything — the note was wrong.
+- **What was actually broken is worse.** The client writes the job's timestamp as `createdTimestamp`;
+  the dispatcher's job loader read only `createdAt`. So `createdAtMs` was **null for every job the app
+  created**, and `deserializeDispatchState` then fell back to `startedAt: 0`. That is 1970 — `now -
+  startedAt` was ~56 years, so **every `maxTotalDurationMs` comparison was instantly true**.
+- **It failed closed**, which is why nothing ever paged anyone by mistake: the dispatcher simply could
+  not start another attempt. But a job whose timestamps were absent or misnamed could never be
+  dispatched again — silently, and forever.
+- **The fix does not paper over the unknown.** `startedAt` is now `number | null`; the loader accepts
+  both field spellings (pre-fix rows still carry only the client's); and all three duration checks route
+  through one `totalDurationExceeded`, which returns **false** for an unknown start. An unknown start is
+  not an exceeded budget: saying "no" stops a job from ever dispatching, while saying "yes" only risks
+  one more attempt whose per-attempt deadline still applies.
+- **3 mutants, 3 killed** — restoring `?? 0`, treating a null start as exceeded, and reading only
+  `createdAt`. 7 new tests, 659 backend tests total.
+
 ### [2026-11-24] [PROMPT-6 / REM-003] The god classes are still there, and now nobody can pretend otherwise
 
 - **The criterion is not met.** Eleven files are over 800 lines — `SkillsExchangeViewModel` at **4131**,

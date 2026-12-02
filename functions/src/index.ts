@@ -5752,7 +5752,13 @@ function dispatchPorts(): DispatchPorts {
       const snapshot = await db.collection("jobs").doc(jobId).get();
       if (!snapshot.exists) return null;
       const data = snapshot.data() ?? {};
-      const createdAt = toEpochMs(data.createdAt);
+      // Two field names for one fact, and the dispatcher was reading only the one nobody writes.
+      // `syncJobToFirestore` writes `createdTimestamp`; the server-side paths that stamp a job write
+      // `createdAt`. Reading only `createdAt` meant `createdAtMs` was null for every job created by
+      // the app, so the total-duration stop fell back to `Date.now()` and restarted on every tick --
+      // see `deserializeDispatchState` for the other half of that. Both are accepted because rows
+      // written before this fix still carry only the client's spelling.
+      const createdAt = toEpochMs(data.createdAt) ?? toEpochMs(data.createdTimestamp);
       return {
         jobId,
         status: String(data.status ?? ""),
