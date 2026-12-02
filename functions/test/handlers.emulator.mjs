@@ -46,6 +46,7 @@ const {
   publishWorkerLocation,
   reportWorkerLocationFailure,
   getWorkerAvailability,
+  sweepDispatchWindows,
 } = await import("../lib/index.js");
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
@@ -84,7 +85,50 @@ const callable = {
   publishLocation: ft.wrap(publishWorkerLocation),
   locationFailure: ft.wrap(reportWorkerLocationFailure),
   availability: ft.wrap(getWorkerAvailability),
+  dispatchSweep: ft.wrap(sweepDispatchWindows),
 };
+
+/**
+ * MATCH-007: a job the dispatcher may act on.
+ *
+ * `dispatchEnabled: true` is explicit because the feature is opt-in per job. Coordinates are pinned
+ * because there is no district-centroid fallback.
+ */
+async function seedDispatchJob(overrides = {}) {
+  await db.collection("jobs").doc("job_dispatch").set({
+    postedByUid: "owner_1",
+    // The app's real vocabulary (JobStatus in Entities.kt). There is no "OPEN".
+    status: "POSTED",
+    dispatchEnabled: true,
+    category: "Plumbing",
+    skill: "plumbing",
+    latitude: 0.3476,
+    longitude: 32.5825,
+    createdAt: admin.firestore.Timestamp.fromMillis(Date.now() - 1000),
+    ...overrides,
+  });
+}
+
+/** An available, verified worker near the job. */
+async function seedAvailableWorker(uid, overrides = {}) {
+  await db.collection("providers").doc(uid).set({
+    id: uid,
+    name: `Worker ${uid}`,
+    category: "Plumbing",
+    skillsCsv: "plumbing",
+    isActivated: true,
+    kycStatus: "APPROVED",
+    isAvailable: true,
+    latitude: 0.3477,
+    longitude: 32.5826,
+    // The real precision-4 cell for these coordinates, not a plausible-looking string: the sweep
+    // queries `geohash in coveringCells(jobCentre, 5)`, and an invented cell means discovery finds
+    // nobody while every assertion about "no eligible workers" still passes for the wrong reason.
+    geohash: "s8p1",
+    lastLocationAt: Date.now() - 5000,
+    ...overrides,
+  });
+}
 
 /**
  * MATCH-003: a provider row an admin or the owner could plausibly have created.
@@ -167,6 +211,10 @@ const RESET_COLLECTIONS = [
   // MATCH-003: availability state must not leak between tests, or a worker left available by one
   // test becomes dispatchable in the next.
   "providers",
+  // MATCH-007: every dispatch test uses the same job id and the same deterministic attempt id, so a
+  // leftover attempt both inflates candidate lists and makes "no attempt was written" unassertable.
+  // This was missing on the first run and four tests failed for exactly that reason.
+  "dispatch_attempts",
 ];
 
 async function reset() {
@@ -1276,7 +1324,7 @@ test("a stale fix is not dispatchable", async () => {
     isAvailable: true,
     latitude: 0.3476,
     longitude: 32.5825,
-    geohash: "s0x4",
+    geohash: "s8p1",
     // One millisecond past the window.
     lastLocationAt: Date.now() - (2 * 60 * 1000 + 1),
   });
@@ -1306,4 +1354,139 @@ test("availability callables require authentication", async () => {
       return true;
     });
   }
+});
+
+// ============ MATCH-007: dispatch persistence and the sweep ============
+
+test("the sweep writes one attempt with a deterministic id", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w1");
+  await seedAvailableWorker("w2");
+
+  await callable.dispatchSweep();
+
+  const attempts = await db.collection("dispatch_attempts").get();
+  assert.equal(attempts.size, 1, "one group, one attempt");
+  const attempt = attempts.docs[0];
+  assert.equal(attempt.id, "dispatch_job_dispatch_1", "id is deterministic so a retry overwrites");
+  assert.equal(attempt.get("status"), "ACTIVE");
+  assert.deepEqual(attempt.get("candidateUids").sort(), ["w1", "w2"]);
+  assert.equal(attempt.get("radiusKm"), 5);
+});
+
+test("a second sweep while the group is open does not contact anyone else", async () => {
+  await reset();
+  await seedDispatchJob();
+  for (const uid of ["w1", "w2", "w3", "w4"]) await seedAvailableWorker(uid);
+
+  await callable.dispatchSweep();
+  const first = await db.collection("dispatch_attempts").get();
+  const firstCandidates = first.docs[0].get("candidateUids").sort();
+
+  await callable.dispatchSweep();
+  const second = await db.collection("dispatch_attempts").get();
+  assert.equal(second.size, 1, "no second attempt while the first is ACTIVE");
+
+  await callable.dispatchSweep();
+  const third = await db.collection("dispatch_attempts").get();
+  assert.equal(third.size, 1);
+  assert.deepEqual(third.docs[0].get("candidateUids").sort(), firstCandidates);
+});
+
+test("a worker who opted out is not contacted, even inside the radius", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w_in");
+  await seedAvailableWorker("w_out", { isAvailable: false });
+
+  await callable.dispatchSweep();
+
+  const attempt = (await db.collection("dispatch_attempts").get()).docs[0];
+  assert.deepEqual(attempt.get("candidateUids"), ["w_in"]);
+});
+
+test("a job with dispatch disabled is never dispatched by the sweep", async () => {
+  await reset();
+  await seedDispatchJob({ dispatchEnabled: false });
+  await seedAvailableWorker("w1");
+
+  await callable.dispatchSweep();
+  assert.equal((await db.collection("dispatch_attempts").get()).size, 0);
+});
+
+test("a job with no pinned coordinates records NO_LOCATION and dispatches nobody", async () => {
+  await reset();
+  await seedDispatchJob({ latitude: null, longitude: null });
+  await seedAvailableWorker("w1");
+
+  await callable.dispatchSweep();
+
+  assert.equal((await db.collection("dispatch_attempts").get()).size, 0, "no worker is contacted");
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  assert.equal(job.dispatchOutcome, "NO_LOCATION", "the reason is recorded where support can see it");
+});
+
+test("an expired attempt is closed by the sweep and then a new group opens", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w1");
+  await seedAvailableWorker("w2");
+  await callable.dispatchSweep();
+
+  const attempt = (await db.collection("dispatch_attempts").get()).docs[0];
+  // Move the deadline into the past, as a real 25 s window would do on its own.
+  await attempt.ref.update({ deadline: admin.firestore.Timestamp.fromMillis(Date.now() - 1000) });
+
+  await seedAvailableWorker("w3");
+  await callable.dispatchSweep();
+
+  const attempts = await db.collection("dispatch_attempts").get();
+  assert.equal(attempts.size, 2, "the lapsed attempt is closed and the next group opens");
+  const byNumber = attempts.docs.map((d) => d.get("attemptNumber")).sort();
+  assert.deepEqual(byNumber, [1, 2]);
+});
+
+test("the attempt carries every field the design requires", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w1");
+  await callable.dispatchSweep();
+
+  const attempt = (await db.collection("dispatch_attempts").get()).docs[0].data();
+  assert.equal(attempt.jobId, "job_dispatch");
+  assert.equal(attempt.attemptNumber, 1);
+  assert.equal(typeof attempt.radiusKm, "number");
+  assert.equal(attempt.status, "ACTIVE");
+  assert.ok(Array.isArray(attempt.candidateUids));
+  assert.ok(Array.isArray(attempt.contactedUids));
+  assert.equal(attempt.winnerUid, null);
+  assert.equal(attempt.failureReason, null);
+  // The deadline is a real Timestamp, so it reads back with toMillis() -- the persistence layer
+  // depends on that and the unit suite covers the conversion.
+  assert.equal(typeof attempt.deadline.toMillis(), "number");
+});
+
+test("a job with no eligible workers records the outcome on the job", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w_busy", { busy: true });
+
+  // Seed a lapsed attempt so the sweep has a job in flight to step. The only candidate is busy, so
+  // the tick stops and records why on the job.
+  await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").set({
+    jobId: "job_dispatch",
+    attemptNumber: 1,
+    radiusKm: 5,
+    status: "ACTIVE",
+    candidateUids: ["w_busy"],
+    contactedUids: ["w_busy"],
+    deadline: admin.firestore.Timestamp.fromMillis(Date.now() - 1000),
+    createdAt: admin.firestore.Timestamp.fromMillis(Date.now() - 30_000),
+  });
+
+  await callable.dispatchSweep();
+
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  assert.ok(job.dispatchOutcome, "a stop reason is recorded where the customer can see it");
 });

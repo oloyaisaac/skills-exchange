@@ -235,6 +235,10 @@ import {
   LOCATION_FIELD_NAMES,
   type LocationFailure,
 } from "./matching/availability";
+import { MAX_CELLS } from "./matching/geohash";
+import { runDispatchTick, type DispatchPorts } from "./matching/dispatchRunner";
+import { attemptDocumentId, toEpochMs, type AttemptDocument } from "./matching/persistence";
+import { resolveConfig, type DispatchConfig, type DispatchOutcome } from "./matching/dispatch";
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -5471,3 +5475,240 @@ export const getWorkerAvailability = functions.runWith(callable()).https.onCall(
     lastLocationAt: row.lastLocationAt ?? null,
   };
 });
+
+// ============ MATCH-007: automatic small-group dispatch ============
+//
+// The decision logic lives in `matching/dispatchRunner.ts` and is pure: every side effect arrives
+// through a port. This section is the only place those ports are bound to Firestore, so the tests
+// exercise the same orchestration the deployment runs rather than a parallel copy of it.
+//
+// Deliberately no separate "matching service": the runner writes `dispatch_attempts` and nothing
+// else. It never assigns a job -- assignment stays with the existing owner-hire path and with
+// MATCH-008's acceptance transaction.
+//
+// There is no admin "force a tick" callable. It would mutate dispatch state and therefore need an
+// audit action none of the existing ones describe, and nothing in MATCH-007 asks for it: the sweep
+// below is the only driver. Adding it back means adding the audit action with it.
+
+/** Build the Firestore-backed ports for one job. */
+function dispatchPorts(): DispatchPorts {
+  return {
+    loadJob: async (jobId: string) => {
+      const snapshot = await db.collection("jobs").doc(jobId).get();
+      if (!snapshot.exists) return null;
+      const data = snapshot.data() ?? {};
+      const createdAt = toEpochMs(data.createdAt);
+      return {
+        jobId,
+        status: String(data.status ?? ""),
+        // D-2026-11-24-3: opt-in per job. Anything but a literal true is off.
+        dispatchEnabled: data.dispatchEnabled === true,
+        category: String(data.category ?? data.serviceCategory ?? ""),
+        skill: String(data.skill ?? data.service ?? data.category ?? data.serviceCategory ?? ""),
+        latitude: typeof data.latitude === "number" ? data.latitude : null,
+        longitude: typeof data.longitude === "number" ? data.longitude : null,
+        assignedProviderId: data.assignedProviderId ?? data.assignedProviderUid ?? null,
+        createdAtMs: createdAt,
+      };
+    },
+
+    loadAttempts: async (jobId: string) => {
+      // One equality query on an indexed field. No orderBy: ordering comes from attemptNumber, so
+      // this cannot depend on an index that may not exist yet.
+      const snapshot = await db
+        .collection("dispatch_attempts")
+        .where("jobId", "==", jobId)
+        .limit(25)
+        .get();
+      return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    },
+
+    fetchByCells: async (cells: readonly string[]) => {
+      // The one place a worker's position is read. `in` is bounded at 30 values by the geohash
+      // module's MAX_CELLS, which `assertWithinCellBudget` enforces before the query is built.
+      if (cells.length === 0) return [];
+      // `isAvailable` is filtered in the query, not after the read: a dense area holds far more
+      // providers than the limit, and an unfiltered read would spend its budget on workers who
+      // opted out and could return none who opted in -- which reads exactly like "nobody nearby".
+      const snapshot = await db
+        .collection("providers")
+        .where("isAvailable", "==", true)
+        .where("geohash", "in", cells.slice(0, MAX_CELLS))
+        .limit(250)
+        .get();
+      return snapshot.docs.map((doc) => {
+        const data = doc.data();
+        return {
+          uid: doc.id,
+          category: String(data.category ?? ""),
+          skillsCsv: String(data.skillsCsv ?? ""),
+          isActivated: data.isActivated === true,
+          kycStatus: String(data.kycStatus ?? ""),
+          isAvailable: data.isAvailable === true,
+          suspended: data.suspended === true,
+          latitude: typeof data.latitude === "number" ? data.latitude : null,
+          longitude: typeof data.longitude === "number" ? data.longitude : null,
+          lastLocationAt: toEpochMs(data.lastLocationAt),
+          busy: data.busy === true,
+        };
+      });
+    },
+
+    loadStats: async (uids: readonly string[]) => {
+      if (uids.length === 0) return {};
+      // getAll is the batched read; a per-uid loop would be one round trip per candidate.
+      const refs = uids.map((uid) => db.collection("worker_stats").doc(uid));
+      const snapshots = await db.getAll(...refs);
+      const result: Record<string, Record<string, number>> = {};
+      for (const snapshot of snapshots) {
+        if (!snapshot.exists) continue;
+        const data = snapshot.data() ?? {};
+        result[snapshot.id] = {
+          completedJobs: Number(data.completedJobs ?? data.count ?? 0),
+          ratingSum: Number(data.ratingSum ?? data.sum ?? 0),
+          ratingCount: Number(data.ratingCount ?? data.count ?? 0),
+          acceptedCount: Number(data.acceptedCount ?? 0),
+          declinedCount: Number(data.declinedCount ?? 0),
+          recentJobs: Number(data.recentJobs ?? 0),
+        };
+      }
+      return result;
+    },
+
+    saveAttempt: async (document: AttemptDocument) => {
+      // Deterministic id, so a retried tick overwrites its own attempt instead of appending a
+      // duplicate group under a new attempt number.
+      const id = attemptDocumentId(document.jobId, document.attemptNumber);
+      await db.collection("dispatch_attempts").doc(id).set(
+        {
+          ...document,
+          deadline: admin.firestore.Timestamp.fromMillis(document.deadline),
+          createdAt: admin.firestore.Timestamp.fromMillis(document.createdAt),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    },
+
+    recordOutcome: async (jobId: string, outcome: DispatchOutcome, reason: string) => {
+      // Recorded on the job, not only in logs: "why was nobody contacted for my job" is a customer
+      // question, and a log line cannot answer it from the app.
+      await db.collection("jobs").doc(jobId).set(
+        {
+          dispatchOutcome: outcome,
+          dispatchOutcomeReason: reason,
+          dispatchOutcomeAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    },
+
+    notifyCandidates: async (input) => {
+      // MATCH-009 owns delivery. Until it exists this is deliberately a no-op rather than a second
+      // notification path, because "only one notification path exists per job" is that story's
+      // criterion and a stopgap here would be exactly the second path it forbids.
+      console.log(
+        `Dispatch attempt ${input.attemptNumber} for job ${input.jobId} contacted ${input.candidateUids.length} worker(s) within ${input.radiusKm} km`
+      );
+    },
+  };
+}
+
+/**
+ * The configurable dispatch shape, read from the environment once.
+ *
+ * Configurable rather than hardcoded, as the brief requires, but *validated*: `resolveConfig` rejects
+ * a descending radius ladder or a zero group size, because those fail as "nobody found" rather than
+ * as an error.
+ */
+function dispatchConfigFromEnv(): DispatchConfig {
+  const overrides: Partial<DispatchConfig> = {};
+  const group = Number(process.env.DISPATCH_CANDIDATES_PER_GROUP);
+  if (Number.isFinite(group) && group > 0) overrides.candidatesPerGroup = Math.floor(group);
+  const windowMs = Number(process.env.DISPATCH_ACCEPTANCE_WINDOW_MS);
+  if (Number.isFinite(windowMs) && windowMs > 0) overrides.acceptanceWindowMs = windowMs;
+  const ladder = (process.env.DISPATCH_RADIUS_LADDER_KM || "")
+    .split(",")
+    .map((entry) => Number(entry.trim()))
+    .filter((entry) => Number.isFinite(entry) && entry > 0);
+  if (ladder.length > 0) overrides.radiusLadderKm = ladder;
+  const attempts = Number(process.env.DISPATCH_MAX_ATTEMPTS_PER_RADIUS);
+  if (Number.isFinite(attempts) && attempts > 0) overrides.maxAttemptsPerRadius = Math.floor(attempts);
+  const totalMs = Number(process.env.DISPATCH_MAX_TOTAL_DURATION_MS);
+  if (Number.isFinite(totalMs) && totalMs > 0) overrides.maxTotalDurationMs = totalMs;
+  // Validate here, once, rather than letting a descending ladder or a zero group size reach the
+  // dispatcher: those fail as "no workers found", which is indistinguishable from a quiet city and
+  // would be debugged for days.
+  return resolveConfig(overrides);
+}
+
+/**
+ * The scheduled sweep that drives dispatch.
+ *
+ * Two populations, deliberately:
+ *
+ *   1. **Jobs mid-dispatch** -- an ACTIVE attempt exists, so the job was already started and either
+ *      its window is still open or it has lapsed and must be closed before the next group.
+ *   2. **Jobs that opted in but have not started** -- this is the only way a job's *first* group is
+ *      ever contacted, because nothing else calls the runner. A join scheduled by pubsub also means
+ *      the sweep proceeds on its own; the alternative, a busy-wait inside a Cloud Function, cannot
+ *      survive a 25 s window.
+ *
+ * A sweep selecting every open job would be wrong: it would dispatch jobs created before the
+ * feature existed. `dispatchEnabled == true` is the opt-in (D-2026-11-24-3), and it is checked here
+ * and again inside the runner, so neither path can start an un-opted job alone.
+ *
+ * Both reads are bounded. A job whose tick fails does not stop the rest; the count is logged so a
+ * partial sweep is visible rather than looking like a quiet minute.
+ */
+export const sweepDispatchWindows = functions
+  .runWith(callable({ timeoutSeconds: 300 }))
+  .pubsub.schedule("every 1 minutes")
+  .onRun(async () => {
+    const now = Date.now();
+    const config = dispatchConfigFromEnv();
+
+    const jobIds = new Set<string>();
+
+    // (1) Mid-dispatch jobs: an ACTIVE attempt exists.
+    const activeAttempts = await db
+      .collection("dispatch_attempts")
+      .where("status", "==", "ACTIVE")
+      .limit(50)
+      .get();
+    for (const doc of activeAttempts.docs) {
+      const jobId = String(doc.data().jobId ?? "");
+      if (jobId) jobIds.add(jobId);
+    }
+
+    // (2) Opted-in jobs that have not started. `POSTED` is the job awaiting workers; the runner
+    // re-checks the status anyway, so a job that moved on between the read and the tick is skipped
+    // there rather than dispatched on stale data.
+    const newJobs = await db
+      .collection("jobs")
+      .where("dispatchEnabled", "==", true)
+      .where("status", "==", "POSTED")
+      .limit(50)
+      .get();
+    for (const doc of newJobs.docs) {
+      if (doc.get("assignedProviderId") || doc.get("assignedProviderUid")) continue;
+      jobIds.add(doc.id);
+    }
+
+    const ports = dispatchPorts();
+    let dispatched = 0;
+    let failed = 0;
+    for (const jobId of jobIds) {
+      try {
+        const result = await runDispatchTick(jobId, ports, { now, config });
+        if (result.action === "DISPATCHED") dispatched += 1;
+      } catch (error) {
+        failed += 1;
+        console.error("Dispatch sweep step failed", { jobId, error: scrubForLog(error) });
+      }
+    }
+    console.log(
+      `Dispatch sweep: ${jobIds.size} job(s) (${newJobs.size} new, ${activeAttempts.size} in flight), ${dispatched} dispatched, ${failed} failed.`
+    );
+    return null;
+  });

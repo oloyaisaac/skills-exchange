@@ -1,5 +1,48 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-007] Dispatch attempts are persisted and driven, and the Timestamp trap is closed
+
+- **The bug that would have shipped silently.** `dispatch.ts` compares epoch milliseconds. Firestore
+  hands back a `Timestamp` *object*, and `now < object` is `false` without throwing — so **no attempt
+  would ever expire** and dispatch would stop forever after the first group. Every state-machine test
+  passed with numbers. `matching/persistence.ts` converts once, and a mutation that ignores
+  `Timestamp` objects now fails two tests.
+- **Deterministic attempt ids.** `dispatch_{jobId}_{n}` means a retried trigger overwrites its own
+  attempt instead of appending a duplicate group under a new number — a retry would otherwise contact
+  the same workers twice and break "already contacted" from the outside.
+- **Order from `attemptNumber`, never from document order.** Firestore promises no order; taking the
+  last document as "the latest attempt" would make the dispatcher re-read group 1 as current.
+- **Orchestration is pure and injected.** `dispatchRunner.ts` runs discovery → eligibility → ranking
+  → dispatch through ports, so the cases that matter are two-line tests: a second tick while a group
+  is open returns WAIT with no second group; a lapsed attempt is expired and recorded
+  `ALL_TIMED_OUT` before the next radius; a notification failure does not lose the attempt record.
+- **A mutation exposed a masked guard.** Removing the "already assigned" check passed every test,
+  because the fixture also had status `ASSIGNED` and the terminal-status check caught it. The
+  dangerous case — `assignedProviderId` written while status is still `OPEN` — had no test. Added,
+  and the mutation now fails.
+- **A callable I wrote and then deleted.** `runJobDispatch` was an admin force-tick with nothing
+  calling it. `check_admin_audit_written` caught that it mutates state without an audit record, and
+  no existing audit action describes a dispatch tick. Rather than invent a classification to justify
+  speculative surface, it is removed; the sweep is the only driver.
+- **`dispatch_attempts` rule:** a candidate or an admin may read an attempt; no client may write one.
+  `contactedUids` is the job-wide ledger, so reading it would expose which other workers were
+  approached — the opportunity screen only needs `candidateUids`.
+- **CI caught two defects the unit suite could not.** The first handler run failed: the sweep found
+  zero jobs, because it only selected jobs that *already had* an ACTIVE attempt and so could never
+  create the first one — dispatch was inert, and no unit test could see it because they all seeded
+  state directly. It also revealed that the fixtures used `status: "OPEN"`, which is not a status
+  this app has (`JobStatus` is POSTED/QUOTING/WORKER_SELECTED/…), and `geohash: "s0x4"`, which is not
+  a Kampala cell — so discovery would have found nobody while assertions about "no eligible workers"
+  passed for the wrong reason. The sweep now selects opted-in `POSTED` jobs as well as in-flight ones,
+  dispatch is gated by an **allowlist** of the real statuses rather than a deny-list, and the fixtures
+  derive `s8p1` from the actual coordinates.
+- **Evidence:** 41 new pure tests (540/540 pass), 7 new rules tests (86), 8 new handler tests (71).
+  Mutations caught: ignoring Timestamps, trusting return order, keeping an unknown status, dropping
+  the ledger union, random ids, dispatching over an assigned job, ignoring the opt-in flag,
+  resolving an overlap silently, never expiring, guessing a centre, forgetting contact history.
+- **Not claimed:** no create-trigger starts the first attempt — that is MATCH-009, which replaces the
+  district broadcast. Nothing has run against a real FCM provider. MATCH-007 stays IN_PROGRESS.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-003] Availability is a consent decision the server owns
 
 - **"Available" can no longer be inferred.** `functions/src/matching/availability.ts` treats every

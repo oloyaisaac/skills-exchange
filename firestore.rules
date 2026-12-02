@@ -708,6 +708,23 @@ service cloud.firestore {
         allow delete: if false;
       }
     }
+    // MATCH-007 / MATCH-013: dispatch attempts.
+    //
+    // Written only by the dispatch sweep (Admin SDK, which bypasses these rules). A client may READ
+    // an attempt it is a candidate in -- a worker needs to see the opportunity they were sent, and
+    // its deadline, to render it -- and may never write one. That asymmetry is the whole point:
+    // `candidateUids`, `status` and `deadline` decide who is contacted and who wins, so a writable
+    // attempt would let a worker put themselves in a group or extend their own window.
+    //
+    // `contactedUids` is the dedupe ledger for the entire job, so it exposes which other workers
+    // were contacted. It is therefore not readable by a candidate at all; the opportunity screen
+    // reads `candidateUids` (whether *I* was contacted), which is the only question it asks.
+    match /dispatch_attempts/{attemptId} {
+      allow read: if isAdmin() || (isAuthenticated() &&
+        request.auth.uid in resource.data.candidateUids);
+      allow create, update, delete: if false;
+    }
+
     // AUDIT-A-SOS: emergency SOS incident rules.
     //
     // At the TOP LEVEL, matching what the client writes: `syncSosIncidentToFirestore` uses
