@@ -1,5 +1,19 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH] Three stories were carried as in-progress after their work landed
+
+- **MATCH-004, MATCH-005 and MATCH-012 were each left IN_PROGRESS with a named gap. Every one of those
+  gaps has since been closed** — by MATCH-003 writing `geohash` server-side (so the index precision
+  and the query precision cannot drift), by MATCH-007 wiring discovery into the sweep, and by
+  MATCH-013 keeping the eligibility fields outside the provider self-edit allowlist. They are promoted
+  with evidence notes that name *where* each gap closed, so the next reader does not have to
+  reconstruct the history.
+- **Checked against the criteria rather than the notes.** Each acceptance criterion was matched to a
+  specific test before promotion: the exclusion-order tests for MATCH-005, the 5 km-then-5 km radius
+  test for MATCH-012, the sampled 90,000-point coverage proof for MATCH-004.
+- **Evidence:** phase 20 now has 10 of 16 stories complete. Suite unchanged at 578/578, 83 handlers,
+  95 rules tests — these promotions record existing evidence rather than adding new code.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-013] The provider row was publishing every on-duty worker's GPS
 
 - **A privacy defect I introduced in MATCH-003, found by auditing my own change.** `providers` allows
