@@ -37,7 +37,7 @@ smaller reason**, and that distinction is the whole value of this review.
 | 9 | Backend & integrations | FAIL — build red, no FCM send, unthrottled webhook | **PASS** (build verified by CI, not locally — see §3) | 49 https handlers; FCM sends at `index.ts:1968, 2076, 4151`; refund/payout paths provider-gated |
 | 10 | QA & testing | FAIL — 355 tests could not execute | **PASS** | CI executes the Android unit suite, 37 backend `.test.mjs`, and the rules emulator suite on every PR |
 | 11 | Performance & reliability | FAIL — **no telemetry**; offline queue never replays | **STILL FAIL** | no Crashlytics/Analytics/Perf dependency anywhere in `app/build.gradle.kts`; offline replay fixed in **area 23** |
-| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 19 string resources used at 19 `stringResource` sites across 2 locales; 552 inline sentences across seven spellings (207 `Text("`)` + 252 `text = ` + 93 passed as `title`/`label`/`subtitle`/`body`/`message`), frozen by `check_ui_copy.mjs` at that baseline; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
+| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 29 string resources used at 22 `stringResource` sites across 2 locales; 542 inline sentences across seven spellings, frozen by `check_ui_copy.mjs` at a 552 baseline; the privacy policy's five sections are now resources in both locales; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
 | 13 | Documentation & traceability | FAIL — 81 "BUILD SUCCESSFUL" claims, `file:///d:/` links | **PASS** | `check_doc_links` — 114 links resolve, no host-absolute; `check_onboarding_docs` names CI as the compiler |
 
 **Result: 11 of 13 domains now PASS or are verified fixed elsewhere; 2 do not.** I have to be
@@ -49,7 +49,7 @@ and the table never supported it:
 | **PASS** | 1, 2, 3, 4, 5, 7, 8, 9, 10, 13 | 10 |
 | **PASS** — fixed, verified in area 15's report rather than re-derived here | 6 | 1 |
 | **STILL FAIL** — no crash/ANR/analytics dependency anywhere in the build | 11 | 1 |
-| **IMPROVED, not passing** — 552 inline sentences across seven spellings remain (§5d) and there is no TalkBack pass; the *size* defect is fixed and a second locale exists, but the domain is not. The privacy policy itself is inlined and monolingual | 12 | 1 |
+| **IMPROVED, not passing** — 542 inline sentences across seven spellings remain (§5d) and there is no TalkBack pass; the privacy policy is now translated; the *size* defect is fixed and a second locale exists, but the domain is not. The privacy policy itself is inlined and monolingual | 12 | 1 |
 
 So: **11 pass, 2 do not**, and neither of the two is what blocks release. The decisive reason
 remains §2 — a deploy credential that has never existed.
@@ -329,8 +329,9 @@ This is not a metric quibble; it is the one document whose wording has legal eff
 1. ~~Widen the counter to named copy parameters, and move the baseline in the same commit.~~ **DONE** —
    seven spellings, baseline 472 → 552 in one commit. Verified by adding a `LegalSection(title=…,
    body=…)`: caught at 554, where the old counter would have seen nothing.
-2. Externalise the five privacy sections to resources first. They are the highest-value strings in the
-   app and the argument for doing them before the other 544 does not need making.
+2. ~~Externalise the five privacy sections to resources first.~~ **DONE** — 10 resources (5 titles, 5
+   bodies) in `values/` and `values-sw/`; the copy debt fell 552 → 542 and the guard's baseline holds
+   at 552 until the next drain. The Swahili is a draft, marked as such in the file.
 3. Then the `title`/`label`/`subtitle` sets, which are ordinary UI copy and can follow the existing
    slow-drain pattern.
 

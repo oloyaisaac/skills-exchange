@@ -28,4 +28,19 @@
     <string name="onboarding_profile_title">Kamilisha Taarifa za Wasifu</string>
     <string name="onboarding_send_code">Tuma Msimbo wa Uthibitisho</string>
     <string name="onboarding_verify_continue">Thibitisha na Uendelee</string>
+
+    <!-- DRAFT: written for this round, NOT reviewed by a native speaker, same caveat as the rest of
+         this file. These are the five sections of the privacy policy a user accepts by tapping
+         "I Understand & Agree" — the highest-stakes copy in the app, and until now it existed only
+         in English. audit/REVIEWER_30.md §5d. -->
+    <string name="legal_title_data_collection">1. Ukusanyaji wa Data na Uthibitisho wa Kitambulisho cha Kitaifa</string>
+    <string name="legal_body_data_collection">Skills Exchange hukusanya namba za simu na kumbukumbu za Kitambulisho cha Kitaifa zinazohitajika kuthibitisha wafanyakazi, kwa ajili ya kuzuia udanganyifu, usalama wa wakazi na beji za uthibitisho. Kumbukumbu hizi ziko katika hati za akaunti zenye udhibiti wa ufikiaji ambazo ni wewe na wakaguzi waliidhinishwa pekee mnaweza kuzifungua kwenye seva; hazijasimbwa kwa njia ya mwisho-hadi-mwisho, na hazijawahi kuuzwa. Namba yako ya Kitambulisho cha Kitaifa haionyeshwi kwa wateja kamwe na hufichwa kila inapoonyeshwa.</string>
+    <string name="legal_title_escrow_payments">2. Escrow ya Pesa za Simu na Malipo</string>
+    <string name="legal_body_escrow_payments">Malipo yanayoshikiliwa katika Escrow kupitia MTN MoMo hufungwa hadi idhini ya mkazi au kuachiliwa kwa pande zote. Mgogoro huzuia fedha wakati mwendeshaji anaukagua. Ukaguzi hufanyika ndani ya saa za dawati na unaweza kuchukua hadi muda unaolengwa kwa aina ya tatizo; hakuna simu ya usuluhishi inayofanya kazi usiku na mchana. Ikiwa pesa ziko hatarini na mtu yuko hatarini, piga simu polisi au gari la wagonjwa mwenyewe.</string>
+    <string name="legal_title_location_privacy">3. Faragha ya Mahali Karibu Nafasi</string>
+    <string name="legal_body_location_privacy">Akaunti ambazo hazijathibitishwa haziwezi kuona viwianishi sahihi vya GPS au namba za mtaa. Maeneo ya wilaya kwa ujumla huonyeshwa ili kulinda faragha ya mteja hadi nukuu ikubaliwe.</string>
+    <string name="legal_title_your_rights">4. Haki Zako, Kuhamisha Data na Kufuta Akaunti</string>
+    <string name="legal_body_your_rights">Unabaki mmiliki wa data yako. Unaweza kupakua nakala ya JSON ya kila kitu tunachoshikilia kukuhusu, na unaweza kufuta akaunti yako, kutoka skrini hii wakati wowote. Ufutaji huondoa kumbukumbu zako, picha zako na ujumbe wako. Kumbukumbu za malipo, uthibitisho wa utambulisho na idhini huhifadhiwa kwa muda unaohitajika na sheria — hadi miaka saba — kisha hufutwa; ufutaji wako utakapokamilika tutakuambia hasa ni aina gani zilihifadhiwa na kwa nini.</string>
+    <string name="legal_title_consent_here">5. Idhini Unayotoa Hapa</string>
+    <string name="legal_body_consent_here">Kukubali hapa chini kunarekodi makubaliano yako na Masharti, Sera hii ya Faragha na uchakataji ulioelezwa hapo juu, kwenye seva zetu, dhidi ya toleo la sera %1$s, pamoja na muda uliokubali. Nakala inabaki kusomeka kwako. Unaweza kuiondoa wakati wowote; kumbukumbu ya ulichokubali, na ulipoondoa, huhifadhiwa ili makubaliano yabaki yakiweza kuthibitishwa.</string>
 </resources>
