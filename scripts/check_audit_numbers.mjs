@@ -18,7 +18,18 @@ import path from "node:path";
 
 const ROOT = process.cwd();
 const DOC = "audit/REVIEWER_30.md";
-const UI = "app/src/main/java";
+/**
+ * Must be the same root `check_ui_copy.mjs` walks — `com/example/ui`, not all of `app/src/main/java`.
+ *
+ * They differed by 39 strings on the first attempt at this widening (591 vs 552), because the two
+ * guards scanned different directories while quoting the same sentence. Two instruments measuring
+ * different things and agreeing by accident is the failure this file exists to catch; it should not
+ * be one of them.
+ */
+/** Copy is counted where the copy guard counts it: `com/example/ui` only. */
+const UI = "app/src/main/java/com/example/ui";
+/** `stringResource` is app-wide; the loading label lives in `MainActivity`. */
+const ALL_JAVA = "app/src/main/java";
 const RES = "app/src/main/res";
 
 function kotlinFiles(dir, out = []) {
@@ -30,17 +41,37 @@ function kotlinFiles(dir, out = []) {
   return out;
 }
 
-/** The exact counters documented in §6 row 12. Keep the regexes here, not in the prose. */
+/**
+ * The exact counters documented in §6 row 12. Keep the regexes here, not in the prose.
+ *
+ * These must be the *same* spellings `check_ui_copy.mjs` counts. They diverged once — this guard
+ * verified two spellings while the document quoted the total the copy guard printed, which by then was
+ * seven — and the disagreement was invisible because both agreed on the number they each measured.
+ */
+const COPY_SPELLINGS = [
+  /Text\(\s*"/g,
+  /text = "/g,
+  /title = "[^"]{2,}"/g,
+  /label = "[^"]{2,}"/g,
+  /subtitle = "[^"]{2,}"/g,
+  /body = "[^"]{2,}"/g,
+  /message = "[^"]{2,}"/g,
+];
+
 function measure(root = ROOT) {
   const files = kotlinFiles(path.join(root, UI));
   let textLiteral = 0;
   let textNamed = 0;
-  let stringResource = 0;
+  let allCopy = 0;
   for (const file of files) {
     const source = fs.readFileSync(file, "utf8");
     textLiteral += (source.match(/Text\(\s*"/g) ?? []).length;
     textNamed += (source.match(/text = "/g) ?? []).length;
-    stringResource += (source.match(/stringResource\(/g) ?? []).length;
+    for (const pattern of COPY_SPELLINGS) allCopy += (source.match(pattern) ?? []).length;
+  }
+  let stringResource = 0;
+  for (const file of kotlinFiles(path.join(root, ALL_JAVA))) {
+    stringResource += (fs.readFileSync(file, "utf8").match(/stringResource\(/g) ?? []).length;
   }
   const valuesXml = path.join(root, RES, "values", "strings.xml");
   const strings = fs.existsSync(valuesXml)
@@ -50,7 +81,15 @@ function measure(root = ROOT) {
     .readdirSync(path.join(root, RES), { withFileTypes: true })
     .filter((e) => e.isDirectory() && /^values(-|$)/.test(e.name))
     .filter((e) => fs.existsSync(path.join(root, RES, e.name, "strings.xml"))).length;
-  return { textLiteral, textNamed, textNamedPlusLiteral: textLiteral + textNamed, stringResource, strings, locales };
+  return {
+    textLiteral,
+    textNamed,
+    textNamedPlusLiteral: textLiteral + textNamed,
+    allCopy,
+    stringResource,
+    strings,
+    locales,
+  };
 }
 
 /**
@@ -179,10 +218,11 @@ function audit(root = ROOT) {
   const m = measure(root);
   const problems = [];
 
+  // The inline total quoted by the verdict is the seven-spelling count, not the two-spelling sum.
+  // Both were quoted at different points in the document's history; only one can be the headline, and
+  // the headline must be the one the guard enforces.
   const expectations = [
-    [`${m.textLiteral} \`Text("\u2026")\``, `${m.textLiteral} Text("…")`],
-    [`${m.textNamed} \`text = "\u2026"\``, `${m.textNamed} text = "…"`],
-    [`${m.textNamedPlusLiteral} inline sentences`, `${m.textNamedPlusLiteral} inline sentences`],
+    [`${m.allCopy} inline sentences`, `${m.allCopy} inline sentences across seven spellings`],
     [`${m.stringResource} \`stringResource\``, `${m.stringResource} stringResource`],
     [`${m.strings} string resources`, `${m.strings} string resources`],
     [`${m.locales} locales`, `${m.locales} locales`],
@@ -206,7 +246,8 @@ function main() {
   }
   const m = measure();
   console.log(
-    `check_audit_numbers: OK (${m.textLiteral} + ${m.textNamed} = ${m.textNamedPlusLiteral} inline, ` +
+    `check_audit_numbers: OK (${m.allCopy} inline sentences across 7 spellings — ` +
+      `${m.textLiteral} Text( + ${m.textNamed} text = + the rest — ` +
       `${m.stringResource} stringResource sites, ${m.strings} string resources, ${m.locales} locales, ` +
       `${countGuards()} guards, ${countRulesTests()} rules tests)`
   );
@@ -222,7 +263,9 @@ function selftest() {
   const cases = [];
   const run = (name, docRow, kt, expectFail) => {
     fs.rmSync(tmp, { recursive: true, force: true });
-    write(`app/src/main/java/A.kt`, kt);
+    // Copy is measured under com/example/ui and stringResource app-wide, so the fixture lives where
+    // both roots see it — a fixture outside the scanned directory would pass by counting nothing.
+    write(`app/src/main/java/com/example/ui/A.kt`, kt);
     write(`app/src/main/res/values/strings.xml`, `<string name="a">A</string>\n<string name="b">B</string>\n`);
     write(`app/src/main/res/values-sw/strings.xml`, `<string name="a">A</string>\n`);
     write(`audit/REVIEWER_30.md`, `| 12 | UI | FAIL | ${docRow} |\n`);
@@ -282,6 +325,14 @@ function selftest() {
     "a stale inline total fails",
     matching.replace("= 2 inline", "= 178 inline"),
     kt,
+    true
+  );
+
+  // The widening that §5d is about: `title = "..."` was invisible to the old two-spelling counter.
+  run(
+    "copy passed as a named parameter is counted, not ignored",
+    matching.replace("= 2 inline", "= 3 inline"),
+    kt + `val z = LegalSection(title = "Terms", body = "Accept these")\n`,
     true
   );
 

@@ -15,7 +15,7 @@
 > ### Update, 2026-11-24 — evidence at `a92d596` has closed two of the fail reasons below
 >
 > This assessment is a point-in-time record at baseline `6b39a10`; its verdicts are left intact so the
-> history is not falsified. But nine specific factual claims below are now **out of date**, withdrawn or corrected, and a
+> history is not falsified. But ten specific factual claims below are now **out of date**, withdrawn or corrected, and a
 > reader comparing this document with the repository would otherwise be misled:
 >
 > | Claim below | Current evidence |
@@ -27,6 +27,7 @@
 > | "99 uses of `5.sp`" (§1 row 12) | **Withdrawn as a metric.** `grep -c '5\.sp'` matches `0.5.sp` letter-spacing and `15.sp` line-height; there are zero `fontSize = 5.sp` declarations. The real defect it hid — 42 declarations below the 10sp floor — is fixed; the count is now 0. See `audit/REVIEWER_30.md` §5. |
 > | "59 null content descriptions" (§1 row 12) | **Withdrawn as a metric.** All 61 current sites are decorative icons, where `null` is correct Compose; 0 are unlabelled `IconButton`s. The number grew because the interface gained icons. See §5a. |
 > | "178 inline strings" / "`stringResource` 0 → 26" (§1 row 12) | **Neither re-derives.** Measured: 203 `Text("…")` + 252 `text = "…"` = 459 inline; 19 `stringResource` sites. Both counts are identical at `17b9bc8` and today, so neither was a measurement of this tree. See §5b. |
+> | "459 inline sentences" (§1 row 12, after §5b corrected it) | **Still a subset.** The counter saw two spellings; the app passes most copy as `title =`, `label =`, `subtitle =`, `body =`, `message =`. Real total **552**, now what the guard enforces. The 8 `body =` strings are the entire privacy policy, inlined and untranslated. See §5d. |
 > | "`requirement_file.md` carries only 6 unique requirement IDs" (§1 row 13; §3.13) | **It carries 4**, and the number was never the problem. Measured: 4 explicitly tagged IDs, 0 numbered requirement lines, 69 section headings in 990 lines. The PRD is prose with four tags, not an enumerated specification. All 4 appear in `docs/traceability.md`, which assigns its own `REQ-<AREA>-<NN>` IDs by section — so the four are traced, and the traceability gap is in the PRD, not the matrix. |
 > | "Airtel APIs and an admin dashboard that do not exist" (§1 row 13) | **Fixed.** `README.md:17` now states *"Airtel Money and card are not offered in the app: neither has an integration"*. Verified by reading the line, not by trusting the status column. |
 >

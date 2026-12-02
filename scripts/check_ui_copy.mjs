@@ -30,10 +30,14 @@ const LOCALE_EXEMPT = new Set(["app_name"]);
 const DECORATIVE_GLYPHS = ['"•"', '"➔"', '"→"', '"·"'];
 
 /**
- * Sentences still built inline in the UI. R12 measured 472; nothing may raise it. Lowering it is the
- * remaining half of R12-P2-01 and the number should fall with every subsequent round.
+ * Sentences still built inline in the UI; nothing may raise it. Lowering it is the remaining half of
+ * R12-P2-01 and the number should fall with every subsequent round.
+ *
+ * Was 472 measured over two spellings, then 552 over seven. The rise is not new debt — it is the debt
+ * that was always there, made visible. The 472 figure was cited in `audit/REVIEWER_30.md` for several
+ * rounds as evidence of progress while the counter was blind to a fifth of the copy.
  */
-const HARDCODED_COPY_BASELINE = 472;
+const HARDCODED_COPY_BASELINE = 552;
 
 function readStringNames(file) {
   const text = fs.readFileSync(file, "utf8");
@@ -54,6 +58,26 @@ function localeDirs(resRoot) {
     .sort();
 }
 
+/**
+ * Copy spellings that hold user-facing text.
+ *
+ * The original counter knew two of them (`Text("` and `text = "`) and therefore certified a number that
+ * omitted every string passed through a named composable parameter. Measured across `ui/`, that was
+ * 93 misses: 41 `title =`, 30 `label =`, 12 `subtitle =`, 8 `body =`, 2 `message =`. The eight `body`
+ * strings are the entire privacy policy (audit/REVIEWER_30.md §5d).
+ *
+ * A guard that undercounts is worse than no guard, because it certifies the thing it measures.
+ */
+const COPY_SPELLINGS = [
+  /Text\(\s*"/g,
+  /text = "/g,
+  /title = "[^"]{2,}"/g,
+  /label = "[^"]{2,}"/g,
+  /subtitle = "[^"]{2,}"/g,
+  /body = "[^"]{2,}"/g,
+  /message = "[^"]{2,}"/g,
+];
+
 function countHardcodedCopy(uiRoot) {
   let total = 0;
   const walk = (dir) => {
@@ -62,8 +86,7 @@ function countHardcodedCopy(uiRoot) {
       if (entry.isDirectory()) walk(full);
       else if (entry.name.endsWith(".kt")) {
         const text = fs.readFileSync(full, "utf8");
-        total += (text.match(/Text\(\s*"/g) ?? []).length;
-        total += (text.match(/text = "/g) ?? []).length;
+        for (const pattern of COPY_SPELLINGS) total += (text.match(pattern) ?? []).length;
       }
     }
   };
