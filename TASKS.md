@@ -650,7 +650,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-030 | HIGH | R08 | Enforce escrow state transitions server-side | REM-029 | IN_PROGRESS |
 | REM-031 | HIGH | R08 | Create a server-side ledger and settlement record | REM-026 | IN_PROGRESS |
 | REM-036 | HIGH | R10 | Harden the doorstep PIN | REM-022 | DONE |
-| REM-037 | HIGH | R09 | Preserve complaints when deleting an account | REM-041 | VERIFICATION_PENDING — disputes are redacted rather than purged; the purge list no longer deletes complaints against the departing account; **the app has not been compiled here** |
+| REM-037 | HIGH | R09 | Preserve complaints when deleting an account | REM-041 | DONE — disputes are redacted rather than purged, the purge list no longer deletes complaints against the departing account, and the legal copy says so; CI run 46923512933 green |
 | REM-042 | HIGH | R09 | Correct the privacy notice | REM-041; REM-044 | DONE |
 | REM-043 | HIGH | R09 | Implement retention and purge | REM-041 | DONE |
 | REM-046 | HIGH | R04 | Export the Room schema and test migrations | REM-001 | DONE |

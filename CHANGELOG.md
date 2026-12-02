@@ -30,6 +30,10 @@
   clearing the description, redacting unrelated disputes, letting pending redaction pass the gate,
   mutating the input), 1 rules test, and a new guard with a 5-case selftest that fails if `disputes`
   returns to the purge list — verified by reintroducing the original line.
+- **The first rules test failed in CI**, and the failure is worth recording: it called `setDoc` against a
+  bare `db` that does not exist at module scope. Every seed in that file runs through
+  `env.withSecurityRulesDisabled`, because a seed written *under* the rules tests the rules rather than
+  the document shape it claims to set up. Fixed, green on the second run.
 
 ### [2026-11-24] [PROMPT-6 / REM-054] Two forms silently emptied themselves on every rotation
 
