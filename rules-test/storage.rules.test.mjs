@@ -147,30 +147,27 @@ test.beforeEach(async () => {
   await env.clearStorage();
 });
 
-test("CONTROL: log what the Storage SDK actually sends and receives", async () => {
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async (...args) => {
-    const response = await realFetch(...args);
-    const url = typeof args[0] === "string" ? args[0] : args[0].url;
-    if (url.includes("9199") || url.includes("/v0/b/")) {
-      let body = "";
-      try {
-        body = (await response.clone().text()).slice(0, 300);
-      } catch {}
-      console.log("RESP", response.status, url.slice(0, 160), "|", body.replace(/\s+/g, " "));
+test("CONTROL: which bucket name does the emulator accept", async () => {
+  // The emulator logged NOTHING for the failing uploads, which points at the bucket resolving to a
+  // host the emulator does not serve rather than at a rule. `initializeTestEnvironment` does not pick
+  // a bucket for you, so the name I passed is a guess -- this replaces the guess with an answer.
+  const candidates = [
+    `${PROJECT}.appspot.com`,
+    PROJECT,
+    `${PROJECT}.firebasestorage.app`,
+  ];
+  for (const bucket of candidates) {
+    const app = initializeApp({ ...appOptions, storageBucket: bucket }, `probe-${bucket.replace(/\./g, "-")}`);
+    const storage = getStorage(app);
+    connectStorageEmulator(storage, "127.0.0.1", storageEmulatorPort, {
+      mockUserToken: { user_id: OWNER_UID },
+    });
+    try {
+      await uploadString(ref(storage, `users/${OWNER_UID}/kyc/probe-${Date.now()}.jpg`), BYTES, IMAGE);
+      console.log("BUCKET OK:", bucket);
+    } catch (error) {
+      console.log("BUCKET FAIL:", bucket, error?.code);
     }
-    return response;
-  };
-  try {
-    await uploadString(ref(as("owner"), `users/${OWNER_UID}/kyc/wire.jpg`), BYTES, IMAGE);
-  } catch (error) {
-    console.log("RESP upload error:", error?.code, "|", error?.message);
-    // `unknown()` attaches the server's text here; it is the only place the reason survives.
-    console.log("RESP serverResponse:", JSON.stringify(error?.serverResponse ?? null).slice(0, 600));
-    console.log("RESP customData:", JSON.stringify(error?.customData ?? null).slice(0, 600));
-    console.log("RESP stack:", String(error?.stack ?? "").split("\n").slice(0, 6).join(" <- "));
-  } finally {
-    globalThis.fetch = realFetch;
   }
 });
 
