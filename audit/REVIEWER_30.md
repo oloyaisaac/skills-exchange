@@ -227,7 +227,10 @@ sequence is:
    `CrashSafeReporting.message(e)` added; the 41 `Log` sites that interpolated `e.message` now go
    through it, and `scripts/check_crash_reporting_scrub.mjs` fails if a new one does not.
 2. Decide what the app may send at all — `scrubIdentifiers` masks digit runs, not names, addresses or
-   free-text chat, so the privacy notice has to say what a crash report contains.
+   free-text chat, so the privacy notice has to say what a crash report contains. **Drafted, awaiting
+   approval:** `docs/privacy/CRASH_REPORTING.md` sets out three options, recommends redaction at the
+   boundary, and lists the five privacy artefacts that must change first. It is explicitly
+   *not* policy until `DECISIONS.md` records a dated approval.
 3. Only then add the dependency.
 
 The `scrubIdentifiers` docstring used to claim it stopped identifiers reaching "crash reports [and]
@@ -259,6 +262,13 @@ than the privacy notice describes.
 
 None of that changes the order above. It only means the dependency step, when it is reached, is not a
 version gamble.
+
+**The order is now enforced, not just written down.** `docs/privacy/PROCESSORS.md` rule 1 says a
+processor must be named before it is enabled, and nothing checked it — so
+`scripts/check_privacy_processors.mjs` now fails if a diagnostics or analytics dependency appears in the
+build without a row in the processor list, and also fails if a reporter is added while
+`CRASH_REPORTING.md` still says `PROPOSAL`. Verified by adding `firebase-crashlytics` to
+`app/build.gradle.kts`: two violations, exit 1.
 
 [firebase-android-sdk#8564]: https://github.com/firebase/firebase-android-sdk/issues/8564
 [#8545]: https://github.com/firebase/firebase-android-sdk/issues/8545
