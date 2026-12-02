@@ -164,7 +164,11 @@ test("CONTROL: log what the Storage SDK actually sends and receives", async () =
   try {
     await uploadString(ref(as("owner"), `users/${OWNER_UID}/kyc/wire.jpg`), BYTES, IMAGE);
   } catch (error) {
-    console.log("RESP upload error:", error?.code, error?.message);
+    console.log("RESP upload error:", error?.code, "|", error?.message);
+    // `unknown()` attaches the server's text here; it is the only place the reason survives.
+    console.log("RESP serverResponse:", JSON.stringify(error?.serverResponse ?? null).slice(0, 600));
+    console.log("RESP customData:", JSON.stringify(error?.customData ?? null).slice(0, 600));
+    console.log("RESP stack:", String(error?.stack ?? "").split("\n").slice(0, 6).join(" <- "));
   } finally {
     globalThis.fetch = realFetch;
   }
