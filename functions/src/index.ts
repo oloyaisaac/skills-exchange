@@ -225,6 +225,16 @@ import {
   normaliseSearchInput,
   parseGroundedPlaces,
 } from "./places";
+import {
+  AVAILABILITY_DEFAULTS,
+  availabilityBlocker,
+  buildAvailablePatch,
+  buildLocationPatch,
+  failureEffect,
+  validatePublish,
+  LOCATION_FIELD_NAMES,
+  type LocationFailure,
+} from "./matching/availability";
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -5214,4 +5224,250 @@ export const verifyDoorstepPin = functions.runWith(callable()).https.onCall(asyn
   }
   await jobRef.update(updates);
   return { ok: true };
+});
+
+// ============ MATCH-003: worker availability and location publication ============
+//
+// Two callables and no client write. `firestore.rules` only lets a provider edit the nine catalogue
+// keys `syncProviderToFirestore` writes, so `isAvailable`, `geohash` and `lastLocationAt` are
+// already server-only by construction -- these functions are the only writers, and the Admin SDK
+// bypasses the rules to make that possible.
+//
+// The reason for a callable rather than a client write is not style. A client write would let the
+// worker set `lastLocationAt` themselves, which is the whole freshness check, and would let them
+// publish a position while `isAvailable` is false. Both are consent failures, so both are decided
+// on the server.
+
+/** Read the caller's provider row, refusing uids that are not workers. */
+async function readWorkerRow(uid: string): Promise<FirebaseFirestore.DocumentData | null> {
+  const snap = await db.collection("providers").doc(uid).get();
+  return snap.exists ? (snap.data() ?? null) : null;
+}
+
+export const setWorkerAvailability = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError(
+      "unauthenticated",
+      "Authentication required to change availability."
+    );
+  }
+  const uid = context.auth.uid;
+  const { available } = data ?? {};
+  if (typeof available !== "boolean") {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "available must be a boolean: availability is a decision, not a default."
+    );
+  }
+
+  const row = await readWorkerRow(uid);
+  if (!row) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "No worker profile exists for this account."
+    );
+  }
+  // Going available is a promise to be dispatchable. A worker who cannot legally be dispatched to
+  // must not be able to make that promise; the activation gate is the same one that gates bidding.
+  if (available === true && row.isActivated !== true) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Your worker account is not active yet, so you cannot go available."
+    );
+  }
+
+  const now = Date.now();
+
+  if (available === false) {
+    // Opting out erases the fix. Leaving a position behind after consent is withdrawn would mean
+    // keeping location data we have no permission to keep, and "stale" is still stored data.
+    // The patch names the fields; the Admin SDK's sentinel is what actually removes them. Writing
+    // null instead would leave the key present, and a later reader could still see a position.
+    const update: Record<string, unknown> = { availabilityBlockedReason: null, isAvailable: false };
+    for (const field of LOCATION_FIELD_NAMES) {
+      update[field] = admin.firestore.FieldValue.delete();
+    }
+    update.availabilityChangedAt = now;
+    update.updatedAt = admin.firestore.FieldValue.serverTimestamp();
+    await db.collection("providers").doc(uid).update(update);
+    return { success: true, isAvailable: false, locationErased: true };
+  }
+
+  const patch = buildAvailablePatch({ now });
+  await db.collection("providers").doc(uid).update({
+    ...patch,
+    availabilityChangedAt: now,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { success: true, isAvailable: true, locationErased: false };
+});
+
+export const publishWorkerLocation = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError(
+      "unauthenticated",
+      "Authentication required to publish a location."
+    );
+  }
+  const uid = context.auth.uid;
+  const payload = data ?? {};
+
+  const row = await readWorkerRow(uid);
+  if (!row) {
+    throw new functions.https.HttpsError("failed-precondition", "No worker profile exists for this account.");
+  }
+
+  const now = Date.now();
+  const isAvailable = row.isAvailable === true;
+
+  const refused = validatePublish(
+    {
+      latitude: payload.latitude,
+      longitude: payload.longitude,
+      accuracyMeters: payload.accuracyMeters ?? null,
+      // Recorded for diagnostics only. It never decides freshness.
+      deviceReportedAt: payload.deviceReportedAt ?? null,
+    },
+    { now, isAvailable }
+  );
+
+  if (refused) {
+    // A refused publish while the worker believes they are available is a consent-relevant event,
+    // so the row records why. The position itself is not stored.
+    if (refused === "NOT_AVAILABLE") {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "Go available before publishing a location."
+      );
+    }
+    await db.collection("providers").doc(uid).update({
+      availabilityBlockedReason: "LOCATION_UNUSABLE",
+      availabilityBlockedAt: now,
+    });
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "That fix is not usable: send finite coordinates and an accuracy under 1000 m."
+    );
+  }
+
+  const fix = buildLocationPatch(
+    {
+      latitude: payload.latitude,
+      longitude: payload.longitude,
+      accuracyMeters: payload.accuracyMeters ?? null,
+      deviceReportedAt: payload.deviceReportedAt ?? null,
+    },
+    { now }
+  );
+
+  await db.collection("providers").doc(uid).update({
+    latitude: fix.latitude,
+    longitude: fix.longitude,
+    geohash: fix.geohash,
+    // The server's clock, not the phone's.
+    lastLocationAt: fix.lastLocationAt,
+    accuracyMeters: fix.accuracyMeters,
+    availabilityBlockedReason: null,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return {
+    success: true,
+    geohash: fix.geohash,
+    lastLocationAt: fix.lastLocationAt,
+    // The client is told when to publish next so the interval lives in one place (the backend)
+    // rather than being a second, drifting constant on the device.
+    nextPublishAfterMs: AVAILABILITY_DEFAULTS.publishIntervalMs,
+  };
+});
+
+/**
+ * The client reports that it can no longer produce a fix.
+ *
+ * Separate from `publishWorkerLocation` because failure is not a publish with a bad payload: the
+ * consequence (stop dispatching, erase the position) is different, and hiding it in an error path
+ * would make revocation look like a transient network problem.
+ */
+export const reportWorkerLocationFailure = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Authentication required.");
+  }
+  const uid = context.auth.uid;
+  const failure = String((data ?? {}).failure || "") as LocationFailure;
+  const allowed: LocationFailure[] = [
+    "PERMISSION_DENIED",
+    "PERMISSION_REVOKED",
+    "PROVIDER_DISABLED",
+    "SETTINGS_INSUFFICIENT",
+  ];
+  if (!allowed.includes(failure)) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      `failure must be one of ${allowed.join(", ")}.`
+    );
+  }
+
+  const row = await readWorkerRow(uid);
+  if (!row) {
+    throw new functions.https.HttpsError("failed-precondition", "No worker profile exists for this account.");
+  }
+
+  const effect = failureEffect(failure);
+  const now = Date.now();
+  const update: Record<string, unknown> = {
+    isAvailable: false,
+    availabilityBlockedReason: effect.reason,
+    availabilityBlockedAt: now,
+    availabilityChangedAt: now,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  };
+  if (effect.eraseLocation) {
+    for (const field of ["latitude", "longitude", "geohash", "lastLocationAt"]) {
+      update[field] = admin.firestore.FieldValue.delete();
+    }
+  }
+  await db.collection("providers").doc(uid).update(update);
+
+  return {
+    success: true,
+    isAvailable: false,
+    locationErased: effect.eraseLocation,
+    requiresUserAction: effect.requiresUserAction,
+    reason: effect.reason,
+  };
+});
+
+/**
+ * The worker's own view of whether they are dispatchable right now.
+ *
+ * Reads the same pure predicate dispatch uses, so "the app says I am available" and "the backend
+ * will dispatch to me" cannot disagree.
+ */
+export const getWorkerAvailability = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Authentication required.");
+  }
+  const row = await readWorkerRow(context.auth.uid);
+  if (!row) {
+    return { exists: false, isAvailable: false, blocker: "NOT_AVAILABLE", canGoAvailable: false };
+  }
+  const blocker = availabilityBlocker(
+    {
+      isAvailable: row.isAvailable === true,
+      latitude: row.latitude ?? null,
+      longitude: row.longitude ?? null,
+      lastLocationAt: row.lastLocationAt ?? null,
+      geohash: row.geohash ?? null,
+    },
+    { now: Date.now() }
+  );
+  return {
+    exists: true,
+    isAvailable: row.isAvailable === true,
+    blocker,
+    dispatchable: blocker === null,
+    blockedReason: row.availabilityBlockedReason ?? null,
+    canGoAvailable: row.isActivated === true,
+    lastLocationAt: row.lastLocationAt ?? null,
+  };
 });

@@ -1531,3 +1531,66 @@ the `--%` stop-parsing token or they are mangled into a bogus Gradle task name.
 - This is a reordering of the brief's stated 003→006 sequence, recorded here because the brief asks
   for the order to change only with a documented reason. The dependency edge is unchanged: MATCH-005
   still depends on MATCH-002, and MATCH-004's query layer still depends on the geohash primitives.
+
+## D-2026-11-24-5 — Availability and location are server decisions, not client writes
+
+**Context.** MATCH-003 needs a worker to be able to say "I am available", and needs a location
+timestamp the dispatcher can trust. The obvious implementation is a client write to
+`providers/{uid}`, which is the row the worker already owns.
+
+**Decision.** Four callables (`setWorkerAvailability`, `publishWorkerLocation`,
+`reportWorkerLocationFailure`, `getWorkerAvailability`); no client write, and `firestore.rules`
+keeps the provider allowlist at the nine catalogue keys.
+
+**Why the client cannot be trusted with either field.**
+- `lastLocationAt` *is* the freshness check. A client that can write it can make an hours-old
+  position look fresh, which defeats every staleness rule downstream. A device clock is also
+  simply wrong sometimes, and a forward-set clock would look fresh forever.
+- Publishing is conditioned on `isAvailable`. If the client wrote the flag, the server's
+  "publish only while available" check would be reading a value the client chose — the check
+  would exist and mean nothing.
+
+**Consequences.** Availability goes through one extra round trip and cannot work offline; that is
+accepted, because the alternative is inferring consent. `providers` gains `isAvailable`,
+`availabilitySetAt`, `availabilityChangedAt`, `availabilityBlockedReason`, `availabilityBlockedAt`,
+`accuracyMeters`, `geohash`, `lastLocationAt` — all written only by the Admin SDK. The client-side
+`syncProviderToFirestore` merge still carries only the nine allowlisted keys, so it cannot clobber
+them.
+
+## D-2026-11-24-6 — Opting out erases the position; it does not merely let it go stale
+
+**Context.** The cheapest implementation of "stop tracking me" is `isAvailable: false`, leaving the
+coordinates in place. Every staleness rule would then exclude them within two minutes.
+
+**Decision.** Going unavailable, and every location failure, deletes `latitude`, `longitude`,
+`geohash` and `lastLocationAt` with `FieldValue.delete()`.
+
+**Why.** "Stale" is still stored data. A worker who withdraws permission has a reasonable
+expectation that the position stops existing, not that it sits in a document waiting for a future
+reader or a support export. Two minutes of avoidable retention is still retention without consent,
+and `null` is not the same as removed: it leaves a key that a later query or CSV export can see.
+
+**Consequences.** An unavailable worker cannot be re-dispatched without a fresh fix, which is the
+intended behaviour: consent and data are re-established together.
+
+## D-2026-11-24-7 — One geohash index precision, coarser than the finest radius
+
+**Context.** `precisionForRadius` picks precision 6 for a 1 km radius, 5 for 2–3 km and 4 for
+5–15 km. A single stored `geohash` field can only be queried at the precision it was written at.
+
+**Decision.** Store **precision 4** for every worker, and accept the larger candidate overscan.
+
+**Why.** Precision 4 cells are ~39 km wide, so a 5–15 km ring is 9 cells and a 1 km ring is 25 —
+both inside the 30-value `in` budget. Writing precision 6 instead would make 5 km and 10 km queries
+require 81 and 625 cells, which a single `in` query cannot express. Since discovery already
+distance-confirms every candidate with Haversine, the overscan costs reads, not correctness. The
+`assertWithinCellBudget` guard makes an over-wide query fail loudly rather than silently truncate.
+
+**Consequences.** A dense city scan reads more provider rows than strictly necessary. This is the
+accepted cost of one query shape; a per-radius index (`geohash4`, `geohash6`) is a later
+optimisation and is recorded here as such rather than built speculatively.
+
+**Open issue, not decided here:** `geohash` is a single scalar field, so a `where("geohash","in",…)`
+query works, but Firestore also requires an index for the combined `isAvailable == true` +
+`geohash in` query. That composite index is not declared in `firestore.indexes.json` yet; it is part
+of wiring dispatch, not availability, and is left to MATCH-013.

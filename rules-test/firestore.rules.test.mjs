@@ -852,6 +852,38 @@ test("a provider cannot be created pre-activated", async () => {
   );
 });
 
+test("a worker cannot make themselves available — availability is a server decision", async () => {
+  // MATCH-003. `isAvailable` must come from the setWorkerAvailability callable: if the owner could
+  // write it, a modified client could appear dispatchable while its consent UI says otherwise, and
+  // the server's "publish only while available" check would be reading a flag the client chose.
+  await assertFails(updateDoc(doc(as(WORKER), "providers", WORKER), { isAvailable: true }));
+});
+
+test("a worker cannot publish their own location through the catalogue row", async () => {
+  // The freshness check is `lastLocationAt`, stamped by the server. A client write could set it to
+  // any value, including one that never goes stale, so the position and its timestamp are
+  // callable-only.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), {
+      latitude: 0.3476,
+      longitude: 32.5825,
+      geohash: "s0x4",
+      lastLocationAt: Date.now(),
+    })
+  );
+});
+
+test("a worker cannot erase a suspension by writing their own location block", async () => {
+  // The blocked reason and its timestamp are server-owned too: a client that could clear them would
+  // make "why is nobody contacting me" a state it could hide.
+  await assertFails(
+    updateDoc(doc(as(WORKER), "providers", WORKER), {
+      availabilityBlockedReason: null,
+      availabilitySetAt: Date.now(),
+    })
+  );
+});
+
 test("a provider may still edit their own catalogue details", async () => {
   // The allowlist must match what syncProviderToFirestore actually writes, or the app breaks.
   await assertSucceeds(

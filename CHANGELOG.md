@@ -1,5 +1,36 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-003] Availability is a consent decision the server owns
+
+- **"Available" can no longer be inferred.** `functions/src/matching/availability.ts` treats every
+  value that is not a literal `true` as *not available* — `undefined`, `false`, the string `"true"`
+  and `1` included. A worker who has not opted in is not dispatchable, whatever else is true about
+  them. Inferring availability from being online or recently active is how workers end up tracked
+  without agreeing to it.
+- **The device clock cannot forge freshness.** `lastLocationAt` is stamped server-side; the value a
+  phone sends is recorded for diagnostics only. A *future* timestamp is treated as stale rather than
+  clamped, because clamping invents a freshness nobody can evidence. A mutation that trusted the
+  device clock, and one that clamped the future, are each caught by a test.
+- **Opting out erases the fix rather than letting it expire.** Going unavailable, and every one of
+  permission-denied, permission-revoked, GPS-off and insufficient-settings, delete
+  `latitude`/`longitude`/`geohash`/`lastLocationAt` with `FieldValue.delete()` — not `null`, which
+  would leave the key readable. A withdrawn permission must not leave a position behind for two
+  minutes until it merely goes stale: stale data is still data, and the four failures keep distinct
+  reasons so an incident is diagnosable.
+- **Four callables, no client write.** `setWorkerAvailability`, `publishWorkerLocation`,
+  `reportWorkerLocationFailure` and `getWorkerAvailability`. A client write would let a worker set
+  the freshness field themselves and publish while unavailable — both consent failures, both decided
+  on the server. `firestore.rules` already limits a provider to the nine catalogue keys, and three
+  new rules tests pin that the availability fields cannot be written from a device.
+- **The app side is wired but not built.** `FirebaseService` gains three methods behind the existing
+  `CallableContracts` registry, so the typed-payload check covers them; the registry's static test
+  (every call site registered, every registered callable exported) was replicated in bash and passes.
+- **Evidence:** 21 new pure tests (`matchingAvailability.test.mjs`, 499 total, all pass). 13 new
+  emulator handler tests (63) and 3 new rules tests (79) were written and **have not run here** — this
+  environment has no JDK and no Firebase CLI. They will execute in CI.
+- **Not claimed:** no Android toggle or publisher loop exists, so no worker can turn availability on
+  from the app yet. MATCH-003 stays IN_PROGRESS with that named as the remaining work.
+
 ### [2026-11-24] [PROMPT-6 / MATCH] Matching engine: the deciding logic is now executable evidence
 
 - **Design before code.** `audit/MATCHING_DESIGN.md` fixes the schema per collection, the nine-check

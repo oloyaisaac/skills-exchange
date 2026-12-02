@@ -7327,7 +7327,8 @@
       "phase": 20,
       "title": "Worker availability and location tracking",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "IN_PROGRESS",
+      "verification_note": "Backend implemented and unit-tested; the four callables are exercised only by the emulator suite, which has never run in this environment (no JDK, no Firebase CLI). functions/src/matching/availability.ts holds the rules: availability is a strict opt-in (undefined, false, 'true' and 1 are all not available), the server stamps lastLocationAt so a wrong device clock cannot make a fix fresh, a future timestamp is stale rather than clamped, going unavailable and every location failure ERASE the coordinates instead of leaving them to expire, and each of permission-denied, permission-revoked, GPS-off and insufficient-settings has a distinct reason. 21 pure tests in functions/test/matchingAvailability.test.mjs, mutation-proven: treating missing availability as available, accepting publishes while unavailable, clamping future timestamps, revoking without erasing, and trusting the device clock are each caught. 13 handler tests were added to handlers.emulator.mjs (63 total) and 3 rules tests prove a worker cannot write isAvailable, latitude/longitude/geohash/lastLocationAt or the blocked reason (79 total); both suites run only in CI. REMEAINING: the Android toggle and the location publisher loop are not built, so no worker can turn availability on from the app yet.",
       "description": "Add explicit availability consent for workers, publish location only while available, carry a server-authoritative location timestamp, and age out stale fixes on the backend.",
       "depends_on": [
         "MATCH-002"
