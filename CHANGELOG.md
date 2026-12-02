@@ -1,5 +1,34 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / REM-073] `CALL_PHONE` was a dangerous permission doing nothing
+
+- **The permission granted the right to place a call the user never sees, and no code ever asked for
+  it.** A grep for `Manifest.permission.CALL_PHONE` and `ACTION_CALL` returned nothing; the SOS flow
+  raises an alert to the safety desk (`triggerSosAlert` -> `raiseSos`) and never dials anyone. On a
+  marketplace app that is a store-review question with no good answer and an unnecessary grant on every
+  install.
+- **`R14-P2-02` had fixed the wrong half.** It added `hardware.telephony required="false"` to stop
+  `CALL_PHONE` implying telephony hardware — fixing the *listing* consequence while leaving the
+  *permission* in place. Removing the permission makes that feature line moot, so it went too: with no
+  declaration there is nothing to counteract, and leaving it advertises telephony the app does not use.
+- **The roadmap's premise for this story was false.** It says "SOS dialling can use ACTION_DIAL", but
+  SOS has never dialled, and there was no dial affordance anywhere in the app — while the escrow legal
+  copy already told users to *"call the police or an ambulance yourself"*. So the second criterion
+  ("dialler opens correctly") required building the affordance, not testing one.
+- **`DialIntent` is pure and the validation is the security boundary**, not the intent. `ACTION_DIAL`
+  cannot place a call, but a `tel:` URI carrying `,` (dial pause) or `;` (wait) reaches a second number
+  or an extension — so both are refused, along with letters, `#`, `*`, an already-prefixed `tel:` and
+  anything outside 3–15 digits.
+- **One test dials the real `EMERGENCY_NUMBER` constant**, not a copy of it: a typo in the number must
+  fail a test rather than the panic button pressed under stress.
+- **A new guard, with both regressions verified against the real files.** `check_call_permission.mjs`
+  fails if `CALL_PHONE` returns to the manifest, if the telephony feature returns, or if any source uses
+  `ACTION_CALL` — re-adding the permission and flipping the SOS sheet to `ACTION_CALL` were each run and
+  each caught. It strips XML comments first, because its own explanatory comment names both strings and
+  a guard that reads prose as configuration fails on the documentation explaining the absence.
+- **13 Kotlin tests, 5 selftest cases.** Not claimed: the Kotlin has not been compiled here — CI must
+  build it — and no device has opened the dialler.
+
 ### [2026-11-24] [PROMPT-6 / MATCH-010] The matching screen tells the customer only what the backend knows
 
 - **Three criteria, and the third is where most marketplaces lie.** "States read from the backend, never

@@ -265,6 +265,11 @@ jobs:
       # that leave a worker believing they are available while dispatch cannot reach them.
       - run: node scripts/check_availability_wiring.mjs --selftest
       - run: node scripts/check_availability_wiring.mjs
+      # REM-073: removing CALL_PHONE is one deletion no test observes, and re-adding it (a pasted
+      # manifest snippet, a library suggestion) leaves every test green. The pairing is the point:
+      # ACTION_CALL and CALL_PHONE are two halves of the same capability.
+      - run: node scripts/check_call_permission.mjs --selftest
+      - run: node scripts/check_call_permission.mjs
       # R12: locale parity, the inline-copy baseline and the palette's text tones.
       - run: node scripts/check_ui_copy.mjs --selftest
       - run: node scripts/check_ui_copy.mjs

@@ -694,7 +694,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-070 | MEDIUM | R15 | Assign requirement IDs and build a trace matrix | - | DONE |
 | REM-071 | MEDIUM | R15 | Correct README capability claims | REM-033; REM-023 | DONE |
 | REM-072 | MEDIUM | R15 | Define document precedence | - | DONE |
-| REM-073 | LOW | R02 | Remove unnecessary CALL_PHONE permission | REM-001 | NOT_STARTED |
+| REM-073 | LOW | R02 | Remove unnecessary CALL_PHONE permission | REM-001 | VERIFICATION_PENDING — permission and its now-moot telephony feature removed, dialling added through ACTION_DIAL with a pure validator; **the Kotlin has not been compiled here**, so CI must build it |
 
 **Counts:** 73 tasks — 11 CRITICAL, 31 HIGH, 30 MEDIUM, 1 LOW. Source finding `MR-0NN` maps 1:1 to `REM-0NN`.
 
