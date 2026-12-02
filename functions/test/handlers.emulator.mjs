@@ -97,7 +97,8 @@ const callable = {
 async function seedDispatchJob(overrides = {}) {
   await db.collection("jobs").doc("job_dispatch").set({
     postedByUid: "owner_1",
-    status: "OPEN",
+    // The app's real vocabulary (JobStatus in Entities.kt). There is no "OPEN".
+    status: "POSTED",
     dispatchEnabled: true,
     category: "Plumbing",
     skill: "plumbing",
@@ -120,7 +121,10 @@ async function seedAvailableWorker(uid, overrides = {}) {
     isAvailable: true,
     latitude: 0.3477,
     longitude: 32.5826,
-    geohash: "s0x4",
+    // The real precision-4 cell for these coordinates, not a plausible-looking string: the sweep
+    // queries `geohash in coveringCells(jobCentre, 5)`, and an invented cell means discovery finds
+    // nobody while every assertion about "no eligible workers" still passes for the wrong reason.
+    geohash: "s8p1",
     lastLocationAt: Date.now() - 5000,
     ...overrides,
   });
@@ -1316,7 +1320,7 @@ test("a stale fix is not dispatchable", async () => {
     isAvailable: true,
     latitude: 0.3476,
     longitude: 32.5825,
-    geohash: "s0x4",
+    geohash: "s8p1",
     // One millisecond past the window.
     lastLocationAt: Date.now() - (2 * 60 * 1000 + 1),
   });
@@ -1412,10 +1416,11 @@ test("a job with no pinned coordinates records NO_LOCATION and dispatches nobody
   await seedDispatchJob({ latitude: null, longitude: null });
   await seedAvailableWorker("w1");
 
-  // No attempt exists yet, so the sweep (which drives existing attempts) has nothing to do; the
-  // create path is MATCH-009's. Assert nothing was invented.
   await callable.dispatchSweep();
-  assert.equal((await db.collection("dispatch_attempts").get()).size, 0);
+
+  assert.equal((await db.collection("dispatch_attempts").get()).size, 0, "no worker is contacted");
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  assert.equal(job.dispatchOutcome, "NO_LOCATION", "the reason is recorded where support can see it");
 });
 
 test("an expired attempt is closed by the sweep and then a new group opens", async () => {
@@ -1463,8 +1468,8 @@ test("a job with no eligible workers records the outcome on the job", async () =
   await seedDispatchJob();
   await seedAvailableWorker("w_busy", { busy: true });
 
-  // The sweep only drives existing attempts, so drive the decision through a real ACTIVE attempt on
-  // a second job that shares the empty radius.
+  // Seed a lapsed attempt so the sweep has a job in flight to step. The only candidate is busy, so
+  // the tick stops and records why on the job.
   await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").set({
     jobId: "job_dispatch",
     attemptNumber: 1,

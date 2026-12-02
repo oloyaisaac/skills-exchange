@@ -5643,14 +5643,23 @@ function dispatchConfigFromEnv(): DispatchConfig {
 }
 
 /**
- * The scheduled sweep for jobs whose dispatch is mid-flight.
+ * The scheduled sweep that drives dispatch.
  *
- * A schedule rather than a per-job timer: a Cloud Function cannot sleep for a 25 s acceptance window
- * and survive, and a Firestore TTL cannot call back into code. One sweep every minute is the
- * cheapest mechanism that is also bounded in cost.
+ * Two populations, deliberately:
  *
- * It only touches jobs that opted in AND have at least one attempt: a job that has never been
- * dispatched is started by the create trigger (MATCH-009), not by a sweep over every open job.
+ *   1. **Jobs mid-dispatch** -- an ACTIVE attempt exists, so the job was already started and either
+ *      its window is still open or it has lapsed and must be closed before the next group.
+ *   2. **Jobs that opted in but have not started** -- this is the only way a job's *first* group is
+ *      ever contacted, because nothing else calls the runner. A join scheduled by pubsub also means
+ *      the sweep proceeds on its own; the alternative, a busy-wait inside a Cloud Function, cannot
+ *      survive a 25 s window.
+ *
+ * A sweep selecting every open job would be wrong: it would dispatch jobs created before the
+ * feature existed. `dispatchEnabled == true` is the opt-in (D-2026-11-24-3), and it is checked here
+ * and again inside the runner, so neither path can start an un-opted job alone.
+ *
+ * Both reads are bounded. A job whose tick fails does not stop the rest; the count is logged so a
+ * partial sweep is visible rather than looking like a quiet minute.
  */
 export const sweepDispatchWindows = functions
   .runWith(callable({ timeoutSeconds: 300 }))
@@ -5659,18 +5668,31 @@ export const sweepDispatchWindows = functions
     const now = Date.now();
     const config = dispatchConfigFromEnv();
 
-    // Bounded: a job with an ACTIVE attempt whose deadline has passed needs closing. Nothing else
-    // is swept, so this query cannot accidentally start dispatch for a job nobody asked about.
-    const snapshot = await db
+    const jobIds = new Set<string>();
+
+    // (1) Mid-dispatch jobs: an ACTIVE attempt exists.
+    const activeAttempts = await db
       .collection("dispatch_attempts")
       .where("status", "==", "ACTIVE")
       .limit(50)
       .get();
-
-    const jobIds = new Set<string>();
-    for (const doc of snapshot.docs) {
+    for (const doc of activeAttempts.docs) {
       const jobId = String(doc.data().jobId ?? "");
       if (jobId) jobIds.add(jobId);
+    }
+
+    // (2) Opted-in jobs that have not started. `POSTED` is the job awaiting workers; the runner
+    // re-checks the status anyway, so a job that moved on between the read and the tick is skipped
+    // there rather than dispatched on stale data.
+    const newJobs = await db
+      .collection("jobs")
+      .where("dispatchEnabled", "==", true)
+      .where("status", "==", "POSTED")
+      .limit(50)
+      .get();
+    for (const doc of newJobs.docs) {
+      if (doc.get("assignedProviderId") || doc.get("assignedProviderUid")) continue;
+      jobIds.add(doc.id);
     }
 
     const ports = dispatchPorts();
@@ -5685,6 +5707,8 @@ export const sweepDispatchWindows = functions
         console.error("Dispatch sweep step failed", { jobId, error: scrubForLog(error) });
       }
     }
-    console.log(`Dispatch sweep: ${jobIds.size} job(s), ${dispatched} dispatched, ${failed} failed.`);
+    console.log(
+      `Dispatch sweep: ${jobIds.size} job(s) (${newJobs.size} new, ${activeAttempts.size} in flight), ${dispatched} dispatched, ${failed} failed.`
+    );
     return null;
   });

@@ -33,7 +33,7 @@ const worker = (uid, overrides = {}) => ({
 
 const job = (overrides = {}) => ({
   jobId: "job_1",
-  status: "OPEN",
+  status: "POSTED",
   dispatchEnabled: true,
   category: "Plumbing",
   skill: "plumbing",
@@ -133,7 +133,7 @@ test("a job that was hired through the owner path is not dispatched at all", asy
   // The existing owner-hire path is authoritative. If the customer hired while dispatch was running,
   // dispatch must stand down rather than compete.
   const { ports, saved } = makePorts({
-    jobDoc: job({ assignedProviderId: "w9", status: "ASSIGNED" }),
+    jobDoc: job({ assignedProviderId: "w9", status: "WORKER_SELECTED" }),
     candidates: [worker("w1")],
   });
   const result = await runDispatchTick("job_1", ports, { now: NOW });
@@ -148,7 +148,7 @@ test("a provider assigned while the job is still OPEN stops dispatch", async () 
   // that already has an owner. A test that only used status ASSIGNED would pass while this guard
   // was removed entirely -- which is exactly what a mutation run showed.
   const { ports, saved, outcomes } = makePorts({
-    jobDoc: job({ status: "OPEN", assignedProviderId: "w9" }),
+    jobDoc: job({ status: "POSTED", assignedProviderId: "w9" }),
     candidates: [worker("w1")],
   });
   const result = await runDispatchTick("job_1", ports, { now: NOW });
@@ -157,6 +157,27 @@ test("a provider assigned while the job is still OPEN stops dispatch", async () 
   assert.match(result.reason, /already has an assigned provider/);
   assert.equal(saved.length, 0);
   assert.equal(outcomes.length, 0, "a job with an owner is not a dispatch failure");
+});
+
+test("only the real job statuses are dispatchable", async () => {
+  // The app's vocabulary (JobStatus in Entities.kt) is POSTED / QUOTING / WORKER_SELECTED / ACCEPTED
+  // / ... There is no "OPEN": an earlier version of this suite used it and passed while against real
+  // data nothing would ever have matched. The rule is an allowlist, because a status added later
+  // must not silently become dispatchable -- dispatch is what contacts strangers about a job.
+  for (const status of ["WORKER_SELECTED", "ACCEPTED", "IN_PROGRESS", "COMPLETED", "DRAFT", "OPEN", "", "WEIRD_NEW_STATUS"]) {
+    const { ports, saved } = makePorts({ jobDoc: job({ status }), candidates: [worker("w1")] });
+    const result = await runDispatchTick("job_1", ports, { now: NOW });
+    assert.equal(result.action, "SKIPPED", `status ${status || "(empty)"} must not be dispatched`);
+    assert.equal(saved.length, 0);
+  }
+});
+
+test("a POSTED or QUOTING job is dispatchable", async () => {
+  for (const status of ["POSTED", "QUOTING"]) {
+    const { ports } = makePorts({ jobDoc: job({ status }), candidates: [worker("w1")] });
+    const result = await runDispatchTick("job_1", ports, { now: NOW });
+    assert.equal(result.action, "DISPATCHED", `${status} must be dispatchable`);
+  }
 });
 
 test("a cancelled job stops with CANCELLED and records the outcome", async () => {

@@ -1634,3 +1634,28 @@ with it.
 
 **Consequences.** A supervisor's job starts within one minute of its create trigger firing, not
 immediately. That is the accepted latency of a scheduled design.
+
+## D-2026-11-24-10 — Dispatch is gated by a status allowlist, and the sweep starts jobs
+
+**Context.** Two defects surfaced only when the handler suite ran in CI for the first time.
+
+1. The sweep selected `dispatch_attempts` with `status == ACTIVE` and stepped those jobs. A job's
+   *first* attempt is not created by that path, so nothing ever started: the feature was inert while
+   the unit suite stayed green, because every unit test seeded state directly.
+2. The runner denied a fixed list of terminal statuses and the fixtures used `status: "OPEN"`. No job
+   in this app has that status (`JobStatus` is POSTED, QUOTING, WORKER_SELECTED, ACCEPTED, …), so the
+   fixtures described a world that does not exist.
+
+**Decision.** The sweep selects two populations: jobs with an ACTIVE attempt (to continue or close
+them) and jobs with `dispatchEnabled == true` and `status == POSTED` (to start them). The runner
+checks an **allowlist** — `POSTED`, `QUOTING` — not a deny-list.
+
+**Why an allowlist.** With a deny-list, a status added in a future release is dispatchable by default.
+Dispatch is the mechanism that contacts strangers about a customer's job, so the safe default is to
+dispatch nothing new until someone decides it should. The sweep's opt-in query is necessary because
+`dispatchEnabled` defaults to false (D-2026-11-24-3): a job created before this feature existed must
+never start contacting workers because a deploy landed.
+
+**Consequences.** The first group is contacted within one sweep interval (≤ 1 min) of a job being
+POSTED. That is the accepted latency, and it is why no create-trigger is needed for dispatch itself —
+MATCH-009's trigger will deliver the notifications and can call the same runner.

@@ -27,7 +27,16 @@
 - **`dispatch_attempts` rule:** a candidate or an admin may read an attempt; no client may write one.
   `contactedUids` is the job-wide ledger, so reading it would expose which other workers were
   approached — the opportunity screen only needs `candidateUids`.
-- **Evidence:** 39 new pure tests (538/538 pass), 7 new rules tests (86), 8 new handler tests (71).
+- **CI caught two defects the unit suite could not.** The first handler run failed: the sweep found
+  zero jobs, because it only selected jobs that *already had* an ACTIVE attempt and so could never
+  create the first one — dispatch was inert, and no unit test could see it because they all seeded
+  state directly. It also revealed that the fixtures used `status: "OPEN"`, which is not a status
+  this app has (`JobStatus` is POSTED/QUOTING/WORKER_SELECTED/…), and `geohash: "s0x4"`, which is not
+  a Kampala cell — so discovery would have found nobody while assertions about "no eligible workers"
+  passed for the wrong reason. The sweep now selects opted-in `POSTED` jobs as well as in-flight ones,
+  dispatch is gated by an **allowlist** of the real statuses rather than a deny-list, and the fixtures
+  derive `s8p1` from the actual coordinates.
+- **Evidence:** 41 new pure tests (540/540 pass), 7 new rules tests (86), 8 new handler tests (71).
   Mutations caught: ignoring Timestamps, trusting return order, keeping an unknown status, dropping
   the ledger union, random ids, dispatching over an assigned job, ignoring the opt-in flag,
   resolving an overlap silently, never expiring, guessing a centre, forgetting contact history.

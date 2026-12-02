@@ -90,14 +90,16 @@ export interface DispatchJob {
   assignedProviderId?: string | null;
 }
 
-/** Statuses at which a job must no longer be dispatched. */
-const TERMINAL_STATUSES = new Set([
-  "CANCELLED",
-  "CANCELED",
-  "COMPLETED",
-  "EXPIRED",
-  "ASSIGNED",
-]);
+/**
+ * The only statuses at which a job may be dispatched.
+ *
+ * An ALLOWLIST, not a list of terminal statuses, and the vocabulary is the app's real one
+ * (`JobStatus` in Entities.kt), not an invented one. A deny-list is the wrong shape here: a status
+ * added later would silently become dispatchable, and dispatch is the thing that contacts strangers
+ * about a job. `POSTED` is the job awaiting workers; `QUOTING` is the same job while quotes arrive.
+ * Once any worker is selected the job is no longer open to a dispatcher.
+ */
+const DISPATCHABLE_STATUSES = new Set(["POSTED", "QUOTING"]);
 
 export interface DispatchTickResult {
   jobId: string;
@@ -133,8 +135,9 @@ export async function runDispatchTick(
   if (job.dispatchEnabled !== true) {
     return { jobId, action: "SKIPPED", reason: "dispatch not enabled for this job" };
   }
-  if (TERMINAL_STATUSES.has(String(job.status || "").toUpperCase())) {
-    return { jobId, action: "SKIPPED", reason: `job status ${job.status} is terminal` };
+  const status = String(job.status || "").toUpperCase();
+  if (!DISPATCHABLE_STATUSES.has(status)) {
+    return { jobId, action: "SKIPPED", reason: `job status ${job.status || "(none)"} is not dispatchable` };
   }
   if (job.assignedProviderId) {
     // The owner may have hired through the existing path while dispatch was running. That is the
