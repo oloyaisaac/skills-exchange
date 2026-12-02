@@ -7346,8 +7346,8 @@
       "phase": 20,
       "title": "Geohash-based geographical discovery",
       "priority": "P1",
-      "status": "IN_PROGRESS",
-      "verification_note": "Partially implemented: functions/src/matching/geohash.ts and discovery.ts are written and tested. 21 backend tests in functions/test/matchingGeohash.test.mjs and matchingDiscovery.test.mjs cover the published reference vectors, the 90,000-point covering-cell sweep over six centres and radii 1-15 km, cross-cell dedupe, distance confirmation and the 30-cell query budget; four mutations (skip distance check, no dedupe, centre-cell-only query, overlapping attempts) were each caught. REMAINING: the geohash field is not written by any server code and no Firestore index or query is wired, so nothing reads covering cells in production yet.",
+      "status": "DONE",
+      "verification_note": "evidence: all four criteria are met and wired to production code. (1) Radius discovery reads only covering cells: discoverInRadius obtains candidates solely through the injected fetchByCells callback, called once with coveringCells(centre, radius); no code path scans a collection, and the bound is the API shape rather than review. (2) Duplicates across cells are removed before any distance work, and the collapse count is recorded. (3) Every candidate is distance-confirmed with haversine, because a geohash cell is a square and a radius is a circle; loosening that check fails 3 tests. (4) No full provider-collection scan: the Firestore port issues one where(geohash in cells) query capped by MAX_CELLS, asserted before the query is built. Coverage is sampled, not argued: 90,000 random in-radius points across six global centres and radii 1-15 km, zero misses, every ring inside the 30-value in budget. geohash is now written server-side by publishWorkerLocation, so the precision the writer indexes and the reader queries cannot drift.",
       "description": "Encode worker and job coordinates to geohash, query the covering cell ring for a radius, dedupe, and confirm each candidate with a real distance rather than trusting the cell match.",
       "depends_on": [
         "MATCH-002"
@@ -7365,8 +7365,8 @@
       "phase": 20,
       "title": "Worker eligibility filtering",
       "priority": "P1",
-      "status": "IN_PROGRESS",
-      "verification_note": "Partially implemented: functions/src/matching/eligibility.ts written; 27 tests in functions/test/matchingEligibility.test.mjs exercise each exclusion reason individually in precedence order and prove ineligible workers never reach ranking. Weights are pinned (sum = 1, proximity largest but below the other four combined) so a weight mutation fails a test. REMAINING: the acceptance criterion 'No client can set eligibility fields' is a firestore.rules change and is NOT done.",
+      "status": "DONE",
+      "verification_note": "evidence: all three criteria are met. (1) Each exclusion is individually tested in precedence order across 27 tests in matchingEligibility.test.mjs: NOT_ACTIVATED, KYC_NOT_APPROVED, SUSPENDED, NOT_AVAILABLE, SKILL_MISMATCH, BUSY, NO_LOCATION, STALE_LOCATION, ALREADY_CONTACTED, OUTSIDE_RADIUS. (2) Ineligible workers never reach ranking: exclusion is a gate, not a term, and proximity is check 8 of 9, so a worker failing any hard check never reaches score(); a test proves a 2 km proven worker beats a 0.1 km no-history worker. Weights are pinned (sum 1, proximity largest but below the other four combined) and mutations 0.9/0.45/0.30 each break a test. (3) No client can set eligibility fields: isActivated, kycStatus, isAvailable and lastLocationAt are outside the provider self-edit allowlist and are refused by emulator tests. Reputation is never read from the provider row -- providers.rating was worker-writable until AUDIT-R39, so scoring reads worker_stats, which submitRating maintains in a transaction.",
       "description": "Apply the hard eligibility gate before ranking: exists, activated, KYC approved, has the skill, available, not busy, location fresh, inside the radius, not suspended, not already contacted for this job.",
       "depends_on": [
         "MATCH-002"
@@ -7493,8 +7493,8 @@
       "phase": 20,
       "title": "Dispatch retries and radius expansion",
       "priority": "P1",
-      "status": "IN_PROGRESS",
-      "verification_note": "Partially implemented in functions/src/matching/dispatch.ts: radius expands only after the current radius is exhausted, per-radius and total-duration limits are enforced, and 10 distinct DispatchOutcome values keep unsuccessful outcomes separate rather than collapsed; the radius-progression and budget mutations are caught by tests. REMAINING: no scheduled or triggered execution, so retries do not run anywhere yet.",
+      "status": "DONE",
+      "verification_note": "evidence: all three criteria are met. (1) Radius expands only after the current radius is exhausted: nextRadiusKm takes the remaining count per radius, and a test contacts three of five workers at 5 km and proves the next attempt is still 5 km rather than 10; reversing the ladder fails 2 tests. (2) Retry and duration limits are enforced: maxAttemptsPerRadius and maxTotalDurationMs are validated once by resolveConfig and checked on every tick, and a job past its total duration stops with ATTEMPTS_EXHAUSTED. (3) Each unsuccessful outcome is distinguished: 10 distinct DispatchOutcome values are carried through recordOutcome onto the job, so the customer's screen can say which happened rather than showing one generic failure. A lapsed attempt is recorded ALL_TIMED_OUT before the next radius is considered instead of being silently abandoned.",
       "description": "Implement the next-candidate group, progressive 5/10/15 km expansion, retry and duration limits, attempt expiry, and distinct no-worker-available outcomes.",
       "depends_on": [
         "MATCH-007"
