@@ -147,32 +147,39 @@ test.beforeEach(async () => {
   await env.clearStorage();
 });
 
-test("PROBE: is anything listening on the storage port", async () => {
-  // Same failure on firebase-tools 15, so the version was not it. The next thing to settle is whether
-  // the emulator is up at all, before looking at the SDK again.
-  // The SDK's own view of where it is pointed, which fetch cannot show because the Node build uses
-  // http/https directly rather than global fetch.
-  const owner = as("owner");
-  console.log("PROBE sdk host:", owner.host, "| protocol:", owner._protocol, "| emulator:", owner._isUsingEmulator);
-  console.log("PROBE sdk bucket:", owner.app.options.storageBucket);
-  try {
-    await getBytes(ref(owner, `users/${OWNER_UID}/kyc/nothing.jpg`));
-    console.log("PROBE read: succeeded (unexpected)");
-  } catch (error) {
-    console.log("PROBE read error:", error?.code, "| serverResponse:", JSON.stringify(error?.serverResponse ?? null));
-    console.log("PROBE read cause:", error?.cause?.code ?? error?.cause?.message ?? "(none)");
-  }
-
-  const candidates = ["127.0.0.1", "localhost", "0.0.0.0"];
-  for (const host of candidates) {
-    try {
-      const r = await fetch(`http://${host}:${storageEmulatorPort}/`, { method: "GET" });
-      console.log("PROBE reach", host, "->", r.status, (await r.text()).slice(0, 120).replace(/\s+/g, " "));
-    } catch (error) {
-      console.log("PROBE reach", host, "-> FAILED", error?.cause?.code ?? error?.code ?? error?.name);
+test("PROBE: multipart POST built by hand", async () => {
+  // Reads reach the emulator (object-not-found comes back as a REAL status), and the SDK's host,
+  // protocol and emulator flags are right -- so only the UPLOAD is failing, before it produces a
+  // server response. This builds the same multipart body the SDK would and posts it over fetch, which
+  // separates "the emulator dislikes the body" from "the SDK cannot form it in Node".
+  const boundary = "probeboundary";
+  const metadata = JSON.stringify({ name: `users/${OWNER_UID}/kyc/handbuilt.txt`, contentType: "text/plain" });
+  const body =
+    `--${boundary}\r\nContent-Type: application/json; charset=utf-8\r\n\r\n${metadata}` +
+    `\r\n--${boundary}\r\nContent-Type: text/plain\r\n\r\n${BYTES}\r\n--${boundary}--`;
+  const response = await fetch(
+    `http://127.0.0.1:${storageEmulatorPort}/v0/b/${PROJECT}.appspot.com/o?uploadType=multipart`,
+    {
+      method: "POST",
+      headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
+      body,
     }
-  }
-  console.log("PROBE env FIREBASE_STORAGE_EMULATOR_HOST:", process.env.FIREBASE_STORAGE_EMULATOR_HOST ?? "(unset)");
+  );
+  console.log("PROBE handbuilt ->", response.status, (await response.text()).slice(0, 300).replace(/\s+/g, " "));
+
+  // And the same with the mock token, to see whether the rules layer is even reached.
+  const authed = await fetch(
+    `http://127.0.0.1:${storageEmulatorPort}/v0/b/${PROJECT}.appspot.com/o?uploadType=multipart`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": `multipart/related; boundary=${boundary}`,
+        Authorization: `Firebase ${(await import("@firebase/util")).createMockUserToken({ user_id: OWNER_UID }, PROJECT)}`,
+      },
+      body,
+    }
+  );
+  console.log("PROBE authed ->", authed.status, (await authed.text()).slice(0, 300).replace(/\s+/g, " "));
 });
 
 test("a stranger cannot write evidence into another household's job", async () => {
