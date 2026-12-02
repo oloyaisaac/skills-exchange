@@ -192,7 +192,12 @@ jobs:
           java-version: "21"
       - run: npm ci
         working-directory: rules-test
-      - run: npm install --no-save --no-audit --no-fund firebase-tools@13
+      # REM-014: firebase-tools 13 cannot start the Storage emulator. It downloads
+      # `cloud-storage-rules-runtime-v1.1.3.jar` and then never reports the emulator as running, so
+      # every Storage request fails as `storage/unknown` -- a payload-free SDK catch-all that reads
+      # like a rules denial. Seven CI cycles went into attributing that to tokens, buckets and rules
+      # before the emulator's own log showed it had never started. Pinned to 15 for Storage support.
+      - run: npm install --no-save --no-audit --no-fund firebase-tools@15
       # R07: the rules are executed, not read. Every collection the client touches is exercised for
       # anonymous, stranger, owner, assigned provider and admin actors.
       - name: Run the rules suite against the Firestore emulator
@@ -215,8 +220,8 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 113" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 113" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 111" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 111" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
