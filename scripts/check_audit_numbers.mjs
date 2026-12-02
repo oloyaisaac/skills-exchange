@@ -78,6 +78,43 @@ function countGuards(root = ROOT) {
 }
 
 /**
+ * The number of executable rules tests, which `REMAINING_TASKS.md` states twice.
+ *
+ * `node:test` declares them with `test(` at any nesting depth; there is no describe wrapper in this
+ * suite. Counting declarations rather than reading a CI log is deliberate: the log is not reachable
+ * from every environment, but the file always is, and a declared-but-unrun test is still a claim the
+ * document should be able to state truthfully.
+ */
+function countRulesTests(root = ROOT) {
+  const file = path.join(root, "rules-test/firestore.rules.test.mjs");
+  if (!fs.existsSync(file)) return null;
+  return (fs.readFileSync(file, "utf8").match(/^\s*(?:it|test)\s*\(/gm) ?? []).length;
+}
+
+/**
+ * `REMAINING_TASKS.md` quotes the rules-suite size in two places, and they had drifted apart from
+ * each other (62 and 45) as well as from the file (76). Both are checked.
+ */
+function auditRulesTestCount(root = ROOT) {
+  const file = path.join(root, "REMAINING_TASKS.md");
+  const actual = countRulesTests(root);
+  if (!fs.existsSync(file) || actual === null) return [];
+  const doc = fs.readFileSync(file, "utf8");
+  const problems = [];
+  for (const match of doc.matchAll(/(\d+) tests\)/g)) {
+    if (Number(match[1]) !== actual) {
+      problems.push(`REMAINING_TASKS.md says the rules suite has ${match[1]} tests; it declares ${actual}`);
+    }
+  }
+  for (const match of doc.matchAll(/executes (\d+) tests/g)) {
+    if (Number(match[1]) !== actual) {
+      problems.push(`REMAINING_TASKS.md says the suite executes ${match[1]} tests; it declares ${actual}`);
+    }
+  }
+  return problems;
+}
+
+/**
  * `audit/REVIEW_INDEX.md` quotes the guard count twice: once as the number to consult instead of the
  * snapshot, and once inside the snapshot row as "now N". Both were written by hand in an earlier
  * round and both went stale within two PRs when a guard was added — which is the whole reason this
@@ -126,6 +163,7 @@ function audit(root = ROOT) {
     if (!row.includes(needle)) problems.push(`row 12 does not say ${label} (the tree says ${needle})`);
   }
   problems.push(...auditGuardCount(root));
+  problems.push(...auditRulesTestCount(root));
   return problems;
 }
 
@@ -141,7 +179,7 @@ function main() {
   console.log(
     `check_audit_numbers: OK (${m.textLiteral} + ${m.textNamed} = ${m.textNamedPlusLiteral} inline, ` +
       `${m.stringResource} stringResource sites, ${m.strings} string resources, ${m.locales} locales, ` +
-      `${countGuards()} guards)`
+      `${countGuards()} guards, ${countRulesTests()} rules tests)`
   );
 }
 
@@ -168,6 +206,29 @@ function selftest() {
   const kt = `Text("one")\nval x = Text(text = "two")\nval y = stringResource(R.string.a)\n`;
 
   run("a row that matches the tree passes", matching, kt, false);
+
+  // The rules-suite count is checked from a different file; give the fixture tree a tiny suite.
+  write(`rules-test/firestore.rules.test.mjs`, `test("a", () => {});\ntest("b", () => {});\n`);
+  write(`REMAINING_TASKS.md`, `| 17 | done | \`rules-test/firestore.rules.test.mjs\` (2 tests) |\n`);
+  {
+    const found = audit(tmp);
+    const relevant = found.filter((f) => f.includes("REMAINING_TASKS"));
+    cases.push({
+      name: "a rules-suite count that matches its file passes",
+      ok: relevant.length === 0,
+      detail: relevant.join("; "),
+    });
+  }
+  write(`REMAINING_TASKS.md`, `| 17 | done | \`rules-test/firestore.rules.test.mjs\` (45 tests) |\n`);
+  {
+    const found = audit(tmp);
+    const relevant = found.filter((f) => f.includes("REMAINING_TASKS"));
+    cases.push({
+      name: "a stale rules-suite count fails",
+      ok: relevant.length > 0,
+      detail: relevant.join("; "),
+    });
+  }
 
   run(
     "a stale inline total fails",
