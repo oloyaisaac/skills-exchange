@@ -2,8 +2,10 @@
 
 ### [2026-11-24] [PROMPT-6 / MATCH-003] The toggle the header was handed was never rendered
 
-**Status: `VERIFICATION_PENDING`, not done.** There is no JDK here, so this Kotlin has never been
-compiled and its 14 tests have never run. Only CI can settle that.
+**Status: done, on CI evidence.** The Kotlin was written without a JDK in this environment; CI then
+compiled it with no errors (run 46899314506) and passed its tests after I corrected two stale
+assertions of my own (run 46900248745). The device behaviour — permission grant, revocation,
+GPS-off — has still never run on hardware, and the readiness document says so.
 
 - **The UI received `onToggleWorkerOnline` and drew nothing for it.** `TopHeaderBar` declared the
   parameter, `MainScreen` passed it, and no control existed — so a worker had no way to leave or
