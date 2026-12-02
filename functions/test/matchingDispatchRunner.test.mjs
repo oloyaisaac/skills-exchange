@@ -371,3 +371,83 @@ test("a job with no attempts records nothing but still reports a reason", async 
   assert.equal(saved.length, 0);
   assert.equal(outcomes.length, 1, "a stop reason is always recorded, never dropped");
 });
+
+// ---- MATCH-014: a tick that waits must not pay for discovery it cannot use -------------------
+
+test("a waiting tick issues no provider query", async () => {
+  // The bug this pins: the runner used to discover EVERY radius rung on every tick, then hand the
+  // result to `nextDispatchStep`, which answered "the current group still has time left" from state
+  // alone. Three capped provider queries plus their stats reads, every 5 s, per job. Counting the
+  // calls is the only way to keep it from creeping back -- a correct answer is not a cheap one.
+  const candidates = [worker("w1"), worker("w2"), worker("w3")];
+  const first = makePorts({ candidates });
+  await runDispatchTick("job_1", first.ports, { now: NOW });
+
+  let fetches = 0;
+  let statsReads = 0;
+  const counting = makePorts({ candidates, documents: first.saved });
+  const ports = {
+    ...counting.ports,
+    fetchByCells: async (cells) => {
+      fetches += 1;
+      return counting.ports.fetchByCells(cells);
+    },
+    loadStats: async (uids) => {
+      statsReads += 1;
+      return counting.ports.loadStats(uids);
+    },
+  };
+
+  const waited = await runDispatchTick("job_1", ports, { now: NOW + 1000 });
+
+  assert.equal(waited.action, "WAITED");
+  assert.equal(fetches, 0, "a waiting tick must not query providers");
+  assert.equal(statsReads, 0, "nor read stats it cannot rank");
+});
+
+test("a tick that dispatches does discover, once per rung of the ladder", async () => {
+  // The complement, so the test above cannot be satisfied by breaking dispatch altogether. The
+  // multiplier is the ladder length; a fourth rung would show up here as a fourth query.
+  let fetches = 0;
+  const counting = makePorts({ candidates: [worker("w1")] });
+  const ports = {
+    ...counting.ports,
+    fetchByCells: async (cells) => {
+      fetches += 1;
+      return counting.ports.fetchByCells(cells);
+    },
+  };
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.action, "DISPATCHED");
+  assert.equal(fetches, DEFAULT_DISPATCH_CONFIG.radiusLadderKm.length, "one query per ladder rung");
+});
+
+test("the tick that closes a lapsed attempt and opens the next one pays one ladder", async () => {
+  // A lapsed attempt is closed and the next group opened in the SAME tick -- that is the good path,
+  // not a WAIT, because it replaces a 5 s window with a real attempt instead of idling.
+  //
+  // The cost is therefore one ladder, not zero: the work of deciding who is next genuinely needs to
+  // know who is nearby. What must not happen is paying a ladder on the ticks in between.
+  const candidates = [worker("w1")];
+  const first = makePorts({ candidates });
+  await runDispatchTick("job_1", first.ports, { now: NOW });
+
+  let fetches = 0;
+  const counting = makePorts({ candidates, documents: first.saved });
+  const ports = {
+    ...counting.ports,
+    fetchByCells: async (cells) => {
+      fetches += 1;
+      return counting.ports.fetchByCells(cells);
+    },
+  };
+  const lapsed = NOW + DEFAULT_DISPATCH_CONFIG.acceptanceWindowMs + 1;
+  const result = await runDispatchTick("job_1", ports, { now: lapsed });
+
+  assert.notEqual(result.action, "WAITED", "a lapsed attempt must not idle: it closes and moves on");
+  assert.equal(
+    fetches,
+    DEFAULT_DISPATCH_CONFIG.radiusLadderKm.length,
+    "exactly one ladder, not one per tick"
+  );
+});

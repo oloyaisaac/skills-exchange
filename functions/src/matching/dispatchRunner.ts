@@ -33,6 +33,7 @@ import {
   closeAttempt,
   expireStaleAttempts,
   nextDispatchStep,
+  discoveryNeeded,
   startAttempt,
   type AttemptRecord,
   type DispatchConfig,
@@ -203,20 +204,26 @@ export async function runDispatchTick(
   };
 
   const candidatesByRadius = new Map<number, string[]>();
-  for (const radiusKm of config.radiusLadderKm) {
-    const discovery = await discoverInRadius(centre, radiusKm, ports.fetchByCells);
-    const { eligible } = filterEligible(discovery.candidates, requirement, {
-      now,
-      radiusKm,
-      contactedUids: contacted,
-    });
+  // MATCH-014: don't discover what the decision cannot use. While a group is live, or the job has
+  // stopped, `nextDispatchStep` answers from state alone; reading three rungs of the ladder to learn
+  // that is pure cost. When discovery is needed the loop still fills in every rung, because
+  // `nextRadiusKm` walks the ladder and a partially-filled map would look like "nobody at 10 km".
+  if (discoveryNeeded({ state, config, now })) {
+    for (const radiusKm of config.radiusLadderKm) {
+      const discovery = await discoverInRadius(centre, radiusKm, ports.fetchByCells);
+      const { eligible } = filterEligible(discovery.candidates, requirement, {
+        now,
+        radiusKm,
+        contactedUids: contacted,
+      });
 
-    const stats = await ports.loadStats(eligible.map((candidate) => candidate.uid));
-    const ranked = rankCandidates(eligible, requirement, stats, radiusKm);
-    candidatesByRadius.set(
-      radiusKm,
-      ranked.map((candidate) => candidate.uid)
-    );
+      const stats = await ports.loadStats(eligible.map((candidate) => candidate.uid));
+      const ranked = rankCandidates(eligible, requirement, stats, radiusKm);
+      candidatesByRadius.set(
+        radiusKm,
+        ranked.map((candidate) => candidate.uid)
+      );
+    }
   }
 
   const step = nextDispatchStep({ state, config, now, candidatesByRadius });

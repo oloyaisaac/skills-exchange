@@ -1754,3 +1754,24 @@ must be built against.
 **Follow-up (not done).** Split the fix into `worker_locations/{uid}`, readable only by its owner and
 by the server, and return the directory to authenticated read. That is a better boundary than
 hiding a whole document, and it is the design the next change to provider discovery should adopt.
+
+## D-2026-11-24-15 — Discovery is gated on whether the decision can use it
+
+**Context.** `runDispatchTick` discovered every rung of the radius ladder, then called
+`nextDispatchStep`. That function's first four verdicts (cancelled, expired, filled, over-duration)
+and its fifth (a live attempt) come from `state`, `config` and `now` alone — the candidate map is
+unread. With the default ladder that is three capped provider queries plus a stats read, discarded,
+every 5 s, per job, while a group has 25 s to answer.
+
+**Decision.** A pure `discoveryNeeded(state, config, now)` gates the discovery loop. When it returns
+false the runner still calls `nextDispatchStep` with an empty map, which is correct because every
+false-producing condition maps to a verdict that ignores the map.
+
+**Why a separate function rather than an early return in the runner.** The risk is drift: someone adds
+an early `STOP` to `nextDispatchStep` and forgets the gate, and the two disagree — either paying for
+discovery nobody reads, or, far worse, reaching `DISPATCH` with an empty map and contacting nobody,
+silently, forever. Keeping them separate makes the agreement a property a test can assert over a grid
+of states and times. That test is in `matchingDispatchRunner.test.mjs`.
+
+**Cost of the change.** One more function to keep in step; mitigated by the property test. No
+behaviour changes: the same groups are contacted at the same times.
