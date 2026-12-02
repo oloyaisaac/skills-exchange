@@ -1,5 +1,30 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / REM-038] The SOS button could be held down, and the audit trail lived in the document it audited
+
+- **Three holes that compose into a worse one.** No throttle on `sosIncidents` creation, no duplicate
+  suppression, and no immutable record of what an administrator did about an alarm. Each fan-out is a
+  real SMS to the on-call numbers; the cost of an unthrottled one lands on the people being paged, who
+  learn to ignore the alerts.
+- **A throttle that refreshes its own window is not a throttle.** The refused decision returns the rate
+  record *unchanged* — the obvious implementation, returning `{ windowStart: now }`, means a spam loop
+  keeps its own sentence alive forever. There is a test for exactly that, and a mutant that fails it.
+- **The audit trail was only as durable as the document it sat in.** `acknowledgeSos` and
+  `resolveSosIncident` set `acknowledgedBy`/`clearedBy` on the incident, which any admin can then
+  overwrite. Every admin action now appends to `admin_audit` with `create()` and a deterministic,
+  zero-padded id, so a second write **fails** instead of replacing the record of who acted first.
+- **And I nearly shipped it saying "unknown".** The trigger writes `dispatch.status = "SUPPRESSED"`, and
+  `describeSosDispatch` — the one place that builds the sentence the user reads, deliberately server-side
+  so the app cannot invent a more comforting one — had no case for it and would have rendered "the
+  dispatch result could not be read". A suppressed alert reached nobody; the honest sentence says so and
+  still tells the person to call emergency services themselves.
+- **7 mutants, 7 killed**, each by the test written for it: the throttle never denying, a refused raise
+  refreshing its window, an unreadable `raisedAt` suppressing a real alarm, the audit id dropping its
+  sequence, a nameless actor being accepted, and both ways of breaking the suppressed sentence.
+- **642 backend tests** (was 622), **97 rules tests** (was 96). The rules test for
+  `users/{uid}/sosRateLimits` is written but **not executed** — no emulator in this environment — and
+  nothing here is deployed, so no real SMS has left the platform.
+
 ### [2026-11-24] [PROMPT-6 / REM-004] The dead code included two screens I had already claimed
 
 - **The finding is that the dead code was mine.** `MatchingStateCard` was written for MATCH-010 with 14

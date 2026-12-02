@@ -674,7 +674,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-025 | MEDIUM | R06 | Link phone and Google identities | REM-022 | IN_PROGRESS |
 | REM-032 | MEDIUM | R08 | Add reconciliation and stuck-escrow alerting | REM-031 | IN_PROGRESS |
 | REM-033 | MEDIUM | R05 | Remove or implement non-functional payment channels | REM-026 | DONE |
-| REM-038 | MEDIUM | R10 | Add SOS throttling, dedup and admin audit | REM-034; REM-023 | NOT_STARTED |
+| REM-038 | MEDIUM | R10 | Add SOS throttling, dedup and admin audit | REM-034; REM-023 | VERIFICATION_PENDING — 3/hr throttle + 10-min dedup + append-only `admin_audit` per admin action; 7/7 mutants killed, 642 backend tests, 97 rules tests; rules test written but not executed (no emulator here), nothing deployed |
 | REM-039 | MEDIUM | R10 | Strengthen guarantor and identity checks | - | DONE |
 | REM-040 | MEDIUM | R10 | Make admin escalation reachable | REM-023; REM-035 | NOT_STARTED |
 | REM-044 | MEDIUM | R09 | Add consent records, processor disclosure and DSAR workflow | - | DONE |

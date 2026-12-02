@@ -122,6 +122,13 @@ import {
 import { loadSmsConfig, createSmsSender } from "./sms";
 import type { SmsTransport } from "./sms";
 import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
+import {
+  SOS_RATE_COLLECTION,
+  buildSosAuditEntry,
+  evaluateSosRate,
+  isDuplicateSos,
+  planAdminSosTransition,
+} from "./sosAbuse";
 import { hasAdminClaim, buildAdminAuditRecord } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
 import { isTokenRevoked, REVOKED_MESSAGE } from "./sessionRevocation";
@@ -2049,6 +2056,58 @@ export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secret
     const data = (snapshot.data() || {}) as Record<string, unknown>;
     if (!planSosDispatch(data).shouldDispatch) return;
 
+    // REM-038: THROTTLE AND DEDUPLICATE BEFORE ANY DELIVERY.
+    //
+    // Every check below this line costs money and pages a human. The order matters: the rate check is
+    // a read and a write on one document, the duplicate check is a read, and only then does an SMS
+    // leave the platform. Doing it the other way round -- alert first, decide afterwards -- is how
+    // the desk learns to ignore the alerts.
+    const raiserUidForLimits = String(data.assignedProviderUid || data.postedByUid || "");
+    const now = Date.now();
+    if (raiserUidForLimits) {
+      const rateRef = db
+        .collection("users")
+        .doc(raiserUidForLimits)
+        .collection(SOS_RATE_COLLECTION)
+        .doc("sos");
+      const rateRecord = (await rateRef.get()).data() as { windowStart?: number; count?: number } | undefined;
+      const rate = evaluateSosRate(rateRecord, now);
+      if (!rate.allowed) {
+        // Recorded on the incident so the admin queue can tell a throttled raise from a quiet one,
+        // and so the person who pressed the button is not left believing help is coming.
+        await snapshot.ref.set(
+          { dispatch: { suppressed: "THROTTLED", attemptedAt: now, status: "SUPPRESSED" } },
+          { merge: true }
+        );
+        return;
+      }
+      await rateRef.set(rate.next, { merge: true });
+    }
+
+    // The duplicate check reads the incident that this one would repeat. It is keyed by job, not by
+    // raiser, because the client's document id is `sos_<jobId>`: a retry from a second device lands
+    // on the same id and would otherwise re-page the desk.
+    const jobIdForDedup = String(data.jobId || "");
+    if (jobIdForDedup) {
+      const siblings = await db
+        .collection("sosIncidents")
+        .where("jobId", "==", jobIdForDedup)
+        .where("status", "==", "ACTIVE")
+        .limit(5)
+        .get();
+      const earlier = siblings.docs
+        .filter((doc) => doc.id !== snapshot.id)
+        .map((doc) => doc.data() as { jobId?: unknown; status?: unknown; raisedAt?: unknown })
+        .find((candidate) => isDuplicateSos(candidate, { jobId: jobIdForDedup, now }).duplicate);
+      if (earlier) {
+        await snapshot.ref.set(
+          { dispatch: { suppressed: "DUPLICATE", attemptedAt: now, status: "SUPPRESSED" } },
+          { merge: true }
+        );
+        return;
+      }
+    }
+
     // WHO RAISED THIS?
     //
     // `postedByUid` is the JOB OWNER. Either party may raise an SOS (see `isSosRaiseAuthorized`),
@@ -3467,6 +3526,53 @@ export const getSosQueue = functions.runWith(callable()).https.onCall(async (dat
   return { success: true, incidents };
 });
 
+/**
+ * REM-038: append one immutable line to `admin_audit` for an administrator's SOS action.
+ *
+ * `create()` rather than `set()`: the ids are deterministic, so a second write with the same id FAILS
+ * instead of replacing the first. That is the difference between a trail and a mutable field -- a
+ * `set()` here would let the second administrator's action erase the record of the first's.
+ *
+ * The sequence is the number of audit lines already on this incident plus one. Read-then-create is a
+ * race in principle; in practice two administrators acknowledging the same incident at the same
+ * millisecond is exactly the case `planAdminSosTransition` already refuses for the second one.
+ */
+async function writeSosAudit(input: {
+  action: "SOS_ACKNOWLEDGED" | "SOS_CLEARED";
+  sosIncidentId: string;
+  actorUid: string;
+  previousStatus: string;
+  newStatus: string;
+}): Promise<void> {
+  const prefix = `${input.action}_${input.sosIncidentId}_`;
+  const existing = await db
+    .collection("admin_audit")
+    .where("sosIncidentId", "==", input.sosIncidentId)
+    .where("action", "==", input.action)
+    .limit(20)
+    .get();
+  const entry = buildSosAuditEntry({
+    action: input.action,
+    sosIncidentId: input.sosIncidentId,
+    actorUid: input.actorUid,
+    now: Date.now(),
+    previousStatus: input.previousStatus,
+    newStatus: input.newStatus,
+    sequence: existing.size + 1,
+  });
+  try {
+    await db.collection("admin_audit").doc(entry.id).create(entry);
+  } catch (error) {
+    // A collision is not a reason to refuse the emergency action: the incident still moves, and the
+    // audit gap is logged loudly rather than swallowed.
+    console.error("SOS audit write failed", {
+      id: entry.id,
+      prefix,
+      error: scrubForLog((error as Error).message),
+    });
+  }
+}
+
 /** AUDIT-A-SOS: acknowledge an ACTIVE incident as reviewed. Admin-only — caller must hold the
  * verified `admin` claim from a verified ID token (never a client-supplied role). */
 export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (data, context) => {
@@ -3485,12 +3591,34 @@ export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (
     throw new functions.https.HttpsError("not-found", "SOS incident not found.");
   }
   const doc = snap.data() as Record<string, unknown>;
-  if (doc.status !== "ACTIVE") {
-    throw new functions.https.HttpsError("failed-precondition", "Only ACTIVE incidents can be acknowledged.");
+  // REM-038: the transition and its audit line are decided in one place, so the incident cannot move
+  // without a record of who moved it.
+  const plan = planAdminSosTransition({
+    action: "SOS_ACKNOWLEDGED",
+    incident: doc,
+    actorUid: caller.value,
+  });
+  if (!plan.ok) {
+    throw new functions.https.HttpsError(
+      plan.reason === "not_active" ? "failed-precondition" : plan.reason === "not_found" ? "not-found" : "permission-denied",
+      plan.reason === "not_active"
+        ? "Only ACTIVE incidents can be acknowledged."
+        : plan.reason === "not_found"
+          ? "SOS incident not found."
+          : "The acknowledging administrator could not be identified."
+    );
   }
 
+  await writeSosAudit({
+    action: "SOS_ACKNOWLEDGED",
+    sosIncidentId,
+    actorUid: caller.value,
+    previousStatus: plan.previousStatus,
+    newStatus: plan.newStatus,
+  });
+
   await db.collection("sosIncidents").doc(sosIncidentId).update({
-    status: "ACKNOWLEDGED",
+    status: plan.newStatus,
     acknowledgedAt: new Date(),
     acknowledgedBy: caller.value,
   });
@@ -3516,12 +3644,32 @@ export const resolveSosIncident = functions.runWith(callable()).https.onCall(asy
     throw new functions.https.HttpsError("not-found", "SOS incident not found.");
   }
   const doc = snap.data() as Record<string, unknown>;
-  if (doc.status !== "ACTIVE") {
-    throw new functions.https.HttpsError("failed-precondition", "Only ACTIVE incidents can be resolved.");
+  const plan = planAdminSosTransition({
+    action: "SOS_CLEARED",
+    incident: doc,
+    actorUid: caller.value,
+  });
+  if (!plan.ok) {
+    throw new functions.https.HttpsError(
+      plan.reason === "not_active" ? "failed-precondition" : plan.reason === "not_found" ? "not-found" : "permission-denied",
+      plan.reason === "not_active"
+        ? "Only ACTIVE incidents can be resolved."
+        : plan.reason === "not_found"
+          ? "SOS incident not found."
+          : "The resolving administrator could not be identified."
+    );
   }
 
+  await writeSosAudit({
+    action: "SOS_CLEARED",
+    sosIncidentId,
+    actorUid: caller.value,
+    previousStatus: plan.previousStatus,
+    newStatus: plan.newStatus,
+  });
+
   await db.collection("sosIncidents").doc(sosIncidentId).update({
-    status: "CLEARED",
+    status: plan.newStatus,
     clearedAt: new Date(),
     clearedBy: caller.value,
   });

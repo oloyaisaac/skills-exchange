@@ -1170,6 +1170,20 @@ test("the refund ledger and the admin audit trail are admin-read and never clien
   }
 });
 
+test("the SOS throttle counter is not writable or readable from any client", async () => {
+  // REM-038: this document is the per-user raise counter. A client that could write it could reset
+  // its own throttle, which is the same as not having one; a client that could read it could watch
+  // somebody else's emergency history. Only the Admin SDK in the trigger touches it.
+  const rate = (db) => doc(db, "users", WORKER, "sosRateLimits", "sos");
+  await assertFails(getDoc(rate(anon())));
+  await assertFails(getDoc(rate(as(WORKER, freshAuth()))));
+  await assertFails(getDoc(rate(as(ADMIN, adminAuth()))));
+  for (const actor of [anon(), as(WORKER, freshAuth()), as(ADMIN, adminAuth())]) {
+    await assertFails(setDoc(rate(actor), { windowStart: 0, count: 0 }));
+    await assertFails(setDoc(rate(actor), { windowStart: Date.now(), count: 99 }));
+  }
+});
+
 test("momo payouts are limited to the parties and created only by an admin", async () => {
   const payout = (db) => doc(db, "momo_payouts", "p1");
   await assertFails(getDoc(payout(anon())));
