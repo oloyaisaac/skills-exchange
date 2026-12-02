@@ -152,6 +152,22 @@ test.beforeEach(async () => {
   await env.clearStorage();
 });
 
+test("DIAGNOSTIC: what does the storage emulator actually answer", async () => {
+  // Temporary. `storage/unknown` is the SDK's catch-all and carries no payload, so the only way to
+  // tell 400 (bad request) from 403 (denied) from 404 (wrong bucket) is to make the request myself.
+  const owner = clients.get("owner");
+  const token = await owner.app && (await import("@firebase/auth")).getAuth(owner.app).currentUser.getIdToken();
+  const url = `http://127.0.0.1:${process.env.FIREBASE_STORAGE_EMULATOR_HOST?.split(":")[1] ?? "9199"}/v0/b/${PROJECT}.appspot.com/o`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { Authorization: `Firebase ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "jobs/probe.txt" }),
+  });
+  const text = await response.text();
+  console.log("PROBE", url, "->", response.status, text.slice(0, 400));
+  console.log("PROBE env host:", process.env.FIREBASE_STORAGE_EMULATOR_HOST);
+});
+
 test("a stranger cannot write evidence into another household's job", async () => {
   // "Only job participants can write", executed. What REM-014 removed was metadata self-assertion:
   // before it, the uploader could name themselves the assigned provider in object metadata and the
