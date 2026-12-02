@@ -166,6 +166,16 @@ test("DIAGNOSTIC: what does the storage emulator actually answer", async () => {
   const text = await response.text();
   console.log("PROBE", url, "->", response.status, text.slice(0, 400));
   console.log("PROBE env host:", process.env.FIREBASE_STORAGE_EMULATOR_HOST);
+  // Try the plausible bucket names, so the answer names the right one instead of needing another run.
+  for (const bucket of [PROJECT, `${PROJECT}.appspot.com`, "demo-skills-exchange.firebasestorage.app"]) {
+    const probeUrl = `http://127.0.0.1:9199/v0/b/${bucket}/o`;
+    const r = await fetch(probeUrl, {
+      method: "POST",
+      headers: { Authorization: `Firebase ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: `jobs/probe-${bucket}.txt` }),
+    });
+    console.log("PROBE bucket", bucket, "->", r.status, (await r.text()).slice(0, 200));
+  }
 });
 
 test("a stranger cannot write evidence into another household's job", async () => {
