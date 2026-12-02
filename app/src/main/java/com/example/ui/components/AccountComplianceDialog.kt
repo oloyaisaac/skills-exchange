@@ -1,6 +1,9 @@
 package com.example.ui.components
 
-import com.example.util.SecureScreen
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,29 +19,28 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.CameraAlt
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import android.net.Uri
+import com.example.data.db.GuarantorEntity
+import com.example.data.remote.AccountDeletionRules
+import com.example.data.remote.DeletionStep
+import com.example.ui.theme.*
 import com.example.ui.viewmodel.DataExportState
 import com.example.ui.viewmodel.PrivacyConsentState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
-import com.example.data.remote.AccountDeletionRules
-import com.example.data.remote.DeletionStep
-import androidx.compose.ui.platform.LocalContext
-import com.example.data.db.GuarantorEntity
-import com.example.ui.theme.*
+import com.example.util.SecureScreen
 
 /**
  * R06-P2-01 / R06-P2-02 / R06-P2-05: the account-deletion dialog.
@@ -384,53 +386,29 @@ fun PrivacyAndTermsSheet(
             HorizontalDivider(color = Slate200)
 
             LegalSection(
-                title = "1. Data Collection & National ID Verification",
-                body = "Skills Exchange collects phone numbers and the National ID records needed to " +
-                    "verify workers, strictly for fraud prevention, resident safety and verification " +
-                    "badges. These records live in access-controlled account documents that only you " +
-                    "and authorised verification reviewers can open on the server; they are not " +
-                    "end-to-end encrypted, and they are never sold. Your National ID number is never " +
-                    "shown to clients and is masked wherever it is displayed."
+                title = R.string.legal_title_data_collection,
+                body = R.string.legal_body_data_collection
             )
 
             LegalSection(
-                title = "2. Mobile Money Escrow & Payments",
-                // R12-P2-03: "24/7 neighborhood arbitration protocol" described a service that does
-                // not exist. There is one safety/trust desk, it is not staffed around the clock, and
-                // nobody is on call: docs/safety/SAFETY_DESK_RUNBOOK.md says so in writing. Telling a
-                // low-literacy user that arbitration is always awake is the deception this round is
-                // about.
-                body = "Payments held in Escrow via MTN MoMo are locked until resident approval or " +
-                    "mutual release. A dispute freezes the funds while an operator reviews it. " +
-                    "Review happens during desk hours and may take up to the response target for the " +
-                    "category; there is no round-the-clock arbitration line. If money is at risk and " +
-                    "someone is in danger, call the police or an ambulance yourself."
+                title = R.string.legal_title_escrow_payments,
+                body = R.string.legal_body_escrow_payments
             )
 
             LegalSection(
-                title = "3. Hyperlocal Location Privacy",
-                body = "Unverified accounts cannot view precise GPS coordinates or street numbers. " +
-                    "Coarse district locations are shown to preserve client privacy until a quote is " +
-                    "accepted."
+                title = R.string.legal_title_location_privacy,
+                body = R.string.legal_body_location_privacy
             )
 
             LegalSection(
-                title = "4. Your Rights, Export & Account Deletion",
-                body = "You retain ownership of your data. You can download a JSON copy of everything " +
-                    "we hold about you, and you can delete your account, from this screen at any " +
-                    "time. Deletion removes your records, your photos and your messages. Payment, " +
-                    "identity-verification and consent records are kept for as long as the law " +
-                    "requires — up to seven years — and are then deleted; when your deletion " +
-                    "completes we tell you exactly which categories were kept and why."
+                title = R.string.legal_title_your_rights,
+                body = R.string.legal_body_your_rights
             )
 
             LegalSection(
-                title = "5. Consent You Are Giving Here",
-                body = "Accepting below records your agreement to the Terms, this Privacy Policy and " +
-                    "the processing described above, on our servers, against policy version " +
-                    "$policyVersion, with the time you accepted. A copy stays readable to you. You " +
-                    "can withdraw it at any time; the record of what you agreed, and when you " +
-                    "withdrew, is kept so the agreement stays demonstrable."
+                title = R.string.legal_title_consent_here,
+                body = R.string.legal_body_consent_here,
+                bodyArg = policyVersion
             )
 
             if (consentState == PrivacyConsentState.RECORDED) {
@@ -500,11 +478,22 @@ fun PrivacyAndTermsSheet(
     }
 }
 
+/**
+ * `bodyArg` exists for section 5 only: it names the policy version the user is accepting, which is a
+ * runtime value rather than copy. Passing it as a format argument keeps the sentence translatable —
+ * the alternative was a Kotlin `$policyVersion` interpolation, which in a string resource would have
+ * rendered the literal text "$policyVersion" to the user (caught before shipping).
+ */
 @Composable
-private fun LegalSection(title: String, body: String) {
+private fun LegalSection(@StringRes title: Int, @StringRes body: Int, bodyArg: String? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(text = title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
-        Text(text = body, fontSize = 12.sp, color = Slate600, lineHeight = 17.sp)
+        Text(text = stringResource(title), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
+        Text(
+            text = if (bodyArg == null) stringResource(body) else stringResource(body, bodyArg),
+            fontSize = 12.sp,
+            color = Slate600,
+            lineHeight = 17.sp
+        )
     }
 }
 
