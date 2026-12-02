@@ -42,11 +42,16 @@ const DECORATIVE_GLYPHS = ['"•"', '"➔"', '"→"', '"·"'];
  * and a baseline above the true count lets the next ten strings through unremarked. Whenever the real
  * count drops, this drops with it in the same commit.
  *
+ * 651 → 612 when the navigation drawer's 31 labels moved to resources. Note the drop is 39, not 31:
+ * the conditional form counts both branches of `subtitle = if (auth) "..." else "..."`, so draining a
+ * conditional site removes more than the labels you can see. That is correct — both branches were
+ * English-only and both are now translated.
+ *
  * 542 → 651 when the conditional form was counted. Eight spellings assumed a literal sits immediately
  * after `=`, so every button written `text = if (busy) "Submitting…" else "Submit"` was invisible —
  * 111 literals, the single most common inline-copy shape in the app. See `countConditionalCopy`.
  */
-const HARDCODED_COPY_BASELINE = 651;
+const HARDCODED_COPY_BASELINE = 612;
 
 function readStringNames(file) {
   const text = fs.readFileSync(file, "utf8");
