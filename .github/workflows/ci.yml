@@ -355,6 +355,9 @@ jobs:
       # AUDIT-R30: a number quoted in the audit must be the number the tree produces.
       - run: node scripts/check_audit_numbers.mjs --selftest
       - run: node scripts/check_audit_numbers.mjs
+      # R09/R11: an exception message must be scrubbed before it can reach a crash report.
+      - run: node scripts/check_crash_reporting_scrub.mjs --selftest
+      - run: node scripts/check_crash_reporting_scrub.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
