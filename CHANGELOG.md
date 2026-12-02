@@ -1,5 +1,27 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / REM-003] The god classes are still there, and now nobody can pretend otherwise
+
+- **The criterion is not met.** Eleven files are over 800 lines — `SkillsExchangeViewModel` at **4131**,
+  `SkillsExchangeRepository` at 3805, `FirebaseService` at 2434, and eight more. That number is now
+  measured by `check_class_sizes.mjs` rather than estimated in a review.
+- **A debt register, not an allowlist.** The guard fails if a registered file *grows* past its ceiling or
+  a **new** file crosses 800. An allowlist would quietly absorb the next overrun; this cannot.
+- **My own first draft of the register was wrong** — off by one line on four files, and it omitted four
+  entirely, because I had eyeballed line counts instead of measuring them. Regenerating it from the
+  guard's own output fixed both. The guard found my error before CI did.
+- **No Gradle split, and I am not claiming one.** Extracting a module means moving thousands of lines
+  and compiling the result, and there is no JDK here. What I could check is the property a split depends
+  on: `check_module_boundaries.mjs` pins the import graph `db → util → remote → repository → viewmodel →
+  ui` and fails on a backward edge — verified by making `Entities.kt` import `FirebaseService`, which it
+  caught by name.
+- **Writing that guard found nine "violations" that were my model being wrong**, not the code: entities
+  are the floor of this codebase, so `util` and `remote` importing them is *downward*. The guard is
+  written from the code as it is, not from a diagram.
+- **Navigation typing: not assessed.** Nothing here touches it.
+- REM-003 stays **IN_PROGRESS**, not `VERIFICATION_PENDING`, because the split is still owed and it is a
+  drag on every future story in those files.
+
 ### [2026-11-24] [PROMPT-6 / REM-061] "Timed out" is not "failed", and saying so is the whole point
 
 - **The premise was exactly right.** The client slept and re-queried `getMoMoCollectionStatus` 8 times
