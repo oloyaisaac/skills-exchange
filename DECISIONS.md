@@ -1594,3 +1594,43 @@ optimisation and is recorded here as such rather than built speculatively.
 query works, but Firestore also requires an index for the combined `isAvailable == true` +
 `geohash in` query. That composite index is not declared in `firestore.indexes.json` yet; it is part
 of wiring dispatch, not availability, and is left to MATCH-013.
+
+## D-2026-11-24-8 — Dispatch orchestration is a pure function with injected ports
+
+**Context.** MATCH-007 needs discovery, eligibility, ranking and the state machine to run together
+against Firestore, on a schedule. The obvious shape is a Cloud Function that calls Firestore
+directly at each step.
+
+**Decision.** `matching/dispatchRunner.ts` takes a `DispatchPorts` object and does no I/O of its own.
+`index.ts` binds those ports to Firestore once; the tests bind them to plain objects.
+
+**Why.** The orchestration is where the interesting failures live — a second tick while a group is
+open, a lapsed attempt that must be closed before the next radius, a job the owner hired through the
+existing path while dispatch was mid-flight. Against a real database each of those is a fixture
+nightmare; against ports each is two lines. The deployed code and the tested code are then the same
+function rather than two implementations that drift.
+
+**Consequences.** One extra indirection between `index.ts` and Firestore. Accepted: the port set
+also documents exactly what the dispatcher is allowed to touch, which is the list a reviewer checks.
+
+## D-2026-11-24-9 — One driver: a scheduled sweep, and no admin force-tick
+
+**Context.** Dispatch has to advance after a 25 s acceptance window. A Cloud Function cannot sleep
+for it, and a Firestore TTL cannot call back into code.
+
+**Decision.** One `pubsub.schedule("every 1 minutes")` sweep. It reads jobs that have an **ACTIVE**
+attempt and steps each one. No admin "force a tick" callable.
+
+**Why the sweep's query shape matters.** The sweep deliberately does *not* select every open job: a
+sweep over all jobs would start dispatch for jobs created before the feature existed, which
+`D-2026-11-24-3` says must be opt-in. Selecting only jobs that already have an ACTIVE attempt means
+the first attempt can only be created by the create path (MATCH-009), deliberately.
+
+**Why no force-tick callable.** One was written, then deleted. It mutates dispatch state and so
+`check_admin_audit_written` required an audit record, and none of the existing `AdminAuditAction`
+values describes a dispatch tick. Adding an action to justify speculative surface nothing calls is
+the wrong trade; the sweep is sufficient, and reinstating the callable means adding the audit action
+with it.
+
+**Consequences.** A supervisor's job starts within one minute of its create trigger firing, not
+immediately. That is the accepted latency of a scheduled design.

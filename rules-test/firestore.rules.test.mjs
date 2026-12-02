@@ -1147,3 +1147,83 @@ test("momo payouts are limited to the parties and created only by an admin", asy
   await assertFails(setDoc(doc(as(OWNER, freshAuth()), "momo_payouts", "forged"), { amount: 1 }));
   await assertFails(deleteDoc(doc(as(ADMIN, adminAuth()), "momo_payouts", "p1")));
 });
+
+// ---- dispatch_attempts: written by the sweep, read by its candidates ------------------------
+
+/** A dispatch attempt, as the Admin SDK writes it. */
+const attemptDoc = (overrides = {}) => ({
+  jobId: "job_completed",
+  attemptNumber: 1,
+  radiusKm: 5,
+  status: "ACTIVE",
+  candidateUids: [WORKER],
+  contactedUids: [WORKER, "another_worker"],
+  deadline: Date.now() + 25_000,
+  createdAt: Date.now(),
+  winnerUid: null,
+  failureReason: null,
+  ...overrides,
+});
+
+test("a candidate can read the attempt that contacted them", async () => {
+  // The opportunity screen needs it: deadline and radius come from here.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
+  });
+  await assertSucceeds(getDoc(doc(as(WORKER, {}), "dispatch_attempts", "dispatch_job_completed_1")));
+});
+
+test("a worker who was not contacted cannot read the attempt", async () => {
+  // It would reveal which other workers were contacted, i.e. the ledger for the whole job.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
+  });
+  await assertFails(getDoc(doc(as(STRANGER, {}), "dispatch_attempts", "dispatch_job_completed_1")));
+});
+
+test("the job owner cannot read the dispatch ledger", async () => {
+  // The customer does not need to see which individual workers were approached and declined; that
+  // is other users' data. They get the outcome, which is recorded on the job.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
+  });
+  await assertFails(getDoc(doc(as(OWNER, {}), "dispatch_attempts", "dispatch_job_completed_1")));
+});
+
+test("an admin can read the dispatch ledger", async () => {
+  // Support needs it to answer "why was nobody sent this job".
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
+  });
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "dispatch_attempts", "dispatch_job_completed_1")));
+});
+
+test("no client can create a dispatch attempt", async () => {
+  // A writable attempt would let a worker add themselves to a group or extend their own deadline.
+  await assertFails(
+    setDoc(doc(as(WORKER, {}), "dispatch_attempts", "dispatch_forged_1"), attemptDoc({ candidateUids: [WORKER] }))
+  );
+});
+
+test("no client can extend their own acceptance deadline", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
+  });
+  await assertFails(
+    updateDoc(doc(as(WORKER, {}), "dispatch_attempts", "dispatch_job_completed_1"), {
+      deadline: Date.now() + 3_600_000,
+    })
+  );
+});
+
+test("no client can mark themselves the dispatch winner", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
+  });
+  await assertFails(
+    updateDoc(doc(as(WORKER, {}), "dispatch_attempts", "dispatch_job_completed_1"), {
+      winnerUid: WORKER,
+      status: "FILLED",
+    })
+  );
+});

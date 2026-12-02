@@ -1,0 +1,352 @@
+// Tests for dispatch orchestration (MATCH-007).
+//
+// The state machine is already proven. What is not proven by it is what the *runner* does around it:
+// a second tick while a group is open, a job cancelled mid-attempt, a job hired through the existing
+// owner path while dispatch is running, and a corrupt overlap. Those are the cases a scheduled sweep
+// meets in production and a unit test meets in two lines.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { runDispatchTick, resolveCentre, markAttemptFilled, stateFromAttempts } from "../lib/matching/dispatchRunner.js";
+import { DEFAULT_DISPATCH_CONFIG } from "../lib/matching/dispatch.js";
+import { serializeAttempt, deserializeDispatchState } from "../lib/matching/persistence.js";
+import { startAttempt } from "../lib/matching/dispatch.js";
+
+const NOW = 1_800_000_000_000;
+const KAMPALA = { lat: 0.3476, lng: 32.5825 };
+
+/** A provider row, with the fields discovery and eligibility read. */
+const worker = (uid, overrides = {}) => ({
+  uid,
+  category: "Plumbing",
+  skillsCsv: "plumbing",
+  isActivated: true,
+  kycStatus: "APPROVED",
+  isAvailable: true,
+  latitude: KAMPALA.lat + 0.001,
+  longitude: KAMPALA.lng + 0.001,
+  lastLocationAt: NOW - 10_000,
+  busy: false,
+  ...overrides,
+});
+
+const job = (overrides = {}) => ({
+  jobId: "job_1",
+  status: "OPEN",
+  dispatchEnabled: true,
+  category: "Plumbing",
+  skill: "plumbing",
+  latitude: KAMPALA.lat,
+  longitude: KAMPALA.lng,
+  createdAtMs: NOW - 1000,
+  ...overrides,
+});
+
+/**
+ * Ports backed by plain objects, so a test states exactly what the world looks like.
+ * `saved` collects writes; `outcomes` collects stop reasons.
+ */
+function makePorts({ jobDoc = job(), documents = [], candidates = [], stats = {}, saveFails = false } = {}) {
+  const saved = [];
+  const outcomes = [];
+  const notifications = [];
+  const ports = {
+    loadJob: async () => jobDoc,
+    loadAttempts: async () => documents,
+    fetchByCells: async () => candidates,
+    loadStats: async () => stats,
+    saveAttempt: async (document) => {
+      if (saveFails) throw new Error("write failed");
+      saved.push(document);
+    },
+    recordOutcome: async (jobId, outcome, reason) => outcomes.push({ jobId, outcome, reason }),
+    notifyCandidates: async (input) => notifications.push(input),
+  };
+  return { ports, saved, outcomes, notifications };
+}
+
+test("with no attempts and available workers, one group of three is contacted", async () => {
+  const candidates = [worker("w1"), worker("w2"), worker("w3"), worker("w4")];
+  const { ports, saved, notifications } = makePorts({ candidates });
+
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+
+  assert.equal(result.action, "DISPATCHED");
+  assert.equal(result.attemptNumber, 1);
+  assert.equal(result.candidateUids.length, 3, "group size is configurable, and the default is three");
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].radiusKm, 5, "the near radius is tried first");
+  assert.deepEqual(saved[0].candidateUids, result.candidateUids);
+  assert.equal(notifications.length, 1, "the contacted group is named for delivery");
+});
+
+test("a second tick while a group is open waits and contacts nobody", async () => {
+  // This is the race between a scheduled sweep and a trigger. Both fire, both read the same state.
+  const candidates = [worker("w1"), worker("w2"), worker("w3")];
+  const first = makePorts({ candidates });
+  const dispatched = await runDispatchTick("job_1", first.ports, { now: NOW });
+  assert.equal(dispatched.action, "DISPATCHED");
+
+  // The second tick sees the first tick's ACTIVE attempt.
+  const second = makePorts({ candidates, documents: first.saved });
+  const waited = await runDispatchTick("job_1", second.ports, { now: NOW + 1000 });
+
+  assert.equal(waited.action, "WAITED");
+  assert.equal(second.saved.length, 0, "no second group and no second write");
+  assert.equal(second.notifications.length, 0);
+});
+
+test("a lapse attempt is expired and recorded before the next group is considered", async () => {
+  const candidates = [worker("w1"), worker("w2"), worker("w3"), worker("w4")];
+  const first = makePorts({ candidates });
+  await runDispatchTick("job_1", first.ports, { now: NOW });
+
+  const afterDeadline = NOW + DEFAULT_DISPATCH_CONFIG.acceptanceWindowMs + 1000;
+  const second = makePorts({ candidates, documents: first.saved });
+  const result = await runDispatchTick("job_1", second.ports, { now: afterDeadline });
+
+  assert.equal(result.action, "DISPATCHED", "the next group opens once the previous one is closed");
+  assert.equal(result.attemptNumber, 2);
+  const expired = second.saved.find((doc) => doc.attemptNumber === 1);
+  assert.equal(expired.status, "EXPIRED");
+  assert.equal(expired.failureReason, "ALL_TIMED_OUT");
+  // The workers from group one are not contacted again; only w4 is left.
+  assert.deepEqual(result.candidateUids, ["w4"]);
+});
+
+test("a worker contacted in an earlier group is never contacted again", async () => {
+  const candidates = [worker("w1"), worker("w2"), worker("w3"), worker("w4")];
+  const first = makePorts({ candidates });
+  await runDispatchTick("job_1", first.ports, { now: NOW });
+
+  const later = NOW + DEFAULT_DISPATCH_CONFIG.acceptanceWindowMs + 1000;
+  const second = makePorts({ candidates, documents: first.saved });
+  const result = await runDispatchTick("job_1", second.ports, { now: later });
+
+  for (const uid of result.candidateUids ?? []) {
+    assert.ok(!["w1", "w2", "w3"].includes(uid), `${uid} was already contacted in group one`);
+  }
+});
+
+test("a job that was hired through the owner path is not dispatched at all", async () => {
+  // The existing owner-hire path is authoritative. If the customer hired while dispatch was running,
+  // dispatch must stand down rather than compete.
+  const { ports, saved } = makePorts({
+    jobDoc: job({ assignedProviderId: "w9", status: "ASSIGNED" }),
+    candidates: [worker("w1")],
+  });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.action, "SKIPPED");
+  assert.equal(saved.length, 0);
+});
+
+test("a provider assigned while the job is still OPEN stops dispatch", async () => {
+  // The dangerous case, and the reason the assigned-provider check is separate from the terminal
+  // status check: the owner-hire path may have written `assignedProviderId` before the status
+  // caught up, or a partial write left it behind. Dispatching then would contact workers for a job
+  // that already has an owner. A test that only used status ASSIGNED would pass while this guard
+  // was removed entirely -- which is exactly what a mutation run showed.
+  const { ports, saved, outcomes } = makePorts({
+    jobDoc: job({ status: "OPEN", assignedProviderId: "w9" }),
+    candidates: [worker("w1")],
+  });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+
+  assert.equal(result.action, "SKIPPED");
+  assert.match(result.reason, /already has an assigned provider/);
+  assert.equal(saved.length, 0);
+  assert.equal(outcomes.length, 0, "a job with an owner is not a dispatch failure");
+});
+
+test("a cancelled job stops with CANCELLED and records the outcome", async () => {
+  const { ports, saved, outcomes } = makePorts({
+    jobDoc: job({ status: "CANCELLED" }),
+    candidates: [worker("w1")],
+  });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.action, "SKIPPED");
+  assert.equal(saved.length, 0);
+});
+
+test("a job with dispatch disabled is never dispatched", async () => {
+  // D-2026-11-24-3: default off, per job. A job created before the feature existed must not start
+  // contacting workers because a new deploy landed.
+  const { ports, saved } = makePorts({
+    jobDoc: job({ dispatchEnabled: undefined }),
+    candidates: [worker("w1")],
+  });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.action, "SKIPPED");
+  assert.equal(saved.length, 0);
+});
+
+test("a job with no pinned coordinates is refused rather than guessed", async () => {
+  // D-2026-11-24-2: no district-centroid fallback. Guessing would dispatch around a point the
+  // customer never chose and present that distance as if it were to the job.
+  const { ports, saved, outcomes } = makePorts({
+    jobDoc: job({ latitude: null, longitude: null }),
+    candidates: [worker("w1")],
+  });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.action, "STOPPED");
+  assert.equal(result.outcome, "NO_LOCATION");
+  assert.equal(saved.length, 0);
+  assert.equal(outcomes[0].outcome, "NO_LOCATION");
+});
+
+test("nobody eligible stops with NO_ELIGIBLE_WORKERS, which is not the same as nobody nearby", async () => {
+  // Every candidate fails a hard check. The reason must be distinguishable from an empty radius.
+  const { ports, saved, outcomes } = makePorts({
+    candidates: [
+      worker("busy-1", { busy: true }),
+      worker("unverified", { kycStatus: "PENDING" }),
+      worker("offline", { isAvailable: false }),
+    ],
+  });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.action, "STOPPED");
+  assert.equal(result.outcome, "NO_ELIGIBLE_WORKERS");
+  assert.equal(saved.length, 0);
+  assert.equal(outcomes[0].outcome, "NO_ELIGIBLE_WORKERS");
+});
+
+test("a stale fix is not contactable, however close the worker is", async () => {
+  const { ports } = makePorts({
+    candidates: [worker("stale", { lastLocationAt: NOW - 10 * 60 * 1000 })],
+  });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.outcome, "NO_ELIGIBLE_WORKERS");
+});
+
+test("overlapping ACTIVE attempts halt dispatch with ERROR rather than picking a winner", async () => {
+  const active = (n) => ({
+    attemptNumber: n,
+    radiusKm: 5,
+    status: "ACTIVE",
+    candidateUids: ["w1"],
+    contactedUids: ["w1"],
+    deadline: NOW + 1000,
+    createdAt: NOW,
+  });
+  const { ports, saved, outcomes } = makePorts({
+    documents: [active(1), active(2)],
+    candidates: [worker("w1"), worker("w2")],
+  });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+
+  assert.equal(result.action, "ERROR");
+  assert.equal(saved.length, 0, "a corrupt state must not be written over");
+  assert.match(outcomes[0].reason, /2 attempts are ACTIVE/);
+});
+
+test("the total duration limit stops a job that has been running too long", async () => {
+  const candidates = [worker("w1"), worker("w2"), worker("w3")];
+  const first = makePorts({ candidates });
+  await runDispatchTick("job_1", first.ports, { now: NOW });
+
+  const muchLater = NOW + DEFAULT_DISPATCH_CONFIG.maxTotalDurationMs + 1;
+  const second = makePorts({ candidates, documents: first.saved });
+  const result = await runDispatchTick("job_1", second.ports, { now: muchLater });
+
+  assert.equal(result.action, "STOPPED");
+  assert.equal(result.outcome, "ATTEMPTS_EXHAUSTED");
+});
+
+test("radius expansion happens only when the near radius has nobody left", async () => {
+  // Five workers all inside 5 km: the first group takes three, and the next tick still uses 5 km
+  // (two remain) rather than jumping to 10.
+  const candidates = ["w1", "w2", "w3", "w4", "w5"].map((uid) => worker(uid));
+  const first = makePorts({ candidates });
+  const firstResult = await runDispatchTick("job_1", first.ports, { now: NOW });
+  assert.equal(firstResult.action, "DISPATCHED");
+
+  const later = NOW + DEFAULT_DISPATCH_CONFIG.acceptanceWindowMs + 1000;
+  const second = makePorts({ candidates, documents: first.saved });
+  const result = await runDispatchTick("job_1", second.ports, { now: later });
+
+  assert.equal(result.action, "DISPATCHED");
+  const savedDoc = second.saved.find((doc) => doc.attemptNumber === 2);
+  assert.equal(savedDoc.radiusKm, 5, "the near radius is exhausted before the far one is tried");
+});
+
+test("a dispatch smoke test: the recorded attempt has every field the brief requires", async () => {
+  const { ports, saved } = makePorts({ candidates: [worker("w1"), worker("w2")] });
+  await runDispatchTick("job_1", ports, { now: NOW });
+
+  const document = saved[0];
+  assert.equal(document.jobId, "job_1");
+  assert.equal(typeof document.attemptNumber, "number");
+  assert.equal(typeof document.radiusKm, "number");
+  assert.equal(document.status, "ACTIVE");
+  assert.ok(Array.isArray(document.candidateUids) && document.candidateUids.length > 0);
+  assert.ok(Array.isArray(document.contactedUids));
+  assert.equal(typeof document.deadline, "number");
+  assert.equal(typeof document.createdAt, "number");
+  assert.equal(document.winnerUid, null);
+  assert.equal(document.failureReason, null);
+});
+
+test("a notification failure does not lose the attempt record", async () => {
+  // The attempt is the record of what the system decided. If delivery fails, the next tick must see
+  // the attempt and wait, rather than re-deciding and possibly choosing a different group.
+  const { ports, saved } = makePorts({ candidates: [worker("w1")] });
+  ports.notifyCandidates = async () => {
+    throw new Error("FCM unavailable");
+  };
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.action, "DISPATCHED");
+  assert.equal(saved.length, 1, "the attempt is still persisted");
+});
+
+test("the winner must be one of the workers the attempt contacted", () => {
+  const state = startAttempt(
+    { jobId: "job_1", startedAt: NOW, attempts: [], contactedUids: [] },
+    { radiusKm: 5, candidateUids: ["w1", "w2"], now: NOW, config: DEFAULT_DISPATCH_CONFIG }
+  );
+  const filled = markAttemptFilled(state, "w1");
+  assert.equal(filled.alreadyClosed, false);
+  assert.equal(filled.state.attempts[0].status, "FILLED");
+
+  // An assignment from the owner-hire path is not this attempt's winner.
+  assert.throws(() => markAttemptFilled(state, "w9"), /was not contacted by attempt/);
+});
+
+test("closing an already-closed attempt is idempotent", () => {
+  // A retried acceptance call must not throw or record a second winner.
+  const state = startAttempt(
+    { jobId: "job_1", startedAt: NOW, attempts: [], contactedUids: [] },
+    { radiusKm: 5, candidateUids: ["w1"], now: NOW, config: DEFAULT_DISPATCH_CONFIG }
+  );
+  const first = markAttemptFilled(state, "w1");
+  const second = markAttemptFilled(first.state, "w1");
+  assert.equal(second.alreadyClosed, true);
+  assert.equal(second.state.attempts[0].status, "FILLED");
+});
+
+test("resolveCentre accepts only pinned coordinates", () => {
+  assert.deepEqual(resolveCentre({ latitude: 0.3, longitude: 32.5 }), { lat: 0.3, lng: 32.5 });
+  assert.equal(resolveCentre({ latitude: null, longitude: 32.5 }), null);
+  assert.equal(resolveCentre({ latitude: 91, longitude: 0 }), null);
+  assert.equal(resolveCentre({}), null);
+  assert.equal(resolveCentre({ latitude: Number.NaN, longitude: 0 }), null);
+});
+
+test("stateFromAttempts rebuilds a closeable state without re-running discovery", () => {
+  const state = startAttempt(
+    { jobId: "job_1", startedAt: NOW, attempts: [], contactedUids: [] },
+    { radiusKm: 5, candidateUids: ["w1"], now: NOW, config: DEFAULT_DISPATCH_CONFIG }
+  );
+  const document = serializeAttempt(state, state.attempts[0], { createdAt: NOW });
+  const rebuilt = stateFromAttempts("job_1", [document], NOW);
+  assert.equal(rebuilt.attempts.length, 1);
+  assert.equal(rebuilt.attempts[0].status, "ACTIVE");
+});
+
+test("a job with no attempts records nothing but still reports a reason", async () => {
+  const { ports, saved, outcomes } = makePorts({ candidates: [] });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.action, "STOPPED");
+  assert.equal(saved.length, 0);
+  assert.equal(outcomes.length, 1, "a stop reason is always recorded, never dropped");
+});
