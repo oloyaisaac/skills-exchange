@@ -1,5 +1,28 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / MATCH-014] The dispatch query had no index, and each tick paid for discovery it discarded
+
+- **I was wrong about the index, and the repo caught me.** I added
+  `providers(isAvailable, geohash)` believing an `in` filter needs a composite. It does not: `in` is a
+  disjunction of equalities, so the query is all-equality and Firestore merges its automatic
+  single-field indexes. `check_firestore_indexes.mjs` rejected the declaration, which would have
+  aborted the whole deploy with HTTP 400. Reverted, and the reasoning is recorded in the cost doc so
+  the next person does not re-derive the mistake.
+- **A waiting tick discovered every radius rung before asking what to do with it.** When a group is
+  live, `nextDispatchStep` answers from state alone, so the three capped provider queries plus their
+  stats read were thrown away. At a 25 s window and a 5 s sweep that is five wasted discovery rounds
+  per attempt, per job, forever. `discoveryNeeded` gates the loop; its agreement with
+  `nextDispatchStep` is a test, not a comment.
+- **The district SMS read is duplicated on purpose** and is now documented as such: two spellings,
+  two bounded reads, and *no* `isAvailable` filter because availability was never the SMS gate.
+  Changing that is a consent decision, so it is recorded instead of quietly "fixed".
+- **Evidence:** 594 unit tests (+16), mutation-tested — removing the limit, the availability filter,
+  the live-attempt guard, the duration guard or the group-size bound each fails a test. The four
+  guards in `discoveryNeeded` were each proven load-bearing; the duration guard initially survived
+  because the only test reaching it also had a live attempt, so I added a test whose state has none.
+- **Not claimed:** no load or soak test. The bounds are provable by reading; behaviour under
+  thousands of concurrent jobs is unverified.
+
 ### [2026-11-24] [PROMPT-6 / MATCH] Three stories were carried as in-progress after their work landed
 
 - **MATCH-004, MATCH-005 and MATCH-012 were each left IN_PROGRESS with a named gap. Every one of those

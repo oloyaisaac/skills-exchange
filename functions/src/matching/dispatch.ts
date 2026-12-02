@@ -240,6 +240,35 @@ export function nextDispatchStep(input: {
   };
 }
 
+/**
+ * Does deciding this tick require knowing who is nearby?
+ *
+ * `nextDispatchStep` can reach WAIT, STOP and SKIPPED verdicts from `state`, `config` and `now`
+ * alone, yet the runner used to discover every rung of the radius ladder before asking it. In a
+ * 3-rung ladder that is three capped provider queries plus the stats read load for them, spent to
+ * decide "the current group still has 12 s left". A 25 s window with a 5 s sweep is five wasted
+ * discovery rounds per attempt, on every job, forever.
+ *
+ * This predicate mirrors the opening of `nextDispatchStep` and must be kept in step with it: it
+ * returns true only when the step could actually act on candidates. It is deliberately a separate
+ * pure function rather than an inlined early return in the runner, so the agreement between the two
+ * is a testable property (`nextDispatchStep` may not return DISPATCH when this says false).
+ */
+export function discoveryNeeded(input: {
+  state: DispatchState;
+  config: DispatchConfig;
+  now: number;
+}): boolean {
+  const { state, config, now } = input;
+  if (state.cancelled) return false;
+  if (state.jobExpired) return false;
+  if (state.attempts.some((attempt) => attempt.status === "FILLED")) return false;
+  if (now - state.startedAt > config.maxTotalDurationMs) return false;
+  // A live attempt never opens a second group, whatever it can see.
+  if (activeAttempt(state)) return false;
+  return true;
+}
+
 /** Append an attempt, enforcing the sequential invariant even if a caller gets it wrong. */
 export function startAttempt(
   state: DispatchState,

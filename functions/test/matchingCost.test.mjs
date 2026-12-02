@@ -1,0 +1,192 @@
+// MATCH-014: per-dispatch read and write bounds.
+//
+// The point of these tests is not "the code works" but "the cost has a ceiling, and the ceiling is
+// enforced by something a reviewer can run". A bound that lives only in a document drifts the first
+// time someone adds a radius rung.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const {
+  discoveryNeeded,
+  nextDispatchStep,
+  DEFAULT_DISPATCH_CONFIG,
+  deserializeDispatchState,
+  startAttempt,
+  serializeAttempt,
+} = await import("../lib/matching/dispatch.js");
+const { MAX_CELLS } = await import("../lib/matching/geohash.js");
+const { DISPATCH_DEFAULTS } = await import("../lib/matching/eligibility.js");
+
+const NOW = 1_700_000_000_000;
+const config = DEFAULT_DISPATCH_CONFIG;
+
+function emptyState(overrides = {}) {
+  return {
+    jobId: "j1",
+    startedAt: NOW,
+    cancelled: false,
+    jobExpired: false,
+    attempts: [],
+    contactedUids: new Set(),
+    ...overrides,
+  };
+}
+
+test("a live attempt needs no discovery: the decision cannot use candidates", () => {
+  let state = emptyState();
+  state = startAttempt(state, { radiusKm: 5, candidateUids: ["w1"], now: NOW, config });
+  assert.equal(discoveryNeeded({ state, config, now: NOW }), false);
+});
+
+test("a lapsed attempt that must be expired still needs no discovery", () => {
+  // `nextDispatchStep` returns WAIT here so the caller closes the attempt first. Expiring it needs
+  // the attempt record, never the map.
+  let state = emptyState();
+  state = startAttempt(state, { radiusKm: 5, candidateUids: ["w1"], now: NOW, config });
+  const lapsed = NOW + config.acceptanceWindowMs + 1;
+  assert.equal(discoveryNeeded({ state, config, now: lapsed }), false);
+});
+
+test("a cancelled, expired or filled job needs no discovery", () => {
+  assert.equal(discoveryNeeded({ state: emptyState({ cancelled: true }), config, now: NOW }), false);
+  assert.equal(discoveryNeeded({ state: emptyState({ jobExpired: true }), config, now: NOW }), false);
+  let filled = emptyState();
+  filled = startAttempt(filled, { radiusKm: 5, candidateUids: ["w1"], now: NOW, config });
+  filled = {
+    ...filled,
+    attempts: filled.attempts.map((a) => ({ ...a, status: "FILLED" })),
+  };
+  assert.equal(discoveryNeeded({ state: filled, config, now: NOW }), false);
+});
+
+test("a job past its total dispatch duration needs no discovery", () => {
+  const late = NOW + config.maxTotalDurationMs + 1;
+  assert.equal(discoveryNeeded({ state: emptyState(), config, now: late }), false);
+});
+
+test("an idle job that could dispatch does need discovery", () => {
+  assert.equal(discoveryNeeded({ state: emptyState(), config, now: NOW }), true);
+});
+
+test("discoveryNeeded agrees with nextDispatchStep on every state, never disagreeing", () => {
+  // The two functions are separate so this can be checked. If someone adds an early return to one
+  // and not the other, either we query when we needn't (waste) or we decide DISPATCH with an empty
+  // map (nobody contacted, forever). Both fail here.
+  const states = [
+    emptyState(),
+    emptyState({ cancelled: true }),
+    emptyState({ jobExpired: true }),
+    (() => {
+      const s = startAttempt(emptyState(), { radiusKm: 5, candidateUids: ["w1"], now: NOW, config });
+      return s;
+    })(),
+    (() => {
+      const s = startAttempt(emptyState(), { radiusKm: 5, candidateUids: ["w1"], now: NOW, config });
+      return { ...s, attempts: s.attempts.map((a) => ({ ...a, status: "FILLED" })) };
+    })(),
+  ];
+  const times = [NOW, NOW + config.acceptanceWindowMs + 1, NOW + config.maxTotalDurationMs + 1];
+  const grids = [
+    new Map(),
+    new Map([[5, ["w1"]]]),
+    new Map([ [5, ["w1"]], [10, ["w2"]] ]),
+  ];
+  for (const state of states) {
+    for (const now of times) {
+      for (const candidatesByRadius of grids) {
+        const step = nextDispatchStep({ state, config, now, candidatesByRadius });
+        const needed = discoveryNeeded({ state, config, now });
+        if (step.action === "DISPATCH") {
+          assert.equal(needed, true, "DISPATCH with discovery skipped would dispatch blind");
+        }
+      }
+    }
+  }
+});
+
+test("the radius ladder has a fixed length, so per-tick discovery is bounded", () => {
+  // The runner loops the ladder once per tick when discovery is needed. The bound is the ladder's
+  // length times the query limit; a ladder that grows silently grows the cost.
+  assert.ok(Array.isArray(config.radiusLadderKm));
+  assert.ok(config.radiusLadderKm.length <= 5, "ladder length is the per-tick query multiplier");
+  assert.equal(DISPATCH_DEFAULTS.radiusLadderKm.length, config.radiusLadderKm.length);
+});
+
+test("the cell budget keeps one query inside Firestore's 30-value `in` limit", () => {
+  // A `where(geohash, 'in', cells)` with 31 values is rejected by Firestore, so exceeding the budget
+  // is not slow -- it is a hard failure, on every dispatch.
+  assert.ok(MAX_CELLS <= 30, "Firestore allows at most 30 values in an `in` filter");
+});
+
+test("a dispatched group never exceeds the configured group size", () => {
+  // writes per attempt = the contacted group, so the group size is the write bound.
+  const pool = Array.from({ length: 250 }, (_, i) => `w${i}`);
+  const step = nextDispatchStep({
+    state: emptyState(),
+    config,
+    now: NOW,
+    candidatesByRadius: new Map([[5, pool]]),
+  });
+  assert.equal(step.action, "DISPATCH");
+  assert.ok(step.candidateUids.length <= config.candidatesPerGroup);
+  assert.equal(step.candidateUids.length, config.candidatesPerGroup);
+});
+
+test("every early exit in discoveryNeeded is load-bearing", () => {
+  // A mutant that deletes any one of these guards must change an answer, or the guard is decoration.
+  // The runner test for the duration limit stops a job whose attempt is also open, so it cannot tell
+  // whether `discoveryNeeded` checked the clock or merely saw the live attempt -- that ambiguity is
+  // why this test uses a state with no attempt at all.
+  const none = { jobId: "j1", startedAt: NOW, cancelled: false, jobExpired: false, attempts: [], contactedUids: new Set() };
+  assert.equal(discoveryNeeded({ state: none, config, now: NOW }), true, "baseline: this state can act");
+  assert.equal(
+    discoveryNeeded({ state: none, config, now: NOW + config.maxTotalDurationMs + 1 }),
+    false,
+    "with no attempt open, only the duration limit can make this false"
+  );
+});
+
+// ---- MATCH-014: the production queries carry their limits in the source -----------------------
+// These read `src/index.ts` rather than the compiled output, because the claim being pinned is
+// "this query is bounded", and a limit that is added in a port but missing at the call site is the
+// failure mode. Any provider scan without `.limit(...)` is a full-collection read whose cost grows
+// with the city.
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "index.ts");
+const indexSource = readFileSync(SRC, "utf8");
+
+test("the dispatch provider query is bounded and filtered before the read", () => {
+  const at = indexSource.indexOf('.where("isAvailable", "==", true)');
+  assert.ok(at > 0, "the dispatch query must still exist");
+  const block = indexSource.slice(at, at + 400);
+  assert.match(block, /where\("isAvailable", "==", true\)/, "availability is filtered in the query");
+  assert.match(block, /where\("geohash", "in", cells\.slice\(0, MAX_CELLS\)\)/, "cells capped at the budget");
+  assert.match(block, /\.limit\(250\)/, "the read is capped; without this it is the whole city");
+});
+
+test("the SMS district directory reads are bounded too", () => {
+  // Two reads, one per district spelling, each capped at 50. Deliberately NOT filtered by
+  // availability: `selectSmsRecipients` decides reachability from activation and an explicit
+  // dispatchPhone, and availability has never been an SMS gate. Changing that is a consent decision,
+  // not a cost one, so it is left alone and recorded here.
+  const reads = [...indexSource.matchAll(/where\("neighborhood", "==", [^)]*\)[^;]{0,80}\.limit\(50\)/g)];
+  assert.ok(reads.length >= 1, "every district read names its limit on the query");
+});
+
+test("every provider query chain carries a limit", () => {
+  // The rule is stated as "a query is a statement containing .where() or .orderBy()", because a
+  // `.doc(uid)` read is one document and an aliased reference (`const providersRef = ...`) is not a
+  // query at all -- flagging those would make the test noise, and a noisy test gets suppressed.
+  const statements = indexSource.split(";");
+  const queries = statements.filter((st) => /providers/.test(st) && (/\.where\(/.test(st) || /\.orderBy\(/.test(st)));
+  assert.ok(queries.length >= 2, "the dispatch and district queries should both be visible here");
+  const unbounded = queries
+    .filter((st) => !st.includes(".limit(") && !/\.get\(\)\s*\.then/.test(st))
+    .map((st) => st.replace(/\s+/g, " ").trim().slice(0, 110));
+  assert.deepEqual(unbounded, [], "a provider query without a limit is a full-collection read");
+});
