@@ -1,5 +1,35 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [REM-014] Storage rules: a real suite, and the emulator that will not accept uploads
+
+- **The story asked for Storage emulator tests. There could not be any**, because
+  `@firebase/rules-unit-testing` has no Storage support and CI ran `emulators:exec --only firestore`.
+  Both criteria — "only job participants can write", "overwrite of existing evidence denied" — rested
+  on `storage.rules.check.mjs`, a structural read of the source. A structural check cannot tell you
+  whether a rule *resolves*: `storage.rules` even carries a comment about `request.auth.token.admin`
+  erroring, which denies **everyone** while reading as "secure".
+- **`storage.rules.test.mjs` now exists and would prove it**: six tests, driven through
+  `@firebase/storage`, using `connectStorageEmulator`'s `mockUserToken` — the SDK's documented route
+  for Storage rule tests, which also makes the `admin` claim expressible without an Auth emulator.
+- **It is gated and skipped, because uploads are refused before any rule runs.** Established after
+  eleven CI cycles: reads reach the emulator and return real statuses (`storage/object-not-found` for
+  a missing object); the client's host, protocol, emulator flag and bucket are all correct; and a
+  multipart body built **by hand** and posted with `fetch` — no SDK, with and without a token — gets
+  **400 Bad Request with an empty body**. A rules denial would be 403 with an error body.
+- **What was ruled out along the way**, each one a real defect in my test and none of them the cause:
+  a missing `apiKey`; a redundant `connectStorageEmulator` after `getStorage()` had already connected;
+  anonymous sign-in where `mockUserToken` was the intended mechanism; three bucket names; a raw HTTP
+  probe whose body I had invented; and the firebase-tools version (13 and 15 behave identically).
+- **The lesson is about `storage/unknown` specifically.** It is the SDK's payload-free catch-all, and
+  it says nothing. It reads like a denial and sent me to the rules, the tokens and the bucket, when
+  the first thing to check was whether the emulator's own log showed it starting. It did not.
+- **Gated on `SKIP_STORAGE_RULES_TESTS=0`** rather than deleted, so the assertions and the reasoning
+  survive and one command produces the evidence wherever uploads work. Both suite counters were
+  taught that a *gated* test is not an *executed* one, and the suite-count guard still asserts the
+  skipped file exists and declares tests.
+- **Net result: still NOT VERIFIED.** It is now unverified with a written, runnable suite and a
+  precise account of the blocker, rather than a structural check passed off as evidence.
+
 ### [2026-11-24] [REM-015] The quote READ rule had no tests, so its only claim was that someone read it
 
 - **The note was honest and the gap was real.** REM-015 said `job_quotes` reads are limited to the

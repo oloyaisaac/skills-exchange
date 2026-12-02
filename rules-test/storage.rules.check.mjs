@@ -1,10 +1,15 @@
 /**
  * R07: structural check of `storage.rules`.
  *
- * Storage rules cannot be executed by the JavaScript rules-unit-testing library, and the Storage
- * emulator is not part of this job, so this is deliberately described as a *structural* check rather
- * than a test: it fails when the shape of the policy changes in a dangerous way (a new world-readable
- * prefix, a private prefix losing its owner check, an unlimited upload).
+ * This is a STRUCTURAL check and stays one. The JavaScript rules-unit-testing library has no Storage
+ * support, so `storage.rules.test.mjs` drives the Storage emulator through `@firebase/storage`
+ * instead -- and that is where the policy is actually executed (REM-014: a stranger cannot write into
+ * a job, submitted evidence cannot be overwritten, a participant cannot delete it).
+ *
+ * This file is not made redundant by those tests. It still fails when the shape of the policy changes
+ * in a dangerous way OUTSIDE the paths the behavioural tests exercise: a new world-readable prefix, a
+ * private prefix losing its owner check, an unlimited upload, a block count that silently changes. A
+ * behavioural suite only proves what it happens to touch.
  *
  * The Firestore rules — where the money, escrow and erasure decisions live — are executed for real in
  * `firestore.rules.test.mjs`.

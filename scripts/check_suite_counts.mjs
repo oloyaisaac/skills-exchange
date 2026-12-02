@@ -35,7 +35,17 @@ function read(rel) {
 const SUITES = [
   {
     name: "Firestore rules (emulator)",
+    // REM-014 added `storage.rules.test.mjs`, and it is deliberately NOT in this list: its six tests
+    // are skipped by default, because the Storage emulator in these jobs rejects every upload with a
+    // 400 (see that file's header). CI pins `# tests N` from `node --test`, which counts EXECUTED
+    // tests, so including a skipped file here would make the guard demand a number the run can never
+    // print -- the guard would be wrong, and the fix would be to weaken the pin. It is listed as a
+    // skipped source instead, so its presence is still asserted without inflating the count.
     source: "rules-test/firestore.rules.test.mjs",
+    // `node --test` prints `# tests` as EXECUTED + SKIPPED, so the pin is the sum. The reason the two
+    // are counted separately here is that `pass` is only ever the executed number, and conflating
+    // them is how a suite that silently skips everything would still look green.
+    skippedSource: "rules-test/storage.rules.test.mjs",
     testPattern: /^\s*test\(/gm,
     // AUDIT-R39: this job pins the count TWICE -- `tests` and `pass` -- and they must agree with
     // each other and with the suite. This guard used to read only the `pass` line, so it went green
@@ -66,13 +76,36 @@ const SUITES = [
 ];
 
 /** Every `(label, pattern)` pair a suite pins, so a second pin cannot be forgotten. */
-function ciPatternsFor(suite) {
-  if (suite.ciPatterns) return suite.ciPatterns.map((p) => ({ label: "# pass", pattern: p }));
-  return suite.ciPattern ? [{ label: "# pass", pattern: suite.ciPattern }] : [];
+/**
+ * The pins to check, each with what it should equal.
+ *
+ * REM-014 made this necessary: `node --test` reports `# tests` as EXECUTED + SKIPPED (111) while
+ * `# pass` is EXECUTED only (105). A single "everything equals the declaration count" rule cannot
+ * express that, and the wrong fix -- pinning both to 105 -- would make the `tests` line disagree with
+ * the log it is grepping, so CI would go red for telling the truth.
+ *
+ * `expect` is `executed` or `total`. A suite with no skipped tests has them equal, so nothing else in
+ * this guard changes shape.
+ */
+function ciPatternsFor(suite, { executed, total }) {
+  const entries = suite.ciPatterns
+    ? suite.ciPatterns.map((p) => ({ label: "# pass", pattern: p }))
+    : suite.ciPattern ? [{ label: "# pass", pattern: suite.ciPattern }] : [];
+  return entries.map((entry) => ({
+    ...entry,
+    // The `# tests` line counts skipped too; `# pass` never does.
+    expect: /#\s*tests/.test(entry.pattern.source) ? total : executed,
+  }));
 }
 
 /** Count test declarations for a suite, whether it is one file or a directory of them. */
 function countTests(suite) {
+  if (suite.sources) {
+    return suite.sources.reduce(
+      (total, file) => total + (readFileSync(join(root, file), "utf8").match(suite.testPattern) ?? []).length,
+      0
+    );
+  }
   if (suite.source) {
     const source = readFileSync(join(root, suite.source), "utf8");
     return (source.match(suite.testPattern) ?? []).length;
@@ -90,11 +123,33 @@ const workflow = read(".github/workflows/ci.yml");
 
 if (workflow !== "") {
   for (const suite of SUITES) {
-    const where = suite.source ?? suite.dir;
+    const where = suite.sources ? suite.sources.join(", ") : suite.source ?? suite.dir;
     // A single-file suite must exist; a directory suite is counted from its contents.
     if (suite.source) {
       const source = read(suite.source);
       if (source === "") continue;
+    }
+    // A skipped source must still EXIST and still declare tests. Without this, deleting the file
+    // would leave the guard green while the intent it records silently disappeared from the tree.
+    if (suite.skippedSource) {
+      if (read(suite.skippedSource) === "") {
+        errors.push(`"${suite.name}": skipped source ${suite.skippedSource} is missing`);
+        continue;
+      }
+      const skipped = (read(suite.skippedSource).match(suite.testPattern) ?? []).length;
+      if (skipped === 0) {
+        errors.push(`"${suite.name}": ${suite.skippedSource} declares no tests -- nothing is being skipped`);
+        continue;
+      }
+    }
+    // Same for a multi-file suite: every listed file must be present. A typo in one path would
+    // otherwise silently drop its tests from the sum and the pin would look low, not broken.
+    if (suite.sources) {
+      const missing = suite.sources.filter((file) => read(file) === "");
+      if (missing.length > 0) {
+        errors.push(`"${suite.name}": listed source(s) not found: ${missing.join(", ")}`);
+        continue;
+      }
     }
 
     const actual = countTests(suite);
@@ -103,7 +158,10 @@ if (workflow !== "") {
       continue;
     }
 
-    const pins = ciPatternsFor(suite);
+    const total = suite.skippedSource
+      ? actual + (read(suite.skippedSource).match(suite.testPattern) ?? []).length
+      : actual;
+    const pins = ciPatternsFor(suite, { executed: actual, total });
     if (pins.length === 0) {
       errors.push(
         `"${suite.name}" has no ciPattern(s) configured in this guard -- add the exact grep line ` +
@@ -112,21 +170,22 @@ if (workflow !== "") {
       continue;
     }
 
-    for (const { label, pattern } of pins) {
+    for (const { label, pattern, expect: expected } of pins) {
       const pinned = pattern.exec(workflow);
       if (!pinned) {
         errors.push(
           `ci.yml no longer pins a count for "${suite.name}". \`# fail 0\` alone is also what a ` +
-            `suite that ran nothing prints; restore the \`grep -qx "... ${actual}"\` tripwire.`
+            `suite that ran nothing prints; restore the tripwire pinning ${actual}.`
         );
         continue;
       }
       const pinnedCount = Number(pinned[1]);
-      if (pinnedCount !== actual) {
+      if (pinnedCount !== expected) {
         errors.push(
-          `"${suite.name}": ci.yml pins ${pinnedCount} but ${where} declares ${actual} ` +
-            `test(s). Update EVERY pinned number for this suite in .github/workflows/ci.yml to ` +
-            `${actual} — a suite pinned twice must not disagree with itself.`
+          `"${suite.name}": ci.yml pins ${pinnedCount} but ${where} has ${expected} ` +
+            `${expected === total && total !== actual ? "test(s) including skipped" : "executed test(s)"}. ` +
+            `Update EVERY pinned number for this suite in .github/workflows/ci.yml ` +
+            `(\`# tests\` counts skipped, \`# pass\` does not) — a suite pinned twice must not disagree.`
         );
       }
     }
@@ -147,7 +206,11 @@ try {
   for (const { name, label, row } of rows) {
     const suite = SUITES.find((s) => s.name === name);
     if (!suite) continue;
-    const actual = countTests(suite);
+    // The row states what the run PRINTS, which includes skipped tests, so it is the same number
+    // CI's `# tests` pin uses. A doc that said 105 for a suite printing 111 would be describing a
+    // run that does not exist.
+    const actual = countTests(suite) +
+      (suite.skippedSource ? (read(suite.skippedSource).match(suite.testPattern) ?? []).length : 0);
     const quoted = row.exec(doc);
     if (!quoted) {
       errors.push(`${STRATEGY}: no count quoted for "${label}" -- restore the row so the doc states what it has`);
