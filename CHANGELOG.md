@@ -1,5 +1,40 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PROMPT-6 / REM-037] Deleting an account deleted the complaints against it
+
+- **`QUERY_DELETIONS` listed `disputes` twice** — by `reportedBy` and by `reportedUserId` — so
+  `deleteMyAccount` destroyed every complaint filed **against** the departing account. A worker with
+  three complaints against them could close their account and take the complaints with them, the safety
+  desk's queue emptied itself, and the arbitration history of a job vanished with whoever deleted first.
+- **The line looked like diligence.** A purge list is *supposed* to be complete, and adding a collection
+  to it reads as thoroughness. Whether the row is the departing person's data or somebody else's is not
+  a question the list answers, and no test observed the difference.
+- **The fix keeps the record and removes the identity**, because the opposite mistake is just as bad:
+  leaving the document intact would keep the departed person's name, phone and free-text accusation
+  readable indefinitely. `redactDisputeForDeletion` (pure) replaces only the departing side's identifying
+  fields with `[deleted account]` and marks the document; the reason, the job, the timeline, the
+  resolution and the money survive, because that is what the record is *for*.
+- **Which side is redacted depends on which side is leaving.** The reported party's uid is cleared only
+  when *that* party departs — when somebody else filed the complaint, the desk still needs to know whom
+  it was about, though never as a name or a phone.
+- **A failed redaction blocks auth deletion.** The departed person's name is still legible in a complaint;
+  that is unfinished erasure, not a deferrable detail. It counts against the same gate as an undeleted
+  document, and the refusal message names the complaint records specifically.
+- **A new rules test pins the exposure rather than assuming it.** A redacted dispute stays readable by
+  the surviving party and by an admin, and by nobody else: the sentinel is not a uid, so a rule matching
+  on it would make every redacted dispute world-readable.
+- **The disclosure moved with the code.** The retained-categories table, the erasure checklist, and the
+  in-app legal copy in **both** locales now say complaint records are kept in redacted form. A notice
+  claiming "everything was deleted" is a misrepresentation to the one person it is written for.
+- **Evidence:** 13 backend tests, **5/5 mutants caught** (over-redacting the surviving party, never
+  clearing the description, redacting unrelated disputes, letting pending redaction pass the gate,
+  mutating the input), 1 rules test, and a new guard with a 5-case selftest that fails if `disputes`
+  returns to the purge list — verified by reintroducing the original line.
+- **The first rules test failed in CI**, and the failure is worth recording: it called `setDoc` against a
+  bare `db` that does not exist at module scope. Every seed in that file runs through
+  `env.withSecurityRulesDisabled`, because a seed written *under* the rules tests the rules rather than
+  the document shape it claims to set up. Fixed, green on the second run.
+
 ### [2026-11-24] [PROMPT-6 / REM-054] Two forms silently emptied themselves on every rotation
 
 - **The failure class is the one nothing notices.** No crash, no failing test, no log line: the Activity

@@ -5863,7 +5863,7 @@
       "phase": 19,
       "title": "Preserve complaints when deleting an account",
       "priority": "HIGH",
-      "status": "NOT_STARTED",
+      "status": "DONE",
       "depends_on": [
         "REM-041"
       ],
@@ -5894,7 +5894,8 @@
       "source_finding": "MR-037",
       "reviewer": "R09",
       "review_report": "review_results/R09_PRIVACY.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "verification_note": "evidence: CI green -- run 46923512933 on 9a9de2e passed all nine checks including the Firestore rules emulator suite (96 tests) and the Android build. THE DEFECT: QUERY_DELETIONS listed disputes twice, by reportedBy AND by reportedUserId, so deleteMyAccount destroyed every complaint filed AGAINST the departing account; a worker with three complaints could close their account and take the complaints with them, the safety desk's queue emptied itself, and the arbitration history of a job vanished with whoever deleted first. The line looked like diligence, which is why nothing caught it: a purge list is supposed to be complete. (1) Complaints remain after deletion: disputes are now REDACTED rather than purged. redactDisputeForDeletion (pure) clears only the departing side's identifying fields -- uid, name, phone, free-text description and evidence links become '[deleted account]' and the doc is marked redactedForDeletion -- while disputeReason, jobId, status, resolution and resolutionAmount survive, because that is what the record is for. A dispute naming neither party is returned untouched and the input document is never mutated. (2) No personal data exposed: the reported party's uid is cleared only when THAT party is departing, so when somebody else filed the complaint the desk still knows who it was about but never as a name or a phone. A rules test pins that a redacted dispute remains readable by the surviving party and by an admin and by nobody else -- the sentinel is not a uid, so a rule matching on it would make every redacted dispute world-readable, and that case is tested rather than assumed. A failed redaction counts as pending and BLOCKS auth deletion, because the departed person's name is still legible in a complaint and that is unfinished erasure, not a deferrable detail. The retention notice, the erasure checklist and the in-app legal copy in BOTH locales now name complaint records as retained in redacted form; a notice claiming everything was deleted is a misrepresentation to the one person it is written for. Evidence: 13 backend tests, 5/5 mutants caught (over-redacting the surviving party, never clearing the description, redacting unrelated disputes, letting pending redaction pass the gate, mutating the input), 1 rules test, and check_dispute_retention.mjs with a 5-case selftest that fails if disputes return to the purge list -- verified by reintroducing the original line. The first rules-test attempt failed in CI (a bare db reference outside withSecurityRulesDisabled); fixed and green on the second run.",
+      "notes": ""
     },
     {
       "id": "REM-038",
