@@ -26,8 +26,10 @@
 - **The new guard found a bug I was not looking for.** `check_saveable_state.mjs` was written for the
   guarantor form and immediately flagged `AuthModal`, which I had not opened. That is the argument for a
   guard over a one-off fix.
-- **13 Kotlin tests, 5 selftest cases**, both real regressions verified against the files. Not claimed:
-  the Kotlin has not been compiled here, and no device has been rotated.
+- **CI compiled it first time** (run 46917328190 on `39d2d6a`) and passed all 13 tests.
+- **Evidence:** 13 Kotlin tests, 5 selftest cases, both real regressions verified against the files. Not
+  claimed: no device has been rotated, and the saved-bundle round trip has not been exercised in a real
+  process recreation.
 
 ### [2026-11-24] [PROMPT-6 / REM-073] `CALL_PHONE` was a dangerous permission doing nothing
 
