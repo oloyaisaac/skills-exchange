@@ -126,6 +126,17 @@ test.beforeEach(async () => {
     await setDoc(doc(db, "disputes", "d1"), {
       jobId: JOB, reportedBy: OWNER, reportedUserId: WORKER, status: "OPEN",
     });
+    // REM-037: what `deleteMyAccount` leaves behind when the REPORTER has departed -- their uid and
+    // words replaced, the complaint itself and its subject intact.
+    await setDoc(doc(db, "disputes", "d_redacted"), {
+      jobId: JOB,
+      reportedBy: "[deleted account]",
+      reportedUserId: WORKER,
+      disputeReason: "WORK_NOT_DONE",
+      description: "[deleted account]",
+      status: "OPEN",
+      redactedForDeletion: true,
+    });
     await setDoc(doc(db, "refunds", "r1"), { jobId: JOB, amount: 50000, status: "PENDING" });
     await setDoc(doc(db, "momo_payouts", "p1"), { jobId: JOB, workerId: WORKER, amount: 25000 });
     await setDoc(doc(db, "admin_audit", "a1"), {
@@ -1114,24 +1125,18 @@ test("a redacted dispute stays readable by the surviving party, and by nobody el
   //    still on file (with the reporter's identity replaced) rather than watch it vanish.
   // 2. A stranger still cannot. Redaction replaces uids with a sentinel; if the rule matched on a
   //    sentinel value rather than a uid, every redacted dispute would become world-readable.
-  await assertSucceeds(
-    setDoc(doc(db, "disputes", "redacted"), {
-      jobId: JOB,
-      reportedBy: "[deleted account]",
-      reportedUserId: WORKER,
-      disputeReason: "WORK_NOT_DONE",
-      description: "[deleted account]",
-      status: "OPEN",
-      redactedForDeletion: true,
-    })
-  );
-  // as(WORKER) is the reported party: still a party to the record.
-  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "disputes", "redacted")));
-  // The reporter is gone; the sentinel is not a uid, so nobody "is" the reporter any more.
-  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "disputes", "redacted")));
-  await assertFails(getDoc(doc(anon(), "disputes", "redacted")));
+  // `d1` is seeded in beforeEach with the rules disabled: reportedBy OWNER, reportedUserId WORKER.
+  // `d_redacted` is the shape the deletion function leaves behind when the reporter has departed --
+  // their uid replaced by the sentinel, the complaint and its subject untouched.
+  //
+  // as(WORKER) is the reported party and is still a party to the record.
+  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "disputes", "d_redacted")));
+  // The reporter is gone; the sentinel is not a uid, so nobody "is" the reporter any more. If the rule
+  // matched on the sentinel rather than a uid, every redacted dispute would become world-readable.
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "disputes", "d_redacted")));
+  await assertFails(getDoc(doc(anon(), "disputes", "d_redacted")));
   // The desk can still read it, which is the point of keeping it.
-  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "disputes", "redacted")));
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "disputes", "d_redacted")));
 });
 
 test("a dispute can only be filed in your own name, and only an admin may resolve it", async () => {
