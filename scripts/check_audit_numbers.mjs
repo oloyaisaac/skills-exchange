@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+/**
+ * AUDIT-R30: a number quoted in the audit must be the number the tree produces.
+ *
+ * Five figures in this series were wrong in the same way — a count whose definition was never written
+ * down: the `5.sp` regex, the "10 of 13" headline, the 50-vs-51 guard count, a deploy runbook for a
+ * path nobody used, and the copy totals in `audit/REVIEWER_30.md` §6 row 12. Each was found by reading
+ * carefully, which means each will happen again unless something recomputes them.
+ *
+ * This recomputes the four figures `audit/REVIEWER_30.md` states about the UI, from the tree, and
+ * fails when the document disagrees. It is deliberately narrow: only figures whose definition can be
+ * pinned exactly are checked. "59 null content descriptions" is not checked because it was withdrawn
+ * as a metric, not corrected — checking a withdrawn number would make it look authoritative again.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const ROOT = process.cwd();
+const DOC = "audit/REVIEWER_30.md";
+const UI = "app/src/main/java";
+const RES = "app/src/main/res";
+
+function kotlinFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) kotlinFiles(full, out);
+    else if (entry.name.endsWith(".kt")) out.push(full);
+  }
+  return out;
+}
+
+/** The exact counters documented in §6 row 12. Keep the regexes here, not in the prose. */
+function measure(root = ROOT) {
+  const files = kotlinFiles(path.join(root, UI));
+  let textLiteral = 0;
+  let textNamed = 0;
+  let stringResource = 0;
+  for (const file of files) {
+    const source = fs.readFileSync(file, "utf8");
+    textLiteral += (source.match(/Text\(\s*"/g) ?? []).length;
+    textNamed += (source.match(/text = "/g) ?? []).length;
+    stringResource += (source.match(/stringResource\(/g) ?? []).length;
+  }
+  const valuesXml = path.join(root, RES, "values", "strings.xml");
+  const strings = fs.existsSync(valuesXml)
+    ? (fs.readFileSync(valuesXml, "utf8").match(/<string\s+name=/g) ?? []).length
+    : 0;
+  const locales = fs
+    .readdirSync(path.join(root, RES), { withFileTypes: true })
+    .filter((e) => e.isDirectory() && /^values(-|$)/.test(e.name))
+    .filter((e) => fs.existsSync(path.join(root, RES, e.name, "strings.xml"))).length;
+  return { textLiteral, textNamed, textNamedPlusLiteral: textLiteral + textNamed, stringResource, strings, locales };
+}
+
+function audit(root = ROOT) {
+  const doc = fs.readFileSync(path.join(root, DOC), "utf8");
+  const rows = doc.split("\n").filter((line) => line.startsWith("| 12 |"));
+  if (rows.length === 0) return [`${DOC} has no row 12 — the guard has gone stale`];
+  const row = rows[0];
+  const m = measure(root);
+  const problems = [];
+
+  const expectations = [
+    [`${m.textLiteral} \`Text("\u2026")\``, `${m.textLiteral} Text("…")`],
+    [`${m.textNamed} \`text = "\u2026"\``, `${m.textNamed} text = "…"`],
+    [`${m.textNamedPlusLiteral} inline sentences`, `${m.textNamedPlusLiteral} inline sentences`],
+    [`${m.stringResource} \`stringResource\``, `${m.stringResource} stringResource`],
+    [`${m.strings} string resources`, `${m.strings} string resources`],
+    [`${m.locales} locales`, `${m.locales} locales`],
+  ];
+  for (const [needle, label] of expectations) {
+    if (!row.includes(needle)) problems.push(`row 12 does not say ${label} (the tree says ${needle})`);
+  }
+  return problems;
+}
+
+function main() {
+  if (process.argv.includes("--selftest")) return selftest();
+  const problems = audit();
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`  - ${problem}`);
+    console.error(`\ncheck_audit_numbers: ${problems.length} quoted figure(s) disagree with the tree`);
+    process.exit(1);
+  }
+  const m = measure();
+  console.log(
+    `check_audit_numbers: OK (${m.textLiteral} + ${m.textNamed} = ${m.textNamedPlusLiteral} inline, ` +
+      `${m.stringResource} stringResource sites, ${m.strings} string resources, ${m.locales} locales)`
+  );
+}
+
+function selftest() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "can-"));
+  const write = (rel, body) => {
+    const full = path.join(tmp, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, body);
+  };
+  const cases = [];
+  const run = (name, docRow, kt, expectFail) => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    write(`app/src/main/java/A.kt`, kt);
+    write(`app/src/main/res/values/strings.xml`, `<string name="a">A</string>\n<string name="b">B</string>\n`);
+    write(`app/src/main/res/values-sw/strings.xml`, `<string name="a">A</string>\n`);
+    write(`audit/REVIEWER_30.md`, `| 12 | UI | FAIL | ${docRow} |\n`);
+    const found = audit(tmp);
+    cases.push({ name, ok: expectFail ? found.length > 0 : found.length === 0, detail: found.join("; ") });
+  };
+
+  const matching = `1 \`Text("\u2026")\` + 1 \`text = "\u2026"\` = 2 inline sentences, ` +
+    `1 \`stringResource\` site, 2 string resources, 2 locales`;
+  const kt = `Text("one")\nval x = Text(text = "two")\nval y = stringResource(R.string.a)\n`;
+
+  run("a row that matches the tree passes", matching, kt, false);
+
+  run(
+    "a stale inline total fails",
+    matching.replace("= 2 inline", "= 178 inline"),
+    kt,
+    true
+  );
+
+  run(
+    "a stale stringResource count fails",
+    matching.replace("1 \`stringResource\`", "19 \`stringResource\`"),
+    kt,
+    true
+  );
+
+  run(
+    "a stale locale count fails",
+    matching.replace("2 locales", "1 locale"),
+    kt,
+    true
+  );
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+
+  const failed = cases.filter((c) => !c.ok);
+  for (const c of cases) console.log(`  ${c.ok ? "ok  " : "FAIL"} ${c.name}${c.ok ? "" : ` — ${c.detail}`}`);
+  if (failed.length > 0) {
+    console.error(`check_audit_numbers --selftest: ${failed.length} failed`);
+    process.exit(1);
+  }
+  console.log(`check_audit_numbers --selftest: OK (${cases.length} cases)`);
+}
+
+main();

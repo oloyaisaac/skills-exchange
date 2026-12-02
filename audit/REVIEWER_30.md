@@ -37,7 +37,7 @@ smaller reason**, and that distinction is the whole value of this review.
 | 9 | Backend & integrations | FAIL — build red, no FCM send, unthrottled webhook | **PASS** (build verified by CI, not locally — see §3) | 49 https handlers; FCM sends at `index.ts:1968, 2076, 4151`; refund/payout paths provider-gated |
 | 10 | QA & testing | FAIL — 355 tests could not execute | **PASS** | CI executes the Android unit suite, 37 backend `.test.mjs`, and the rules emulator suite on every PR |
 | 11 | Performance & reliability | FAIL — **no telemetry**; offline queue never replays | **STILL FAIL** | no Crashlytics/Analytics/Perf dependency anywhere in `app/build.gradle.kts`; offline replay fixed in **area 23** |
-| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 19 string resources used at 19 `stringResource` sites across 2 locales; 203 `Text("…")` + 252 `text = "…"` = 459 inline sentences, frozen by `check_ui_copy.mjs`; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
+| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 19 string resources used at 19 `stringResource` sites across 2 locales; 207 `Text("…")` + 252 `text = "…"` = 459 inline sentences, frozen by `check_ui_copy.mjs`; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
 | 13 | Documentation & traceability | FAIL — 81 "BUILD SUCCESSFUL" claims, `file:///d:/` links | **PASS** | `check_doc_links` — 114 links resolve, no host-absolute; `check_onboarding_docs` names CI as the compiler |
 
 **Result: 11 of 13 domains now PASS or are verified fixed elsewhere; 2 do not.** I have to be
@@ -142,10 +142,21 @@ the commit area 30 measured:
 
 | Counter | At `17b9bc8` | Now |
 | --- | --- | --- |
-| `Text("…)` literal | 203 | 203 |
+| `Text("…)` literal | 207 | 207 |
 | `Text(text = "…)` | 252 | 252 |
 | `stringResource(` sites | 19 | 19 |
 | `<string>` resources | 19 | 19 |
+
+The `Text("` figure is **207**, not the 203 I first published. `grep -E` is line-oriented and four
+calls put the string on the line after `Text(` (`AccountCenterSheets.kt:236`,
+`AdminDisputeArbitrationSheet.kt:139`, `JobPipelineKanban.kt:567`, `QuickRequestDrawer.kt:840`); the
+guard's JavaScript `\s` crosses newlines and counts them. My own arithmetic should have caught it —
+203 + 252 is 455, not the 459 that `check_ui_copy.mjs` prints — and did not, because I copied the
+total from the guard and the parts from grep without checking that they summed.
+
+That is the same defect a sixth time, in the sentence describing the fifth. `check_audit_numbers.mjs`
+now recomputes all four figures and fails when the document disagrees; it caught this one on first
+run.
 
 Neither 178 nor 26 matches any counter I can construct, and both counts are identical at the reviewed
 commit and today, so neither can have been a measurement of this tree at either time. `grep -c` on

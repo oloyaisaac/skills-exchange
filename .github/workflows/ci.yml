@@ -352,6 +352,9 @@ jobs:
       # R10: the vocabularies the app and the server share across the wire must agree.
       - run: node scripts/check_cross_language_vocab.mjs --selftest
       - run: node scripts/check_cross_language_vocab.mjs
+      # AUDIT-R30: a number quoted in the audit must be the number the tree produces.
+      - run: node scripts/check_audit_numbers.mjs --selftest
+      - run: node scripts/check_audit_numbers.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
