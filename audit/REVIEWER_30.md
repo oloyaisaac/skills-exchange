@@ -37,7 +37,7 @@ smaller reason**, and that distinction is the whole value of this review.
 | 9 | Backend & integrations | FAIL — build red, no FCM send, unthrottled webhook | **PASS** (build verified by CI, not locally — see §3) | 49 https handlers; FCM sends at `index.ts:1968, 2076, 4151`; refund/payout paths provider-gated |
 | 10 | QA & testing | FAIL — 355 tests could not execute | **PASS** | CI executes the Android unit suite, 37 backend `.test.mjs`, and the rules emulator suite on every PR |
 | 11 | Performance & reliability | FAIL — **no telemetry**; offline queue never replays | **STILL FAIL** | no Crashlytics/Analytics/Perf dependency anywhere in `app/build.gradle.kts`; offline replay fixed in **area 23** |
-| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | `stringResource` 26 (was 0); no `fontSize` below the 10sp floor (was 42). The old `5.sp` figure was a bad metric — see §5 |
+| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 19 string resources used at 19 `stringResource` sites across 2 locales; 203 `Text("…")` + 252 `text = "…"` = 459 inline sentences, frozen by `check_ui_copy.mjs`; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
 | 13 | Documentation & traceability | FAIL — 81 "BUILD SUCCESSFUL" claims, `file:///d:/` links | **PASS** | `check_doc_links` — 114 links resolve, no host-absolute; `check_onboarding_docs` names CI as the compiler |
 
 **Result: 11 of 13 domains now PASS or are verified fixed elsewhere; 2 do not.** I have to be
@@ -49,7 +49,7 @@ and the table never supported it:
 | **PASS** | 1, 2, 3, 4, 5, 7, 8, 9, 10, 13 | 10 |
 | **PASS** — fixed, verified in area 15's report rather than re-derived here | 6 | 1 |
 | **STILL FAIL** — no crash/ANR/analytics dependency anywhere in the build | 11 | 1 |
-| **IMPROVED, not passing** — `stringResource` 0 → 26, but 178 inline strings remain and there is no localisation or a11y testing. The *size* defect is fixed; the domain is not. | 12 | 1 |
+| **IMPROVED, not passing** — 459 inline sentences remain and there is no TalkBack pass; the *size* defect is fixed and a second locale exists, but the domain is not. | 12 | 1 |
 
 So: **11 pass, 2 do not**, and neither of the two is what blocks release. The decisive reason
 remains §2 — a deploy credential that has never existed.
@@ -133,6 +133,29 @@ been the genuinely unfixable version, and none exists.
 The lesson is about the metric, not the pixels: a cross-cutting number computed with a sloppy regex
 is worse than no number, because it invites a confident conclusion. Area 26 passed while this
 regressed and area 30 reported the regression backwards.
+
+## 5b. F-30.5 — the inline-copy figures did not re-derive either (LOW, corrected)
+
+Row 12 has carried three numbers since area 30: 178 inline strings, `stringResource` "0 → 26", and
+later "0 → 19". Only the last survives measurement. Computed on the current tree and on `17b9bc8`,
+the commit area 30 measured:
+
+| Counter | At `17b9bc8` | Now |
+| --- | --- | --- |
+| `Text("…)` literal | 203 | 203 |
+| `Text(text = "…)` | 252 | 252 |
+| `stringResource(` sites | 19 | 19 |
+| `<string>` resources | 19 | 19 |
+
+Neither 178 nor 26 matches any counter I can construct, and both counts are identical at the reviewed
+commit and today, so neither can have been a measurement of this tree at either time. `grep -c` on
+`Text(` counts occurrences while `-n | wc -l` counts lines; the two differ by hundreds here, which is
+the likeliest origin. The direction of the claim was right — copy was not externalised and now
+partially is — but the magnitudes were not derived from anything.
+
+Every figure above is now stated with the counter that produces it, because a bare count invites the
+reader to trust a definition they cannot see. `check_ui_copy.mjs` prints the 459 figure itself, so it
+cannot drift out of the document without the guard saying so.
 
 ## 5a. F-30.4 — "59 null content descriptions" was also a bad metric (LOW, withdrawn)
 
