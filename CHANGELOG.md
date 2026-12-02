@@ -24,6 +24,13 @@
   changes a field. The history moved into a comment on the authoritative `buildRequestToPayPayload`.
 - **The comment-path guard caught my own comment** citing the deleted file, which is the guard doing
   exactly what it is for.
+- **Mutation-tested where CI is the only runner.** The bounds on `sanitiseAttemptNumber` were removed on
+  a throwaway commit `8fb5068` and pushed; `android.yml` run `46927538615` compiled it, ran it, and failed
+  on exactly the test written for that function — `expected:<null> but was:<0>`, read from the published
+  JUnit XML. No JDK exists in this environment, so a mutation that survives only in my head is not
+  evidence; this one survived on a runner and died there. The mutant is reverted and the branch is back
+  at `c599ebf`. The new guard was mutated the same way, by deleting the two call sites it exists to
+  protect.
 - **Not claimed: dependency pruning.** Gradle resolves and builds with the declared dependency set on every
   CI run, but "zero unused dependencies" needs a resolution report I cannot produce without a JDK, and
   inferring it from a successful build is the over-claim this programme keeps finding.
