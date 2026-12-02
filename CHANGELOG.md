@@ -22,10 +22,13 @@ compiled and its 14 tests have never run. Only CI can settle that.
   `invalid-argument` **while leaving the position on the row**. `check_cross_language_vocab.mjs` now
   compares the Kotlin enum with the callable's own `allowed` list, in both directions, with the
   selftest proving it flags a rename and fails loudly rather than vacuously.
-- **Evidence:** 14 Kotlin tests for the decision object (CI), 528 lines of wiring. **The Kotlin has
-  not been compiled here** — there is no JDK — so `check_availability_wiring.mjs` checks what a
-  compiler cannot: the callable is called, the loop starts and stops, the control is rendered, the
-  blocked reason reaches the screen. It fails on the exact pre-existing bug and passes once fixed.
+- **CI compiled it and found two of my own mistakes.** Run 46899314506 built `:app:compileDebugKotlin`
+  with **no errors** — the Kotlin is sound — and ran 726 JVM tests, 2 of which failed. Both were stale
+  assertions I wrote against the *old* wire vocabulary and forgot to update when I switched to the
+  callable's form. The production code was right; the tests now pin the callable's names and one
+  asserts that no reason is ever sent in the stored `LOCATION_*` form.
+- **Evidence:** 14 Kotlin tests (12 passed, 2 corrected), `check_availability_wiring.mjs` for the
+  disconnections a compiler cannot see, cross-language guard for the wire values.
 
 ### [2026-11-24] [PROMPT-6 / MATCH-016] A readiness document that cannot quietly become false
 

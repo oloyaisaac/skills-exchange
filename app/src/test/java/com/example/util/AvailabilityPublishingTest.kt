@@ -204,20 +204,29 @@ class AvailabilityPublishingTest {
     fun `every block reason has a distinct wire value`() {
         val values = AvailabilityBlockReason.entries.map { it.wireValue }
         assertEquals("distinct wire values", values.size, values.toSet().size)
-        assertTrue(values.all { it.startsWith("LOCATION_") })
+        assertTrue(values.none { it.isBlank() })
+        // These are the CALLABLE's vocabulary, not the reasons it stores. Sending the `LOCATION_*`
+        // form is rejected with invalid-argument while the position stays on the row -- the exact
+        // bug this assertion exists to make impossible to reintroduce.
+        assertTrue(
+            "no reason may be sent in the stored LOCATION_* form",
+            values.none { it.startsWith("LOCATION_") }
+        )
     }
 
     @Test
-    fun `the wire values are exactly the ones the server documents`() {
+    fun `the wire values are exactly the ones the callable accepts`() {
         // Pinned here as well as cross-checked against the server source by
         // scripts/check_cross_language_vocab.mjs; this list catches an accidental rename in a Kotlin
-        // build even when the guard has not run.
+        // build even when the guard has not run. The names on the left are this app's entry names --
+        // SERVICES_OFF maps to PROVIDER_DISABLED because that is the word the backend uses for a
+        // device whose location providers are all off.
         assertEquals(
             listOf(
-                "LOCATION_PERMISSION_DENIED",
-                "LOCATION_PERMISSION_REVOKED",
-                "LOCATION_SERVICES_OFF",
-                "LOCATION_SETTINGS_INSUFFICIENT"
+                "PERMISSION_DENIED",
+                "PERMISSION_REVOKED",
+                "PROVIDER_DISABLED",
+                "SETTINGS_INSUFFICIENT"
             ),
             AvailabilityBlockReason.entries.map { it.wireValue }.sorted()
         )
