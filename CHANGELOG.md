@@ -22,8 +22,13 @@
 - **A client claim withdrawn:** my first draft of `CLOCK_SKEW_TOLERANCE_MS` said it extended what is
   shown as open. It does not, and it must not — a fast phone seeing a longer window would present an
   offer the server refuses. It now only decides when to warn, and the comment says so.
-- **Evidence:** 15 pure decline tests (6/6 mutants caught), 13 `OpportunityPresentation` tests, 6 new
-  handler tests. Not claimed: the Kotlin has not been compiled here; CI must build it.
+- **CI compiled it, on the second attempt.** The first push did not build: I wrote `db` into
+  `FirebaseService`, which has no such member — it holds a nullable `firestore` and returns early, as
+  fifteen other call sites in that file do. Four errors, all mine, all fixed by reading the
+  surrounding file instead of assuming. Run 46906616684 then compiled it and passed all 19 new tests.
+- **Evidence:** 15 pure decline tests (6/6 mutants caught), 13 `OpportunityPresentation` tests, 6
+  handler tests. Not claimed: no device has run the opportunity screen, and the decline has never been
+  exercised against a deployed function.
 
 ### [2026-11-24] [PROMPT-6 / MATCH-003] The toggle the header was handed was never rendered
 
