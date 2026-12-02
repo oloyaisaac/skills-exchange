@@ -28,11 +28,40 @@ const WORKFLOWS = [".github/workflows/ci.yml", ".github/workflows/android.yml", 
 
 const errors = [];
 
-/** Every guard script that exists, relative to the repo root. */
+/**
+ * Every script in `scripts/` that GATES a build, relative to the repo root.
+ *
+ * The original test was `/^check_.*\.mjs$/ || secret_scan.mjs`, which is a naming convention, not a
+ * property. `report_dependencies.mjs` breaks it: it is the supply-chain gate that fails the build on
+ * a production GPL/AGPL/SSPL dependency or a missing licence, and its name simply does not start
+ * with `check_`. Deleting its `ci.yml` line left this guard green — the gate could have been
+ * removed from CI silently, which is the exact failure mode this file exists to prevent.
+ *
+ * Admitted by demonstrated behaviour rather than by name: a script qualifies if it can exit non-zero
+ * (it calls `process.exit(1)`). That keeps the naming convention for the ordinary
+ * guards and stops a real gate falling through the gap.
+ */
 function guardScripts() {
   const found = [];
   for (const file of readdirSync(join(root, "scripts"))) {
-    if (/^check_.*\.mjs$/.test(file) || file === "secret_scan.mjs") found.push(`scripts/${file}`);
+    if (!file.endsWith(".mjs")) continue;
+    if (/^check_.*\.mjs$/.test(file) || file === "secret_scan.mjs") {
+      found.push(`scripts/${file}`);
+      continue;
+    }
+    // Not a `check_` script by name — include it only if it actually gates something.
+    let source;
+    try {
+      source = readFileSync(join(root, "scripts", file), "utf8");
+    } catch {
+      continue;
+    }
+    // `process.exit(1)` is the property that matters — the script can fail a build. Testing for the
+    // selftest flag here would be wrong twice over: it is not the property, and writing that literal
+    // into this file makes `check_onboarding_docs` count this file as having a selftest it lacks.
+    if (source.includes("process.exit(1)")) {
+      found.push(`scripts/${file}`);
+    }
   }
   return found.sort();
 }
