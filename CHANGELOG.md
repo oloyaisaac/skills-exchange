@@ -1,5 +1,36 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [REM-014] Storage rules were "verified" by reading them, so nothing proved they denied anyone
+
+- **The story asked for Storage emulator tests. There could not be any**, because
+  `@firebase/rules-unit-testing` has no Storage support and CI ran `emulators:exec --only firestore`.
+  So both criteria — "only job participants can write", "overwrite of existing evidence denied" —
+  rested on `storage.rules.check.mjs`, a structural read of the source.
+- **What a structural check cannot tell you** is whether a rule *resolves*. This file even carries a
+  comment about `request.auth.token.admin` erroring: dot access on an absent claim makes the whole
+  rule error, which denies **everyone** — the owner included — while reading as "secure". Only
+  execution distinguishes a rule that denies strangers from one that denies everybody.
+- **`storage.rules.test.mjs` drives the Storage emulator through `@firebase/storage`.** Each actor
+  signs in anonymously against the **Auth emulator** (added to `firebase.json` and to the CI emulator
+  list) — one app per actor, because `getAuth()` is a singleton per app and reusing one would run every
+  assertion as the same user, the failure mode that makes an authorization suite prove nothing.
+- **The fixture uses the uids the emulator actually assigned.** My first draft hard-coded
+  `owner_uid`/`worker_uid`; anonymous sign-in mints random uids, so every test would have failed for a
+  reason unrelated to the rule.
+- **Five tests**: a stranger cannot write into a job they are not on; the owner and the assigned
+  provider both can, **and what they wrote is readable** — so the first test cannot pass on a rule that
+  denies everyone; the owner cannot overwrite their own submitted proof and the original bytes survive;
+  a participant cannot delete evidence; a stranger cannot read it.
+- **Two guards had to learn that a suite can span files.** `check_suite_counts.mjs` and
+  `check_audit_numbers.mjs` both counted `firestore.rules.test.mjs` alone, so adding a second file
+  made them report the *documents* as stale for being right. Both now sum the directory, and the
+  suite-count guard was verified by breaking a listed path — it named the missing file and the suite.
+- **Not claimed, in the note as well as here:** the admin branch is still unexecuted. Proving it needs
+  a minted custom claim (the Auth emulator will not issue one from a self-asserted sign-in), which
+  means the Admin SDK as a dependency here or a bespoke REST handshake — and neither can be verified
+  in this environment, because there is no JVM for the Storage emulator to run on. An unrun test of
+  that branch would be the same over-claim in reverse.
+
 ### [2026-11-24] [REM-015] The quote READ rule had no tests, so its only claim was that someone read it
 
 - **The note was honest and the gap was real.** REM-015 said `job_quotes` reads are limited to the

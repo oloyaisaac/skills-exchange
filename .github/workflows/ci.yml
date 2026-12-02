@@ -200,7 +200,12 @@ jobs:
           set -euo pipefail
           # pipefail is set, so a failing suite or a failing emulator start fails *this* step
           # instead of being masked by tee's exit status.
-          npx firebase emulators:exec --config firebase.json --only firestore \
+          # REM-014: `storage` is included because the Storage rules are now EXECUTED, not just
+          # inspected -- storage.rules.test.mjs uploads, reads and deletes against the Storage
+          # emulator. `auth` comes with it: the Storage SDK authenticates with a real ID token, and
+          # the Auth emulator is what mints one per actor. The Firestore emulator is still required
+          # because both rule sets dereference job documents with firestore.get().
+          npx firebase emulators:exec --config firebase.json --only firestore,storage,auth \
             --project demo-skills-exchange "npm --prefix rules-test test" 2>&1 | tee "$RUNNER_TEMP/rules.log"
           grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/rules.log"
           # AUDIT-R25: `fail 0` alone is what a suite that ran NOTHING prints. The handler job
@@ -209,8 +214,8 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 105" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 105" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 110" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 110" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing

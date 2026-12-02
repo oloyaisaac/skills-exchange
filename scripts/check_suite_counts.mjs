@@ -35,7 +35,12 @@ function read(rel) {
 const SUITES = [
   {
     name: "Firestore rules (emulator)",
-    source: "rules-test/firestore.rules.test.mjs",
+    // REM-014: this suite now spans TWO files -- the Storage rules are executed against the Storage
+    // emulator rather than only inspected. `npm --prefix rules-test test` runs `node --test`, which
+    // discovers both, so the pinned count is their sum. Counting only the Firestore file would have
+    // made the pin wrong the moment the Storage file was added, and the guard would have reported the
+    // workflow as stale instead of itself.
+    sources: ["rules-test/firestore.rules.test.mjs", "rules-test/storage.rules.test.mjs"],
     testPattern: /^\s*test\(/gm,
     // AUDIT-R39: this job pins the count TWICE -- `tests` and `pass` -- and they must agree with
     // each other and with the suite. This guard used to read only the `pass` line, so it went green
@@ -73,6 +78,12 @@ function ciPatternsFor(suite) {
 
 /** Count test declarations for a suite, whether it is one file or a directory of them. */
 function countTests(suite) {
+  if (suite.sources) {
+    return suite.sources.reduce(
+      (total, file) => total + (readFileSync(join(root, file), "utf8").match(suite.testPattern) ?? []).length,
+      0
+    );
+  }
   if (suite.source) {
     const source = readFileSync(join(root, suite.source), "utf8");
     return (source.match(suite.testPattern) ?? []).length;
@@ -90,11 +101,20 @@ const workflow = read(".github/workflows/ci.yml");
 
 if (workflow !== "") {
   for (const suite of SUITES) {
-    const where = suite.source ?? suite.dir;
+    const where = suite.sources ? suite.sources.join(", ") : suite.source ?? suite.dir;
     // A single-file suite must exist; a directory suite is counted from its contents.
     if (suite.source) {
       const source = read(suite.source);
       if (source === "") continue;
+    }
+    // Same for a multi-file suite: every listed file must be present. A typo in one path would
+    // otherwise silently drop its tests from the sum and the pin would look low, not broken.
+    if (suite.sources) {
+      const missing = suite.sources.filter((file) => read(file) === "");
+      if (missing.length > 0) {
+        errors.push(`"${suite.name}": listed source(s) not found: ${missing.join(", ")}`);
+        continue;
+      }
     }
 
     const actual = countTests(suite);
