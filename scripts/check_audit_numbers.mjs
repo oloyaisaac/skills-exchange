@@ -53,6 +53,59 @@ function measure(root = ROOT) {
   return { textLiteral, textNamed, textNamedPlusLiteral: textLiteral + textNamed, stringResource, strings, locales };
 }
 
+/**
+ * The number of guard scripts, which several documents quote.
+ *
+ * This deliberately mirrors `check_guard_wiring.mjs` rather than counting `check_*.mjs`: a guard is
+ * admitted by *capability* (`process.exit(1)` — it can fail a build), not by filename. Two scripts in
+ * `scripts/` gate the build without the prefix (`secret_scan.mjs`, `report_dependencies.mjs`), and a
+ * plain `check_*.mjs` glob under-counts by exactly those two. I got that wrong on the first attempt
+ * here, which is the same naming-convention mistake this repository already recorded once.
+ */
+function countGuards(root = ROOT) {
+  const dir = path.join(root, "scripts");
+  if (!fs.existsSync(dir)) return 0;
+  let count = 0;
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith(".mjs")) continue;
+    if (/^check_.*\.mjs$/.test(name) || name === "secret_scan.mjs") {
+      count += 1;
+      continue;
+    }
+    if (fs.readFileSync(path.join(dir, name), "utf8").includes("process.exit(1)")) count += 1;
+  }
+  return count;
+}
+
+/**
+ * `audit/REVIEW_INDEX.md` quotes the guard count twice: once as the number to consult instead of the
+ * snapshot, and once inside the snapshot row as "now N". Both were written by hand in an earlier
+ * round and both went stale within two PRs when a guard was added — which is the whole reason this
+ * file exists. Neither sentence is allowed to carry a number the tree does not produce.
+ */
+function auditGuardCount(root = ROOT) {
+  const file = path.join(root, "audit/REVIEW_INDEX.md");
+  if (!fs.existsSync(file)) return [];
+  const doc = fs.readFileSync(file, "utf8");
+  const actual = countGuards(root);
+  const problems = [];
+  const stated = [...doc.matchAll(/there are \*\*(\d+) guards\*\*/g)].map((m) => Number(m[1]));
+  if (stated.length !== 1) {
+    problems.push(`REVIEW_INDEX.md should state the guard count once; found ${stated.length}`);
+  }
+  for (const value of stated) {
+    if (value !== actual) {
+      problems.push(`REVIEW_INDEX.md says ${value} guards; scripts/ holds ${actual}`);
+    }
+  }
+  for (const match of doc.matchAll(/now (\d+) guards/g)) {
+    if (Number(match[1]) !== actual) {
+      problems.push(`REVIEW_INDEX.md snapshot row says "now ${match[1]} guards"; scripts/ holds ${actual}`);
+    }
+  }
+  return problems;
+}
+
 function audit(root = ROOT) {
   const doc = fs.readFileSync(path.join(root, DOC), "utf8");
   const rows = doc.split("\n").filter((line) => line.startsWith("| 12 |"));
@@ -72,6 +125,7 @@ function audit(root = ROOT) {
   for (const [needle, label] of expectations) {
     if (!row.includes(needle)) problems.push(`row 12 does not say ${label} (the tree says ${needle})`);
   }
+  problems.push(...auditGuardCount(root));
   return problems;
 }
 
@@ -86,7 +140,8 @@ function main() {
   const m = measure();
   console.log(
     `check_audit_numbers: OK (${m.textLiteral} + ${m.textNamed} = ${m.textNamedPlusLiteral} inline, ` +
-      `${m.stringResource} stringResource sites, ${m.strings} string resources, ${m.locales} locales)`
+      `${m.stringResource} stringResource sites, ${m.strings} string resources, ${m.locales} locales, ` +
+      `${countGuards()} guards)`
   );
 }
 
