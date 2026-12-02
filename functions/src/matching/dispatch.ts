@@ -53,6 +53,43 @@ export interface AttemptRecord {
   status: AttemptStatus;
   candidateUids: readonly string[];
   deadline: number;
+  /**
+   * Workers in this group who said no.
+   *
+   * Recorded on the attempt rather than on the job because the question "did everyone decline *this
+   * group*" is per-attempt; a worker who declined at 5 km may be worth asking again at 15 km if the
+   * radius changed who they are competing with. `classifyAttemptEnd` has taken this list since it was
+   * written and nothing produced one until MATCH-011.
+   */
+  declinedUids?: readonly string[];
+  /** Why a closed attempt closed. Required for the customer-facing distinction the brief asks for. */
+  failureReason?: string | null;
+}
+
+/**
+ * Append a decline to an attempt. Pure, so the caller can transact around it.
+ *
+ * Only reachable through `decision.closesAttempt`/the decline decision, which has already checked
+ * that the attempt is active, that the worker is a candidate, and that the window is open.
+ */
+export function withDecline(
+  state: DispatchState,
+  attemptNumber: number,
+  workerUid: string,
+  close: boolean,
+  failureReason?: string | null
+): DispatchState {
+  const attempts = state.attempts.map((attempt) => {
+    if (attempt.attemptNumber !== attemptNumber) return attempt;
+    const declinedUids = [...new Set([...(attempt.declinedUids ?? []), workerUid])];
+    return {
+      ...attempt,
+      declinedUids,
+      status: close ? ("EXPIRED" as AttemptStatus) : attempt.status,
+      failureReason: close ? failureReason ?? "ALL_DECLINED" : attempt.failureReason,
+    };
+  });
+  return { ...state, attempts };
 }
 
 export interface DispatchState {

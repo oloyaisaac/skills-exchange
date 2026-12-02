@@ -48,6 +48,7 @@ const {
   getWorkerAvailability,
   sweepDispatchWindows,
   acceptDispatch,
+  declineDispatch,
 } = await import("../lib/index.js");
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
@@ -88,6 +89,7 @@ const callable = {
   availability: ft.wrap(getWorkerAvailability),
   dispatchSweep: ft.wrap(sweepDispatchWindows),
   accept: ft.wrap(acceptDispatch),
+  decline: ft.wrap(declineDispatch),
 };
 
 /** An ACTIVE attempt that contacted exactly `uids`, with a deadline `windowMs` from now. */
@@ -1692,4 +1694,103 @@ test("accepting closes the attempt so the losers can be told", async () => {
   assert.equal(attempt.status, "FILLED");
   assert.equal(attempt.winnerUid, "w1");
   assert.deepEqual(attempt.candidateUids.filter((uid) => uid !== attempt.winnerUid), ["w2"]);
+});
+
+// ---- MATCH-011: decline ---------------------------------------------------------------------
+
+test("a contacted worker can decline and the attempt records it", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2", "w3"]);
+
+  const result = await callable.decline(
+    { jobId: "job_dispatch", attemptNumber: 1 },
+    { auth: { uid: "w1", token: {} } }
+  );
+
+  assert.equal(result.declined, true);
+  assert.equal(result.closesAttempt, false, "two candidates are still deciding");
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.deepEqual(attempt.declinedUids, ["w1"]);
+  assert.equal(attempt.status, "ACTIVE", "one decline does not close the group");
+});
+
+test("the last decline closes the attempt as ALL_DECLINED, not as a timeout", async () => {
+  // The distinction the customer sees. Before MATCH-011 this outcome was unreachable: the attempt
+  // could only ever expire, so "everybody said no" was reported as "nobody answered".
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  await callable.decline({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+  const second = await callable.decline(
+    { jobId: "job_dispatch", attemptNumber: 1 },
+    { auth: { uid: "w2", token: {} } }
+  );
+  assert.equal(second.closesAttempt, true);
+  assert.deepEqual(second.remainingCandidates, []);
+
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.equal(attempt.status, "EXPIRED");
+  assert.equal(attempt.failureReason, "ALL_DECLINED", "not ALL_TIMED_OUT");
+});
+
+test("declining twice converges instead of erroring", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  const first = await callable.decline({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+  const second = await callable.decline({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+  assert.equal(second.alreadyDeclined, true, "a double tap is an input, not a lost race");
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.deepEqual(attempt.declinedUids, ["w1"], "the uid is recorded once");
+  assert.equal(first.declined, true);
+});
+
+test("a worker who was never contacted cannot decline", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  await assert.rejects(
+    callable.decline({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "stranger", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    }
+  );
+});
+
+test("an expired opportunity cannot be declined", async () => {
+  await reset();
+  await seedDispatchJob();
+  // Seeded already past its deadline, not merely aged in the fixture.
+  await seedAttempt(["w1", "w2"], { windowMs: -1 });
+
+  await assert.rejects(
+    callable.decline({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "deadline-exceeded");
+      return true;
+    }
+  );
+});
+
+test("a decline cannot beat an acceptance, and does not reopen a filled attempt", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  await callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+  await assert.rejects(
+    callable.decline({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w2", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "already-exists");
+      return true;
+    }
+  );
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.equal(attempt.status, "FILLED", "the winner's attempt is untouched");
+  assert.equal(attempt.winnerUid, "w1");
 });

@@ -240,6 +240,7 @@ import { runDispatchTick, type DispatchPorts } from "./matching/dispatchRunner";
 import { attemptDocumentId, toEpochMs, type AttemptDocument } from "./matching/persistence";
 import { deserializeDispatchState } from "./matching/persistence";
 import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
+import { decideDecline } from "./matching/decline";
 import { buildOpportunityNotice, shouldNotifyWorker } from "./matching/opportunity";
 import { resolveConfig, type DispatchConfig, type DispatchOutcome } from "./matching/dispatch";
 
@@ -5877,5 +5878,119 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
     workerUid: result.winnerUid,
     attemptNumber: result.attemptNumber,
     losersToNotify: result.losers,
+  };
+});
+
+/**
+ * MATCH-011: a contacted worker says no.
+ *
+ * Until this existed the only way out of an opportunity was to wait for it to expire, and
+ * `classifyAttemptEnd`'s `ALL_DECLINED` branch was unreachable -- so a customer whose whole group said
+ * no was told "nobody answered" (`ALL_TIMED_OUT`). Those are different facts and lead to different
+ * follow-up, which is why the brief forbids collapsing them.
+ *
+ * Structurally identical to `acceptDispatch`: identity from the auth context, both reads inside the
+ * transaction, the decision pure, the writes together. The one asymmetry is deliberate -- a decline
+ * is NOT an error when repeated, because a double tap is a normal input and not a lost race.
+ */
+export const declineDispatch = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Authentication required to decline a job.");
+  }
+  const workerUid = context.auth.uid;
+  const jobId = String((data ?? {}).jobId || "").trim();
+  const attemptNumber = Number((data ?? {}).attemptNumber);
+
+  if (!jobId) throw new functions.https.HttpsError("invalid-argument", "jobId is required.");
+  if (!Number.isInteger(attemptNumber) || attemptNumber < 1) {
+    throw new functions.https.HttpsError("invalid-argument", "attemptNumber must be a positive integer.");
+  }
+
+  const jobRef = db.collection("jobs").doc(jobId);
+  const attemptRef = db.collection("dispatch_attempts").doc(attemptDocumentId(jobId, attemptNumber));
+
+  const result = await db.runTransaction(async (tx) => {
+    const [jobSnap, attemptSnap] = await Promise.all([tx.get(jobRef), tx.get(attemptRef)]);
+
+    if (!jobSnap.exists) {
+      return { kind: "REFUSED" as const, reason: "JOB_NOT_FOUND", detail: "this job no longer exists" };
+    }
+    const jobData = jobSnap.data() ?? {};
+    const attempts: Record<string, unknown>[] = [];
+    if (attemptSnap.exists) attempts.push({ id: attemptSnap.id, ...(attemptSnap.data() ?? {}) });
+
+    const state = deserializeDispatchState(jobId, attempts, {
+      fallbackStartedAt: toEpochMs(jobData.createdAt) ?? Date.now(),
+    });
+
+    const decision = decideDecline({
+      job: {
+        status: String(jobData.status ?? ""),
+        assignedProviderId: (jobData.assignedProviderId as string | null) ?? null,
+        assignedProviderUid: (jobData.assignedProviderUid as string | null) ?? null,
+      },
+      state,
+      workerUid,
+      attemptNumber,
+      now: Date.now(),
+    });
+
+    if (decision.kind === "REFUSED") {
+      return { kind: "REFUSED" as const, reason: decision.reason, detail: decision.detail };
+    }
+    if (decision.kind === "ALREADY_DECLINED") {
+      // Converges. No write, no error: the state is already what the caller asked for.
+      return { kind: "ALREADY_DECLINED" as const, workerUid: decision.workerUid };
+    }
+
+    // One write, whatever the outcome: the declined list, and the close if this was the last answer.
+    // `withDecline` is not called here -- the decision already computed the exact list and whether it
+    // closes, and re-deriving it in the transaction would be a second implementation that could
+    // disagree with the tested one.
+    tx.update(attemptRef, {
+      declinedUids: decision.declinedUids,
+      ...(decision.closesAttempt
+        ? {
+            status: "EXPIRED",
+            failureReason: decision.failureReason,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          }
+        : {}),
+    });
+
+    return {
+      kind: "DECLINE" as const,
+      declinedUids: decision.declinedUids,
+      closesAttempt: decision.closesAttempt,
+      serviceLabel: String(jobData.skill ?? jobData.category ?? "job"),
+      remainingCandidates: decision.attempt.candidateUids.filter(
+        (uid) => !decision.declinedUids.includes(uid)
+      ),
+    };
+  });
+
+  if (result.kind === "REFUSED") {
+    // `already-exists` for a closed group, `deadline-exceeded` for a lapsed one -- the same codes an
+    // acceptance would return, so the client can render one vocabulary for both buttons.
+    const code =
+      result.reason === "ATTEMPT_CLOSED" || result.reason === "JOB_ALREADY_ASSIGNED"
+        ? "already-exists"
+        : result.reason === "WINDOW_EXPIRED"
+          ? "deadline-exceeded"
+          : "failed-precondition";
+    throw new functions.https.HttpsError(code, result.detail);
+  }
+
+  if (result.kind === "ALREADY_DECLINED") {
+    return { success: true, declined: true, alreadyDeclined: true };
+  }
+
+  return {
+    success: true,
+    declined: true,
+    alreadyDeclined: false,
+    declinedUids: result.declinedUids,
+    closesAttempt: result.closesAttempt,
+    remainingCandidates: result.remainingCandidates,
   };
 });

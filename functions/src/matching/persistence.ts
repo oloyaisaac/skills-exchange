@@ -78,6 +78,8 @@ export interface AttemptDocument {
   radiusKm: number;
   status: AttemptStatus;
   candidateUids: string[];
+  /** MATCH-011: who said no. Optional so documents written before the decline path still parse. */
+  declinedUids?: string[];
   contactedUids: string[];
   deadline: number;
   createdAt: number;
@@ -118,11 +120,14 @@ export function serializeAttempt(
     radiusKm: attempt.radiusKm,
     status: attempt.status,
     candidateUids: [...attempt.candidateUids],
+    declinedUids: [...(attempt.declinedUids ?? [])],
     contactedUids: [...new Set([...state.contactedUids, ...attempt.candidateUids])],
     deadline: attempt.deadline,
     createdAt: extras.createdAt,
     winnerUid: extras.winnerUid ?? null,
-    failureReason: extras.failureReason ?? null,
+    // An attempt closed by every candidate declining carries that reason from the record; the extra
+    // is only used to override it at close time, so a decline is not mislabelled as a timeout.
+    failureReason: extras.failureReason ?? attempt.failureReason ?? null,
   };
 }
 
@@ -172,6 +177,7 @@ export function deserializeDispatchState(
 
   for (const row of parsed) {
     const candidateUids = readStringArray(row.document.candidateUids);
+    const declinedUids = readStringArray(row.document.declinedUids);
     const ledger = readStringArray(row.document.contactedUids);
     // The ledger and the candidate list are both sources of "already contacted"; union them so a
     // hand-repaired document that lost one cannot cause a re-contact.
@@ -183,6 +189,7 @@ export function deserializeDispatchState(
       status: STATUSES.includes(row.status) ? row.status : "EXPIRED",
       candidateUids,
       deadline: row.deadline as number,
+      declinedUids,
     });
 
     if (row.createdAt != null) {

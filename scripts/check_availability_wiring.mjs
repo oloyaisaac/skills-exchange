@@ -24,6 +24,7 @@ const HEADER = "app/src/main/java/com/example/ui/components/TopHeaderBar.kt";
 const SCREEN = "app/src/main/java/com/example/ui/screens/MainScreen.kt";
 const FIREBASE = "app/src/main/java/com/example/data/remote/FirebaseService.kt";
 const DECISIONS = "app/src/main/java/com/example/util/AvailabilityPublishing.kt";
+const OPPORTUNITY = "app/src/main/java/com/example/util/OpportunityPresentation.kt";
 
 export function audit(read) {
   const problems = [];
@@ -90,6 +91,37 @@ export function audit(read) {
     if (!new RegExp(`"${value}"`).test(firebase + decisions)) {
       problems.push(`"${value}" is declared but never sent`);
     }
+  }
+  // ---- MATCH-011: the opportunity chain -------------------------------------------------------
+  const opportunity = read(OPPORTUNITY);
+
+  // Both buttons call the server, and neither can be pressed on a closed offer.
+  if (!/fun declineOpportunity\(\)[\s\S]{0,1200}?declineDispatch\(/.test(vm)) {
+    problems.push("declineOpportunity never calls declineDispatch: the tap would only change the screen");
+  }
+  if (!/fun acceptOpportunity\(\)[\s\S]{0,1200}?acceptDispatch\(/.test(vm)) {
+    problems.push("acceptOpportunity never calls acceptDispatch");
+  }
+  for (const fn of ["declineOpportunity", "acceptOpportunity"]) {
+    const body = vm.slice(vm.indexOf(`fun ${fn}(`), vm.indexOf(`fun ${fn}(`) + 700);
+    if (!/canRespond\(/.test(body)) {
+      problems.push(`${fn} does not check canRespond: an expired offer could be responded to`);
+    }
+  }
+  // The screen derives its state from the server deadline, never from a local constant.
+  if (!/OpportunityPresentation\.present\(/.test(vm)) {
+    problems.push("the ViewModel never derives the offer state: the countdown would be invented");
+  }
+  // The expiry boundary is the server's, not the client's.
+  if (!/remainingMs <= 0/.test(opportunity)) {
+    problems.push("OpportunityPresentation does not expire at the server deadline");
+  }
+  if (!/fun canRespond\(/.test(opportunity)) {
+    problems.push("OpportunityPresentation has no canRespond predicate");
+  }
+  // The attempt reader must actually read the attempt, not synthesise a deadline.
+  if (!/collection\("dispatch_attempts"\)/.test(firebase)) {
+    problems.push("no dispatch attempt is read: the deadline shown would not be the server's");
   }
   return problems;
 }

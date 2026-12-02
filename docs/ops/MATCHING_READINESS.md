@@ -63,7 +63,7 @@ below is confirmed.
 |---|---|---|
 | — | — | nothing open in MATCH-003; the client compiles and its tests pass in CI (run 46900248745) |
 | MATCH-010 | NOT_STARTED | customer-facing matching UI |
-| MATCH-011 | NOT_STARTED | worker opportunity UI |
+| — | — | nothing open in MATCH-011; the client compiles and its 19 new tests pass in CI (run 46906616684) |
 | MATCH-016 | NOT_STARTED | this document, verified by `scripts/check_matching_readiness_claims.mjs` |
 
 ## 5. What a reader should not infer
