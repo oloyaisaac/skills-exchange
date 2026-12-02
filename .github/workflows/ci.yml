@@ -346,6 +346,12 @@ jobs:
       # AUDIT-R30: the deploy runbook must describe the deploy that exists, credential included.
       - run: node scripts/check_deploy_runbook.mjs --selftest
       - run: node scripts/check_deploy_runbook.mjs
+      # R12: a comment that cites a file must cite a file that exists.
+      - run: node scripts/check_comment_paths.mjs --selftest
+      - run: node scripts/check_comment_paths.mjs
+      # R10: the vocabularies the app and the server share across the wire must agree.
+      - run: node scripts/check_cross_language_vocab.mjs --selftest
+      - run: node scripts/check_cross_language_vocab.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.

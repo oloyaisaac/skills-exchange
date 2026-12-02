@@ -2,7 +2,7 @@
 <!--
   R12-P2-01: Swahili, because the app targets Uganda, Kenya, Tanzania and Rwanda and shipped English
   only. DRAFT: these translations were written for this round and have NOT been reviewed by a native
-  speaker or a professional translator. Ship-blocking before release — `docs/ux/LOCALISATION.md`
+  speaker or a professional translator. Ship-blocking before release — `docs/ux/ACCESSIBILITY_AND_LOCALISATION.md`
   records that as an open item rather than presenting this as a finished locale.
 -->
 <resources>

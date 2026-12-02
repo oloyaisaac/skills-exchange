@@ -62,7 +62,7 @@ data class SosDispatchInfo(
  * R10-P2-02: the report categories the server accepts.
  *
  * Kept in step with `REPORT_CATEGORIES` in `functions/src/reports.ts` by
- * `scripts/check_safety_categories.mjs` — a category the app offers that the server rejects is a
+ * `scripts/check_cross_language_vocab.mjs` — a category the app offers that the server rejects is a
  * dead end for the reporter.
  */
 object ReportCategories {
