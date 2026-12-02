@@ -283,7 +283,7 @@ fun AuthModal(
                                     AuthStep.OTP_VERIFICATION -> "Verify"
                                     AuthStep.PROFILE_SETUP -> "Profile"
                                 },
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 color = if (isCurrent) SignalBlue else Slate500
                             )
                         }

@@ -194,7 +194,7 @@ fun EscrowAndProofSheet(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "REGION / CURRENCY:", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Slate500)
+                Text(text = "REGION / CURRENCY:", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate500)
                 CurrencyRegion.values().forEach { reg ->
                     val isSelected = activeRegion == reg
                     Surface(
@@ -347,7 +347,7 @@ fun EscrowAndProofSheet(
                                 ) {
                                     Text(
                                         text = "0% Markup",
-                                        fontSize = 9.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = IndustrialEmeraldDark,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
@@ -565,7 +565,7 @@ fun EscrowAndProofSheet(
                         ) {
                             Text(
                                 text = "BEFORE JOB",
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -612,7 +612,7 @@ fun EscrowAndProofSheet(
                             ) {
                                 Text(
                                     text = "AFTER COMPLETION",
-                                    fontSize = 9.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -635,7 +635,7 @@ fun EscrowAndProofSheet(
                                 )
                                 Text(
                                     text = "Required to release escrow",
-                                    fontSize = 9.sp,
+                                    fontSize = 10.sp,
                                     color = Slate500
                                 )
                             }
@@ -667,7 +667,7 @@ fun EscrowAndProofSheet(
                         }
                         if (job.isDoorstepVerified) {
                             Surface(shape = RoundedCornerShape(12.dp), color = IndustrialEmeraldLight) {
-                                Text(text = "VERIFIED", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                Text(text = "VERIFIED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                             }
                         }
                     }
@@ -789,7 +789,7 @@ fun EscrowAndProofSheet(
                                 // reported by the server and shown below the banner.
                                 text = if (job.isSosTriggered) stringResource(R.string.safety_sos_active_note)
                                 else "Tap panic button if safety risk occurs during physical site visit.",
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 color = if (job.isSosTriggered) Color.Red else Slate500
                             )
                         }
@@ -834,7 +834,7 @@ fun EscrowAndProofSheet(
                         Text(
                             // R12-P2-02: a heading, so the verdict is a section and not one more line.
                             text = stringResource(R.string.safety_dispatch_heading),
-                            fontSize = 9.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Slate700,
                             modifier = Modifier
@@ -919,7 +919,7 @@ fun EscrowAndProofSheet(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(text = modeTitle, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isSelected) SignalBlueDark else Slate900)
-                                Text(text = modeDesc, fontSize = 9.sp, color = Slate600)
+                                Text(text = modeDesc, fontSize = 10.sp, color = Slate600)
                             }
                         }
                     }
@@ -1884,7 +1884,7 @@ fun EscrowStateMachineBar(currentStatus: String) {
 
                 Text(
                     text = label,
-                    fontSize = 9.sp,
+                    fontSize = 10.sp,
                     fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                     color = if (isActive) SignalBlue else (if (isPassed) IndustrialEmeraldDark else Slate500),
                     modifier = Modifier.padding(top = 2.dp)

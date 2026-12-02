@@ -340,6 +340,9 @@ jobs:
       # AUDIT-R15: one notification tap clears one badge; test alerts never reach a release build.
       - run: node scripts/check_notification_read_state.mjs --selftest
       - run: node scripts/check_notification_read_state.mjs
+      # AUDIT-R30: no text below the app's own 10sp floor (theme labelSmall is 11sp).
+      - run: node scripts/check_text_scale_floor.mjs --selftest
+      - run: node scripts/check_text_scale_floor.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.

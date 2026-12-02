@@ -199,7 +199,7 @@ fun TopHeaderBar(
                                             Text(
                                                 text = "GPS LIVE",
                                                 color = Color.White,
-                                                fontSize = 8.sp,
+                                                fontSize = 10.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                             )
@@ -233,7 +233,7 @@ fun TopHeaderBar(
                     // Section Label: Manual Neighborhoods
                     Text(
                         text = "OR CHOOSE NEIGHBORHOOD",
-                        fontSize = 9.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Slate500,
                         letterSpacing = 0.8.sp,
@@ -294,7 +294,7 @@ fun TopHeaderBar(
                     ) {
                         Text(
                             text = "$unreadNotificationCount",
-                            fontSize = 9.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White
                         )

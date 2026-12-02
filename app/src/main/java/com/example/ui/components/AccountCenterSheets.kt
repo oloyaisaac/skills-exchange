@@ -279,7 +279,7 @@ fun TrustSafetySheet(
                                 )
                                 Text(
                                     text = dispute.status.uppercase(),
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = if (dispute.status.uppercase() == "RESOLVED") IndustrialEmerald else AmberUrgent
                                 )

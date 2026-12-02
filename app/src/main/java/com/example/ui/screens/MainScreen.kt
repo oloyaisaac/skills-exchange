@@ -350,7 +350,7 @@ fun MainScreen(
                                 )
                                 Text(
                                     text = label,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isSelected) Color.White else Slate400,
                                     modifier = Modifier.padding(top = 1.dp)

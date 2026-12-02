@@ -37,7 +37,7 @@ smaller reason**, and that distinction is the whole value of this review.
 | 9 | Backend & integrations | FAIL — build red, no FCM send, unthrottled webhook | **PASS** (build verified by CI, not locally — see §3) | 49 https handlers; FCM sends at `index.ts:1968, 2076, 4151`; refund/payout paths provider-gated |
 | 10 | QA & testing | FAIL — 355 tests could not execute | **PASS** | CI executes the Android unit suite, 37 backend `.test.mjs`, and the rules emulator suite on every PR |
 | 11 | Performance & reliability | FAIL — **no telemetry**; offline queue never replays | **STILL FAIL** | no Crashlytics/Analytics/Perf dependency anywhere in `app/build.gradle.kts`; offline replay fixed in **area 23** |
-| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED, STILL FAIL** | `stringResource` 26 (was 0); `5.sp` **118** (was 99 — worse, not better) |
+| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | `stringResource` 26 (was 0); no `fontSize` below the 10sp floor (was 42). The old `5.sp` figure was a bad metric — see §5 |
 | 13 | Documentation & traceability | FAIL — 81 "BUILD SUCCESSFUL" claims, `file:///d:/` links | **PASS** | `check_doc_links` — 114 links resolve, no host-absolute; `check_onboarding_docs` names CI as the compiler |
 
 **Result: 10 of 13 domains now PASS, 0 PARTIAL, 3 FAIL.** The three that fail are §11 (no
@@ -93,18 +93,35 @@ an indefensible way to run a marketplace that holds escrow.
 logs, a data-processing agreement), not a patch. It belongs in the release checklist with a named
 owner, which is where §6 puts it.
 
-## 5. F-30.3 — accessibility regressed while being "fixed" (LOW, but trending wrong)
+## 5. F-30.3 — accessibility: a bad metric hid a real defect (LOW, now FIXED)
 
-`5.sp` — text at roughly a third of the Material minimum — appeared **118** times at `17b9bc8`
-against **99** in the 2026-11-19 assessment. `stringResource` adoption went from 0 to 26, which is
-the right direction, but hardcoded tiny text is the larger accessibility problem and it grew.
+This section originally said "`5.sp` usage went **99 → 118** while individual areas fixed their own
+accessibility symptoms" and called it a regression nobody owned. Every part of that was wrong.
 
-The pattern is worth naming: individual areas fixed the *symptom in front of them* (a 36dp star in
-area 25, a contrast pair in area 26) and the *cross-cutting* metric moved the wrong way because no
-single review owned it. That is exactly the failure mode a capstone review exists to catch, and it
-is why this is written down rather than quietly left to area 26's PASS.
+`grep -c '5\.sp'` matches `0.5.sp` (letter spacing) and `15.sp` (line height) as readily as a 5.5sp
+font. There were **zero** `fontSize = 5.sp` declarations in the app, before or after. The number went
+up because the codebase grew, and it never measured text size at all.
 
----
+What it concealed was real. Measured properly, 42 declarations sat below 10sp:
+
+| Size | Uses | Example |
+| --- | --- | --- |
+| 8sp | 1 | `GPS LIVE` in the header |
+| 8.5sp | 2 | `VERIFIED RESIDENT` on a provider card |
+| 9sp | 27 | "Rate", "Hours", escrow mode descriptions |
+| 9.5sp | 12 | assorted labels |
+
+Those are the two badges that tell a user whether the app knows where they are and whether the
+worker is verified — at a size that has to survive being read on a cheap phone in daylight.
+
+All 42 are raised to 10sp, which sits one step below the theme's own `labelSmall` (11sp) rather than
+being invented. `check_text_scale_floor.mjs` (51st guard) makes the floor mechanical and fails on a
+regression. Sizes remain in `sp`, so they still scale with the user's font setting — `dp` would have
+been the genuinely unfixable version, and none exists.
+
+The lesson is about the metric, not the pixels: a cross-cutting number computed with a sloppy regex
+is worse than no number, because it invites a confident conclusion. Area 26 passed while this
+regressed and area 30 reported the regression backwards.
 
 ## 6. Release checklist — what is actually left
 
@@ -115,7 +132,7 @@ Ordered by what blocks a release, not by effort.
 | **1** | Create the Firebase service account; set `FIREBASE_SERVICE_ACCOUNT` | project owner (human) | `deploy.yml` runs green on `main` and the rules suite is re-run *inside* the deploying job |
 | 2 | Confirm the deployed rules match `firestore.rules` | on-call | a denied read of another user's job in production, not just in the emulator |
 | 3 | Add crash + ANR reporting | engineering | a deliberate crash in a release build appears in the console |
-| 4 | Attack the `5.sp` debt; add a guard so it cannot grow | engineering | the guard fails if the count rises |
+| ~~4~~ | ~~Attack the `5.sp` debt~~ | **DONE** | 42 sizes below 10sp raised; `check_text_scale_floor.mjs` fails if one returns |
 | 5 | Migration test harness for Room v27→vN | engineering | a migration test fails when a migration is removed |
 | 6 | Load/soak test the escrow and refund paths | engineering | measured throughput and error rate at a stated load |
 | 7 | Money E2E against the MTN MoMo sandbox | engineering | `REMAINING_TASKS` task 18 — needs a sandbox credential |
