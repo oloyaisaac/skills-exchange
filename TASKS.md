@@ -644,7 +644,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-015 | HIGH | R07 | Scope quote reads | REM-010 | DONE |
 | REM-016 | HIGH | R07 | Fix app backup configuration | - | DONE |
 | REM-017 | HIGH | R07 | Enforce App Check and rate limits | REM-011; REM-022 | IN_PROGRESS |
-| REM-023 | HIGH | R06 | Provision admin claims and gate the admin UI | REM-022 | IN_PROGRESS |
+| REM-023 | HIGH | R06 | Provision admin claims and gate the admin UI | REM-022 | DONE |
 | REM-024 | HIGH | R06 | Add re-authentication and token revocation | REM-022 | DONE |
 | REM-029 | HIGH | R08 | Make fees and totals server-authoritative | REM-002 | IN_PROGRESS |
 | REM-030 | HIGH | R08 | Enforce escrow state transitions server-side | REM-029 | IN_PROGRESS |
