@@ -6291,7 +6291,7 @@
       "title": "Remove destructive fallback and define dual-write conflict rules",
       "priority": "MEDIUM",
       "status": "DONE",
-      "verification_note": "evidence: evidence: closed in the remediation programme; the completion record for that round is reviewer_completions/REVIEWER_<NN>_DONE.md, and its CI runs are cited there. Not re-executed in R15.",
+      "verification_note": "evidence: criterion 1 holds and is now GUARDED; criterion 2 is partly met and the note says which part. (1) Release never destructive: main source contains no call to fallbackToDestructiveMigration, fallbackToDestructiveMigrationOnDowngrade or fallbackToDestructiveMigrationFrom, and the builder wires .addMigrations(*ALL_MIGRATIONS), so a version bump must be migrated rather than answered by dropping every table. Before this pass NOTHING prevented the fallback being reintroduced -- one line in the builder would have made every future schema bump erase a user's unsynced jobs and escrow state, silently. scripts/check_migration_safety.mjs now refuses all three spellings in main source, refuses a builder that stops calling addMigrations (which would make the first check pass on a database that migrates nothing), and permits comments that explain the rule. Verified by reintroducing the call in the real builder: the guard failed on it, and passed again once reverted. Five selftest cases, wired into CI. The chain itself is executed by DatabaseMigrationChainTest.\n\n(2) Conflicts resolved deterministically: the criterion is met for the case that has a defined rule -- a provider identity collision is reported as a typed result (IdentityLinkResult.Collision) rather than resolved by whichever write arrived last -- but there is no single general 'dual-write conflict' policy to point at. No sync conflict resolver with a total ordering exists; ordering is enforced per-write by the STATE machine (terminal escrow states immutable, job transitions authorized) rather than by a merge function. Saying 'done' without that distinction would overstate what the code does.",
       "depends_on": [
         "REM-046"
       ],
@@ -6320,7 +6320,8 @@
       "source_finding": "MR-048",
       "reviewer": "R04",
       "review_report": "review_results/R04_DATA.md",
-      "notes": "Prompt-4 R04: wallet ledger and withdrawals store exact integer minor units (v28); balances are integer sums. Prompt-5 R04 continuation: quote, chat and notification ids on the quote path are UUID-derived, because a millisecond timestamp collided and `insertQuote` resolves a duplicate id by UPDATE, silently replacing a submitted quote. Job-pricing fields remain Double and are tracked for R08."
+      "notes": "Prompt-4 R04: wallet ledger and withdrawals store exact integer minor units (v28); balances are integer sums. Prompt-5 R04 continuation: quote, chat and notification ids on the quote path are UUID-derived, because a millisecond timestamp collided and `insertQuote` resolves a duplicate id by UPDATE, silently replacing a submitted quote. Job-pricing fields remain Double and are tracked for R08.",
+      "verified_by": "re-verification 2026-11-24"
     },
     {
       "id": "REM-049",
