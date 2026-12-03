@@ -91,3 +91,24 @@ test("advance: a partially refunded escrow can still fund an advance, but no mor
   assert.equal(advanceStillFunded(0, 1), false);
   assert.equal(advanceStillFunded(70000, 0), false);
 });
+
+test("escrow: under-counting prior refunds over-states what is still payable", () => {
+  // R15c: this is why `previousRefundedUgx` must be computed from EVERY settled refund, not from the
+  // first N the query happened to return. `applyRefundToEscrow` is clamped, so a wrong
+  // `previouslyRefunded` does not throw -- it silently leaves too much escrow standing, and standing
+  // escrow is money the worker can still be released.
+  //
+  // The numbers: 10,000 funded, thirty SUCCESS refunds of 300 = 9,000 already returned, so 500 of
+  // the 10,000 is genuinely left. A read capped at twenty rows sees 6,000 returned and believes 3,500
+  // is left. Three thousand escrow units that no longer exist -- per job, and nothing about the
+  // arithmetic looks wrong at either step.
+  const truth = applyRefundToEscrow({ fundedUgx: 10_000, previouslyRefundedUgx: 9_000, refundAmountUgx: 500 });
+  assert.equal(truth.remainingEscrowUgx, 500);
+  assert.equal(truth.fullyRefunded, false);
+
+  const truncated = applyRefundToEscrow({ fundedUgx: 10_000, previouslyRefundedUgx: 6_000, refundAmountUgx: 500 });
+  assert.equal(truncated.remainingEscrowUgx, 3_500);
+
+  // The difference is the bug, stated as a number a reviewer can check.
+  assert.equal(truncated.remainingEscrowUgx - truth.remainingEscrowUgx, 3_000);
+});

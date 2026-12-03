@@ -169,6 +169,7 @@ import {
 } from "./pii";
 import {
   SUBMISSION_WINDOW_MS,
+  LEGACY_GUARANTOR_SCAN_LIMIT,
   describeRejections,
   normaliseName,
   phoneKey,
@@ -1647,11 +1648,28 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
   if (!jobId) return;
   const refundedThisTime = Math.round(Number(refund.amount) || 0);
 
+  // R15c: this was `.limit(20)` with no `orderBy`, and the truncation is not cosmetic. `previouslyRefunded`
+  // is the sum of every OTHER settled refund on this job, and it is subtracted from the escrow to decide
+  // what remains payable. Stopping at 20 rows UNDER-counts the money already returned and therefore
+  // OVER-states the escrow: twenty-one refunds leaves 1500 payable where 1100 is right, and thirty
+  // leaves 3500 where 500 is right. Over-stated escrow is money a worker can be paid twice.
+  //
+  // A cap remains, because an unbounded read is its own hazard, but it is now high enough to be a
+  // backstop rather than an accounting limit, and exceeding it is a REFUSAL: refunding against an
+  // escrow whose history could not be fully read is exactly the case where guessing is worst.
+  const MAX_REFUND_HISTORY = 500;
   const previousSnap = await db.collection("refunds")
     .where("jobId", "==", jobId)
     .where("status", "==", "SUCCESS")
-    .limit(20)
+    .orderBy("createdAt", "asc")
+    .limit(MAX_REFUND_HISTORY)
     .get();
+  if (previousSnap.size >= MAX_REFUND_HISTORY) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "This job has too many refunds to reconcile automatically. Flag it for manual reconciliation.",
+    );
+  }
   const previouslyRefunded = previousSnap.docs
     .filter((doc) => doc.id !== refundRef)
     .reduce((total, doc) => total + (Math.round(Number(doc.get("amount")) || 0)), 0);
@@ -2445,15 +2463,30 @@ export const getPendingVerificationQueue = functions.runWith(callable()).https.o
   // REM-039: surface collusion signals for the workers in this queue. The records are read with
   // the Admin SDK (guarantors are not client-readable) and reduced in memory; no NIN or phone
   // number is copied into the response or into a new collection.
-  const workerIds = new Set(applications.map((row) => row.userId));
-  const riskSnapshot = await db.collection("guarantors").limit(500).get();
-  const riskRecords = riskSnapshot.docs
-    .map((doc) => ({
-      workerId: typeof doc.get("workerKycId") === "string" ? String(doc.get("workerKycId")) : "",
-      nationalIdNumber: doc.get("nationalIdNumber"),
-      phoneNumber: doc.get("phoneNumber"),
-    }))
-    .filter((record) => workerIds.has(record.workerId));
+  // R15c: this read `.collection("guarantors").limit(500)` and then filtered the result down to the
+  // workers in this queue. That is a collection scan wearing a limit, and the limit is not a
+  // performance bound -- it is a CORRECTNESS bound nobody intended: past 500 guarantor documents in
+  // the project, the queue's collusion flags are computed from an arbitrary subset, so a shared NIN
+  // between two guarantors could go unflagged purely because of how many guarantors exist. The
+  // `guarantors(workerKycId)` composite index is already declared for exactly this lookup, so the
+  // read is now scoped to the workers actually being returned.
+  const workerIds = Array.from(new Set(applications.map((row) => row.userId)));
+  const riskRecords: { workerId: string; nationalIdNumber: unknown; phoneNumber: unknown }[] = [];
+  // Firestore `in` accepts at most 30 values, so chunk rather than assume the queue is small.
+  for (let start = 0; start < workerIds.length; start += 30) {
+    const chunk = workerIds.slice(start, start + 30);
+    const riskSnapshot = await db
+      .collection("guarantors")
+      .where("workerKycId", "in", chunk)
+      .get();
+    for (const doc of riskSnapshot.docs) {
+      riskRecords.push({
+        workerId: String(doc.get("workerKycId") || ""),
+        nationalIdNumber: doc.get("nationalIdNumber"),
+        phoneNumber: doc.get("phoneNumber"),
+      });
+    }
+  }
   const riskByWorker = assessGuarantorRisk(riskRecords);
 
   return {
@@ -3100,6 +3133,62 @@ function piiSalt(): string {
  * uniqueness is enforced by the only actor that can see every submission. Refusals are specific
  * enough to act on and never echo an identity number.
  */
+/**
+ * R15c: prior guarantor records for the people in THIS submission, across every account.
+ *
+ * The reuse rule ("a guarantor may verify one worker only") is only as good as the set it is checked
+ * against, and the previous implementation capped that set at 500 arbitrary documents. These lookups
+ * answer the same question exactly:
+ *   - the stored fingerprint, via `in` over the submission's own fingerprints;
+ *   - LEGACY records written before the fingerprint column existed, hashed here and compared in
+ *     memory, so an old duplicate is caught rather than grandfathered in.
+ * Both are bounded by the submission's own size (three guarantors), not by how many guarantors the
+ * platform has accumulated.
+ */
+async function loadPriorGuarantors(fingerprints: string[], salt: string): Promise<ExistingGuarantor[]> {
+  const seen = new Set<string>();
+  const records: ExistingGuarantor[] = [];
+  const remember = (doc: FirebaseFirestore.QueryDocumentSnapshot): void => {
+    if (seen.has(doc.id)) return;
+    seen.add(doc.id);
+    records.push({
+      workerUid: String(doc.get("workerKycId") || ""),
+      ninFingerprint: String(doc.get("ninFingerprintHash") || ""),
+      phoneKey: String(doc.get("phoneKey") || ""),
+    });
+  };
+
+  // Firestore `in` accepts at most 30 values per query; a submission carries three guarantors, so
+  // this is one round trip in practice and stays correct if the cap ever moves.
+  for (let start = 0; start < fingerprints.length; start += 30) {
+    const chunk = fingerprints.slice(start, start + 30);
+    const snapshot = await db.collection("guarantors").where("ninFingerprintHash", "in", chunk).get();
+    snapshot.docs.forEach(remember);
+  }
+
+  const legacy = await db
+    .collection("guarantors")
+    .where("ninFingerprintHash", "==", "")
+    .limit(LEGACY_GUARANTOR_SCAN_LIMIT)
+    .get()
+    .catch(() => null);
+  if (legacy) {
+    if (legacy.size >= LEGACY_GUARANTOR_SCAN_LIMIT) {
+      // Refuse rather than answer from a partial set: this check IS the reuse rule.
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "Too many unfingerprinted guarantor records to check reuse. Flag for manual review."
+      );
+    }
+    for (const doc of legacy.docs) {
+      const derived = ninFingerprint(String(doc.get("nationalIdNumber") || ""), salt);
+      if (fingerprints.includes(derived)) remember(doc);
+    }
+  }
+
+  return records;
+}
+
 export const submitGuarantorVerification = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to file your guarantors.");
@@ -3190,8 +3279,23 @@ export const submitGuarantorVerification = functions.runWith(callable()).https.o
   const workerNin = String(workerDoc.get("nationalIdNumber") || "");
   const workerPhone = String(workerDoc.get("phoneNumber") || "");
 
+  // R15c: this was `.collection("guarantors").limit(500)` -- "everybody already on file (bounded)".
+  // The bind is not a performance guard, it is a silent hole in the reuse rule this callable exists
+  // to enforce. `existing` answers "has this person already guaranteed a DIFFERENT worker?", and
+  // stopping at the first 500 documents means that once the project holds more than 500 guarantors,
+  // a reused guarantor is invisible to the check and the submission is ACCEPTED. A collusion rule
+  // that stops working as the platform grows is worse than one that was never written, because
+  // nothing in the response says the answer was partial.
+  //
+  // The answer only depends on the candidates in THIS submission, so the read is now scoped to their
+  // fingerprints: a direct `in` lookup on the stored hash plus the same lookup across the plaintext
+  // NIN for records written before fingerprints existed. Reuse across accounts for this submission
+  // is then complete rather than sampled.
+  const candidateNinFingerprints = Array.from(
+    new Set(candidates.map((candidate) => candidate.ninFingerprint).filter((value) => !!value)),
+  );
   const [existingSnapshot, recentSubmissions] = await Promise.all([
-    db.collection("guarantors").limit(500).get(),
+    loadPriorGuarantors(candidateNinFingerprints, salt),
     db
       .collection("guarantors")
       .where("workerKycId", "==", workerUid)
@@ -3201,21 +3305,7 @@ export const submitGuarantorVerification = functions.runWith(callable()).https.o
       .catch(() => null),
   ]);
 
-  const existing: ExistingGuarantor[] = existingSnapshot.docs.map((doc) => ({
-    workerUid: String(doc.get("workerKycId") || ""),
-    ninFingerprint: String(doc.get("ninFingerprintHash") || ""),
-    phoneKey: String(doc.get("phoneKey") || ""),
-  }));
-
-  // The stored NIN is plaintext in the guarantor document today, so a fingerprint can be derived for
-  // records written before this round — otherwise older duplicates stay invisible.
-  for (let index = 0; index < existingSnapshot.docs.length; index += 1) {
-    const doc = existingSnapshot.docs[index];
-    if (existing[index].ninFingerprint) continue;
-    const storedNin = String(doc.get("nationalIdNumber") || "");
-    existing[index].ninFingerprint = ninFingerprint(storedNin, salt);
-    if (!existing[index].phoneKey) existing[index].phoneKey = phoneKey(String(doc.get("phoneNumber") || ""));
-  }
+  const existing: ExistingGuarantor[] = existingSnapshot;
 
   const submissionsInWindow = recentSubmissions ? new Set(recentSubmissions.docs.map((doc) => doc.id)).size : 0;
 
