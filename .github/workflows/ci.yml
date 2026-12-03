@@ -341,6 +341,10 @@ jobs:
       # REM-050: the chat create rule and the client's send payload must name the same fields.
       - run: node scripts/check_chat_create_contract.mjs --selftest
       - run: node scripts/check_chat_create_contract.mjs
+
+      # REM-046: the declared Room version must have a committed schema JSON.
+      - run: node scripts/check_room_schema_export.mjs --selftest
+      - run: node scripts/check_room_schema_export.mjs
       # AUDIT-R19: the create/update privileged-field guards in firestore.rules must not drift.
       - run: node scripts/check_rules_field_parity.mjs
       # AUDIT-R19: payout fields the server reads must have a writer somewhere.
