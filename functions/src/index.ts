@@ -3668,16 +3668,41 @@ export const getSosDispatchStatus = functions.runWith(callable()).https.onCall(a
 /** R10-P2-07: the trust & safety numbers, computed from the records rather than asserted. */
 export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async (data, context) => {
   authorizeAdmin(context);
-  const windowDays = Number(data?.windowDays);
+  const requestedDays = Number(data?.windowDays);
+  const windowDays =
+    Number.isFinite(requestedDays) && requestedDays > 0 && requestedDays <= 365 ? Math.floor(requestedDays) : 30;
   const now = Date.now();
+  const from = now - windowDays * 24 * 60 * 60 * 1000;
+
+  // R15c: these two reads were `.limit(500)` with no lower bound on time -- the window was applied
+  // in memory AFTERWARDS, so the 500 newest documents had to cover the window from BELOW.
+  //
+  // The consequence is the opposite of safety reporting: with more than 500 incidents inside the
+  // window, the cap drops the OLDEST ones, so `sosRaised` reports a number SMALLER than the truth,
+  // and the reduction says `unacked`/`dispatchFailed` are lower too. A desk under an incident spike
+  // -- exactly when these numbers matter -- would read them as improving. A metric that degrades
+  // silently in the direction of reassurance is worse than no metric.
+  //
+  // So the window is now a server-side range, and the cap only bounds how many ROWS the window may
+  // contain. Exceeding it REFUSES: an incomplete safety picture must not be reported as a complete
+  // one. (The console renders the error instead of a reassuring zero -- the same principle as the
+  // comment below.)
+  const SAFETY_METRICS_ROW_CAP = 5000;
   const [incidents, reports] = await Promise.all([
-    db.collection("sosIncidents").orderBy("raisedAt", "desc").limit(500).get(),
-    db.collection("reports").orderBy("createdAt", "desc").limit(500).get(),
+    db.collection("sosIncidents").where("raisedAt", ">=", from).orderBy("raisedAt", "desc").limit(SAFETY_METRICS_ROW_CAP).get(),
+    db.collection("reports").where("createdAt", ">=", from).orderBy("createdAt", "desc").limit(SAFETY_METRICS_ROW_CAP).get(),
   ]);
+  if (incidents.size >= SAFETY_METRICS_ROW_CAP || reports.size >= SAFETY_METRICS_ROW_CAP) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      `More than ${SAFETY_METRICS_ROW_CAP} safety records in this window. Narrow the window; ` +
+        "refusing to report figures computed from a partial read."
+    );
+  }
 
   const metrics = safetyMetrics({
     now,
-    windowDays: Number.isFinite(windowDays) && windowDays > 0 && windowDays <= 365 ? Math.floor(windowDays) : 30,
+    windowDays,
     incidents: incidents.docs.map((doc) => ({
       id: doc.id,
       status: String(doc.get("status") || ""),
