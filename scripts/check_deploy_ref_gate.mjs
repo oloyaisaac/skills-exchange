@@ -23,6 +23,7 @@
  * Usage: node scripts/check_deploy_ref_gate.mjs [--selftest]
  */
 import fs from "node:fs";
+import { runsCommand } from "./lib/shell_commands.mjs";
 
 const WORKFLOW = ".github/workflows/deploy.yml";
 
@@ -39,11 +40,20 @@ export function audit(yaml) {
   // Ignore comment lines: the explanation of this very fix names `merge-base --is-ancestor`, and a
   // guard that matches its own documentation reports the fix as the defect.
   const isCommand = (line) => !/^\s*#/.test(line);
+  // R16-6 (post-merge): the gate must be a command that RUNS, not text that mentions one. Matching
+  // `merge-base` and `--is-ancestor` as substrings accepted `echo git merge-base --is-ancestor …`,
+  // which the shell prints and exits 0 from — the ancestry gate would report success without ever
+  // asking the question, and no other guard noticed (verified: five guards passed the mutant). The
+  // deploy gate is the one check that keeps an unreviewed ref off production, so it is parsed with the
+  // shared command reader rather than matched as text.
   const at = lines.findIndex(
-    (line) => isCommand(line) && line.includes("merge-base") && line.includes("--is-ancestor")
+    (line) => isCommand(line) && runsCommand(line, "git", ["merge-base", "--is-ancestor"])
   );
   if (at === -1) {
-    return ["deploy.yml no longer checks that the target is reachable from main"];
+    return [
+      "deploy.yml no longer checks that the target is reachable from main — no command invoking " +
+        "`git merge-base --is-ancestor` was found (an `echo` of it does not count)",
+    ];
   }
 
   // Look at the run body containing it: from the `run: |` above it to the next step.
@@ -138,12 +148,43 @@ function selftest() {
   `;
   expect("a gate that conflates the two failures is reported", noCatFile, 1);
 
+  // R16-6: the gate must RUN its command. Each of these is text that names the gate without invoking
+  // it, and every one passed the substring match that this guard used before.
+  const shadows = {
+    "echoed gate": `          if ! echo git merge-base --is-ancestor "\$target" origin/main; then exit 1; fi`,
+    "gate only in a comment": `          # git merge-base --is-ancestor "\$target" origin/main`,
+    "gate on a later unrelated line": `          echo git merge-base --is-ancestor x y\n          true`,
+  };
+  for (const [label, line] of Object.entries(shadows)) {
+    // The fixture must be valid in every OTHER respect — `cat-file` included — or the audit reports a
+    // different problem and the assertion passes for the wrong reason. That is exactly what happened
+    // here first time: the substring version of the check still returned one problem (missing
+    // `cat-file`), so the case did not discriminate between the fix and the bug it replaced.
+    const yaml = `
+      - name: Refuse to deploy anything not reachable from main
+        run: |
+          git fetch --no-tags --unshallow origin main
+          if ! git cat-file -e "\$target^{commit}" 2>/dev/null; then exit 1; fi
+${line}
+    `;
+    // Assert the REASON, not just the count: only the main-reachability message proves the gate itself
+    // was not found.
+    const found = audit(yaml);
+    const aboutTheGate = found.some((p) => p.includes("reachable from main"));
+    if (!aboutTheGate) {
+      fails.push(`a gate that is only ${label} was not reported as missing: got ${JSON.stringify(found)}`);
+    }
+  }
+
   if (fails.length) {
     for (const f of fails) console.error("  FAIL " + f);
     console.error(`check_deploy_ref_gate --selftest: ${fails.length} failed`);
     process.exit(1);
   }
-  console.log("check_deploy_ref_gate --selftest: OK (depth-1, plain fetch, fixed, removed, conflated)");
+  console.log(
+    "check_deploy_ref_gate --selftest: OK (depth-1, plain fetch, fixed, removed, conflated, " +
+      "echoed / commented / displaced gate)",
+  );
 }
 
 // ---------------------------------------------------------------- main

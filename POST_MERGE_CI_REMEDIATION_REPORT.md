@@ -413,6 +413,70 @@ re-tested the echoed-gate mutation and it is not a bypass — the gate step runs
 with a `grep -E "^# (pass|fail) "` filter, so an echoed command produces no matching line and exits 1.
 Measured both ways.)*
 
+## 8c. The same defect in a guard that protects production — the worst instance
+
+Last round I claimed the "text matching stands in for execution" class was closed "across every direction
+of every guard that does it". Checking that claim rather than trusting it, I audited every guard that
+decides whether a command runs. Most were already sound: `check_suite_counts` reads live parsed step
+bodies (R16-4), `check_test_registration` parses the workflow, and `check_ci_integrity`'s gate attacks run
+against mutated fixtures rather than the real file.
+
+**`check_deploy_ref_gate` was not sound, and it guards the deploy path.** It found the deploy ancestry
+gate by substring:
+
+```js
+line.includes("merge-base") && line.includes("--is-ancestor")
+```
+
+so this satisfied it:
+
+```yaml
+if ! echo git merge-base --is-ancestor "$target" origin/main; then
+```
+
+The shell **prints** the line and exits 0, so the gate reports success without ever asking whether the
+ref is on `main` — the one check that keeps an unreviewed ref off production. Measured:
+
+| Guard | Echoed-gate mutant |
+|---|---|
+| `check_deploy_ref_gate` | **passes** |
+| `check_guard_wiring` | passes |
+| `check_workflow_structure` | passes |
+| `check_ci_integrity` | passes |
+| `check_deploy_runbook` | passes |
+
+and at runtime: `gate passes silently -- BYPASS IS REAL`.
+
+### Correction
+
+The command parsing added for §8b is now a shared module, `scripts/lib/shell_commands.mjs`, used by both
+guards — `runsScript`, `runsWithFlag` (node scripts) and `runsCommand` (shell tools). The deploy gate is
+found only by a command that actually invokes `git merge-base --is-ancestor`.
+
+It also had to handle the shell keywords in front of the command — `if ! git …` parsed as starting with
+`if`, which made the real gate look absent and broke the guard on the first attempt. `if`/`elif`/`while`/
+`until`/`!` are now stripped before the command word.
+
+### The selftest case that did not discriminate
+
+My first selftest fixtures were **invalid evidence**. They omitted the `cat-file` check, so the audit
+returned one problem for an unrelated reason and the assertion passed even with substring matching
+restored — the case could not tell the fix from the bug it replaced. Reverting the fix did not fail the
+selftest, which is how I noticed.
+
+Fixtures now include a valid `cat-file` line, and the assertion checks the **message** ("reachable from
+main"), not just the count. Re-running the mutant then fails properly:
+
+```
+FAIL a gate that is only echoed gate was not reported as missing: got []
+FAIL a gate that is only gate on a later unrelated line was not reported as missing: got []
+check_deploy_ref_gate --selftest: 2 failed
+```
+
+This is the third time in this remediation that an assertion passed for the wrong reason. It is worth
+naming as a pattern: a test that counts problems can be satisfied by an unrelated problem, so where a
+guard has several independent rules, the assertion has to name the rule.
+
 ## 9. Regression and integration verification
 
 All commands run in this environment. Nothing below is copied from a previous report.
@@ -462,7 +526,9 @@ duplicate keys inside `container` are **all still refused**.
 |---|---|
 | `scripts/lib/workflow_structure.mjs` | +`container`/`services` with structure validation; four semantic checks (F3); non-string duplicate keys (F5); dead code and unused imports removed (F4) |
 | `scripts/check_ci_integrity.mjs` | root-first reference resolution (F1); `--require-differential`; `REQUIRED-FLAG` declaration; 20 new assertions (A20–A25, B36–B49) |
-| `scripts/check_guard_wiring.mjs` | declared `REQUIRED-FLAG` must be present at the call site; command-position matching so a printed command is not "wired"; selftest cases |
+| `scripts/check_guard_wiring.mjs` | declared `REQUIRED-FLAG` must be present at the call site; command parsing so a printed command is not "wired"; selftest cases |
+| `scripts/lib/shell_commands.mjs` | **new** — shared command parsing (`runsScript`, `runsWithFlag`, `runsCommand`) |
+| `scripts/check_deploy_ref_gate.mjs` | the deploy ancestry gate must be a command that RUNS, not text that mentions one (§8c) |
 | `scripts/check_workflow_structure.mjs` | selftest fixtures updated for the now-required `runs-on:`; container/services and semantic cases (13b–13e); dead-branch comment |
 | `.github/workflows/ci.yml` | invokes the suite with `--require-differential`, with rationale |
 | `CI_INTEGRITY_HARDENING_REPORT.md` | four corrections + evidence-layer preamble |
@@ -503,6 +569,7 @@ checks *pass* (verified), checks are *required* (not evidenced), checks are *imp
 | Dead code and misleading comments removed | **done** — plus one unreachable branch kept and documented |
 | Gate-bypass protections still effective | **done** — 7 vectors re-tested |
 | "Wired" cannot be satisfied by a no-op | **done** — pre-existing hole, found by self-audit and fixed (§8b) |
+| The deploy gate cannot be neutralised by `echo` | **done** — production-path bypass, found and fixed (§8c) |
 | Regression and mutation tests pass | **done** — mutants caught in both directions |
 | Coverage thresholds enforced | **done** — 90/80/90, untouched |
 | Documentation accurate | **done** — four corrections, layered preamble, two drifted counts re-measured (§5c) |
