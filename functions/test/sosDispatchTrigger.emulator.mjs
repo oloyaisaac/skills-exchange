@@ -113,7 +113,11 @@ beforeEach(async () => {
   // numbers still receive the alert.
   await db.collection("users").doc("worker_1").set({ fullName: "Provider" });
   process.env.SOS_DISPATCH_NUMBERS = "+256700111222,+256700333444";
-  process.env.AFRICASTALKING_API_KEY = "test-key";
+  // `loadSmsConfig` refuses an api key shorter than 16 characters (`sms.ts:36`). A 8-character
+  // placeholder made the config null, so `sendSmsAlert` returned false before touching the fake
+  // transport and the "delivered" case recorded FAILED. The length is part of the contract, so the
+  // fixture has to satisfy it rather than the check being relaxed for tests.
+  process.env.AFRICASTALKING_API_KEY = "test-key-0000000000";
   process.env.AFRICASTALKING_USERNAME = "test-user";
 });
 
