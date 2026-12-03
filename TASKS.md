@@ -638,11 +638,11 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-006 | HIGH | R14 | Make the build portable | - | VERIFICATION_PENDING |
 | REM-007 | HIGH | R14 | Restore release signing and hardening | REM-001; REM-006 | IN_PROGRESS |
 | REM-011 | HIGH | R07 | Remove and rotate the committed SMS/OTP key | - | IN_PROGRESS |
-| REM-012 | HIGH | R07 | Remove duplicate SOS rules | REM-010 | VERIFICATION_PENDING |
+| REM-012 | HIGH | R07 | Remove duplicate SOS rules | REM-010 | DONE |
 | REM-013 | HIGH | R07 | Make notifications and transactions server-only | REM-010 | DONE |
 | REM-014 | HIGH | R07 | Bind Storage writes to stored job ownership | REM-010 | VERIFICATION_PENDING |
-| REM-015 | HIGH | R07 | Scope quote reads | REM-010 | VERIFICATION_PENDING |
-| REM-016 | HIGH | R07 | Fix app backup configuration | - | VERIFICATION_PENDING |
+| REM-015 | HIGH | R07 | Scope quote reads | REM-010 | DONE |
+| REM-016 | HIGH | R07 | Fix app backup configuration | - | DONE |
 | REM-017 | HIGH | R07 | Enforce App Check and rate limits | REM-011; REM-022 | IN_PROGRESS |
 | REM-023 | HIGH | R06 | Provision admin claims and gate the admin UI | REM-022 | IN_PROGRESS |
 | REM-024 | HIGH | R06 | Add re-authentication and token revocation | REM-022 | DONE |
