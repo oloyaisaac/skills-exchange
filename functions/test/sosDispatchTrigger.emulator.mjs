@@ -220,6 +220,19 @@ test("the backup contact the app collects actually receives the SMS", async () =
     backupContactPhone: "+256700999888",
   });
   process.env.SOS_DISPATCH_NUMBERS = "";
+  // Without a fake transport this test hit the real Africa's Talking endpoint and failed with
+  // `provider status 415` -- which is itself the proof the test is honest: it exercises the actual
+  // send path rather than something that merely looks like one.
+  // Capture the numbers the SENDER is actually asked to dial, rather than trusting the incident
+  // document: the bug this test exists for produced a correct-looking document about the wrong
+  // field, so an assertion on `dispatch` alone would have missed it.
+  // The transport signature is `(url, body, headers)` -- the numbers live in `body.to`, not in the
+  // first argument. Capturing the wrong argument would make the assertion pass or fail for reasons
+  // unrelated to the fix.
+  setSmsTransportForTests(async (_url, body) => {
+    sentTo.push(...(body.to ?? []));
+    return { status: 200, data: { SMSMessageData: { Recipients: [{ status: "Success" }] } } };
+  });
 
   const ref = await raise("sos_backup_contact", incident({ jobId: "job_backup_contact" }));
   const dispatch = await readDispatch(ref);
