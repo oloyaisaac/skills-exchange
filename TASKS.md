@@ -676,7 +676,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-033 | MEDIUM | R05 | Remove or implement non-functional payment channels | REM-026 | DONE |
 | REM-038 | MEDIUM | R10 | Add SOS throttling, dedup and admin audit | REM-034; REM-023 | VERIFICATION_PENDING — 3/hr throttle + 10-min dedup + append-only `admin_audit` per admin action; 7/7 mutants killed, 642 backend tests, 97 rules tests; rules test written but not executed (no emulator here), nothing deployed |
 | REM-039 | MEDIUM | R10 | Strengthen guarantor and identity checks | - | DONE |
-| REM-040 | MEDIUM | R10 | Make admin escalation reachable | REM-023; REM-035 | NOT_STARTED |
+| REM-040 | MEDIUM | R10 | Make admin escalation reachable | REM-023; REM-035 | VERIFICATION_PENDING |
 | REM-044 | MEDIUM | R09 | Add consent records, processor disclosure and DSAR workflow | - | DONE |
 | REM-045 | MEDIUM | R09 | Minimise and mask NIN data | REM-041 | DONE |
 | REM-048 | MEDIUM | R04 | Remove destructive fallback and define dual-write conflict rules | REM-046 | DONE |

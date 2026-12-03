@@ -44,9 +44,11 @@ test("sos: no recipients is stated plainly, with the fix", () => {
   assert.match(description.message, /No SMS was sent/i);
   assert.match(description.message, /call the police/i);
   assert.equal(description.adviseDirectCall, true);
-  // The app has no emergency-contact control and nothing writes `emergencyContactPhone`, so the old
-  // "add an emergency contact in your profile" sentence pointed at a screen that does not exist.
-  assert.doesNotMatch(description.message, /in your profile/i);
+  // REM-040: the message must not claim a control is missing when one exists under another name.
+  // `ProfileSettingsSheet` collects a backup contact and `saveUserIdentityToServer` mirrors it, so
+  // the wording names the real field. It still must not imply help is coming.
+  assert.match(description.message, /backup contact/i);
+  assert.doesNotMatch(description.message, /on the way|help is coming|delivered/i);
 });
 
 test("sos: a failed dispatch never reads as success", () => {
