@@ -10,7 +10,8 @@
     "start": "npm run shell",
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
-    "test:handlers": "node --test test/handlers.emulator.mjs"
+    "test:handlers": "node --test test/handlers.emulator.mjs",
+    "test:sos": "node --test test/sosDispatchTrigger.emulator.mjs"
   },
   "engines": {
     "node": "22"

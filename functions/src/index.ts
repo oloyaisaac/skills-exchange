@@ -2073,7 +2073,7 @@ export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRIC
 /**
  * MODULE 4: AFRICA'S TALKING / TWILIO SMS INTEGRATION UTILITY
  */
-const smsTransport: SmsTransport = async (url, body, headers) => {
+const defaultSmsTransport: SmsTransport = async (url, body, headers) => {
   const response = await axios.post(url, body, {
     headers,
     timeout: 15000,
@@ -2081,6 +2081,25 @@ const smsTransport: SmsTransport = async (url, body, headers) => {
   });
   return { status: response.status, data: response.data };
 };
+
+/**
+ * REM-034: the seam between the SOS trigger and the SMS provider.
+ *
+ * `onSosIncidentCreated` decides whether to page a human and then must report what actually
+ * happened. That decision is untestable while the only transport is a module-level const that dials
+ * Africa's Talking: the Firestore emulator can run the trigger, but it cannot make a real provider
+ * fail on request, so the `FAILED` branch had no test and the story stayed pending on it.
+ *
+ * The seam is a single ASSIGNMENT rather than an injection through every caller, because the
+ * transport is read at send time and the trigger has no construction point of its own. Tests set it
+ * and restore it in `afterEach`; production never touches it, so the default is the real dialer.
+ */
+let smsTransport: SmsTransport = defaultSmsTransport;
+
+/** Test-only override for the SMS transport. Pass `null` to restore the real dialer. */
+export function setSmsTransportForTests(transport: SmsTransport | null): void {
+  smsTransport = transport ?? defaultSmsTransport;
+}
 
 /**
  * REM-034: deliver a real SMS. Returns false — and never claims delivery — when the provider is
@@ -2107,9 +2126,23 @@ async function sendSmsAlert(phoneNumber: string, message: string): Promise<boole
  * raised, and push to the dispatch topic. Delivery is attempted once per incident; the outcome is
  * recorded on the incident so the admin queue can see what actually happened.
  */
-export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRICA_TALKING_SECRETS }).firestore
-  .document("sosIncidents/{incidentId}")
-  .onCreate(async (snapshot) => {
+/**
+ * REM-034: the dispatch body, exported so the trigger and its tests share one implementation.
+ *
+ * A Firestore `onCreate` handler is not directly invocable in a unit test: it takes a
+ * DocumentSnapshot delivered by the runtime, and `firebase-functions-test`'s wrapper fails on a
+ * plain DocumentReference ("Cannot read properties of undefined (reading 'eventType')"). Rather
+ * than synthesise a snapshot shape the runtime does not use — which would test the fixture, not
+ * the trigger — the logic lives here behind a tiny interface, and the trigger below is a
+ * one-statement adapter. The test calls `dispatchSosIncident` with a real emulator document.
+ */
+export interface SosIncidentRef {
+  id: string;
+  data(): Record<string, unknown> | undefined;
+  set(value: Record<string, unknown>, options?: { merge?: boolean } | unknown): Promise<unknown>;
+}
+
+export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<void> {
     const data = (snapshot.data() || {}) as Record<string, unknown>;
     if (!planSosDispatch(data).shouldDispatch) return;
 
@@ -2132,7 +2165,7 @@ export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secret
       if (!rate.allowed) {
         // Recorded on the incident so the admin queue can tell a throttled raise from a quiet one,
         // and so the person who pressed the button is not left believing help is coming.
-        await snapshot.ref.set(
+        await snapshot.set(
           { dispatch: { suppressed: "THROTTLED", attemptedAt: now, status: "SUPPRESSED" } },
           { merge: true }
         );
@@ -2157,7 +2190,7 @@ export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secret
         .map((doc) => doc.data() as { jobId?: unknown; status?: unknown; raisedAt?: unknown })
         .find((candidate) => isDuplicateSos(candidate, { jobId: jobIdForDedup, now }).duplicate);
       if (earlier) {
-        await snapshot.ref.set(
+        await snapshot.set(
           { dispatch: { suppressed: "DUPLICATE", attemptedAt: now, status: "SUPPRESSED" } },
           { merge: true }
         );
@@ -2197,7 +2230,7 @@ export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secret
       if (await sendSmsAlert(phone, message)) delivered += 1;
     }
 
-    await snapshot.ref.set(
+    await snapshot.set(
       {
         dispatch: {
           attemptedAt: Date.now(),
@@ -2221,6 +2254,16 @@ export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secret
     } catch (error) {
       console.error("SOS push failed", scrubForLog((error as Error).message));
     }
+}
+
+export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRICA_TALKING_SECRETS }).firestore
+  .document("sosIncidents/{incidentId}")
+  .onCreate(async (snapshot) => {
+    await dispatchSosIncident({
+      id: snapshot.id,
+      data: () => snapshot.data() as Record<string, unknown> | undefined,
+      set: (value, options) => snapshot.ref.set(value, (options ?? {}) as { merge?: boolean }),
+    });
   });
 
 /**
