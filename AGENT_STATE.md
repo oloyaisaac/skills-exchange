@@ -34,6 +34,16 @@
 - Regression protection re-proved AFTER the move: guarantor reuse 5/6 fail, safety metrics 4/7 fail,
   KYC queue 3/6 fail when the original defects are restored. Refund history stays BLOCKED.
 
+- **The PR was CONFLICTING and produced no CI run at all.** The branch was cut from `b578764`, whose
+  content equals `2098b7d` but which is not its ancestor (`2098b7d` is a squash), so the merge ref
+  could not be built and `pull_request` workflows never triggered. A merge resolved it, and that
+  merge exposed three defects: the `git mv` renames were undone so all 19 callable tests ran TWICE
+  (719, caught only by running `npm test`); a retargeted doc row was skipped silently by
+  `if (!suite) continue`, so a corrupted 999 passed; and my own CI pin of 681 was wrong because the
+  flake step greps `npm test` (700), not `test:coverage` (681). All three fixed and each fix proved
+  by making the guard fail on purpose.
+
+
 ## 2026-11-24 (R15c-3) - REGRESSION TEST HARDENING: FOUR FIXES NOW HAVE TESTS THAT CAN FAIL
 
 - The verification report left one substantive gap: fixes 2-5 were in the source but a REGRESSION

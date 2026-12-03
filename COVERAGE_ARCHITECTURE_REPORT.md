@@ -1,7 +1,7 @@
 # Coverage Architecture Report — R15c-5
 
 **Branch:** `arena/15535ed2-skills-exchange`
-**Base:** `origin/main` @ `2098b7d`
+**Base:** `origin/main` @ `2098b7d` (branch merged up to `main` so the PR is mergeable)
 **Date:** 2026-11-24
 **Result:** coverage gate **green** — 98.47% line / 90.49% branch / 98.12% function, exit 0, thresholds unchanged at 90/80/90, no exclusions.
 
@@ -170,9 +170,37 @@ Firestore index guard: 11 claim-rule cases plus the full rule set, green.
 3. **`index.ts` is a 6,419-line entry point.** Structure, not coverage, is its real problem; extracting
    `applyRefundEffect` (which would also unblock §11.1) is the natural next step and is out of scope.
 4. **`check_lint_report` cannot pass here** — no JVM/Android SDK.
-5. **CI not yet run on this change** — the PR is the point at which CI verifies the new pins.
+5. **CI has not yet run on this change.** The first push produced no CI run at all because the PR was
+   `CONFLICTING` (see §12). After the merge the workflows should trigger; that run is the outstanding
+   evidence, and this report does not claim a CI pass until it is observed.
 
-## 12. Git status
+## 12. The merge with `main`, and three defects it exposed
+
+The branch was cut from `b578764`, whose *content* equals `2098b7d` but which is **not an ancestor**
+of it (`2098b7d` is a squash). GitHub therefore reported the PR as `CONFLICTING`, and `pull_request`
+workflows do not run when the merge ref cannot be built — no CI was triggered at all. A merge (not a
+force-push) resolved it. All three defects below were found by that merge, not by the design.
+
+**Defect 1 — duplicated tests (719 instead of 700).** `git mv` had recorded the three files as
+*renames*; merging `main`, where they still exist at the old paths, restored the old paths **and**
+kept the new ones. `npm test` ran all 19 callable tests twice: `# tests 719`. Caught by running
+`npm test` after the merge rather than assuming it. Fixed by removing the `test/` copies.
+
+**Defect 2 — a doc check that checked nothing.** Retargeting the `Backend coverage floor` row in
+`check_suite_counts` to a suite name that does not exist made the loop hit `if (!suite) continue` and
+skip the row silently: a corrupted `999` passed. Fixed twice over — the row now names a real suite
+and is scoped with `from: "functions/test"`, and a row naming an unknown suite is now an **error**.
+Proved by corrupting the row: `"Backend coverage floor" is quoted as 999 tests but the suite holds 681`.
+
+**Defect 3 — a wrong pin I introduced myself.** I had pinned CI's flake step to `681`. That step runs
+`npm test`, which is **700** (681 core + 19 callables); only `test:coverage` is 681. The guard caught
+it, and the guard's model was corrected too: `Backend unit (node:test)` now counts both directories
+(`dirs`), while the coverage row counts only `functions/test` (`from`).
+
+The count pinning is what caught the duplication — `706 ≠ 700` and `687 ≠ 681` — so the guards are
+load-bearing rather than decorative.
+
+## 13. Git status
 
 Branch `arena/15535ed2-skills-exchange`, based on `origin/main` `2098b7d`. Reports
 `COVERAGE_REPAIR_REPORT.md` and `POST_MERGE_VERIFICATION_REPORT.md` preserved; both indexed in
