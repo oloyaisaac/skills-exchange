@@ -212,20 +212,51 @@ export function ciGates(scripts) {
 }
 
 /**
+ * The executable part of one shell line: a leading comment removed, and a trailing comment removed.
+ *
+ * R16-5: `echo "never"; # npm run test:callables` is not an invocation. The previous version only
+ * skipped lines that STARTED with `#`, so a gate named after a command separator in a comment counted
+ * as running — the same class of defect as C1 (text matching a gate that does not execute), just one
+ * layer in. The adversarial suite's C13 case found it.
+ *
+ * The scan is quote-aware because `#` inside `'...'`, `"..."` or `${{ '...' }}` is data, not a comment,
+ * and a `#` that does not start a word (`echo a#b`, `--config x#y`) is not a comment either.
+ */
+function shellCode(line) {
+  let quote = null;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quote !== null) {
+      if (char === "\\") index += 1;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'" || char === "`") {
+      quote = char;
+      continue;
+    }
+    if (char === "#" && (index === 0 || /\s/.test(line[index - 1]))) {
+      return line.slice(0, index).trim();
+    }
+  }
+  return line.trim();
+}
+
+/**
  * True when a `run:` body actually invokes `command`.
  *
  * Line-based, on purpose. A gate invocation lives on one line in every real workflow (a line
  * continuation before `npm` would be exotic and is caught as "not found"), while shell *comments*
- * must not satisfy the check. The previous implementation searched the whole file's text, so
- * `# npm run test:callables` counted as a gate — that is exactly the C1 defect.
+ * must not satisfy the check — including a comment that follows a command separator on the same line,
+ * which is why the line is reduced to its executable part first.
  */
 function invokes(command) {
   return (body) =>
     String(body)
       .split("\n")
       .some((line) => {
-        const code = line.trim();
-        if (code.startsWith("#")) return false;
+        const code = shellCode(line);
+        if (code === "") return false;
         // The command must appear as a whole token: `npm test` must not be satisfied by `npm tests`.
         const at = code.indexOf(command);
         if (at === -1) return false;
@@ -768,6 +799,29 @@ function selftest() {
       "CI never runs `npm run test:callables`",
     );
 
+    // 12b. The command is commented out on its own line while the step still looks live. This is the
+    //      shape the adversarial suite's C13 found: the old `invokes()` skipped only lines that STARTED
+    //      with `#`, so `echo x; # npm run test:callables` counted as an invocation. The gate must be
+    //      reported as never run, not as present.
+    expectFail(
+      "12b callable command commented out inside a live step",
+      () =>
+        rewriteCi((lines) => {
+          const range = stepRange(lines, "Callable regression suite");
+          if (range === null) {
+            failures.push("fixture: no callable step to comment out");
+            return null;
+          }
+          for (let i = range.start; i < range.end; i += 1) {
+            if (lines[i].includes("npm run test:callables")) {
+              lines[i] = lines[i].replace("npm run test:callables", 'echo skipped; # npm run test:callables');
+            }
+          }
+          return lines;
+        }),
+      "CI never runs `npm run test:callables`",
+    );
+
     // 13. The step is present but disabled: written down is not executed.
     expectFail(
       "13 callable step disabled with if: false",
@@ -941,17 +995,26 @@ function selftest() {
   }
 }
 
-if (process.argv.includes("--selftest")) {
+// R16-5: the checks below run only when this file IS the program.
+//
+// `check_ci_integrity.mjs` imports `auditWorkflow` to attack the gate layer directly, and before this
+// guard existed that import also executed the whole registration sweep and printed its verdict — a
+// library that cannot be imported without side effects is a library no other guard can safely use.
+const invokedDirectly = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (invokedDirectly && process.argv.includes("--selftest")) {
   selftest();
   process.exit(0);
 }
 
-const found = problems(root);
-if (found.length > 0) {
-  console.error("Test-registration guard FAILED:");
-  for (const message of found) console.error(`  - ${message}`);
-  process.exit(1);
+if (invokedDirectly) {
+  const found = problems(root);
+  if (found.length > 0) {
+    console.error("Test-registration guard FAILED:");
+    for (const message of found) console.error(`  - ${message}`);
+    process.exit(1);
+  }
+  console.log(
+    "Test-registration guard passed: every test file at any depth has a registered owner, no file is duplicated between suites, every suite runs within its declared scope, coverage measures the pure-core set it runs, helper directories hold only imported helpers, and CI runs every registered gate in an enabled, blocking step.",
+  );
 }
-console.log(
-  "Test-registration guard passed: every test file at any depth has a registered owner, no file is duplicated between suites, every suite runs within its declared scope, coverage measures the pure-core set it runs, helper directories hold only imported helpers, and CI runs every registered gate in an enabled, blocking step.",
-);

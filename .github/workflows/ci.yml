@@ -402,6 +402,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      # R16-5: the workflow reader this job's CI-integrity guards share is backed by `yaml` (root
+      # package.json, pinned by package-lock.json). One package, no transitive dependencies, cached by
+      # setup-node's npm cache. Before this the job installed nothing; it does now because the alternative
+      # was keeping a hand-written YAML reader that refused valid workflows — measured, see
+      # scripts/lib/workflow_structure.mjs.
+      - run: npm ci --ignore-scripts
       - run: node scripts/check_doc_links.mjs
       - run: node scripts/check_document_map.mjs
       - run: node scripts/check_traceability.mjs
@@ -426,6 +432,15 @@ jobs:
       - run: node scripts/check_workflow_structure.mjs
       - run: node scripts/check_test_registration.mjs --selftest
       - run: node scripts/check_test_registration.mjs
+      # R16-5: the architecture gets attacked as a whole, not guard by guard. Each guard's own selftest
+      # proves it refuses its defect; none proved the composition — that a workflow GitHub would not run
+      # cannot be read as one where every gate is present. That is exactly what failed in PR #177
+      # (`if: false` read as present) and in the PR #178 review (duplicate keys read as last-value-wins).
+      # The suite prints its own counts on every run; it is 20 valid-YAML/Actions positives, 35 malformed
+      # negatives and 17 gate attacks, plus a differential against a reference YAML implementation over
+      # every workflow and a mutation corpus, asserting the dangerous asymmetry (we accept, the reference
+      # refuses) is zero.
+      - run: node scripts/check_ci_integrity.mjs
       # R16-1: the suite-count pins had never had a negative test, so their correctness had only ever
       # been observed on a tree that happened to be right.
       - run: node scripts/check_suite_counts.mjs --selftest

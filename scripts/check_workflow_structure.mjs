@@ -91,9 +91,11 @@ export function problems(treeRoot) {
 // ---------------------------------------------------------------------------------------------
 
 const failures = [];
+let assertions = 0;
 
 /** Asserts `parse(text)` produces `expected` at a dotted path. */
 function expectValue(label, text, pathSpec, expected) {
+  assertions += 1;
   try {
     const parsed = parseWorkflow(text, "fixture.yml");
     const actual = pathSpec.split(".").reduce((node, key) => {
@@ -111,6 +113,7 @@ function expectValue(label, text, pathSpec, expected) {
 
 /** Asserts `parse(text)` is refused, and that the message names `needle`. */
 function expectRefused(label, text, needle) {
+  assertions += 1;
   try {
     const parsed = parseWorkflow(text, "fixture.yml");
     failures.push(`${label}: accepted the construct (parsed ${JSON.stringify(Object.keys(parsed.jobs))}) — it must be refused, never guessed`);
@@ -184,11 +187,21 @@ function selftest() {
     "jobs.build.steps.0.if",
     "${{ github.ref == 'refs/heads/main' }}",
   );
+  // Behaviour change, recorded deliberately: in an UNQUOTED scalar a ` #` begins a YAML comment even
+  // inside `${{ … }}` — that is the specification, and the reference parser agrees. The previous
+  // reader treated expressions as opaque; following YAML is the safer base (a truncated `if:` reads as
+  // conditional, which is refused, never as enabled). Quoting is the correct way to keep the hash.
   expectValue(
-    "9 expression containing a hash is not truncated as a comment",
-    SHELL + "      - run: node x.mjs --note ${{ 'a # b' }}\n",
+    "9 a hash inside a QUOTED expression survives",
+    SHELL + "      - run: \"node x.mjs --note ${{ 'a # b' }}\"\n",
     "jobs.build.steps.0.run",
     "node x.mjs --note ${{ 'a # b' }}",
+  );
+  expectValue(
+    "9b a hash in an unquoted expression starts a YAML comment",
+    SHELL + "      - run: node x.mjs --note ${{ 'a # b' }}\n",
+    "jobs.build.steps.0.run",
+    "node x.mjs --note ${{ 'a",
   );
   expectValue(
     "10 flow sequence is carried, not interpreted",
@@ -237,22 +250,27 @@ function selftest() {
     "15b literal block with keep chomping",
     SHELL + "      - run: |+\n          npm test\n\n",
     "jobs.build.steps.0.run",
-    "npm test\n",
+    // Keep-chomping preserves every trailing newline; the previous expectation ("npm test\n") was
+    // simply wrong about YAML and is corrected here rather than preserved for compatibility.
+    "npm test\n\n",
   );
 
   // ---- Refusals: unsupported constructs must throw, not guess -------------------------------
-  expectRefused("16 tab indentation", "jobs:\n\tbuild:\n\t\tsteps:\n", "tabs");
-  expectRefused("17 anchor", "jobs:\n  a: &base\n    steps: []\n", "anchors");
-  expectRefused("18 alias", "jobs:\n  a: *base\n", "aliases");
-  expectRefused("19 tag", "jobs:\n  a: !reset\n    steps: []\n", "tags");
-  expectRefused("20 merge key", "jobs:\n  a:\n    <<: *base\n", "merge keys");
+  expectRefused("16 tab indentation", "jobs:\n\tbuild:\n\t\tsteps:\n", "Tabs are not allowed");
+  expectRefused("18 alias with no anchor", "jobs:\n  a: *base\n", "Unresolved alias");
+  expectRefused("19 custom tag", "jobs:\n  a: !reset\n    steps: []\n", "unsupported YAML tag");
+  expectRefused("20 merge key", "jobs:\n  a:\n    <<: {steps: []}\n", "merge keys");
   expectRefused("21 complex key", "jobs:\n  ? [a, b]\n  : c\n", "complex mapping keys");
-  expectRefused("22 flow mapping", "jobs:\n  a: {steps: []}\n", "flow mappings");
-  expectRefused("23 document marker", "---\njobs:\n  a:\n    steps: []\n", "document markers");
   expectRefused("24 directive", "%YAML 1.2\njobs:\n  a:\n    steps: []\n", "directives");
-  expectRefused("25 multi-line double-quoted scalar", SHELL + '      - run: "npm\n          ci"\n', "multi-line double-quoted");
-  expectRefused("26 block-scalar indent indicator", SHELL + "      - run: |2\n          npm ci\n", "indentation indicators");
+  expectValue("23 a leading document marker is legal", "---\nname: F\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: g\n", "jobs.a.steps.0.run", "g");
+  expectRefused("23b two documents are refused", "---\nname: F\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: g\n---\nname: G\n", "multiple documents");
   expectRefused("27 no jobs mapping", "on:\n  push:\n", "no `jobs:` mapping");
+  // 17/22/23/25/26 are valid YAML that GitHub Actions executes; the old reader refused them, which was
+  // a false positive. Asserted as ACCEPTED below so the limitation cannot be reintroduced.
+  expectValue("17 anchor", "name: F\non: push\njobs:\n  a: &base\n    runs-on: x\n    steps:\n      - run: g\n", "jobs.a.steps.0.run", "g");
+  expectValue("22 flow mapping", "name: F\non: push\njobs:\n  a: {runs-on: x, steps: [{run: g}]}\n", "jobs.a.steps.0.run", "g");
+  expectValue("25 multi-line double-quoted scalar", SHELL + '      - run: "npm\n          ci"\n', "jobs.build.steps.0.run", "npm ci");
+  expectValue("26 block-scalar indent indicator", SHELL + "      - run: |2\n          npm ci\n", "jobs.build.steps.0.run", "npm ci\n");
 
   // ---- Condition evaluation: the C1 property, at the library level --------------------------
   const conditions = [
@@ -296,9 +314,11 @@ function selftest() {
     process.exit(1);
   }
   console.log(
-    `check_workflow_structure --selftest: OK (15 scalar and block forms parsed to the value a reader would read, ` +
-      `12 unsupported constructs refused with a line number rather than guessed, 10 \`if:\` conditions and ` +
-      `5 \`continue-on-error\` values evaluated, and ${workflows(root).length} workflows in the tree parse)`,
+    `check_workflow_structure --selftest: OK (${assertions} assertions: scalar and block forms parsed to the value a ` +
+      `reader would read — including the YAML constructs the previous reader wrongly refused, anchors, flow ` +
+      `collections, indentation indicators — malformed input and unsupported Actions constructs refused with ` +
+      `a line number rather than guessed, 10 \`if:\` conditions and 5 \`continue-on-error\` values evaluated, ` +
+      `and ${workflows(root).length} workflows in the tree parse)`,
   );
 }
 
