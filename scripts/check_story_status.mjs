@@ -85,6 +85,16 @@ export function auditStories(stories) {
       problems.push(`${id}: IN_PROGRESS without a verification_note recording what is done and what is not`);
     }
 
+    // R15c: the inverse of the DISQUALIFYING rule. A note that OPENS with "evidence:" is asserting a
+    // finding; a story that says UNVERIFIED is asserting the opposite. Both can be honest on their own
+    // and cannot both be true, so the phrase and the status have to agree in this direction too --
+    // otherwise a reader skimming notes sees "evidence:" and concludes the row is settled.
+    if (story.status === "UNVERIFIED" && /^\s*evidence:/i.test(note)) {
+      problems.push(
+        `${id}: UNVERIFIED but the note opens with 'evidence:' — a story that is not claimed cannot present evidence as if it were`,
+      );
+    }
+
     if (story.status === "UNVERIFIED" && note.length === 0) {
       problems.push(`${id}: UNVERIFIED without a verification_note explaining what is not claimed`);
     }
@@ -135,6 +145,10 @@ function selftest() {
     [{ id: "B-4", status: "DONE", verification_note: "evidence: done" }, "not a record"],
     [{ id: "B-5", status: "UNVERIFIED" }, "without a verification_note"],
     [{ id: "B-8", status: "IN_PROGRESS" }, "IN_PROGRESS without a verification_note"],
+    [
+      { id: "B-10", status: "UNVERIFIED", verification_note: "evidence: " + "x".repeat(60) },
+      "UNVERIFIED but the note opens with 'evidence:'",
+    ],
     [
       // PARTIAL only disqualifies where it OPENS the note -- anchored that way because bare PARTIAL
       // matched real evidence about "a partial counter" and "a partial failure". So the fixture puts it
