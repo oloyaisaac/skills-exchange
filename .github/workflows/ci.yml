@@ -440,7 +440,13 @@ jobs:
       # negatives and 17 gate attacks, plus a differential against a reference YAML implementation over
       # every workflow and a mutation corpus, asserting the dangerous asymmetry (we accept, the reference
       # refuses) is zero.
-      - run: node scripts/check_ci_integrity.mjs
+      #
+      # R16-6 (review F1): `--require-differential` makes a missing reference parser a FAILURE here.
+      # This job runs `npm ci` above, so the reference is always present; the flag exists because the
+      # first version of this suite resolved `yaml` only from `functions/node_modules` — which this job
+      # never installs — and so reported SKIPPED on every CI run while the comment above claimed the
+      # differential was active. A skip that is permanent is a protection that does not exist.
+      - run: node scripts/check_ci_integrity.mjs --require-differential
       # R16-1: the suite-count pins had never had a negative test, so their correctness had only ever
       # been observed on a tree that happened to be right.
       - run: node scripts/check_suite_counts.mjs --selftest

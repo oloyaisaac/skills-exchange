@@ -144,6 +144,34 @@ export function auditWiring({ workflowText, liveText, guards, sources, exists, s
     }
   }
 
+  // Direction 1b: a guard that declares a REQUIRED invocation flag must be invoked WITH it.
+  //
+  // R16-6 (post-merge self-audit). Direction 1 proves a guard runs; it does not prove it runs in the
+  // mode that makes it strict. `check_ci_integrity.mjs` is the case that found this: CI invoked it, but
+  // dropping `--require-differential` from the workflow silently restored the exact defect this
+  // remediation fixed — the differential going back to an always-SKIPPED no-op — and every guard here
+  // still passed. The requirement is declared in the guard itself (a `REQUIRED-FLAG:` line in its
+  // source) so there is one place to change and no second list to drift.
+  for (const guard of guards) {
+    const source = sources[guard] ?? "";
+    // Only a declaration at the start of a line counts, and only outside a string literal: the
+    // selftest fixtures below contain the words `REQUIRED-FLAG: --strict-mode` inside quotes, which
+    // must not be mistaken for a real declaration on this file itself.
+    const declared = /^[ \t]*\/\/\s*REQUIRED-FLAG:\s*(--[\w-]+)/m.exec(source) ??
+      /^[ \t]*\*\s*REQUIRED-FLAG:\s*(--[\w-]+)/m.exec(source);
+    if (!declared) continue;
+    const flag = declared[1];
+    const name = guard.split("/").pop();
+    const escapes = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const withFlag = new RegExp(`${escapes}\\s+${flag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+    if (!withFlag.test(invokedText)) {
+      problems.push(
+        `${guard} declares REQUIRED-FLAG ${flag} but no workflow invokes it with that flag. The guard ` +
+          `would run in its permissive mode, which looks identical to a wired-up, strict check.`,
+      );
+    }
+  }
+
   // Direction 2: a guard that ships a selftest must have that selftest run by a workflow.
   //
   // Directions 1 and 3 only prove the guard is invoked. Its selftest is the only evidence that it can
@@ -221,6 +249,27 @@ function selftest() {
     throw new Error("selftest: a guard without a selftest was refused");
   }
 
+  // 2c. R16-6: a guard that declares a required flag must be invoked WITH it. Without this direction,
+  //     dropping the flag from CI silently returned check_ci_integrity to its permissive mode while
+  //     every other guard stayed green -- the exact regression the flag exists to prevent.
+  const declaresFlag = {
+    ...base,
+    sources: { "scripts/check_a.mjs": "// REQUIRED-FLAG: --strict-mode\nprocess.exit(0)" },
+    workflowText: "node scripts/check_a.mjs",
+  };
+  const flagProblems = auditWiring(declaresFlag);
+  if (!flagProblems.some((p) => p.includes("REQUIRED-FLAG"))) {
+    throw new Error("selftest: a guard invoked without its required flag was not refused");
+  }
+  const flagHonoured = {
+    ...base,
+    sources: { "scripts/check_a.mjs": "// REQUIRED-FLAG: --strict-mode\nprocess.exit(0)" },
+    workflowText: "node scripts/check_a.mjs --strict-mode",
+  };
+  if (auditWiring(flagHonoured).length !== 0) {
+    throw new Error("selftest: a guard invoked WITH its required flag was refused");
+  }
+
   // 3. a reference that does not resolve
   const missing = {
     ...base,
@@ -237,7 +286,8 @@ function selftest() {
   }
 
   console.log(
-    `check_guard_wiring --selftest: OK (an uninvoked guard, a guard whose selftest never runs, a ` +
+    `check_guard_wiring --selftest: OK (an uninvoked guard, a guard invoked without its declared ` +
+      `REQUIRED-FLAG, a guard whose selftest never runs, a ` +
       `missing reference and an empty scripts/ are each refused)`
   );
 }

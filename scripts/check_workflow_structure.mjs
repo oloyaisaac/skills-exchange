@@ -76,6 +76,11 @@ export function problems(treeRoot) {
       if (!hasSteps && !job.uses) {
         found.push(`${file}: job \`${id}\` has neither steps nor a reusable-workflow call — nothing runs in it`);
       }
+      // R16-6: the reader now refuses a step with neither `run:` nor `uses:` at parse time (review F3),
+      // so nothing reaching this loop can be dead in that way. The check stays as a defence in depth —
+      // if the reader ever stops enforcing it, this still fails the build rather than passing a silent
+      // hole — but it is no longer the primary detection path, and the reader's message is better
+      // (it names the step's line). Verified unreachable today; see POST_MERGE_CI_REMEDIATION_REPORT.md.
       for (const step of job.steps) {
         if (step.run === undefined && step.uses === undefined) {
           found.push(`${file}: job \`${id}\` step ${step.number} (line ${step.line}) has neither \`run:\` nor \`uses:\` — it can never do anything`);
@@ -223,9 +228,32 @@ function selftest() {
   );
   expectValue(
     "13 job-level fields are read",
-    "jobs:\n  a:\n    if: false\n    continue-on-error: true\n    steps:\n      - run: x\n",
+    // `runs-on:` is now required (review F3), so this fixture carries it — the fields under test are
+    // `if` and `continue-on-error`, and they are read exactly as before.
+    "jobs:\n  a:\n    runs-on: x\n    if: false\n    continue-on-error: true\n    steps:\n      - run: x\n",
     "jobs.a.if",
     "false",
+  );
+  expectValue(
+    "13b a job may run in a container and alongside services",
+    "jobs:\n  a:\n    runs-on: ubuntu-latest\n    container:\n      image: node:18\n    services:\n      db:\n        image: postgres:16\n    steps:\n      - run: x\n",
+    "jobs.a.steps.0.run",
+    "x",
+  );
+  expectRefused(
+    "13c a service without an image",
+    "jobs:\n  a:\n    runs-on: ubuntu-latest\n    services:\n      db:\n        env:\n          A: 1\n    steps:\n      - run: x\n",
+    "has no `image:`",
+  );
+  expectRefused(
+    "13d a step with both `uses:` and `run:`",
+    "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: a/b@v1\n        run: x\n",
+    "both `uses:` and `run:`",
+  );
+  expectRefused(
+    "13e a job with no `runs-on:`",
+    "jobs:\n  a:\n    steps:\n      - run: x\n",
+    "has no `runs-on:`",
   );
   expectValue(
     "14 a step may be a `uses:` action with `with:`",
