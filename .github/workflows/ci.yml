@@ -211,6 +211,11 @@ jobs:
           # which is the SDK's documented route for Storage rule tests and needs no token minting.
           # The Firestore emulator is still required because both rule sets dereference job documents
           # with firestore.get().
+          # REM-014: the ten Storage rule tests stay gated here. They were un-gated once, on
+          # 2026-11-24, to test the note's claim instead of inheriting it: all ten failed with
+          # `storage/unknown` and 0 skipped, i.e. the emulator still refuses every upload before any
+          # rule is consulted. The claim is re-verified rather than assumed; the gate stays because a
+          # permanently red job for something no rule can fix trains people to ignore red.
           npx firebase emulators:exec --config firebase.json --only firestore,storage \
             --project demo-skills-exchange "npm --prefix rules-test test" 2>&1 | tee "$RUNNER_TEMP/rules.log"
           grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/rules.log"
