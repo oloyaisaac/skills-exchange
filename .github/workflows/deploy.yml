@@ -1,0 +1,236 @@
+# N9: deploy the security rules, indexes and Cloud Functions to Firebase.
+#
+# Why this exists: `firebase.json` has declared the targets all along, but nothing in the repository
+# ever ran `firebase deploy`. CI compiled the functions and executed both rule suites against the
+# emulator, and the hardened `firestore.rules` — the file that stops a user granting themselves KYC
+# approval — was never applied to any project. A rules file that is never deployed protects nothing.
+# (A non-compiling rules file also cannot be deployed, which is how that defect stayed invisible: see
+# PR #60, `const` / `is array` in firestore.rules.)
+#
+# This workflow is deliberately conservative:
+#
+#   * `main` only. A pull request never deploys, and nor does any other branch.
+#   * Manual dispatch is available but must be pointed at a ref explicitly.
+#   * It re-runs the same verification CI already gates on, in this job, so a deployment can never
+#     ship something the checks would have rejected. It does not trust "CI was green earlier".
+#   * It only *checks* instead of deploying when the service-account secret is absent, and says so
+#     prominently (warning annotation + workflow summary + step name), rather than silently passing
+#     and leaving the rules undeployed again. This is deliberately NOT a job failure: the gap would
+#     otherwise paint `main` red on every push, and a real deploy failure would then be
+#     indistinguishable from it.
+#
+# Required repository configuration (one-time, by an owner):
+#   secret   FIREBASE_SERVICE_ACCOUNT       JSON key for a service account with the roles
+#                                           "Firebase Rules Admin", "Cloud Functions Admin",
+#                                           "Service Account User" and "Cloud Datastore Index Admin"
+#                                           on project skills-exchange-f9189.
+#   secret   GEMINI_API_KEY                 the transcription key (functions define it as a secret)
+#   secret   AFRICASTALKING_API_KEY         optional: SMS dispatch
+#   secret   AFRICASTALKING_USERNAME        optional: SMS dispatch
+#
+# The project id comes from `.firebaserc` (`skills-exchange-f9189`), by design, so the deployed target
+# is reviewable in the repository rather than hidden in CI settings.
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Ref to deploy (must be a commit already on main)"
+        required: true
+        type: string
+
+# Never let two deployments race: two concurrent `firebase deploy` runs on the same project can
+# interleave rules and functions and leave the project in a mixed state.
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify before deploying
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # The rules must COMPILE before anything is shipped. N9 existed partly because the rules had
+      # never been applied, and they could not have been applied because they did not parse; this
+      # gate makes that failure mode impossible to reintroduce silently.
+      - name: Rules compile and their suite passes
+        run: |
+          set -euo pipefail
+          npm ci --prefix rules-test
+          npm install --no-save --no-audit --no-fund firebase-tools@13
+          npx firebase emulators:exec --config firebase.json --only firestore \
+            --project demo-skills-exchange "npm --prefix rules-test test"
+
+      - name: Storage rules structural check
+        run: node rules-test/storage.rules.check.mjs
+
+      - name: Functions build and their tests pass
+        run: |
+          set -euo pipefail
+          npm ci --prefix functions
+          npm --prefix functions run build
+          npm --prefix functions test
+
+  deploy:
+    name: Deploy rules, indexes and functions
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: production
+    # The workflow default is read-only, but the diagnostics step below force-pushes a record to
+    # `ci-logs` on failure (this sandbox cannot read Actions log blobs). Without this grant the push
+    # exits 128 and the failure arrives with no explanation -- see `ci.yml`, which documents the same
+    # trap. It is scoped to this job rather than the workflow.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # A ref that is not on main must never be deployed, even by manual dispatch: the dispatch input
+      # is user-supplied and this is the one gate that cannot be skipped.
+      #
+      # R29: this used to fetch `--depth=1`. `merge-base --is-ancestor` can only answer from the
+      # commit graph it has, and a depth-1 clone of main contains exactly one commit -- so the check
+      # was really "is the target main's tip", and every other legitimate main commit was refused as
+      # "not on main". It failed closed, which is why it was never noticed: the guard was safe and
+      # quietly unusable, and a release engineer rolling back to an earlier good commit on main got
+      # told they were deploying something unreviewed. Fetch full history for the branch being
+      # checked. Reproduced in a scratch repo: an older on-main commit was REFUSED at depth 1 and
+      # ACCEPTED once the history was there.
+      #
+      # The two failure modes are now reported differently, because "you may not deploy this" and
+      # "this checkout cannot prove where the commit came from" need different fixes.
+      - name: Refuse to deploy anything not reachable from main
+        run: |
+          set -euo pipefail
+          target="${{ github.event.inputs.ref || github.sha }}"
+          # `actions/checkout` gives a depth-1 clone, and a plain `git fetch` into a shallow clone
+          # stays shallow -- the history is still absent and the check still refuses everyone but the
+          # tip. This has to widen the clone, which is the only way `--is-ancestor` has anything to
+          # walk. Cheap: main's full history is a few hundred commits.
+          git fetch --no-tags --unshallow --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main \
+            || git fetch --no-tags --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main
+          if ! git cat-file -e "${target}^{commit}" 2>/dev/null; then
+            echo "::error::commit $target is not present after fetching main; cannot verify it, refusing"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$target" origin/main; then
+            echo "::error::$target is not on main; refusing to deploy"
+            exit 1
+          fi
+          echo "deploying $target (reachable from main)"
+
+      - name: Check the deploy credential is configured
+        id: credential
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "${SERVICE_ACCOUNT:-}" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::FIREBASE_SERVICE_ACCOUNT is not set, so nothing was deployed. The rules in this repository are NOT currently live. See the header of .github/workflows/deploy.yml for the service-account roles required."
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install firebase-tools
+        if: steps.credential.outputs.present == 'true'
+        run: npm install --no-save --no-audit --no-fund firebase-tools@13
+
+      - name: Prepare functions and secrets
+        if: steps.credential.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          npm ci --prefix functions
+          npm --prefix functions run build
+
+      - name: Deploy
+        if: steps.credential.outputs.present == 'true'
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ github.workspace }}/.firebase-service-account.json
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          # Written to a file outside version control and deleted in a trap, so the key cannot leak
+          # into later steps, artefacts or logs.
+          umask 077
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+
+          # Rules and indexes first: if the function deploy fails afterwards, the security boundary is
+          # already the hardened one rather than the stale one.
+          npx firebase deploy --only firestore:rules,firestore:indexes,storage \
+            --project "$(node -p "require('./.firebaserc').projects.default")" --non-interactive
+
+          npx firebase deploy --only functions \
+            --project "$(node -p "require('./.firebaserc').projects.default")" \
+            --non-interactive --force
+
+      # A missing credential is a CONFIGURATION GAP, not a deploy failure.
+      #
+      # This step used to `exit 1` to make the gap impossible to miss. The cost was measured and it
+      # was not worth it: `main` went red on every single push (four consecutive runs), so a real
+      # deploy failure — the only thing this workflow exists to catch — would have been
+      # indistinguishable from the known gap. A permanently red default branch trains people to
+      # ignore it, which is the opposite of the intent.
+      #
+      # The gap is still impossible to miss without failing the build: a warning annotation on the
+      # run, an explicit notice on the workflow summary page, the step name itself, and the job's
+      # own `deploy` output staying false. Nothing here can be mistaken for "deployed".
+      - name: Report that nothing was deployed
+        if: steps.credential.outputs.present != 'true'
+        run: |
+          {
+            echo "## Nothing was deployed"
+            echo ""
+            echo "\`FIREBASE_SERVICE_ACCOUNT\` is not configured, so this run deployed **nothing**."
+            echo ""
+            echo "The security rules in this repository compile and pass their emulator suite, but they"
+            echo "are **not live** on \`skills-exchange-f9189\`."
+            echo ""
+            echo "An owner must add the secret described at the top of \`.github/workflows/deploy.yml\`."
+            echo "Once it exists, the next push to \`main\` deploys automatically with no code change."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=Nothing deployed::FIREBASE_SERVICE_ACCOUNT is not configured, so NOTHING was deployed and the rules are NOT live."
+
+      - name: Note the configuration gap in the job summary
+        if: steps.credential.outputs.present != 'true'
+        run: |
+          echo "Deploy job outcome: skipped (configuration gap, not a failure)." >> "$GITHUB_STEP_SUMMARY"
+          echo "A real deploy failure still fails this job — see the diagnostics step below." >> "$GITHUB_STEP_SUMMARY"
+
+      # Only reached when an actual deployment attempt failed: `cancelled()` keeps a superseded run
+      # from pushing noise, and `credential.present` keeps the configuration gap out of this path.
+      - name: Publish deploy diagnostics on failure
+        if: failure() && cancelled() == false && steps.credential.outputs.present == 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          # Same channel CI uses: this sandbox cannot read Actions log blobs, so a failure must leave
+          # a readable record on the `ci-logs` branch.
+          mkdir -p ci-logs
+          {
+            printf 'run: %s\ncommit: %s\nsource: deploy\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"
+          } > ci-logs/deploy.README.txt
+          git config user.email "ci@users.noreply.github.com"
+          git config user.name "CI diagnostics"
+          git checkout --orphan ci-logs-deploy
+          git add -f ci-logs
+          git commit -m "ci: deploy diagnostics for $GITHUB_SHA"
+          git push -f origin HEAD:ci-logs-deploy

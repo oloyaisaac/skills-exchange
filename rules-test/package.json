@@ -1,0 +1,19 @@
+{
+  "name": "skills-exchange-rules-test",
+  "private": true,
+  "version": "1.0.0",
+  "description": "R07/REM-014: Firestore and Storage security-rules tests against the local emulators",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "test:auth": "node --test rem022.auth.mjs"
+  },
+  "devDependencies": {
+    "@firebase/auth": "^1.10.8",
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.10.0"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.13.6"
+  }
+}

@@ -1,0 +1,1796 @@
+/**
+ * R03: handler-level tests for the money callables, executed against the Firestore emulator.
+ *
+ * These call the real exported handlers through `firebase-functions-test`, so the whole path runs:
+ * authentication context, Firestore reads, the shared release core and the documents it writes.
+ * They are run with `npm run test:handlers` under `firebase emulators:exec --only firestore`.
+ */
+const PROJECT_ID = process.env.GCLOUD_PROJECT || "demo-skills-exchange";
+process.env.GCLOUD_PROJECT = PROJECT_ID;
+process.env.GOOGLE_CLOUD_PROJECT = PROJECT_ID;
+process.env.FIREBASE_CONFIG = process.env.FIREBASE_CONFIG || JSON.stringify({ projectId: PROJECT_ID });
+process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080";
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import admin from "firebase-admin";
+import functionsTest from "firebase-functions-test";
+
+// `../lib/index.js` initialises the default admin app itself (as it does in Cloud Functions), so the
+// test must not initialise it first: doing so would raise app/duplicate-app.
+const {
+  releaseEscrowToWorker,
+  createMoMoPayout,
+  requestWalletCashout,
+  getWallet,
+  cancelWalletCashout,
+  createMoMoMaterialAdvance,
+  getMoMoPayoutStatus,
+  reconcilePayments,
+  openReconciliationCase,
+  recordReconciliationEvidenceFingerprint,
+  createMoMoCollection,
+  getMoMoCollectionStatus,
+  refundEscrow,
+  getRefundStatus,
+  resolveDispute,
+  fileReport,
+  getReportsQueue,
+  resolveReport,
+  submitRating,
+  getSosDispatchStatus,
+  getSafetyMetrics,
+  setDoorstepPin,
+  verifyDoorstepPin,
+  setWorkerAvailability,
+  publishWorkerLocation,
+  reportWorkerLocationFailure,
+  getWorkerAvailability,
+  sweepDispatchWindows,
+  acceptDispatch,
+  declineDispatch,
+} = await import("../lib/index.js");
+
+const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
+const { confirmationRevision, updateConfirmationIfUnchanged } = await import("../lib/confirmationUpdate.js");
+const { commitSuccessfulConfirmation } = await import("../lib/confirmationSuccess.js");
+
+const ft = functionsTest({ projectId: PROJECT_ID });
+
+const callable = {
+  release: ft.wrap(releaseEscrowToWorker),
+  legacyPayout: ft.wrap(createMoMoPayout),
+  cashout: ft.wrap(requestWalletCashout),
+  wallet: ft.wrap(getWallet),
+  cancelCashout: ft.wrap(cancelWalletCashout),
+  advance: ft.wrap(createMoMoMaterialAdvance),
+  payoutStatus: ft.wrap(getMoMoPayoutStatus),
+  payoutSweep: ft.wrap(reconcilePayments),
+  openCase: ft.wrap(openReconciliationCase),
+  recordFingerprint: ft.wrap(recordReconciliationEvidenceFingerprint),
+  collection: ft.wrap(createMoMoCollection),
+  collectionStatus: ft.wrap(getMoMoCollectionStatus),
+  refund: ft.wrap(refundEscrow),
+  refundStatus: ft.wrap(getRefundStatus),
+  dispute: ft.wrap(resolveDispute),
+  // R11-P2-06: the safety callables are exercised through their real handlers too, so the path that
+  // runs in production (auth context, Firestore reads and writes, the pure core) is what is tested.
+  fileReport: ft.wrap(fileReport),
+  reportsQueue: ft.wrap(getReportsQueue),
+  resolveReport: ft.wrap(resolveReport),
+  submitRating: ft.wrap(submitRating),
+  sosDispatch: ft.wrap(getSosDispatchStatus),
+  safetyMetrics: ft.wrap(getSafetyMetrics),
+  setPin: ft.wrap(setDoorstepPin),
+  verifyPin: ft.wrap(verifyDoorstepPin),
+  setAvailability: ft.wrap(setWorkerAvailability),
+  publishLocation: ft.wrap(publishWorkerLocation),
+  locationFailure: ft.wrap(reportWorkerLocationFailure),
+  availability: ft.wrap(getWorkerAvailability),
+  dispatchSweep: ft.wrap(sweepDispatchWindows),
+  accept: ft.wrap(acceptDispatch),
+  decline: ft.wrap(declineDispatch),
+};
+
+/** An ACTIVE attempt that contacted exactly `uids`, with a deadline `windowMs` from now. */
+async function seedAttempt(uids, { windowMs = 25_000, jobId = "job_dispatch", attemptNumber = 1 } = {}) {
+  await db.collection("dispatch_attempts").doc(`dispatch_${jobId}_${attemptNumber}`).set({
+    jobId,
+    attemptNumber,
+    radiusKm: 5,
+    status: "ACTIVE",
+    candidateUids: uids,
+    contactedUids: uids,
+    deadline: admin.firestore.Timestamp.fromMillis(Date.now() + windowMs),
+    createdAt: admin.firestore.Timestamp.fromMillis(Date.now() - 1000),
+    winnerUid: null,
+    failureReason: null,
+  });
+}
+
+/**
+ * MATCH-007: a job the dispatcher may act on.
+ *
+ * `dispatchEnabled: true` is explicit because the feature is opt-in per job. Coordinates are pinned
+ * because there is no district-centroid fallback.
+ */
+async function seedDispatchJob(overrides = {}) {
+  await db.collection("jobs").doc("job_dispatch").set({
+    postedByUid: "owner_1",
+    // The app's real vocabulary (JobStatus in Entities.kt). There is no "OPEN".
+    status: "POSTED",
+    dispatchEnabled: true,
+    category: "Plumbing",
+    skill: "plumbing",
+    latitude: 0.3476,
+    longitude: 32.5825,
+    createdAt: admin.firestore.Timestamp.fromMillis(Date.now() - 1000),
+    ...overrides,
+  });
+}
+
+/** An available, verified worker near the job. */
+async function seedAvailableWorker(uid, overrides = {}) {
+  await db.collection("providers").doc(uid).set({
+    id: uid,
+    name: `Worker ${uid}`,
+    category: "Plumbing",
+    skillsCsv: "plumbing",
+    isActivated: true,
+    kycStatus: "APPROVED",
+    isAvailable: true,
+    latitude: 0.3477,
+    longitude: 32.5826,
+    // The real precision-4 cell for these coordinates, not a plausible-looking string: the sweep
+    // queries `geohash in coveringCells(jobCentre, 5)`, and an invented cell means discovery finds
+    // nobody while every assertion about "no eligible workers" still passes for the wrong reason.
+    geohash: "s8p1",
+    lastLocationAt: Date.now() - 5000,
+    ...overrides,
+  });
+}
+
+/**
+ * MATCH-003: a provider row an admin or the owner could plausibly have created.
+ *
+ * `isActivated` is true because the activation gate is a precondition for going available, and
+ * `syncProviderToFirestore` writes the catalogue keys. Nothing here sets availability: that is
+ * what the callable under test is for.
+ */
+async function seedProvider(overrides = {}) {
+  await db.collection("providers").doc("worker_1").set({
+    id: "worker_1",
+    name: "Test Worker",
+    category: "Plumbing",
+    skillsCsv: "plumbing,pipes",
+    isActivated: true,
+    kycStatus: "APPROVED",
+    ...overrides,
+  });
+}
+
+/** An admin caller: the `admin` claim, exactly as `checkAdminCaller` reads it. */
+const ADMIN = { auth: { uid: "admin_1", token: { admin: true } } };
+const RESIDENT = { auth: { uid: "resident_1", token: {} } };
+const WORKER = { auth: { uid: "worker_1", token: {} } };
+const STRANGER = { auth: { uid: "stranger_1", token: {} } };
+
+const db = admin.firestore();
+
+async function seedJob(overrides = {}) {
+  await db.collection("jobs").doc("job_1").set({
+    postedByUid: "owner_1",
+    assignedProviderId: "worker_1",
+    status: "COMPLETED",
+    escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    escrowAmount: 50_000,
+    ...overrides,
+  });
+  // AUDIT-R19: seed the field the REAL client writes (`phoneNumber`, see
+  // FirebaseService.saveUserIdentity). The previous fixture seeded only `momoNumber`/`phone`, which
+  // nothing in the client writes -- so the payout lookup could be broken for every real account and
+  // the suite stayed green.
+  await db.collection("users").doc("worker_1").set({
+    phoneNumber: "+256700000000",
+  });
+}
+
+// Deleting with a plain `DocumentReference.delete()` batch instead of `db.recursiveDelete()`.
+//
+// `recursiveDelete` runs a *kindless all-descendants* query (recursive-delete.ts,
+// QueryOptions.forKindlessAllDescendants) and converts ANY stream error into
+// `code = StatusCode.UNAVAILABLE` before rethrowing. Under the Firestore emulator that query fails,
+// which surfaced as "0 deletes failed. The last delete failed with: " with code 14 for all 42 tests --
+// the suite failed in reset() and never reached a single assertion. These collections hold no
+// subcollections (grep: no `doc(...).collection(...)` in this file), so a flat delete is equivalent,
+// and it uses a BatchWrite the emulator does support.
+const RESET_COLLECTIONS = [
+  "jobs",
+  "users",
+  "momo_payouts",
+  "momo_transactions",
+  "payouts",
+  "wallet_withdrawals",
+  "wallet_entries",
+  "wallets",
+  "materialAdvances",
+  "refunds",
+  "reconciliation_cases",
+  "disputes",
+  "notifications",
+  "reports",
+  "ratings",
+  "worker_stats",
+  "sosIncidents",
+  "job_secrets",
+  // AUDIT-R31: admin_audit accumulated across tests, because this list predates R24 adding the
+  // audit trail. A test asserting "no suspension was recorded" then saw the previous test's record.
+  "admin_audit",
+  // AUDIT-R32: a revocation written by one test would refuse every later test's session.
+  "session_revocations",
+  // MATCH-003: availability state must not leak between tests, or a worker left available by one
+  // test becomes dispatchable in the next.
+  "providers",
+  // MATCH-007: every dispatch test uses the same job id and the same deterministic attempt id, so a
+  // leftover attempt both inflates candidate lists and makes "no attempt was written" unassertable.
+  // This was missing on the first run and four tests failed for exactly that reason.
+  "dispatch_attempts",
+];
+
+async function reset() {
+  for (const name of RESET_COLLECTIONS) {
+    const snap = await db.collection(name).get();
+    // Batches are capped at 500 writes, so delete in chunks rather than assuming the collections
+    // stay small.
+    for (let i = 0; i < snap.docs.length; i += 450) {
+      const batch = db.batch();
+      snap.docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
+      await batch.commit();
+    }
+  }
+}
+
+async function seedConfirmablePayment(id = "atomic-success", jobOverrides = {}, paymentOverrides = {}) {
+  await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+    momoPhoneNumber: "+256700000000", activeCollectionId: id, currency: "UGX", ...jobOverrides });
+  const ref = db.collection("momo_transactions").doc(id);
+  await ref.set({ status: "PENDING", jobId: "job_1", clientUid: "owner_1", amount: 50000,
+    currency: "UGX", providerReferenceId: "provider-1", ...paymentOverrides });
+  const snap = await ref.get();
+  return { ref, record: { transactionId: id, ...snap.data(), revision: confirmationRevision(snap.updateTime) } };
+}
+
+test("provider success and escrow lock commit together with one winner", async () => {
+  await reset();
+  const { ref, record } = await seedConfirmablePayment();
+  const results = await Promise.all(Array.from({ length: 6 }, () =>
+    commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL", successEvidenceVersion: 1, lastStatusCheckReason: "provider_confirmed" })));
+  assert.equal(results.filter(r => r.applied && r.locked).length, 1);
+  assert.equal(results.filter(r => !r.applied).length, 5);
+  const payment = await ref.get();
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(payment.get("status"), "SUCCESSFUL");
+  assert.equal(payment.get("successEvidenceVersion"), 1);
+  assert.ok(payment.get("escrowLockedAt"));
+  assert.equal(job.get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+  assert.equal(job.get("escrowLockedByTransactionId"), ref.id);
+});
+
+test("invalid or legacy jobs retain provider success without locking escrow", async () => {
+  for (const overrides of [
+    { activeCollectionId: null }, { grandTotal: 1 }, { currency: "USD" },
+    { escrowStatus: "REFUND_PENDING" }, { postedByUid: "stranger" }, { status: "CANCELLED" },
+    { laborTotal: 40000, materialsSubtotal: 10000, platformFee: 0 },
+    { escrowAmount: 50001 }, { escrowAmount: null, budget: 50001 },
+  ]) {
+    await reset();
+    const { ref, record } = await seedConfirmablePayment("atomic-success", overrides);
+    const result = await commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL" });
+    assert.equal(result.applied, true);
+    assert.equal(result.locked, false);
+    const payment = await ref.get();
+    assert.equal(payment.get("status"), "SUCCESSFUL");
+    assert.equal(payment.get("escrowLockedAt"), undefined);
+    assert.notEqual(payment.get("lastEscrowLockReason"), "locked");
+    assert.notEqual((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+  }
+});
+
+test("stale success cannot lock a job after the payment record changes", async () => {
+  await reset();
+  const { ref, record } = await seedConfirmablePayment();
+  await ref.update({ status: "FAILED" });
+  assert.deepEqual(await commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL" }), { applied: false });
+  assert.equal((await ref.get()).get("status"), "FAILED");
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "QUOTE_PENDING");
+});
+
+test("a rejected success write cannot partially lock the job", async () => {
+  await reset();
+  const { ref, record } = await seedConfirmablePayment();
+  await assert.rejects(commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL", invalid: undefined }));
+  assert.equal((await ref.get()).get("status"), "PENDING");
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "QUOTE_PENDING");
+});
+
+test("concurrent confirmation results apply at most once to the same snapshot", async () => {
+  await reset();
+  const ref = db.collection("momo_transactions").doc("race");
+  await ref.set({ status: "PENDING", jobId: "job_1", clientUid: "owner_1", amount: 50000 });
+  const snap = await ref.get();
+  const record = { transactionId: ref.id, ...snap.data(), revision: confirmationRevision(snap.updateTime) };
+  const results = await Promise.all(["SUCCESSFUL", "FAILED", "UNKNOWN", "PENDING"].map(status =>
+    updateConfirmationIfUnchanged(db, record, { status, lastStatusCheckReason: `result-${status}` })));
+  assert.equal(results.filter(Boolean).length, 1);
+  const after = await ref.get();
+  assert.equal(after.get("lastStatusCheckReason"), `result-${after.get("status")}`);
+  assert.equal(await updateConfirmationIfUnchanged(db, record, { status: "PENDING" }), false);
+});
+
+test("confirmation rejects stale binding changes even when status is unchanged", async () => {
+  await reset();
+  const ref = db.collection("momo_transactions").doc("binding");
+  await ref.set({ status: "PENDING", jobId: "job_1", amount: 50000 });
+  const snap = await ref.get();
+  const record = { transactionId: ref.id, ...snap.data(), revision: confirmationRevision(snap.updateTime) };
+  await ref.update({ amount: 1 });
+  assert.equal(await updateConfirmationIfUnchanged(db, record, { status: "SUCCESSFUL" }), false);
+  assert.equal((await ref.get()).get("status"), "PENDING");
+});
+
+test("confirmation refuses terminal records, missing revisions and missing documents", async () => {
+  await reset();
+  const ref = db.collection("momo_transactions").doc("terminal");
+  await ref.set({ status: "SUCCESSFUL", jobId: "job_1" });
+  const snap = await ref.get();
+  const record = { transactionId: ref.id, ...snap.data(), revision: confirmationRevision(snap.updateTime) };
+  assert.equal(await updateConfirmationIfUnchanged(db, record, { status: "UNKNOWN" }), false);
+  assert.equal(await updateConfirmationIfUnchanged(db, { ...record, revision: null }, { status: "UNKNOWN" }), false);
+  await ref.delete();
+  assert.equal(await updateConfirmationIfUnchanged(db, record, { status: "UNKNOWN" }), false);
+});
+
+test("concurrent collection reservations serialize on the job and preserve one record", async () => {
+  await reset();
+  await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+    momoPhoneNumber: "+256700000000" });
+  const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
+  const expected = (await db.collection("jobs").doc("job_1").get()).data();
+  const results = await Promise.all(Array.from({ length: 8 }, (_, i) =>
+    reserveCollectionTransaction(db, input, `MOMO-atomic-${i}`, `provider-${i}`, 1234, expected)));
+  assert.equal(results.filter(result => result.ok).length, 1);
+  assert.equal(results.filter(result => !result.ok && result.error.code === "duplicate_request").length, 7);
+  const records = await db.collection("momo_transactions").where("jobId", "==", "job_1").get();
+  assert.equal(records.size, 1);
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(job.get("activeCollectionId"), records.docs[0].id);
+  assert.equal(records.docs[0].get("status"), "PENDING");
+});
+
+test("reservation rolls back the job marker if creating its record fails", async () => {
+  await reset();
+  await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+    momoPhoneNumber: "+256700000000" });
+  await db.collection("momo_transactions").doc("same-id").set({ jobId: "other", status: "FAILED" });
+  const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
+  const expected = (await db.collection("jobs").doc("job_1").get()).data();
+  await assert.rejects(reserveCollectionTransaction(db, input, "same-id", "provider", 1234, expected));
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("activeCollectionId"), undefined);
+  assert.equal((await db.collection("momo_transactions").doc("same-id").get()).get("jobId"), "other");
+});
+
+test("any legacy collection blocks reservation and a wrong owner learns no reference", async () => {
+  // Historical FAILED can be an ambiguous timeout, SUCCESSFUL may lack an escrow lock,
+  // and missing or unfamiliar statuses cannot be interpreted as proof of non-payment.
+  for (const status of ["UNKNOWN", "FAILED", "SUCCESSFUL", "PENDING", "NEEDS_RECONCILIATION", "OTHER", null]) {
+    await reset();
+    await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+      momoPhoneNumber: "+256700000000" });
+    const historical = { jobId: "job_1" };
+    if (status !== null) historical.status = status;
+    await db.collection("momo_transactions").doc("legacy-record").set(historical);
+    const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
+    const expected = (await db.collection("jobs").doc("job_1").get()).data();
+    const blocked = await reserveCollectionTransaction(db, input, "new", "provider", 1234, expected);
+    assert.equal(blocked.ok, false, `status ${status}`);
+    assert.equal(blocked.error.code, "duplicate_request");
+    assert.equal(blocked.error.transactionId, "legacy-record");
+    const stranger = await reserveCollectionTransaction(db, { ...input, callerUid: "stranger" }, "other", "p2", 1234, expected);
+    assert.equal(stranger.ok, false);
+    assert.equal(stranger.error.code, "not_job_owner");
+    assert.equal((await db.collection("momo_transactions").doc("new").get()).exists, false);
+    assert.equal((await db.collection("jobs").doc("job_1").get()).get("activeCollectionId"), undefined);
+    assert.deepEqual((await db.collection("momo_transactions").doc("legacy-record").get()).data(), historical);
+  }
+  for (const marker of ["", "  ", "bad/id", 42, { invalid: true }]) {
+    await reset();
+    await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+      momoPhoneNumber: "+256700000000", activeCollectionId: marker });
+    const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
+    const expected = (await db.collection("jobs").doc("job_1").get()).data();
+    const result = await reserveCollectionTransaction(db, input, "new", "provider", 1234, expected);
+    assert.equal(result.ok, false);
+    assert.equal(result.error.code, "invalid_job_state");
+    assert.deepEqual((await db.collection("jobs").doc("job_1").get()).get("activeCollectionId"), marker);
+    assert.equal((await db.collection("momo_transactions").doc("new").get()).exists, false);
+  }
+});
+
+/**
+ * R08-P2-01: the release is only a release when the provider accepted it.
+ *
+ * This environment has no MTN sandbox credentials, so the provider path fails closed. That is the
+ * property worth testing here: the handler must refuse, leave the escrow funded and write no payout,
+ * rather than the old behaviour of marking the worker paid and queueing a document nobody read.
+ */
+test("the outbound safety gate refuses a release and nothing is marked paid", async () => {
+  await reset();
+  await seedJob();
+
+  await assert.rejects(
+    callable.release({ jobId: "job_1", workerId: "worker_1" }, { auth: { uid: "owner_1" } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition", "a missing provider configuration is a precondition");
+      assert.match(error.message, /temporarily unavailable.*safety review/i);
+      return true;
+    }
+  );
+
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  assert.equal(job.escrowStatus, "FUNDS_LOCKED_IN_ESCROW", "the escrow stays funded so the release can be retried");
+  assert.equal(job.releasePayoutRef, undefined, "no payout reference is recorded");
+  assert.equal(job.releasedAt, undefined);
+
+  assert.equal((await db.collection("payouts").get()).size, 0, "no provider payout record exists");
+  assert.equal((await db.collection("momo_payouts").get()).size, 0, "no legacy payout record is queued either");
+});
+
+test("historical collection failure and unverified success need reconciliation without rewriting evidence", async () => {
+  await reset();
+  await seedJob();
+  for (const status of ["FAILED", "SUCCESSFUL"]) {
+    const ref = db.collection("momo_transactions").doc(`legacy-${status}`);
+    const evidence = { transactionId: ref.id, providerReferenceId: "old-reference", jobId: "job_1",
+      clientUid: "owner_1", amount: 50000, currency: "UGX", status, escrowLockedAt: 1 };
+    await ref.set(evidence);
+    const result = await callable.collectionStatus({ transactionRef: ref.id }, { auth: { uid: "owner_1" } });
+    assert.equal(result.status, "NEEDS_RECONCILIATION");
+    assert.equal(result.escrowLocked, false);
+    assert.match(result.message, /do not assume/i);
+    assert.deepEqual((await ref.get()).data(), evidence);
+    await assert.rejects(callable.collectionStatus({ transactionRef: ref.id }, STRANGER), error => error.code === "permission-denied");
+  }
+});
+
+test("historical payout status requires ownership and does not assert old outcomes", async () => {
+  await reset();
+  await seedJob();
+  for (const [collection, status] of [["payouts", "PAYOUT_SUCCESSFUL"], ["momo_payouts", "PAYOUT_FAILED"]]) {
+    const ref = db.collection(collection).doc(`history-${collection}`);
+    await ref.set({ payoutId: ref.id, jobId: "job_1", clientUid: "owner_1", releasedBy: "owner_1",
+      workerId: "worker_1", status, amount: 50000, currency: "UGX", providerReferenceId: "old-reference" });
+    await assert.rejects(callable.payoutStatus({ payoutRef: ref.id }, STRANGER), error => error.code === "permission-denied");
+    const result = await callable.payoutStatus({ payoutRef: ref.id }, { auth: { uid: "owner_1" } });
+    assert.equal(result.status, "NEEDS_RECONCILIATION");
+    assert.match(result.message, /do not assume/i);
+    assert.equal((await ref.get()).get("status"), status);
+  }
+});
+
+test("reconciliation intake requires fresh admin and cannot settle or alter money", async () => {
+  await reset();
+  const request = { requestId: "123e4567-e89b-42d3-a456-426614174000", subjectType: "WALLET", subjectId: "worker_1", reason: "LEGACY_WALLET" };
+  const fresh = { auth: { uid: "admin_1", token: { admin: true, auth_time: Math.floor(Date.now() / 1000) } } };
+  for (const [context, code] of [[{}, "unauthenticated"], [RESIDENT, "permission-denied"], [ADMIN, "failed-precondition"],
+    [{ auth: { uid: "admin_1", token: { admin: true, auth_time: Math.floor(Date.now() / 1000) - 3600 } } }, "failed-precondition"]]) {
+    await assert.rejects(callable.openCase(request, context), e => e.code === code);
+  }
+  await assert.rejects(callable.openCase({ ...request, amount: 100 }, fresh), e => e.code === "invalid-argument");
+  const wallet = db.collection("wallets").doc("worker_1");
+  await wallet.set({ balanceUgx: 1234 });
+  const results = await Promise.all(Array.from({ length: 5 }, () => callable.openCase(request, fresh)));
+  assert.equal(results.filter(r => r.created).length, 1);
+  assert.equal(results.filter(r => !r.created).length, 4);
+  const ref = db.collection("reconciliation_cases").doc(request.requestId);
+  const before = (await ref.get()).data();
+  assert.equal(before.openedBy, "admin_1");
+  assert.equal(before.status, "AWAITING_EVIDENCE");
+  assert.ok(before.openedAt);
+  await assert.rejects(callable.openCase({ ...request, subjectId: "other" }, fresh), e => e.code === "already-exists");
+  await assert.rejects(callable.openCase(request, { auth: { uid: "admin_2", token: fresh.auth.token } }), e => e.code === "already-exists");
+  const fingerprint = { caseId: request.requestId, requestId: "123e4567-e89b-42d3-a456-426614174001", sourceType: "LOCAL_EXPORT", sha256: "a".repeat(64) };
+  for (const [context, code] of [[{}, "unauthenticated"], [RESIDENT, "permission-denied"], [ADMIN, "failed-precondition"]]) {
+    await assert.rejects(callable.recordFingerprint(fingerprint, context), e => e.code === code);
+  }
+  await assert.rejects(callable.recordFingerprint({ ...fingerprint, evidence: "raw" }, fresh), e => e.code === "invalid-argument");
+  await assert.rejects(callable.recordFingerprint({ ...fingerprint, caseId: "123e4567-e89b-42d3-a456-426614174099" }, fresh), e => e.code === "failed-precondition");
+  const recorded = await Promise.all(Array.from({ length: 5 }, () => callable.recordFingerprint(fingerprint, fresh)));
+  assert.equal(recorded.filter(r => r.created).length, 1);
+  assert.equal(recorded.filter(r => !r.created).length, 4);
+  const evidenceRef = ref.collection("evidence_fingerprints").doc(fingerprint.requestId);
+  const storedEvidence = (await evidenceRef.get()).data();
+  assert.equal(storedEvidence.sha256, fingerprint.sha256);
+  assert.equal(storedEvidence.recordedBy, "admin_1");
+  assert.ok(storedEvidence.recordedAt);
+  await assert.rejects(callable.recordFingerprint({ ...fingerprint, sha256: "b".repeat(64) }, fresh), e => e.code === "already-exists");
+  await assert.rejects(callable.recordFingerprint(fingerprint, { auth: { uid: "admin_2", token: fresh.auth.token } }), e => e.code === "already-exists");
+  assert.deepEqual((await evidenceRef.get()).data(), storedEvidence);
+  assert.deepEqual((await ref.get()).data(), before);
+  assert.deepEqual((await wallet.get()).data(), { balanceUgx: 1234 });
+  assert.equal((await db.collection("wallet_entries").get()).size, 0);
+  assert.equal((await db.collection("payouts").get()).size, 0);
+  assert.equal((await db.collection("refunds").get()).size, 0);
+});
+
+test("disabled payout sweep leaves pending historical payout and wallet records unchanged", async () => {
+  await reset();
+  const ref = db.collection("payouts").doc("pending-history");
+  await ref.set({ payoutId: ref.id, jobId: "job_1", clientUid: "owner_1", workerId: "worker_1",
+    status: "PAYOUT_PENDING", amount: 50000, currency: "UGX", providerReferenceId: "old", createdAt: 1 });
+  const before = (await ref.get()).data();
+  const existingReports = (await db.collection("reconciliation_reports").get()).size;
+  await callable.payoutSweep({});
+  await callable.payoutSweep({});
+  assert.deepEqual((await ref.get()).data(), before);
+  assert.equal((await db.collection("wallet_entries").get()).size, 0);
+  assert.equal((await db.collection("wallets").get()).size, 0);
+  assert.equal((await db.collection("reconciliation_reports").get()).size, existingReports);
+});
+
+test("collection is blocked before reserving or sending money while payouts are unavailable", async () => {
+  await reset();
+  await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+    momoPhoneNumber: "+256700000000" });
+  await assert.rejects(callable.collection({ jobId: "job_1", amountUgx: 50000 }, { auth: { uid: "owner_1" } }), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /collections.*temporarily unavailable/i);
+    return true;
+  });
+  assert.equal((await db.collection("momo_transactions").get()).size, 0);
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(job.get("activeCollectionId"), undefined);
+  assert.equal(job.get("escrowStatus"), "QUOTE_PENDING");
+});
+
+test("legacy admin refund is blocked without creating a refund", async () => {
+  await reset();
+  await seedJob();
+  await db.collection("momo_transactions").doc("legacy-success").set({ jobId: "job_1", status: "SUCCESS", amount: 50000, currency: "UGX", providerReferenceId: "old-ref" });
+  await assert.rejects(callable.refund({ jobId: "job_1", amount: 50000 }, ADMIN), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /Refunds.*temporarily unavailable/i);
+    return true;
+  });
+  assert.equal((await db.collection("refunds").get()).size, 0);
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+});
+
+test("historical refund status does not confuse collection success with refund success", async () => {
+  await reset();
+  await seedJob();
+  for (const status of ["PENDING", "SUCCESS", "FAILED"]) {
+    const ref = db.collection("refunds").doc(`refund-${status}`);
+    await ref.set({ jobId: "job_1", requestedBy: "owner_1", status, amount: 50000,
+      currency: "UGX", providerReferenceId: "original-collection-reference" });
+    const result = await callable.refundStatus({ refundRef: ref.id }, { auth: { uid: "owner_1" } });
+    assert.equal(result.status, "NEEDS_RECONCILIATION");
+    assert.match(result.message, /do not assume/i);
+    assert.equal((await ref.get()).get("status"), status);
+    assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+  }
+});
+
+test("disabled dispute refund leaves the dispute unmodified", async () => {
+  await reset();
+  await db.collection("disputes").doc("case").set({ jobId: "job_1", status: "OPEN" });
+  await assert.rejects(callable.dispute({ disputeId: "case", resolution: "RESOLVED", resolutionType: "REFUND_FULL", resolutionAmount: 50000 }, ADMIN), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /Refunds.*temporarily unavailable/i);
+    return true;
+  });
+  const dispute = await db.collection("disputes").doc("case").get();
+  assert.equal(dispute.get("status"), "OPEN");
+  assert.equal(dispute.get("refundStatus"), undefined);
+  assert.equal((await db.collection("refunds").get()).size, 0);
+});
+
+// AUDIT-R31: suspending a worker through a dispute must be attributable to the worker.
+//
+// `resolveDispute` with WORKER_SUSPENDED sets `providers/{uid}.isActivated = false` -- revoking the
+// job alerts that are a worker's income -- in a direct write that bypasses
+// `setWorkerActivationStatus`. The trail recorded DISPUTE_RESOLVE against `reportedBy`, the person who
+// FILED the dispute, so the worker who was actually suspended was named nowhere.
+test("a dispute that suspends a worker records a suspension against that worker", async () => {
+  await reset();
+  await db.collection("disputes").doc("case_s").set({
+    jobId: "job_1",
+    status: "OPEN",
+    reportedBy: "owner_1",
+    reportedUserId: "worker_1",
+  });
+  await db.collection("providers").doc("worker_1").set({ isActivated: true });
+
+  await callable.dispute(
+    { disputeId: "case_s", resolution: "RESOLVED", resolutionType: "WORKER_SUSPENDED" },
+    ADMIN
+  );
+
+  const provider = await db.collection("providers").doc("worker_1").get();
+  assert.equal(provider.get("isActivated"), false, "the suspension must actually apply");
+
+  const audit = await db.collection("admin_audit").get();
+  const rows = audit.docs.map((doc) => doc.data());
+  const suspension = rows.find((row) => row.action === "WORKER_SUSPEND");
+  assert.ok(suspension, "the suspension must be recorded as a suspension, not only as a dispute");
+  assert.equal(suspension.targetUid, "worker_1", "the record must name the worker it was applied to");
+  assert.equal(suspension.actor, "admin_1", "the trail must name the operator");
+  assert.equal(suspension.before.isActivated, true);
+  assert.equal(suspension.after.isActivated, false);
+
+  const resolution = rows.find((row) => row.action === "DISPUTE_RESOLVE");
+  assert.ok(resolution, "the dispute decision itself is still recorded");
+  assert.equal(resolution.after.suspendedWorker, "worker_1");
+});
+
+test("a dispute that suspends nobody records no suspension", async () => {
+  await reset();
+  await db.collection("disputes").doc("case_n").set({
+    jobId: "job_1",
+    status: "OPEN",
+    reportedBy: "owner_1",
+    reportedUserId: "worker_1",
+  });
+
+  await callable.dispute({ disputeId: "case_n", resolution: "REJECTED" }, ADMIN);
+
+  const rows = (await db.collection("admin_audit").get()).docs.map((doc) => doc.data());
+  assert.equal(
+    rows.filter((row) => row.action === "WORKER_SUSPEND").length,
+    0,
+    "a rejection must not appear as a suspension"
+  );
+  assert.equal(rows.filter((row) => row.action === "DISPUTE_RESOLVE").length, 1);
+});
+
+test("wallet never derives an aggregate from the capped recent statement", async () => {
+  await reset();
+  const batch = db.batch();
+  for (let i = 0; i < 51; i++) batch.set(db.collection("wallet_entries").doc(`entry-${i}`), {
+    uid: "worker_1", kind: "ADJUSTMENT", amountUgx: 100, direction: "CREDIT", withdrawable: true, createdAt: i + 1,
+  });
+  await batch.commit();
+  await assert.rejects(callable.wallet({}, WORKER), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /reconciliation/i);
+    return true;
+  });
+  await db.collection("wallets").doc("worker_1").set({ balanceUgx: 123, lifetimeEarnedUgx: 456, lifetimeWithdrawnUgx: 12 });
+  const result = await callable.wallet({}, WORKER);
+  assert.equal(result.balanceUgx, 123);
+  assert.equal(result.lifetimeEarnedUgx, 456);
+  assert.equal(result.entries.length, 50);
+  assert.equal(result.statementScope, "recent_only");
+});
+
+test("wallet rejects malformed aggregates and statement rows rather than inventing values", async () => {
+  await reset();
+  const wallet = db.collection("wallets").doc("worker_1");
+  for (const data of [
+    { balanceUgx: 1 },
+    { balanceUgx: -1, lifetimeEarnedUgx: 0, lifetimeWithdrawnUgx: 0 },
+    { balanceUgx: 1.5, lifetimeEarnedUgx: 0, lifetimeWithdrawnUgx: 0 },
+    { balanceUgx: Number.MAX_SAFE_INTEGER + 1, lifetimeEarnedUgx: 0, lifetimeWithdrawnUgx: 0 },
+  ]) {
+    await wallet.set(data);
+    await assert.rejects(callable.wallet({}, WORKER), error => error.code === "failed-precondition");
+  }
+  await wallet.set({ balanceUgx: 100, lifetimeEarnedUgx: 0, lifetimeWithdrawnUgx: 0 });
+  const entry = db.collection("wallet_entries").doc("invalid-entry");
+  for (const patch of [{ amountUgx: 0 }, { direction: "WRONG" }, { withdrawable: null }, { kind: "BOGUS" }]) {
+    await entry.set({ uid: "worker_1", kind: "ADJUSTMENT", amountUgx: 100, direction: "CREDIT", withdrawable: true, createdAt: 1, ...patch });
+    await assert.rejects(callable.wallet({}, WORKER), error => error.code === "failed-precondition");
+  }
+});
+
+test("disabled cashout leaves the wallet and ledger untouched", async () => {
+  await reset();
+  await db.collection("wallets").doc("worker_1").set({ uid: "worker_1", balanceUgx: 50000 });
+  await assert.rejects(callable.cashout({ amountUgx: 10000, requestId: "request-123" }, WORKER), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /temporarily unavailable/i);
+    return true;
+  });
+  assert.equal((await db.collection("wallets").doc("worker_1").get()).get("balanceUgx"), 50000);
+  assert.equal((await db.collection("wallet_withdrawals").get()).size, 0);
+  assert.equal((await db.collection("wallet_entries").get()).size, 0);
+  assert.equal((await db.collection("payouts").get()).size, 0);
+});
+
+test("cancelling an old processing withdrawal cannot compensate an in-flight payout", async () => {
+  await reset();
+  await db.collection("wallets").doc("worker_1").set({ uid: "worker_1", balanceUgx: 40000 });
+  await db.collection("wallet_withdrawals").doc("old-withdrawal").set({ uid: "worker_1", status: "PROCESSING", amountUgx: 10000 });
+  await assert.rejects(callable.cancelCashout({ withdrawalId: "old-withdrawal" }, WORKER), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /reconciliation/i);
+    return true;
+  });
+  assert.equal((await db.collection("wallets").doc("worker_1").get()).get("balanceUgx"), 40000);
+  assert.equal((await db.collection("wallet_withdrawals").doc("old-withdrawal").get()).get("status"), "PROCESSING");
+  assert.equal((await db.collection("wallet_entries").get()).size, 0);
+});
+
+test("disabled material advance does not claim a slot or make a payout record", async () => {
+  await reset();
+  await seedJob({ materialsSubtotal: 40000 });
+  await assert.rejects(callable.advance({ jobId: "job_1" }, { auth: { uid: "owner_1" } }), error => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /temporarily unavailable/i);
+    return true;
+  });
+  assert.equal((await db.collection("materialAdvances").get()).size, 0);
+  assert.equal((await db.collection("payouts").get()).size, 0);
+});
+
+test("a retried release still refuses and never creates a second record", async () => {
+  await reset();
+  await seedJob();
+
+  await assert.rejects(callable.release({ jobId: "job_1", workerId: "worker_1" }, { auth: { uid: "owner_1" } }));
+  await assert.rejects(callable.release({ jobId: "job_1", workerId: "worker_1" }, { auth: { uid: "owner_1" } }));
+
+  assert.equal((await db.collection("payouts").get()).size, 0);
+  assert.equal((await db.collection("momo_payouts").get()).size, 0);
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  assert.equal(job.escrowStatus, "FUNDS_LOCKED_IN_ESCROW");
+});
+
+test("a non-owner cannot release escrow", async () => {
+  await reset();
+  await seedJob();
+
+  await assert.rejects(
+    callable.release({ jobId: "job_1", workerId: "worker_1" }, { auth: { uid: "someone_else" } }),
+    /Only the job owner can release escrow/
+  );
+  assert.equal((await db.collection("momo_payouts").get()).size, 0);
+});
+
+test("an unfunded job cannot be released", async () => {
+  await reset();
+  await seedJob({ escrowStatus: "QUOTE_PENDING" });
+
+  await assert.rejects(
+    callable.release({ jobId: "job_1", workerId: "worker_1" }, { auth: { uid: "owner_1" } }),
+    /Escrow is not funded/
+  );
+});
+
+// AUDIT-R32: the revocation check was in `releaseEscrowToWorker`'s handler, but `createMoMoPayout`
+// is an alias that calls the same `performEscrowRelease` core directly. A revoked session could still
+// move money through the alias. The check now lives in the core, so both doors refuse.
+test("a revoked session cannot release escrow through either door", async () => {
+  await reset();
+  await seedJob();
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  await db.collection("session_revocations").doc("owner_1").set({
+    uid: "owner_1",
+    revokedAt: Date.now(),
+    reason: "LOGOUT",
+  });
+
+  // issued BEFORE the revocation, which is exactly the token a stolen session holds.
+  const staleSession = {
+    auth: { uid: "owner_1", token: { auth_time: nowSeconds - 600 } },
+  };
+
+  for (const [name, invoke] of [
+    ["releaseEscrowToWorker", () => callable.release({ jobId: "job_1", workerId: "worker_1" }, staleSession)],
+    ["createMoMoPayout", () => callable.legacyPayout({ jobId: "job_1", workerId: "worker_1" }, staleSession)],
+  ]) {
+    await assert.rejects(invoke, (error) => {
+      assert.equal(error.code, "unauthenticated", `${name} must refuse a revoked session`);
+      return true;
+    });
+  }
+
+  const payouts = await db.collection("payouts").get();
+  assert.equal(payouts.size, 0, "no payout may be created for a revoked session");
+});
+
+test("createMoMoPayout is the same core: a client amount and wallet cannot buy a payout", async () => {
+  await reset();
+  await seedJob();
+
+  await assert.rejects(
+    callable.legacyPayout(
+      {
+        jobId: "job_1",
+        workerId: "worker_1",
+        amountUgx: 9_999_999,
+        workerMomoNumber: "+256799999999",
+      },
+      { auth: { uid: "owner_1" } }
+    ),
+    (error) => {
+      // The alias reaches the same fail-closed provider path as the release: it cannot pay out at
+      // all here, and nothing it was told by the client appears in any document.
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    }
+  );
+
+  assert.equal((await db.collection("payouts").get()).size, 0);
+  assert.equal((await db.collection("momo_payouts").get()).size, 0, "no payout carries the client's amount");
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  assert.equal(job.escrowStatus, "FUNDS_LOCKED_IN_ESCROW");
+});
+
+// ============================================================================
+// R11-P2-06: handler-level tests for the safety callables.
+//
+// The pure cores (reports.ts, ratingsCore.ts, sosStatus.ts) already have unit
+// tests. What was missing was proof that the *handlers* wire them to identity,
+// Firestore and the response — the part a client actually reaches.
+// ============================================================================
+
+const DETAILS = "Threatened me at the gate after the job was finished.";
+
+async function seedCompletedJob(overrides = {}) {
+  await db.collection("jobs").doc("job_r1").set({
+    postedByUid: "resident_1",
+    assignedProviderUid: "worker_1",
+    status: "COMPLETED",
+    escrowStatus: "RELEASED",
+    ...overrides,
+  });
+}
+
+test("an unauthenticated caller cannot file a report", async () => {
+  await reset();
+  await assert.rejects(
+    callable.fileReport({ subjectUid: "worker_1", category: "SAFETY", details: DETAILS }, {}),
+    (error) => {
+      assert.equal(error.code, "unauthenticated");
+      return true;
+    }
+  );
+  assert.equal((await db.collection("reports").get()).size, 0, "nothing is stored without a caller");
+});
+
+test("a SAFETY report is written with the server's priority and pages the safety desk", async () => {
+  await reset();
+  const result = await callable.fileReport(
+    { subjectUid: "worker_1", subjectName: "Worker One", category: "SAFETY", details: DETAILS, jobId: "job_x" },
+    RESIDENT
+  );
+
+  assert.equal(result.priority, "P0", "SAFETY is always P0");
+  assert.equal(result.status, "OPEN");
+  assert.match(result.message, /operator will review/i, "the reporter is told what happens next");
+
+  const stored = (await db.collection("reports").doc(result.id).get()).data();
+  assert.equal(stored.reportedBy, "resident_1", "the reporter is the authenticated uid, not a claim");
+  assert.equal(stored.subjectUid, "worker_1");
+  assert.equal(stored.status, "OPEN");
+  assert.ok(stored.slaDueAt - stored.createdAt === 60 * 60 * 1000, "SAFETY has a one-hour first-response target");
+
+  const paged = await db.collection("notifications").where("userId", "==", "safety_desk").get();
+  assert.equal(paged.size, 1, "a P0 report is paged to the desk on the same channel SOS uses");
+});
+
+test("a report about yourself is refused and nothing is stored", async () => {
+  await reset();
+  await assert.rejects(
+    callable.fileReport({ subjectUid: "resident_1", category: "FRAUD", details: DETAILS }, RESIDENT),
+    /cannot report itself/
+  );
+  assert.equal((await db.collection("reports").get()).size, 0);
+});
+
+test("a report with no explanation is refused", async () => {
+  await reset();
+  await assert.rejects(
+    callable.fileReport({ subjectUid: "worker_1", category: "SAFETY", details: "bad" }, RESIDENT),
+    /at least a sentence|describe/i
+  );
+  assert.equal((await db.collection("reports").get()).size, 0);
+});
+
+test("the report queue is admin-only", async () => {
+  await reset();
+  await callable.fileReport({ subjectUid: "worker_1", category: "SAFETY", details: DETAILS }, RESIDENT);
+
+  await assert.rejects(callable.reportsQueue({}, RESIDENT), (error) => {
+    assert.equal(error.code, "permission-denied", "a signed-in non-admin is not an operator");
+    return true;
+  });
+  await assert.rejects(callable.reportsQueue({}, { auth: { uid: "resident_1", token: { admin: false } } }));
+
+  const queue = await callable.reportsQueue({}, ADMIN);
+  assert.equal(queue.reports.length, 1);
+  assert.equal(queue.reports[0].priority, "P0");
+  assert.equal(queue.reports[0].breachingSla, false, "a fresh report is inside its window");
+  assert.equal(queue.operatorUid, "admin_1");
+});
+
+test("an operator moves a report forward and the sentence names the SLA verdict", async () => {
+  await reset();
+  const filed = await callable.fileReport(
+    { subjectUid: "worker_1", category: "SAFETY", details: DETAILS },
+    RESIDENT
+  );
+
+  const decided = await callable.resolveReport(
+    { reportId: filed.id, status: "TRIAGING", outcome: "called the reporter" },
+    ADMIN
+  );
+  assert.equal(decided.status, "TRIAGING");
+  assert.match(decided.message, /moved to triage/);
+  assert.match(decided.message, /1-hour target/);
+
+  const stored = (await db.collection("reports").doc(filed.id).get()).data();
+  assert.equal(stored.triagedBy, "admin_1", "the decision is attributed to the operator");
+  assert.ok(stored.triagedAt > 0);
+});
+
+test("a closed report cannot be reopened by another call", async () => {
+  await reset();
+  const filed = await callable.fileReport(
+    { subjectUid: "worker_1", category: "FRAUD", details: DETAILS },
+    RESIDENT
+  );
+  await callable.resolveReport(
+    { reportId: filed.id, status: "ACTIONED", outcome: "reporter supported; account restricted" },
+    ADMIN
+  );
+
+  await assert.rejects(
+    callable.resolveReport({ reportId: filed.id, status: "TRIAGING", outcome: "looking again" }, ADMIN),
+    /already closed/
+  );
+  const stored = (await db.collection("reports").doc(filed.id).get()).data();
+  assert.equal(stored.status, "ACTIONED", "the closed state survives the refused call");
+});
+
+test("a stranger cannot rate a job they are not part of", async () => {
+  await reset();
+  await seedCompletedJob();
+
+  await assert.rejects(
+    callable.submitRating({ jobId: "job_r1", subjectUid: "worker_1", stars: 5 }, STRANGER),
+    /resident and the worker/
+  );
+  assert.equal((await db.collection("ratings").get()).size, 0);
+  assert.equal((await db.collection("worker_stats").get()).size, 0);
+});
+
+test("a completed job is rated once and the aggregate is derived on the server", async () => {
+  await reset();
+  await seedCompletedJob();
+
+  const first = await callable.submitRating(
+    { jobId: "job_r1", subjectUid: "worker_1", stars: 5, review: "Careful and on time." },
+    RESIDENT
+  );
+  assert.equal(first.recorded, true);
+  assert.equal(first.average, 5);
+  assert.equal(first.ratingId, "job_r1_resident_1");
+
+  const stats = (await db.collection("worker_stats").doc("worker_1").get()).data();
+  assert.equal(stats.count, 1);
+  assert.equal(stats.sum, 5);
+  assert.equal(stats.average, 5);
+
+  const rating = (await db.collection("ratings").doc("job_r1_resident_1").get()).data();
+  assert.equal(rating.fromUid, "resident_1");
+  assert.equal(rating.toUid, "worker_1");
+  assert.equal(rating.stars, 5);
+
+  // AUDIT-R39: the aggregate must reach `providers.rating`, because that -- not `worker_stats` --
+  // is the field ProviderCard, ProviderDetailSheet and InteractiveMapView render. Until this was
+  // wired up the honest aggregate was written and read by nobody, while the displayed number was
+  // whatever the worker's own device had last pushed.
+  const provider = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(provider.rating, 5, "the displayed rating comes from the real aggregate");
+  assert.equal(provider.completedJobsCount, 1, "paired count matches the number of ratings");
+});
+
+test("the mirrored rating is the rounded average, not the sum and not a client number", async () => {
+  // `displayRating` rounds to one decimal for display. Two 5s and a 4 average 4.666..., which the UI
+  // must show as 4.7. The point is that the number on the card is derived server-side, so a worker
+  // cannot nudge it.
+  await reset();
+  await seedCompletedJob();
+  await db.collection("providers").doc("worker_1").set({ name: "Worker", rating: 5.0 });
+  await db.collection("worker_stats").doc("worker_1").set({ count: 2, sum: 9, average: 4.5 });
+
+  await callable.submitRating({ jobId: "job_r1", subjectUid: "worker_1", stars: 5 }, RESIDENT);
+
+  const stats = (await db.collection("worker_stats").doc("worker_1").get()).data();
+  assert.equal(stats.count, 3);
+  assert.equal(stats.sum, 14);
+  const provider = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(provider.rating, 4.7, "14/3 rounds to one decimal for display");
+  assert.equal(provider.completedJobsCount, 3);
+});
+
+test("a second rating in the same direction is refused and changes no aggregate", async () => {
+  await reset();
+  await seedCompletedJob();
+  await callable.submitRating({ jobId: "job_r1", subjectUid: "worker_1", stars: 5 }, RESIDENT);
+
+  await assert.rejects(
+    callable.submitRating({ jobId: "job_r1", subjectUid: "worker_1", stars: 1 }, RESIDENT),
+    /already/i
+  );
+  assert.equal((await db.collection("ratings").get()).size, 1, "one record per job per direction");
+  const stats = (await db.collection("worker_stats").doc("worker_1").get()).data();
+  assert.equal(stats.count, 1, "the refused rating never reached the aggregate");
+  assert.equal(stats.sum, 5);
+});
+
+// AUDIT-R27: the duplicate check must be inside the same transaction as the write.
+//
+// It used to read `ratings/{job}_{rater}` outside the transaction and then `set()` (an overwrite)
+// inside it. Concurrent submissions therefore all saw "no existing rating", all wrote the same
+// document id -- so the count stayed at one and looked right -- and each still folded its stars into
+// `worker_stats`. The average a worker is judged by could be inflated by a client that retried.
+test("concurrent duplicate ratings cannot inflate the aggregate", async () => {
+  await reset();
+  await seedCompletedJob();
+
+  const results = await Promise.all(
+    Array.from({ length: 8 }, () =>
+      callable.submitRating({ jobId: "job_r1", subjectUid: "worker_1", stars: 5 }, RESIDENT).then(
+        () => "recorded",
+        (error) => error.details?.code || error.code
+      )
+    )
+  );
+
+  assert.equal(results.filter((r) => r === "recorded").length, 1, "exactly one rating may be recorded");
+  assert.equal((await db.collection("ratings").get()).size, 1, "one record per job per direction");
+  const stats = (await db.collection("worker_stats").doc("worker_1").get()).data();
+  assert.equal(stats.count, 1, "the aggregate counts the rating once, not once per retry");
+  assert.equal(stats.sum, 5, "eight retries of 5 stars must not sum to 40");
+});
+
+test("an unfinished job cannot be rated", async () => {
+  await reset();
+  await seedCompletedJob({ status: "IN_PROGRESS" });
+
+  await assert.rejects(
+    callable.submitRating({ jobId: "job_r1", subjectUid: "worker_1", stars: 5 }, RESIDENT),
+    /once the job is completed/
+  );
+  assert.equal((await db.collection("ratings").get()).size, 0);
+});
+
+test("a stranger cannot read an alert's dispatch outcome", async () => {
+  await reset();
+  await db.collection("sosIncidents").doc("sos_1").set({
+    postedByUid: "resident_1",
+    assignedProviderUid: "worker_1",
+    status: "ACTIVE",
+    raisedAt: Date.now(),
+    dispatch: { status: "FAILED", recipients: 2, delivered: 0, attemptedAt: Date.now() },
+  });
+
+  await assert.rejects(callable.sosDispatch({ incidentId: "sos_1" }, STRANGER), (error) => {
+    assert.equal(error.code, "permission-denied");
+    return true;
+  });
+});
+
+test("the owner is told plainly when no emergency message reached anyone", async () => {
+  await reset();
+  await db.collection("sosIncidents").doc("sos_1").set({
+    postedByUid: "resident_1",
+    assignedProviderUid: "worker_1",
+    status: "ACTIVE",
+    raisedAt: Date.now(),
+    dispatch: { status: "FAILED", recipients: 2, delivered: 0, attemptedAt: Date.now() },
+  });
+
+  const described = await callable.sosDispatch({ incidentId: "sos_1" }, RESIDENT);
+  assert.equal(described.state, "FAILED");
+  assert.equal(described.adviseDirectCall, true);
+  assert.match(described.message, /could not be sent/);
+  assert.match(described.message, /call the police or an ambulance yourself now/);
+  assert.match(described.chatMessage, /emergency/i);
+});
+
+test("the safety metrics are admin-only and count what the desk must answer", async () => {
+  await reset();
+  await callable.fileReport({ subjectUid: "worker_1", category: "SAFETY", details: DETAILS }, RESIDENT);
+  await db.collection("sosIncidents").doc("sos_1").set({
+    postedByUid: "resident_1",
+    status: "ACTIVE",
+    raisedAt: Date.now(),
+    dispatch: { status: "FAILED", recipients: 1, delivered: 0, attemptedAt: Date.now() },
+  });
+
+  await assert.rejects(callable.safetyMetrics({}, RESIDENT), (error) => {
+    assert.equal(error.code, "permission-denied");
+    return true;
+  });
+
+  const metrics = await callable.safetyMetrics({}, ADMIN);
+  assert.equal(metrics.sosRaised, 1);
+  assert.equal(metrics.sosUnacknowledged, 1, "an unanswered emergency is the number that matters");
+  assert.equal(metrics.sosDispatchFailed, 1);
+  assert.equal(metrics.reportsOpen, 1);
+  assert.match(metrics.summary, /sos=1/);
+  assert.match(metrics.summary, /reportsOpen=1/);
+});
+
+// ============ AUDIT-R26: the doorstep PIN counter is atomic ============
+//
+// The PIN's only defence is MAX_ATTEMPTS guesses per lockout. It used to read the counter with a
+// plain `get()`, increment in memory, and write it back in a separate `set()`. Concurrent guesses all
+// read the same value, so the writes collapsed and the limit stopped binding -- while the pure
+// `applyAttempt` tests stayed green, because the table was never the broken part.
+
+const RESIDENT_OWNER = { auth: { uid: "owner_1", token: {} } };
+
+const PIN_JOB = {
+  postedByUid: "owner_1",
+  assignedProviderUid: "worker_1",
+  status: "ACCEPTED_FUNDED",
+  escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+};
+
+async function seedDoorstepPin(pin = "4829") {
+  await db.collection("jobs").doc("job_1").set(PIN_JOB);
+  await callable.setPin({ jobId: "job_1", pin }, RESIDENT_OWNER);
+}
+
+test("the doorstep PIN accepts the right code and starts the job once", async () => {
+  await reset();
+  await seedDoorstepPin("4829");
+  const result = await callable.verifyPin({ jobId: "job_1", pin: "4829" }, RESIDENT_OWNER);
+  assert.equal(result.ok, true);
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(job.get("isDoorstepVerified"), true);
+  assert.equal(job.get("status"), "IN_PROGRESS");
+  assert.equal(job.get("escrowStatus"), "WORK_IN_PROGRESS");
+});
+
+test("concurrent wrong PINs cannot outrun the attempt limit", async () => {
+  await reset();
+  await seedDoorstepPin("4829");
+
+  // 12 simultaneous wrong guesses against a 5-attempt limit. With a non-atomic counter every call
+  // read `attempts: 0` and the decrements collapsed, so far more than five were ever counted.
+  const attempts = await Promise.all(
+    Array.from({ length: 12 }, () =>
+      callable.verifyPin({ jobId: "job_1", pin: "0000" }, RESIDENT_OWNER).then(
+        () => "unexpected-success",
+        (error) => error.code
+      )
+    )
+  );
+
+  assert.equal(attempts.filter((code) => code === "unexpected-success").length, 0);
+  const secret = await db.collection("job_secrets").doc("job_1").get();
+  assert.ok(secret.get("lockedUntil") > 0, "the lockout must be armed after the limit is reached");
+
+  // And the lockout actually refuses, rather than merely being recorded.
+  await assert.rejects(callable.verifyPin({ jobId: "job_1", pin: "4829" }, RESIDENT_OWNER), (error) => {
+    assert.equal(error.code, "resource-exhausted");
+    assert.equal(error.details.code, "PIN_LOCKED");
+    return true;
+  });
+});
+
+test("a wrong PIN reports the attempts it actually consumed", async () => {
+  await reset();
+  await seedDoorstepPin("4829");
+  await assert.rejects(callable.verifyPin({ jobId: "job_1", pin: "1111" }, RESIDENT_OWNER), (error) => {
+    assert.equal(error.details.code, "PIN_INCORRECT");
+    assert.equal(error.details.remainingAttempts, 4);
+    return true;
+  });
+  const secret = await db.collection("job_secrets").doc("job_1").get();
+  assert.equal(secret.get("attempts"), 1);
+});
+
+// ============ MATCH-003: availability and location publication ============
+
+test("a worker can go available and the backend records the consent", async () => {
+  await reset();
+  await seedProvider();
+
+  const result = await callable.setAvailability({ available: true }, WORKER);
+  assert.equal(result.isAvailable, true);
+
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.isAvailable, true);
+  assert.equal(typeof row.availabilitySetAt, "number");
+});
+
+test("a worker who never opted in is not dispatchable", async () => {
+  await reset();
+  await seedProvider();
+
+  const status = await callable.availability({}, WORKER);
+  assert.equal(status.isAvailable, false);
+  assert.equal(status.dispatchable, false);
+  assert.equal(status.blocker, "NOT_AVAILABLE");
+});
+
+test("an inactive worker cannot go available", async () => {
+  await reset();
+  await seedProvider({ isActivated: false });
+
+  await assert.rejects(callable.setAvailability({ available: true }, WORKER), (error) => {
+    assert.equal(error.code, "failed-precondition");
+    return true;
+  });
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.notEqual(row.isAvailable, true);
+});
+
+test("availability is not a boolean coercion", async () => {
+  await reset();
+  await seedProvider();
+  for (const available of ["true", 1, null, undefined]) {
+    await assert.rejects(callable.setAvailability({ available }, WORKER), (error) => {
+      assert.equal(error.code, "invalid-argument");
+      return true;
+    });
+  }
+});
+
+test("a location published while available is stamped with server time and indexed", async () => {
+  await reset();
+  await seedProvider();
+  await callable.setAvailability({ available: true }, WORKER);
+
+  const before = Date.now();
+  const result = await callable.publishLocation(
+    { latitude: 0.3476, longitude: 32.5825, accuracyMeters: 20 },
+    WORKER
+  );
+  const after = Date.now();
+
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.latitude, 0.3476);
+  assert.equal(row.geohash.length, 4);
+  // The stamp is the server's: inside the window the call actually ran in.
+  assert.ok(row.lastLocationAt >= before && row.lastLocationAt <= after, "server time, not device time");
+  assert.equal(result.geohash, row.geohash);
+
+  const status = await callable.availability({}, WORKER);
+  assert.equal(status.dispatchable, true);
+});
+
+test("a location cannot be published while unavailable", async () => {
+  await reset();
+  await seedProvider();
+
+  await assert.rejects(
+    callable.publishLocation({ latitude: 0.3476, longitude: 32.5825 }, WORKER),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    }
+  );
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.latitude, undefined, "no position may be stored without consent");
+});
+
+test("the device clock cannot make a fix look fresh", async () => {
+  await reset();
+  await seedProvider();
+  await callable.setAvailability({ available: true }, WORKER);
+
+  const forged = Date.now() + 365 * 24 * 60 * 60 * 1000;
+  await callable.publishLocation(
+    { latitude: 0.3476, longitude: 32.5825, deviceReportedAt: forged },
+    WORKER
+  );
+
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.ok(row.lastLocationAt < forged, "a future device timestamp must not be stored as freshness");
+});
+
+test("going unavailable erases the stored fix", async () => {
+  await reset();
+  await seedProvider();
+  await callable.setAvailability({ available: true }, WORKER);
+  await callable.publishLocation({ latitude: 0.3476, longitude: 32.5825 }, WORKER);
+
+  const result = await callable.setAvailability({ available: false }, WORKER);
+  assert.equal(result.locationErased, true);
+
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.isAvailable, false);
+  // Erased, not nulled: the key must be gone, because a later reader must not find a position.
+  for (const field of ["latitude", "longitude", "geohash", "lastLocationAt"]) {
+    assert.equal(row[field], undefined, `${field} must be deleted on opt-out`);
+  }
+});
+
+test("revoking permission clears availability and erases the fix", async () => {
+  await reset();
+  await seedProvider();
+  await callable.setAvailability({ available: true }, WORKER);
+  await callable.publishLocation({ latitude: 0.3476, longitude: 32.5825 }, WORKER);
+
+  const result = await callable.locationFailure({ failure: "PERMISSION_REVOKED" }, WORKER);
+  assert.equal(result.isAvailable, false);
+  assert.equal(result.locationErased, true);
+
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.latitude, undefined);
+  assert.equal(row.availabilityBlockedReason, "LOCATION_PERMISSION_REVOKED");
+});
+
+test("an unknown failure reason is refused rather than stored", async () => {
+  await reset();
+  await seedProvider();
+  await assert.rejects(callable.locationFailure({ failure: "SOMETHING_ELSE" }, WORKER), (error) => {
+    assert.equal(error.code, "invalid-argument");
+    return true;
+  });
+});
+
+test("a stale fix is not dispatchable", async () => {
+  await reset();
+  await seedProvider({
+    isAvailable: true,
+    latitude: 0.3476,
+    longitude: 32.5825,
+    geohash: "s8p1",
+    // One millisecond past the window.
+    lastLocationAt: Date.now() - (2 * 60 * 1000 + 1),
+  });
+
+  const status = await callable.availability({}, WORKER);
+  assert.equal(status.dispatchable, false);
+  assert.equal(status.blocker, "STALE_LOCATION");
+});
+
+test("availability is refused for an account with no worker profile", async () => {
+  await reset();
+  await assert.rejects(callable.setAvailability({ available: true }, STRANGER), (error) => {
+    assert.equal(error.code, "failed-precondition");
+    return true;
+  });
+});
+
+test("availability callables require authentication", async () => {
+  await reset();
+  for (const caller of [{}, undefined]) {
+    await assert.rejects(callable.setAvailability({ available: true }, caller), (error) => {
+      assert.equal(error.code, "unauthenticated");
+      return true;
+    });
+    await assert.rejects(callable.publishLocation({ latitude: 0, longitude: 0 }, caller), (error) => {
+      assert.equal(error.code, "unauthenticated");
+      return true;
+    });
+  }
+});
+
+// ============ MATCH-007: dispatch persistence and the sweep ============
+
+test("the sweep writes one attempt with a deterministic id", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w1");
+  await seedAvailableWorker("w2");
+
+  await callable.dispatchSweep();
+
+  const attempts = await db.collection("dispatch_attempts").get();
+  assert.equal(attempts.size, 1, "one group, one attempt");
+  const attempt = attempts.docs[0];
+  assert.equal(attempt.id, "dispatch_job_dispatch_1", "id is deterministic so a retry overwrites");
+  assert.equal(attempt.get("status"), "ACTIVE");
+  assert.deepEqual(attempt.get("candidateUids").sort(), ["w1", "w2"]);
+  assert.equal(attempt.get("radiusKm"), 5);
+});
+
+test("a second sweep while the group is open does not contact anyone else", async () => {
+  await reset();
+  await seedDispatchJob();
+  for (const uid of ["w1", "w2", "w3", "w4"]) await seedAvailableWorker(uid);
+
+  await callable.dispatchSweep();
+  const first = await db.collection("dispatch_attempts").get();
+  const firstCandidates = first.docs[0].get("candidateUids").sort();
+
+  await callable.dispatchSweep();
+  const second = await db.collection("dispatch_attempts").get();
+  assert.equal(second.size, 1, "no second attempt while the first is ACTIVE");
+
+  await callable.dispatchSweep();
+  const third = await db.collection("dispatch_attempts").get();
+  assert.equal(third.size, 1);
+  assert.deepEqual(third.docs[0].get("candidateUids").sort(), firstCandidates);
+});
+
+test("a worker who opted out is not contacted, even inside the radius", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w_in");
+  await seedAvailableWorker("w_out", { isAvailable: false });
+
+  await callable.dispatchSweep();
+
+  const attempt = (await db.collection("dispatch_attempts").get()).docs[0];
+  assert.deepEqual(attempt.get("candidateUids"), ["w_in"]);
+});
+
+test("a job with dispatch disabled is never dispatched by the sweep", async () => {
+  await reset();
+  await seedDispatchJob({ dispatchEnabled: false });
+  await seedAvailableWorker("w1");
+
+  await callable.dispatchSweep();
+  assert.equal((await db.collection("dispatch_attempts").get()).size, 0);
+});
+
+test("a job with no pinned coordinates records NO_LOCATION and dispatches nobody", async () => {
+  await reset();
+  await seedDispatchJob({ latitude: null, longitude: null });
+  await seedAvailableWorker("w1");
+
+  await callable.dispatchSweep();
+
+  assert.equal((await db.collection("dispatch_attempts").get()).size, 0, "no worker is contacted");
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  assert.equal(job.dispatchOutcome, "NO_LOCATION", "the reason is recorded where support can see it");
+});
+
+test("an expired attempt is closed by the sweep and then a new group opens", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w1");
+  await seedAvailableWorker("w2");
+  await callable.dispatchSweep();
+
+  const attempt = (await db.collection("dispatch_attempts").get()).docs[0];
+  // Move the deadline into the past, as a real 25 s window would do on its own.
+  await attempt.ref.update({ deadline: admin.firestore.Timestamp.fromMillis(Date.now() - 1000) });
+
+  await seedAvailableWorker("w3");
+  await callable.dispatchSweep();
+
+  const attempts = await db.collection("dispatch_attempts").get();
+  assert.equal(attempts.size, 2, "the lapsed attempt is closed and the next group opens");
+  const byNumber = attempts.docs.map((d) => d.get("attemptNumber")).sort();
+  assert.deepEqual(byNumber, [1, 2]);
+});
+
+test("the attempt carries every field the design requires", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w1");
+  await callable.dispatchSweep();
+
+  const attempt = (await db.collection("dispatch_attempts").get()).docs[0].data();
+  assert.equal(attempt.jobId, "job_dispatch");
+  assert.equal(attempt.attemptNumber, 1);
+  assert.equal(typeof attempt.radiusKm, "number");
+  assert.equal(attempt.status, "ACTIVE");
+  assert.ok(Array.isArray(attempt.candidateUids));
+  assert.ok(Array.isArray(attempt.contactedUids));
+  assert.equal(attempt.winnerUid, null);
+  assert.equal(attempt.failureReason, null);
+  // The deadline is a real Timestamp, so it reads back with toMillis() -- the persistence layer
+  // depends on that and the unit suite covers the conversion.
+  assert.equal(typeof attempt.deadline.toMillis(), "number");
+});
+
+test("a job with no eligible workers records the outcome on the job", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w_busy", { busy: true });
+
+  // Seed a lapsed attempt so the sweep has a job in flight to step. The only candidate is busy, so
+  // the tick stops and records why on the job.
+  await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").set({
+    jobId: "job_dispatch",
+    attemptNumber: 1,
+    radiusKm: 5,
+    status: "ACTIVE",
+    candidateUids: ["w_busy"],
+    contactedUids: ["w_busy"],
+    deadline: admin.firestore.Timestamp.fromMillis(Date.now() - 1000),
+    createdAt: admin.firestore.Timestamp.fromMillis(Date.now() - 30_000),
+  });
+
+  await callable.dispatchSweep();
+
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  assert.ok(job.dispatchOutcome, "a stop reason is recorded where the customer can see it");
+});
+
+// ============ MATCH-008: atomic acceptance ============
+
+test("a contacted worker wins and the job carries the owner-hire field set", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  const result = await callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+  assert.equal(result.assigned, true);
+
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  // Exactly the fields Daos.assignProvider writes, so every existing screen reads a job it knows.
+  assert.equal(job.assignedProviderId, "w1");
+  assert.equal(job.assignedProviderUid, "w1");
+  assert.equal(job.status, "ACCEPTED_FUNDED");
+  assert.equal(job.escrowStatus, "DEPOSIT_PROMPTED");
+
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.equal(attempt.status, "FILLED", "the attempt is closed in the same transaction");
+  assert.equal(attempt.winnerUid, "w1");
+});
+
+test("two workers accepting at the same moment produce exactly one winner", async () => {
+  // The race the story exists for. Both calls are in flight before either writes.
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  const outcomes = await Promise.allSettled([
+    callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } }),
+    callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w2", token: {} } }),
+  ]);
+
+  const fulfilled = outcomes.filter((o) => o.status === "fulfilled");
+  const rejected = outcomes.filter((o) => o.status === "rejected");
+  assert.equal(fulfilled.length, 1, "exactly one acceptance succeeds");
+  assert.equal(rejected.length, 1, "the other is refused, not silently ignored");
+
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  const winner = job.assignedProviderUid;
+  assert.ok(["w1", "w2"].includes(winner));
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.equal(attempt.winnerUid, winner, "the job and the attempt agree on who won");
+});
+
+test("the winner's retry converges instead of double-assigning", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1"]);
+
+  await callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+  const retry = await callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+
+  assert.equal(retry.alreadyWon, true);
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  assert.equal(job.assignedProviderUid, "w1");
+});
+
+test("a loser's retry stays refused", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+  await callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+
+  await assert.rejects(
+    callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w2", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "already-exists");
+      return true;
+    }
+  );
+});
+
+test("an acceptance after the window is refused", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1"], { windowMs: -1000 });
+
+  await assert.rejects(
+    callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "deadline-exceeded");
+      return true;
+    }
+  );
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  assert.equal(job.assignedProviderUid, undefined, "nothing was assigned");
+});
+
+test("a worker who was not contacted cannot accept", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1"]);
+
+  await assert.rejects(
+    callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "stranger", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    }
+  );
+});
+
+test("a cancelled job cannot be accepted", async () => {
+  await reset();
+  await seedDispatchJob({ status: "CANCELLED" });
+  await seedAttempt(["w1"]);
+
+  await assert.rejects(
+    callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    }
+  );
+});
+
+test("the client cannot name itself as the winner", async () => {
+  // The identity comes from the auth context. A payload naming another uid must be ignored.
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  const result = await callable.accept(
+    { jobId: "job_dispatch", attemptNumber: 1, workerUid: "w1" },
+    { auth: { uid: "w2", token: {} } }
+  );
+  const job = (await db.collection("jobs").doc("job_dispatch").get()).data();
+  assert.equal(job.assignedProviderUid, "w2", "the authenticated caller wins, not the claimed uid");
+  assert.equal(result.workerUid, "w2");
+});
+
+test("acceptance requires authentication", async () => {
+  await assert.rejects(callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, {}), (error) => {
+    assert.equal(error.code, "unauthenticated");
+    return true;
+  });
+});
+
+// ============ MATCH-009: one notification path, and consent at the boundary ============
+
+test("the dispatch attempts table records who was contacted, which is what delivery reads", async () => {
+  // FCM itself cannot be exercised here (no provider, no device). What CAN be proved is that the
+  // delivery path has the ids the criteria require, because they are on the attempt the sweep wrote.
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w1");
+  await seedAvailableWorker("w2");
+  await callable.dispatchSweep();
+
+  const attempt = (await db.collection("dispatch_attempts").get()).docs[0].data();
+  assert.equal(attempt.jobId, "job_dispatch");
+  assert.equal(typeof attempt.attemptNumber, "number");
+  assert.ok(attempt.candidateUids.length > 0);
+  // The opportunity payload is built from exactly these two values plus the deadline.
+  assert.equal(typeof attempt.deadline.toMillis(), "number");
+});
+
+test("a worker who opted out is never a dispatch recipient", async () => {
+  // MATCH-009's consent boundary: delivery re-checks availability, and the dispatcher already
+  // excluded them -- so they must not appear in candidateUids at all.
+  await reset();
+  await seedDispatchJob();
+  await seedAvailableWorker("w_in");
+  await seedAvailableWorker("w_out", { isAvailable: false });
+  await callable.dispatchSweep();
+
+  const attempt = (await db.collection("dispatch_attempts").get()).docs[0].data();
+  assert.ok(!attempt.candidateUids.includes("w_out"), "an opted-out worker must not be contacted");
+});
+
+test("accepting closes the attempt so the losers can be told", async () => {
+  // The closing message is built from the attempt that was closed. If the attempt stayed ACTIVE,
+  // the losers would never be identified and would sit waiting for an opportunity that is gone.
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+  await callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.equal(attempt.status, "FILLED");
+  assert.equal(attempt.winnerUid, "w1");
+  assert.deepEqual(attempt.candidateUids.filter((uid) => uid !== attempt.winnerUid), ["w2"]);
+});
+
+// ---- MATCH-011: decline ---------------------------------------------------------------------
+
+test("a contacted worker can decline and the attempt records it", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2", "w3"]);
+
+  const result = await callable.decline(
+    { jobId: "job_dispatch", attemptNumber: 1 },
+    { auth: { uid: "w1", token: {} } }
+  );
+
+  assert.equal(result.declined, true);
+  assert.equal(result.closesAttempt, false, "two candidates are still deciding");
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.deepEqual(attempt.declinedUids, ["w1"]);
+  assert.equal(attempt.status, "ACTIVE", "one decline does not close the group");
+});
+
+test("the last decline closes the attempt as ALL_DECLINED, not as a timeout", async () => {
+  // The distinction the customer sees. Before MATCH-011 this outcome was unreachable: the attempt
+  // could only ever expire, so "everybody said no" was reported as "nobody answered".
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  await callable.decline({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+  const second = await callable.decline(
+    { jobId: "job_dispatch", attemptNumber: 1 },
+    { auth: { uid: "w2", token: {} } }
+  );
+  assert.equal(second.closesAttempt, true);
+  assert.deepEqual(second.remainingCandidates, []);
+
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.equal(attempt.status, "EXPIRED");
+  assert.equal(attempt.failureReason, "ALL_DECLINED", "not ALL_TIMED_OUT");
+});
+
+test("declining twice converges instead of erroring", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  const first = await callable.decline({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+  const second = await callable.decline({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+  assert.equal(second.alreadyDeclined, true, "a double tap is an input, not a lost race");
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.deepEqual(attempt.declinedUids, ["w1"], "the uid is recorded once");
+  assert.equal(first.declined, true);
+});
+
+test("a worker who was never contacted cannot decline", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  await assert.rejects(
+    callable.decline({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "stranger", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    }
+  );
+});
+
+test("an expired opportunity cannot be declined", async () => {
+  await reset();
+  await seedDispatchJob();
+  // Seeded already past its deadline, not merely aged in the fixture.
+  await seedAttempt(["w1", "w2"], { windowMs: -1 });
+
+  await assert.rejects(
+    callable.decline({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "deadline-exceeded");
+      return true;
+    }
+  );
+});
+
+test("a decline cannot beat an acceptance, and does not reopen a filled attempt", async () => {
+  await reset();
+  await seedDispatchJob();
+  await seedAttempt(["w1", "w2"]);
+
+  await callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } });
+  await assert.rejects(
+    callable.decline({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w2", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "already-exists");
+      return true;
+    }
+  );
+  const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
+  assert.equal(attempt.status, "FILLED", "the winner's attempt is untouched");
+  assert.equal(attempt.winnerUid, "w1");
+});

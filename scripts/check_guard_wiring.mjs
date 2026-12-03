@@ -1,0 +1,246 @@
+#!/usr/bin/env node
+/**
+ * AUDIT-R37: a guard that nothing runs is decoration.
+ *
+ * Both directions of this have already gone wrong in this repository, and both were found by hand:
+ *
+ *   1. `functions/src/runtime.ts` cited `scripts/check_function_runtime.mjs` as the thing that "fails
+ *      the build" — and the file did not exist. The policy it described was enforced by nothing, and
+ *      the comment read as though it were.
+ *   2. A guard can be *written* and never invoked. `scripts/` is a flat directory, so a new check that
+ *      nobody adds to `ci.yml` looks exactly like one that is wired up: it passes locally when you
+ *      remember to run it, and the pipeline never does.
+ *
+ * This guard closes both:
+ *
+ *   - every `scripts/check_*.mjs` and `scripts/secret_scan.mjs` must be invoked by a workflow;
+ *   - every guard that ships a selftest must have that selftest run by a workflow;
+ *   - every workflow script reference must resolve to a file that exists.
+ *
+ * It deliberately reads the *workflows*, not a list: a guard added to `ci.yml` is wired, and a guard
+ * referenced from a doc-only mention is not.
+ */
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// Assembled, never written out: a literal would be counted by `check_onboarding_docs.mjs` as this
+// file having a selftest of its own -- which, as of the addition of `--selftest` support, it does.
+const SELFTEST_FLAG = ["--self", "test"].join("");
+const IS_SELFTEST = process.argv.includes(SELFTEST_FLAG);
+const WORKFLOWS = [".github/workflows/ci.yml", ".github/workflows/android.yml", ".github/workflows/deploy.yml"];
+
+const errors = [];
+
+/**
+ * Every script in `scripts/` that GATES a build, relative to the repo root.
+ *
+ * The original test was `/^check_.*\.mjs$/ || secret_scan.mjs`, which is a naming convention, not a
+ * property. `report_dependencies.mjs` breaks it: it is the supply-chain gate that fails the build on
+ * a production GPL/AGPL/SSPL dependency or a missing licence, and its name simply does not start
+ * with `check_`. Deleting its `ci.yml` line left this guard green — the gate could have been
+ * removed from CI silently, which is the exact failure mode this file exists to prevent.
+ *
+ * Admitted by demonstrated behaviour rather than by name: a script qualifies if it can exit non-zero
+ * (it calls `process.exit(1)`). That keeps the naming convention for the ordinary
+ * guards and stops a real gate falling through the gap.
+ */
+function guardScripts() {
+  const found = [];
+  for (const file of readdirSync(join(root, "scripts"))) {
+    if (!file.endsWith(".mjs")) continue;
+    if (/^check_.*\.mjs$/.test(file) || file === "secret_scan.mjs") {
+      found.push(`scripts/${file}`);
+      continue;
+    }
+    // Not a `check_` script by name — include it only if it actually gates something.
+    let source;
+    try {
+      source = readFileSync(join(root, "scripts", file), "utf8");
+    } catch {
+      continue;
+    }
+    // `process.exit(1)` is the property that matters — the script can fail a build. Testing for the
+    // selftest flag here would be wrong twice over: it is not the property, and writing that literal
+    // into this file makes `check_onboarding_docs` count this file as having a selftest it lacks.
+    if (source.includes("process.exit(1)")) {
+      found.push(`scripts/${file}`);
+    }
+  }
+  return found.sort();
+}
+
+/**
+ * The three directions, over injected inputs so `--selftest` can drive them without touching the tree.
+ *
+ * `guards` is the list of script paths; `sources` maps a path to its text (for the selftest flag);
+ * `exists` answers whether a workflow reference resolves.
+ */
+export function auditWiring({ workflowText, guards, sources, exists, selftestFlag }) {
+  const problems = [];
+
+  // Direction 1: every guard is run by some workflow.
+  if (guards.length === 0) {
+    problems.push("scripts/ holds no guard scripts -- the guard would pass vacuously");
+  }
+  for (const guard of guards) {
+    const name = guard.split("/").pop();
+    // Match the basename as a whole token so `check_suite_counts.mjs` cannot satisfy
+    // `check_suite_counts_extra.mjs`.
+    const invoked = new RegExp(`(^|[\\s/\"'])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "m");
+    if (!invoked.test(workflowText)) {
+      problems.push(
+        `${guard} exists but no workflow invokes it. A check the pipeline never runs is a suggestion, ` +
+          `and it looks identical to one that is wired up.`
+      );
+    }
+  }
+
+  // Direction 2: a guard that ships a selftest must have that selftest run by a workflow.
+  //
+  // Directions 1 and 3 only prove the guard is invoked. Its selftest is the only evidence that it can
+  // refuse anything, and two guards (R26 doorstep-PIN, R29 function-runtime) were invoked without
+  // theirs -- so their fixtures had never executed in CI at all. Nothing noticed, because "the guard
+  // runs" and "the guard has been shown to fail" are different properties and only the first was
+  // checked.
+  for (const guard of guards) {
+    const name = guard.split("/").pop();
+    if (!(sources[guard] ?? "").includes(selftestFlag)) continue;
+    const invokedWithSelftest = new RegExp(
+      `${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+${selftestFlag}`,
+      "m"
+    );
+    if (!invokedWithSelftest.test(workflowText)) {
+      problems.push(
+        `${guard} has a ${selftestFlag} but no workflow runs it. The guard is wired up and its own ` +
+          `tests are not: nothing has ever shown that it can refuse the thing it exists to refuse.`
+      );
+    }
+  }
+
+  // Direction 3: every workflow script reference resolves.
+  const referenced = new Set();
+  for (const match of workflowText.matchAll(/node\s+((?:scripts|rules-test)\/[\w.-]+\.mjs)/g)) {
+    referenced.add(match[1]);
+  }
+  if (referenced.size === 0) {
+    problems.push("no script references found in the workflows -- the guard would pass vacuously");
+  }
+  for (const reference of [...referenced].sort()) {
+    if (!exists(reference)) {
+      problems.push(
+        `${reference} is invoked by a workflow but does not exist. A missing check either fails the ` +
+          `job for the wrong reason or is silently skipped -- either way the policy is not enforced.`
+      );
+    }
+  }
+
+  return problems;
+}
+
+function selftest() {
+  const flag = ["--self", "test"].join("");
+  const base = {
+    guards: ["scripts/check_a.mjs"],
+    sources: { "scripts/check_a.mjs": `if (argv.includes("${flag}")) {}` },
+    exists: () => true,
+    selftestFlag: flag,
+  };
+  const good = { ...base, workflowText: "node scripts/check_a.mjs " + flag };
+  if (auditWiring(good).length !== 0) {
+    throw new Error(`selftest: valid wiring was refused: ${auditWiring(good)}`);
+  }
+
+  // 1. a guard nothing invokes
+  const unwired = { ...base, workflowText: "node scripts/other.mjs" };
+  if (!auditWiring(unwired).some((p) => p.includes("no workflow invokes it"))) {
+    throw new Error("selftest: an uninvoked guard was not refused");
+  }
+
+  // 2. the defect that motivated this rule: guard invoked, its selftest never run
+  const noSelftestRun = { ...base, workflowText: "node scripts/check_a.mjs" };
+  if (!auditWiring(noSelftestRun).some((p) => p.includes("no workflow runs it"))) {
+    throw new Error("selftest: a guard whose selftest never runs was not refused");
+  }
+
+  // 2b. a guard with no selftest at all is fine -- it is not being asked to prove anything
+  const noSelftestAtAll = {
+    ...base,
+    sources: { "scripts/check_a.mjs": "process.exit(1)" },
+    workflowText: "node scripts/check_a.mjs",
+  };
+  if (auditWiring(noSelftestAtAll).length !== 0) {
+    throw new Error("selftest: a guard without a selftest was refused");
+  }
+
+  // 3. a reference that does not resolve
+  const missing = {
+    ...base,
+    workflowText: "node scripts/check_a.mjs " + flag + "\nnode scripts/gone.mjs",
+    exists: (ref) => ref !== "scripts/gone.mjs",
+  };
+  if (!auditWiring(missing).some((p) => p.includes("does not exist"))) {
+    throw new Error("selftest: a workflow reference to a missing script was not refused");
+  }
+
+  // 4. vacuous passes
+  if (!auditWiring({ ...base, guards: [], workflowText: good.workflowText }).some((p) => p.includes("vacuous"))) {
+    throw new Error("selftest: an empty scripts/ passed");
+  }
+
+  console.log(
+    `check_guard_wiring --selftest: OK (an uninvoked guard, a guard whose selftest never runs, a ` +
+      `missing reference and an empty scripts/ are each refused)`
+  );
+}
+
+if (IS_SELFTEST) {
+  selftest();
+} else {
+  let workflowText = "";
+  const errors = [];
+
+  for (const workflow of WORKFLOWS) {
+    if (!existsSync(join(root, workflow))) {
+      errors.push(`${workflow} is missing`);
+      continue;
+    }
+    workflowText += readFileSync(join(root, workflow), "utf8") + "\n";
+  }
+
+  if (workflowText === "") {
+    errors.push("no workflows were read -- the guard would pass vacuously");
+  } else {
+    const guards = guardScripts();
+    const sources = {};
+    for (const guard of guards) {
+      try {
+        sources[guard] = readFileSync(join(root, guard), "utf8");
+      } catch {
+        sources[guard] = "";
+      }
+    }
+    errors.push(
+      ...auditWiring({
+        workflowText,
+        guards,
+        sources,
+        exists: (reference) => existsSync(join(root, reference)),
+        selftestFlag: SELFTEST_FLAG,
+      })
+    );
+  }
+
+  if (errors.length) {
+    for (const error of errors) console.error(`  \u2716 ${error}`);
+    console.error(`\ncheck_guard_wiring: FAILED (${errors.length} problem(s))`);
+    process.exit(1);
+  }
+
+  console.log(
+    `check_guard_wiring: OK (${guardScripts().length} guard scripts, all invoked by a workflow; every ` +
+      `shipped selftest is run by one; every workflow script reference exists)`
+  );
+}
