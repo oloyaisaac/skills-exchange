@@ -13,6 +13,8 @@
  *   - DONE requires a `verification_note` that starts with `evidence:` and is long enough to be a record
  *     rather than a tick;
  *   - IN_PROGRESS requires a `verification_note` recording what is done and what is NOT;
+ *   - a DONE note may not contain a disqualifying phrase (PARTIAL, "does not exist", ...), because a
+ *     paragraph saying a thing is partial and a status saying it is done cannot both be true;
  *   - UNVERIFIED requires a `verification_note` saying why it is not claimed;
  *   - story ids are unique;
  *   - TASKS.md's status column agrees with prd.json for every REM row. It did not: 41 of 73 rows
@@ -22,6 +24,22 @@
  * `--selftest` proves every refusal with fixtures.
  */
 import fs from "node:fs";
+
+// Phrases that contradict a DONE. Deliberately narrow: these are words an honest PARTIAL note uses,
+// not words a real evidence note uses. "does not meet threshold" would be a false positive, so the
+// patterns are anchored on the absence claims rather than on the noun.
+// R15c: phrases that contradict a DONE. Tuned against the real corpus after a first attempt produced
+// false positives on a quoted TEST NAME ("an SOS cannot be mirrored against a job that does not exist")
+// and on a description of copy that was correctly REMOVED ("promised a service that does not exist").
+// Those are evidence ABOUT absence; the phrases below describe the story's own deliverable as absent.
+// R15c: phrases that contradict a DONE. Tuned against the real corpus twice.
+// Attempt 1 fired on a quoted TEST NAME ("an SOS cannot be mirrored against a job that does not exist")
+// and on copy that was correctly REMOVED ("promised a service that does not exist").
+// Attempt 2 fired on "a partial COUNTER" and "a partial FAILURE" -- ordinary English inside real evidence.
+// So PARTIAL only disqualifies where it OPENS the note (the way a PARTIAL verdict is written), and the
+// remaining patterns are anchored on the story's own deliverable being declared absent.
+export const DISQUALIFYING =
+  /^\s*(?:evidence:\s*)?PARTIAL\b|\bNOT IMPLEMENTED\b|no implementation|deliverable is ABSENT|the (?:entity|feature|screen|module|spec) is absent|is not implemented|no such (?:screen|module|entity)/i;
 
 export const STATUSES = ["DONE", "IN_PROGRESS", "VERIFICATION_PENDING", "NOT_STARTED", "UNVERIFIED"];
 const MIN_EVIDENCE = 40;
@@ -48,6 +66,13 @@ export function auditStories(stories) {
         problems.push(`${id}: DONE without a verification_note starting 'evidence:'`);
       } else if (note.length < MIN_EVIDENCE) {
         problems.push(`${id}: DONE evidence is ${note.length} characters — a pointer, not a record`);
+      } else if (DISQUALIFYING.test(note)) {
+        // R15c, learned by making the mistake twice in one session: a note that says PARTIAL, or says the
+        // thing is absent, is NOT evidence for DONE. Writing a long paragraph and then promoting the story
+        // anyway is how "PARTIAL" ends up as a completion. The words and the status have to agree.
+        problems.push(
+          `${id}: DONE evidence contains a disqualifying phrase (${note.match(DISQUALIFYING)[0]}) — a story whose own note says it is partial or absent belongs in UNVERIFIED`,
+        );
       }
     }
 
@@ -110,6 +135,10 @@ function selftest() {
     [{ id: "B-4", status: "DONE", verification_note: "evidence: done" }, "not a record"],
     [{ id: "B-5", status: "UNVERIFIED" }, "without a verification_note"],
     [{ id: "B-8", status: "IN_PROGRESS" }, "IN_PROGRESS without a verification_note"],
+    [
+      { id: "B-9", status: "DONE", verification_note: "evidence: " + "x".repeat(60) + " PARTIAL, only the table exists" },
+      "disqualifying phrase",
+    ],
     [{ id: "B-6", status: "NOT_STARTED" }, null],
     [{ id: "B-7", status: "DONE", verification_note: "looks fine to me, I read the code carefully" }, "starting 'evidence:'"],
   ];
