@@ -42,6 +42,13 @@ export const GUARANTOR_DECISIONS: readonly string[] = ["APPROVE", "REJECT", "CHA
 /** Statuses that mean "an admin still has to look at this". */
 export const GUARANTOR_REVIEWABLE_STATUSES: readonly string[] = ["PENDING_REVIEW", "UNDER_REVIEW"];
 
+/**
+ * KYC statuses an administrator still has to act on. Mirrors the Firestore query the queue is built
+ * from (`index.ts` filters `status in ["SUBMITTED", "UNDER_REVIEW"]`), so "outstanding" means the
+ * same thing in the query, the queue projection and the SLA.
+ */
+export const KYC_REVIEWABLE_STATUSES: readonly string[] = ["SUBMITTED", "UNDER_REVIEW"];
+
 /** Valid administrator input for the NIN verification result. */
 export const GUARANTOR_NIN_STATUSES: readonly string[] = ["PENDING", "VERIFIED", "FAILED"];
 
@@ -618,7 +625,16 @@ export function projectQueueRow(input: {
   const status = kyc ? asString(kyc["status"]) || "NOT_STARTED" : "NOT_STARTED";
   const guarantorStatus = submission ? asString(submission["status"]) || "PENDING_REVIEW" : "";
 
-  const sortCandidates = [submittedAt, guarantorSubmittedAt].filter((value) => value > 0);
+  // Only work that is still WAITING may set the queue position. A submission that has already
+  // been decided is not outstanding, and its timestamp is the oldest thing on the row -- so
+  // including it put FINISHED work at the front of a queue of unfinished work, with a deadline
+  // already in the past. `guarantorsAwaitingReview` is computed below from the same predicate.
+  const kycOutstanding = KYC_REVIEWABLE_STATUSES.includes(status);
+  const guarantorOutstanding = submission !== null && GUARANTOR_REVIEWABLE_STATUSES.includes(guarantorStatus);
+  const sortCandidates = [
+    kycOutstanding ? submittedAt : 0,
+    guarantorOutstanding ? guarantorSubmittedAt : 0
+  ].filter((value) => value > 0);
   const sortTimestamp = sortCandidates.length > 0 ? Math.min.apply(null, sortCandidates) : 0;
 
   return {

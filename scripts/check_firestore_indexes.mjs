@@ -197,6 +197,22 @@ export function check(queries, indexDoc) {
     }
   }
 
+  // 3. R15c: the source must not claim the index file does not exist. A comment saying
+  // "firestore.indexes.json is not part of the project" is what JUSTIFIED leaving a query
+  // unordered -- and it was false while being load-bearing. A stale justification is worse than no
+  // justification, because it turns a missing index into a design decision nobody revisits.
+  for (const file of sourceFiles()) {
+    const text = fs.readFileSync(file, "utf8");
+    for (const line of text.split("\n")) {
+      if (/indexes\.json/.test(line) && /\bis not part of\b|\bdoes not exist\b|\bnot declared\b|\bno composite index\b/i.test(line)) {
+        problems.push(
+          `${file}: a comment claims "firestore.indexes.json" is absent or declares nothing, but it exists (${indexes.length} indexes). ` +
+            `If a query is unordered because of a missing index, declare the index instead of explaining it away.`,
+        );
+      }
+    }
+  }
+
   // 2. Every declared index must be one Firestore will actually create: it has to be needed by
   //    at least one query, and it must not be a shape Firestore rejects outright.
   for (const idx of indexes) {
