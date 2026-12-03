@@ -222,3 +222,29 @@ test("triage: the sentence the console shows is the server's, and it names the S
   assert.match(triageMessage(late), /closed/);
   assert.match(triageMessage(late), /past the 1-hour target/);
 });
+
+test("metrics: a truncated read under-reports the incident count, which reads as improvement", () => {
+  // R15c: `getSafetyMetrics` used to read the 500 newest documents and apply the time window in
+  // memory afterwards. Past 500 incidents in the window, the OLDEST are dropped -- so `sosRaised`
+  // falls, and so do `unacked` and `dispatchFailed`, precisely when the desk is busiest. The metric
+  // moved in the reassuring direction under load, silently.
+  //
+  // This test states that arithmetic. It does NOT test the query (that needs Firestore); it pins the
+  // consequence that made the query a bug rather than a tuning parameter, so the reason for the cap
+  // being a REFUSAL threshold stays visible next to the code that computes the numbers.
+  const now = 1_700_000_000_000;
+  const day = 24 * 60 * 60 * 1000;
+  const incident = (offsetDays) => ({ id: `i${offsetDays}`, status: "OPEN", raisedAt: now - offsetDays * day });
+
+  const allWithinWindow = Array.from({ length: 600 }, (_, index) => incident(index % 20));
+  const truncated = allWithinWindow.slice(0, 500);
+
+  const full = safetyMetrics({ now, windowDays: 30, incidents: allWithinWindow, reports: [] });
+  const partial = safetyMetrics({ now, windowDays: 30, incidents: truncated, reports: [] });
+
+  assert.equal(full.sosRaised, 600);
+  assert.equal(partial.sosRaised, 500);
+  // The direction is the point: the partial read reports a BETTER situation than the truth.
+  assert.ok(partial.sosRaised < full.sosRaised);
+  assert.ok(partial.sosUnacknowledged < full.sosUnacknowledged);
+});
