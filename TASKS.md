@@ -261,9 +261,9 @@ Independent review programme defined after a repository assessment found the com
 
 | ID | Priority | Title | Status | Notes |
 |---|---|---|---|---|
-| SEC-001 | P0 | Harden Firestore security rules for provider and KYC collections | âœ… Completed | Verified â€” owner UID enforced in firestore.rules |
+| SEC-001 | P0 | Harden Firestore security rules for provider and KYC collections | âœ… Completed | Executed: non-owner writes denied, own-catalogue writes allowed |
 | SEC-002 | P0 | Add HMAC signature verification to MoMo webhook Cloud Function | âœ… Completed | Implemented in functions/src/index.ts |
-| SEC-003 | P0 | Configure Firebase Storage security rules for private KYC documents | âœ… Completed | Implemented in storage.rules |
+| SEC-003 | P0 | Configure Firebase Storage security rules for private KYC documents | âš ï¸ Verification pending | Rule correct + 4 new gated tests; 403 status unobservable here |
 
 ---
 
@@ -406,10 +406,10 @@ Independent review programme defined after a repository assessment found the com
 
 | ID | Priority | Title | Status | Notes |
 |---|---|---|---|---|
-| SEC-004 | P0 | Fix releaseEscrowToWorker Authorization Vulnerability | âœ… Completed | Added job ownership verification |
-| SEC-005 | P0 | Fix Firestore Rules KYC Path Mismatch | âœ… Completed | Updated isWorkerKycApproved helper |
+| SEC-004 | P0 | Fix releaseEscrowToWorker Authorization Vulnerability | âœ… Completed | Executed: owner-only + policy refusals + non-owner denied |
+| SEC-005 | P0 | Fix Firestore Rules KYC Path Mismatch | âœ… Completed | Gate was unreachable; now reads both fields, tested (#136) |
 | SEC-006 | P1 | Add Missing Firestore Rules for Collections | âœ… Completed | Rules for all collections |
-| SEC-007 | P0 | Remove Hardcoded Webhook Secret Fallback | âœ… Completed | Fail loudly if secret not set |
+| SEC-007 | P0 | Remove Hardcoded Webhook Secret Fallback | âœ… Completed | Executed: fails closed 503, no fallback, 8 tests |
 | SEC-008 | P1 | Add Storage Rules for Job Photos | âœ… Completed | Restrictive storage rules for job photos |
 | JOB-004 | P0 | Implement Job State Machine | âœ… Completed | JobStatus enum with transitions |
 | JOB-005 | P1 | Add Job Status Audit Trail | âœ… Completed | Audited transitions |
