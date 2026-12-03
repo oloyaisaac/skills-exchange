@@ -1647,11 +1647,28 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
   if (!jobId) return;
   const refundedThisTime = Math.round(Number(refund.amount) || 0);
 
+  // R15c: this was `.limit(20)` with no `orderBy`, and the truncation is not cosmetic. `previouslyRefunded`
+  // is the sum of every OTHER settled refund on this job, and it is subtracted from the escrow to decide
+  // what remains payable. Stopping at 20 rows UNDER-counts the money already returned and therefore
+  // OVER-states the escrow: twenty-one refunds leaves 1500 payable where 1100 is right, and thirty
+  // leaves 3500 where 500 is right. Over-stated escrow is money a worker can be paid twice.
+  //
+  // A cap remains, because an unbounded read is its own hazard, but it is now high enough to be a
+  // backstop rather than an accounting limit, and exceeding it is a REFUSAL: refunding against an
+  // escrow whose history could not be fully read is exactly the case where guessing is worst.
+  const MAX_REFUND_HISTORY = 500;
   const previousSnap = await db.collection("refunds")
     .where("jobId", "==", jobId)
     .where("status", "==", "SUCCESS")
-    .limit(20)
+    .orderBy("createdAt", "asc")
+    .limit(MAX_REFUND_HISTORY)
     .get();
+  if (previousSnap.size >= MAX_REFUND_HISTORY) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "This job has too many refunds to reconcile automatically. Flag it for manual reconciliation.",
+    );
+  }
   const previouslyRefunded = previousSnap.docs
     .filter((doc) => doc.id !== refundRef)
     .reduce((total, doc) => total + (Math.round(Number(doc.get("amount")) || 0)), 0);
