@@ -654,7 +654,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-042 | HIGH | R09 | Correct the privacy notice | REM-041; REM-044 | DONE |
 | REM-043 | HIGH | R09 | Implement retention and purge | REM-041 | DONE |
 | REM-046 | HIGH | R04 | Export the Room schema and test migrations | REM-001 | DONE |
-| REM-047 | HIGH | R04 | Move money to integer minor units | REM-046 | DONE |
+| REM-047 | HIGH | R04 | Move money to integer minor units | REM-046 | VERIFICATION_PENDING (31 Double money fields remain; UGX whole-shilling rounding holds) |
 | REM-051 | HIGH | R05 | Remove fabricated transcription fallback | - | DONE |
 | REM-054 | HIGH | R02 | Add saveable state and back handling | REM-001 | DONE — guarantor form and sign-in flow moved to rememberSaveable with a pure codec; sheets already dismissed on Back (verified, not changed); CI run 46917328190 compiled it and passed the 13 tests |
 | REM-055 | HIGH | R12 | Label all interactive controls | REM-001 | IN_PROGRESS |
