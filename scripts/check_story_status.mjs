@@ -12,6 +12,7 @@
  *     UNVERIFIED — no legacy spelling survives;
  *   - DONE requires a `verification_note` that starts with `evidence:` and is long enough to be a record
  *     rather than a tick;
+ *   - IN_PROGRESS requires a `verification_note` recording what is done and what is NOT;
  *   - UNVERIFIED requires a `verification_note` saying why it is not claimed;
  *   - story ids are unique;
  *   - TASKS.md's status column agrees with prd.json for every REM row. It did not: 41 of 73 rows
@@ -48,6 +49,15 @@ export function auditStories(stories) {
       } else if (note.length < MIN_EVIDENCE) {
         problems.push(`${id}: DONE evidence is ${note.length} characters — a pointer, not a record`);
       }
+    }
+
+    // R15: a story that is neither done nor never-started is *being worked on*, and the next agent
+    // inherits it cold. Without a note, "IN_PROGRESS" means only that somebody once opened the file --
+    // 25 of 26 IN_PROGRESS stories were in exactly that state, their real state recoverable only by
+    // re-deriving it from the code. The note is not ceremony: it is the difference between a handoff
+    // and a rumour.
+    if (story.status === "IN_PROGRESS" && note.length === 0) {
+      problems.push(`${id}: IN_PROGRESS without a verification_note recording what is done and what is not`);
     }
 
     if (story.status === "UNVERIFIED" && note.length === 0) {
@@ -88,7 +98,7 @@ function selftest() {
   const ok = [
     { id: "A-1", status: "DONE", verification_note: "evidence: CI run 44807529394, backend 318/318 green on 5247699" },
     { id: "A-2", status: "UNVERIFIED", verification_note: "marked complete by an earlier agent; not re-verified" },
-    { id: "A-3", status: "IN_PROGRESS" },
+    { id: "A-3", status: "IN_PROGRESS", verification_note: "half: the module is extracted and tested; the UI half is not started" },
     { id: "A-4", status: "NOT_STARTED" },
   ];
   if (auditStories(ok).length !== 0) throw new Error(`selftest: a valid set was rejected: ${auditStories(ok)}`);
@@ -99,6 +109,7 @@ function selftest() {
     [{ id: "B-3", status: "DONE" }, "without a verification_note"],
     [{ id: "B-4", status: "DONE", verification_note: "evidence: done" }, "not a record"],
     [{ id: "B-5", status: "UNVERIFIED" }, "without a verification_note"],
+    [{ id: "B-8", status: "IN_PROGRESS" }, "IN_PROGRESS without a verification_note"],
     [{ id: "B-6", status: "NOT_STARTED" }, null],
     [{ id: "B-7", status: "DONE", verification_note: "looks fine to me, I read the code carefully" }, "starting 'evidence:'"],
   ];
