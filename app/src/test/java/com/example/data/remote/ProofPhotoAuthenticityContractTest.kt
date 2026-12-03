@@ -101,14 +101,22 @@ class ProofPhotoAuthenticityContractTest {
 
     @Test
     fun `the picker is offered only to the worker who can capture the proof`() {
-        // Ground proof belongs to the assigned provider: `storage.rules` scopes
-        // `jobs/{jobId}/**` writes to the job's participants, and `canClaimWorkProgress` is the
-        // existing signal for "this viewer is the assignee". A resident must never be offered an
-        // upload control they are not authorized to use.
+        // Ground proof belongs to the assigned provider: `storage.rules` scopes writes in a job's
+        // folder to its participants. The section takes `canAttach` as a parameter and renders the
+        // controls only when it is true; the SHEET is what resolves that flag from the viewer's
+        // identity. Both halves are asserted, because a section that ignored its flag and a caller
+        // that passed `true` would each open the control on their own.
         assertTrue(
-            "the after-photo control is not gated on canClaimWorkProgress, so a resident is offered " +
-                "an upload the server will deny",
-            sheetCode.contains("canClaimWorkProgress")
+            "the proof section renders its attach controls without consulting canAttach",
+            sheetCode.contains("if (canAttach)")
+        )
+        val escrowSheet = stripComments(
+            repoFile("app/src/main/java/com/example/ui/components/EscrowAndProofSheet.kt").readText()
+        )
+        assertTrue(
+            "the escrow sheet passes canAttach to the proof section without checking that the " +
+                "viewer is the assigned worker, so a resident is offered an upload the server denies",
+            Regex("canAttach\\s*=\\s*canClaimWorkProgress").containsMatchIn(escrowSheet)
         )
     }
 }
