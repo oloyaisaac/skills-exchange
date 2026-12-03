@@ -1,3 +1,43 @@
+## 2026-11-24 (R15b) - TEN UNUSED DEPENDENCIES BISECTED OUT, AND THE COVERAGE GATE EARNED ITS KEEP
+
+- REM-004 is DONE. Ten artifacts are gone from `app/build.gradle.kts` — `firebase-ai`; the
+  credentials trio (`androidx.credentials:credentials`,
+  `:credentials-play-services-auth`, `identity.googleid:googleid`); and the
+  retrofit/moshi/okhttp cluster (`retrofit`, `converter-moshi`, `moshi-kotlin` plus its KSP codegen,
+  `okhttp`, `logging-interceptor`). 43 `implementation(libs…` lines became 34.
+- **A bulk prune broke the build twice and the logs were unreadable both times** (blob URL returns
+  EOF; the only annotations are "exit code 1" and a Node-20 deprecation notice). Reading harder was
+  not available, so the work became a bisect: three groups, one build each. firebase-ai alone is
+  green, the credentials trio is green, the retrofit cluster is green. That is the method this
+  repository should keep using for build-file questions — **a prefix scan proves an import exists,
+  not that nothing links reflectively**, and only a build answers the second question.
+- One prune was a mistake worth recording. `play-services-auth` looked removable and is not:
+  `GoogleSignInHelper.kt:5-7` imports `com.google.android.gms.auth.api.signin.*`, and nothing at all
+  uses the `androidx.credentials` replacement. It is kept, with the reason inline in the build file.
+- **Deleting the orphaned version-catalog aliases went red 8/10 and was reverted.** The prune left
+  ten orphan aliases and seven orphan version pins in `gradle/libs.versions.toml`. Removing them
+  looks like hygiene and breaks the build. They are inert. Leave the catalog alone; a green
+  dependency prune does not license a catalog edit.
+- The guard's baseline is now empty: 37 declared dependencies each have an importer, 8 are skipped
+  by nature, **0 known-unused**. The guard also states its own limit in its output — it proves an
+  import exists, not that Gradle resolved the artifact for every variant.
+- REM-023 is DONE and turned up the round's best find: `getAdminAccess` — the callable the client's
+  entire operator gate trusts — **had no test**. Its delegate `hasAdminClaim` was covered; the
+  wrapper choosing between "unauthenticated" and "here is your answer" was not. Extracted as
+  `evaluateAdminAccess()`, 5 tests, suite 672 -> 677. Mutation-tested: `admin === true` ->
+  `Boolean(admin)` kills the truthy-lookalike test, and the probe was run in both locations.
+- **The coverage floor caught what 677 passing tests did not.** The new test imported
+  `../lib/index.js`; `index.ts` registers every callable, so loading it pulled all 55 compiled
+  modules into the coverage report and diluted whole-tree coverage to 57.62% against a 90% floor —
+  while every test passed. Moving `evaluateAdminAccess` beside `hasAdminClaim` and importing
+  `../lib/admin.js` restored 97.47%. Lesson: every test imports the narrow module it exercises.
+- Housekeeping: the backend count pin moved 672 -> 677 in `ci.yml`, `docs/qa/TEST_STRATEGY.md` and
+  `scripts/check_suite_counts.mjs`, and the test-file count 54 -> 55.
+- Branch protection is still unreadable (`403 Resource not accessible by integration`), so "a red
+  build blocks merge" remains unproven from here and is recorded as unproven rather than inferred.
+- Not verified: nothing deployed, no device, no Firebase project, no provider sandbox. The nine
+  VERIFICATION_PENDING money stories are unchanged and still waiting on live credentials.
+
 ## 2026-11-24 (R15) - THE 103 "UNVERIFIED" STORIES WERE SAMPLED, NOT ASSUMED
 
 - The open suspicion behind those 103 rows was that some were fabricated: an earlier agent marked
