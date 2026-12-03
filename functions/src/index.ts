@@ -108,6 +108,7 @@ import {
   authorizeWebhook,
   loadWebhookSecrets,
   evaluateWebhookRate,
+  webhookRejectionStatus,
 } from "./webhookAuth";
 import type { WebhookRateRecord } from "./webhookAuth";
 import {
@@ -1920,8 +1921,8 @@ export const processMoMoWebhook = functions.https.onRequest(
       now: Date.now(),
     });
     if (!auth.ok) {
-      const status = auth.reason === "not_configured" ? 503 : auth.reason === "stale_timestamp" ? 408 : 401;
-      res.status(status).send({ error: "Unauthorized webhook.", code: auth.reason });
+      // SEC-002: the mapping is a tested function, not an inline ternary. See webhookAuth.ts.
+      res.status(webhookRejectionStatus(auth.reason)).send({ error: "Unauthorized webhook.", code: auth.reason });
       return;
     }
 
