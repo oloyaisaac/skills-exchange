@@ -97,6 +97,11 @@ jobs:
       # R16-3: print all four measurements together so 98.47% cannot be quoted as the backend total.
       - name: Coverage transparency (pure-core vs callable vs whole codebase)
         run: node ../scripts/report_coverage_transparency.mjs
+      # R16-4/C3: the four figures above are recomputed here; --check-docs also fails when any document
+      # that quotes the compiled-line split disagrees with the tree. It runs in THIS job because it
+      # needs `lib/`, and the documentation job never builds.
+      - name: Coverage figures in the documents match the tree
+        run: node ../scripts/report_coverage_transparency.mjs --check-docs
       - name: Callable regression suite (guarantor reuse, review queue, safety metrics)
         run: |
           set -o pipefail
@@ -414,6 +419,11 @@ jobs:
       # them out. Its selftest fails on a dependency with no importer, so the guard is driven.
       - run: node scripts/check_unused_dependencies.mjs --selftest
       - run: node scripts/check_unused_dependencies.mjs
+      # R16-4/C1: the three guards below read workflow *structure*, so the reader they share gets its
+      # own tests first. Before this, "CI runs the gate" was a substring search: a step on `if: false`
+      # contains the command and executes nothing, and all three guards passed on it.
+      - run: node scripts/check_workflow_structure.mjs --selftest
+      - run: node scripts/check_workflow_structure.mjs
       - run: node scripts/check_test_registration.mjs --selftest
       - run: node scripts/check_test_registration.mjs
       # R16-1: the suite-count pins had never had a negative test, so their correctness had only ever

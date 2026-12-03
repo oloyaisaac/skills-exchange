@@ -31,7 +31,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Story status and coverage | `scripts/check_story_status.mjs`, `scripts/check_story_coverage.mjs` | part of the documentation job | 185 stories, one vocabulary, 27 areas | CI (`Documentation checks`) | yes |
 | Money representation | `scripts/check_money_representation.mjs` | part of the documentation job | newest exported Room schema | CI (`Documentation checks`) | yes |
 | Onboarding docs | `scripts/check_onboarding_docs.mjs` | part of the documentation job | 3 documents | CI | yes |
-| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 77 guards (60 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
+| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 78 guards (61 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
 | Instrumented (device) tests | `app/src/androidTest` | — | 1 template | nowhere | **no** — see §7 |
 
 The backend suite count is asserted nowhere by hand: `npm test` discovers `test/*.test.mjs`, and
@@ -83,9 +83,11 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-12-03 (No
 | **D** | **Whole codebase** — all suites over `lib/**/*.js` | 700 | **67.06 %** | 89.51 % | 76.62 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. It measures 51 of the 55 compiled
-modules. `lib/index.js` is **not** among them: it is 5,378 of 13,175 compiled lines (**40.8 %** of the
+modules. `lib/index.js` is **not** among them: it is 5,379 of 13,175 compiled lines (**40.8 %** of the
 artifact), it is loaded only by the callable and emulator suites, and on its own it sits at
-**23.37 % lines**. That is why **D is 67.06 %**: the honest whole-codebase figure is 31 points below
+**23.37 % lines**. (A line here is a run of characters ended by `\n` plus any final unterminated run —
+`tsc` writes every compiled file without a trailing newline, so `wc -l` undercounts each module by
+one. See `scripts/lib/compiled_lines.mjs`; `report_coverage_transparency.mjs --check-docs` enforces it.) That is why **D is 67.06 %**: the honest whole-codebase figure is 31 points below
 the gate. Read A as "the pure cores are 98.47 % covered", never as "the backend is".
 
 The four modules outside A are `index.ts` (entry point), `collectionReservation.ts`,
@@ -158,7 +160,7 @@ follow-up, and it should be raised only against a measured number.
 
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
-2. **`lib/index.js` is the largest unmeasured surface.** It is 5,378 of 13,175 compiled lines
+2. **`lib/index.js` is the largest unmeasured surface.** It is 5,379 of 13,175 compiled lines
    (40.8 %) and sits at 23.37 % lines, which is why the whole-codebase figure is 67.06 % against a
    98.47 % pure-core gate. The 89 handler tests exercise the safety and money callables; the rest of
    the entrypoint (≈30 callables) is not executed by any automated test. The pure decisions behind

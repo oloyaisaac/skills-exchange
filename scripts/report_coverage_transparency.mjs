@@ -20,12 +20,25 @@
  *   C. Emulator suites     — real Firestore, **no coverage collected**; reported as N/A by design.
  *   D. Whole codebase      — all 700 tests, `lib/**\/*.js`, no floor. The honest overall figure.
  *
- * Run: node scripts/report_coverage_transparency.mjs [--json]
+ * ## R16-4/C3: one definition of "line", and it is now checked
+ *
+ * The figures are produced by `scripts/lib/compiled_lines.mjs`, which states the definition and is the
+ * only implementation of it. Four documents quoted `5,378 of 13,175` — a `wc -l` numerator against a
+ * `split` denominator, each "correct" under a definition nobody wrote down. Every compiled file here
+ * ends without a trailing newline, so `wc` was one short for every module, and nothing noticed because
+ * 40.8 % is 40.8 % either way.
+ *
+ * `--check-docs` turns this from a report into a gate: it recomputes the split and fails when any of
+ * the documents that quote it disagree, including when one stops quoting it at all. It lives here
+ * rather than in the documentation job because it needs `lib/`, and the documentation job never builds.
+ *
+ * Run: node scripts/report_coverage_transparency.mjs [--json | --check-docs]
  */
 import { execFileSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import fs from "node:fs";
+import { compiledLineShare } from "./lib/compiled_lines.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -54,33 +67,78 @@ function measure(args, include) {
 
 const pct = (value) => (value === null ? "n/a" : `${value.toFixed(2)}%`);
 
-/** Line-count share of the compiled artifact, which is what makes the gate's scope legible. */
-function compiledLineShare() {
-  const libDir = path.join(functionsDir, "lib");
-  const walk = (dir) => {
-    const out = [];
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const next = path.join(dir, entry.name);
-      if (entry.isDirectory()) out.push(...walk(next));
-      else if (entry.name.endsWith(".js")) out.push(next);
-    }
-    return out;
-  };
-  const files = walk(libDir);
-  let index = 0;
-  let others = 0;
-  for (const file of files) {
-    const lines = fs.readFileSync(file, "utf8").split("\n").length;
-    if (file.endsWith(`${path.sep}index.js`)) index += lines;
-    else others += lines;
-  }
-  return { index, others, total: index + others };
-}
+/**
+ * The line-count share of the compiled artifact, which is what makes the gate's scope legible.
+ *
+ * R16-4/C3: the arithmetic lives in `scripts/lib/compiled_lines.mjs` because the guard cross-checks
+ * these figures against the documentation. Two copies of a definition is how the last disagreement
+ * happened: this script printed 5,379 while four documents said 5,378, both "correct" under a
+ * definition neither stated. One module, one definition, one number.
+ */
+const share = compiledLineShare(functionsDir);
 
 const core = measure(["test/*.test.mjs"], "lib/**/*.js");
 const all = measure(["test/*.test.mjs", "test/callables/*.test.mjs"], "lib/**/*.js");
 const indexOnly = measure(["test/callables/*.test.mjs"], "lib/index.js");
-const share = compiledLineShare();
+
+/**
+ * R16-4/C3: the documents that quote the compiled-line split.
+ *
+ * Named rather than discovered: a coverage figure quoted in an unrelated document is not this claim,
+ * and a glob over every `.md` would eventually police prose that was never making it.
+ */
+export const COVERAGE_DOCS = [
+  "AGENT_STATE.md",
+  "COVERAGE_ARCHITECTURE_REPORT.md",
+  "docs/qa/TEST_STRATEGY.md",
+  "TEST_GUARD_HARDENING_REPORT.md",
+  "POST_PR177_GUARD_HARDENING_REPORT.md",
+];
+
+/** `5,379 of 13,175` and the percentage printed beside it, in either Markdown spelling. */
+const LINE_PAIR = /([\d,]+)\s+of\s+([\d,]+)\s+compiled lines(?:\s*\((?:\*\*)?([\d.]+)\s*%(?:\*\*)?\))?/g;
+
+const asNumber = (text) => Number(String(text).replace(/,/g, ""));
+
+/**
+ * Compares every quoted pair in `documents` with `actual` (`{ index, other, total }`).
+ *
+ * Three refusals, because the original defect could have arrived in three ways: a numerator that is
+ * not `index`, a denominator that is not `total`, and a percentage that does not follow from the pair
+ * printed beside it. A document that has stopped quoting the split at all is also a failure — the
+ * claim was removed rather than corrected, which is the same outcome with better manners.
+ */
+export function auditLineCounts(documents, actual) {
+  const problems = [];
+  const percent = (100 * actual.index) / actual.total;
+  for (const [name, text] of Object.entries(documents)) {
+    const matches = [...text.matchAll(LINE_PAIR)];
+    if (matches.length === 0) {
+      problems.push(`${name}: no longer quotes the compiled-line split — the claim was removed, not corrected`);
+      continue;
+    }
+    for (const match of matches) {
+      const [quoted, numerator, denominator, quotedPercent] = match;
+      if (asNumber(numerator) !== actual.index) {
+        const why = String(numerator) === "5,378" && actual.index === 5379
+          ? " 5,378 is the `wc -l` newline count, and every compiled file ends without a trailing newline, so `wc` is one short of every module."
+          : "";
+        problems.push(
+          `${name}: quotes ${numerator} lines for \`lib/index.js\` but it has ${actual.index} under the repository's definition ` +
+            `(a line is a run of characters ended by \\n, plus a final run with no trailing newline).${why} Use ${actual.index}.`,
+        );
+      }
+      if (asNumber(denominator) !== actual.total) {
+        problems.push(`${name}: quotes ${denominator} total compiled lines but \`lib/\` holds ${actual.total} — numerator and denominator must be counted the same way`);
+      }
+      if (quotedPercent !== undefined && Number(quotedPercent).toFixed(1) !== percent.toFixed(1)) {
+        problems.push(`${name}: quotes ${quotedPercent} % beside ${numerator} of ${denominator}, which is ${percent.toFixed(1)} % — the ratio and the numbers must agree`);
+      }
+      void quoted;
+    }
+  }
+  return problems;
+}
 
 const report = {
   pureCore: { ...core, scope: "test/*.test.mjs over lib/**/*.js; the 90/80/90 gate" },
@@ -89,6 +147,36 @@ const report = {
   wholeCodebase: { ...all, scope: "all suites over lib/**/*.js; no floor" },
   lineShare: share,
 };
+
+if (process.argv.includes("--check-docs")) {
+  const documents = {};
+  const missingDocs = [];
+  for (const name of COVERAGE_DOCS) {
+    if (!fs.existsSync(path.join(root, name))) {
+      missingDocs.push(name);
+      continue;
+    }
+    documents[name] = fs.readFileSync(path.join(root, name), "utf8");
+  }
+  if (share.total === 0) {
+    console.error("report_coverage_transparency --check-docs: functions/lib is missing or empty — build before checking the documents");
+    process.exit(1);
+  }
+  const problems = auditLineCounts(documents, share);
+  for (const name of missingDocs) {
+    problems.push(`${name}: missing — it quotes the compiled-line split this check verifies`);
+  }
+  if (problems.length > 0) {
+    console.error("report_coverage_transparency --check-docs: the documents disagree with the tree:");
+    for (const problem of problems) console.error(`  - ${problem}`);
+    process.exit(1);
+  }
+  console.log(
+    `report_coverage_transparency --check-docs: OK (${COVERAGE_DOCS.length} documents quote lib/index.js as ` +
+      `${share.index} of ${share.total} compiled lines, ${((100 * share.index) / share.total).toFixed(1)} %)`,
+  );
+  process.exit(0);
+}
 
 if (process.argv.includes("--json")) {
   console.log(JSON.stringify(report, null, 2));

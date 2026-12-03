@@ -10,11 +10,21 @@
  * either a mysterious red job or -- worse -- someone deleting the count line to unblock themselves,
  * which removes the protection entirely. This guard makes the coupling explicit and visible in the
  * documentation job, with a message that says exactly what to change.
+ *
+ * ## R16-4/C1: the pins are read from live steps, not from raw text
+ *
+ * The previous implementation ran each `ciPattern` against the whole file. A pin on a commented-out
+ * line, or inside a step carrying `if: false`, satisfied the match while enforcing nothing — the PR
+ * #177 review raised this as C1 for the callable gate, and the same reader was used for every pin,
+ * so `test/callables` and the rules jobs had the same hole. The workflow is now parsed
+ * (`scripts/lib/workflow_structure.mjs`) and the pin must be found in a `run:` body of an enabled,
+ * blocking step in an enabled job. A parse failure is a red build, never a skipped check.
  */
 import { readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import { parseWorkflow, evaluatesToAlways, isNonBlocking } from "./lib/workflow_structure.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -156,13 +166,69 @@ function countTests(suite) {
   return total;
 }
 
+/**
+ * The `run:` bodies that can actually execute, or `null` when the workflow cannot be read.
+ *
+ * A pin has to live in one of these to be a pin. Enabled jobs only, enabled and blocking steps only —
+ * a count that is grepped from a `#` comment or from a step on `if: false` is a count nobody checks.
+ */
+function liveRunBodies(tree) {
+  const p = join(tree, ".github/workflows/ci.yml");
+  let text;
+  try {
+    text = readFileSync(p, "utf8");
+  } catch {
+    return null;
+  }
+  let workflow;
+  try {
+    workflow = parseWorkflow(text, ".github/workflows/ci.yml");
+  } catch {
+    return { unreadable: true };
+  }
+  const bodies = [];
+  for (const job of Object.values(workflow.jobs)) {
+    const jobLive = evaluatesToAlways(job.if).ok && !isNonBlocking(job);
+    for (const step of job.steps) {
+      if (step.run === undefined) continue;
+      if (!evaluatesToAlways(step.if).ok || isNonBlocking(step)) continue;
+      bodies.push({ job: job.id, step, text: step.run, jobLive });
+    }
+  }
+  return { bodies };
+}
+
+/**
+ * Whether a pin pattern matches a live step, and which step it matched.
+ *
+ * The pattern is written against one line of shell (`grep -qx "# pass 19" …`), so it is applied per
+ * line of each body rather than over the whole document. A pattern that could match across a newline
+ * would be matched by neither, and none are written that way.
+ */
+function findPin(live, pattern) {
+  for (const body of live.bodies) {
+    if (!body.jobLive) continue;
+    for (const line of body.text.split("\n")) {
+      if (line.trimStart().startsWith("#")) continue;
+      const match = pattern.exec(line);
+      if (match) return { match, body };
+    }
+  }
+  return null;
+}
+
 /** Runs every check against `tree` and returns the problems found. Empty means the pins are honest. */
 function check(tree) {
   root = tree;
   errors = [];
-const workflow = read(".github/workflows/ci.yml");
-
-if (workflow !== "") {
+const live = liveRunBodies(tree);
+if (live === null) {
+  errors.push(".github/workflows/ci.yml is missing");
+} else if (live.unreadable) {
+  errors.push(
+    ".github/workflows/ci.yml could not be read structurally — an unsupported construct is a red build, not a skipped check",
+  );
+} else {
   for (const suite of SUITES) {
     const where = suite.sources ? suite.sources.join(", ") : suite.source ?? (suite.dirs ?? [suite.dir]).join(" + ");
     // A single-file suite must exist; a directory suite is counted from its contents.
@@ -212,14 +278,16 @@ if (workflow !== "") {
     }
 
     for (const { label, pattern, expect: expected } of pins) {
-      const pinned = pattern.exec(workflow);
-      if (!pinned) {
+      const found = findPin(live, pattern);
+      if (!found) {
         errors.push(
-          `ci.yml no longer pins a count for "${suite.name}". \`# fail 0\` alone is also what a ` +
-            `suite that ran nothing prints; restore the tripwire pinning ${actual}.`
+          `ci.yml no longer pins a count for "${suite.name}" in a step that runs. \`# fail 0\` alone is ` +
+            `also what a suite that ran nothing prints; restore the tripwire pinning ${actual} — and keep it ` +
+            `out of a comment, out of a disabled step and out of a \`continue-on-error\` step, where it enforces nothing.`
         );
         continue;
       }
+      const pinned = found.match;
       const pinnedCount = Number(pinned[1]);
       if (pinnedCount !== expected) {
         errors.push(
