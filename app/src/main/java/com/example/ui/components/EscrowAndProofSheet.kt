@@ -46,7 +46,6 @@ import com.example.util.SecureScreen
 // Brand colors
 val MtnYellow = Color(0xFFFFCC00)
 val MtnDark = Color(0xFF1B1B1B)
-val AirtelRed = Color(0xFFE21833)
 
 /**
  * REM-073: the Ugandan emergency number, as a constant rather than a literal buried in a click
@@ -1053,7 +1052,13 @@ fun EscrowAndProofSheet(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(6.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (paymentTrustMode == "CASH_SETTLEMENT") Slate800 else (if (selectedChannel == "MTN_MOMO") MtnYellow else (if (selectedChannel == "AIRTEL_MONEY") AirtelRed else SignalBlue)),
+                            // REM-033: only MTN MoMo is selectable, so the delete-the-branch case is
+                            // the only other one. A leftover Airtel/card arm here would be a colour
+                            // for a channel the sheet cannot offer -- the residue that gets
+                            // re-enabled rather than rewritten, which is how this story happened.
+                            containerColor = if (paymentTrustMode == "CASH_SETTLEMENT") Slate800
+                                else if (selectedChannel == "MTN_MOMO") MtnYellow
+                                else SignalBlue,
                             contentColor = if (paymentTrustMode == "CASH_SETTLEMENT") Color.White else (if (selectedChannel == "MTN_MOMO") MtnDark else Color.White)
                         )
                     ) {

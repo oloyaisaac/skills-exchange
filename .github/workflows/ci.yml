@@ -327,6 +327,9 @@ jobs:
       # R04/VC-06: money has one representation per role, read from the exported Room schema.
       - run: node scripts/check_money_representation.mjs --selftest
       - run: node scripts/check_money_representation.mjs
+      # REM-033: a payment channel with no integration must not be offered or branched on.
+      - run: node scripts/check_payment_channels.mjs --selftest
+      - run: node scripts/check_payment_channels.mjs
       # AUDIT-R19: the create/update privileged-field guards in firestore.rules must not drift.
       - run: node scripts/check_rules_field_parity.mjs
       # AUDIT-R19: payout fields the server reads must have a writer somewhere.
