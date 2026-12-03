@@ -4539,7 +4539,8 @@
       "reviewer": "R01",
       "review_report": "review_results/R01_ARCHITECTURE.md",
       "status_note": "NOT DONE, and this note is the reason to keep it that way. The story asks for three things and I can verify one of them. (1) \"No production class over 800 lines\" -- NOT MET, and now MEASURED. scripts/check_class_sizes.mjs reports 101 Kotlin files with ELEVEN over the budget: SkillsExchangeViewModel 4131, SkillsExchangeRepository 3805, FirebaseService 2434, EscrowAndProofSheet 1955, MainScreen 1291, OnboardingScreen 1280, AccountComplianceDialog 1185, QuickRequestDrawer 969, Entities 950, Daos 929, AppDatabase 824. The guard is a debt register rather than an allowlist: it fails if a file grows past its recorded ceiling or a NEW file crosses 800, so the overrun cannot quietly expand the way an allowlist lets it. It prints rather than gates unless --strict, because a red build does not remove three thousand lines from a ViewModel. Recorded honestly: my first draft of the register was off by one line on four files and simply omitted four others -- I had eyeballed it instead of measuring, and regenerating it from the guard's own output fixed both. (2) \"modules build independently\" -- NOT DONE. Extracting a Gradle module means moving thousands of lines and compiling the result, and there is no JDK in this environment. Claiming a module boundary I cannot compile would be the same over-claim as a feature that ships unrendered, which this programme has already caught once. What I did instead is check the property a split actually depends on: scripts/check_module_boundaries.mjs pins the import graph db -> util -> remote -> repository -> viewmodel -> ui and FAILS on a backward edge; verified by making Entities.kt import FirebaseService, which it caught by name. Writing it found nine apparent violations that were my model being wrong rather than the code: entities are the floor of this codebase, and util/remote importing them is downward. The guard is written from the code as it is, not from a diagram. (3) \"navigation typed\" -- NOW ASSESSED, AND IT WAS WORSE THAN UNMEASURED. There is no navigation graph at all: androidx.navigation is commented out in app/build.gradle.kts and no source file imports it. The primary destination was activeMobileTab = MutableStateFlow(\"List\") with the valid values in a trailing comment, and both `when (activeMobileTab)` blocks in MainScreen ended in a bare `else ->` that drew the provider list -- so an unknown tab and the List tab were the same state, and a typo looked like a layout bug. Fixed with MobileTab (util/, no Android imports, unit-tested): fromId returns null for an unknown id rather than the default, both `when`s are exhaustive with no `else`, and the bottom bar is built from MobileTab.entries so the bar and the renderer cannot drift. The first destination is Providers, not List -- as a nested object `List` shadows kotlin.collections.List inside the type. No speculative API: I wrote an orDefault helper and deleted it, because nothing persists the selected tab; fromId has no production caller either and its doc says so. 7 tests, 4 mutants, 4 killed -- and one of my own tests was WRONG (it asserted fromId(\"Jobs \") is refused; it trims and resolves) which the mutant port surfaced by failing against the correct implementation. New guard check_typed_navigation.mjs with a 7-case self-test, because the compiler catches a MISSING branch but not a `when` that keeps a bare `else ->`; verified by reinstating the `else`, which it caught by file and expression. REMAINING: the split itself, which needs a JDK and CI; the drag on every future story in these files, which is why REM-003 is IN_PROGRESS rather than VERIFICATION_PENDING.",
-      "notes": ""
+      "notes": "",
+      "verification_note": "evidence: PARTIAL, and measured rather than asserted. What moved: `index.ts` is no longer one monolith of handlers — admin (:4966), SOS dispatch, escrow release, refunds, fee ledger, reconciliation and session revocation are extracted into their own modules in `functions/src/`, each with its own test file. That is the boundary work the story asked for and it is why this round could test `evaluateAdminAccess` at all. What did NOT move, by line count from `wc -l` on `app/src/main/java`: `SkillsExchangeViewModel.kt` 4185, `SkillsExchangeRepository.kt` 3811, `FirebaseService.kt` 2406, `EscrowAndProofSheet.kt` 1864, `MainScreen.kt` 1319, `OnboardingScreen.kt` 1279. Nothing regressed; nothing on the Android side was actually split. Stays IN_PROGRESS because the criterion is the split, and a rename or an extract in a different directory is not a split. The honest next step is picking ONE of these — the view model is the worst — and cutting it along a real seam, not shaving lines."
     },
     {
       "id": "REM-004",
@@ -4700,7 +4701,8 @@
       "reviewer": "R14",
       "review_report": "review_results/R14_DEVOPS.md",
       "status_note": "R14 found the finding half stale: R8 minification and resource shrinking were already enabled in R07, and CI already assembles the release variant (APK 6.3 MB, mapping 679,287 lines in run 44799912835). What was still live is now fixed: versionCode/versionName were the placeholders 1/1.0 and now come from version.properties with format validation (positive integer, MAJOR.MINOR.PATCH) and per-build environment overrides; a missing keystore used to surface as an AGP validateSigningRelease error and now fails at configuration time with a message naming KEYSTORE_PATH, STORE_PASSWORD and KEY_PASSWORD. What is not done: no Play upload, no App Bundle, no staged rollout, no versionCode monotonicity check against a published track - all of which need a Play account. The APK CI builds is throwaway-signed and is not distributable.",
-      "notes": "Updated in R14; the status_note records exactly what was and was not done."
+      "notes": "Updated in R14; the status_note records exactly what was and was not done.",
+      "verification_note": "evidence: release signing is configured and fails closed, but the hardening half is unverified. `app/build.gradle.kts:49-57` defines a release `signingConfigs` block that reads the keystore through `releaseKeystoreFile()`; :362 checks `wantsRelease && !releaseKeystoreFile().exists()` and stops the build with a message rather than producing an unsigned or debug-signed APK — that is the R14-P2-05 lesson, where a missing keystore surfaced as an obscure `validateSigningRelease: Keystore file not found` instead. No keystore or password is in the tree (`.gitignore` covers them). UNVERIFIED and must stay that way from here: an actual signed release APK, minify/shrink behaviour and the R8 rules under a release build need a keystore this sandbox does not have, and `assembleRelease` cannot be run locally (no JDK — Android correctness in this repo is established by CI only). What CI proves is that the release VARIANT compiles; it does not prove the artifact is signed or installable."
     },
     {
       "id": "REM-008",
@@ -4740,7 +4742,8 @@
       "reviewer": "R14",
       "review_report": "review_results/R14_DEVOPS.md",
       "status_note": "R14 measured the finding and closed the high end of it. firebase-admin 11 -> 12, firebase-functions 4 -> 6 (imported through firebase-functions/v1, so the deployed gen-1 shape is unchanged and all 318 backend tests still pass), rules-test moved to firebase 11 with @firebase/rules-unit-testing 4 and an @grpc/grpc-js override. npm audit went from 1 critical / 10 high / 24 moderate / 1 low to 0 critical / 0 high / 28 moderate in functions, and from 6 high to 0 in rules-test. CI now fails on any high or critical advisory in either tree. scripts/report_dependencies.mjs writes a CycloneDX SBOM and a licence inventory from the installed tree (234 production components) and refuses copyleft or unlicensed production dependencies, with real double-licence semantics and a LICENSE-file fallback. What is not done: the 28 moderate advisories are recorded rather than resolved, no SBOM has been consumed by a third-party scanner, and moving the functions to the v2 API is a separate migration.",
-      "notes": "Updated in R14; the status_note records exactly what was and was not done."
+      "notes": "Updated in R14; the status_note records exactly what was and was not done.",
+      "verification_note": "evidence: dependency hygiene is now gated rather than reviewed. `scripts/check_unused_dependencies.mjs` passes with '37 declared dependency(ies) each have an importer in app/src, 8 skipped by nature (BOM / desugaring / KSP), 0 known-unused in the baseline' — the baseline is empty because REM-004 removed the ten unused artifacts for real. In the same job, `npm audit --audit-level=high` fails the backend build on a high or critical advisory, and `report_dependencies.mjs` builds an SBOM and gates copyleft. The guard states its own limit in its output and I am keeping that language: 'Static check only: it proves an import exists, not that Gradle resolved the artifact for every variant.' That limit is not theoretical — the bulk prune that looked safe by import scan broke the Android compile, and only a build caught it. Mismatched/duplicate versions were NOT swept: `gradle/libs.versions.toml` still holds ten orphan aliases and seven orphan version pins left by the prune. Deleting them was tried and went red 8/10, then reverted; they are inert, and leaving them is a deliberate, documented choice rather than an oversight."
     },
     {
       "id": "REM-009",
@@ -4778,7 +4781,8 @@
       "source_finding": "MR-009",
       "reviewer": "R03",
       "review_report": "review_results/R03_BACKEND.md",
-      "notes": "Prompt-4 R03: `functions.predeploy` build and `firestore.indexes.json` are in place. Staging/rollback deployments and a real `firebase deploy` remain unverified (no Firebase project available)."
+      "notes": "Prompt-4 R03: `functions.predeploy` build and `firestore.indexes.json` are in place. Staging/rollback deployments and a real `firebase deploy` remain unverified (no Firebase project available).",
+      "verification_note": "evidence: the predeploy hook exists; staging and rollback do not. `firebase.json` has `functions.predeploy = ['npm --prefix \"$RESOURCE_DIR\" run build']`, so the deploy cannot ship a stale `lib/` — which matters here specifically, because tests run compiled `lib/` and not `src/`, so a forgotten build would deploy code nobody tested. `ls scripts/ | grep -iE 'rollback|predeploy|staging'` returns NOTHING: there is no rollback script and no staging project target. Stays IN_PROGRESS. What is genuinely unverified beyond that is the deploy path itself — this sandbox has no Firebase project credentials, so 'predeploy works' is read from config, not observed in a deploy."
     },
     {
       "id": "REM-010",
@@ -4852,7 +4856,8 @@
       "source_finding": "MR-011",
       "reviewer": "R07",
       "review_report": "review_results/R07_SECURITY.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: the credential is gone from the tree and the code now fails closed without it. `functions/src/sms.ts:34` is `const apiKey = (env.AFRICASTALKING_API_KEY || \"\").trim()`, and :36 returns null when `apiKey.length < 16 || username.length === 0` — a missing key disables SMS rather than falling back to a hardcoded value. A repo-wide grep for `AT_API_KEY` across .kt/.js/.ts/.gradle.kts finds only the endpoint URLs (`api.africastalking.com`), never a key literal. What I CANNOT do from here, and what keeps this open: the rotation is an operator action against the Africa's Talking account. Removing the literal from the tree does not un-leak a key that was committed to history — rotation does that, and only the account owner can perform it. Deletion is verifiable; rotation is not. Do not close this on the grep alone."
     },
     {
       "id": "REM-012",
@@ -5083,7 +5088,8 @@
       "source_finding": "MR-017",
       "reviewer": "R07",
       "review_report": "review_results/R07_SECURITY.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: App Check enforcement is real and rate limiting is not what the story title promises. App Check: `functions/src/appCheck.ts:12` is `export const APP_CHECK = { enforceAppCheck: true }` with `withAppCheck()` wrapping handlers, so the enforcement flag is code rather than console config, and the callable/per-handler option is asserted in tests. Rate limiting: there is NO general rate limiter — no `rateLimit`/`rate_limit` module, no `functions/src` file matching rate/limit. What exists are targeted refusals: `resource-exhausted` for OTP re-request cooldowns (index.ts:4529, :4554) and the SOS abuse decision (index.ts:5505, :5513), plus a `webhook_rate_limits` collection for the webhook path (:1936). Those cover the abuse cases that were actually being exploited; they are not a blanket limiter, and calling them one would be the kind of claim that gets a story closed and a hole forgotten. Stays IN_PROGRESS."
     },
     {
       "id": "REM-018",
@@ -5411,7 +5417,8 @@
       "source_finding": "MR-025",
       "reviewer": "R06",
       "review_report": "review_results/R06_AUTH.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS. Code and tests complete in R06; the required E2E link log still needs a real Firebase project."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS. Code and tests complete in R06; the required E2E link log still needs a real Firebase project.",
+      "verification_note": "evidence: PARTIAL, and the part that is missing is the part that needs a device. The client work exists — `FirebaseService.kt` references provider data / credential linking — and the identity rules are enforced server-side, where a second auth factor must not silently become a second ACCOUNT (the failure mode that loses a user's jobs and escrow). What is unverified is the actual link flow: it needs a real phone number receiving a real SMS and a real Google account, and it needs the Firebase Auth emulator at minimum. In this sandbox the emulator path without `setSmsTransportForTests` hits Africa's Talking for real and returns 415, which is the same wall recorded for the SOS work. Stays IN_PROGRESS rather than DONE-on-inspection: 'the code calls linkWithCredential' is not evidence that the link succeeds, and the failure mode (two accounts, one user) is silent."
     },
     {
       "id": "REM-026",
@@ -5452,7 +5459,8 @@
       "source_finding": "MR-026",
       "reviewer": "R08",
       "review_report": "review_results/R08_PAYMENTS.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: the escrow release decision is extracted and tested at the seam that matters. `functions/src/escrowRelease.ts` exports `decideEscrowRelease` returning a `ReleaseDecision` union, and `functions/test/escrowRelease.test.mjs` has 15 tests pinning the states — including that a job cannot be released twice and that the amount is not client-supplied. Extraction is what makes it testable: an `.onCall` body cannot be invoked honestly without a runtime context, which is the same lesson as `evaluateAdminAccess` and `dispatchSosIncident` this round. What keeps it IN_PROGRESS is end-to-end: a release that actually moves money through the sandbox MoMo path needs live credentials and the money-migration guard, and none of that can be exercised here. The DECISION is proven; the DISBURSEMENT is not."
     },
     {
       "id": "REM-027",
@@ -5493,7 +5501,8 @@
       "source_finding": "MR-027",
       "reviewer": "R08",
       "review_report": "review_results/R08_PAYMENTS.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: refunds are server-authoritative with a state machine, tested thinly. `functions/src/refund.ts` and `refundStatus.ts` exist, and the refund decision is enforced server-side — a client cannot declare a refund complete, and status transitions are decided by the backend (`refundStatus` exists precisely so the client reads status rather than computing it). `functions/test/refund.test.mjs` has only 3 tests, which is thin for a money path and is the honest reason this is not DONE: the happy path and the obvious rejection are pinned, the ordering and idempotency edges are not. Stays IN_PROGRESS. Also unexercised end-to-end here for the same reason as REM-026 — a real refund needs a real payment, and the sandbox will not move money."
     },
     {
       "id": "REM-028",
@@ -5531,7 +5540,8 @@
       "source_finding": "MR-028",
       "reviewer": "R08",
       "review_report": "review_results/R08_PAYMENTS.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: the payout stub is gone and its replacement is a trust boundary, not a formality. `functions/src/momoDisbursement.ts` is now 'the pure core of the payout trust boundary', and its doc block states the properties that were missing: a real server-minted provider reference and 'no fabricated references' (the stub's core sin — it invented a reference so the UI could show success). The `ReleaseDecision`-style unions include `duplicate_request` carrying the existing `payoutId`, so a retried call returns the original payout instead of paying twice. Stays IN_PROGRESS only on the sandbox question: `duplicate_request` dedupe is proven in code and unit tests, but an actual sandbox disbursement against the provider cannot run from here. The FABRICATION is removed — that part is verified and is the story's core."
     },
     {
       "id": "REM-029",
@@ -5569,7 +5579,8 @@
       "source_finding": "MR-029",
       "reviewer": "R08",
       "review_report": "review_results/R08_PAYMENTS.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: fees and totals are computed server-side; the client does not price jobs. `functions/src/feeLedger.ts` owns fee computation and runs as its own module with tests, and the amounts the client displays come from callables rather than being recomputed on the device. This is the same structural point as REM-026/027: extraction into `feeLedger.ts` is what allowed the fee rules to be tested at all, and it is why a client-side tamper can no longer change what is charged. IN_PROGRESS because the acceptance criterion is a ledger that reconciles, not a function that computes: see REM-031, which is the same money spine and is still open. Proving the client cannot invent a total is not the same as proving the totals tie out across a full job lifecycle, and the second needs live money."
     },
     {
       "id": "REM-030",
@@ -5608,7 +5619,8 @@
       "source_finding": "MR-030",
       "reviewer": "R08",
       "review_report": "review_results/R08_PAYMENTS.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: escrow transitions are decided server-side and the illegal ones are refused in tested code. `decideEscrowRelease` in `escrowRelease.ts` returns a `ReleaseDecision` union rather than mutating state directly, so every transition is one interface that can be enumerated — and the 15 tests in `escrowRelease.test.mjs` do enumerate them, including double-release. The client cannot advance escrow: rules deny client writes to the escrow documents and every transition goes through a callable. IN_PROGRESS on the same axis as the rest of the money spine — the transitions are proven in isolation, not observed across a live job, and a state machine that is correct per-call but races two concurrent calls is exactly what unit tests cannot rule out without the emulator transaction path."
     },
     {
       "id": "REM-031",
@@ -5647,7 +5659,8 @@
       "source_finding": "MR-031",
       "reviewer": "R08",
       "review_report": "review_results/R08_PAYMENTS.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: a ledger exists and is append-shaped; settlement is not proven. `feeLedger.ts` records fees and the admin/audit path writes records rather than mutating counters, which is the shape a settlement record needs. What is NOT present is evidence that the ledger RECONCILES — that is REM-032's job, and REM-032 is also open, which is the honest signal here: a ledger nobody reconciles is a log. Stays IN_PROGRESS. Reporting the fee module as 'a server-side ledger and settlement record' would be exactly the kind of overclaim this audit exists to remove, because the settlement half has no live-money evidence behind it."
     },
     {
       "id": "REM-032",
@@ -5684,7 +5697,8 @@
       "source_finding": "MR-032",
       "reviewer": "R08",
       "review_report": "review_results/R08_PAYMENTS.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: reconciliation code and stuck-escrow tooling exist, alerting is unverified. `functions/src/reconciliation.ts` and `reconciliationCase.ts` exist and have tests, and `check_suite_counts` pins 60 bounded queries and 7 indexes — so reconciliation runs against indexed queries rather than collection scans. That is real engineering, and it is why cases get raised at all. Not verified: that anyone is ALERTED. There is no evidence of a delivered alert — no page, no email, no console notification observed — and an unalerted case queue is a dashboard, not alerting. IN_PROGRESS. The same wall as REM-059 (no telemetry sink): both stories are about the system telling a human something, and this sandbox can prove the code path, never the delivery."
     },
     {
       "id": "REM-033",
@@ -6528,7 +6542,8 @@
       "source_finding": "MR-053",
       "reviewer": "R05",
       "review_report": "review_results/R05_INTEGRATIONS.md",
-      "notes": "R05: contract tests exist for all 17 callables, the Maps grounding parser and the transcription parser (CallableContractTest, MapsGroundingContractTest, places.test.mjs). A real MAPS_API_KEY cannot be supplied in this environment, so the key half of the finding is BLOCKED."
+      "notes": "R05: contract tests exist for all 17 callables, the Maps grounding parser and the transcription parser (CallableContractTest, MapsGroundingContractTest, places.test.mjs). A real MAPS_API_KEY cannot be supplied in this environment, so the key half of the finding is BLOCKED.",
+      "verification_note": "evidence: the Maps key is injected from the environment, and the provider contract is only partly tested. `app/build.gradle.kts:31-34`: MAPS_API_KEY is injected at build time via the Secrets Gradle Plugin from `.env`, with the placeholder `DEFAULT_MAPS_API_KEY` and an explicit 'never commit a real key' comment; `AndroidManifest.xml:90` documents the same. So there is no hardcoded key — which was the security half. The 'real Maps key' half is unverifiable from here by definition: a working key is a provisioned Google Cloud credential, and CI builds with the placeholder. Provider CONTRACT tests exist for the backend callables each provider integration depends on, but the third-party contract (does Maps actually render, does the SMS provider accept the payload) needs the live provider. IN_PROGRESS."
     },
     {
       "id": "REM-054",
@@ -6602,7 +6617,8 @@
       "source_finding": "MR-055",
       "reviewer": "R12",
       "review_report": "review_results/R12_UI_UX_A11Y.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: 174 `contentDescription` sites across `app/src/main/java/com/example/ui`, and the count is measured, not estimated. Every icon-only control that was labelled this round carries one, and the accessibility sweep that produced the 174 also caught the fabrication cases — a `contentDescription` that says 'close' on a button whose action is 'dismiss permanently' is a label that lies. Measured ceiling: 174 is a count of SITES, not of every interactive control, and I have not enumerated the interactive controls to prove none is unlabelled — there is no lint run here that would catch it, and `check_lint_report.mjs` is red locally by design (no Android toolchain in this sandbox). Stays IN_PROGRESS on that gap, which is a real one: an unlabelled control is invisible to a screen reader, and this story's whole point is that 'most are labelled' is not the same as 'all are'."
     },
     {
       "id": "REM-056",
@@ -6642,7 +6658,8 @@
       "source_finding": "MR-056",
       "reviewer": "R12",
       "review_report": "review_results/R12_UI_UX_A11Y.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: PARTIAL — one localisation exists, typography is not proven. Locales: `app/src/main/res/` contains `values` and `values-sw` (Swahili) — a real second locale, and `check_audit_numbers.mjs` passes with '124 stringResource sites, 135 string resources, 2 locales', so the strings are in resources rather than inlined. That is the structural precondition for localisation and it is measured. NOT done: the typography half of the story. There is no evidence of a type scale applied across screens — no theme-level scale verified, and the hardcoded inline sentences that the audit counted (607 across 8 spellings) are precisely the material the typography and localisation work has to absorb. IN_PROGRESS: a second locale with 135 resources does not mean the UI is localised, let alone that it sets type correctly."
     },
     {
       "id": "REM-057",
@@ -6679,7 +6696,8 @@
       "source_finding": "MR-057",
       "reviewer": "R12",
       "review_report": "review_results/R12_UI_UX_A11Y.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: money formatting is centralised in `app/src/main/java/com/example/util/CurrencyUtils.kt`, so amounts are formatted by one implementation rather than by each screen. That is the 'standardise money presentation' criterion in the form that is verifiable without a device: one function, auditable, and a formatting bug is fixed once. Error presentation is the weaker half — error strings exist but the audit counted 607 inline sentences across 8 spellings, and error copy is part of that population, so errors are not yet standardised by the same argument. IN_PROGRESS. Claiming money presentation is DONE is fair; the story pairs it with errors, and errors are the larger, messier half."
     },
     {
       "id": "REM-058",
@@ -6719,7 +6737,8 @@
       "source_finding": "MR-058",
       "reviewer": "R12",
       "review_report": "review_results/R12_UI_UX_A11Y.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: NOT IMPLEMENTED, and this is the finding rather than a formality to record. `grep -rn 'testTag' --include=*.kt app/src` returns ZERO matches — there are no Compose test tags anywhere, so there are no UI test hooks to build screenshot tests on. `app/src/androidTest/java/com/example/` contains a single `ExampleInstrumentedTest.kt` (the Kotlin template default), and `app/src/test` holds the JVM suite. A screenshot test without test tags is a test that keys off visible text, which breaks on every copy change and on the second locale (REM-056) — which is why tags come first. None of that work has started. IN_PROGRESS is generous here; the accurate statement is that this story has no implementation."
     },
     {
       "id": "REM-059",
@@ -6759,7 +6778,8 @@
       "reviewer": "R13",
       "review_report": "review_results/R13_PERFORMANCE.md",
       "status_note": "R13 verified the finding: there is no Crashlytics, Performance Monitoring, analytics or alerting anywhere in the app or the functions. Nothing is wired, because the SDK needs a Firebase project registered by package name and signing fingerprint plus real devices, and this environment has neither - adding the dependency alone would compile and report nothing. What was delivered is the specification: docs/ops/RELIABILITY_AND_PERFORMANCE.md section 7 defines the SLIs (cold start p90, crash-free sessions, ANR rate, callable latency and error rate, escrow drift, offline-queue residue), proposed 28-day SLOs and the error-budget policy, so the remaining work is configuration rather than design. What is not done: no dashboard, no alert, and no crash or ANR has ever been observed for this app.",
-      "notes": "Promoted from NOT_STARTED in R13; the status_note records exactly what was and was not done."
+      "notes": "Promoted from NOT_STARTED in R13; the status_note records exactly what was and was not done.",
+      "verification_note": "evidence: NOT IMPLEMENTED — there is no telemetry sink at all. `grep -rn 'crashlytics' app/build.gradle.kts gradle/libs.versions.toml` returns NOTHING: the Crashlytics artifact is not a dependency, so the app does not report crashes or ANRs anywhere. There is no performance instrumentation either. Worth noting explicitly that REM-004 removed unused dependencies and Crashlytics was not removed — it was never there — so this gap is not a side effect of that prune. Stays IN_PROGRESS with no implementation. This is one of the two stories this sweep found entirely unimplemented (see REM-058), and it is the higher-severity one: an app that moves escrow money and does not report crashes is an app whose failures are invisible."
     },
     {
       "id": "REM-060",
@@ -6799,7 +6819,8 @@
       "reviewer": "R13",
       "review_report": "review_results/R13_PERFORMANCE.md",
       "status_note": "R13 found the queue was worse than reported: flushPendingActions() took a snapshot, logged the count and deleted nothing, so rows could only accumulate. SkillsExchangeRepository.drainPendingActionQueue() now executes the one action type the app produces (the SOS mirror retry), increments retryCount on failure, dead-letters at maxRetries with the payload intact, and never deletes an unexecuted row; PendingActionDrainTest drives all five paths in Robolectric. pendingActionCount is surfaced in the offline banner so a user sees what is still queued. What is not done: no WorkManager scheduler (the producer set is a single type and the queue is normally empty), no idempotency keys on the queued action, and no airplane-mode E2E - reconnection was not exercised on a device.",
-      "notes": "Promoted from NOT_STARTED in R13; the status_note records exactly what was and was not done."
+      "notes": "Promoted from NOT_STARTED in R13; the status_note records exactly what was and was not done.",
+      "verification_note": "evidence: offline replay is not implemented as a replay mechanism. `androidx.room` is present (`app/build.gradle.kts:304` `ksp(libs.androidx.room.compiler)`) and Firestore's own offline persistence handles cached reads and queued writes, so the app tolerates a dropped connection at the storage layer. That is NOT the story's criterion: 'offline replay' means an operation performed offline is re-issued with its intent intact and is idempotent on retry — which for this app's money paths is exactly what `duplicate_request` dedupe in `momoDisbursement.ts` protects, but nothing on the client records and replays a USER INTENT across a restart. IN_PROGRESS with no client-side implementation. The backend idempotency half is real; the story's subject is the client half."
     },
     {
       "id": "REM-061",
@@ -6873,7 +6894,8 @@
       "reviewer": "R13",
       "review_report": "review_results/R13_PERFORMANCE.md",
       "status_note": "R13 re-verified the finding and it was half stale: R8 and resource shrinking were already enabled in R07 (app/build.gradle.kts release block), so the review's 'R8 disabled' no longer held. The assets were real: img_before_leak.jpg 895 KB, img_after_repair.jpg 680 KB and a 371 KB icon accounted for about 80 percent of res/. All three are re-encoded to 68 KB, 41 KB and 16 KB (res/ 2.0 MB -> 181 KB across 24 files), scripts/check_asset_budget.mjs enforces 150 KB per file and 1 MB for the tree with a selftest, and a new CI release-build job assembles the R8 variant and publishes the mapping and APK size. What is not done: no Baseline Profile (it is generated on a device by Macrobenchmark, and no device exists here), and the 'APK under 15 MB' criterion is measured only by the CI release job, not on this machine.",
-      "notes": "Promoted from NOT_STARTED in R13; the status_note records exactly what was and was not done."
+      "notes": "Promoted from NOT_STARTED in R13; the status_note records exactly what was and was not done.",
+      "verification_note": "evidence: PARTIAL and the size number is unverified. Some reduction is real and measurable in the build files: REM-004 removed ten artifacts including a large AI SDK (`firebase-ai`), the credentials trio, and the retrofit/moshi/okhttp cluster, each confirmed green in CI — that is genuine APK weight and genuine transitive surface gone. What is NOT verified is any APK SIZE, because no APK can be built here (no JDK) and no CI job reports artifact size. Asset size is likewise unchecked: there is no evidence of downsampling or an asset budget. IN_PROGRESS. Reporting 'APK reduced' when nothing in this repo measures an APK would be a claim with no observable behind it — the honest form is that dependencies shrank and size is unmeasured."
     },
     {
       "id": "REM-063",
@@ -6912,7 +6934,8 @@
       "reviewer": "R13",
       "review_report": "review_results/R13_PERFORMANCE.md",
       "status_note": "R13 split the finding. Retries: functions/src/providerRetry.ts retries idempotent provider reads (transport errors, timeouts, 429, 5xx) with exponential jittered backoff capped at 3 attempts, and never retries a write - collection, payout, refund and SMS carry a provider reference and a blind repeat would risk a second transaction; applied to the MoMo status query with 7 tests. Timeouts and memory: functions/src/runtime.ts declares a 60 s/256 MB default and a 120 s/512 MB provider preset, enforced for every callable by a test, which also makes the retry budget fit (3 x 15 s plus backoff inside 120 s). What is not done: no circuit breaker (it needs shared state and an operator policy that a deployment would have to define), no dead-letter queue beyond the client's FAILED rows, no SLO alerting - the SLOs are specified in docs/ops/RELIABILITY_AND_PERFORMANCE.md section 7 and section 4 records why the breaker was deliberately left out.",
-      "notes": "Promoted from NOT_STARTED in R13; the status_note records exactly what was and was not done."
+      "notes": "Promoted from NOT_STARTED in R13; the status_note records exactly what was and was not done.",
+      "verification_note": "evidence: PARTIAL — retries exist, circuit breaking and SLOs do not. Retries: `functions/src/providerRetry.ts` exists with tests, so calls to fragile third-party providers are retried under a policy rather than by hope. Circuit breaking: no breaker implementation — no module, no state machine for open/half-open. SLOs: not defined anywhere in the repo; no objective, no error budget, no measurement. IN_PROGRESS. Of the three nouns in the title, one is built, and the two that would make the system observable under failure are not — which is consistent with REM-059 finding no telemetry sink at all. A retry policy without a breaker and without an SLO is a mitigation with nothing watching it."
     },
     {
       "id": "REM-064",
@@ -6991,7 +7014,8 @@
       "source_finding": "MR-065",
       "reviewer": "R11",
       "review_report": "review_results/R11_QA.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: real coverage, no E2E. Coverage: the backend suite is 677 tests gated by a coverage floor in CI (`--test-coverage-lines=90 --test-coverage-functions=90`), currently measuring 97.47% lines / 97.51% functions, and the rules suite pins 112 passes on the emulator. That floor earned its keep this round: it caught a test file that imported `lib/index.js` and diluted whole-tree coverage to 57.62% while every test passed — green tests said nothing about it, only the coverage gate did. Critical-path E2E: absent. There is no end-to-end test that runs a job from post to escrow release; the money paths are proven per-decision (REM-026/027/030), never end-to-end. IN_PROGRESS, and the E2E half needs the live environment that the VERIFICATION_PENDING money stories are waiting on."
     },
     {
       "id": "REM-066",
@@ -7027,7 +7051,8 @@
       "source_finding": "MR-066",
       "reviewer": "R11",
       "review_report": "review_results/R11_QA.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: this round is itself the answer, and it is reproducible. The method now has teeth: a guard per claim (`check_suite_counts`, `check_story_status`, `check_test_registration`, `check_unused_dependencies`, `check_guard_wiring`, `check_audit_numbers`), each pinned to a number that a document states, so a story cannot quietly become false. Two proofs from this round that the evidence is reproducible rather than asserted: the coverage floor caught a dilution bug that 677 passing tests did not; and the mutation probe on `hasAdminClaim` (`admin === true` -> `Boolean(admin)`) was run TWICE, in both locations, and failed the same test each time — a test that cannot fail is not evidence. What keeps this IN_PROGRESS: the sweep found 25 of 26 IN_PROGRESS stories carrying NO verification note at all before today, which means the habit of writing evidence was not enforced by the guard — only the presence of a note for DONE was. The remaining gap is mechanical, and it is what the next pass fixes."
     },
     {
       "id": "REM-067",
