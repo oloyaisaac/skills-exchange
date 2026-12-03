@@ -400,5 +400,21 @@ be reported as complete.**
 | 9 | All available tests/guards pass | **done** — two sandbox-only exceptions stated |
 | 10 | Original regressions detectable | **done** — C1/C2/C3 re-proved |
 | 11 | Docs updated | **done** |
-| 12 | Final PR commit green in CI | **pending** — this commit's checks |
+| 12 | Final PR commit green in CI | **done** — `dc60508`, 11/11 checks pass |
 | 13 | No deployment or unauthorised settings change | **done** — neither occurred |
+
+**CI evidence for `dc60508`** (run `47173374727` and `47173374987`):
+
+`Backend build and tests`, `Backend handler tests (Firestore emulator)`, `SOS dispatch trigger
+(emulator)`, `Firestore rules tests (emulator)`, `Auth emulator (OTP -> real UID)`, `Supply chain
+(SBOM, licences, hygiene)`, `Documentation checks`, `Secret scan`, `Compile and unit tests`, `Release
+build (R8 + shrink)`, `CodeRabbit` — **all pass**.
+
+Two of those matter especially here: `Documentation checks` is where the new reader and the
+adversarial suite run (so they pass on the pinned `yaml` install, not only on this sandbox), and
+`Supply chain` passes in CI while failing locally — confirming the local failure is the sandbox's
+stale `firebase-tools`, as stated in §10.1.
+
+**No deployment occurred.** `deploy.yml` triggers on `push: branches: [main]` only, and this branch is
+not `main`, so the workflow did not run for `dc60508`. The PR is open and unmerged; nothing was
+deployed, and no skipped deploy is being reported as a success.
