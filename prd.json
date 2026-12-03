@@ -5972,7 +5972,7 @@
       "phase": 19,
       "title": "Make admin escalation reachable",
       "priority": "MEDIUM",
-      "status": "NOT_STARTED",
+      "status": "VERIFICATION_PENDING",
       "depends_on": [
         "REM-023",
         "REM-035"
@@ -6001,7 +6001,8 @@
       "source_finding": "MR-040",
       "reviewer": "R10",
       "review_report": "review_results/R10_SAFETY.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: IMPLEMENTED in PR #154; stays VERIFICATION_PENDING on the same one thing as REM-034/035 — a live end-to-end with a real handset and a real operator account. THE FILED PREMISE WAS FALSE, both halves. 'No admin can hold the claim': false since REM-023 — `scripts/grant-admin.js` is an audited provisioning path that preserves other custom claims, revokes refresh tokens so the new claim takes effect, and writes an `admin_audit` record naming the actor; `buildAdminAuditRecord` refuses a missing actor, so the trail cannot be anonymous. 'The UI gate is client-side (`isAdminUnlocked = true`, MainScreen.kt:832)': false — `isAdminUnlocked` is now `viewModel.isAdminVerified`, fed by the `getAdminAccess` callable and failing closed on any exception. Verified by grep: zero hardcoded `isAdminUnlocked = true` remain. THE REAL GAP WAS DIFFERENT, and only visible by running the check rather than reading the finding: `acknowledgeSosIncident()`, `resolveSosIncident()`, `adminSosQueue` and `adminSosError` all existed in the ViewModel and had ZERO call sites, and no composable referenced an SOS incident at all — the code's own comment read 'backend foundation, no UI yet'. The server could page an operator, the operator could receive the page, and there was no screen on which they could act. An SOS nobody can acknowledge is the same outcome as one that was never dispatched. WHAT WAS BUILT: `AdminSosDeskSheet` (active incidents with job, district, masked raiser, raised/acknowledged times, and per-row Acknowledge/Resolve), a drawer entry that shows the active count so an emergency is visible without a second tap (badge turns red when live), and callback forms of acknowledge/resolve so the operator learns whether the call landed — a spinner followed by silence would leave them believing the raiser had been told. Wired through MainScreen; compiles in CI (all 10 checks green on #154). AUTHORIZATION IS UNCHANGED BY DESIGN and lives in the callables, not the UI: both actions still run `checkAdminCaller` and refuse anyone without the `admin` claim. The sheet only disables buttons until the SERVER-confirmed `isAdminVerified` is true. Deleting the sheet would not weaken authorization by one bit — it would only make an authorized operator unable to act. GUARDS: copy is resource-backed in both locales so the frozen inline-copy debt stays 607/607; a 9.5sp chip I first wrote was caught by the text-scale floor and raised to 10sp; audit counts updated to the tree (124 `stringResource` sites, 135 resources). WHY STILL PENDING: the criterion is 'named on-call receives and acknowledges SOS' with required evidence 'E2E escalation log'. Receiving requires a physical handset and a real FCM/SMS round trip (REM-034/035's same wall); acknowledging requires a provisioned admin and a deployed project. The screen that performs the acknowledge now exists and compiles; producing the log line needs a deployment this environment does not have. Also still owed before a real drill: the app never collects `emergencyContactPhone` (no writer, no UI — noted in the dispatch code), so the personal-contact leg of the runbook does not run."
     },
     {
       "id": "REM-041",
