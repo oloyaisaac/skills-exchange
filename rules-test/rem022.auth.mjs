@@ -37,13 +37,6 @@ const PROJECT = "demo-skills-exchange";
 const AUTH_PORT = 9099;
 const EMULATOR_HOST = `127.0.0.1:${AUTH_PORT}`;
 
-/**
- * The suite needs the Admin SDK, which lives in `functions/node_modules` because that is the package
- * that actually mints tokens. Importing it here by absolute path keeps `rules-test` free of a second
- * copy of `firebase-admin` and its credential discovery.
- */
-const ADMIN_ROOT = "../functions/node_modules/firebase-admin";
-
 const gated = process.env.SKIP_AUTH_EMULATOR_TESTS === "1";
 const skip = gated ? "SKIP_AUTH_EMULATOR_TESTS=1" : false;
 
@@ -129,8 +122,12 @@ before(async () => {
     );
   }
 
-  const { initializeApp } = await import(`${ADMIN_ROOT}/lib/app/index.js`);
-  const { getAuth } = await import(`${ADMIN_ROOT}/lib/auth/index.js`);
+  // Declared in `rules-test/package.json`. This was first written against the copy inside
+  // `functions/node_modules` by absolute path — which works only where `functions` has been
+  // installed, and CI's auth job does not install it. A test that borrows another package's
+  // dependency tree is a test that passes on the author's machine and nowhere else.
+  const { initializeApp } = await import("firebase-admin/app");
+  const { getAuth } = await import("firebase-admin/auth");
   adminAuth = getAuth(initializeApp({ projectId: PROJECT }, `rem022-admin-${Date.now()}`));
 
   const { initializeApp: initClient } = await import("firebase/app");
