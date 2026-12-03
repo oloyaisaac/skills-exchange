@@ -20,6 +20,7 @@ negative tests:
 | 3 | `check_suite_counts.mjs` had **no `--selftest` at all** | Its correctness had only ever been observed on a tree that happened to be correct. |
 | 4 | No test script ran before a build | Tests import `lib/*.js`, which is untracked generated output. A `src/` edit without `tsc` silently tests the previous compile. |
 | 5 | Coverage was documented qualitatively, never quantified | `98.47 %` was presented beside a `90 %` floor with no mention that 41 % of compiled lines sit outside it. |
+| 6 | The live freshness check was first wired into the *documentation* job (my error, caught by CI) | That job has no `lib/`, so the guard failed — correctly. Moved to the build job. See §9.1. |
 
 **Root cause, in one sentence:** each guard encoded a *snapshot* of the layout it was written for,
 rather than the *invariant* it was meant to protect. A flat directory scan and a hardcoded gate list
@@ -313,14 +314,41 @@ which is where the reviewer actually hit the trap.
 
 ## 9. CI evidence
 
-Filled in after the push; see the PR for live status. The workflow now additionally runs:
+**CI is green on the pushed commit** — all 11 checks pass, `mergeStateStatus` `CLEAN`.
+
+| Workflow | Run | Result |
+|---|---|---|
+| CI | `47157470149` @ `91a393b` | **success** (8/8 jobs) |
+| Android build | `47157470160` @ `91a393b` | **success** (both jobs) |
+
+The new steps all executed and passed:
 
 ```
-node scripts/check_suite_counts.mjs --selftest
-node scripts/check_build_freshness.mjs --selftest
-node scripts/check_build_freshness.mjs
-node scripts/report_coverage_transparency.mjs
+Documentation checks
+  success  node scripts/check_suite_counts.mjs --selftest
+  success  node scripts/check_build_freshness.mjs --selftest
+  success  node scripts/check_suite_counts.mjs
+Backend build and tests
+  success  node ../scripts/check_build_freshness.mjs
+  success  npm test
+  success  npm run test:coverage
+  success  Coverage transparency (pure-core vs callable vs whole codebase)
 ```
+
+### 9.1 CI caught a real wiring error in this PR
+
+The first CI run (`47157045954` @ `32ccda9`) **failed**, on `Run node scripts/check_build_freshness.mjs`
+in the *Documentation checks* job. The guard was right: that job never runs `npm ci` or
+`npm run build`, so `functions/lib` does not exist there and it correctly reported a missing compiled
+directory.
+
+That is the guard proving itself before it ever reached a reviewer — and it was a genuine wiring
+mistake of mine, not a guard defect. Fixed in `91a393b`: the live check now runs in *Backend build and
+tests* immediately after `npm run build` (the job that compiles), while `--selftest` stays in the
+documentation job where it needs no build.
+
+**Not observed:** CI's own printed percentages. `gh run view --log` is blocked by sandbox egress
+(258 bytes returned), so the step outcomes above are GitHub's and the percentages in §6 are local.
 
 ---
 
