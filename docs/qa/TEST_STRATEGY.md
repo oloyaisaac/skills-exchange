@@ -14,7 +14,8 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `cd functions && npm test` | **672** in 54 files | local + CI (`Backend build and tests`), count pinned to 672 in CI | yes |
 | Backend coverage floor | same files | `npm run test:coverage` | 672 | CI, same job | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **89** | CI (`Backend handler tests`), count pinned to 89 in CI | yes |
-| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **122** (112 executed, 10 gated) | CI (`Firestore rules tests`), count pinned to 120 in CI | yes |
+| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **122** (112 executed, 10 gated) | CI (`Firestore rules tests`), count pinned to 122 in CI | yes |
+| Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
 | Android JVM + Robolectric + Compose | `app/src/test` (100 files) | `./gradlew :app:testDebugUnitTest` | measured per run (no pinned count) | CI (`Compile and unit tests`) | yes |
 | Android coverage | `:app:jacocoTestReport` / `:app:jacocoTestCoverageVerification` | `./gradlew :app:jacocoTestReport :app:jacocoTestCoverageVerification` | measured per run | CI, uploaded as `android-coverage` | yes (floor) |

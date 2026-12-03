@@ -242,6 +242,32 @@ jobs:
       - name: Static Storage-rules check
         run: node rules-test/storage.rules.check.mjs
 
+  auth-emulator:
+    name: Auth emulator (OTP -> real UID)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: rules-test/package-lock.json
+      - run: npm ci
+        working-directory: rules-test
+      # REM-022: the Auth emulator is Node-only, so this needs no JVM -- unlike the Firestore and
+      # Storage jobs above. It deliberately runs OUTSIDE the other rules jobs: nesting one emulator
+      # inside `emulators:exec --only firestore,storage` is not supported, and mixing this suite into
+      # `npm test` would break that run's exact test-count pin.
+      - name: Prove a server-minted token becomes a real UID
+        run: |
+          set -euo pipefail
+          npm --prefix rules-test run test:auth 2>&1 | tee "$RUNNER_TEMP/auth.log"
+          grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/auth.log"
+          # Same reasoning as the rules job: `fail 0` is also what a suite that ran NOTHING prints.
+          grep -qx "# fail 0" "$RUNNER_TEMP/auth.log"
+          grep -qx "# tests 3" "$RUNNER_TEMP/auth.log"
+          grep -qx "# pass 3" "$RUNNER_TEMP/auth.log"
+
   documentation:
     name: Documentation checks
     runs-on: ubuntu-latest

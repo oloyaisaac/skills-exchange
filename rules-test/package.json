@@ -5,7 +5,8 @@
   "description": "R07/REM-014: Firestore and Storage security-rules tests against the local emulators",
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "test:auth": "node --test rem022.auth.mjs"
   },
   "devDependencies": {
     "@firebase/auth": "^1.10.8",
