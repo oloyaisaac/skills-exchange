@@ -61,7 +61,17 @@ class ProofPhotoRecorder(
             }
             if (url != null) urls.add(url)
         }
-        if (urls.isNotEmpty()) proofPhotoDao.attachPhotoUrls(jobId, urls)
+        if (urls.isEmpty()) return urls
+        proofPhotoDao.attachPhotoUrls(jobId, urls)
+        // Mirror AFTER attaching, so the server's `photos` list matches the local row.
+        //
+        // Without this the two diverge silently: the row has the URLs and the document still has the
+        // empty list it was created with. The next mirror then carries a `photos` CHANGE alongside
+        // whatever it was actually for, and `firestore.rules` Case 3b accepts a proof write only if
+        // `photos` is absent from it -- so filing ground proof on that job would be denied and the
+        // evidence lost, which is the exact failure this class exists to prevent. The write lands in
+        // Case 3c (job still open, only `photos` changed).
+        mirror(jobId)
         return urls
     }
 

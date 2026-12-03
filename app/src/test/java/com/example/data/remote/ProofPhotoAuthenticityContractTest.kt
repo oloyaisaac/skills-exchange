@@ -100,6 +100,31 @@ class ProofPhotoAuthenticityContractTest {
     }
 
     @Test
+    fun `posting photos are mirrored after they are attached, not before`() {
+        // The trap this closes is silent and client-side, so no emulator test can reach it.
+        //
+        // `fileInitialPhotos` recorded the URLs Storage returned into the local row and stopped
+        // there, leaving the job document holding the empty list it was created with. Nothing looked
+        // wrong until the same job's ground proof was filed: every mirror sends the whole job map, so
+        // that write carried a `photos` change too — and `firestore.rules` Case 3b accepts a proof
+        // write only when `photos` is NOT among the changed keys. The proof was therefore denied, on a
+        // job that had been posted with photos, and the upload that had already succeeded was dropped.
+        //
+        // The assertion is on ORDER, because either call alone looks correct.
+        val recorder = stripComments(
+            repoFile("app/src/main/java/com/example/data/repository/ProofPhotoRecorder.kt").readText()
+        )
+        val attachAt = recorder.indexOf("attachPhotoUrls(")
+        assertTrue("fileInitialPhotos no longer attaches the uploaded URLs", attachAt >= 0)
+        val mirrorAt = recorder.indexOf("mirror(jobId)", attachAt)
+        assertTrue(
+            "posting photos are attached locally but never mirrored, so the document keeps an empty " +
+                "photos list and the next ground-proof write is denied with a photos change on it",
+            mirrorAt > attachAt
+        )
+    }
+
+    @Test
     fun `the picker is offered only to the worker who can capture the proof`() {
         // Ground proof belongs to the assigned provider: `storage.rules` scopes writes in a job's
         // folder to its participants. The section takes `canAttach` as a parameter and renders the

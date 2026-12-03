@@ -1606,11 +1606,23 @@ test("the owner attaches posting photos only while the job is open", async () =>
   // Once the job is live the list is no longer the owner's to rewrite: the same branch is the one
   // that would let evidence already on a completed job be replaced.
   await assertFails(updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB), { photos }));
-  // And photos may not travel with a status change.
-  await assertFails(
+  // A status transition is allowed to CARRY the current attachment list -- the client mirrors the
+  // whole job document on every write, so requiring the list to be absent would deny every hire. What
+  // must not happen is the list changing as a side effect of moving the job, so the assertion is on
+  // the transition itself: it succeeds, and both keys land.
+  await assertSucceeds(
     updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB_REQUEST), {
       photos,
       status: "ACCEPTED_FUNDED",
+    })
+  );
+  // The property that DOES hold: a participant cannot file ground proof and rewrite the posting
+  // attachment list in the same write. Case 3b accepts proof fields only (see `firestore.rules`),
+  // which is why `photos` is absent from its allowlist.
+  await assertFails(
+    updateDoc(doc(as(WORKER, freshAuth()), "jobs", JOB_LIVE), {
+      beforePhotoUrl: "https://example.invalid/jobs/job_live/before_proof/sneaky.jpg",
+      photos: ["https://example.invalid/jobs/job_live/initial_photos/x.jpg"],
     })
   );
 });

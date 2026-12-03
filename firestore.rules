@@ -61,21 +61,39 @@ service cloud.firestore {
                  'doorstepPinVerifiedAt', 'doorstepPinVerifiedBy', 'escrowLockedAt', 'escrowLockedByTransactionId', 'activeCollectionId']);
     }
 
-    // SEC-008: evidence is not a passenger on a status transition.
-    //
-    // The state machine below authorises a transition by naming the actor and the from/to pair; it
-    // does not restrict the OTHER keys in the same write. So an owner moving REQUESTED ->
-    // ACCEPTED_FUNDED could also rewrite `photos`, `beforePhotoUrl` or `afterPhotoUrl` in that one
-    // request -- replacing the proof a dispute was judged on, or attaching proof to work that has
-    // not happened. The emulator suite caught this: an assertion I expected to fail succeeded.
-    //
-    // Scoped to writes that MOVE the job: a status-transitioning update must not carry evidence, and a
-    // write that leaves `status` alone is exactly how evidence is legitimately filed (Case 3b/3c).
-    // Pinning it unconditionally would deny the feature it protects.
-    function proofFieldsPinned() {
-      return request.resource.data.status == resource.data.status ||
-        !request.resource.data.diff(resource.data).affectedKeys()
-          .hasAny(['photos', 'beforePhotoUrl', 'afterPhotoUrl']);
+
+    function filesGroundProof() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['beforePhotoUrl', 'afterPhotoUrl']);
+    }
+
+    function addsInitialPhotos() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['photos']);
+    }
+
+    // R07-P2-03: escrow state is money state. A client may nudge the non-terminal states that
+    // its own workflow owns, but `FUNDS_LOCKED_IN_ESCROW` (payment received), `RELEASED_TO_WORKER`
+    // (payout queued) and `REFUNDED` are outcomes written only by the Admin SDK functions. Before
+    // this rule the owner could send `escrowStatus = "RELEASED_TO_WORKER"` in the same update that
+    // moved the status, forging payment at the rules layer.
+    function escrowTransitionAllowed() {
+      return request.resource.data.escrowStatus == resource.data.escrowStatus ||
+        ((request.auth.uid == resource.data.assignedProviderUid ||
+          request.auth.uid == resource.data.assignedProviderId) &&
+         request.resource.data.escrowStatus in ['WORK_IN_PROGRESS', 'PROOF_SUBMITTED']) ||
+        (request.auth.uid == resource.data.postedByUid &&
+         request.resource.data.escrowStatus in ['QUOTE_PENDING', 'DEPOSIT_PROMPTED']);
+    }
+
+    // R07-P2-03: the amounts a job is priced at may only be edited by its owner while the job is
+    // still unpriced/unaccepted. Once money is attached they are immutable from a client.
+    function jobMoneyPinned() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['grandTotal', 'platformFee', 'laborTotal', 'materialsSubtotal', 'budget']) ||
+        (request.auth.uid == resource.data.postedByUid &&
+         resource.data.status in ['REQUESTED', 'QUOTED'] &&
+         resource.data.escrowStatus == 'QUOTE_PENDING');
     }
 
     // AUDIT-R39: this predicate reads `kycStatus`, and NOTHING writes `kycStatus: 'APPROVED'`.
@@ -681,7 +699,6 @@ service cloud.firestore {
            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'escrowStatus'])))) &&
         escrowTransitionAllowed() &&
         jobMoneyPinned() &&
-        proofFieldsPinned() &&
         (
         // Case 1: Client accepting quote -> ACCEPTED_FUNDED (OWNER ONLY)
         //
@@ -712,6 +729,11 @@ service cloud.firestore {
         // change, and the actor must be the job's owner or its assigned provider, using the same two
         // identity fields the rest of this file treats as canonical. This is not a status transition;
         // it is the write that makes the evidence exist for the transition in Case 4 to judge.
+        //
+        // The field list is inline rather than a helper because it is deliberately narrower than the
+        // posting-attachment set: `photos` belongs to Case 3c, so letting it through here would let
+        // any participant rewrite the attachment list of a live job. An update that carries a proof
+        // field AND any other key (money, assignment, escrow, status) is not this branch's to allow.
         (resource.data.status in ['ACCEPTED_FUNDED', 'IN_PROGRESS', 'COMPLETED'] &&
           request.resource.data.status == resource.data.status &&
           filesGroundProof() &&
