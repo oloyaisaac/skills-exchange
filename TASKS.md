@@ -273,7 +273,7 @@ Independent review programme defined after a repository assessment found the com
 |---|---|---|---|---|
 | ROLE-001 | P1 | Define Unified Account Data Model with Client/Worker role flags | âœ… Completed | UserProfileEntity, UserProfileDao, AppDatabase v5 |
 | ROLE-002 | P1 | Implement Client and Worker mode switching logic | âœ… Completed | Persistent switchActiveMode in ViewModel & Repository |
-| ROLE-003 | P1 | Implement Worker Verification & Activation access gate | âœ… Completed | WorkerVerificationStatusView + MainScreen gating |
+| ROLE-003 | P1 | Implement Worker Verification & Activation access gate | âœ… Completed | WorkerVerificationStatusView gated on isWorkerActivated, mounted from MainScreen (verified R15) |
 
 ---
 
@@ -281,7 +281,7 @@ Independent review programme defined after a repository assessment found the com
 
 | ID | Priority | Title | Status | Notes |
 |---|---|---|---|---|
-| SKILL-001 | P1 | Define Service Taxonomy Data Schema with 125 Skills | âœ… Completed | ServiceTaxonomyCatalog with 125 services across 5 hubs |
+| SKILL-001 | P1 | Define Service Taxonomy Data Schema with 125 Skills | âœ… Completed | 125 entries + queryable by category/family, asserted in CI (verified R15) |
 | SKILL-002 | P2 | Implement Related Skill Validation engine | âœ… Completed | validateWorkerSkills trade family cross-compatibility |
 | SKILL-003 | P2 | Implement Service Catalog UI selector for Worker onboarding | âœ… Completed | ServiceCatalogPickerModal multi-step Composable sheet |
 
