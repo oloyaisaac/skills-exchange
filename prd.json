@@ -6328,8 +6328,8 @@
       "phase": 19,
       "title": "Bound and index list reads",
       "priority": "MEDIUM",
-      "status": "DONE",
-      "verification_note": "evidence: All 50 Room list queries now carry explicit LIMIT caps (providers 500, jobs/quotes/disputes 200, chat/audit 500, notifications 200, guarantors 20). scripts/check_query_limits.mjs passes. No query-plan or volume test was run.",
+      "status": "VERIFICATION_PENDING",
+      "verification_note": "IN PROGRESS: criterion 1 holds and is guarded; criterion 2 ('p95 within budget') is NOT measured and this repository has no instrument that could.\n\nCriterion 1, no unbounded list query on hot paths: holds, and is now proven in both directions. check_query_limits reports 60 list queries all carrying LIMIT and 1 client snapshot listener bounded, and check_firestore_indexes confirms the 7 queries that need a composite index have one and that all 7 declared indexes are needed (a declared-but-unused index is a write cost with no read benefit).\n\nThe guard itself was the gap. It shipped WITHOUT a --selftest, so the counts it reports rested on code nobody had driven with a bad input: a guard that only ever sees a clean tree looks identical to one that cannot fail. It now exports unboundedQueries/unboundedListeners and has 7 cases -- a bounded query allowed, an unbounded one refused, COUNT(*) not mistaken for a list read, a listener with limit( allowed, one without refused, and a limit appearing 700 characters later (a different statement) NOT counted as bounding it. Wired into CI, self-tests 53 -> 54. Same 60/1 on the real tree, so the refactor changed no verdict.\n\nCriterion 2 is why this is not DONE. A p95 needs telemetry from a running app against a real Firestore project; there is no load test, no benchmark harness and no performance budget recorded anywhere in the repo. Claiming it would be the same class of claim this re-verification keeps falsifying. What is true is narrower and worth stating: every read is bounded at the source, so the unbounded case that would blow the budget cannot occur.",
       "status_note": "All 50 Room list queries now carry explicit LIMIT caps (providers 500, jobs/quotes/disputes 200, chat/audit 500, notifications 200, guarantors 20). scripts/check_query_limits.mjs passes. No query-plan or volume test was run.",
       "independent_verification": "PENDING",
       "depends_on": [],
@@ -6360,7 +6360,8 @@
       "source_finding": "MR-049",
       "reviewer": "R04",
       "review_report": "review_results/R04_DATA.md",
-      "notes": "Prompt-4 R04: SOS Firestore mirror records its outcome and is retried from a durable queue with a cap (`reconcilePendingMirrors`)."
+      "notes": "Prompt-4 R04: SOS Firestore mirror records its outcome and is retried from a durable queue with a cap (`reconcilePendingMirrors`).",
+      "verified_by": "re-verification 2026-11-24"
     },
     {
       "id": "REM-050",

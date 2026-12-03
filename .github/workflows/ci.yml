@@ -255,6 +255,7 @@ jobs:
       - run: node scripts/check_traceability.mjs
       - run: node scripts/check_readme_claims.mjs
       - run: node scripts/check_architecture_guards.mjs
+      - run: node scripts/check_query_limits.mjs --selftest
       - run: node scripts/check_query_limits.mjs
       - run: node scripts/check_consent_version.mjs
       - run: node scripts/check_no_pii_logs.mjs --selftest

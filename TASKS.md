@@ -680,7 +680,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-044 | MEDIUM | R09 | Add consent records, processor disclosure and DSAR workflow | - | DONE |
 | REM-045 | MEDIUM | R09 | Minimise and mask NIN data | REM-041 | DONE |
 | REM-048 | MEDIUM | R04 | Remove destructive fallback and define dual-write conflict rules | REM-046 | DONE |
-| REM-049 | MEDIUM | R04 | Bound and index list reads | - | DONE |
+| REM-049 | MEDIUM | R04 | Bound and index list reads | - | VERIFICATION_PENDING (all reads bounded + guarded; p95 never measured) |
 | REM-050 | MEDIUM | R04 | Fix chat dual-store ordering | REM-046 | DONE |
 | REM-052 | MEDIUM | R05 | Scope integration coroutines | REM-001 | DONE |
 | REM-053 | MEDIUM | R05 | Add provider contract tests and a real Maps key | REM-005 | IN_PROGRESS |
