@@ -375,9 +375,43 @@ shell separator (`&&`, `;`, `|`, `then`, `do`, `else`). Verified against ten inv
 | `printf node scripts/x.mjs --flag` | **no** |
 | `# node scripts/x.mjs --flag` | **no** |
 
-Selftest extended with the echo case and the `&&` form. This is a pre-existing defect, not one created
-by the remediation — but it was materially weakening the protection §8 added, so it is fixed here rather
-than noted and left.
+Selftest extended with eleven invocation shapes (five that must be accepted, six that must be refused),
+including the echo case, the `&&` form, the trailing comment, and the flag-on-a-later-line form. Both
+mutants were then checked: removing the newline separator, and removing comment stripping, each make the
+selftest fail — so the cases are load-bearing rather than decorative.
+
+This is a pre-existing defect, not one created by the remediation — but it was materially weakening the
+protection §8 added, so it is fixed here rather than noted and left.
+
+**All three directions were then fixed again, because two regex-based attempts were wrong.** Parsing
+"did this command actually run" with a single regex failed in both directions: allowing anything later on
+the line let `node scripts/x.mjs; echo --flag` pass, and anchoring the line then rejected legitimate
+`npm ci && node …` and `NODE_OPTIONS=x node …`. The check now parses shell commands — split on newline,
+`&&`, `||`, `;`, `|`, `then`/`do`/`else`, strip trailing comments and leading `VAR=value` assignments, and
+require one segment that starts with `node`, names the script, and carries the flag as its own argument.
+A missing newline separator initially collapsed an entire `run: |` block into one segment and made every
+guard look unwired — caught immediately, and covered by the selftest case list below.
+
+**Direction 2 had the same hole, and I missed it on the first pass.** Fixing directions 1 and 1b but not
+2 left the guard inconsistent — a fix that looks complete and is not. Verified against the code as first
+pushed:
+
+```
+$ (the step becomes)  - run: echo node scripts/check_workflow_structure.mjs --selftest
+$ node scripts/check_guard_wiring.mjs
+check_guard_wiring: OK (79 guard scripts, all invoked ...)     ← passed
+```
+
+Direction 2 exists to prove a selftest has *run*, because "the guard runs" and "the guard has been shown
+to fail" are different properties. A printed selftest proves neither, so this was the worse of the three
+holes. All three directions now share the command-position rule, and the selftest covers the echoed
+selftest case. Re-checked afterwards that **all 61 real `--selftest` invocations in `ci.yml` still
+match**, so the tightening did not break any legitimate call.
+
+*(Not a defect: `check_suite_counts` pins read live, parsed step bodies and have since R16-4. I
+re-tested the echoed-gate mutation and it is not a bypass — the gate step runs under `set -o pipefail`
+with a `grep -E "^# (pass|fail) "` filter, so an echoed command produces no matching line and exits 1.
+Measured both ways.)*
 
 ## 9. Regression and integration verification
 
