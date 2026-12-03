@@ -245,6 +245,10 @@ jobs:
   auth-emulator:
     name: Auth emulator (OTP -> real UID)
     runs-on: ubuntu-latest
+    # Same grant the handler and rules jobs make: without `contents: write` the publish step below
+    # exits 128 and a failing run leaves no readable log (this sandbox cannot read GitHub's blobs).
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -266,7 +270,19 @@ jobs:
       - name: Prove a server-minted token becomes a real UID
         run: |
           set -euo pipefail
+          # Never let the pass/fail detail exist only in the published artefact: echo the failing
+          # output into this step's own log too, so a red mark is diagnosable from `gh run view`
+          # as well as from the ci-logs branch.
+          set +e
           npm --prefix rules-test run test:auth 2>&1 | tee "$RUNNER_TEMP/auth.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "::group::auth suite output"
+            cat "$RUNNER_TEMP/auth.log"
+            echo "::endgroup::"
+            exit "$status"
+          fi
           grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/auth.log"
           # Same reasoning as the rules job: `fail 0` is also what a suite that ran NOTHING prints.
           grep -qx "# fail 0" "$RUNNER_TEMP/auth.log"
