@@ -1,3 +1,53 @@
+## 2026-11-24 (R15c-2) - ONE BUG CLASS, SIX TIMES: A LIMIT THAT IS NOT A PERF BOUND
+
+- After re-deriving KYC-006 I noticed its SLA was computed from a value the queue also SORTED by, and
+  those two had drifted apart. Chasing that produced six instances of a single bug class:
+
+  | Where | Consequence |
+  |---|---|
+  | KYC queue SLA | deadline read KYC `submittedAt`, sort read the earlier of two reviews |
+  | KYC queue order | decided (APPROVED) work led the queue of outstanding work |
+  | KYC guarantor query | unordered + limited, so the most urgent row **could never be read** |
+  | Refund history | `limit(20)` under-counted refunds, **over-stating escrow by thousands** |
+  | Guarantor reuse | `limit(500)` scan, so the collusion rule **stopped working past 500 records** |
+  | Safety metrics | window applied in memory, so the **incident count FELL as incidents rose** |
+
+- **The shared mistake: treating `limit(n)` as a performance bound when it is a CORRECTNESS bound.**
+  Every one of these reads a set, then answers a question about the WHOLE set -- "what is still
+  outstanding", "what has already been refunded", "has this guarantor been used before", "how many
+  incidents" -- from a prefix of it. The arithmetic looks right at every step; only the answer is
+  wrong, and it is wrong silently.
+
+- Severity ordering matters more than the count. The safety one is worst because the error is
+  self-concealing: a desk under an incident spike reads a LOWER count, i.e. the metric says things are
+  improving exactly when they are not. The escrow one is worst for money: 10,000 funded with thirty
+  settled 300-refunds reported 3,500 still payable where 500 is right. The trust & safety one is worst
+  for trust: a reuse rule that decays as the platform grows is worse than one never written, because
+  nothing in the response says the answer was partial.
+
+- **The fix pattern is always the same three parts**, and it is worth applying by habit now:
+  1. push the filter into the QUERY (time range, fingerprint `in` list, worker id list) so the read
+     answers the question asked;
+  2. keep a cap, but make it a BACKSTOP and REFUSE when it is hit rather than return a partial answer
+     -- `failed-precondition` is the honest code for "I could not see everything";
+  3. derive every dependent value from the SAME source, so position and deadline (or total and
+     remainder) cannot disagree.
+
+- `check_firestore_indexes.mjs` earned its keep three times: it caught the missing
+  `guarantor_submissions` and `refunds` indexes the moment an `orderBy` was added, and it now also
+  REFUSES source that claims the index file is absent -- the stale claim that justified the unordered
+  KYC query in the first place. A false justification is worse than none: it turns a missing index into
+  a design decision nobody revisits.
+
+- Tests were reversion-proven in every case, which is the only reason to trust them here: the KYC fix
+  fails THREE tests when reverted (two assertions that had encoded the old behaviour plus the new
+  regression), and the two ordering assertions that had to be reversed were not sloppy -- they were
+  correct descriptions of a wrong behaviour.
+
+- Two notes corrected after the fact, both recorded rather than quietly edited: KYC-006's SLA exists and
+  is tested (`REVIEW_SLA_MILLISECONDS` in `guarantorReview.ts`, missed by a one-level grep), and the
+  existing test asserting `slaDeadline, 0` for a guarantor-only worker had PINNED the first bug.
+
 ## 2026-11-24 (R15c) - THE UNVERIFIED PILE WENT FROM 98 TO 15, AND THE GUARD LEARNED TO ARGUE BACK
 
 - Counts moved: **DONE 68 -> 151, UNVERIFIED 98 -> 15**, with IN_PROGRESS 26 and VERIFICATION_PENDING 9

@@ -48,6 +48,65 @@ export function unboundedListeners(source, label) {
   return { listeners, problems };
 }
 
+/**
+ * R15c: a server-side `.limit(n)` with n > 1 is a CORRECTNESS bound, not a performance one.
+ *
+ * Six bugs of one class were found in this file's sibling tree: a query that reads a set, then answers
+ * a question about the WHOLE set ("what is still outstanding", "what has already been refunded", "has
+ * this guarantor been used", "how many incidents") from a prefix of it. The arithmetic is right at
+ * every step and the answer is silently wrong -- and in one case the error pointed the reassuring way.
+ *
+ * The rule: a server read that returns a SET must either carry a server-side filter that makes the
+ * prefix equal to the answer (`where(...)`, so the query selects exactly the rows the question is
+ * about), or use `limit(1)` for an existence check. A bare `.limit(n)` on a collection is a scan with
+ * a disguised ceiling.
+ *
+ * `limit(FILE_CONSTANT)` and `limit(MAX_*)` are treated as backstops when the same call chain also
+ * filters; they are still reported if they do not.
+ */
+export function serverSideQueries(source, label) {
+  const problems = [];
+  let checked = 0;
+  // Each `.collection(...)` starts a chain; inspect up to the terminating `.get()`/`.forEach`.
+  for (const match of source.matchAll(/\.collection\(([^)]*)\)/g)) {
+    const start = match.index;
+    // Back up far enough to see a preceding `.doc(x)` -- a subcollection read is scoped to one parent
+    // document, which is the distinction the rule depends on.
+    // Walk back only to the start of THIS statement -- a previous statement's `.doc()` must not make
+    // a global query look scoped.
+    // A Firestore chain is often written across lines:
+    //     db
+    //       .collection("users").doc(uid)
+    //       .collection("push_tokens")
+    // so the statement-end check allows newlines and stops only at real boundaries.
+    let chainStart = start;
+    while (chainStart > 0 && !/[;{}]/.test(source[chainStart - 1])) chainStart -= 1;
+    const chain = source.slice(chainStart, start + 900);
+    const getAt = chain.indexOf(".get()");
+    if (getAt === -1) continue;
+    const body = chain.slice(0, getAt);
+    const limit = body.match(/\.limit\(([^)]*)\)/);
+    if (!limit) continue;
+    const arg = limit[1].trim();
+    if (arg === "1") continue; // existence check, not a set read
+    checked += 1;
+    const hasServerFilter = /\.where\(/.test(body);
+    // A subcollection under `.doc(x)` is already scoped to one parent document: its size is a property
+    // of that document (one user's push tokens, one user's consent receipts), not of the platform.
+    // The bug class is about a query whose cap competes with GLOBAL row count.
+    const scopedToParentDoc = /\.doc\(/.test(body.slice(0, body.indexOf(".limit(")));
+    if (!hasServerFilter && !scopedToParentDoc) {
+      const line = source.slice(0, start).split("\n").length;
+      problems.push(
+        `${label}:${line}: collection(${match[1].trim()}) reads a set with limit(${arg}) and NO .where(...) — ` +
+          `the cap is a correctness bound, so the answer is computed from an arbitrary prefix. ` +
+          `Filter in the query, or use limit(1) if this is an existence check.`,
+      );
+    }
+  }
+  return { checked, problems };
+}
+
 function walkKotlin(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -71,7 +130,9 @@ export function checkSources(daosText, clientFiles, rootDir) {
 
 function runSelfTest() {
   let failures = 0;
+  let cases = 0;
   const expect = (label, got, wantFail) => {
+    cases += 1;
     const failed = got.length > 0;
     if (failed !== wantFail) {
       console.error(`  selftest '${label}': expected ${wantFail ? "failure" : "pass"}, got ${failed ? got[0] : "pass"}`);
@@ -80,6 +141,28 @@ function runSelfTest() {
       console.log(`  selftest '${label}': correct`);
     }
   };
+
+  // R15c: the server-side rule, driven against the exact shapes that were bugs in this repository.
+  expect(
+    "server: an unfiltered set read is caught",
+    serverSideQueries('await db.collection("guarantors").limit(500).get();', "pre-fix.ts").problems,
+    true,
+  );
+  expect(
+    "server: a filtered set read passes",
+    serverSideQueries('await db.collection("guarantors").where("workerKycId", "in", chunk).get();', "fixed.ts").problems,
+    false,
+  );
+  expect(
+    "server: limit(1) is an existence check, not a set read",
+    serverSideQueries('await db.collection("jobs").doc(id).get(); await db.collection("refunds").limit(1).get();', "e.ts").problems,
+    false,
+  );
+  expect(
+    "server: a parent-document subcollection is scoped, not global",
+    serverSideQueries('db\n  .collection("users").doc(uid)\n  .collection("push_tokens").limit(20).get();', "sub.ts").problems,
+    false,
+  );
 
   // Room queries.
   expect(
@@ -128,7 +211,13 @@ function runSelfTest() {
     console.error(`check_query_limits --selftest: ${failures} case(s) failed`);
     process.exit(1);
   }
-  console.log("check_query_limits --selftest: OK (7 cases: bounds and unbounds on both query and listener)");
+  // R15c: the count is REPORTED, not hardcoded. The previous line said "7 cases" while there were
+  // more -- a summary that drifts from the thing it summarises is a small version of the same bug
+  // class this guard was extended to catch.
+  console.log(
+    `check_query_limits --selftest: OK (${cases} cases: bounds and unbounds, on client queries, ` +
+      `client listeners and server set reads)`,
+  );
 }
 
 function main() {
@@ -145,6 +234,18 @@ function main() {
     : [];
 
   const result = checkSources(fs.readFileSync(daosFile, "utf8"), clientFiles, root);
+
+  // R15c: the same rule on the server, where the six instances of this bug class lived.
+  const functionsSrc = path.join(root, "functions/src");
+  if (fs.existsSync(functionsSrc)) {
+    for (const entry of fs.readdirSync(functionsSrc, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
+      const file = path.join(functionsSrc, entry.name);
+      const serverResult = serverSideQueries(fs.readFileSync(file, "utf8"), path.relative(root, file));
+      result.checked += serverResult.checked;
+      result.problems.push(...serverResult.problems);
+    }
+  }
   if (result.problems.length > 0) {
     console.error(`Query-limit check failed (${result.problems.length} problem(s)):`);
     for (const problem of result.problems) console.error(`  - ${problem}`);
