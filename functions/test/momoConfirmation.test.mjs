@@ -36,8 +36,8 @@ import {
   confirmationMessageFor,
   verifyAndConfirmCollection,
   TERMINAL_CONFIRMATION_STATUSES,
-} from "../src/momoConfirmation.ts";
-import { initiateCollection, isProviderAccepted, loadMomoConfig } from "../src/momoCollection.ts";
+} from "../lib/momoConfirmation.js";
+import { initiateCollection, isProviderAccepted, loadMomoConfig } from "../lib/momoCollection.js";
 
 
 const TX_ID = "MOMO-1700000000000";

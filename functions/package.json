@@ -3,7 +3,7 @@
   "scripts": {
     "lint": "tslint --project tsconfig.json",
     "build": "tsc",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test test/*.test.mjs test/callables/*.test.mjs",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='lib/**/*.js' --test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=90 test/*.test.mjs",
     "serve": "npm run build && firebase serve --only functions",
     "shell": "npm run build && firebase functions:shell",
@@ -11,7 +11,8 @@
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
     "test:handlers": "node --test test/handlers.emulator.mjs",
-    "test:sos": "node --test test/sosDispatchTrigger.emulator.mjs"
+    "test:sos": "node --test test/sosDispatchTrigger.emulator.mjs",
+    "test:callables": "node --test test/callables/*.test.mjs"
   },
   "engines": {
     "node": "22"

@@ -81,10 +81,23 @@ const SUITES = [
     // suite also satisfy. 403 declarations == 403 executed, so a static count is exact here.
     name: "Backend unit (node:test)",
     dir: "functions/test",
+    // R15c-5: the pure-core suite is `test/*.test.mjs`. Files under `test/callables/` are a separate
+    // registered suite with their own pin below; `filePattern` is matched against a NON-recursive
+    // readdir, so a subdirectory is never counted here twice.
     filePattern: /\.test\.mjs$/,
     testPattern: /^\s*test\(/gm,
     // The workflow pins the count inside a `for run in 1 2 3` loop, so the filename carries `$run`.
     ciPattern: /grep -qx "# pass (\d+)" "\/tmp\/unit-run-\$run\.log"/,
+  },
+  {
+    // R15c-5: the callable regression suite drives `lib/index.js` and therefore cannot join the
+    // coverage denominator (one entry-point load drags its whole import graph in). It is a gate of
+    // its own, pinned here so an empty run cannot pass either.
+    name: "Backend callables (node:test)",
+    dir: "functions/test/callables",
+    filePattern: /\.test\.mjs$/,
+    testPattern: /^\s*test\(/gm,
+    ciPattern: /grep -qx "# pass (\d+)" "\/tmp\/callables\.log"/,
   },
 ];
 

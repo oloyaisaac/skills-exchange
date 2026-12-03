@@ -1,3 +1,39 @@
+## 2026-11-24 (R15c-5) - THE COVERAGE GATE WAS MEASURING THE WRONG THING
+
+- PR #175 turned `main` red: 97.47% -> 60.43%, exit 0 -> 1, with all 700 tests passing. The obvious
+  fix -- exclude `lib/index.js` -- recovered only to 85.99%, still red. That is why this needed an
+  architecture repair, not a config flag.
+
+- **Root cause.** `--test-coverage-include='lib/**/*.js'` measures every module the COVERAGE run
+  loads. The three callable tests import `lib/index.js`, and the entry point requires ~40 modules, so
+  one test dragged its whole import graph into a 90% floor at whatever coverage unrelated tests gave
+  it. Demonstrated directly: the same two files, with and without one `index.js`-loading test, gave
+  **30.26% vs 100.00%**. The graph was the problem, not the file.
+
+- **A second, older defect.** `include='lib/**/*.js'` measures COMPILED CommonJS, but tests imported
+  `../src/*.ts` for 6 suites. Node keys coverage by the file it executes, so the `.js` copy was simply
+  absent from the report. That is why the pre-#175 report held only 37 of 45 modules and still read
+  97.47%: eight modules were never measured at all. `guarantorReview` proved it -- 100.00% from its
+  own test, 50.38% line / 0.00% function when reached through `require()`.
+
+- **Fix, in three parts.**
+  1. All tests now import the COMPILED layer -- the artifact production runs. No source/compiled skew.
+  2. The three callable suites moved to `test/callables/` and run as their own registered, pinned gate
+     (`test:callables`, 19 tests). They no longer share a coverage process with the pure cores.
+  3. `test:coverage` measures `test/*.test.mjs` only -- the suite where every module is loaded by its
+     own dedicated test. 90/80/90 untouched, no exclusions, no wildcards.
+
+- **Result: 98.47% line / 90.49% branch / 98.12% function, exit 0.** Higher than the old 97.47%
+  because the six converted suites now credit modules that were previously invisible, not because
+  anything was excluded.
+
+- The three guards that encode this were updated, not bypassed: `check_test_registration` (replaced
+  "coverage == test" with "coverage == the pure-core set, and the callable set is separately
+  registered and mandated"), `check_suite_counts` (five pinned suites now), and the docs.
+
+- Regression protection re-proved AFTER the move: guarantor reuse 5/6 fail, safety metrics 4/7 fail,
+  KYC queue 3/6 fail when the original defects are restored. Refund history stays BLOCKED.
+
 ## 2026-11-24 (R15c-3) - REGRESSION TEST HARDENING: FOUR FIXES NOW HAVE TESTS THAT CAN FAIL
 
 - The verification report left one substantive gap: fixes 2-5 were in the source but a REGRESSION

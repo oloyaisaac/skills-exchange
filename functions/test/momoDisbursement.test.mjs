@@ -34,7 +34,7 @@ import {
   TERMINAL_PAYOUT_STATUSES,
   PAYOUT_ALLOWED_JOB_STATUSES,
   COLLECTION_FUNDED_ESCROW_STATUSES,
-} from "../src/momoDisbursement.ts";
+} from "../lib/momoDisbursement.js";
 
 const JOB_ID = "job-1";
 const OWNER_UID = "client-uid-1";

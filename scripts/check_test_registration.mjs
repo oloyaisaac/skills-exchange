@@ -72,6 +72,7 @@ function problems(treeRoot) {
   const unit = filesFor(treeRoot, scripts.test);
   const handlers = filesFor(treeRoot, scripts["test:handlers"]);
   const coverage = filesFor(treeRoot, scripts["test:coverage"]);
+  const callables = filesFor(treeRoot, scripts["test:callables"]);
   const sos = filesFor(treeRoot, scripts["test:sos"]);
   if (unit === null) return ["functions/package.json has no `node --test` test script"];
   if (handlers === null) return ["functions/package.json has no `node --test` test:handlers script"];
@@ -90,6 +91,7 @@ function problems(treeRoot) {
   const owners = (file) =>
     [
       ["test", unit.includes(file)],
+      ["test:callables", (callables ?? []).includes(file)],
       ["test:handlers", handlers.includes(file)],
       ["test:sos", (sos ?? []).includes(file)],
     ].filter(([, owned]) => owned).map(([name]) => name);
@@ -105,8 +107,10 @@ function problems(treeRoot) {
     }
   }
   // A glob that matches nothing is also a lie: it stopped matching after a rename.
+  const callableSet = callables ?? [];
   for (const [name, list] of [
     ["test", unit],
+    ["test:callables", callableSet],
     ["test:handlers", handlers],
     ...(sos === null ? [] : [["test:sos", sos]]),
   ]) {
@@ -118,11 +122,33 @@ function problems(treeRoot) {
     }
   }
 
-  // 2. Coverage measures the same suite the tests run.
-  if (coverage.join("|") !== unit.join("|")) {
+  // 2. R15c-5: the coverage gate measures exactly the pure-core suite, and nothing is measured that
+  //    does not also run.
+  //
+  //    This rule used to demand `coverage === test`. That equality is what turned `main` red after
+  //    #175: a COVERAGE run that loads `lib/index.js` drags the entry point's entire import graph into
+  //    the denominator, so one callable test held a 90% floor hostage to ~40 modules it never
+  //    exercised. The rule is now the honest one:
+  //      a. `test:coverage` measures precisely `test/*.test.mjs` -- the suite whose modules are pure
+  //         cores, each loaded by its own dedicated test;
+  //      b. everything coverage measures is also run by `npm test` (the ownership rule above);
+  //      c. the callable suites under `test/callables/` are a separately registered, mandated gate.
+  //    What remains forbidden is exactly what mattered: coverage silently measuring a set the suite
+  //    does not run, or a file existing that no gate executes at all.
+  const coverageExtra = coverage.filter((file) => !unit.includes(file));
+  if (coverageExtra.length > 0) {
     found.push(
-      `test:coverage runs a different set from test (test: ${unit.join(", ")} | coverage: ${coverage.join(", ")})`,
+      `test:coverage measures ${coverageExtra.join(", ")}, which npm test does not run — coverage would measure a suite that never executes`,
     );
+  }
+  const uncoveredUnit = unit.filter((file) => !coverage.includes(file) && !callableSet.includes(file));
+  if (uncoveredUnit.length > 0) {
+    found.push(
+      `${uncoveredUnit.join(", ")} runs under npm test but is neither measured by test:coverage nor declared a callable suite — measure it, or move it to test/callables`,
+    );
+  }
+  if (callableSet.length === 0) {
+    found.push("npm run test:callables matches no file — the glob is stale");
   }
 
   // 3. The pipeline runs the gates.
@@ -155,8 +181,10 @@ function selftest() {
     // `functions/package.json` names this suite in `test:sos`, so a fixture without it is not
     // faithful -- it fails the guard for a file the real tree has. Copy every suite the manifest
     // names rather than enumerating them by hand, which is how this went stale once already.
+    // Expand against the REAL tree: `tmp` is still empty, so a glob expanded against it matches
+    // nothing and the fixture silently loses the suite the glob was supposed to bring.
     for (const script of Object.values(JSON.parse(fs.readFileSync(path.join(root, "functions/package.json"), "utf8")).scripts ?? {})) {
-      for (const relative of filesFor(tmp, script) ?? []) {
+      for (const relative of filesFor(root, script) ?? []) {
         if (fs.existsSync(path.join(root, "functions", relative))) copy(path.posix.join("functions", relative));
       }
     }
@@ -218,5 +246,5 @@ if (found.length > 0) {
   process.exit(1);
 }
 console.log(
-  "Test-registration guard passed: every suite is run by exactly one script, coverage measures the same set, and CI runs every gate.",
+  "Test-registration guard passed: every suite is run by exactly one script, coverage measures the pure-core suite it runs, callable suites are separately registered, and CI runs every gate.",
 );
