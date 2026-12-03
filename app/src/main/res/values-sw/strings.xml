@@ -80,7 +80,32 @@
     <string name="drawer_admin_sub_empty">Foleni imefunguliwa — hakuna linalosubiri ukaguzi</string>
     <string name="drawer_admin_sub_locked">Ufikiaji wa mwendeshaji umefungwa</string>
     <string name="drawer_admin_badge_open">Mwendeshaji</string>
-    <string name="drawer_admin_badge_locked">Imefungwa</string>
+    <string name="drawer_admin_badge_locked">Imefungwa</string>    <string name="drawer_sos_title">Dawati la SOS</string>
+    <string name="drawer_sos_sub_count">Dharura %1$d zinazoendelea</string>
+    <string name="drawer_sos_sub_empty">Hakuna dharura inayoendelea</string>
+    <string name="drawer_sos_badge_none">—</string>
+    <string name="drawer_sos_badge_count">%1$d</string>    <string name="sos_desk_locked_body">Ufikiaji wa mwendeshaji umefungwa. Matukio huja tu kutoka foleni inayodhibitiwa na msimamizi, na kuthibitisha kunabaki kimezimwa hadi seva ithibitishe akaunti hii.</string>
+    <string name="sos_desk_trust_body">Foleni inayodhibitiwa na seva. Kuthibitisha humwambia aliyeibua kuwa mtu ameona kengele; kutatua hufunga tukio. Zote hupitia vipengele vinavyodhibitiwa na msimamizi.</string>
+    <string name="sos_desk_unlock">Fungua dawati la mwendeshaji kwenye kifaa hiki</string>
+    <string name="sos_desk_none_active">Hakuna tukio linaloendelea</string>
+    <string name="sos_desk_active_count">Tukio %1$d linaloendelea</string>
+    <string name="sos_desk_refresh">Onyesha upya</string>
+    <string name="sos_desk_refreshing">Inaonyesha upya…</string>
+    <string name="sos_desk_empty">Hakuna SOS inayoendelea. Ama hakuna anayehitaji msaada, au akaunti hii haina idhini ya msimamizi.</string>
+    <string name="sos_desk_ack">Thibitisha</string>
+    <string name="sos_desk_resolve">Tatua</string>
+    <string name="sos_desk_working">Inafanya kazi…</string>
+    <string name="sos_desk_ack_ok">Imehithibitishwa %1$s. Aliyeibua sasa anaona kuwa mtu alijibu.</string>
+    <string name="sos_desk_resolve_ok">Imetatuliwa %1$s.</string>
+    <string name="sos_desk_rejected">Seva ilikataa (hakuna idhini ya msimamizi, tayari imefutwa, au mtandao).</string>
+    <string name="sos_desk_raised">Iliibuliwa %1$s</string>
+    <string name="sos_desk_raised_in">Iliibuliwa %1$s • %2$s</string>
+    <string name="sos_desk_acknowledged_at">Ilithibitishwa %1$s</string>
+    <string name="sos_desk_raiser">Aliyeibua %1$s</string>
+    <string name="sos_desk_unknown_raiser">haijulikani</string>
+    <string name="sos_desk_unknown_time">muda haijulikani</string>
+    <string name="sos_desk_close">Funga</string>
+    <string name="sos_desk_title">DAWATI LA USALAMA • SOS INAYOENDELEA</string>
     <string name="drawer_dispute_title">Usuluhishi wa Migogoro</string>
     <string name="drawer_dispute_sub">Kagua migogoro, ushahidi na maazimio yaliyotolewa</string>
     <string name="drawer_desk_title">Dawati la Usalama</string>
