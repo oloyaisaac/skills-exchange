@@ -84,13 +84,17 @@ test.beforeEach(async () => {
       assignedProviderId: null,
     }));
     await setDoc(doc(db, "users", OWNER), { fullName: "Owner", phoneNumber: "+256700000001" });
-    // AUDIT-R39: this seeds `kycStatus: 'APPROVED'` WITH RULES BYPASSED, which is a state NO writer
-    // in the repository can produce. The client is the only producer of `kycStatus`, and its creation
-    // rule requires `kycStatus != 'APPROVED'`; the admin review callable writes `status`, not
-    // `kycStatus`. So in production `isWorkerKycApproved()` is false for every account and the
-    // transitions behind it never fire. Seeding it here makes those transitions testable at all --
-    // which is exactly why the suite could not detect the split. The split is documented in
-    // firestore.rules and pinned by scripts/check_kyc_vocabulary.mjs.
+    // AUDIT-R39 / SEC-005: this seeds `kycStatus: 'APPROVED'` WITH RULES BYPASSED. Until SEC-005 that
+    // was a state NO writer in the repository could produce -- the client is the only producer of
+    // `kycStatus` and its creation rule requires `kycStatus != 'APPROVED'`, while the admin review
+    // callable writes `status` -- so `isWorkerKycApproved()` was false for every account and the
+    // transitions gated on it never fired in production. Seeding it here made them testable, which
+    // is exactly why the suite could not see the split.
+    //
+    // `isWorkerKycApproved()` now reads BOTH fields, so the approval the admin review really writes
+    // is honoured. This fixture keeps the legacy `kycStatus` shape on purpose: those tests then
+    // still prove the wide predicate accepts it, and the dedicated SEC-005 test below covers the
+    // `status` shape the admin review produces today.
     await setDoc(doc(db, "worker_kyc", OWNER), { kycStatus: "APPROVED" });
     await setDoc(doc(db, "worker_kyc", WORKER), { kycStatus: "APPROVED" });
     // F-4.2: the real field is `status` (the activation gate reads exactly that); the old fixture
@@ -1593,6 +1597,64 @@ test("proof cannot be filed on a job that has not started", async () => {
   await assertFails(
     updateDoc(doc(as(WORKER, freshAuth()), "jobs", JOB_REQUEST), {
       afterPhotoUrl: "https://example.invalid/x.jpg",
+    })
+  );
+});
+
+test("a worker the admin review approved can quote, because the rule reads the field the admin writes", async () => {
+  // SEC-005, and the reason it is a real defect rather than a tidy-up.
+  //
+  // The quote create rule gates on `isWorkerKycApproved()`, which reads
+  // `worker_kyc/{uid}.kycStatus == 'APPROVED'`. The only writer that can approve a worker is the
+  // `kyc_review` callable, and it writes `status: 'APPROVED'` -- a different field. The client may
+  // create the document but the creation rule requires `kycStatus != 'APPROVED'`, and every client
+  // update is admin-only. So `kycStatus` can never be APPROVED in production and that gate is false
+  // for every account: nobody can submit a quote at all.
+  //
+  // The suite could not see it because the fixture seeded `kycStatus: 'APPROVED'` with rules
+  // bypassed -- a state no writer in the repository produces. This test seeds the shape the admin
+  // callable ACTUALLY writes and asserts the thing a worker needs.
+  const openJob = "job_open_for_quotes";
+  const approvable = "worker_kyc_approved_by_admin";
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "jobs", openJob), baseJob({
+      status: "QUOTE_PENDING",
+      escrowStatus: "QUOTE_PENDING",
+      postedByUid: OWNER,
+      assignedProviderUid: null,
+      assignedProviderId: null,
+    }));
+    // Exactly what `kyc_review` writes (index.ts, `{ status: newStatus, reviewedAt, reviewedBy }`).
+    await setDoc(doc(db, "worker_kyc", approvable), {
+      status: "APPROVED",
+      reviewFeedback: "",
+      reviewedAt: new Date(),
+      reviewedBy: ADMIN,
+    });
+  });
+
+  const quote = {
+    jobId: openJob,
+    workerId: approvable,
+    workerName: "Worker",
+    proposedRate: 20000,
+    proposedHours: 2,
+    totalQuoteMinor: 40000,
+    status: "PENDING",
+  };
+  await assertSucceeds(
+    setDoc(doc(as(approvable, freshAuth()), "job_quotes", "quote_from_approved_worker"), quote)
+  );
+
+  // And the gate still does its job: a worker the admin has NOT approved cannot quote.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "worker_kyc", "worker_kyc_pending"), { status: "PENDING" });
+  });
+  await assertFails(
+    setDoc(doc(as("worker_kyc_pending", freshAuth()), "job_quotes", "quote_from_unapproved"), {
+      ...quote,
+      workerId: "worker_kyc_pending",
     })
   );
 });
