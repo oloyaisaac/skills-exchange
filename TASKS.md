@@ -273,7 +273,7 @@ Independent review programme defined after a repository assessment found the com
 |---|---|---|---|---|
 | ROLE-001 | P1 | Define Unified Account Data Model with Client/Worker role flags | âœ… Completed | UserProfileEntity, UserProfileDao, AppDatabase v5 |
 | ROLE-002 | P1 | Implement Client and Worker mode switching logic | âœ… Completed | Persistent switchActiveMode in ViewModel & Repository |
-| ROLE-003 | P1 | Implement Worker Verification & Activation access gate | âœ… Completed | WorkerVerificationStatusView + MainScreen gating |
+| ROLE-003 | P1 | Implement Worker Verification & Activation access gate | âœ… Completed | WorkerVerificationStatusView gated on isWorkerActivated, mounted from MainScreen (verified R15) |
 
 ---
 
@@ -281,7 +281,7 @@ Independent review programme defined after a repository assessment found the com
 
 | ID | Priority | Title | Status | Notes |
 |---|---|---|---|---|
-| SKILL-001 | P1 | Define Service Taxonomy Data Schema with 125 Skills | âœ… Completed | ServiceTaxonomyCatalog with 125 services across 5 hubs |
+| SKILL-001 | P1 | Define Service Taxonomy Data Schema with 125 Skills | âœ… Completed | 125 entries + queryable by category/family, asserted in CI (verified R15) |
 | SKILL-002 | P2 | Implement Related Skill Validation engine | âœ… Completed | validateWorkerSkills trade family cross-compatibility |
 | SKILL-003 | P2 | Implement Service Catalog UI selector for Worker onboarding | âœ… Completed | ServiceCatalogPickerModal multi-step Composable sheet |
 
@@ -426,7 +426,7 @@ Independent review programme defined after a repository assessment found the com
 | RATE-001 | P1 | Implement Rating Entity and Persistence | âœ… Completed | RatingEntity, DAO |
 | RATE-002 | P1 | Implement Rating Submission UI | âœ… Completed | ViewModel methods, validation |
 | RATE-003 | P1 | Implement Rating Aggregation | âœ… Completed | Average calculation |
-| AUTH-001 | P0 | Implement Phone Authentication with OTP | âœ… Completed | Multi-step auth flow |
+| AUTH-001 | P0 | Implement Phone Authentication with OTP | âœ… DONE (verified) | OTP->real UID + session restore, both executed in CI (rem022.auth.mjs; RestoreSessionIdentitySecurityTest) |
 | AUTH-002 | P0 | Implement Session Persistence | âœ… Completed | DataStore session persistence |
 | AUTH-003 | P0 | Implement Logout Flow | âœ… Completed | Clears Firebase auth, Room data, DataStore |
 | AUTH-004 | P1 | Implement Account Deletion | âœ… Completed | Firebase user deletion, Firestore purge, Room wipe |

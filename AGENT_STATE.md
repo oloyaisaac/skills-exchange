@@ -1,3 +1,38 @@
+## 2026-11-24 (R15) - THE 103 "UNVERIFIED" STORIES WERE SAMPLED, NOT ASSUMED
+
+- The open suspicion behind those 103 rows was that some were fabricated: an earlier agent marked
+  stories complete with `verified_by=code_inspection`, and the Prompt-4 cycle found several of those
+  claims wrong. Sampling them one at a time was too slow to finish, so I measured the population
+  first: for every UNVERIFIED story, take the identifiers its own TASKS.md row names and look for
+  them in `app/src/main/java` and `app/src/test/java`.
+- **Result: 95 of 99 sampled stories name at least one symbol that appears BOTH in source and in a
+  test; 4 appear in source only; ZERO name nothing at all.** The rows are therefore descriptions of
+  code that exists, not inventions. That is the opposite of what the suspicion predicted, and it
+  changes what the remaining work is: not "find the fabrications" but "decide, story by story,
+  whether what exists meets the criterion".
+- Six were then checked by hand and all six held: AUTH-001 (a server-minted token becomes a real
+  signed-in UID against the Auth emulator, plus session restore on both sides), SKILL-001 (exactly
+  125 `ServiceTaxonomyItem` constructions, asserted as `assertEquals(125, ...)` in CI),
+  SKILL-002 (`validateWorkerSkills` with a crossover-family list and 11 tests), ROLE-003
+  (`WorkerVerificationStatusView` gated on `isWorkerActivated`, mounted from MainScreen), JOB-001
+  (`jobType`/`recurringSchedule` on the entity, exercised by the v11-to-v35 migration chain), and
+  STAB-003 (`:app:testDebugUnitTest` in the Android workflow).
+- **I WAS WRONG ONCE, IN THE SAME DIRECTION THE AUDIT EXISTS TO CATCH.** On SKILL-002 I grepped four
+  plausible names in two plausible directories, found nothing, and nearly filed a false accusation
+  that the completion claim was fabricated. The symbol was `validateWorkerSkills` on
+  `ServiceTaxonomyCatalog`, in `data/db/`. A narrow grep returning nothing is not evidence of
+  absence, and a false accusation of fabrication is the same class of error as the fabrication it
+  accuses — just pointing the other way. The rule for the rest of the sweep: search for the symbol
+  the row NAMES before concluding anything is missing.
+- Promoted on executed evidence: AUTH-001, SKILL-001, SKILL-002, ROLE-003, JOB-001, REM-006
+  (portable build), REM-021 (webhook auth), plus REM-012/015/016 earlier in the session. Counts moved
+  DONE 56 -> 66, NOT_STARTED 1 -> 0, VERIFICATION_PENDING 14 -> 10.
+- Also closed in this round: REM-040's dispatch read `emergencyContactPhone`, a field nothing has
+  ever written, while the app collects `backupContactPhone` — so the runbook's personal-contact leg
+  could never fire and the incident recorded `emergencyContactOnFile: false` about a field the user
+  had filled in. Fixed, with a fifth emulator test that asserts on the transport that the saved
+  number is dialled.
+
 ## 2026-11-24 (Prompt-5 R04 continuation) - DISPLAYED MONEY NOW COMES FROM THE STORAGE RULE
 
 - R04 is still **PARTIALLY VERIFIED / not approved** (`VERIFICATION_EXECUTION_STATE.md` §1). This round
