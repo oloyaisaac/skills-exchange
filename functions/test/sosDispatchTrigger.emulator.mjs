@@ -34,10 +34,16 @@ import admin from "firebase-admin";
 import functionsTest from "firebase-functions-test";
 
 // `../lib/index.js` initialises the default admin app itself, so this must not do it first.
-const { onSosIncidentCreated, setSmsTransportForTests } = await import("../lib/index.js");
+//
+// The TRIGGER itself is not invoked here, and that is deliberate. A Firestore `onCreate` handler
+// takes a DocumentSnapshot the runtime constructs; `firebase-functions-test`'s wrapper rejects a
+// plain DocumentReference with "Cannot read properties of undefined (reading 'eventType')", and
+// hand-building a snapshot would test the fixture rather than the code. `dispatchSosIncident` is the
+// trigger's entire body, exported for exactly this reason, so the adapter that remains
+// (`onSosIncidentCreated`) holds no logic and no decision.
+const { dispatchSosIncident, setSmsTransportForTests } = await import("../lib/index.js");
 
 const db = admin.firestore();
-const wrapped = onSosIncidentCreated;
 
 /** A complete incident, as the client writes it. */
 function incident(overrides = {}) {
@@ -59,7 +65,14 @@ function incident(overrides = {}) {
 async function raise(incidentId, data) {
   const ref = db.collection("sosIncidents").doc(incidentId);
   await ref.set(data);
-  await wrapped(ref);
+  // A real emulator document behind the three-member surface the Firestore snapshot exposes, so
+  // every read the body makes (the raiser's profile) and every write it makes (`dispatch`) goes to
+  // Firestore rather than to a mock. `data()` returns what the trigger would receive on create.
+  await dispatchSosIncident({
+    id: ref.id,
+    data: () => data,
+    set: (value, options) => ref.set(value, (options ?? {})),
+  });
   return ref;
 }
 
