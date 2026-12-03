@@ -2215,11 +2215,18 @@ export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<voi
     const assignedProviderUid = String(data.assignedProviderUid || "");
     const raiserUid = assignedProviderUid || incidentOwnerUid;
     const profile = await db.collection("users").doc(raiserUid).get();
-    // Nothing in the app ever collects `emergencyContactPhone` (verified: no writer, no UI), so
-    // this is empty in practice and only the platform numbers receive the alert. Recorded on the
-    // incident so the console shows that the personal-contact leg of the runbook did not run,
-    // instead of implying it did.
-    const emergencyContactPhone = profile.get("emergencyContactPhone");
+    // REM-040: this read the WRONG FIELD, and the mistake was invisible because it produced the
+    // most plausible-looking result possible -- an empty string, which reads as "no contact on
+    // file". The app has collected a backup contact since REG-003/REG-004: ProfileSettingsSheet
+    // writes `backupContactPhone`, the ViewModel persists it, `saveUserIdentityToServer` mirrors it
+    // to `users/{uid}.backupContactPhone`, and `ProfileValidators.backupContactSaveBlocker` refuses
+    // to save one equal to the primary number. Nothing has ever written `emergencyContactPhone`.
+    // So the one leg of the runbook that reaches a human who already knows the raiser could not
+    // fire, and the incident faithfully recorded "no emergency contact on file" about a field that
+    // was filled in. Both names are read, backup first, so a manually provisioned contact keeps
+    // working.
+    const emergencyContactPhone =
+      profile.get("backupContactPhone") ?? profile.get("emergencyContactPhone");
     const recipients = selectSosRecipients(
       process.env.SOS_DISPATCH_NUMBERS,
       emergencyContactPhone

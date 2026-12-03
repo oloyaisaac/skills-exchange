@@ -291,8 +291,8 @@ jobs:
             exit "$status"
           fi
           grep -qx "# fail 0" "$RUNNER_TEMP/sos.log"
-          grep -qx "# tests 4" "$RUNNER_TEMP/sos.log"
-          grep -qx "# pass 4" "$RUNNER_TEMP/sos.log"
+          grep -qx "# tests 5" "$RUNNER_TEMP/sos.log"
+          grep -qx "# pass 5" "$RUNNER_TEMP/sos.log"
       - name: Publish the SOS log on failure
         if: failure()
         working-directory: ${{ github.workspace }}

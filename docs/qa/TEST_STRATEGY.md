@@ -112,7 +112,7 @@ follow-up, and it should be raised only against a measured number.
 | Pricing and fee ledger | yes | via collection | no | unit |
 | Doorstep PIN | yes (`doorstepPin.test.mjs`) | no | no | contract test (no code in the worker's copy) |
 | Account deletion | yes | no | yes | unit |
-| SOS raise/clear/acknowledge | yes (`sosStatus`, `sosDispatch`) | dispatch outcome (R11) | yes | raise/clear authorization |
+| SOS raise/clear/acknowledge | yes (`sosStatus`, `sosDispatch`) | dispatch outcome (R11), trigger body (5, R15) | yes | raise/clear authorization |
 | Reports and triage | yes (`reports`) | file, queue, resolve (R11) | yes | — |
 | Ratings | yes (`ratingsCore`) | record, duplicate, stranger (R11) | yes | authorization (device side) |
 | Guarantor intake / duplicates | yes (`guarantorIntake`) | no | yes | shape validation |

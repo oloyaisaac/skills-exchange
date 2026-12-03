@@ -125,9 +125,11 @@ beforeEach(async () => {
     }
   }
   await db.collection("jobs").doc("job_1").set({ postedByUid: "owner_1", district: "Kira" });
-  // The trigger reads the RAISER's profile for an emergency contact. Present but without one: that
-  // is the real shape today (`emergencyContactPhone` has no writer), and it proves the platform
-  // numbers still receive the alert.
+  // The trigger reads the RAISER's profile for a backup contact. Present but WITHOUT one: that is
+  // the shape for a user who never filled the field in, and it proves the platform numbers still
+  // receive the alert when the personal leg cannot run. REM-040 corrected this read -- it used to
+  // look for `emergencyContactPhone`, which nothing has ever written, so it always found nothing
+  // even for users who had one on file.
   await db.collection("users").doc("worker_1").set({ fullName: "Provider" });
   process.env.SOS_DISPATCH_NUMBERS = "+256700111222,+256700333444";
   // `loadSmsConfig` refuses an api key shorter than 16 characters (`sms.ts:36`). A 8-character
@@ -195,4 +197,38 @@ test("with no recipients the incident records NO_RECIPIENTS instead of returning
   assert.equal(dispatch.status, "NO_RECIPIENTS", "nothing to send to must be stated plainly");
   assert.equal(dispatch.delivered, 0);
   assert.equal(called, false, "no provider call may be made with no recipients");
+});
+
+/**
+ * REM-040 regression: the runbook's personal-contact leg must reach the contact the app actually
+ * collects.
+ *
+ * This is a test for a bug that passed every previous test in this file, because the bug produced
+ * the most innocent-looking value there is -- an empty string. The dispatch read
+ * `emergencyContactPhone`; the app has only ever written `backupContactPhone`
+ * (ProfileSettingsSheet -> ViewModel -> `saveUserIdentityToServer`). Nothing wrote the former, so
+ * the read always returned nothing, and the incident recorded `emergencyContactOnFile: false` about
+ * a field the user had filled in. The runbook's one leg that reaches a human who already knows the
+ * raiser could not fire, and the record said so in a way that looked like the user's fault.
+ *
+ * The assertion is on the TRANSPORT, not the incident document: the point is that a specific number
+ * was actually dialled.
+ */
+test("the backup contact the app collects actually receives the SMS", async () => {
+  await db.collection("users").doc("worker_1").set({
+    fullName: "Provider",
+    backupContactPhone: "+256700999888",
+  });
+  process.env.SOS_DISPATCH_NUMBERS = "";
+
+  const ref = await raise("sos_backup_contact", incident({ jobId: "job_backup_contact" }));
+  const dispatch = await readDispatch(ref);
+  assert.ok(dispatch, "the trigger must record a dispatch outcome");
+
+  assert.equal(dispatch.status, "SENT", "the backup contact is a reachable recipient");
+  assert.equal(dispatch.emergencyContactOnFile, true, "a contact IS on file; saying otherwise was the bug");
+  assert.ok(
+    sentTo.includes("+256700999888"),
+    `the backup contact must be dialled, got ${JSON.stringify(sentTo)}`
+  );
 });

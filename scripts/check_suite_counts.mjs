@@ -63,6 +63,19 @@ const SUITES = [
     ciPattern: /grep -qx "# pass (\d+)" "\$RUNNER_TEMP\/handlers\.log"/,
   },
   {
+    // REM-034 / REM-040: the SOS trigger body, executed against a real Firestore emulator. Added to
+    // this guard in R15 because it was the one pinned suite nobody was checking: ci.yml pinned
+    // `tests 4` / `pass 4` by hand, so adding a fifth test would have failed CI with a message about
+    // a number rather than about the test. Pinning it here means the failure names the suite.
+    name: "SOS dispatch trigger (emulator)",
+    source: "functions/test/sosDispatchTrigger.emulator.mjs",
+    testPattern: /^\s*test\(/gm,
+    ciPatterns: [
+      /grep -qx "# tests (\d+)" "\$RUNNER_TEMP\/sos\.log"/,
+      /grep -qx "# pass (\d+)" "\$RUNNER_TEMP\/sos\.log"/,
+    ],
+  },
+  {
     // The unit suite is spread over many files, so it is counted as a directory. CI currently only
     // asserts `fail 0` and that the three runs AGREE with each other -- which three runs of an empty
     // suite also satisfy. 403 declarations == 403 executed, so a static count is exact here.

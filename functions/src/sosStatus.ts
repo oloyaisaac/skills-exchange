@@ -117,13 +117,17 @@ export function describeSosDispatch(dispatch: unknown, now: number): SosDispatch
   if (status === "NO_RECIPIENTS") {
     return {
       state: "NO_RECIPIENTS",
-      // This used to tell the user to "add an emergency contact in your profile". We verified that
-      // no such control exists anywhere in the app, and nothing ever writes
-      // `emergencyContactPhone` -- so that instruction sent someone, mid-emergency, to a screen that
-      // cannot do what it says. It now states what actually happened and gives the only advice that
-      // is actionable from that screen.
+      // Two corrections live in this string. First it said "add an emergency contact in your
+      // profile" while no such control existed -- so it pointed, mid-emergency, at a screen that
+      // could not do what it said; it was then reduced to stating only what happened. But the
+      // control does exist, under a different name: ProfileSettingsSheet collects a backup contact
+      // (`backupContactPhone`), and REM-040 fixed the dispatch to read that field instead of the
+      // never-written `emergencyContactPhone`. So the original instruction was RIGHT about the fix
+      // and wrong about where it lived. It names the control now, because during an emergency the
+      // difference between "nothing is on file" and "here is the one field to fill in" is the whole
+      // point of the message.
       message:
-        "No SMS was sent: no emergency contact is on file for this account, and the platform's " +
+        "No SMS was sent: no backup contact is on file for this account, and the platform's " +
         "alert numbers are not configured. " + DIRECT_CALL,
       recipients: 0,
       delivered: 0,
