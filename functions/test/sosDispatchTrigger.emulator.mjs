@@ -107,6 +107,15 @@ beforeEach(async () => {
       await batch.commit();
     }
   }
+  // REM-038's throttle lives in a SUBCOLLECTION (`users/{uid}/sosRateLimits/sos`, see
+  // `sosAbuse.ts:26`) and a flat top-level delete does not reach it. Without this, the previous
+  // test's raise counts against the next one and the dispatch is recorded as SUPPRESSED instead of
+  // the outcome under test — which is how the fourth case failed while the first three passed.
+  const users = await db.collection("users").get();
+  for (const user of users.docs) {
+    const limits = await user.ref.collection("sosRateLimits").get();
+    for (const limit of limits.docs) await limit.ref.delete();
+  }
   await db.collection("jobs").doc("job_1").set({ postedByUid: "owner_1", district: "Kira" });
   // The trigger reads the RAISER's profile for an emergency contact. Present but without one: that
   // is the real shape today (`emergencyContactPhone` has no writer), and it proves the platform
