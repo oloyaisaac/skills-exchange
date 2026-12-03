@@ -348,7 +348,7 @@ Independent review programme defined after a repository assessment found the com
 | JOB-002 | P2 | Implement Recurring Schedule Configuration UI | âœ… Completed | JobTypeSelector with Daily/Weekly/Bi-Weekly/Monthly/Custom |
 | JOB-003 | P2 | Implement Recurring Contract Pricing Negotiation Workflow | âœ… Completed | Recurring proposal submit/accept/respond |
 | MARKET-001 | P1 | Implement Nearby Verified Worker Discovery | âœ… Completed | isActivated + kycStatus APPROVED filter in providers flow |
-| MARKET-002 | P1 | Implement Open Job Posting & Multi-Quote Bidding | âœ… Completed | JobQuoteEntity, submit/respond to quotes |
+| MARKET-002 | P1 | Implement Open Job Posting & Multi-Quote Bidding | DONE | JobQuoteEntity, submit/respond to quotes |
 | MARKET-003 | P1 | Implement Resident Quote Review & Worker Selection | âœ… Completed | QuoteComparisonSheet with accept/decline |
 
 ---
@@ -430,12 +430,12 @@ Independent review programme defined after a repository assessment found the com
 | AUTH-002 | P0 | Implement Session Persistence | âœ… Completed | DataStore session persistence |
 | AUTH-003 | P0 | Implement Logout Flow | âœ… Completed | Clears Firebase auth, Room data, DataStore |
 | AUTH-004 | P1 | Implement Account Deletion | âœ… Completed | Firebase user deletion, Firestore purge, Room wipe |
-| AUTH-005 | P1 | Implement Authentication Error Handling | âœ… Completed | Inline phone/OTP validation errors, retry button |
+| AUTH-005 | P1 | Implement Authentication Error Handling | DONE | Inline phone/OTP validation errors, retry button |
 | AUTH-006 | P1 | Implement Duplicate Account Handling | âœ… Completed | Phone uniqueness, existing account reuse |
 | AUTH-007 | P1 | Implement Role/Permission Enforcement | âœ… Completed | Worker mode gating, quote submission gating |
 | AUTH-008 | P1 | Implement Session/Device Security | âœ… Completed | Session timeout, device validation |
 | AUTH-009 | P1 | Implement Auth State Restoration | âœ… Completed | User profile, role mode, FCM token restoration |
-| AUTH-010 | P1 | Implement Authentication Tests | âœ… Completed | Auth flow unit tests |
+| AUTH-010 | P1 | Implement Authentication Tests | DONE | Auth flow unit tests |
 | AUTH-011 | P0 | Implement Google Sign-In Authentication | âœ… Completed | Google Sign-In via GoogleSignInHelper + Firebase Auth; completed 2026-09-09 in prd â€” row added during 2026-09-23 records sync (was missing from TASKS.md) |
 | DB-001 | P1 | Add Proper Room Migrations | âœ… Completed | Migration 11â†’12 |
 
