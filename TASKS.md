@@ -426,7 +426,7 @@ Independent review programme defined after a repository assessment found the com
 | RATE-001 | P1 | Implement Rating Entity and Persistence | âœ… Completed | RatingEntity, DAO |
 | RATE-002 | P1 | Implement Rating Submission UI | âœ… Completed | ViewModel methods, validation |
 | RATE-003 | P1 | Implement Rating Aggregation | âœ… Completed | Average calculation |
-| AUTH-001 | P0 | Implement Phone Authentication with OTP | âœ… Completed | Multi-step auth flow |
+| AUTH-001 | P0 | Implement Phone Authentication with OTP | âœ… DONE (verified) | OTP->real UID + session restore, both executed in CI (rem022.auth.mjs; RestoreSessionIdentitySecurityTest) |
 | AUTH-002 | P0 | Implement Session Persistence | âœ… Completed | DataStore session persistence |
 | AUTH-003 | P0 | Implement Logout Flow | âœ… Completed | Clears Firebase auth, Room data, DataStore |
 | AUTH-004 | P1 | Implement Account Deletion | âœ… Completed | Firebase user deletion, Firestore purge, Room wipe |
