@@ -11,13 +11,19 @@
  * which removes the protection entirely. This guard makes the coupling explicit and visible in the
  * documentation job, with a message that says exactly what to change.
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-const errors = [];
+/** The document that quotes a count per layer; checked against the suites. */
+const STRATEGY = "docs/qa/TEST_STRATEGY.md";
+
+/** The tree currently being checked. The selftest points this at a fixture copy. */
+let root = repoRoot;
+let errors = [];
 
 function read(rel) {
   try {
@@ -150,6 +156,10 @@ function countTests(suite) {
   return total;
 }
 
+/** Runs every check against `tree` and returns the problems found. Empty means the pins are honest. */
+function check(tree) {
+  root = tree;
+  errors = [];
 const workflow = read(".github/workflows/ci.yml");
 
 if (workflow !== "") {
@@ -226,7 +236,6 @@ if (workflow !== "") {
 // AUDIT-R35: `docs/qa/TEST_STRATEGY.md` quotes a count per layer. It read 318/19/26 while the suites
 // actually held 405/49/71 -- three stale numbers in the document that tells a reader how much
 // evidence the project has. The pin in CI and the number in the doc must not disagree.
-const STRATEGY = "docs/qa/TEST_STRATEGY.md";
 try {
   const doc = readFileSync(join(root, STRATEGY), "utf8");
   const rows = [
@@ -265,12 +274,130 @@ try {
 } catch {
   errors.push(`${STRATEGY} is missing`);
 }
-
-if (errors.length) {
-  for (const error of errors) console.error(`  \u2716 ${error}`);
-  console.error(`\ncheck_suite_counts: FAILED (${errors.length} problem(s))`);
-  process.exit(1);
+  return errors;
 }
 
-const summary = SUITES.map((s) => `${countTests(s)} ${s.name}`).join(", ");
-console.log(`check_suite_counts: OK (pinned counts match: ${summary})`);
+function summarise() {
+  const summary = SUITES.map((s) => `${countTests(s)} ${s.name}`).join(", ");
+  console.log(`check_suite_counts: OK (pinned counts match: ${summary})`);
+}
+
+/**
+ * AUDIT-R25 selftest: prove this guard fails for the intended reason.
+ *
+ * Until now this guard had no negative test at all -- its correctness had only ever been observed on a
+ * tree that happened to be correct. Each case below corrupts a faithful fixture in one specific way
+ * and asserts the failure names that reason.
+ */
+function selftest() {
+  const tmp = mkdtempSync(join(os.tmpdir(), "suite-counts-"));
+  const failures = [];
+  try {
+    const copy = (rel) => {
+      const target = join(tmp, rel);
+      mkdirSync(dirname(target), { recursive: true });
+      copyFileSync(join(repoRoot, rel), target);
+    };
+    const expectFail = (label, mutate, needle) => {
+      const restore = mutate();
+      const found = check(tmp);
+      if (found.length === 0) failures.push(`${label}: the guard PASSED — it cannot detect this defect`);
+      else if (!found.some((m) => m.includes(needle)))
+        failures.push(`${label}: failed for the wrong reason (expected "${needle}", got: ${found.join(" | ")})`);
+      if (restore) restore();
+    };
+
+    // Faithful fixture: every file the guard reads, plus the doc it cross-checks.
+    for (const suite of SUITES) {
+      if (suite.source) copy(suite.source);
+      // A gated suite contributes skipped tests from a second file; without it the fixture is not
+      // faithful and the doc row (which quotes executed+skipped) cannot match.
+      if (suite.skippedSource) copy(suite.skippedSource);
+      if (suite.sources) suite.sources.forEach(copy);
+      if (suite.dirs) for (const dir of suite.dirs) {
+        for (const name of readdirSync(join(repoRoot, dir))) {
+          if (suite.filePattern.test(name)) copy(join(dir, name));
+        }
+      } else if (suite.dir) {
+        for (const name of readdirSync(join(repoRoot, suite.dir))) {
+          if (suite.filePattern.test(name)) copy(join(suite.dir, name));
+        }
+      }
+    }
+    copy(".github/workflows/ci.yml");
+    copy(STRATEGY);
+
+    const clean = check(tmp);
+    if (clean.length > 0) {
+      console.error("selftest: the faithful fixture did not pass:");
+      for (const m of clean) console.error(`  - ${m}`);
+      process.exit(1);
+    }
+
+    // 1. A wrong CI pin.
+    expectFail("1 incorrect suite-count pin", () => {
+      const p = join(tmp, ".github/workflows/ci.yml");
+      const original = readFileSync(p, "utf8");
+      writeFileSync(p, original.replace('grep -qx "# pass 19" "/tmp/callables.log"', 'grep -qx "# pass 18" "/tmp/callables.log"'));
+      return () => writeFileSync(p, original);
+    }, 'ci.yml pins 18');
+
+    // 2. A deleted CI pin.
+    expectFail("2 missing suite-count pin", () => {
+      const p = join(tmp, ".github/workflows/ci.yml");
+      const original = readFileSync(p, "utf8");
+      writeFileSync(p, original.replace(/\n *grep -qx "# pass 19" "\/tmp\/callables\.log"\n/, "\n"));
+      return () => writeFileSync(p, original);
+    }, "no longer pins a count");
+
+    // 3. A suite whose source file vanished.
+    expectFail("3 missing suite source", () => {
+      const p = join(tmp, "functions/test/handlers.emulator.mjs");
+      const original = readFileSync(p, "utf8");
+      rmSync(p);
+      return () => writeFileSync(p, original);
+    }, "is missing");
+
+    // 4. A duplicated test: one extra declaration pushes the count past the pin.
+    expectFail("4 duplicated test declaration", () => {
+      const p = join(tmp, "functions/test/callables/guarantorQueueUrgency.test.mjs");
+      const original = readFileSync(p, "utf8");
+      writeFileSync(p, `${original}
+test("duplicate", () => {});
+`);
+      return () => writeFileSync(p, original);
+    }, "ci.yml pins 19");
+
+    // 5. A stale count quoted in the strategy document.
+    expectFail("5 stale documented count", () => {
+      const p = join(tmp, STRATEGY);
+      const original = readFileSync(p, "utf8");
+      writeFileSync(p, original.replace(/(Backend coverage floor[^\n]*?\*\*)\d+(\*\*)/, "$1999$2"));
+      return () => writeFileSync(p, original);
+    }, "is quoted as 999");
+
+    if (failures.length > 0) {
+      console.error("check_suite_counts selftest FAILED:");
+      for (const m of failures) console.error(`  - ${m}`);
+      process.exit(1);
+    }
+    console.log(
+      "check_suite_counts --selftest: OK (faithful fixture passes; a wrong pin, a deleted pin, a missing source, a duplicated test and a stale documented count are each refused for their intended reason)",
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+if (process.argv.includes("--selftest")) {
+  selftest();
+  process.exit(0);
+}
+
+const found = check(repoRoot);
+if (found.length) {
+  for (const error of found) console.error(`  \u2716 ${error}`);
+  console.error(`\ncheck_suite_counts: FAILED (${found.length} problem(s))`);
+  process.exit(1);
+}
+summarise();

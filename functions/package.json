@@ -3,16 +3,17 @@
   "scripts": {
     "lint": "tslint --project tsconfig.json",
     "build": "tsc",
-    "test": "node --test test/*.test.mjs test/callables/*.test.mjs",
-    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include='lib/**/*.js' --test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=90 test/*.test.mjs",
+    "test": "npm run test:fresh && node --test test/*.test.mjs test/callables/*.test.mjs",
+    "test:coverage": "npm run test:fresh && node --test --experimental-test-coverage --test-coverage-include='lib/**/*.js' --test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=90 test/*.test.mjs",
     "serve": "npm run build && firebase serve --only functions",
     "shell": "npm run build && firebase functions:shell",
     "start": "npm run shell",
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
-    "test:handlers": "node --test test/handlers.emulator.mjs",
-    "test:sos": "node --test test/sosDispatchTrigger.emulator.mjs",
-    "test:callables": "node --test test/callables/*.test.mjs"
+    "test:handlers": "npm run test:fresh && node --test test/handlers.emulator.mjs",
+    "test:sos": "npm run test:fresh && node --test test/sosDispatchTrigger.emulator.mjs",
+    "test:callables": "npm run test:fresh && node --test test/callables/*.test.mjs",
+    "test:fresh": "node ../scripts/check_build_freshness.mjs"
   },
   "engines": {
     "node": "22"

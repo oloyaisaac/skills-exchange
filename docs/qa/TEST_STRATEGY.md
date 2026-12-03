@@ -31,7 +31,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Story status and coverage | `scripts/check_story_status.mjs`, `scripts/check_story_coverage.mjs` | part of the documentation job | 185 stories, one vocabulary, 27 areas | CI (`Documentation checks`) | yes |
 | Money representation | `scripts/check_money_representation.mjs` | part of the documentation job | newest exported Room schema | CI (`Documentation checks`) | yes |
 | Onboarding docs | `scripts/check_onboarding_docs.mjs` | part of the documentation job | 3 documents | CI | yes |
-| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 75 guards (58 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
+| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 77 guards (60 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
 | Instrumented (device) tests | `app/src/androidTest` | — | 1 template | nowhere | **no** — see §7 |
 
 The backend suite count is asserted nowhere by hand: `npm test` discovers `test/*.test.mjs`, and
@@ -72,15 +72,31 @@ trip.
 
 ## 3. Coverage
 
-**Backend** — Node's own coverage over the compiled pure modules (`lib/**/*.js`), floors enforced by
-`--test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=90`. Measured on
-2026-11-20 (Node 22.22.3): **lines 96.38 %, branches 85.94 %, functions 96.81 %**. The lowest module
-is `momoDisbursement.js` at 78.45 % lines — the provider-response branches that cannot be exercised
-without a sandbox account, which is why the floor is a floor and not a target.
+**Backend — four measurements that must never be quoted as each other.** Regenerate all four at once
+with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-12-03 (Node 22.22.3):
 
-`lib/index.js` (the 3 000-line callable entrypoint) is **not** in that number: it is only loaded by
-the handler suite, which needs the emulator. It is exercised by 19 handler tests, not measured on its
-own. Do not read 96 % as "the backend is 96 % covered" — read it as "the pure cores are".
+| | Measurement | Tests | Line | Branch | Function | Enforced? |
+|---|---|---|---|---|---|---|
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 681 | **98.47 %** | 90.49 % | 98.12 % | **yes, 90/80/90** |
+| **B** | **Callable suite** — `test/callables/*.test.mjs` | 19 | n/a as a suite; `index.js` alone is 23.37 % | 60.40 % | 18.80 % | count-pinned, not coverage-gated |
+| **C** | **Emulator integration** — `test/*.emulator.mjs` | 89 + 5 | **not collected** | — | — | count-pinned |
+| **D** | **Whole codebase** — all suites over `lib/**/*.js` | 700 | **67.06 %** | 89.51 % | 76.62 % | **no floor; reported only** |
+
+**A is the gate**, and it describes the pure cores, not the backend. It measures 51 of the 55 compiled
+modules. `lib/index.js` is **not** among them: it is 5,378 of 13,175 compiled lines (**40.8 %** of the
+artifact), it is loaded only by the callable and emulator suites, and on its own it sits at
+**23.37 % lines**. That is why **D is 67.06 %**: the honest whole-codebase figure is 31 points below
+the gate. Read A as "the pure cores are 98.47 % covered", never as "the backend is".
+
+The four modules outside A are `index.ts` (entry point), `collectionReservation.ts`,
+`confirmationSuccess.ts` and `confirmationUpdate.ts`; the last three are exercised by the emulator
+suite (`reserveCollectionTransaction` 5 call sites, `commitSuccessfulConfirmation` 4,
+`confirmationRevision` 4, `updateConfirmationIfUnchanged` 6), which collects **no** coverage and makes
+no coverage claim.
+
+The lowest modules inside A are `escrowRelease.js` (87.50 % lines), `decline.js` (93.68 %) and
+`momoDisbursement.js` (93.72 %); the provider-response branches that need a sandbox account are why
+the floor is a floor and not a target. Thresholds are unchanged at **90 / 80 / 90** and no `--test-coverage-exclude` exists.
 
 **Android** — JaCoCo over the debug classes, excluding generated code (`R`, `BuildConfig`, KSP
 `*_Factory`/`*_Impl`, Compose singletons, Hilt aggregated deps). `:app:jacocoTestCoverageVerification`
@@ -142,9 +158,11 @@ follow-up, and it should be raised only against a measured number.
 
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
-2. **`lib/index.js` has no coverage number.** The 19 handler tests exercise the safety and money
-   callables; the rest of the entrypoint (≈30 callables) is not executed by any automated test. The
-   pure decisions behind them are, which is why this is second rather than first.
+2. **`lib/index.js` is the largest unmeasured surface.** It is 5,378 of 13,175 compiled lines
+   (40.8 %) and sits at 23.37 % lines, which is why the whole-codebase figure is 67.06 % against a
+   98.47 % pure-core gate. The 89 handler tests exercise the safety and money callables; the rest of
+   the entrypoint (≈30 callables) is not executed by any automated test. The pure decisions behind
+   them are, which is why this is second rather than first.
 3. **No flake evidence for Android or rules suites.** The backend is run three times per PR; the other
    two layers are run once.
 4. **Provider contracts are untested** (MTN, Africa's Talking, Gemini, Maps): there are no sandbox

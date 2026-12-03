@@ -1799,3 +1799,24 @@ separately registered, and no test file may exist that no gate runs. `check_suit
 suites. A module reachable only through the entry point (`index.ts`,
 `collectionReservation.ts`, `confirmationSuccess.ts`, `confirmationUpdate.ts`) is covered by the
 emulator handler suite, which collects no coverage and is not claimed to.
+
+### D-2026-12-03-5 - Test ownership is declared, not inferred; coverage is reported in four parts
+
+**Context.** A guard that enumerated `functions/test/` non-recursively could not see
+`test/callables/`, and its hardcoded CI gate list never gained `test:callables`. Both encoded a
+snapshot of the tree. Worse, the rule it enforced — "every test file is run by exactly one script" —
+was false about the real architecture, because `npm test` is an umbrella that runs the callable files
+as well as the pure cores, while `test:callables` re-runs three of them as a focused pinned gate.
+
+**Decision.** Ownership is declared in one registry (`owns`, `includes`) and every rule derives from
+it: recursive discovery, declaration drift, duplication, stale globs, phantom files, unknown suites,
+missing test directory, coverage scope, and the CI gate list. A suite that is not in the registry is
+refused, so adding one is a deliberate act. Separately, coverage is reported as four numbers —
+pure-core gate, callable suite, emulator (not collected), whole codebase — by one command, because a
+single number invites being read as the total.
+
+**Consequences.** The guards can fail for every defect they claim to detect, proved by 23 negative
+tests. Any future nested suite is discovered automatically. The 98.47 % gate is documented as a
+statement about the pure cores with the 67.06 % whole-codebase figure beside it, and thresholds stay at
+90/80/90 with no exclusions. Tests now refuse to run against a stale `lib/`, which closes a local trap
+CI never had.

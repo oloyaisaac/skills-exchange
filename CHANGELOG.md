@@ -1,5 +1,24 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-12-03] [R16] The test-registration guard could not see `test/callables/`
+
+- **The blind spot.** `onDisk` was built with a flat `readdirSync`, so the three callable test files
+  were invisible to the guard that exists to police them. With `test:callables` removed from both
+  `npm test` and CI, the guard still printed "CI runs every gate".
+- **The deeper error** was modelling ownership as "exactly one script". `npm test` is an umbrella that
+  runs the callable files too (58 files, 700 tests); `test:callables` re-runs 3 of them as a focused
+  pinned gate. Ownership is now declared explicitly and never inferred.
+- **Nine rules** from one registry, including recursive discovery, declaration drift, duplicated
+  basenames, unknown suites and a CI gate list derived from the registry rather than hardcoded.
+- **23 negative tests** across three guards, each asserting the intended reason. `check_suite_counts`
+  had no negative test at all before this change.
+- **Stale artifacts refused locally.** Tests import untracked `lib/*.js`; editing `src/` without
+  rebuilding silently tested the previous compile. `check_build_freshness` now fronts all five test
+  scripts and exits 1 on staleness.
+- **Coverage quantified:** pure cores 98.47 % over 681 tests, `index.js` alone 23.37 %, whole codebase
+  67.06 % over 700. `index.js` is 40.8 % of compiled lines, so the gate's number never described the
+  whole backend. Thresholds unchanged at 90/80/90.
+
 ### [2026-11-24] [R15c-5] The coverage gate was measuring the wrong artifact
 
 - **The regression.** `main` went red after #175: coverage 97.47% -> 60.43%, exit 0 -> 1, while all

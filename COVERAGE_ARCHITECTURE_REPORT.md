@@ -164,9 +164,22 @@ Firestore index guard: 11 claim-rule cases plus the full rule set, green.
 1. **Refund history remains BLOCKED** (`REGRESSION_HARDENING_REPORT.md:30`). `REFUNDS_ENABLED = false`
    makes `applyRefundEffect` unreachable, so no test can fail when `.limit(20)` returns. Unchanged, and
    still not marked complete.
-2. **The four modules above have no coverage figure.** They are covered behaviourally by the emulator
-   suite, which collects nothing. Adding coverage there would need the emulator to run coverage, which
-   is a separate change.
+2. **The four modules above have no coverage figure — and that is worth 31 points.** They are covered
+   behaviourally by the emulator suite, which collects nothing. Measured (R16-3, and reproducible with
+   `node scripts/report_coverage_transparency.mjs`):
+
+   | | Tests | Line | Branch | Function |
+   |---|---|---|---|---|
+   | A. Pure-core gate (`test/*.test.mjs`) | 681 | **98.47 %** | 90.49 % | 98.12 % |
+   | B. `index.js` under the callables suite | 19 | **23.37 %** | 60.40 % | 18.80 % |
+   | C. Emulator (no coverage collected) | 89 + 5 | — | — | — |
+   | D. Whole codebase (all suites) | 700 | **67.06 %** | 89.51 % | 76.62 % |
+
+   `lib/index.js` is 5,378 of 13,175 compiled lines (**40.8 %** of the artifact) and is measured by
+   none of A. Of *instrumented* lines the split is 58.18 % in A / 41.82 % out. **The 98.47 % is a
+   statement about the pure cores; the backend figure is 67.06 %.** Earlier revisions of this report
+   named the absent modules but never quantified them, which let the gate's number read as an
+   overall one.
 3. **`index.ts` is a 6,419-line entry point.** Structure, not coverage, is its real problem; extracting
    `applyRefundEffect` (which would also unblock §11.1) is the natural next step and is out of scope.
 4. **`check_lint_report` cannot pass here** — no JVM/Android SDK.

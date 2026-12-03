@@ -56,6 +56,9 @@ jobs:
           }
           echo "audit passed: no high or critical advisories"
       - run: npm run build
+      # R16-2: after the build, prove the compiled artifact is newer than every source. This is the
+      # job that compiles; the documentation job has no `lib/` and must not run the live check.
+      - run: node ../scripts/check_build_freshness.mjs
       - run: npm test
       # R11-P2-06/R11 flake policy: the suite is deterministic or it is not evidence. Three
       # identical runs must produce identical results; the backend suite is pure Node with injected
@@ -91,6 +94,9 @@ jobs:
       - run: npm run test:coverage
       # The callables suite is a gate of its own, not a casualty of the coverage denominator: it is
       # executed here, in full, and its count is pinned so an empty run cannot pass.
+      # R16-3: print all four measurements together so 98.47% cannot be quoted as the backend total.
+      - name: Coverage transparency (pure-core vs callable vs whole codebase)
+        run: node ../scripts/report_coverage_transparency.mjs
       - name: Callable regression suite (guarantor reuse, review queue, safety metrics)
         run: |
           set -o pipefail
@@ -410,6 +416,13 @@ jobs:
       - run: node scripts/check_unused_dependencies.mjs
       - run: node scripts/check_test_registration.mjs --selftest
       - run: node scripts/check_test_registration.mjs
+      # R16-1: the suite-count pins had never had a negative test, so their correctness had only ever
+      # been observed on a tree that happened to be right.
+      - run: node scripts/check_suite_counts.mjs --selftest
+      # R16-2: tests run the compiled artifact and `lib/` is untracked, so an edit to `src/` without a
+      # rebuild means testing the previous compile. CI builds first; local runs did not, and nothing
+      # said so. This proves the freshness check can refuse a stale artifact.
+      - run: node scripts/check_build_freshness.mjs --selftest
       # MATCH-015: a race test that awaits in a loop cannot fail; a per-suite report must name what
       # it could not run rather than counting it as passing.
       - run: node scripts/check_concurrency_coverage.mjs --selftest
