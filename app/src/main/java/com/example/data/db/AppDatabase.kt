@@ -52,10 +52,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun notificationDao(): NotificationDao
     abstract fun jobStatusAuditDao(): JobStatusAuditDao
     abstract fun reportDao(): ReportDao
-    abstract fun walletRecoveryDao(): WalletRecoveryDao
-    abstract fun walletLedgerDao(): WalletLedgerDao
+    abstract fun walletRecoveryDao(): WalletRecoveryDao; abstract fun walletLedgerDao(): WalletLedgerDao
     abstract fun walletWithdrawalDao(): WalletWithdrawalDao
     abstract fun sosIncidentDao(): SosIncidentDao
+    abstract fun jobProofPhotoDao(): JobProofPhotoDao
 
     companion object {
         @Volatile

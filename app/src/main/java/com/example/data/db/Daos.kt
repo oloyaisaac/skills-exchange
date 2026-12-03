@@ -184,8 +184,6 @@ interface JobPostDao {
     )
     suspend fun assignAcceptedQuoteWorker(jobId: String, workerUid: String, workerName: String): Int
 
-    @Query("UPDATE job_posts SET beforePhotoUrl = :beforeUrl, afterPhotoUrl = :afterUrl WHERE id = :jobId")
-    suspend fun updateJobPhotos(jobId: String, beforeUrl: String?, afterUrl: String?)
 
     @Query("UPDATE job_posts SET emergencyAddonRequested = :requested, emergencyAddonAmount = :amount, emergencyAddonReason = :reason, emergencyAddonStatus = :status WHERE id = :jobId")
     suspend fun updateEmergencyAddon(jobId: String, requested: Boolean, amount: Double, reason: String, status: String)

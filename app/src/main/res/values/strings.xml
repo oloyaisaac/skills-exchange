@@ -22,6 +22,21 @@
     <string name="escrow_releasing">Releasing with the server...</string>
     <string name="escrow_release_failed">Release failed: %1$s</string>
 
+    <!-- SEC-008 / AUDIT-C-PHOTO: ground proof. The sheet used to answer "no photo yet" with a
+         drawable bundled in the APK, and recorded the literal "img_after_repair" as an upload, so
+         the evidence a resident releases escrow against was a stock picture. Absence is now stated,
+         and the control that files proof says what it actually did. -->
+    <string name="proof_before_heading">Before</string>
+    <string name="proof_after_heading">After</string>
+    <string name="proof_before_missing">No "before" photo was filed for this job.</string>
+    <string name="proof_after_missing">No "after" photo was filed. Work proof is required before escrow can be released.</string>
+    <string name="proof_attach_before">Attach before photo</string>
+    <string name="proof_attach_after">Attach after photo</string>
+    <string name="proof_replacing">Replace photo</string>
+    <string name="proof_uploading">Uploading the photo. It is only filed once Storage confirms it.</string>
+    <string name="proof_upload_failed">The photo was not uploaded, so it was not filed as proof: %1$s</string>
+    <string name="proof_not_an_upload">Existing proof photos are read-only. Adding one does not replace what was already filed.</string>
+
     <string name="offline_banner">Offline — showing saved data. Changes queue automatically.</string>
     <string name="offline_banner_queued">%1$d change(s) waiting to reach the server. They are kept on this device until they do.</string>
     <!-- N11: work that exhausted its retries and will never run by itself. This is a loss, so it is

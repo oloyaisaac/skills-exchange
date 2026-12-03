@@ -1232,7 +1232,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         apartmentSuite: String = "",
         landmarkDirections: String = "",
         scheduledAt: Long = 0,
-        photos: List<String> = emptyList()
+        /** SEC-008: the picked photos as URIs; `addJobPost` uploads them and stores the URLs. */
+        photoUris: List<android.net.Uri> = emptyList()
     ) {
         viewModelScope.launch {
             // F-8.1: `filterState.district` starts as the literal "Current Location", a UI
@@ -1273,7 +1274,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 apartmentSuite = apartmentSuite,
                 landmarkDirections = landmarkDirections,
                 scheduledAt = scheduledAt,
-                photos = photos,
+                photoUris = photoUris,
                 materialsProvidedBy = materialsProvidedBy,
                 laborHours = laborHours,
                 laborRate = laborRate,
@@ -1501,12 +1502,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun updateJobPhotos(jobId: String, beforeUrl: String?, afterUrl: String?) {
-        viewModelScope.launch {
-            repository.updateJobPhotos(jobId, beforeUrl, afterUrl)
-            val updatedJob = repository.jobs.first().find { it.id == jobId }
-            selectedJob.value = updatedJob
-        }
+    /** SEC-008: proof-photo upload state and the call that drives it. */
+    val proofPhotos = ProofPhotoUploads(repository, viewModelScope) { jobId ->
+        selectedJob.value = repository.jobs.first().find { it.id == jobId }
     }
 
     fun requestEmergencyAddon(jobId: String, amount: Double, reason: String) {
@@ -3918,6 +3916,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
          */
         const val MOMO_STATUS_POLL_ATTEMPTS = 8
         const val MOMO_STATUS_POLL_INTERVAL_MS = 5_000L
+
 
 
         /**

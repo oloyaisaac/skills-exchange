@@ -627,7 +627,7 @@ fun MainScreen(
 
     if (isQuickRequestOpen) {
         QuickRequestDrawer(
-            onPostJob = { title, category, description, budget, urgency, materialsProvidedBy, laborHours, laborRate, jobType, recurringSchedule, streetAddress, apartmentSuite, landmarkDirections, scheduledAt, photos ->
+            onPostJob = { title, category, description, budget, urgency, materialsProvidedBy, laborHours, laborRate, jobType, recurringSchedule, streetAddress, apartmentSuite, landmarkDirections, scheduledAt, photoUris ->
                 viewModel.postQuickJob(
                     title = title,
                     category = category,
@@ -643,7 +643,7 @@ fun MainScreen(
                     apartmentSuite = apartmentSuite,
                     landmarkDirections = landmarkDirections,
                     scheduledAt = scheduledAt,
-                    photos = photos
+                    photoUris = photoUris
                 )
             },
             onStartVoiceRecord = { viewModel.startVoiceRecording() },
@@ -657,6 +657,7 @@ fun MainScreen(
         )
     }
 
+    val proofCapture = rememberProofPhotoCapture(viewModel, escrowJobTarget?.id) // SEC-008
     if (isEscrowSheetOpen && escrowJobTarget != null) {
         // Find latest updated job state from repository
         val liveJob = jobs.find { it.id == escrowJobTarget!!.id } ?: escrowJobTarget!!
@@ -695,9 +696,8 @@ fun MainScreen(
             onUpdateEscrowStatus = { newEscrowStatus ->
                 viewModel.updateEscrowStatus(liveJob.id, newEscrowStatus)
             },
-            onUpdatePhotos = { beforeUrl, afterUrl ->
-                viewModel.updateJobPhotos(liveJob.id, beforeUrl, afterUrl)
-            },
+            onAttachProofPhoto = proofCapture::pick, isUploadingProofPhoto = proofCapture.isUploading,
+            proofUploadError = proofCapture.error,
             onRequestEmergencyAddon = { amount, reason ->
                 viewModel.requestEmergencyAddon(liveJob.id, amount, reason)
             },

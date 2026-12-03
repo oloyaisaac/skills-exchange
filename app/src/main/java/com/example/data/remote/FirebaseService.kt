@@ -326,6 +326,14 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
+    /**
+     * SEC-008: the proof-photo uploader, wired to this instance's Firebase handles so it shares the
+     * one initialised app rather than building its own.
+     */
+    private val proofPhotoUploader: JobProofPhotoUploader by lazy {
+        JobProofPhotoUploader(storage, firestore, auth, context?.contentResolver, MAX_IMAGE_BYTES)
+    }
+
     private val _currentUserState = MutableStateFlow<FirebaseUser?>(null)
     val currentUserState: StateFlow<FirebaseUser?> = _currentUserState.asStateFlow()
 
@@ -1243,6 +1251,11 @@ class FirebaseService(private val context: Context? = null) {
                 "landmarkDirections" to job.landmarkDirections,
                 "scheduledAt" to job.scheduledAt,
                 "photos" to job.photos,
+                // SEC-008: the ground-proof URLs, which `firestore.rules` now lets a participant
+                // write on a job that is underway. They were never mirrored, so the release path
+                // judged a proof field the server could not see.
+                "beforePhotoUrl" to (job.beforePhotoUrl ?: ""),
+                "afterPhotoUrl" to (job.afterPhotoUrl ?: ""),
                 "budget" to job.budget,
                 "urgency" to job.urgency,
                 // N4: firestore.rules authorises job updates against the REQUESTED / QUOTED /
@@ -1503,44 +1516,6 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
-     * F-14.1: read an image URI, refusing to hold more than [limit] bytes.
-     *
-     * The previous code called `readBytes()` and then compared `bytes.size` against the limit. By the
-     * time the comparison ran, the allocation had already happened, so the limit governed only
-     * whether the object was uploaded and not how much memory the app spent deciding. A `Uri` comes
-     * from whatever content provider answers it, which may be a hostile app or simply a user who
-     * picked a large file by mistake; on a low-memory Android device an unbounded read is an
-     * `OutOfMemoryError`, which is not catchable in any useful way and takes the process down.
-     *
-     * Reads up to `limit + 1` bytes, so "too large" is detectable without reading the rest. Returns
-     * null for an empty file, an unreadable URI, or anything over the limit -- the same fail-closed
-     * shape the callers already use.
-     */
-    private fun readImageBytesAtMost(uri: Uri, limit: Int): ByteArray? {
-        val resolver = context?.contentResolver ?: return null
-        return try {
-            resolver.openInputStream(uri)?.use { stream ->
-                val buffer = ByteArray(limit + 1)
-                var total = 0
-                while (total <= limit) {
-                    val read = stream.read(buffer, total, buffer.size - total)
-                    if (read <= 0) break
-                    total += read
-                }
-                when {
-                    total == 0 -> null
-                    total > limit -> null
-                    else -> buffer.copyOf(total)
-                }
-            }
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    /**
      * REG-004: Uploads the signed-in user's profile photo to the public avatars bucket
      * scoped to their own UID (`avatars/{userId}/`, owner-only write per storage.rules)
      * and returns the download URL to persist on the profile.
@@ -1565,7 +1540,7 @@ class FirebaseService(private val context: Context? = null) {
     // over gigabytes; the guard has to run while reading, not after. (`available()` was already and
     // correctly rejected here -- it returns a hint, not a length -- so the fix is a bounded read,
     // not a metadata read.)
-    val bytes = readImageBytesAtMost(photoUri, MAX_IMAGE_BYTES) ?: return null
+    val bytes = BoundedImageRead.atMost(context?.contentResolver, photoUri, MAX_IMAGE_BYTES) ?: return null
 
     // Generate unique filename with timestamp
     val photoId = java.util.UUID.randomUUID().toString()
@@ -1587,35 +1562,19 @@ class FirebaseService(private val context: Context? = null) {
     }
 }
     /**
-     * AUDIT-C-PHOTO: Uploads a job photo to Firebase Storage at
-     * `jobs/{jobId}/initial_photos/{photoId}` and returns its download URL.
+     * SEC-008 / AUDIT-C-PHOTO: uploads a job photo under `jobs/{jobId}/<slot>/…` and returns its
+     * download URL, or null when nothing was filed.
      *
-     * Fails closed (returns null) when unauthenticated, when the job id is blank, when the
-     * content type is not an image, when the file exceeds 10 MB, or when Storage is unavailable.
+     * The work lives in [JobProofPhotoUploader]; this is the stable entry point the repository calls.
+     * It returned a URL only after the object was written before this change too — what it did NOT
+     * have was any participation check, so the caller learned about a refusal as an opaque Storage
+     * error after the bytes had already been handed over. See the uploader for the full contract.
      */
-    suspend fun uploadJobPostPhoto(jobId: String, photoUri: Uri): String? {
-        if (auth?.currentUser == null) return null
-        if (jobId.isBlank()) return null
-
-        val resolver = context?.contentResolver ?: return null
-        val contentType = resolver.getType(photoUri) ?: ""
-        if (!contentType.startsWith("image/")) return null
-
-        // F-14.1: bounded while reading, for the same reason as `uploadProfilePhoto`.
-        val bytes = readImageBytesAtMost(photoUri, MAX_IMAGE_BYTES) ?: return null
-
-        val photoId = java.util.UUID.randomUUID().toString()
-        return try {
-            val storageRef = storage?.reference?.child("jobs/$jobId/initial_photos/$photoId") ?: return null
-            storageRef.putBytes(bytes).await()
-            storageRef.downloadUrl.await().toString()
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            Log.d("FirebaseService", "uploadJobPostPhoto failed: upload error")
-            null
-        }
-    }
+    suspend fun uploadJobPostPhoto(
+        jobId: String,
+        photoUri: Uri,
+        slot: String = ProofPhotoPaths.INITIAL_PHOTOS
+    ): String? = proofPhotoUploader.upload(jobId, photoUri, slot)
 
     /**
      * REG-002: Reads back the caller's own guarantor submission so the app can show the

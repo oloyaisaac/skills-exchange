@@ -1525,3 +1525,104 @@ test("an admin may list dispatch attempts", async () => {
   });
   await assertSucceeds(getDocs(collection(as(ADMIN, adminAuth()), "dispatch_attempts")));
 });
+
+// --- SEC-008: ground-proof photographs -----------------------------------------------------------
+//
+// `EscrowAndProofSheet` shows "before" and "after" proof and the resident releases escrow against it.
+// Two defects made that evidence fictional: the sheet answered "no photo yet" with a drawable bundled
+// in the APK, and tapping the "after" card wrote the literal "img_after_repair" as though it were an
+// uploaded URL. The fix files a real Storage object and mirrors its URL into the job document, which
+// is the write these tests execute: without a branch for it, the mirror is denied while the worker's
+// screen shows the picture, and local/server diverge exactly as they did for the SOS mirror.
+//
+// The positive assertions matter as much as the negative ones. A rule that denied everything would
+// pass a deny-only test while making the feature impossible, which is the shape this suite exists to
+// refuse.
+
+test("a filed ground-proof photo is mirrored by the assigned provider, the owner, and nobody else", async () => {
+  const proofUpdate = { beforePhotoUrl: "https://example.invalid/jobs/job_live/before_proof/a.jpg" };
+  const afterUpdate = { afterPhotoUrl: "https://example.invalid/jobs/job_live/after_proof/b.jpg" };
+
+  // The worker who did the job files the evidence.
+  await assertSucceeds(updateDoc(doc(as(WORKER, freshAuth()), "jobs", JOB_LIVE), proofUpdate));
+  await assertSucceeds(updateDoc(doc(as(WORKER, freshAuth()), "jobs", JOB_LIVE), afterUpdate));
+  // The owner may attach what they captured while posting.
+  await assertSucceeds(
+    updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB_LIVE), {
+      beforePhotoUrl: "https://example.invalid/jobs/job_live/before_proof/owner.jpg",
+    })
+  );
+  // A stranger is not a participant.
+  await assertFails(updateDoc(doc(as(STRANGER, freshAuth()), "jobs", JOB_LIVE), proofUpdate));
+  // Anonymous callers cannot write proof at all.
+  await assertFails(updateDoc(doc(anon(), "jobs", JOB_LIVE), proofUpdate));
+});
+
+test("filing proof cannot carry a status, money or assignment change alongside it", async () => {
+  // The branch is intentionally narrow. If it let these through, "file a photo" would become a way to
+  // move a job or a price -- the whole reason the update rule is a state machine.
+  await assertFails(
+    updateDoc(doc(as(WORKER, freshAuth()), "jobs", JOB_LIVE), {
+      beforePhotoUrl: "https://example.invalid/x.jpg",
+      status: "COMPLETED",
+    })
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER, freshAuth()), "jobs", JOB_LIVE), {
+      beforePhotoUrl: "https://example.invalid/x.jpg",
+      grandTotal: 1,
+    })
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER, freshAuth()), "jobs", JOB_LIVE), {
+      afterPhotoUrl: "https://example.invalid/x.jpg",
+      assignedProviderUid: STRANGER,
+    })
+  );
+});
+
+test("proof cannot be filed on a job that has not started", async () => {
+  // JOB_REQUEST is REQUESTED with no provider. Ground proof describes work, so there is no state in
+  // which it can be filed there -- and a provider who could would be marking work done on a job they
+  // were never hired for.
+  await assertFails(
+    updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB_REQUEST), {
+      afterPhotoUrl: "https://example.invalid/x.jpg",
+    })
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER, freshAuth()), "jobs", JOB_REQUEST), {
+      afterPhotoUrl: "https://example.invalid/x.jpg",
+    })
+  );
+});
+
+test("the owner attaches posting photos only while the job is open", async () => {
+  const photos = ["https://example.invalid/jobs/job_request/initial_photos/a.jpg"];
+  await assertSucceeds(updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB_REQUEST), { photos }));
+  // Not by the assigned worker, and not by anyone else.
+  await assertFails(updateDoc(doc(as(WORKER, freshAuth()), "jobs", JOB_REQUEST), { photos }));
+  await assertFails(updateDoc(doc(as(STRANGER, freshAuth()), "jobs", JOB_REQUEST), { photos }));
+  // Once the job is live the list is no longer the owner's to rewrite: the same branch is the one
+  // that would let evidence already on a completed job be replaced.
+  await assertFails(updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB), { photos }));
+  // A status transition is allowed to CARRY the current attachment list -- the client mirrors the
+  // whole job document on every write, so requiring the list to be absent would deny every hire. What
+  // must not happen is the list changing as a side effect of moving the job, so the assertion is on
+  // the transition itself: it succeeds, and both keys land.
+  await assertSucceeds(
+    updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB_REQUEST), {
+      photos,
+      status: "ACCEPTED_FUNDED",
+    })
+  );
+  // The property that DOES hold: a participant cannot file ground proof and rewrite the posting
+  // attachment list in the same write. Case 3b accepts proof fields only (see `firestore.rules`),
+  // which is why `photos` is absent from its allowlist.
+  await assertFails(
+    updateDoc(doc(as(WORKER, freshAuth()), "jobs", JOB_LIVE), {
+      beforePhotoUrl: "https://example.invalid/jobs/job_live/before_proof/sneaky.jpg",
+      photos: ["https://example.invalid/jobs/job_live/initial_photos/x.jpg"],
+    })
+  );
+});

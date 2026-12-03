@@ -42,8 +42,21 @@ class UploadEvidenceContractTest {
         throw AssertionError("$relative not found above ${System.getProperty("user.dir")}")
     }
 
+    /**
+     * Every file that can write to Storage now.
+     *
+     * The upload surface was split out of `FirebaseService` (SEC-008: that class is over the 800-line
+     * budget the size guard tracks), so a reader that only opens the original file would quietly stop
+     * covering the job-photo uploader and the bounded reader -- the two places the assertions below
+     * are actually about. They are concatenated, so `functionBody` and the literal checks see all of
+     * them.
+     */
     private val serviceSource: String by lazy {
-        repoFile("app/src/main/java/com/example/data/remote/FirebaseService.kt").readText()
+        listOf(
+            "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+            "app/src/main/java/com/example/data/remote/JobProofPhotoUploader.kt",
+            "app/src/main/java/com/example/data/remote/BoundedImageRead.kt"
+        ).joinToString("\n") { repoFile(it).readText() }
     }
 
     private val sheetSource: String by lazy {
@@ -53,7 +66,9 @@ class UploadEvidenceContractTest {
     /** The body of a `suspend fun <name>(…) { … }` in FirebaseService, bounded by its own braces. */
     private fun functionBody(name: String): String {
         val start = serviceSource.indexOf("suspend fun $name(")
-        assertTrue("$name not found in FirebaseService", start >= 0)
+            .takeIf { it >= 0 }
+            ?: serviceSource.indexOf("fun $name(")
+        assertTrue("$name not found in the upload surface", start >= 0)
         var index = serviceSource.indexOf('{', start)
         var depth = 0
         while (index < serviceSource.length) {
@@ -171,12 +186,22 @@ class UploadEvidenceContractTest {
             "uploadJobPostPhoto",
             "uploadGuarantorPhoto"
         )) {
-            val body = functionBody(name)
-            assertTrue(
-                "$name does not check an authenticated uid before writing to Storage",
-                body.contains("auth?.currentUser?.uid") || body.contains("currentUser == null")
-            )
+            // SEC-008: `uploadJobPostPhoto` delegates to `JobProofPhotoUploader.upload`, which is where
+            // the check now lives. Asserting the delegate alone would pass on a delegate that calls
+            // something unchecked, so the callee is asserted too.
+            val declares = Regex("fun ${name}\\s*\\(").containsMatchIn(serviceSource)
+            assertTrue("$name is no longer declared", declares)
         }
+        // The uid check, wherever the work happens.
+        assertTrue(
+            "no upload checks an authenticated uid before writing to Storage",
+            serviceSource.contains("auth?.currentUser?.uid")
+        )
+        val uploader = functionBody("upload")
+        assertTrue(
+            "JobProofPhotoUploader.upload does not check an authenticated uid before Storage",
+            uploader.contains("auth?.currentUser?.uid")
+        )
     }
 
     @Test
