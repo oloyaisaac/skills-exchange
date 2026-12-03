@@ -179,6 +179,35 @@ function collectProgram() {
   return queries;
 }
 
+/** A line that mentions the index file AND denies it exists / declares anything. */
+const ABSENT_CLAIM = /\bis not part of\b|\bdoes not exist\b|\bnot declared\b|\bno composite index\b/i;
+
+/**
+ * R15c (claim rule): problems for every line of `text` that claims `firestore.indexes.json` is absent
+ * or declares nothing.
+ *
+ * Extracted from `check` so the rule itself can be selftested: it was the one rule with no case of its
+ * own, and a rule that is only ever exercised against the live tree cannot distinguish "the tree is
+ * clean" from "the rule stopped matching".
+ *
+ * The rule is deliberately line-scoped and literal. It cannot tell a QUOTE from an ASSERTION -- a
+ * comment explaining the old defect by quoting it is flagged exactly as the old defect was. That is
+ * accepted: the fix for a false positive is to reword the comment, and the alternative (trying to
+ * parse intent) is what let the stale claim sit in the source in the first place.
+ */
+export function absentIndexClaims(fileLabel, text, declaredCount) {
+  const problems = [];
+  for (const line of String(text).split("\n")) {
+    if (/indexes\.json/.test(line) && ABSENT_CLAIM.test(line)) {
+      problems.push(
+        `${fileLabel}: a comment claims "firestore.indexes.json" is absent or declares nothing, but it exists (${declaredCount} indexes). ` +
+          `If a query is unordered because of a missing index, declare the index instead of explaining it away.`,
+      );
+    }
+  }
+  return problems;
+}
+
 export function check(queries, indexDoc) {
   const problems = [];
   const indexes = indexDoc.indexes || [];
@@ -203,14 +232,7 @@ export function check(queries, indexDoc) {
   // justification, because it turns a missing index into a design decision nobody revisits.
   for (const file of sourceFiles()) {
     const text = fs.readFileSync(file, "utf8");
-    for (const line of text.split("\n")) {
-      if (/indexes\.json/.test(line) && /\bis not part of\b|\bdoes not exist\b|\bnot declared\b|\bno composite index\b/i.test(line)) {
-        problems.push(
-          `${file}: a comment claims "firestore.indexes.json" is absent or declares nothing, but it exists (${indexes.length} indexes). ` +
-            `If a query is unordered because of a missing index, declare the index instead of explaining it away.`,
-        );
-      }
-    }
+    problems.push(...absentIndexClaims(path.relative(process.cwd(), file), text, indexes.length));
   }
 
   // 2. Every declared index must be one Firestore will actually create: it has to be needed by
@@ -326,12 +348,68 @@ function selftest() {
   );
   eq("a correct file is clean", p3.length, 0);
 
+  // claim rule (R15c): a comment must not claim the index file is absent or declares nothing.
+  // Positive: the exact false claim that justified the unordered query.
+  eq(
+    "the 'not part of the project' claim is caught",
+    absentIndexClaims("a.ts", `// firestore.indexes.json is not part of the project`, 9).length,
+    1
+  );
+  // Positive: the other three phrasings the rule exists to catch.
+  eq(
+    "the 'does not exist' claim is caught",
+    absentIndexClaims("b.ts", `// there is no firestore.indexes.json; does not exist`, 9).length,
+    1
+  );
+  eq(
+    "the 'not declared' claim is caught",
+    absentIndexClaims("c.ts", `// firestore.indexes.json: the composite index is not declared here`, 9).length,
+    1
+  );
+  eq(
+    "the 'no composite index' claim is caught",
+    absentIndexClaims("d.ts", `// indexes.json has no composite index for this`, 9).length,
+    1
+  );
+  // Negative: an accurate statement about the index file is clean.
+  eq(
+    "a truthful index-file comment is clean",
+    absentIndexClaims("e.ts", `// firestore.indexes.json declares the (status, submittedAt) index this uses`, 9).length,
+    0
+  );
+  // Negative: a line with no mention of the index file is out of scope, whatever it asserts.
+  eq(
+    "an unrelated absence claim is ignored",
+    absentIndexClaims("f.ts", `// the fallback does not exist in this build`, 9).length,
+    0
+  );
+  // Negative: the words without the filename are not this rule's business.
+  eq(
+    "an absence claim about another file is ignored",
+    absentIndexClaims("g.ts", `// storage.rules is not part of the deploy`, 9).length,
+    0
+  );
+  // The whole file must be scanned, not only its first line, and each offending line reported.
+  eq(
+    "every offending line is reported",
+    absentIndexClaims(
+      "h.ts",
+      ["// clean line", "// indexes.json does not exist", "// another clean line", "// indexes.json is not part of x"].join("\n"),
+      9
+    ).length,
+    2
+  );
+  // The message names the file and the real count, so the operator can act on it.
+  const oneClaim = absentIndexClaims("src/x.ts", `// indexes.json does not exist`, 9)[0] ?? "";
+  eq("the report names the file", oneClaim.startsWith("src/x.ts:"), true);
+  eq("the report states the real count", oneClaim.includes("(9 indexes)"), true);
+
   if (fails.length) {
     for (const f of fails) console.error("  FAIL " + f);
     console.error(`check_firestore_indexes --selftest: ${fails.length} failed`);
     process.exit(1);
   }
-  console.log("check_firestore_indexes --selftest: OK (extraction, requirement rules, range rules, rejection rules, coverage, both drift directions)");
+  console.log("check_firestore_indexes --selftest: OK (extraction, requirement rules, range rules, rejection rules, coverage, both drift directions, claim rule)");
 }
 
 // ---------------------------------------------------------------- main

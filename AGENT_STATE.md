@@ -1,3 +1,44 @@
+## 2026-11-24 (R15c-3) - REGRESSION TEST HARDENING: FOUR FIXES NOW HAVE TESTS THAT CAN FAIL
+
+- The verification report left one substantive gap: fixes 2-5 were in the source but a REGRESSION
+  would not have been caught. Fix 4's test was documentary (it asserted arithmetic on an unchanged
+  pure helper); fix 5's hand-fed its own input. Both could stay green with the bug back in place.
+
+- The method that fixed this: install a fake at exactly ONE boundary (`admin.firestore()`) and drive
+  the REAL compiled callable. Everything above the boundary -- argument validation,
+  `loadPriorGuarantors`, the query it builds, `reviewGuarantorIntake`, the refusal it raises -- is
+  production code. A test that feeds `existing` to a helper cannot regress a query, because the query
+  is what broke. (`functions/test/support/fakeFirestore.mjs`.)
+
+- Three new files, 19 tests, 681 -> 700. Each was proved against the GENUINE original defect taken
+  from git history, not a paraphrase of it:
+
+  | Task | Original defect | Tests that fail with it restored |
+  |---|---|---|
+  | Guarantor reuse | `.collection("guarantors").limit(500)` (`f9b67a7^:3194`) | 5 of 6 |
+  | Safety metrics | `.limit(500)`, window applied in memory (`f9b67a7^`) | 4 of 7 |
+  | KYC queue order | unordered `guarantor_submissions` read + limit | 3 of 6 |
+
+- Under the restored guarantor defect the reused submission was **ACCEPTED** (`expected: false,
+  actual: true`) -- the production bug, reproduced, not described.
+
+- **What is still NOT tested, and why it is not a scheduling problem.** Refund history (task 2) is
+  **unreachable by design**: `REFUNDS_ENABLED = false` at `index.ts:3955` makes `refreshRefundStatus`
+  return at :1582 before any provider call, so `applyRefundEffect` -- where the fixed query lives --
+  cannot run. It is not exported, and `src/index.ts` cannot be imported by Node's type-stripping
+  (it uses TypeScript parameter properties, `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`). A test was written
+  honestly as far as that allows and then deleted rather than left asserting a duplicate of the
+  production query. The real fix is to extract `applyRefundEffect` into its own module, or move the
+  read into one that can be imported; neither is a test-only change, so it needs a decision.
+
+- Guard: `check_firestore_indexes` had one rule with no case of its own (the "indexes.json is not part
+  of the project" claim that JUSTIFIED an unordered query). The rule is now an exported function with
+  11 selftest cases -- 4 positive, 4 negative, plus line-scan and message assertions -- and neutering
+  it in an isolated copy fails 7 of them and exits 1.
+
+- Documentation: three `prd.json` notes claimed `check_suite_counts` "pins ... 8 indexes". It pins no
+  index count at all, and the real count is 9. Corrected to name the guard that does report it.
+
 ## 2026-11-24 (R15c-2) - ONE BUG CLASS, SIX TIMES: A LIMIT THAT IS NOT A PERF BOUND
 
 - After re-deriving KYC-006 I noticed its SLA was computed from a value the queue also SORTED by, and
