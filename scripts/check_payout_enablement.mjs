@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+/**
+ * AUDIT-R39: `OUTBOUND_PAYOUTS_ENABLED = false` is the only thing preventing a double payment.
+ *
+ * `submitDisbursement` (functions/src/momoDisbursement.ts) performs, in this order:
+ *
+ *     1. `outsourcedEnabled` check
+ *     2. `deps.findPendingPayout(...)`  -- a READ of the `payouts` collection
+ *     3. validate against the job document
+ *     4. `deps.requestPayout(...)`      -- the provider is asked to move money
+ *     5. `deps.persistPayout(...)`      -- the FIRST write of a payout record
+ *
+ * Nothing is written between the read at (2) and the provider call at (4). Two concurrent
+ * invocations of `releaseEscrowToWorker` for the same job therefore both read "no payout exists",
+ * both pass the gate, and both ask the provider to pay. The record id is deterministic
+ * (`PAYOUT-${jobId}`), so the second write *overwrites* the first: the `payouts` collection shows one
+ * payout while the provider paid twice, and the job is marked RELEASED once. There is no way to
+ * discover the second payment from the books.
+ *
+ * The comment above the flag says "fail-closed until outbound reservation … [is] independently
+ * verified". That is the defect, named in one word at the exact place it matters — but nothing
+ * enforces it. Flipping the constant to `true` is a one-character change that turns a documented,
+ * un-shipped risk into a live one, and no test would fail.
+ *
+ * This guard makes the flip conditional on the fix: if outbound payouts are enabled, the provider
+ * call must be preceded by a committed reservation. It cannot be satisfied by editing the constant.
+ *
+ * Run: node scripts/check_payout_enablement.mjs [--selftest]
+ */
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+export const FLAG = "OUTBOUND_PAYOUTS_ENABLED";
+
+/** Is the fail-closed switch on? Absent means off; only an explicit `= true` enables it. */
+export function payoutsEnabled(source) {
+  const match = new RegExp(`const\\s+${FLAG}\\s*=\\s*(true|false)`).exec(source);
+  return match ? match[1] === "true" : false;
+}
+
+/**
+ * Does a payout record get committed before the provider is asked? Accepts either shape that would
+ * actually close the hole: a write (`create`/`set`/`runTransaction`) placed before the provider
+ * call, or an atomic reserve call.
+ */
+export function reservesBeforeProvider(disbursementSource) {
+  const providerAt = disbursementSource.indexOf("deps.requestPayout");
+  if (providerAt < 0) return true; // not the function we think; nothing to assert
+  const before = disbursementSource.slice(0, providerAt);
+  const reserve = /(deps\.(reservePayout|persistPayout)|runTransaction|\.create\()/.exec(before);
+  return reserve !== null;
+}
+
+export function check(rootDir) {
+  const problems = [];
+  const indexFile = path.join(rootDir, "functions/src/index.ts");
+  const disbursementFile = path.join(rootDir, "functions/src/momoDisbursement.ts");
+  for (const file of [indexFile, disbursementFile]) {
+    if (!fs.existsSync(file)) return [`cannot verify payouts: ${path.relative(rootDir, file)} is missing`];
+  }
+  const enabled = payoutsEnabled(fs.readFileSync(indexFile, "utf8"));
+  if (!enabled) return problems; // fail-closed; nothing to enforce
+
+  if (!reservesBeforeProvider(fs.readFileSync(disbursementFile, "utf8"))) {
+    problems.push(
+      `${FLAG} is true but \`submitDisbursement\` asks the provider to pay before committing any ` +
+        `payout record. Two concurrent releases for one job both pass the duplicate gate and both ` +
+        `pay; the deterministic \`PAYOUT-<jobId>\` id then overwrites the first record, so the ` +
+        `ledger shows one payout for two payments. Reserve the payout durably before ` +
+        `\`deps.requestPayout\`, or set ${FLAG} back to false.`
+    );
+  }
+  return problems;
+}
+
+function main() {
+  if (process.argv.includes("--selftest")) return runSelfTest();
+
+  const problems = check(root);
+  if (problems.length > 0) {
+    console.error(`Payout-enablement check failed (${problems.length} problem(s)):`);
+    for (const problem of problems) console.error(`  - ${problem}`);
+    process.exit(1);
+  }
+  const enabled = payoutsEnabled(fs.readFileSync(path.join(root, "functions/src/index.ts"), "utf8"));
+  console.log(
+    enabled
+      ? "check_payout_enablement: OK (outbound payouts enabled and the provider call is preceded by a reservation)"
+      : "check_payout_enablement: OK (outbound payouts are fail-closed; nothing to enforce)"
+  );
+}
+
+function runSelfTest() {
+  let failures = 0;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "payout-"));
+  fs.mkdirSync(path.join(tmp, "functions/src"), { recursive: true });
+  const index = path.join(tmp, "functions/src/index.ts");
+  const disb = path.join(tmp, "functions/src/momoDisbursement.ts");
+
+  const unreachable = (label, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want)) {
+      console.error(`  selftest '${label}': got ${JSON.stringify(got)}`);
+      failures += 1;
+    } else {
+      console.log(`  selftest '${label}': correct`);
+    }
+  };
+
+  // 1. Fail-closed and unguarded code is fine: the switch IS the mitigation.
+  fs.writeFileSync(index, `const ${FLAG} = false;`);
+  fs.writeFileSync(disb, `const x = await deps.requestPayout(...);`);
+  unreachable("disabled + no reservation", check(tmp), []);
+
+  // 2. Enabled with the exact defect must fail.
+  fs.writeFileSync(index, `const ${FLAG} = true;`);
+  unreachable("enabled + no reservation", check(tmp).length, 1);
+
+  // 3. Enabled with a reservation before the provider call must pass.
+  fs.writeFileSync(
+    disb,
+    `const r = await deps.reservePayout(order.payoutId);\nconst x = await deps.requestPayout(...);`
+  );
+  unreachable("enabled + reservation", check(tmp), []);
+
+  // 4. A reservation AFTER the provider call is the bug, not the fix.
+  fs.writeFileSync(
+    disb,
+    `const x = await deps.requestPayout(...);\nawait deps.persistPayout(record);`
+  );
+  unreachable("enabled + reservation too late", check(tmp).length, 1);
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+  if (failures > 0) {
+    console.error(`check_payout_enablement --selftest: ${failures} case(s) failed`);
+    process.exit(1);
+  }
+  console.log("check_payout_enablement --selftest: OK (4 cases: the flip is what is guarded)");
+}
+
+main();

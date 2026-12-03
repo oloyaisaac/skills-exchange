@@ -1,0 +1,609 @@
+# REM-005: continuous integration.
+#
+# Scope: backend build, unit tests and a coverage floor; callable handlers on the Firestore emulator;
+# Firestore/Storage rules; documentation and secret checks. The Android compile-and-unit-test job lives
+# in `android.yml` (R01), and the rules emulator job is here (R07).
+#
+# Every gate below is a *blocking* check: the suite count is asserted, so a step that quietly runs
+# nothing at all fails instead of passing on an empty list.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Workflow default is read-only. The handler and rules jobs need `contents: write` to publish their
+# logs to the `ci-logs` branch on failure (this sandbox cannot read GitHub's log blobs), so those two
+# jobs grant it themselves. Without the grant `git push` exits 128 and the diagnostics never arrive.
+permissions:
+  contents: read
+
+jobs:
+  functions:
+    name: Backend build and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci
+      # R14-P2-04/P2-06: a known-vulnerable dependency fails the build. High and critical only — a
+      # moderate advisory in a dev-only chain is reported by `report_dependencies.mjs`, not a red mark.
+      - name: Dependency audit (high and critical)
+        run: |
+          set -o pipefail
+          npm audit --audit-level=high --json > audit.json 2>/dev/null || {
+            cat audit.json | node -e '
+              let raw = "";
+              process.stdin.on("data", (chunk) => (raw += chunk)).on("end", () => {
+                const report = JSON.parse(raw);
+                for (const [name, entry] of Object.entries(report.vulnerabilities || {})) {
+                  if (["high", "critical"].includes(entry.severity)) {
+                    console.error(`${entry.severity} ${name}: ${entry.range}`);
+                  }
+                }
+                process.exit(1);
+              });
+            '
+            exit 1
+          }
+          echo "audit passed: no high or critical advisories"
+      - run: npm run build
+      - run: npm test
+      # R11-P2-06/R11 flake policy: the suite is deterministic or it is not evidence. Three
+      # identical runs must produce identical results; the backend suite is pure Node with injected
+      # fakes, so this is cheap enough to be a gate rather than an occasional check.
+      - name: Repeat the unit suite three times (flake check)
+        run: |
+          set -euo pipefail
+          for run in 1 2 3; do
+            echo "::group::run $run"
+            npm test 2>&1 | tee "/tmp/unit-run-$run.log" | grep -E "^# (pass|fail) "
+            # AUDIT-R30: `fail 0` is also what a suite that ran NOTHING prints, and the cross-run
+            # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
+            # count so a discovery break is red here too, exactly as the emulator jobs do.
+            grep -qx "# fail 0" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 672" "/tmp/unit-run-$run.log"
+            echo "::endgroup::"
+          done
+          first=$(grep "^# pass " /tmp/unit-run-1.log)
+          for run in 2 3; do
+            [ "$(grep "^# pass " /tmp/unit-run-$run.log)" = "$first" ] || {
+              echo "run $run reported a different number of passing tests than run 1"; exit 1; }
+          done
+
+      # R11-P2-05: measured coverage with a floor. Node's own test-coverage thresholds fail the step
+      # when line/branch/function coverage drops below the floor, so "we have tests" is a number the
+      # pipeline checks rather than a claim in a document.
+      - run: npm run test:coverage
+
+  supply-chain:
+    name: Supply chain (SBOM, licences, hygiene)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+        working-directory: functions
+      - run: npm ci
+        working-directory: rules-test
+
+      # R14-P2-01: the repository is not a scratch directory.
+      - run: node scripts/check_repo_hygiene.mjs --selftest
+      - run: node scripts/check_repo_hygiene.mjs
+
+      # R14-P2-06: an SBOM and a licence inventory built from the installed tree, gated on copyleft.
+      - run: node scripts/report_dependencies.mjs --selftest
+      - run: node scripts/report_dependencies.mjs --out dependency-report.json
+      - run: npm audit --audit-level=high
+        working-directory: rules-test
+
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-report
+          path: dependency-report.json
+          if-no-files-found: error
+
+  functions-handlers:
+    # publishes its failure log to `ci-logs`
+    permissions:
+      contents: write
+    name: Backend handler tests (Firestore emulator)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: npm ci
+      - run: npm run build
+      - run: npm install --no-save --no-audit --no-fund firebase-tools@13
+      - name: Run callable handlers on the Firestore emulator
+        run: |
+          set -euo pipefail
+          npx firebase emulators:exec --config ../firebase.json --only firestore \
+            --project demo-skills-exchange "npm run test:handlers" 2>&1 | tee "$RUNNER_TEMP/handlers.log"
+          grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/handlers.log"
+          # The step only passes when exactly the handler tests ran and none failed: an exact count
+          # makes a suite that silently runs nothing a failure rather than a green check.
+          grep -qx "# pass 89" "$RUNNER_TEMP/handlers.log"
+          grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
+
+      # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
+      # blobs, so the log is published to its OWN branch (`ci-logs-handlers`) and an operator can
+      # read the assertion that failed straight out of the repository.
+      #
+      # AUDIT-R39: `ci-logs` was ONE branch force-pushed by five publishers across three workflows
+      # -- handlers, rules, Android, release and deploy. Each publish replaced the whole branch, so
+      # whichever job finished last was the only one whose log survived, and the step still reported
+      # success. That is why a failing rules run was undiagnosable: the rules log was pushed and then
+      # erased by the Android job minutes later. One branch per publisher, which is what "one file
+      # per source" was trying to achieve from the wrong layer.
+      - name: Publish the handler log on failure
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        run: |
+          # Own branch: see the note above. Both emulator jobs can fail in the same run.
+          mkdir -p ci-logs
+          cp "$RUNNER_TEMP/handlers.log" ci-logs/handlers.log 2>/dev/null || true
+          printf 'run: %s\ncommit: %s\nsource: handlers\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/handlers.README.txt
+          git config user.email "ci@users.noreply.github.com"
+          git config user.name "CI diagnostics"
+          git checkout --orphan ci-logs-publish
+          git add -f ci-logs
+          git commit -m "ci: handler diagnostics for $GITHUB_SHA"
+          git push -f origin HEAD:ci-logs-handlers
+
+  rules:
+    # publishes its failure log to `ci-logs`
+    permissions:
+      contents: write
+    name: Firestore rules tests (emulator)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: rules-test/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: npm ci
+        working-directory: rules-test
+      # REM-014: firebase-tools 13 cannot start the Storage emulator. It downloads
+      # `cloud-storage-rules-runtime-v1.1.3.jar` and then never reports the emulator as running, so
+      # every Storage request fails as `storage/unknown` -- a payload-free SDK catch-all that reads
+      # like a rules denial. Seven CI cycles went into attributing that to tokens, buckets and rules
+      # before the emulator's own log showed it had never started. Pinned to 15 for Storage support.
+      - run: npm install --no-save --no-audit --no-fund firebase-tools@15
+      # R07: the rules are executed, not read. Every collection the client touches is exercised for
+      # anonymous, stranger, owner, assigned provider and admin actors.
+      - name: Run the rules suite against the Firestore emulator
+        run: |
+          set -euo pipefail
+          # pipefail is set, so a failing suite or a failing emulator start fails *this* step
+          # instead of being masked by tee's exit status.
+          # REM-014: `storage` is included because the Storage rules are now EXECUTED, not just
+          # inspected -- storage.rules.test.mjs uploads, reads and deletes against the Storage
+          # emulator. No Auth emulator: identites come from `connectStorageEmulator`'s mockUserToken,
+          # which is the SDK's documented route for Storage rule tests and needs no token minting.
+          # The Firestore emulator is still required because both rule sets dereference job documents
+          # with firestore.get().
+          # REM-014: the ten Storage rule tests stay gated here. They were un-gated once, on
+          # 2026-11-24, to test the note's claim instead of inheriting it: all ten failed with
+          # `storage/unknown` and 0 skipped, i.e. the emulator still refuses every upload before any
+          # rule is consulted. The claim is re-verified rather than assumed; the gate stays because a
+          # permanently red job for something no rule can fix trains people to ignore red.
+          npx firebase emulators:exec --config firebase.json --only firestore,storage \
+            --project demo-skills-exchange "npm --prefix rules-test test" 2>&1 | tee "$RUNNER_TEMP/rules.log"
+          grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/rules.log"
+          # AUDIT-R25: `fail 0` alone is what a suite that ran NOTHING prints. The handler job
+          # already pins an exact pass count for exactly this reason; the rules job did not, so a
+          # discovery break (a renamed file, a moved directory, a broken import) would have reported
+          # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
+          # well so `pass` and `tests` cannot disagree.
+          grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 122" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 112" "$RUNNER_TEMP/rules.log"
+
+      # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
+      # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
+      # assertion can be read straight out of the `ci-logs` branch.
+      - name: Publish the rules log on failure
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p ci-logs
+          cp "$RUNNER_TEMP/rules.log" ci-logs/rules.log 2>/dev/null || true
+          printf 'run: %s\ncommit: %s\nsource: firestore-rules\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/rules.README.txt
+          git config user.email "ci@users.noreply.github.com"
+          git config user.name "CI diagnostics"
+          git checkout --orphan ci-logs-publish
+          git add -f ci-logs
+          git commit -m "ci: firestore rules diagnostics for $GITHUB_SHA"
+          git push -f origin HEAD:ci-logs-rules
+      - name: Static Storage-rules check
+        run: node rules-test/storage.rules.check.mjs
+
+  sos-dispatch:
+    name: SOS dispatch trigger (emulator)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci
+        working-directory: functions
+      - run: npm run build
+        working-directory: functions
+      # The CLI, at the repository root, exactly as the other emulator jobs do. Without it
+      # `npx firebase emulators:exec` exits with "could not determine executable to run" — which is
+      # how this job failed the first time; the published log made it a one-line diagnosis.
+      - run: npm install --no-save --no-audit --no-fund firebase-tools@13
+      # REM-034: the trigger's FAILED branch had no test — the sender is injectable, but the trigger
+      # wired a module-level transport const, so the emulator could not make a provider fail. This
+      # job proves the outcome the story is about: a failing provider records FAILED, never SENT.
+      - name: Run the SOS dispatch trigger suite
+        run: |
+          set -euo pipefail
+          cd functions
+          set +e
+          npx firebase emulators:exec --config ../firebase.json --only firestore \
+            --project demo-skills-exchange "npm run test:sos" 2>&1 | tee "$RUNNER_TEMP/sos.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/sos.log" || true
+          if [ "$status" -ne 0 ]; then
+            echo "::group::sos suite output"
+            cat "$RUNNER_TEMP/sos.log"
+            echo "::endgroup::"
+            exit "$status"
+          fi
+          grep -qx "# fail 0" "$RUNNER_TEMP/sos.log"
+          grep -qx "# tests 5" "$RUNNER_TEMP/sos.log"
+          grep -qx "# pass 5" "$RUNNER_TEMP/sos.log"
+      - name: Publish the SOS log on failure
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p ci-logs
+          cp "$RUNNER_TEMP/sos.log" ci-logs/sos.log 2>/dev/null || true
+          printf 'run: %s\ncommit: %s\nsource: sos-dispatch\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/sos.README.txt
+          git config user.email "ci@users.noreply.github.com"
+          git config user.name "CI diagnostics"
+          git checkout --orphan ci-logs-publish
+          git add -f ci-logs
+          git commit -m "ci: sos dispatch diagnostics for $GITHUB_SHA"
+          git push -f origin HEAD:ci-logs-sos
+
+  auth-emulator:
+    name: Auth emulator (OTP -> real UID)
+    runs-on: ubuntu-latest
+    # Same grant the handler and rules jobs make: without `contents: write` the publish step below
+    # exits 128 and a failing run leaves no readable log (this sandbox cannot read GitHub's blobs).
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: rules-test/package-lock.json
+      - run: npm ci
+        working-directory: rules-test
+      # The CLI is installed at the REPOSITORY root (as the other emulator jobs do), because the
+      # suite resolves `firebase-tools` through the ancestor `node_modules`. Omitting this is how
+      # this job first failed: the suite refused to run rather than testing a stale listener, and
+      # said exactly which package was missing.
+      - run: npm install --no-save --no-audit --no-fund firebase-tools@13
+      # REM-022: the Auth emulator is Node-only, so this needs no JVM -- unlike the Firestore and
+      # Storage jobs above. It deliberately runs OUTSIDE the other rules jobs: nesting one emulator
+      # inside `emulators:exec --only firestore,storage` is not supported, and mixing this suite into
+      # `npm test` would break that run's exact test-count pin.
+      - name: Prove a server-minted token becomes a real UID
+        run: |
+          set -euo pipefail
+          # Never let the pass/fail detail exist only in the published artefact: echo the failing
+          # output into this step's own log too, so a red mark is diagnosable from `gh run view`
+          # as well as from the ci-logs branch.
+          set +e
+          npm --prefix rules-test run test:auth 2>&1 | tee "$RUNNER_TEMP/auth.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "::group::auth suite output"
+            cat "$RUNNER_TEMP/auth.log"
+            echo "::endgroup::"
+            exit "$status"
+          fi
+          grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/auth.log"
+          # Same reasoning as the rules job: `fail 0` is also what a suite that ran NOTHING prints.
+          grep -qx "# fail 0" "$RUNNER_TEMP/auth.log"
+          grep -qx "# tests 3" "$RUNNER_TEMP/auth.log"
+          grep -qx "# pass 3" "$RUNNER_TEMP/auth.log"
+      # Same reason as the rules and handler jobs: GitHub's log blobs are not readable from the
+      # delivery environment, so a red mark with no publishable log is undiagnosable.
+      - name: Publish the auth log on failure
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p ci-logs
+          cp "$RUNNER_TEMP/auth.log" ci-logs/auth.log 2>/dev/null || true
+          printf 'run: %s\ncommit: %s\nsource: auth-emulator\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/auth.README.txt
+          git config user.email "ci@users.noreply.github.com"
+          git config user.name "CI diagnostics"
+          git checkout --orphan ci-logs-publish
+          git add -f ci-logs
+          git commit -m "ci: auth emulator diagnostics for $GITHUB_SHA"
+          git push -f origin HEAD:ci-logs-auth
+
+  documentation:
+    name: Documentation checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node scripts/check_doc_links.mjs
+      - run: node scripts/check_document_map.mjs
+      - run: node scripts/check_traceability.mjs
+      - run: node scripts/check_readme_claims.mjs
+      - run: node scripts/check_architecture_guards.mjs
+      - run: node scripts/check_query_limits.mjs --selftest
+      - run: node scripts/check_query_limits.mjs
+      - run: node scripts/check_consent_version.mjs
+      - run: node scripts/check_no_pii_logs.mjs --selftest
+      - run: node scripts/check_no_pii_logs.mjs
+      - run: node scripts/check_backup_policy.mjs
+      # REM-004: the half of "zero dead files and unused deps" that was never done. Pruned seven
+      # dependencies nothing imports (retrofit, converter-moshi, moshi-kotlin, okhttp,
+      # logging-interceptor, credentials x2, googleid, firebase-ai) and added the check that keeps
+      # them out. Its selftest fails on a dependency with no importer, so the guard is driven.
+      - run: node scripts/check_unused_dependencies.mjs --selftest
+      - run: node scripts/check_unused_dependencies.mjs
+      - run: node scripts/check_test_registration.mjs --selftest
+      - run: node scripts/check_test_registration.mjs
+      # MATCH-015: a race test that awaits in a loop cannot fail; a per-suite report must name what
+      # it could not run rather than counting it as passing.
+      - run: node scripts/check_concurrency_coverage.mjs --selftest
+      - run: node scripts/check_concurrency_coverage.mjs
+      - run: node scripts/report_match_test_evidence.mjs --selftest
+      - run: node scripts/report_match_test_evidence.mjs
+      # MATCH-016: implemented, tested and deployed are separate states, and nothing claims a deploy
+      # that did not happen.
+      - run: node scripts/check_matching_readiness_claims.mjs --selftest
+      - run: node scripts/check_matching_readiness_claims.mjs
+      # MATCH-003: without a JDK here, a Kotlin disconnection is invisible -- these are the ones
+      # that leave a worker believing they are available while dispatch cannot reach them.
+      - run: node scripts/check_availability_wiring.mjs --selftest
+      - run: node scripts/check_availability_wiring.mjs
+      # REM-073: removing CALL_PHONE is one deletion no test observes, and re-adding it (a pasted
+      # manifest snippet, a library suggestion) leaves every test green. The pairing is the point:
+      # ACTION_CALL and CALL_PHONE are two halves of the same capability.
+      - run: node scripts/check_call_permission.mjs --selftest
+      - run: node scripts/check_call_permission.mjs
+      # REM-054: a rotation emptying a form crashes nothing and fails no test, so nothing notices.
+      - run: node scripts/check_saveable_state.mjs --selftest
+      - run: node scripts/check_saveable_state.mjs
+      # REM-037: a purge list is supposed to be complete, so adding "disputes" to it read as diligence.
+      - run: node scripts/check_dispute_retention.mjs --selftest
+      - run: node scripts/check_dispute_retention.mjs
+      # REM-004: a composable no screen renders is dead code that compiles, and Kotlin will not say so.
+      - run: node scripts/check_rendered_not_just_declared.mjs --selftest
+      - run: node scripts/check_rendered_not_just_declared.mjs
+      # REM-003: the class-size criterion, measured. This PRINTS rather than gates unless --strict,
+      # because a red build does not remove three thousand lines from a ViewModel.
+      - run: node scripts/check_class_sizes.mjs --selftest
+      - run: node scripts/check_class_sizes.mjs
+      # REM-003: the import graph a Gradle split would follow. This one does gate.
+      - run: node scripts/check_module_boundaries.mjs --selftest
+      - run: node scripts/check_module_boundaries.mjs
+      # REM-003: "navigation typed". The compiler would catch a missing `when` branch; what it would
+      # NOT catch is a `when` that keeps a bare `else ->`, which compiles and quietly restores the
+      # old "any unknown tab renders the provider list" behaviour.
+      - run: node scripts/check_typed_navigation.mjs --selftest
+      - run: node scripts/check_typed_navigation.mjs
+      # Every identifier called in the emulator suites must be imported. `node --check` parses such a
+      # file happily -- an undefined name is a runtime error on the line that runs it, and in a rules
+      # suite it looks like a denied rule. Two CI cycles on REM-014 went to exactly that.
+      - run: node scripts/check_test_imports.mjs --selftest
+      - run: node scripts/check_test_imports.mjs
+      # R12: locale parity, the inline-copy baseline and the palette's text tones.
+      - run: node scripts/check_ui_copy.mjs --selftest
+      - run: node scripts/check_ui_copy.mjs
+      # R13: resource budget, including a bounded exception for the requested launch video.
+      - run: node scripts/check_asset_budget.mjs --selftest
+      - run: node scripts/check_asset_budget.mjs
+      # R14: release hygiene and supply chain, each with a self-test.
+      - run: node scripts/check_repo_hygiene.mjs --selftest
+      - run: node scripts/check_repo_hygiene.mjs
+      - run: node scripts/check_lint_report.mjs --selftest
+      # R15: one status vocabulary with evidence, full story coverage, honest onboarding docs.
+      - run: node scripts/check_story_status.mjs --selftest
+      - run: node scripts/check_story_status.mjs
+      - run: node scripts/check_story_coverage.mjs --selftest
+      - run: node scripts/check_story_coverage.mjs
+      - run: node scripts/check_onboarding_docs.mjs --selftest
+      - run: node scripts/check_onboarding_docs.mjs
+      # R04/VC-06: money has one representation per role, read from the exported Room schema.
+      - run: node scripts/check_money_representation.mjs --selftest
+      - run: node scripts/check_money_representation.mjs
+      # REM-033: a payment channel with no integration must not be offered or branched on.
+      - run: node scripts/check_payment_channels.mjs --selftest
+      - run: node scripts/check_payment_channels.mjs
+      # REM-048: an unmigratable database version must never be answered by dropping the data.
+      - run: node scripts/check_migration_safety.mjs --selftest
+      - run: node scripts/check_migration_safety.mjs
+      # REM-052: a coroutine scope nobody can cancel outlives the component that made it.
+      - run: node scripts/check_coroutine_scopes.mjs --selftest
+      - run: node scripts/check_coroutine_scopes.mjs
+
+      # REM-050: the chat create rule and the client's send payload must name the same fields.
+      - run: node scripts/check_chat_create_contract.mjs --selftest
+      - run: node scripts/check_chat_create_contract.mjs
+
+      # REM-046: the declared Room version must have a committed schema JSON.
+      - run: node scripts/check_room_schema_export.mjs --selftest
+      - run: node scripts/check_room_schema_export.mjs
+      # AUDIT-R19: the create/update privileged-field guards in firestore.rules must not drift.
+      - run: node scripts/check_rules_field_parity.mjs
+      # AUDIT-R19: payout fields the server reads must have a writer somewhere.
+      - run: node scripts/check_payout_field_writers.mjs
+      # AUDIT-R20: a mirror write must report whether the server accepted it.
+      - run: node scripts/check_sync_outcome_reported.mjs
+      # AUDIT-R21: the JVM suite's rules assertions must still match firestore.rules. This runs
+      # OUTSIDE Gradle on purpose -- those assertions are the ones a build-cache replay can skip.
+      - run: node scripts/check_rules_assertion_freshness.mjs
+      # AUDIT-R22: every per-account table must be cleared at sign-out or explicitly retained.
+      - run: node scripts/check_logout_clears_account_tables.mjs
+      # AUDIT-R23: session revocation must be persisted AND enforced where money moves.
+      - run: node scripts/check_revocation_enforced.mjs
+      # AUDIT-R24: every mutating admin callable must leave an attributable audit record.
+      - run: node scripts/check_admin_audit_written.mjs
+      # AUDIT-R25: the exact pass counts pinned by the emulator jobs must match the tests present.
+      - run: node scripts/check_suite_counts.mjs
+      # AUDIT-R26: a bounded-guess secret must count its attempts inside a transaction.
+      - run: node scripts/check_doorstep_pin_atomic.mjs --selftest
+      - run: node scripts/check_doorstep_pin_atomic.mjs
+      # AUDIT-R29: every callable declares a runtime and spreads App Check.
+      - run: node scripts/check_function_runtime.mjs --selftest
+      - run: node scripts/check_function_runtime.mjs
+      # AUDIT-R22: firestore.indexes.json must describe the queries the backend runs. A missing
+      # index fails the query at runtime, and an unnecessary one is refused by the deploy with
+      # HTTP 400 and aborts the whole step. The emulator creates indexes on demand, so neither
+      # direction is visible in any emulator test.
+      - run: node scripts/check_firestore_indexes.mjs --selftest
+      - run: node scripts/check_firestore_indexes.mjs
+      # AUDIT-R23: no demo value in a Room entity constructor. Found three times by eye -- a MoMo
+      # number, a national ID, and a "APPROVED" KYC verdict that certified eight seeded providers.
+      - run: node scripts/check_entity_defaults.mjs --selftest
+      - run: node scripts/check_entity_defaults.mjs
+      # AUDIT-R25: a catch (Exception) inside a suspend fun must rethrow cancellation first.
+      # CancellationException extends Exception, so a bare catch turns a cancelled coroutine into
+      # one that keeps running -- and CallableRetry would have retried it.
+      - run: node scripts/check_cancellation_propagated.mjs --selftest
+      - run: node scripts/check_cancellation_propagated.mjs
+      # AUDIT-R27: no flow collected inside another collector. A StateFlow never completes, so each
+      # emission started another live query that nothing cancelled.
+      - run: node scripts/check_nested_collect.mjs --selftest
+      - run: node scripts/check_nested_collect.mjs
+      # AUDIT-R29: the deploy gate answers an ancestry question, so it must widen the clone first.
+      - run: node scripts/check_deploy_ref_gate.mjs --selftest
+      - run: node scripts/check_deploy_ref_gate.mjs
+      # AUDIT-R30: the audit's own progress line must match its own table.
+      - run: node scripts/check_review_progress.mjs --selftest
+      - run: node scripts/check_review_progress.mjs
+      # AUDIT-R29: a test that constructs an entity must name its no-default parameters. CI's Kotlin
+      # compile is six minutes away; this is instant.
+      - run: node scripts/check_entity_constructors.mjs --selftest
+      - run: node scripts/check_entity_constructors.mjs
+      # AUDIT-R29b: a trailing lambda binds to the LAST function parameter. With every parameter
+      # defaulted that compiles, so the call silently stops testing what it was written to test.
+      - run: node scripts/check_trailing_lambda.mjs --selftest
+      - run: node scripts/check_trailing_lambda.mjs
+      # AUDIT-R14: an upload's size limit must run while reading, not after reading.
+      - run: node scripts/check_upload_size_bound.mjs --selftest
+      - run: node scripts/check_upload_size_bound.mjs
+      # AUDIT-R16: a local notification may only be addressed to an account this device holds.
+      - run: node scripts/check_notification_recipient.mjs --selftest
+      - run: node scripts/check_notification_recipient.mjs
+      # AUDIT-R12: a choice called "Scheduled" must be backed by a moment and confirmed as one.
+      - run: node scripts/check_schedule_promise.mjs --selftest
+      - run: node scripts/check_schedule_promise.mjs
+      # AUDIT-R13: an unknown location must be reported, never replaced by a plausible place name.
+      - run: node scripts/check_location_fabrication.mjs --selftest
+      - run: node scripts/check_location_fabrication.mjs
+      # AUDIT-R15: one notification tap clears one badge; test alerts never reach a release build.
+      - run: node scripts/check_notification_read_state.mjs --selftest
+      - run: node scripts/check_notification_read_state.mjs
+      # AUDIT-R30: no text below the app's own 10sp floor (theme labelSmall is 11sp).
+      - run: node scripts/check_text_scale_floor.mjs --selftest
+      - run: node scripts/check_text_scale_floor.mjs
+      # AUDIT-R30: the deploy runbook must describe the deploy that exists, credential included.
+      - run: node scripts/check_deploy_runbook.mjs --selftest
+      - run: node scripts/check_deploy_runbook.mjs
+      # R12: a comment that cites a file must cite a file that exists.
+      - run: node scripts/check_comment_paths.mjs --selftest
+      - run: node scripts/check_comment_paths.mjs
+      # R10: the vocabularies the app and the server share across the wire must agree.
+      - run: node scripts/check_cross_language_vocab.mjs --selftest
+      - run: node scripts/check_cross_language_vocab.mjs
+      # AUDIT-R30: a number quoted in the audit must be the number the tree produces.
+      - run: node scripts/check_audit_numbers.mjs --selftest
+      - run: node scripts/check_audit_numbers.mjs
+      # R09/R11: an exception message must be scrubbed before it can reach a crash report.
+      - run: node scripts/check_crash_reporting_scrub.mjs --selftest
+      - run: node scripts/check_crash_reporting_scrub.mjs
+      # R09: a telemetry dependency must be in the processor list before it is enabled.
+      - run: node scripts/check_privacy_processors.mjs --selftest
+      - run: node scripts/check_privacy_processors.mjs
+      # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
+      - run: node scripts/check_rules_test_coverage.mjs
+      # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
+      - run: node scripts/check_guard_wiring.mjs --selftest
+      - run: node scripts/check_guard_wiring.mjs
+      # AUDIT-R38: the client and backend notification vocabularies must agree, and every type
+      # must state where a tap goes — the two sides were built independently and never compared.
+      - run: node scripts/check_notification_vocabulary.mjs
+      - run: node scripts/check_notification_vocabulary.mjs --selftest
+      # AUDIT-R38: Kotlin nests block comments, so a doc line containing the two characters that
+      # open one swallows the rest of the file. The compiler reports the file's last line instead.
+      - run: node scripts/check_comment_nesting.mjs --selftest
+      - run: node scripts/check_comment_nesting.mjs
+      # AUDIT-R39: five jobs force-pushed to one `ci-logs` ref, so each publish erased the previous
+      # one's log and still reported success. A red job's evidence has to survive the next red job.
+      - run: node scripts/check_publish_refs.mjs --selftest
+      - run: node scripts/check_publish_refs.mjs
+      # AUDIT-R39: `OUTBOUND_PAYOUTS_ENABLED = false` is the only thing preventing a double payment
+      # -- the provider is called before any payout record is committed, so two concurrent releases
+      # both pass the duplicate gate and both pay. Enabling payouts now requires the fix.
+      - run: node scripts/check_payout_enablement.mjs --selftest
+      - run: node scripts/check_payout_enablement.mjs
+      # AUDIT-R39: `worker_kyc` has two status vocabularies; the rules gate reads the one nothing
+      # writes. Both half-fixes are wrong, so the split is pinned rather than quietly renamed.
+      - run: node scripts/check_kyc_vocabulary.mjs --selftest
+      - run: node scripts/check_kyc_vocabulary.mjs
+      - run: node scripts/secret_scan.mjs
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node scripts/secret_scan.mjs
