@@ -170,9 +170,8 @@ Firestore index guard: 11 claim-rule cases plus the full rule set, green.
 3. **`index.ts` is a 6,419-line entry point.** Structure, not coverage, is its real problem; extracting
    `applyRefundEffect` (which would also unblock §11.1) is the natural next step and is out of scope.
 4. **`check_lint_report` cannot pass here** — no JVM/Android SDK.
-5. **CI has not yet run on this change.** The first push produced no CI run at all because the PR was
-   `CONFLICTING` (see §12). After the merge the workflows should trigger; that run is the outstanding
-   evidence, and this report does not claim a CI pass until it is observed.
+5. **CI is green on the pushed commit** (§14). The first push produced no CI run at all because the PR
+   was `CONFLICTING`; the merge in §12 fixed that, and the run below is the observed evidence.
 
 ## 12. The merge with `main`, and three defects it exposed
 
@@ -200,7 +199,35 @@ it, and the guard's model was corrected too: `Backend unit (node:test)` now coun
 The count pinning is what caught the duplication — `706 ≠ 700` and `687 ≠ 681` — so the guards are
 load-bearing rather than decorative.
 
-## 13. Git status
+## 13. CI verification (observed, not inferred)
+
+**Commit:** `aa56fbd6405c3808e41942c18f8a7e465f3f3311` · **PR:** [#176](https://github.com/oloyaisaac/skills-exchange/pull/176) · merge state `CLEAN`
+
+| Workflow | Run | Result |
+|---|---|---|
+| CI | `47149050079` | **success** (all 8 jobs) |
+| Android build | `47149050171` | **success** (both jobs) |
+
+`Backend build and tests` — the coverage gate — succeeded step by step:
+
+```
+success  Run npm run build
+success  Run npm test
+success  Repeat the unit suite three times (flake check)
+success  Run npm run test:coverage
+success  Callable regression suite (guarantor reuse, review queue, safety metrics)
+```
+
+All 11 checks on the PR pass; `mergeStateStatus` is `CLEAN`.
+
+The `Backend handler tests (Firestore emulator)` job — 89 asserted handler tests, the suite that
+exercises the four modules outside the unit denominator — also passes.
+
+**Not observed:** the raw log text of the CI run. `gh run view --log` is blocked by sandbox egress
+(258 bytes returned), so the coverage percentages in CI are not quoted here. The step-level results
+above are GitHub's own reported outcomes, and the same command produced 98.47/90.49/98.12 locally.
+
+## 14. Git status
 
 Branch `arena/15535ed2-skills-exchange`, based on `origin/main` `2098b7d`. Reports
 `COVERAGE_REPAIR_REPORT.md` and `POST_MERGE_VERIFICATION_REPORT.md` preserved; both indexed in

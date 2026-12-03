@@ -42,6 +42,10 @@
   `if (!suite) continue`, so a corrupted 999 passed; and my own CI pin of 681 was wrong because the
   flake step greps `npm test` (700), not `test:coverage` (681). All three fixed and each fix proved
   by making the guard fail on purpose.
+- **CI is green on `aa56fbd`**: run `47149050079` success (8/8 jobs, including the new pinned
+  `test:callables` step) and `47149050171` success. PR #176 merge state `CLEAN`. The run log itself
+  could not be read (`gh run view --log` blocked by egress), so CI's own percentages are not quoted;
+  the step outcomes are GitHub's.
 
 
 ## 2026-11-24 (R15c-3) - REGRESSION TEST HARDENING: FOUR FIXES NOW HAVE TESTS THAT CAN FAIL
