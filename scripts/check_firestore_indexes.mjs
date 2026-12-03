@@ -1,0 +1,345 @@
+#!/usr/bin/env node
+/**
+ * R22: `firestore.indexes.json` must describe the queries the backend actually runs.
+ *
+ * Both halves of this file have failed the same review before, in opposite directions:
+ *
+ *   - a query that filters one field and orders by another needs a composite index, and
+ *     Firestore fails it at *runtime* with FAILED_PRECONDITION — not at deploy, not in CI;
+ *   - an index declared over a shape Firestore already serves from its automatic single-field
+ *     indexes is refused by the deploy with HTTP 400 ("this index is not necessary, configure
+ *     using single field index controls"), which aborts the whole `firebase deploy` step.
+ *
+ * Neither is caught by the emulator, because it creates indexes on demand and accepts anything.
+ * That is why the declared file drifted two ways at once and every test stayed green.
+ *
+ * ---- the rule ----
+ *
+ * A composite index is REQUIRED for exactly three shapes:
+ *   1. one or more equality filters plus an orderBy on a DIFFERENT field;
+ *   2. a filter plus `array-contains` / `array-contains-any`; and
+ *   3. an equality filter plus a RANGE (`<`, `<=`, `>`, `>=`, `!=`, `not-in`) on a different field.
+ * (An `in` clause is a disjunction of equalities and behaves like an equality.)
+ *
+ * A composite index is REJECTED for:
+ *   - all-equality queries (served by merging single-field indexes);
+ *   - a single field (automatic);
+ *   - a trailing `__name__` (already in every automatic index).
+ *
+ * ---- how this checks ----
+ *
+ * The query extractor is deliberately simple and *declared to be partial*: it reads
+ * `.collection("x")` / `.collection(CONST).where(...).orderBy(...)` chains in the statement that
+ * follows. Anything it cannot parse it ignores rather than guessing, so it cannot invent a
+ * requirement. What it will not silently accept is the drift that shipped: a required index that
+ * is absent, or a declared index that no query needs.
+ *
+ * Usage:  node scripts/check_firestore_indexes.mjs [--selftest]
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+const FUNCTIONS_DIR = path.join(process.cwd(), "functions/src");
+const INDEXES = path.join(process.cwd(), "firestore.indexes.json");
+
+/** Source files that can issue a query. */
+function sourceFiles() {
+  return fs
+    .readdirSync(FUNCTIONS_DIR)
+    .filter((f) => f.endsWith(".ts"))
+    .map((f) => path.join(FUNCTIONS_DIR, f));
+}
+
+/**
+ * Extract query shapes from a source file.
+ * Returns [{ collection, equalities:[], orderBy: string|null, arrayField: string|null, line }].
+ *
+ * A "shape" is only recorded when the chain can be read unambiguously: a `.collection(<name>)`
+ * followed by any number of `.where(<field>, <op>, <value>)` and at most one `.orderBy(<field>)`
+ * before the chain ends. A `.where` whose field is not a literal string is skipped (it is a
+ * dynamic query this static check cannot reason about).
+ */
+export function extractQueries(text, collectionConsts = {}) {
+  const out = [];
+  const LINES = text.split("\n");
+
+  for (let i = 0; i < LINES.length; i++) {
+    const head = LINES[i];
+    const collMatch = head.match(/\.collection\(\s*(?:"([^"]+)"|([A-Z][A-Z0-9_]*))\s*\)/);
+    if (!collMatch) continue;
+
+    let collection = collMatch[1] || collectionConsts[collMatch[2]] || collMatch[2];
+
+    // Read forward until the chain clearly ends (a line with no .where/.orderBy/.get/.limit).
+    const equalities = [];
+    const ranges = [];
+    let orderBy = null;
+    let arrayField = null;
+    let sawLimit = false;
+
+    for (let j = i; j < Math.min(i + 14, LINES.length); j++) {
+      const line = LINES[j];
+      for (const m of line.matchAll(/\.where\(\s*"([^"]+)"\s*,\s*"([^"]+)"/g)) {
+        const op = m[2];
+        if (op === "array-contains" || op === "array-contains-any") arrayField = m[1];
+        else if (["<", "<=", ">", ">=", "!=", "not-in"].includes(op)) ranges.push(m[1]);
+        else equalities.push(m[1]);
+      }
+      const ob = line.match(/\.orderBy\(\s*"([^"]+)"/);
+      if (ob) orderBy = ob[1];
+      if (/\.get\(\)|\.limit\(/.test(line)) sawLimit = true;
+      // A statement boundary before we saw the terminator means the chain was not a query.
+      if (j > i && /^\s*(export |const |async function|function |\}|\)\;)/.test(line) && !/\.where\(|\.orderBy\(|\.limit\(|\.get\(|\.collection\(/.test(line)) {
+        break;
+      }
+      if (sawLimit) break;
+    }
+
+    if (equalities.length === 0 && !orderBy && !arrayField && ranges.length === 0) continue;
+    out.push({ collection, equalities, ranges, orderBy, arrayField, line: i + 1, file: "?" });
+  }
+  return out;
+}
+
+/** Does this shape genuinely need a composite index? */
+export function needsComposite(q) {
+  if (q.arrayField) return true;
+  const ranges = q.ranges || [];
+  // A range always implies an ordering, so it needs a composite index as soon as anything else
+  // in the query touches a different field — or as soon as there is more than one range field.
+  if (ranges.length > 0) {
+    const others = [...q.equalities, ...(q.orderBy ? [q.orderBy] : [])];
+    if (others.some((f) => !ranges.includes(f))) return true;
+    if (ranges.length > 1) return true;
+  }
+  if (q.orderBy && q.equalities.length > 0 && !q.equalities.includes(q.orderBy)) return true;
+  return false;
+}
+
+/** The fields a query needs indexed, in Firestore's required order (equality, range, orderBy). */
+export function requiredIndexFields(q) {
+  const eq = [...new Set(q.equalities)];
+  const rg = (q.ranges || []).filter((f) => !eq.includes(f));
+  const ob = q.orderBy && !eq.includes(q.orderBy) && !rg.includes(q.orderBy) ? [q.orderBy] : [];
+  return [...eq, ...rg, ...ob];
+}
+
+/** Would Firestore refuse to create a composite index for this shape? */
+export function isRejectedComposite(fields) {
+  if (fields.length < 2) return "single field — automatic";
+  const real = fields.filter((f) => f !== "__name__");
+  if (real.length < 2) return "trailing __name__ only — automatic";
+  // All-equality, no ordering implication: merged from single-field indexes.
+  // A composite declared purely over equality fields is refused.
+  return null;
+}
+
+/** Render an index entry as a comparable signature list of (field, direction). */
+function indexSignature(index) {
+  return index.fields.map((f) => `${f.fieldPath}:${f.arrayConfig || f.order || "ASC"}`);
+}
+
+/** Does `index` cover `query`? Firestore: equality fields in any order, then orderBy field last. */
+export function indexCovers(index, query) {
+  const eqFields = index.fields.filter((f) => !f.arrayConfig).map((f) => f.fieldPath);
+  if (index.fields.some((f) => f.arrayConfig)) {
+    return query.arrayField && index.fields[0].fieldPath === query.arrayField;
+  }
+  const wanted = requiredIndexFields(query);
+  // Every needed field must be present, and the trailing (range/orderBy) field must come last —
+  // a range or orderBy only reads as one contiguous slice when it sorts the index last.
+  if (!wanted.every((f) => eqFields.includes(f))) return false;
+  const trailing = wanted[wanted.length - 1];
+  if ((query.orderBy || (query.ranges || []).length > 0) && wanted.length > query.equalities.length) {
+    if (index.fields[index.fields.length - 1].fieldPath !== trailing) return false;
+  }
+  return true;
+}
+
+function loadConsts(text) {
+  const consts = {};
+  for (const m of text.matchAll(/const\s+([A-Z][A-Z0-9_]*)\s*=\s*"([^"]+)"/g)) {
+    consts[m[1]] = m[2];
+  }
+  return consts;
+}
+
+function collectProgram() {
+  const consts = {};
+  const files = sourceFiles();
+  for (const f of files) Object.assign(consts, loadConsts(fs.readFileSync(f, "utf8")));
+
+  const queries = [];
+  for (const f of files) {
+    const text = fs.readFileSync(f, "utf8");
+    for (const q of extractQueries(text, consts)) {
+      queries.push({ ...q, file: path.relative(process.cwd(), f) });
+    }
+  }
+  return queries;
+}
+
+export function check(queries, indexDoc) {
+  const problems = [];
+  const indexes = indexDoc.indexes || [];
+
+  // 1. Every query that needs a composite index must be covered by a declared one.
+  const required = queries.filter(needsComposite);
+  for (const q of required) {
+    const covered = indexes.some((idx) => idx.collectionGroup === q.collection && indexCovers(idx, q));
+    if (!covered) {
+      problems.push(
+        `${q.file}:${q.line} ${q.collection}: query filters ${JSON.stringify(q.equalities)}` +
+          (q.orderBy ? ` and orders by "${q.orderBy}"` : "") +
+          ` — needs a composite index on ${requiredIndexFields(q).join("+")},` +
+          ` and firestore.indexes.json declares none for it`
+      );
+    }
+  }
+
+  // 2. Every declared index must be one Firestore will actually create: it has to be needed by
+  //    at least one query, and it must not be a shape Firestore rejects outright.
+  for (const idx of indexes) {
+    const fields = idx.fields.map((f) => f.fieldPath);
+    const rejected = isRejectedComposite(fields);
+    if (rejected) {
+      problems.push(
+        `firestore.indexes.json: ${idx.collectionGroup}(${fields.join(", ")}) is ${rejected}; ` +
+          `the deploy refuses it with HTTP 400 and aborts the whole firebase deploy step`
+      );
+      continue;
+    }
+    const used = queries.some((q) => q.collection === idx.collectionGroup && indexCovers(idx, q) && needsComposite(q));
+    if (!used) {
+      problems.push(
+        `firestore.indexes.json: ${idx.collectionGroup}(${fields.join(", ")}) is not needed by any query in functions/src — ` +
+          `Firestore rejects unnecessary composites, and an unused index is a write cost on every insert`
+      );
+    }
+  }
+
+  return problems;
+}
+
+// ---------------------------------------------------------------- selftest
+
+function selftest() {
+  const fails = [];
+  const eq = (label, got, want) => {
+    if (got !== want) fails.push(`${label}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+  };
+
+  // extraction
+  const qs = extractQueries(
+    `const X = db.collection("xs").where("a","==",1).where("b","==",2).orderBy("c","desc").limit(5).get();`
+  );
+  eq("extracted count", qs.length, 1);
+  eq("equality fields", qs[0].equalities.join(","), "a,b");
+  eq("orderBy field", qs[0].orderBy, "c");
+
+  // needsComposite
+  eq("all-equality needs none", needsComposite({ equalities: ["a", "b"], orderBy: null, arrayField: null }), false);
+  eq("orderBy on same field needs none", needsComposite({ equalities: ["c"], orderBy: "c", arrayField: null }), false);
+  eq("orderBy on other field needs one", needsComposite({ equalities: ["a"], orderBy: "c", arrayField: null }), true);
+  eq("array-contains needs one", needsComposite({ equalities: ["a"], orderBy: null, arrayField: "t" }), true);
+  eq(
+    "equality + range on another field needs one",
+    needsComposite({ equalities: ["a"], ranges: ["b"], orderBy: null, arrayField: null }),
+    true
+  );
+  eq(
+    "range alone needs none",
+    needsComposite({ equalities: [], ranges: ["b"], orderBy: null, arrayField: null }),
+    false
+  );
+  eq(
+    "two ranges need one",
+    needsComposite({ equalities: ["a"], ranges: ["a", "b"], orderBy: null, arrayField: null }),
+    true
+  );
+
+  // rejected composites
+  eq("single field rejected", isRejectedComposite(["a"]), "single field — automatic");
+  eq("trailing __name__ rejected", isRejectedComposite(["a", "__name__"]), "trailing __name__ only — automatic");
+  eq("two real fields allowed", isRejectedComposite(["a", "b"]), null);
+
+  // coverage
+  const idx = (c, fs) => ({ collectionGroup: c, fields: fs.map(([p, o]) => ({ fieldPath: p, order: o })) });
+  eq(
+    "equality+order covered",
+    indexCovers(idx("xs", [["a", "ASC"], ["c", "DESC"]]), { equalities: ["a"], orderBy: "c" }),
+    true
+  );
+  eq(
+    "orderBy not last does not cover",
+    indexCovers(idx("xs", [["c", "DESC"], ["a", "ASC"]]), { equalities: ["a"], orderBy: "c" }),
+    false
+  );
+  eq(
+    "missing equality does not cover",
+    indexCovers(idx("xs", [["b", "ASC"], ["c", "DESC"]]), { equalities: ["a"], orderBy: "c" }),
+    false
+  );
+  eq(
+    "equality+range index with range last covers",
+    indexCovers(idx("xs", [["a", "ASC"], ["b", "ASC"]]), { equalities: ["a"], ranges: ["b"], orderBy: null }),
+    true
+  );
+  eq(
+    "equality+range index with range first does not cover",
+    indexCovers(idx("xs", [["b", "ASC"], ["a", "ASC"]]), { equalities: ["a"], ranges: ["b"], orderBy: null }),
+    false
+  );
+
+  // whole-program: a missing index and an unnecessary one are both caught
+  const p1 = check(
+    [{ collection: "refunds", equalities: ["status"], orderBy: "createdAt", arrayField: null, file: "f", line: 1 }],
+    { indexes: [] }
+  );
+  eq("missing index caught", p1.length, 1);
+
+  const p2 = check(
+    [],
+    { indexes: [{ collectionGroup: "momo_transactions", fields: [{ fieldPath: "jobId", order: "ASCENDING" }, { fieldPath: "status", order: "ASCENDING" }] }] }
+  );
+  eq("unnecessary index caught", p2.length, 1);
+
+  const p3 = check(
+    [{ collection: "refunds", equalities: ["status"], orderBy: "createdAt", arrayField: null, file: "f", line: 1 }],
+    { indexes: [{ collectionGroup: "refunds", fields: [{ fieldPath: "status", order: "ASCENDING" }, { fieldPath: "createdAt", order: "DESCENDING" }] }] }
+  );
+  eq("a correct file is clean", p3.length, 0);
+
+  if (fails.length) {
+    for (const f of fails) console.error("  FAIL " + f);
+    console.error(`check_firestore_indexes --selftest: ${fails.length} failed`);
+    process.exit(1);
+  }
+  console.log("check_firestore_indexes --selftest: OK (extraction, requirement rules, range rules, rejection rules, coverage, both drift directions)");
+}
+
+// ---------------------------------------------------------------- main
+
+if (process.argv.includes("--selftest")) {
+  selftest();
+} else {
+  if (!fs.existsSync(INDEXES)) {
+    console.error("firestore.indexes.json not found");
+    process.exit(1);
+  }
+  const indexDoc = JSON.parse(fs.readFileSync(INDEXES, "utf8"));
+  const queries = collectProgram();
+  const problems = check(queries, indexDoc);
+
+  const required = queries.filter(needsComposite).length;
+  if (problems.length) {
+    for (const p of problems) console.error("  " + p);
+    console.error(
+      `\ncheck_firestore_indexes: ${problems.length} problem(s); ${required} queries need a composite index, ${(indexDoc.indexes || []).length} declared`
+    );
+    process.exit(1);
+  }
+  console.log(
+    `check_firestore_indexes: OK (${required} queries need a composite index, all covered; ${(indexDoc.indexes || []).length} declared, all needed)`
+  );
+}

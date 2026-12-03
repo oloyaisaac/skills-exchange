@@ -1,0 +1,118 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Alignment
+import com.example.data.remote.FirebaseService
+import com.example.ui.components.AppIntro
+import com.example.ui.screens.MainScreen
+import com.example.ui.screens.OnboardingScreen
+import com.example.ui.theme.SignalBlue
+import com.example.ui.theme.SkillsExchangeTheme
+import com.example.ui.viewmodel.SkillsExchangeViewModel
+
+class MainActivity : ComponentActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    // C2-1: Firebase Phone Auth needs a live Activity for its Play-Integrity/reCAPTCHA
+    // fallback. Registering here is what allows real SMS code verification to run instead of
+    // the previous placeholder that accepted any six-digit code.
+    FirebaseService.attachPhoneAuthActivity(this)
+    enableEdgeToEdge()
+    setContent {
+      var showIntro by rememberSaveable { mutableStateOf(true) }
+      val viewModel: SkillsExchangeViewModel = viewModel()
+
+      // MATCH-011: act on the notification the user tapped.
+      //
+      // This Activity has never read its own Intent, so every notification tap opened the app at the
+      // default screen. For an offer with a 25-second window that is the difference between accepting
+      // a job and watching it expire while looking for it.
+      //
+      // Read once per Intent, keyed on the Intent itself: a reconfiguration must not re-trigger the
+      // load, and a second notification while the app is open must.
+      val launchIntent = this.intent
+      androidx.compose.runtime.LaunchedEffect(launchIntent) {
+        val attemptNumber = launchIntent?.getIntExtra("attemptNumber", 0)?.takeIf { it > 0 }
+        val jobId = launchIntent?.getStringExtra("jobId").orEmpty()
+        if (attemptNumber != null && jobId.isNotBlank()) {
+          viewModel.loadOpportunity(
+            jobId = jobId,
+            attemptNumber = attemptNumber,
+            // The push does not carry a friendly service label and inventing one would put words in
+            // the customer's job description; the offer card shows the job id until a job load fills
+            // in the real title.
+            serviceLabel = jobId
+          )
+        }
+      }
+      val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+      val isOnboardingCompleted by viewModel.isOnboardingCompleted.collectAsStateWithLifecycle()
+      val isSessionRestored by viewModel.isSessionRestored.collectAsStateWithLifecycle()
+
+      SkillsExchangeTheme(themeMode = themeMode) {
+        Surface(modifier = Modifier.fillMaxSize()) {
+          if (showIntro) {
+            AppIntro(isLoading = !isSessionRestored, onFinished = { showIntro = false })
+          } else if (!isSessionRestored) {
+            Box(
+              modifier = Modifier.fillMaxSize(),
+              contentAlignment = Alignment.Center
+            ) {
+              Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                CircularProgressIndicator(color = SignalBlue)
+                Text(stringResource(R.string.app_loading), modifier = Modifier.padding(top = 12.dp))
+              }
+            }
+          } else if (isOnboardingCompleted) {
+            MainScreen(viewModel = viewModel)
+          } else {
+            OnboardingScreen(
+              viewModel = viewModel,
+              onOnboardingComplete = {
+                // State change automatically renders MainScreen
+              }
+            )
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * MATCH-011: a notification tapped while the app is already open arrives here.
+   *
+   * `singleTop` in the manifest means the same Activity is reused, so `onCreate` never runs again and
+   * the Intent replacement is the only signal that an offer is waiting.
+   */
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+  }
+
+  override fun onDestroy() {
+    // C2-1: never keep a destroyed Activity referenced by the phone-auth holder.
+    FirebaseService.detachPhoneAuthActivity(this)
+    super.onDestroy()
+  }
+}
+

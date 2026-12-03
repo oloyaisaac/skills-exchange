@@ -1,0 +1,181 @@
+# Deploy and rollback
+
+**Owner:** Engineering lead · **Reviewer round:** R14 · **Finding:** `REVIEW_14.md` P2-03, P2-07
+
+The review's point was that deployment was not reproducible from the repository: a stale build could
+ship, indexes lived only in a console, and there was no written path from "merged" to "live" or back
+again. What exists now, and what still does not, is below. **Nothing in this document has been
+executed** — there is no Firebase project reachable from the remediation environment and no credentials
+for one, so every command here is a procedure to be run by an operator, not a record of a deploy.
+
+## 1. What the repository owns
+
+| Piece | Where | State |
+|---|---|---|
+| Firestore rules | `firestore.rules` | deployed by `firebase deploy --only firestore:rules` |
+| Firestore indexes | `firestore.indexes.json` (7 composite indexes) | deployed by `firebase deploy --only firestore:indexes`; no longer console-only. Every entry must be one a query in `functions/src` actually needs — `scripts/check_firestore_indexes.mjs` fails the build otherwise, because Firestore rejects an unnecessary composite with HTTP 400 and aborts the whole deploy step |
+| Storage rules | `storage.rules` | static-checked in CI (`rules-test/storage.rules.check.mjs`), never executed against the emulator |
+| Cloud Functions | `functions/` | `predeploy` runs `npm --prefix "$RESOURCE_DIR" run build`, so a stale `lib/` cannot ship |
+| Emulators | `emulators` block in `firebase.json` | Firestore 8080, Storage 9199, UI disabled, single-project mode |
+| Project selection | `.firebaserc` | one `default` project. **No staging alias exists** |
+
+## 2. One-command deploy
+
+```bash
+# from the repository root, authenticated as a project owner
+firebase deploy --only functions,firestore:rules,firestore:indexes,storage
+```
+
+Order matters and is handled by `firebase deploy` itself: rules and indexes go out before functions are
+promoted, and `predeploy` compiles `functions/` first, so the deployed code matches the commit.
+
+Before running it:
+
+1. `git status` is clean and `main` is at the commit you intend to ship.
+2. CI is green on that commit — 6 jobs in `ci.yml` plus both `android.yml` jobs.
+3. `functions/package-lock.json` is unchanged since the last successful deploy, or the deploy is
+   deliberate (a lockfile change is a dependency change).
+4. Secrets (`AFRICA_TALKING_*`, `GEMINI_*`, MTN MoMo credentials) are present in Secret Manager under
+   the bindings declared in `functions/src/index.ts`; a missing secret fails closed at the call site.
+
+## 2a. The CI deploy path, and the one credential it needs
+
+`## 2` above describes a **local** `firebase deploy` run by an operator at a terminal. That is not how
+this repository deploys any more, and the difference matters: `.github/workflows/deploy.yml` deploys
+`firestore:rules`, `firestore:indexes`, `storage` and `functions` on every push to `main`, after
+re-running the rules suite, the storage structural check and the function tests **in the deploying
+job** — it does not trust an earlier green run.
+
+That workflow has never deployed anything, because it has no credential. Every run since it was
+written has taken the same branch:
+
+```
+Deploy rules, indexes and functions      success      <- the JOB
+  Install firebase-tools                 skipped
+  Prepare functions and secrets          skipped
+  Deploy                                 skipped      <- the STEP
+  Report that nothing was deployed       success
+```
+
+The job is green and the step is skipped. Two `::warning::` annotations say so on the commit, and the
+workflow summary page says so, but **the check mark is green** and that is what a person skims. So:
+
+> **No rule in `firestore.rules` has ever been applied to `skills-exchange-f9189`.** The file is
+> tested against the emulator and nothing more. Treat every rule as unenforced until §2b is done.
+
+### 2b. One-time setup (an owner, ~10 minutes)
+
+Nothing here can be done by code in this repository; it needs console access to the project. Do it in
+this order.
+
+1. **Create the service account.** Google Cloud console → project `skills-exchange-f9189` → IAM &
+   Admin → Service Accounts → *Create*. Name it e.g. `github-deploy`. No project-level role is
+   needed at creation; the roles below are granted per-resource.
+2. **Grant exactly four roles**, and no more:
+   - `Firebase Rules Admin` — deploy `firestore.rules`, `storage.rules`
+   - `Cloud Functions Admin` — deploy `functions/`
+   - `Service Account User` — lets the deploy act as the functions runtime identity
+   - `Cloud Datastore Index Admin` — deploy `firestore.indexes.json`
+
+   These four are what the workflow header names. Anything broader (Owner, Editor) is unnecessary
+   for a deploy and turns a leaked key into a full project compromise.
+3. **Create a JSON key** for that account and download it once. Treat the file as a production
+   secret: it is a bearer credential.
+4. **Add it as a repository secret** named exactly `FIREBASE_SERVICE_ACCOUNT`
+   (Settings → Secrets and variables → Actions → *New repository secret*), pasting the **whole JSON
+   document**, not a path.
+5. **Verify** by pushing to `main` and opening the run. Success looks like this — the *Deploy* step
+   actually running, not skipped:
+
+   ```
+   Deploy rules, indexes and functions      success
+     Install firebase-tools                 success
+     Prepare functions and secrets          success
+     Deploy                                 success      <- this is the line that matters
+   ```
+
+   Then press `Ctrl`-click the *deploy* job's log and confirm the last line names the rules version
+   that went out.
+
+6. **Prove the rules are live**, because a green deploy step is a claim about a command, not about
+   behaviour. From a device or the console, signed in as a resident, attempt to read another user's
+   job document directly. It must be denied. That is the check `audit/REVIEWER_30.md` §6 item 2 asks
+   for, and the emulator cannot substitute for it.
+
+**Optional secrets**, needed only for the features named:
+
+| Secret | Needed by | Effect if absent |
+|---|---|---|
+| `GEMINI_API_KEY` | voice transcription | transcription fails closed at the call site |
+| `AFRICASTALKING_API_KEY` / `AFRICASTALKING_USERNAME` | SMS dispatch, SOS paging | SMS legs fail; SOS still pushes FCM to `sos_dispatch` |
+
+### 2c. Why this was not simply made a hard failure
+
+`deploy.yml` deliberately does **not** fail when the secret is missing. It did at first, and the cost
+was measured: `main` went red on every single push, so a genuine deploy failure — the only thing the
+workflow exists to catch — would have been indistinguishable from the known gap. A permanently red
+default branch trains people to ignore red.
+
+The trade-off is stated rather than hidden: **a green Deploy check does not mean anything was
+deployed.** Read the step list, not the tick. `audit/REVIEWER_30.md` records this as the single hard
+blocker on release.
+
+## 3. Promotion and staging — not implemented
+
+There is **no staging project**. `.firebaserc` has a single `default` entry, and adding an alias that
+points at a project nobody created would make `firebase deploy --project staging` fail in a confusing
+way rather than a correct one.
+
+To add one, in this order:
+
+```bash
+# once, by an owner with billing access
+firebase projects:create skills-exchange-staging       # or the console
+firebase apps:create ANDROID "Skills Exchange staging" --package-name com.aistudio.skillsexchange.nxptvq --project skills-exchange-staging
+firebase firestore:databases:create '(default)' --project skills-exchange-staging --location nam5
+# then, in the repository
+firebase use --add                                     # writes the staging alias into .firebaserc
+firebase deploy --only functions,firestore:rules,firestore:indexes,storage --project staging
+```
+
+Until that exists, a change reaches production by merging to `main` and deploying from it. That is a
+single environment with no rehearsal, and it is recorded here as a risk rather than dressed up as a
+pipeline.
+
+## 4. Rollback
+
+| Layer | How to roll back | Recovery time | Caveat |
+|---|---|---|---|
+| Cloud Functions | redeploy the previous commit: `git revert` → PR → merge → `firebase deploy --only functions` | one CI cycle plus deploy | a gen-1 deploy replaces the function atomically; in-flight invocations finish on the old code |
+| Firestore rules | `firebase deploy --only firestore:rules` from the reverted commit | minutes | rules are versioned by Cloud Storage; the console lists prior versions |
+| Firestore indexes | redeploy the previous `firestore.indexes.json` | an index build is minutes to hours on a large collection | **a removed index cannot be un-built for free**: existing queries relying on it start failing as soon as the rules deploy lands |
+| Data | Firestore export from the backup schedule (`docs/`, `check_backup_policy.mjs`) | hours | restoring a whole database overwrites later writes; a targeted restore is the only safe path and has no runbook yet |
+| Client | Play staged rollout halt; the previous APK can be re-promoted | minutes | versionCode must still increase for any new upload |
+
+Rollback of a **financial** change is not a deploy operation: a payout that already left the provider
+is reversed by the refund path (`refundEscrow`), not by redeploying an older function.
+
+## 5. Rollback drill — not run
+
+A rollback that has never been exercised is a plan, not a control. The drill to run before the first
+production release:
+
+1. Deploy commit A to staging; record `firebase functions:list` and a rules read as evidence.
+2. Deploy commit B (a deliberate, harmless behaviour change) to staging.
+3. Revert to A and deploy again; confirm the change is gone and the rules checks still pass.
+4. Restore one deleted document from the most recent export into a scratch collection; confirm the
+   export is usable and note how long it took.
+5. Write the timings into this table.
+
+None of the five steps has been performed. The remediation environment has no project, no credentials
+and no emulator licence to run a Storage emulator, so the drill is the operator's first task, not a
+claim in this document.
+
+## 6. Not claimed
+
+- No deploy of any kind has been executed by this programme; every "deployed" state in this repository
+  describes source, not a live environment.
+- Staging does not exist; promotion is a single environment.
+- The rollback drill has not been run.
+- Storage rules are statically checked, never executed.
+- Data restore has no tested runbook; only the export policy is machine-checked.
