@@ -52,6 +52,18 @@ import { auditWorkflow } from "./check_test_registration.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
+
+/**
+ * REQUIRED-FLAG: --require-differential
+ *
+ * `check_guard_wiring` reads that line and fails the build if CI invokes this suite without the flag.
+ * Without it, a future edit could drop the flag and silently restore the PR #178 defect (a differential
+ * that always skipped), while every other guard stayed green.
+ *
+ * `--require-differential` turns a missing reference parser into a failure. CI passes it; a local run
+ * without an install does not, and prints SKIPPED (local) so the two situations are never confused.
+ */
+const requireDifferential = process.argv.includes("--require-differential");
 const WORKFLOWS = [".github/workflows/ci.yml", ".github/workflows/android.yml", ".github/workflows/deploy.yml"];
 
 /** A minimal valid workflow, used as the base every negative case mutates. */
@@ -203,8 +215,26 @@ function parserPositives() {
   accepts("A17 job continue-on-error is a real Actions key", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    continue-on-error: true\n    steps:\n      - run: g\n", "jobs.a.continueOnError", "true");
   // Over-indentation of a nested mapping is valid YAML (the reference parser confirms it), so this must
   // be ACCEPTED — a reader that rejected it would refuse workflows GitHub runs.
-  accepts("A19 over-indented nested mapping", "name: F\non: push\njobs:\n  a:\n        steps:\n          - run: g\n", "jobs.a.steps.0.run", "g");
+  // The point of A19 is the over-indentation, so the job must otherwise be valid — the reader now
+  // requires `runs-on:` (review F3), and this fixture predates that check.
+  // Over-indentation that YAML actually permits: the content of a sequence entry may sit further right
+  // than the `-`. (Indenting the whole of `steps:` deeper than its siblings is NOT legal — `yaml` refuses
+  // "Nested mappings are not allowed in compact mappings" — so the earlier fixture was invalid YAML that
+  // only passed because the old reader was more permissive than the specification.)
+  accepts("A19 over-indented sequence entry", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      -   name: n\n          run: g\n", "jobs.a.steps.0.run", "g");
   accepts("A18 env is free-form", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    env:\n      ANY_VAR: 1\n    steps:\n      - run: g\n", "jobs.a.steps.0.run", "g");
+
+  // A20-A25: `container:` and `services:` are documented job keys (review F2). The first version of
+  // this reader refused both, so a correct workflow that ran a job in a Docker image — or alongside a
+  // database, which is how most integration suites are written — turned the documentation job red.
+  // These are positives because the defect was a false positive; a suite that only tested refusals
+  // could never have caught it.
+  accepts("A20 container as a bare image string", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    container: node:18\n    steps:\n      - run: g\n", "jobs.a.steps.0.run", "g");
+  accepts("A21 container image + credentials", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    container:\n      image: ghcr.io/o/i\n      credentials:\n        username: u\n        password: p\n    steps:\n      - run: g\n", "jobs.a.steps.0.run", "g");
+  accepts("A22 container env + ports + volumes + options", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    container:\n      image: python:3.9\n      env:\n        A: 1\n      ports: [8000:8000]\n      volumes: [v:/m]\n      options: --cpus 1\n    steps:\n      - run: g\n", "jobs.a.steps.0.run", "g");
+  accepts("A23 a single service", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    services:\n      db:\n        image: postgres:16\n        env:\n          POSTGRES_PASSWORD: t\n        ports: [5432:5432]\n        options: --health-cmd pg_isready\n    steps:\n      - run: g\n", "jobs.a.steps.0.run", "g");
+  accepts("A24 multiple services with credentials", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    services:\n      db: {image: postgres:16}\n      cache:\n        image: ghcr.io/x/redis\n        credentials: {username: u, password: p}\n        command: --requirepass x\n    steps:\n      - run: g\n", "jobs.a.steps.0.run", "g");
+  accepts("A25 container + services + ordinary steps together", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    container:\n      image: node:20\n    services:\n      db:\n        image: postgres:16\n    steps:\n      - run: npm ci\n      - run: npm test\n", "jobs.a.steps.1.run", "npm test");
   bySection.parserPositives = cases - before;
 }
 
@@ -273,6 +303,32 @@ function parserNegatives() {
     "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: |\n          echo one\n        echo two\n",
     "Implicit map keys",
   );
+  // --- B36-B43: malformed `container:` / `services:` and the semantic checks from review F3 -----
+  //
+  // These are the negative half of the container/services work: adding two documented keys must not
+  // mean accepting *anything* under them. Each case is a workflow GitHub rejects, and each assertion
+  // names the diagnostic so a bare non-zero exit would not be evidence.
+  // B47-B49: duplicate keys that are not JS strings (review F5). The old check guarded on
+  // `typeof key === "string"`, so these passed while the reference parser rejected them.
+  refuses("B47 duplicate integer key", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    env:\n      1: a\n      1: b\n    steps:\n      - run: g\n", "duplicate key '1'");
+  refuses("B48 duplicate boolean-ish key (true vs \"true\")", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    env:\n      true: a\n      \"true\": b\n    steps:\n      - run: g\n", "duplicate key 'true'");
+  refuses("B49 duplicate null key (~ vs null)", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    env:\n      ~: a\n      null: b\n    steps:\n      - run: g\n", "duplicate key 'null'");
+
+  refuses("B36 container that is a sequence", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    container: [node:18]\n    steps:\n      - run: g\n", "neither an image name nor a mapping");
+  refuses("B37 unknown container key", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    container:\n      image: node:18\n      shell: bash\n    steps:\n      - run: g\n", "unknown key 'shell'");
+  refuses("B38 unknown container credentials key", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    container:\n      image: n\n      credentials:\n        user: u\n    steps:\n      - run: g\n", "unknown key 'user'");
+  refuses("B39 services that is a sequence", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    services: [postgres]\n    steps:\n      - run: g\n", "not a mapping of service definitions");
+  refuses("B40 service with no image", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    services:\n      db:\n        env:\n          A: 1\n    steps:\n      - run: g\n", "has no `image:`");
+  refuses("B41 service with an undocumented key (healthcheck is Compose, not Actions)", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    services:\n      db:\n        image: postgres:16\n        healthcheck:\n          test: x\n    steps:\n      - run: g\n", "unknown key 'healthcheck'");
+
+  // F3: invalid workflow shapes that the reader now rejects instead of handing a half-meaningful graph
+  // to the guards.
+  refuses("B42 a step with neither `run:` nor `uses:`", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - name: nothing\n", "neither `run:` nor `uses:`");
+  refuses("B43 a step with both `uses:` and `run:`", "name: F\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: a/b@v1\n        run: g\n", "both `uses:` and `run:`");
+  refuses("B44 a job with no `runs-on:`", "name: F\non: push\njobs:\n  a:\n    steps:\n      - run: g\n", "has no `runs-on:`");
+  refuses("B45 a reusable-workflow call that also sets `runs-on:`", "name: F\non: push\njobs:\n  a:\n    uses: org/r/.github/workflows/w.yml@v1\n    runs-on: x\n", "cannot also set `runs-on:`");
+  refuses("B46 a reusable-workflow call that also defines `steps:`", "name: F\non: push\njobs:\n  a:\n    uses: org/r/.github/workflows/w.yml@v1\n    steps:\n      - run: g\n", "cannot also define `steps:`");
+
   bySection.parserNegatives = cases - before;
 }
 
@@ -364,9 +420,26 @@ jobs:
 // D. Differential against a reference YAML implementation
 // ---------------------------------------------------------------------------------------------
 
-/** Loads `yaml` if the functions install happens to be present; `null` when it is not. */
+/**
+ * Loads the reference YAML implementation, or `null` when no install can be found.
+ *
+ * ## Why the root install is tried first (R16-6, review F1)
+ *
+ * The first version of this function looked only in `functions/node_modules`. The only CI job that runs
+ * this suite is `Documentation checks`, and that job installs the ROOT package (`npm ci`) and never
+ * `functions/`. So the differential was `SKIPPED` on every CI run — the single strongest verification
+ * in this design never executed, while the workflow comment and the report described it as active.
+ *
+ * That is exactly the failure mode this whole exercise exists to remove: a protection that reports
+ * itself as present while doing nothing. The order is therefore: the declared dependency the guards
+ * actually install (root), then the `functions/` copy as a convenience for a partly-installed checkout.
+ */
 async function loadReference() {
   const candidates = [
+    // The declared dependency from the root package.json — what `Documentation checks` installs.
+    path.join(root, "node_modules/yaml/dist/index.js"),
+    path.join(root, "node_modules/yaml/index.js"),
+    // A checkout where only `functions/` has been installed (the emulator jobs do this).
     path.join(root, "functions/node_modules/yaml/dist/index.js"),
     path.join(root, "functions/node_modules/yaml/index.js"),
   ];
@@ -415,7 +488,11 @@ function* mutationCorpus() {
 async function differential() {
   const yaml = await loadReference();
   if (yaml === null) {
-    return { skipped: "functions/node_modules/yaml is absent — the differential runs only where functions/ is installed (the `functions` CI job)" };
+    return {
+      skipped:
+        "no `yaml` install was found (looked in node_modules/ and functions/node_modules/) — run " +
+        "`npm ci` at the repository root to enable the differential",
+    };
   }
 
   // 1. Every workflow in the tree must parse identically.
@@ -531,6 +608,21 @@ async function main() {
 
   const diff = await differential();
 
+  // R16-6 (review F1): in CI the differential is mandatory.
+  //
+  // A skip is honest, but an honest skip that happens on every run is a protection that does not exist.
+  // The caller that knows the dependency is installed (`Documentation checks` runs root `npm ci` first)
+  // passes `--require-differential`, which turns "the reference is missing" into a red build instead of
+  // a quiet line in a green log. Local runs without an install stay usable, and say so differently.
+  if (diff.skipped && requireDifferential) {
+    failures.push(
+      `DIFFERENTIAL REQUIRED but unavailable — ${diff.skipped}. This suite was invoked with ` +
+        `--require-differential, which CI uses because it installs the reference parser. A differential ` +
+        `that silently skips is a protection that does not exist; install root dependencies with ` +
+        `\`npm ci\` or drop the flag for a local run.`,
+    );
+  }
+
   if (failures.length > 0) {
     console.error("check_ci_integrity FAILED:");
     for (const failure of failures) console.error(`  - ${failure}`);
@@ -543,7 +635,7 @@ async function main() {
     `  parser positives: ${bySection.parserPositives} · parser negatives: ${bySection.parserNegatives} · gate attacks: ${bySection.gateAttacks} · tree: ${bySection.tree}`,
   ];
   if (diff.skipped) {
-    lines.push(`  differential: SKIPPED — ${diff.skipped}`);
+    lines.push(`  differential: SKIPPED (local run — not CI) — ${diff.skipped}`);
   } else {
     lines.push(
       `  differential: ${diff.steps} steps cross-checked over ${WORKFLOWS.length} workflows, ${diff.mismatches} mismatches;`,

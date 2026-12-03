@@ -4,6 +4,21 @@
 **Predecessor:** `POST_PR177_GUARD_HARDENING_REPORT.md` (PR #177 delivered C1/C2/C3)
 **Review that prompted this:** `PR_178_INDEPENDENT_REVIEW.md` (APPROVE WITH CONDITIONS)
 
+> **How to read this document after the post-merge remediation.** It is deliberately layered, and the
+> layers are not equally current:
+>
+> | Layer | What it is | Still authoritative? |
+> |---|---|---|
+> | **Original implementation evidence** | What the PR #178 author measured and believed | Only where not superseded |
+> | **Independent review findings** | `PR_178_INDEPENDENT_FINAL_REVIEW.md` (F1–F9) | Yes — this is the defect record |
+> | **Post-merge remediation** | `POST_MERGE_CI_REMEDIATION_REPORT.md` | Yes — current behaviour |
+> | **New verification results** | Re-measured during remediation | Yes |
+>
+> Four claims below have been corrected in place and marked `CORRECTION (post-merge, …)`. They are left
+> visible rather than deleted: a report that quietly rewrites its own errors cannot be audited, and the
+> errors are themselves evidence about how the original work was verified.
+
+
 ---
 
 ## 1. What this work is about
@@ -232,7 +247,15 @@ check_ci_integrity: OK — 75 assertions, 0 failures.
   0 accepted only here (must be 0), 0 value differences (must be 0)
 ```
 
-**Composition of the 75:**
+> **CORRECTION (post-merge).** The block above is preserved as originally printed: **75 assertions**
+> (20 / 35 / 17 / 3) and **235 steps**. As shipped at `c176fae` the suite is **75 assertions** and the
+> true step count is **236**; the differential's skip in CI meant the corpus counts shifted between
+> environments. After the remediation the suite reports **95 assertions** (26 / 49 / 17 / 3) and
+> **236 steps**. Current output lives in `POST_MERGE_CI_REMEDIATION_REPORT.md` §1; this block is left
+> as-is because it is evidence of what the original run printed.
+
+**Composition of the 75** (as shipped; now **95** after the remediation added A20–A25, B36–B49 — see
+`POST_MERGE_CI_REMEDIATION_REPORT.md` §2–§5):
 
 - **20 positives** — valid YAML and valid Actions parse to what a reader would read: quotes, escapes,
   literal/folded chomping, anchors, flow collections, expressions, CRLF, `${{ }}`, over-indentation.
@@ -246,11 +269,24 @@ check_ci_integrity: OK — 75 assertions, 0 failures.
   alias carrying `if: false`.
 - **3 tree** — every workflow in the repository parses.
 
-**Differential.** Against `yaml@2.9.1`: all 235 steps across the three workflows cross-checked field by
-field (0 mismatches), plus a 132-case deterministic mutation corpus. The assertion that matters is the
-**dangerous asymmetry — "we accept, the reference refuses" — which must be 0**, and is. 26 cases are
-refused only by this reader, which is the safe direction (schema and tag policy). The differential is
-reported as **SKIPPED** when `functions/node_modules/yaml` is absent rather than silently passing.
+**Differential.** Against `yaml@2.9.1`: all **236** steps across the three workflows cross-checked field
+by field (0 mismatches), plus a 132-case deterministic mutation corpus. The assertion that matters is
+the **dangerous asymmetry — "we accept, the reference refuses" — which must be 0**, and is. Cases
+refused only by this reader are the safe direction (schema and tag policy).
+
+> **CORRECTION (post-merge, independent review F1/F6).** This section previously reported **235** steps
+> and described the skip as a benign possibility. Both were wrong in an important way:
+>
+> - The true step count is **236**; 235 was a miscount.
+> - The skip was **not** a possibility — it was permanent. `loadReference()` looked only in
+>   `functions/node_modules`, but the only CI job that runs this suite (`Documentation checks`) installs
+>   the ROOT package and never `functions/`. **The differential therefore never executed in CI.** The
+>   numbers above were produced in a checkout where `functions/` happened to be installed; they were
+>   real measurements, but they were not evidence of a CI protection.
+>
+> The remediation (`POST_MERGE_CI_REMEDIATION_REPORT.md`) resolves the root install first and adds
+> `--require-differential`, which CI now passes, so a missing reference is a red build rather than a
+> quiet line in a green log. The figures above were re-measured with the corrected resolution.
 
 ### 7.1 The suite was mutation-tested against the reader
 
@@ -262,9 +298,16 @@ To prove the suite is not vacuous, each protection was disabled in turn:
 | remove duplicate-key check | B1–B9 |
 | remove top-level allowlist | B11, B26 |
 | remove job/step schema allowlist | B24, B25, B27 |
-| restore block-body-by-indentation | differential (`op4#9`), B35 |
+| truncate `run:` bodies to 10 chars (added in remediation) | differential, value-by-value |
 
 Each mutant was restored and the suite re-run green; the reader was checksummed before and after.
+
+> **CORRECTION (post-merge, review F6).** This table previously contained the row
+> "restore block-body-by-indentation → differential (`op4#9`), B35". That mutation belongs to the
+> **superseded tokenizer**: `blockBody` appears nowhere in the merged reader, and `op4#9` does not occur
+> in any run of the current corpus. The row was carried over from the pre-`yaml` design and could not be
+> reproduced against the code it claimed to describe. It has been replaced with a mutation that is real
+> and reproducible against the merged reader (verified during the post-merge remediation).
 
 **Two of my own test expectations were wrong and were fixed, not worked around:** B34 asserted that
 over-indenting a nested mapping is refused (it is legal YAML — the reference accepts it), and C15
@@ -280,8 +323,13 @@ worse than no test.
 
 - `GET /repos/.../branches/main/protection` → **403** (no access to read it);
 - `GET /repos/.../rulesets` → `[]` (no rulesets configured);
-- CI run `47157045954` **failed** on commit `2098b7d`, and `2098b7d` is an **ancestor of `main`** — a
+- CI run `47157045954` **failed** on commit `32ccda93`, and `32ccda93` is an **ancestor of `main`** — a
   red build reached `main`, which is not possible under required checks.
+
+  > **CORRECTION (post-merge, review F6).** This bullet originally named commit `2098b7d`, which is the
+  > subject of a *different* failing run, `47139530891`. Both commits produced a failed `CI` run and both
+  > are ancestors of `main`, so the conclusion is unchanged — but the run id and commit were mismatched,
+  > and a reader who checked `47157045954` against `2098b7d` would have found the error.
 
 **Do not claim protection exists because a document describes it.** No settings were changed; this was
 not authorised, and changing branch protection is an explicit out-of-scope action for this task.
@@ -348,8 +396,13 @@ Run on this branch after every change, on this machine:
 - **`check_lint_report` fails locally**: it reads `app/build/reports/lint-results-debug.xml`, which
   requires a Gradle run. Not executed here; it runs in CI.
 - **`report_dependencies` fails locally**: a stale `firebase-tools` dependency in this sandbox has no
-  licence recorded (`fuzzy@0.1.3`). This is an environment artefact, not a repository defect; the
-  lockfile was deliberately **not** modified to hide it.
+  licence recorded (`fuzzy@0.1.3`). The lockfile was deliberately **not** modified to hide it.
+
+  > **CORRECTION (post-merge, review F7).** "Environment artefact" is right; "pre-existing" — the word
+  > used when this was first written — was misleading. Measured both ways in the remediation: at base
+  > `1045442` *and* at the PR head, a **clean** `functions/` install passes with **238 components**. The
+  > failure needs an extraneous local `firebase-tools` (present in no manifest) to appear at all, so it
+  > is neither a property of the base commit nor of this PR. CI's `Supply chain` job passes.
 - **No JVM, Android SDK, emulator or Firebase CLI** in this environment. Android builds, instrumented
   tests and emulator suites are **not executed here** and are not claimed.
 - **CI log bodies are not readable** from here (egress); step *outcomes* are. No claim in this report
@@ -391,7 +444,7 @@ be reported as complete.**
 |---|---|---|
 | 1 | Duplicate keys rejected | **done** — every level, with key and both lines |
 | 2 | Trailing content never silently discarded | **done** — top-level allowlist; unknown key is a refusal |
-| 3 | Parser independently validated | **done** — 235 steps + 132-case corpus vs `yaml`; 0 dangerous asymmetry |
+| 3 | Parser independently validated | **done, but not in CI as originally claimed** — 236 steps + 132-case corpus vs `yaml`, 0 dangerous asymmetry; the differential was skipped on every CI run until the post-merge remediation (see `POST_MERGE_CI_REMEDIATION_REPORT.md`) |
 | 4 | One consistent validation interface | **done** — three guards share `parseWorkflow`; no substring fallback |
 | 5 | Disabled/misplaced gates detected | **done** — 17 gate attacks |
 | 6 | Registration not bypassable | **done** — module entry guarded; audit driven directly |

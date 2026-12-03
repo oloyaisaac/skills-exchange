@@ -59,9 +59,6 @@
  * `schema: "core"`, so `on:` stays the string `"on"` (YAML 1.2) and `if: false` stays the string
  * `"false"` — the guards compare these as text and must keep doing so.
  */
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 
 /** Raised for any document that is not a workflow this repository would accept. Never swallowed. */
@@ -92,7 +89,27 @@ const JOB_KEYS = new Set([
   // `jobs.<job_id>.continue-on-error` is real Actions syntax and the guards read it: a job that
   // cannot fail cannot gate anything.
   "continue-on-error",
+  // R16-6 (review F2): `container` and `services` are documented job keys and were missing.
+  //
+  // Their absence was a false POSITIVE of exactly the kind this reader exists to remove: a correct
+  // workflow that runs a job inside a Docker image, or alongside a database, was refused with
+  // "unknown key". A guard that goes red on valid CI teaches people to weaken the guard.
+  "container",
+  "services",
 ]);
+
+/** `jobs.<job_id>.container`: a bare image string, or a mapping with these keys. */
+const CONTAINER_KEYS = new Set(["image", "credentials", "env", "ports", "volumes", "options"]);
+
+/**
+ * `jobs.<job_id>.services.<service_id>`.
+ *
+ * Deliberately does NOT include `healthcheck`: that is Docker Compose vocabulary, not Actions. In a
+ * service container the health probe is expressed through `options: --health-cmd ...`, which is why
+ * `options` is here and `healthcheck` is not. Adding an undocumented key "just in case" would be the
+ * same class of error as omitting a documented one.
+ */
+const SERVICE_KEYS = new Set(["image", "credentials", "env", "ports", "volumes", "options", "command", "entrypoint"]);
 
 const STEP_KEYS = new Set([
   "name", "id", "run", "uses", "with", "if", "env", "working-directory", "continue-on-error",
@@ -155,15 +172,20 @@ function refuseUnsupportedNodes(node, source, lineCounter, seen) {
     const firstSeen = new Map();
     for (const item of node.items) {
       const key = item.key?.value;
-      if (typeof key === "string") {
-        if (firstSeen.has(key)) {
+      // R16-6 (review F5): the previous guard was `typeof key === "string"`, so `1:`/`1:` and
+      // `true:`/`"true":` duplicates passed — the reference parser rejects them. Keys are compared as
+      // their scalar text: YAML resolves `1` and `"1"` to the same mapping key, so they are the same
+      // duplicate, and a non-scalar key (`? [a, b]`) is refused separately below as a complex key.
+      if (item.key !== undefined && item.key !== null && !YAML.isMap(item.key) && !YAML.isSeq(item.key)) {
+        const identity = String(key);
+        if (firstSeen.has(identity)) {
           throw new WorkflowParseError(
             source,
             lineOf(item.key),
-            `duplicate key '${key}' (first defined at line ${firstSeen.get(key)}) — YAML mappings require unique keys, and GitHub Actions rejects the whole workflow when one repeats`,
+            `duplicate key '${identity}' (first defined at line ${firstSeen.get(identity)}) — YAML mappings require unique keys, and GitHub Actions rejects the whole workflow when one repeats`,
           );
         }
-        firstSeen.set(key, lineOf(item.key));
+        firstSeen.set(identity, lineOf(item.key));
       }
     }
     for (const item of node.items) {
@@ -184,16 +206,6 @@ function refuseUnsupportedNodes(node, source, lineCounter, seen) {
   if (YAML.isSeq(node)) {
     for (const item of node.items) refuseUnsupportedNodes(item, source, lineCounter, seen);
   }
-}
-
-/**
- * Resolves the `yaml` package, preferring a local install and falling back to the copy that
- * `functions/` already has (it is a transitive dependency of `firebase-tools`, which the emulator jobs
- * install). The fallback exists so the guard's own tests run in a checkout where only `functions/`
- * has been installed; CI installs the root package, so the pinned version is the one normally used.
- */
-function resolveYaml() {
-  return YAML;
 }
 
 /**
@@ -291,10 +303,46 @@ export function parseWorkflow(text, source = "<workflow>") {
     if (body === null || typeof body !== "object" || Array.isArray(body)) {
       throw new WorkflowParseError(source, lineOfKey(jobsNode, id), `job '${id}' is not a mapping`);
     }
+    const jobLine = lineOfKey(jobsNode, id);
     checkKeys(body, JOB_KEYS, `job '${id}'`, jobNode);
     checkKeys(body.env, FREE_FORM, `job '${id}' env`, null);
     checkKeys(typeof body.environment === "string" ? {} : body.environment, new Set(["name", "url"]), `job '${id}' environment`, null);
     checkKeys(body.concurrency, new Set(["group", "cancel-in-progress"]), `job '${id}' concurrency`, null);
+
+    // --- `container:` ---------------------------------------------------------------------------
+    // A bare string (`container: node:18`) is the documented short form and carries no keys to check.
+    // The mapping form is validated against CONTAINER_KEYS; `credentials` is an open {username,
+    // password} map, and `env`/`ports`/`volumes`/`options` are free-form values.
+    const container = body.container;
+    if (container !== undefined && container !== null && typeof container !== "string") {
+      if (typeof container !== "object" || Array.isArray(container)) {
+        throw new WorkflowParseError(source, lineOfKey(jobNode, "container") ?? jobLine, `job '${id}' has a \`container:\` value that is neither an image name nor a mapping`);
+      }
+      checkKeys(container, CONTAINER_KEYS, `job '${id}' container`, null);
+      checkKeys(container.credentials, new Set(["username", "password"]), `job '${id}' container credentials`, null);
+      checkKeys(container.env, FREE_FORM, `job '${id}' container env`, null);
+    }
+
+    // --- `services:` ----------------------------------------------------------------------------
+    // A mapping of service id -> definition. Each definition is a mapping with SERVICE_KEYS; `image`
+    // is the only required field, and a service without one can never start.
+    const services = body.services;
+    if (services !== undefined && services !== null) {
+      if (typeof services !== "object" || Array.isArray(services)) {
+        throw new WorkflowParseError(source, lineOfKey(jobNode, "services") ?? jobLine, `job '${id}' has a \`services:\` value that is not a mapping of service definitions`);
+      }
+      for (const [serviceId, definition] of Object.entries(services)) {
+        if (definition === null || typeof definition !== "object" || Array.isArray(definition)) {
+          throw new WorkflowParseError(source, lineOfKey(jobNode, "services") ?? jobLine, `job '${id}' service '${serviceId}' is not a mapping`);
+        }
+        checkKeys(definition, SERVICE_KEYS, `job '${id}' service '${serviceId}'`, null);
+        checkKeys(definition.credentials, new Set(["username", "password"]), `job '${id}' service '${serviceId}' credentials`, null);
+        checkKeys(definition.env, FREE_FORM, `job '${id}' service '${serviceId}' env`, null);
+        if (definition.image === undefined || definition.image === null) {
+          throw new WorkflowParseError(source, lineOfKey(jobNode, "services") ?? jobLine, `job '${id}' service '${serviceId}' has no \`image:\` — a service container cannot start without one`);
+        }
+      }
+    }
 
     if (body.steps !== undefined) {
       if (!Array.isArray(body.steps)) {
@@ -305,6 +353,45 @@ export function parseWorkflow(text, source = "<workflow>") {
           throw new WorkflowParseError(source, lineOfKey(jobNode, "steps") ?? 1, `job '${id}' step ${index + 1} is not a mapping`);
         }
         checkKeys(step, STEP_KEYS, `job '${id}' step ${index + 1}`, null);
+      });
+    }
+
+    // --- Semantic checks (R16-6, review F3) ----------------------------------------------------
+    //
+    // A valid YAML document is not necessarily a valid workflow. These four shapes are rejected by
+    // GitHub Actions and were previously accepted here — false negatives, so an invalid workflow read
+    // as valid. They are checked in the reader (one place) rather than in each guard.
+    //
+    // The bounds matter: `check_workflow_structure` already catches a dead step and a job with no
+    // work at all, but neither it nor anything else caught a missing `runs-on`, a step carrying both
+    // `uses:` and `run:`, or a reusable-workflow call that also declares `runs-on`/`steps`. None of
+    // these can hide a gate — `run:` survives in every case — which is why they are MEDIUM and not
+    // gate-bypass material.
+    const isReusableCall = body.uses !== undefined && body.uses !== null;
+
+    if (isReusableCall) {
+      // A reusable-workflow call runs no steps of its own; `runs-on` is not allowed alongside `uses`.
+      if (body["runs-on"] !== undefined) {
+        throw new WorkflowParseError(source, jobLine, `job '${id}' is a reusable-workflow call (\`uses:\`) and cannot also set \`runs-on:\``);
+      }
+      if (body.steps !== undefined) {
+        throw new WorkflowParseError(source, jobLine, `job '${id}' is a reusable-workflow call (\`uses:\`) and cannot also define \`steps:\``);
+      }
+    } else if (body["runs-on"] === undefined || body["runs-on"] === null) {
+      // Everything that is not a reusable call must say where it runs.
+      throw new WorkflowParseError(source, jobLine, `job '${id}' has no \`runs-on:\` — a job that is not a reusable-workflow call must declare a runner`);
+    }
+
+    if (Array.isArray(body.steps)) {
+      body.steps.forEach((step, index) => {
+        const hasRun = step.run !== undefined && step.run !== null;
+        const hasUses = step.uses !== undefined && step.uses !== null;
+        if (!hasRun && !hasUses) {
+          throw new WorkflowParseError(source, lineOfKey(jobNode, "steps") ?? jobLine, `job '${id}' step ${index + 1} has neither \`run:\` nor \`uses:\` — it can never do anything`);
+        }
+        if (hasRun && hasUses) {
+          throw new WorkflowParseError(source, lineOfKey(jobNode, "steps") ?? jobLine, `job '${id}' step ${index + 1} has both \`uses:\` and \`run:\` — GitHub Actions runs exactly one of them, so this step means one of two different things`);
+        }
       });
     }
   }
