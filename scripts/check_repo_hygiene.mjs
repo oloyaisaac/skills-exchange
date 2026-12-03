@@ -55,6 +55,11 @@ const KNOWN_ROOT = new Set([
   ".gitignore",
   ".gitattributes",
   ".env.example",
+  // R16-5: the root package is the CI-integrity guards' one runtime dependency (`yaml`, the parser the
+  // workflow reader shares). It is a build/config file like the Gradle and Firebase ones above, not a
+  // stray artefact — and its lockfile is what makes the parser version reviewable.
+  "package.json",
+  "package-lock.json",
 ]);
 
 export function strayRootFiles(paths) {

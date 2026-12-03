@@ -19,10 +19,23 @@
  *
  * It deliberately reads the *workflows*, not a list: a guard added to `ci.yml` is wired, and a guard
  * referenced from a doc-only mention is not.
+ *
+ * ## R16-4/C1: "invoked" now means "invoked by a step that runs"
+ *
+ * The PR #177 review raised one finding that applied to this guard as much as to the test-registration
+ * guard: a step carrying `if: false` still contains the guard's name, and a name in a disabled step
+ * enforces nothing. The workflow is now parsed (`scripts/lib/workflow_structure.mjs`) and only a
+ * `run:` body of an enabled, blocking step in an enabled job counts as an invocation. A construct the
+ * reader does not implement is a red build, never a guessed pass.
+ *
+ * Direction 3 (every reference resolves) still scans the raw text on purpose: it asks a *file* question
+ * ("is there a script at this path?"), and a reference in a comment is still a reference a reader will
+ * follow.
  */
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseWorkflow, evaluatesToAlways, isNonBlocking } from "./lib/workflow_structure.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -78,8 +91,41 @@ function guardScripts() {
  * `guards` is the list of script paths; `sources` maps a path to its text (for the selftest flag);
  * `exists` answers whether a workflow reference resolves.
  */
-export function auditWiring({ workflowText, guards, sources, exists, selftestFlag }) {
+/**
+ * The `run:` bodies that can actually execute across `workflowTexts`.
+ *
+ * Returns a list of strings rather than one blob so a diagnostic can name the workflow and step, and
+ * so an unreadable workflow is refused instead of being silently dropped — a workflow this guard
+ * cannot read is a workflow whose guards it cannot vouch for.
+ */
+export function liveInvocations(workflowTexts) {
+  const bodies = [];
   const problems = [];
+  for (const { text, source } of workflowTexts) {
+    let workflow;
+    try {
+      workflow = parseWorkflow(text, source);
+    } catch (error) {
+      problems.push(`${source} could not be read structurally — ${error.message}`);
+      continue;
+    }
+    for (const job of Object.values(workflow.jobs)) {
+      if (!evaluatesToAlways(job.if).ok || isNonBlocking(job)) continue;
+      for (const step of job.steps) {
+        if (step.run === undefined) continue;
+        if (!evaluatesToAlways(step.if).ok || isNonBlocking(step)) continue;
+        bodies.push(step.run);
+      }
+    }
+  }
+  return { bodies, problems };
+}
+
+export function auditWiring({ workflowText, liveText, guards, sources, exists, selftestFlag }) {
+  const problems = [];
+  // `liveText` defaults to the raw text so the selftest's hand-written fixtures stay one-liners. The
+  // real caller always passes the parsed version, which is where the C1 property comes from.
+  const invokedText = liveText ?? workflowText;
 
   // Direction 1: every guard is run by some workflow.
   if (guards.length === 0) {
@@ -90,7 +136,7 @@ export function auditWiring({ workflowText, guards, sources, exists, selftestFla
     // Match the basename as a whole token so `check_suite_counts.mjs` cannot satisfy
     // `check_suite_counts_extra.mjs`.
     const invoked = new RegExp(`(^|[\\s/\"'])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "m");
-    if (!invoked.test(workflowText)) {
+    if (!invoked.test(invokedText)) {
       problems.push(
         `${guard} exists but no workflow invokes it. A check the pipeline never runs is a suggestion, ` +
           `and it looks identical to one that is wired up.`
@@ -112,7 +158,7 @@ export function auditWiring({ workflowText, guards, sources, exists, selftestFla
       `${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+${selftestFlag}`,
       "m"
     );
-    if (!invokedWithSelftest.test(workflowText)) {
+    if (!invokedWithSelftest.test(invokedText)) {
       problems.push(
         `${guard} has a ${selftestFlag} but no workflow runs it. The guard is wired up and its own ` +
           `tests are not: nothing has ever shown that it can refuse the thing it exists to refuse.`
@@ -201,14 +247,20 @@ if (IS_SELFTEST) {
 } else {
   let workflowText = "";
   const errors = [];
+  const workflowTexts = [];
 
   for (const workflow of WORKFLOWS) {
     if (!existsSync(join(root, workflow))) {
       errors.push(`${workflow} is missing`);
       continue;
     }
-    workflowText += readFileSync(join(root, workflow), "utf8") + "\n";
+    const text = readFileSync(join(root, workflow), "utf8");
+    workflowText += text + "\n";
+    workflowTexts.push({ text, source: workflow });
   }
+
+  const live = liveInvocations(workflowTexts);
+  errors.push(...live.problems);
 
   if (workflowText === "") {
     errors.push("no workflows were read -- the guard would pass vacuously");
@@ -225,6 +277,7 @@ if (IS_SELFTEST) {
     errors.push(
       ...auditWiring({
         workflowText,
+        liveText: live.bodies.join("\n"),
         guards,
         sources,
         exists: (reference) => existsSync(join(root, reference)),
