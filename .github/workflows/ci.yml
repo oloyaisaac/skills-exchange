@@ -388,6 +388,12 @@ jobs:
       - run: node scripts/check_no_pii_logs.mjs --selftest
       - run: node scripts/check_no_pii_logs.mjs
       - run: node scripts/check_backup_policy.mjs
+      # REM-004: the half of "zero dead files and unused deps" that was never done. Pruned seven
+      # dependencies nothing imports (retrofit, converter-moshi, moshi-kotlin, okhttp,
+      # logging-interceptor, credentials x2, googleid, firebase-ai) and added the check that keeps
+      # them out. Its selftest fails on a dependency with no importer, so the guard is driven.
+      - run: node scripts/check_unused_dependencies.mjs --selftest
+      - run: node scripts/check_unused_dependencies.mjs
       - run: node scripts/check_test_registration.mjs --selftest
       - run: node scripts/check_test_registration.mjs
       # MATCH-015: a race test that awaits in a loop cannot fail; a per-suite report must name what
