@@ -131,7 +131,7 @@ import {
   isDuplicateSos,
   planAdminSosTransition,
 } from "./sosAbuse";
-import { hasAdminClaim, buildAdminAuditRecord } from "./admin";
+import { hasAdminClaim, buildAdminAuditRecord, evaluateAdminAccess } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
 import { isTokenRevoked, REVOKED_MESSAGE } from "./sessionRevocation";
 import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
@@ -4962,28 +4962,6 @@ export const exportMyData = functions.runWith(callable()).https.onCall(async (_d
 // =====================================================================================
 // REM-023: server-verified operator access.
 // =====================================================================================
-
-/**
- * REM-023: the decision half of `getAdminAccess`, exported so it can be tested.
- *
- * Same reason as `dispatchSosIncident`: an `.onCall` handler takes a runtime context that no unit
- * test can fabricate honestly, and this was the one security-relevant callable in the backend with
- * NO test at all — the function it delegates to (`hasAdminClaim`) is tested, but the wrapper that
- * decides between "unauthenticated" and "here is your answer" was not, and that wrapper is what the
- * client's entire operator gate trusts.
- *
- * Returns the answer rather than throwing, so the caller maps it to HttpsError and a test can assert
- * on a value instead of on a thrown runtime error.
- */
-export function evaluateAdminAccess(context: { auth?: { token?: unknown } } | null | undefined):
-  | { ok: true; admin: boolean }
-  | { ok: false; code: "unauthenticated"; message: string } {
-  if (!context || !context.auth) {
-    return { ok: false, code: "unauthenticated", message: "Sign in to check operator access" };
-  }
-  // Deliberately returns only the boolean: the client needs a gate, not a claims dump.
-  return { ok: true, admin: hasAdminClaim(context.auth.token) };
-}
 
 export const getAdminAccess = functions.runWith(callable()).https.onCall(async (_data, context) => {
   const decision = evaluateAdminAccess(context);

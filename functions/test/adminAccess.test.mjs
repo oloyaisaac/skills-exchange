@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { evaluateAdminAccess } from "../lib/index.js";
+import { evaluateAdminAccess } from "../lib/admin.js";
 
 /**
  * REM-023: the server-verified operator gate.
