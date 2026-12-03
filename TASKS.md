@@ -664,7 +664,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-065 | HIGH | R11 | Add coverage and critical-path E2E | REM-064 | IN_PROGRESS |
 | REM-067 | HIGH | R15 | Replace unverifiable build claims | REM-001; REM-002 | DONE |
 | REM-068 | HIGH | R15 | Reconcile PRD status with evidence | REM-067 | DONE |
-| REM-004 | MEDIUM | R01 | Remove dead code and duplicate configuration | REM-001 | VERIFICATION_PENDING — dead MoMo classes deleted, UI surfaces wired; check_unused_dependencies.mjs added (75 guards, selftest both directions) and it names 9 unused deps in KNOWN_UNUSED; the prune was reverted because removing all 9 at once broke the Android compile and the log was unreadable, so they retire one green build at a time |
+| REM-004 | MEDIUM | R01 | Remove dead code and duplicate configuration | REM-001 | DONE — dead MoMo classes deleted, UI surfaces wired, one manifest; TEN unused dependencies pruned in three bisect steps (firebase-ai, credentials trio, retrofit cluster) and guarded by check_unused_dependencies.mjs (75 guards, selftest both directions) |
 | REM-008 | MEDIUM | R14 | Remediate vulnerable and mismatched dependencies | REM-002 | IN_PROGRESS |
 | REM-009 | MEDIUM | R03 | Add predeploy, staging and rollback | REM-002; REM-005 | IN_PROGRESS |
 | REM-018 | MEDIUM | R07 | Persist abuse reports for moderators | REM-010; REM-023 | DONE |
