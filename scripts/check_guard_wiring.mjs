@@ -121,6 +121,46 @@ export function liveInvocations(workflowTexts) {
   return { bodies, problems };
 }
 
+/**
+ * Splits shell text into individual commands.
+ *
+ * Command position is what separates "this ran" from "this was printed", and that is a parsing
+ * question — one regex cannot do it. Segments are cut on `&&`, `||`, `;`, `|`, and after `then`/`do`/
+ * `else`, then each is trimmed of leading `VAR=value` assignments, which are not the command.
+ */
+function commandsIn(text) {
+  return text
+    // Newline is the primary separator: a `run: |` block is one command per line, and leaving it out
+    // made an entire job's steps parse as a single segment.
+    .split(/&&|\|\||[;|]|\bthen\b|\bdo\b|\belse\b|\n/)
+    .map((segment) =>
+      segment
+        // A trailing shell comment is not part of the command. `node x.mjs # --flag` must not read as
+        // running the guard with that flag. (Quoted `#` inside arguments is rare in this repo's
+        // workflows and would only make the check stricter, never more permissive.)
+        .replace(/(^|\s)#.*$/, "")
+        .trim()
+        .replace(/^(?:[A-Za-z_][\w]*=[^\s]*\s+)*/, "")
+        .trim(),
+    )
+    .filter(Boolean);
+}
+
+/** True when one command runs `node` with the given script as an argument. */
+function runsScript(text, scriptName) {
+  return commandsIn(text).some((cmd) => /^node\s/.test(cmd) && cmd.includes(scriptName));
+}
+
+/** True when one command runs `node <script>` and carries `flag` as its own argument. */
+function runsWithFlag(text, scriptName, flag) {
+  return commandsIn(text).some(
+    (cmd) =>
+      /^node\s/.test(cmd) &&
+      cmd.includes(scriptName) &&
+      cmd.split(/\s+/).includes(flag),
+  );
+}
+
 export function auditWiring({ workflowText, liveText, guards, sources, exists, selftestFlag }) {
   const problems = [];
   // `liveText` defaults to the raw text so the selftest's hand-written fixtures stay one-liners. The
@@ -135,8 +175,10 @@ export function auditWiring({ workflowText, liveText, guards, sources, exists, s
     const name = guard.split("/").pop();
     // Match the basename as a whole token so `check_suite_counts.mjs` cannot satisfy
     // `check_suite_counts_extra.mjs`.
-    const invoked = new RegExp(`(^|[\\s/\"'])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "m");
-    if (!invoked.test(invokedText)) {
+    // R16-6 (post-merge): the guard must actually RUN. The previous pattern matched the basename
+    // anywhere in the text, so `echo node scripts/check_x.mjs` counted as wired while the guard never
+    // ran -- the same failure mode as F1, a protection that looks present and does nothing.
+    if (!runsScript(invokedText, name)) {
       problems.push(
         `${guard} exists but no workflow invokes it. A check the pipeline never runs is a suggestion, ` +
           `and it looks identical to one that is wired up.`
@@ -162,9 +204,12 @@ export function auditWiring({ workflowText, liveText, guards, sources, exists, s
     if (!declared) continue;
     const flag = declared[1];
     const name = guard.split("/").pop();
-    const escapes = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const withFlag = new RegExp(`${escapes}\\s+${flag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
-    if (!withFlag.test(invokedText)) {
+    // The flag must be an argument of the SAME command that runs the guard. Two earlier versions were
+    // wrong in opposite directions: matching anything later on the line let
+    // `node scripts/x.mjs; echo --require-differential` pass (guard runs unflagged, flag only printed),
+    // and anchoring the whole line then rejected legitimate `npm ci && node …` and `NODE_OPTIONS=x node …`.
+    // Command position is a parsing question, so parse instead of guessing with one regex.
+    if (!runsWithFlag(invokedText, name, flag)) {
       problems.push(
         `${guard} declares REQUIRED-FLAG ${flag} but no workflow invokes it with that flag. The guard ` +
           `would run in its permissive mode, which looks identical to a wired-up, strict check.`,
@@ -182,11 +227,10 @@ export function auditWiring({ workflowText, liveText, guards, sources, exists, s
   for (const guard of guards) {
     const name = guard.split("/").pop();
     if (!(sources[guard] ?? "").includes(selftestFlag)) continue;
-    const invokedWithSelftest = new RegExp(
-      `${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+${selftestFlag}`,
-      "m"
-    );
-    if (!invokedWithSelftest.test(invokedText)) {
+    // Same rule as directions 1 and 1b: the selftest has to have RUN. `echo node scripts/x.mjs
+    // --selftest` satisfied the old basename match while the fixtures never ran -- the precise failure
+    // ("shown to fail") this direction exists to prove.
+    if (!runsWithFlag(invokedText, name, selftestFlag)) {
       problems.push(
         `${guard} has a ${selftestFlag} but no workflow runs it. The guard is wired up and its own ` +
           `tests are not: nothing has ever shown that it can refuse the thing it exists to refuse.`
@@ -270,6 +314,64 @@ function selftest() {
     throw new Error("selftest: a guard invoked WITH its required flag was refused");
   }
 
+  // 2d. R16-6: a guard that is only PRINTED is not wired. `echo node scripts/check_a.mjs` reached the
+  //     original basename-anywhere match, so a no-op passed as a wired check -- the F1 failure mode.
+  const printedNotRun = {
+    ...base,
+    workflowText: "echo node scripts/check_a.mjs",
+  };
+  const printed = auditWiring(printedNotRun);
+  if (!printed.some((p) => p.includes("no workflow invokes"))) {
+    throw new Error("selftest: a guard that is only echoed was treated as wired");
+  }
+  const runAfterAnd = {
+    ...base,
+    workflowText: "npm ci && node scripts/check_a.mjs --selftest",
+  };
+  if (auditWiring(runAfterAnd).length !== 0) {
+    throw new Error("selftest: a guard run after `&&` was refused");
+  }
+
+  // 2e. R16-6: direction 2 is about the selftest having RUN, so a printed selftest is not evidence.
+  //     `echo node scripts/check_a.mjs --selftest` passed the old basename match.
+  const printedSelftest = {
+    ...base,
+    workflowText: "echo node scripts/check_a.mjs --selftest",
+  };
+  const ps = auditWiring(printedSelftest);
+  if (!ps.some((p) => p.includes("no workflow runs it"))) {
+    throw new Error("selftest: a guard whose selftest is only echoed was treated as run");
+  }
+
+  // 2f. R16-6: the flag must belong to the command that runs the guard, and the guard must be the
+  //     script `node` runs. Each case below broke one of the earlier regex attempts.
+  const flagShapes = [
+    // must be accepted
+    ["node scripts/check_a.mjs --strict", true],
+    ["NODE_OPTIONS=x node scripts/check_a.mjs --strict", true],
+    ["npm ci && node scripts/check_a.mjs --strict", true],
+    ["npm ci\nnode scripts/check_a.mjs --strict", true],
+    ["npm test | tee l && node scripts/check_a.mjs --strict", true],
+    // must be refused
+    ["echo node scripts/check_a.mjs --strict", false],
+    ["node scripts/check_a.mjs; echo --strict", false],
+    ["node scripts/check_a.mjs && echo --strict", false],
+    ["node scripts/check_a.mjs # --strict", false],
+    ["node scripts/check_a.mjs\nnode other.mjs --strict", false],
+    ["node scripts/check_b.mjs --strict", false],
+  ];
+  for (const [text, expected] of flagShapes) {
+    const fixture = {
+      ...base,
+      sources: { "scripts/check_a.mjs": "// REQUIRED-FLAG: --strict\nprocess.exit(0)" },
+      workflowText: text,
+    };
+    const refused = auditWiring(fixture).some((p) => p.includes("REQUIRED-FLAG"));
+    if (refused === expected) {
+      throw new Error(`selftest: REQUIRED-FLAG handling wrong for ${JSON.stringify(text)}`);
+    }
+  }
+
   // 3. a reference that does not resolve
   const missing = {
     ...base,
@@ -287,7 +389,8 @@ function selftest() {
 
   console.log(
     `check_guard_wiring --selftest: OK (an uninvoked guard, a guard invoked without its declared ` +
-      `REQUIRED-FLAG, a guard whose selftest never runs, a ` +
+      `REQUIRED-FLAG (11 invocation shapes), a guard that is only echoed, a guard whose selftest is ` +
+      `only echoed, a guard whose selftest never runs, a ` +
       `missing reference and an empty scripts/ are each refused)`
   );
 }
