@@ -120,11 +120,14 @@ test.beforeEach(async () => {
     await setDoc(doc(db, "reconciliation_reports", "r1"), { checked: 1 });
     await setDoc(doc(db, "reconciliation_cases", "case1"), { status: "AWAITING_EVIDENCE", openedBy: ADMIN });
     await setDoc(doc(db, "reconciliation_cases", "case1", "evidence_fingerprints", "e1"), { sha256: "a".repeat(64) });
-    // AUDIT-R39: the payload mirrors `FirebaseService.sendChatMessage`, which writes `text` (not
-    // `body`) plus `timestamp` and `jobId`. A seed using a field the app never writes tests a
-    // document shape that does not exist.
+    // AUDIT-R39 / REM-050: the payload must mirror `FirebaseService.sendChatMessage` EXACTLY —
+    // `senderId`, `text`, `timestamp`, `jobId`, and nothing else. This seed used to carry a
+    // `senderName` the client had stopped sending, which made the seed match the rule instead of
+    // the app: the rule demanded that field, the client never wrote it, every real send was denied,
+    // and this file stayed green. A seed that is easier to satisfy than reality hides the bug it
+    // is supposed to catch.
     await setDoc(doc(db, "jobs", JOB, "messages", "m1"), {
-      senderId: OWNER, senderName: "Owner", text: "hi", jobId: JOB, timestamp: 1,
+      senderId: OWNER, text: "hi", jobId: JOB, timestamp: 1,
     });
     // AUDIT-R35: these four collections carried real access rules and appeared in no test at all.
     await setDoc(doc(db, "disputes", "d1"), {
@@ -517,10 +520,51 @@ test("the MoMo ledger cannot be written by a client", async () => {
   await assertFails(updateDoc(doc(db, "momo_transactions", "t1"), { amountUgx: 1 }));
 });
 
+test("a chat message using the payload the app actually sends is accepted", async () => {
+  // REM-050 regression. `FirebaseService.sendChatMessage` writes exactly these four fields.
+  // The rule previously required a fifth (`senderName`) that no build had sent since R39, so the
+  // real client was denied while this suite passed on a seed that supplied it. This test is the
+  // one that ties the rule to the client: if either side drifts again, it fails here.
+  const db = as(OWNER, freshAuth());
+  await assertSucceeds(
+    setDoc(doc(db, "jobs", JOB, "messages", "real_payload"), {
+      senderId: OWNER, text: "see you at the gate", jobId: JOB, timestamp: 2,
+    })
+  );
+  const worker = as(WORKER, freshAuth());
+  await assertSucceeds(
+    setDoc(doc(worker, "jobs", JOB, "messages", "real_payload_worker"), {
+      senderId: WORKER, text: "on my way", jobId: JOB, timestamp: 3,
+    })
+  );
+});
+
+test("a chat message still needs an author, a body and a matching job", async () => {
+  // Dropping the stale `senderName` requirement must not have loosened the rule into
+  // "any document a participant writes". Each field below is load-bearing for attribution.
+  const db = as(OWNER, freshAuth());
+  // no author
+  await assertFails(setDoc(doc(db, "jobs", JOB, "messages", "no_author"), {
+    text: "x", jobId: JOB, timestamp: 4,
+  }));
+  // no body
+  await assertFails(setDoc(doc(db, "jobs", JOB, "messages", "no_body"), {
+    senderId: OWNER, jobId: JOB, timestamp: 5,
+  }));
+  // body is not a string
+  await assertFails(setDoc(doc(db, "jobs", JOB, "messages", "bad_body"), {
+    senderId: OWNER, text: 42, jobId: JOB, timestamp: 6,
+  }));
+  // jobId disagrees with the path
+  await assertFails(setDoc(doc(db, "jobs", JOB, "messages", "wrong_job"), {
+    senderId: OWNER, text: "x", jobId: JOB_LIVE, timestamp: 7,
+  }));
+});
+
 test("a chat message cannot be posted as another account", async () => {
   const db = as(STRANGER, freshAuth());
   await assertFails(
-    setDoc(doc(db, "jobs", JOB, "messages", "forged"), { senderId: OWNER, senderName: "Owner", text: "x" })
+    setDoc(doc(db, "jobs", JOB, "messages", "forged"), { senderId: OWNER, text: "x", jobId: JOB, timestamp: 1 })
   );
 });
 

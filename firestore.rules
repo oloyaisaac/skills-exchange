@@ -779,9 +779,17 @@ service cloud.firestore {
             resource.data.senderId == request.auth.uid ||
             isJobParticipant(jobId)
           ));
+        // AUDIT-R39 follow-up (REM-050): this used to also require
+        // `request.resource.data.senderName is string`. The client stopped writing `senderName`
+        // when R39 moved authorship to `senderId`, so for every build since then a real send wrote
+        // exactly four fields and this rule denied all four: chat was silently dead, and the rules
+        // tests kept passing because their seed copied the OLD payload. The author's display name is
+        // resolved from their profile at render time, so the server has no reason to demand a
+        // denormalized copy of it. What is required is exactly what makes a message attributable:
+        // an author bound to the caller, a body, and a job that both caller and document agree on.
         allow create: if isAuthenticated() &&
           request.resource.data.senderId == request.auth.uid &&
-          request.resource.data.senderName is string &&
+          request.resource.data.text is string &&
           request.resource.data.jobId == jobId &&
           isJobParticipant(jobId);
         // AUDIT-R39: `update` used to be granted to the author with only `senderId` pinned, so

@@ -220,8 +220,8 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 120" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 110" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 122" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 112" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
@@ -337,6 +337,10 @@ jobs:
       # REM-052: a coroutine scope nobody can cancel outlives the component that made it.
       - run: node scripts/check_coroutine_scopes.mjs --selftest
       - run: node scripts/check_coroutine_scopes.mjs
+
+      # REM-050: the chat create rule and the client's send payload must name the same fields.
+      - run: node scripts/check_chat_create_contract.mjs --selftest
+      - run: node scripts/check_chat_create_contract.mjs
       # AUDIT-R19: the create/update privileged-field guards in firestore.rules must not drift.
       - run: node scripts/check_rules_field_parity.mjs
       # AUDIT-R19: payout fields the server reads must have a writer somewhere.
