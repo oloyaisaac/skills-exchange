@@ -5,12 +5,16 @@ from the UI. Every claim names the file that decides it.
 
 ## 1. The five upload functions
 
-All are in `app/src/main/java/com/example/data/remote/FirebaseService.kt`.
+Four are in `app/src/main/java/com/example/data/remote/FirebaseService.kt`. `uploadJobPostPhoto` is
+declared there and delegates to `JobProofPhotoUploader.upload`, and the bounded read all of them use
+is `BoundedImageRead` — both split out under SEC-008 because `FirebaseService` is over the 800-line
+budget. The delegation matters for reading this table: the size, type and auth checks for that row
+are in `JobProofPhotoUploader`, not in the file that declares the function.
 
 | Function | Path written | Size/type check | Auth check | Call sites |
 |---|---|---|---|---|
 | `uploadProfilePhoto` | `avatars/{uid}/…` | `image/*`, ≤ 10 MB, bounded read | uid present **and** `uid == userId` | 1 (reachable) |
-| `uploadJobPostPhoto` | `jobs/{jobId}/initial_photos/…` | `image/*`, ≤ 10 MB, bounded read | signed-in user | 1 (reachable) |
+| `uploadJobPostPhoto` | `jobs/{jobId}/{slot}/…` where slot is `initial_photos`, `before_proof` or `after_proof` (`ProofPhotoPaths`) | `image/*`, ≤ 10 MB, bounded read | signed-in user; `firestore.rules` additionally requires the job document to make them a participant | 3 (reachable): posting photos, and before/after ground proof |
 | `uploadGuarantorPhoto` | `users/{uid}/guarantors/…` | slot name must be a known photo slot | uid present **and** `uid == workerId` (**added in R39**) | 1 (reachable via guarantor filing) |
 | `uploadQualificationEvidence` | `users/{uid}/certificates/…` | `fileBytes` required for a certificate | uid from `FirebaseAuth` in the caller | 1, **itself unreachable** (§3) |
 | `uploadKycDocument` | `users/{uid}/kyc/…` | doc type non-blank | uid present **and** `uid == userId` (**added in R39**) | **0 — dead code** |
@@ -93,6 +97,21 @@ appears after a `readBytes()` in the same function is the defect, whatever numbe
 return a `ref.path` without a put call on that reference; the sheet must pass the certificate bytes;
 and every upload must check an authenticated uid, with the guarantor one binding it to the worker.
 Each assertion was run against the pre-fix source and confirmed to fail there.
+
+### 2.5 Ground proof had no path of its own, and its upload could not succeed (SEC-008)
+
+`uploadJobPostPhoto` took one implicit destination, `jobs/{jobId}/initial_photos/`. Ground proof —
+the before/after photographs a resident is shown when deciding whether to release escrow — had
+nowhere to go, so the sheet did not upload anything at all: it assigned the literal string
+`"img_after_repair"` to the job row and reported it to the caller as an uploaded URL. The destination
+is now a parameter with a named constant per slot (`ProofPhotoPaths`), and a URL can only come from
+Storage.
+
+The ordering defect is recorded here because it is an upload-path fact rather than a rules one:
+`addJobPost` uploaded **before** the job document existed, and `storage.rules` authorizes the job
+folder by **reading that document** (`isJobParticipant`). Every attachment was therefore refused by
+a rule evaluating correctly, and the caller dropped the null URL without a word. Uploads now run
+after the mirror, in `ProofPhotoRecorder`.
 
 The behaviour itself — that a file lands and is readable by the right people — is an emulator or
 device question. `storage.rules` is checked structurally by `rules-test/storage.rules.check.mjs`

@@ -251,8 +251,8 @@ Independent review programme defined after a repository assessment found the com
 
 | ID | Priority | Title | Status | Notes |
 |---|---|---|---|---|
-| STAB-001 | P0 | Fix Robolectric unit test assertion mismatch | âœ… Completed | Code verified correct â€” asserts "Skills Exchange" |
-| STAB-002 | P0 | Fix GreetingScreenshotTest theme and composable imports | âœ… Completed | Code verified correct â€” uses SkillsExchangeTheme |
+| STAB-001 | P0 | Fix Robolectric unit test assertion mismatch | âœ… Completed | Executed: 1 test, 0 failures (CI XML) |
+| STAB-002 | P0 | Fix GreetingScreenshotTest theme and composable imports | âœ… Completed | Executed: 1 test, 0 failures (CI XML) |
 | STAB-003 | P3 | Establish automated test verification script | âœ… Completed | `./gradlew test` passed with BUILD SUCCESSFUL using D:-hosted Gradle/Robolectric temp directories |
 
 ---
