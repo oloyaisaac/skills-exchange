@@ -1,3 +1,42 @@
+## 2026-12-03 (R16) - THE GUARD COULD NOT SEE WHAT IT POLICED
+
+- The PR #176 review found the coverage *architecture* sound but the *guard* blind: `onDisk` was built
+  with a flat `readdirSync`, so the three files in `test/callables/` were invisible to the very check
+  that exists to police them (57 entries, `includes callables? false`). Deleting `test:callables` from
+  `npm test` and from CI left the guard **green** while its message claimed "CI runs every gate".
+
+- **Root cause, generalised:** each guard encoded a *snapshot* of the tree rather than the *invariant*.
+  A flat scan and a hardcoded gate list both describe today's layout; the tree grows a subdirectory or
+  a suite and the description silently stops matching.
+
+- **Ownership was also modelled wrongly.** `npm test` is an umbrella: it runs `test/*.test.mjs` AND
+  `test/callables/*.test.mjs` (58 files, 700 tests), while `test:callables` re-runs those 3 as a
+  focused pinned gate. "Every file is run by exactly one script" is therefore false about the real
+  architecture. Ownership is now **declared** (`owns`/`includes`), never inferred.
+
+- **Nine rules**, all derived from one registry: recursive discovery, ownership, declaration drift,
+  duplication (same basename in two suite dirs), stale globs, phantom files, unknown suites, missing
+  test directory, coverage scope. The CI gate list is derived from the same registry, so a new runner
+  cannot be forgotten, and a renamed script surfaces twice.
+
+- **Negative tests, 23 across three guards** — previously `check_suite_counts` had none at all.
+  Registration 12, suite-counts 5, build-freshness 6, each asserting the *reason*, not just a non-zero
+  exit. An earlier draft passed 12/12 with three cases failing for the wrong reason; the harness caught it.
+
+- **Stale compiled artifacts are now refused locally.** Tests import `lib/*.js`, which is untracked;
+  edit `src/` without `tsc` and you test the previous compile. CI built first, local runs did not.
+  `check_build_freshness` is prefixed to all five test scripts (exit 1 stale / 0 fresh, proved on the
+  real tree) and never rebuilds, so it cannot mask a broken build.
+
+- **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
+  measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
+  **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
+  is 5,378 of 13,175 compiled lines (**40.8 %**), so the gate's number is a statement about the pure
+  cores, never about the backend. The assignment brief transposed branch and function; the header is
+  `line % | branch % | funcs %`.
+
+- Thresholds unchanged 90/80/90, no exclusions, `src/` untouched (`8a58377c…`), refund still BLOCKED.
+
 ## 2026-11-24 (R15c-5) - THE COVERAGE GATE WAS MEASURING THE WRONG THING
 
 - PR #175 turned `main` red: 97.47% -> 60.43%, exit 0 -> 1, with all 700 tests passing. The obvious
