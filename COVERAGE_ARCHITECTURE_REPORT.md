@@ -201,12 +201,15 @@ load-bearing rather than decorative.
 
 ## 13. CI verification (observed, not inferred)
 
-**Commit:** `aa56fbd6405c3808e41942c18f8a7e465f3f3311` · **PR:** [#176](https://github.com/oloyaisaac/skills-exchange/pull/176) · merge state `CLEAN`
+**Commit:** `8b9e4ef71cc0c630a93353d25a752d8414e1ed7b` · **PR:** [#176](https://github.com/oloyaisaac/skills-exchange/pull/176) · merge state `CLEAN`
+
+Green on both commits pushed after the merge: `47149050079` @ `aa56fbd`, and `47149591592` @ `8b9e4ef` (the final commit) with Android `47149598647`.
 
 | Workflow | Run | Result |
 |---|---|---|
-| CI | `47149050079` | **success** (all 8 jobs) |
-| Android build | `47149050171` | **success** (both jobs) |
+| CI | `47149050079` @ `aa56fbd` | **success** (8/8 jobs) |
+| CI | `47149591592` @ `8b9e4ef` | **success** (8/8 jobs) |
+| Android build | `47149050171`, `47149598647` | **success** (both jobs each) |
 
 `Backend build and tests` — the coverage gate — succeeded step by step:
 
