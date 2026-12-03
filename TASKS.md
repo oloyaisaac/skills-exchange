@@ -625,7 +625,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-001 | CRITICAL | R01 | Restore Android compilation | - | DONE — CI compiles the app and runs 779 declared tests on every push; five consecutive green android.yml runs at the time of writing |
 | REM-002 | CRITICAL | R03 | Restore the backend build | - | DONE |
 | REM-010 | CRITICAL | R07 | Close public Firestore reads | - | DONE |
-| REM-022 | CRITICAL | R06 | Make OTP produce a Firebase identity | REM-011; REM-002 | VERIFICATION_PENDING |
+| REM-022 | CRITICAL | R06 | Make OTP produce a Firebase identity | REM-011; REM-002 | DONE |
 | REM-026 | CRITICAL | R08 | Wire escrow release end-to-end | REM-002; REM-022 | IN_PROGRESS |
 | REM-027 | CRITICAL | R08 | Implement refunds | REM-002; REM-026 | IN_PROGRESS |
 | REM-028 | CRITICAL | R08 | Delete the fabricated payout stub | REM-026 | IN_PROGRESS |
