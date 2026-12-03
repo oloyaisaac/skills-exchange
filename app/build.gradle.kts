@@ -267,10 +267,7 @@ dependencies {
   implementation(libs.firebase.storage)
   implementation(libs.firebase.messaging)
   implementation(libs.firebase.functions)
-  implementation(libs.androidx.credentials)
-  implementation(libs.androidx.credentials.play.services)
   implementation("com.google.android.gms:play-services-auth:20.5.0")
-  implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
   // R07-P2-04: App Check providers. Both artifacts ship in every variant: the debug provider is only
   // *installed* when BuildConfig.DEBUG, so release code never attests with it.
