@@ -136,7 +136,10 @@ function selftest() {
     [{ id: "B-5", status: "UNVERIFIED" }, "without a verification_note"],
     [{ id: "B-8", status: "IN_PROGRESS" }, "IN_PROGRESS without a verification_note"],
     [
-      { id: "B-9", status: "DONE", verification_note: "evidence: " + "x".repeat(60) + " PARTIAL, only the table exists" },
+      // PARTIAL only disqualifies where it OPENS the note -- anchored that way because bare PARTIAL
+      // matched real evidence about "a partial counter" and "a partial failure". So the fixture puts it
+      // where a verdict is actually written.
+      { id: "B-9", status: "DONE", verification_note: "evidence: PARTIAL -- the table exists, the screen does not, and here is a long paragraph about it" },
       "disqualifying phrase",
     ],
     [{ id: "B-6", status: "NOT_STARTED" }, null],
