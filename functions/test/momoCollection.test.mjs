@@ -31,7 +31,7 @@ import {
   mapProviderTransactionStatus,
   initiateCollection,
   RETIRED_PLACEHOLDER_MOMO_NUMBER
-} from "../src/momoCollection.ts";
+} from "../lib/momoCollection.js";
 
 /** The placeholder in its normalised MSISDN form, for asserting it is never the payer. */
 const placeholderMsisdnForTest = normalizeMsisdn(RETIRED_PLACEHOLDER_MOMO_NUMBER);

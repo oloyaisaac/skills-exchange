@@ -29,12 +29,12 @@ import {
   FakeFirestore,
   loadBackendWithFakeFirestore,
   rejectionCodes,
-} from "./support/fakeFirestore.mjs";
+} from "../support/fakeFirestore.mjs";
 
 const require = createRequire(import.meta.url);
-const { ninFingerprint } = require("../lib/pii.js");
-const { CONSENT_VERSION } = require("../lib/compliance.js");
-const { phoneKey } = require("../lib/guarantorIntake.js");
+const { ninFingerprint } = require("../../lib/pii.js");
+const { CONSENT_VERSION } = require("../../lib/compliance.js");
+const { phoneKey } = require("../../lib/guarantorIntake.js");
 
 const SALT = "regression-salt-0123456789abcdef";
 const REUSED_NINS = ["NIN-REUSED-0001", "NIN-REUSED-0002"];

@@ -21,7 +21,7 @@ import {
   isSameDistrict,
   DEFAULT_DISTRICT,
   JOB_CURRENCY,
-} from "../src/jobAlertDispatch.ts";
+} from "../lib/jobAlertDispatch.js";
 
 const job = (overrides = {}) => ({
   district: "Kawempe",

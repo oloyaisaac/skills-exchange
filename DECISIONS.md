@@ -1775,3 +1775,27 @@ of states and times. That test is in `matchingDispatchRunner.test.mjs`.
 
 **Cost of the change.** One more function to keep in step; mitigated by the property test. No
 behaviour changes: the same groups are contacted at the same times.
+
+### D-2026-11-24-4 - Coverage measures the pure-core suite; callables are a separate gate
+
+**Context.** A single coverage configuration served two different suites: tests of pure business
+cores, and tests that drive the compiled `lib/index.js` entry point. The entry point requires ~40
+modules, so the second kind pulled its whole import graph into the 90% denominator at whatever
+coverage unrelated tests happened to provide. PR #175 added three such tests and turned the gate red
+(60.43%) while every test passed. Excluding the one file recovered only to 85.99%.
+
+**Decision.** Coverage and callable integration tests are separate responsibilities:
+
+- `test:coverage` measures `test/*.test.mjs` only — the suite where each module is loaded by its own
+  dedicated test, so the number describes the code those tests exercise.
+- Callable suites live in `test/callables/`, run under `test:callables`, and are a pinned gate of
+  their own. They are executed in full; they are simply not measured, because a shared coverage
+  process cannot distinguish "this module is untested" from "this module was loaded as a dependency
+  by a test that targets something else".
+
+**Consequences.** The floors stay at 90/80/90 and mean what they say. `check_test_registration` now
+enforces the accurate rule — coverage measures exactly the pure-core set, every callable suite is
+separately registered, and no test file may exist that no gate runs. `check_suite_counts` pins five
+suites. A module reachable only through the entry point (`index.ts`,
+`collectionReservation.ts`, `confirmationSuccess.ts`, `confirmationUpdate.ts`) is covered by the
+emulator handler suite, which collects no coverage and is not claimed to.

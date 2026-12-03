@@ -661,7 +661,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-056 | HIGH | R12 | Fix typography and add localisation | REM-001 | IN_PROGRESS |
 | REM-059 | HIGH | R13 | Add crash, ANR and performance telemetry | REM-001; REM-007 | IN_PROGRESS |
 | REM-060 | HIGH | R13 | Implement offline replay | REM-001; REM-031 | IN_PROGRESS |
-| REM-065 | HIGH | R11 | Add coverage and critical-path E2E | REM-064 | IN_PROGRESS |
+| REM-065 | HIGH | R11 | Add coverage and critical-path E2E | REM-064 | IN_PROGRESS — backend coverage gate repaired (R15c-5): 98.47/90.49/98.12, floors 90/80/90 unchanged, 700/700, callable suite separate and pinned. Remaining: critical-path E2E and `lib/index.js` coverage. See `COVERAGE_ARCHITECTURE_REPORT.md`. |
 | REM-067 | HIGH | R15 | Replace unverifiable build claims | REM-001; REM-002 | DONE |
 | REM-068 | HIGH | R15 | Reconcile PRD status with evidence | REM-067 | DONE |
 | REM-004 | MEDIUM | R01 | Remove dead code and duplicate configuration | REM-001 | DONE — dead MoMo classes deleted, UI surfaces wired, one manifest; TEN unused dependencies pruned in three bisect steps (firebase-ai, credentials trio, retrofit cluster) and guarded by check_unused_dependencies.mjs (75 guards, selftest both directions) |

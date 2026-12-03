@@ -51,7 +51,7 @@ import {
   readWorkerId,
   resolvePhotoUrlTtlSeconds,
   validateGuarantorReviewInput
-} from "../src/guarantorReview.ts";
+} from "../lib/guarantorReview.js";
 
 const WORKER_ID = "worker-1";
 const ADMIN_UID = "admin-uid-1";

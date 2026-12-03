@@ -1,5 +1,22 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [R15c-5] The coverage gate was measuring the wrong artifact
+
+- **The regression.** `main` went red after #175: coverage 97.47% -> 60.43%, exit 0 -> 1, while all
+  700 tests passed. The failing step was `npm run test:coverage` alone.
+- **Why a config flag was not the fix.** Excluding `lib/index.js` recovered to 85.99% — still below
+  the 90% floor. The entry point is a graph root: one callable test loads ~40 modules into the
+  denominator. Proved by running the same files with and without one `index.js`-loading test:
+  30.26% vs 100.00%.
+- **The older defect underneath.** Coverage measured compiled `lib/*.js` while six suites imported
+  `../src/*.ts`, so those `.js` copies were absent from the report entirely. The old 97.47% was
+  computed over a denominator missing eight modules — it was never a true figure.
+- **The repair.** All tests import the compiled layer; the three callable suites moved to
+  `test/callables/` as their own pinned gate (`test:callables`, 19); `test:coverage` now measures
+  the pure-core suite only. Thresholds unchanged at 90/80/90; no exclusions.
+- **Result.** 98.47% line / 90.49% branch / 98.12% function, exit 0. Regression sensitivity re-proved
+  after the move (5/6, 4/7 and 3/6 tests fail when the original defects are restored).
+
 ### [2026-11-24] [SEC-008] Job photos could never be filed, and the proof on screen was a stock picture
 
 - **The story's three criteria describe `storage.rules`, and the rules were right.** Read is

@@ -80,11 +80,27 @@ const SUITES = [
     // asserts `fail 0` and that the three runs AGREE with each other -- which three runs of an empty
     // suite also satisfy. 403 declarations == 403 executed, so a static count is exact here.
     name: "Backend unit (node:test)",
-    dir: "functions/test",
+    // R15c-5: `npm test` runs the pure-core suite (test/) AND the callables suite
+    // (test/callables/), and CI's flake step pins `npm test`, so this suite counts both
+    // directories. The callables entry below pins its own subset independently.
+    dirs: ["functions/test", "functions/test/callables"],
+    // R15c-5: the pure-core suite is `test/*.test.mjs`. Files under `test/callables/` are a separate
+    // registered suite with their own pin below; `filePattern` is matched against a NON-recursive
+    // readdir, so a subdirectory is never counted here twice.
     filePattern: /\.test\.mjs$/,
     testPattern: /^\s*test\(/gm,
     // The workflow pins the count inside a `for run in 1 2 3` loop, so the filename carries `$run`.
     ciPattern: /grep -qx "# pass (\d+)" "\/tmp\/unit-run-\$run\.log"/,
+  },
+  {
+    // R15c-5: the callable regression suite drives `lib/index.js` and therefore cannot join the
+    // coverage denominator (one entry-point load drags its whole import graph in). It is a gate of
+    // its own, pinned here so an empty run cannot pass either.
+    name: "Backend callables (node:test)",
+    dir: "functions/test/callables",
+    filePattern: /\.test\.mjs$/,
+    testPattern: /^\s*test\(/gm,
+    ciPattern: /grep -qx "# pass (\d+)" "\/tmp\/callables\.log"/,
   },
 ];
 
@@ -124,10 +140,12 @@ function countTests(suite) {
     return (source.match(suite.testPattern) ?? []).length;
   }
   let total = 0;
-  for (const file of readdirSync(join(root, suite.dir))) {
-    if (!suite.filePattern.test(file)) continue;
-    const source = readFileSync(join(root, suite.dir, file), "utf8");
-    total += (source.match(suite.testPattern) ?? []).length;
+  for (const dir of suite.dirs ?? [suite.dir]) {
+    for (const file of readdirSync(join(root, dir))) {
+      if (!suite.filePattern.test(file)) continue;
+      const source = readFileSync(join(root, dir, file), "utf8");
+      total += (source.match(suite.testPattern) ?? []).length;
+    }
   }
   return total;
 }
@@ -136,7 +154,7 @@ const workflow = read(".github/workflows/ci.yml");
 
 if (workflow !== "") {
   for (const suite of SUITES) {
-    const where = suite.sources ? suite.sources.join(", ") : suite.source ?? suite.dir;
+    const where = suite.sources ? suite.sources.join(", ") : suite.source ?? (suite.dirs ?? [suite.dir]).join(" + ");
     // A single-file suite must exist; a directory suite is counted from its contents.
     if (suite.source) {
       const source = read(suite.source);
@@ -212,17 +230,25 @@ const STRATEGY = "docs/qa/TEST_STRATEGY.md";
 try {
   const doc = readFileSync(join(root, STRATEGY), "utf8");
   const rows = [
-    { name: "Backend unit (node:test)", label: "Backend units (pure TypeScript cores)", row: /Backend units \(pure TypeScript cores\)[^\n]*?\*\*(\d+)\*\*/ },
+    // R15c-5: the coverage floor measures the pure-core files only, so this row is scoped to
+    // `functions/test` rather than the whole `npm test` suite.
+    { name: "Backend unit (node:test)", label: "Backend coverage floor", row: /Backend coverage floor[^\n]*?\*\*(\d+)\*\*/, from: "functions/test" },
     { name: "Backend handlers (emulator)", label: "Callable handlers", row: /Callable handlers[^\n]*?\*\*(\d+)\*\*/ },
     { name: "Firestore rules (emulator)", label: "Firestore rules (emulator)", row: /Firestore rules \(emulator\)[^\n]*?\*\*(\d+)\*\*/ },
   ];
-  for (const { name, label, row } of rows) {
+  for (const { name, label, row, from } of rows) {
     const suite = SUITES.find((s) => s.name === name);
-    if (!suite) continue;
+    if (!suite) {
+      errors.push(`${STRATEGY}: the "${label}" row is checked against a suite named "${name}", which does not exist -- the check would pass without checking anything`);
+      continue;
+    }
+    // A row may describe a SUBSET of a suite (R15c-5: the coverage floor measures the pure-core
+    // files only, while `npm test` runs those plus the callables). `from` counts just that subset.
+    const scoped = from ? { ...suite, dirs: [from], dir: from } : suite;
     // The row states what the run PRINTS, which includes skipped tests, so it is the same number
     // CI's `# tests` pin uses. A doc that said 105 for a suite printing 111 would be describing a
     // run that does not exist.
-    const actual = countTests(suite) +
+    const actual = countTests(scoped) +
       (suite.skippedSource ? (read(suite.skippedSource).match(suite.testPattern) ?? []).length : 0);
     const quoted = row.exec(doc);
     if (!quoted) {

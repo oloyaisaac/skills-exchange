@@ -82,7 +82,21 @@ jobs:
       # R11-P2-05: measured coverage with a floor. Node's own test-coverage thresholds fail the step
       # when line/branch/function coverage drops below the floor, so "we have tests" is a number the
       # pipeline checks rather than a claim in a document.
+      #
+      # R15c-5: this measures `test/*.test.mjs` ONLY -- the pure-core suite, where every module is
+      # loaded by its own dedicated test. It deliberately does NOT include `test/callables/`: those
+      # drive `lib/index.js`, and one run that loads the entry point pulls its entire import graph
+      # into the denominator at whatever coverage unrelated tests happen to give it. That is exactly
+      # how PR #175 turned this gate red (97.47% -> 60.43%) without a single test failing.
       - run: npm run test:coverage
+      # The callables suite is a gate of its own, not a casualty of the coverage denominator: it is
+      # executed here, in full, and its count is pinned so an empty run cannot pass.
+      - name: Callable regression suite (guarantor reuse, review queue, safety metrics)
+        run: |
+          set -o pipefail
+          npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
+          grep -qx "# fail 0" /tmp/callables.log
+          grep -qx "# pass 19" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)
