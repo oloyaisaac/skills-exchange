@@ -262,7 +262,7 @@ Independent review programme defined after a repository assessment found the com
 | ID | Priority | Title | Status | Notes |
 |---|---|---|---|---|
 | SEC-001 | P0 | Harden Firestore security rules for provider and KYC collections | âœ… Completed | Executed: non-owner writes denied, own-catalogue writes allowed |
-| SEC-002 | P0 | Add HMAC signature verification to MoMo webhook Cloud Function | âœ… Completed | Implemented in functions/src/index.ts |
+| SEC-002 | P0 | Add HMAC signature verification to MoMo webhook Cloud Function | âœ… Completed | Executed: 401 on bad secret (mutated), escrow lock on valid |
 | SEC-003 | P0 | Configure Firebase Storage security rules for private KYC documents | âš ï¸ Verification pending | Rule correct + 4 new gated tests; 403 status unobservable here |
 
 ---
