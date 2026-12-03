@@ -2192,8 +2192,12 @@ class SkillsExchangeRepository(
                 materialsSubtotal = 0.0,
                 platformFee = 41625.0,
                 grandTotal = 457875.0,
-                beforePhotoUrl = "img_before_leak",
-                afterPhotoUrl = "img_after_repair",
+                // SEC-008: seeded jobs carry NO proof. These fields used to hold the names of two
+                // drawables bundled in the APK, which put a stock picture where the evidence a
+                // resident releases escrow against belongs -- in demo data. Absent is the honest
+                // state, and the proof section renders it as absent rather than substituting art.
+                beforePhotoUrl = null,
+                afterPhotoUrl = null,
                 paymentChannel = "MTN_MOMO",
                 // Demo data. Not a live resident's number: sample numbers use the 700 000 xxx range
                 // reserved for examples, so a seeded job can never point a payment at a real person.
@@ -2277,8 +2281,12 @@ class SkillsExchangeRepository(
                 materialsSubtotal = 0.0,
                 platformFee = 60125.0,
                 grandTotal = 661375.0,
-                beforePhotoUrl = "img_before_leak",
-                afterPhotoUrl = "img_after_repair",
+                // SEC-008: seeded jobs carry NO proof. These fields used to hold the names of two
+                // drawables bundled in the APK, which put a stock picture where the evidence a
+                // resident releases escrow against belongs -- in demo data. Absent is the honest
+                // state, and the proof section renders it as absent rather than substituting art.
+                beforePhotoUrl = null,
+                afterPhotoUrl = null,
                 paymentChannel = "MTN_MOMO",
                 momoPhoneNumber = "+256 788 112 009",
                 escrowStatus = "PROOF_SUBMITTED"
