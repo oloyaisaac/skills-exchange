@@ -15,6 +15,8 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
@@ -22,6 +24,25 @@ import kotlinx.coroutines.launch
  * Handles push notifications for the Skills Exchange app.
  */
 class SkillsExchangeMessagingService : FirebaseMessagingService() {
+
+    /**
+     * REM-052: this service's OWN scope, and the reason it is not the ad-hoc-scope defect.
+     *
+     * `onNewToken` is a callback with no caller to inherit a scope from, and the work it starts must
+     * outlive the callback -- so some scope has to exist. The defect was never "a service has a
+     * scope"; it was a scope declared in a singleton that nothing could ever cancel, so work
+     * launched into it outlived the component that started it and survived sign-out mid-flight.
+     *
+     * This one is owned AND ended: `onDestroy` cancels it. That is the whole difference, and it is
+     * what `cancellation propagates` means for a component with a lifecycle.
+     */
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onDestroy() {
+        // Nothing launched here should outlive the service.
+        serviceScope.cancel()
+        super.onDestroy()
+    }
 
     companion object {
         private const val TAG = "FCMService"
@@ -58,7 +79,7 @@ class SkillsExchangeMessagingService : FirebaseMessagingService() {
         // R05-P2-02: the token is a device credential — never log it. It goes to the backend,
         // which stores it under the authenticated uid.
         Log.d(TAG, "FCM token refreshed; registering ${PushTokenRegistrar.redacted(token)}")
-        PushTokenRegistrar.registerInBackground(token)
+        PushTokenRegistrar.registerInBackground(token, serviceScope)
     }
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
