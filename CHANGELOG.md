@@ -1,5 +1,39 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [SEC-008] Job photos could never be filed, and the proof on screen was a stock picture
+
+- **The story's three criteria describe `storage.rules`, and the rules were right.** Read is
+  `isAuthenticated() && (isAdmin() || isJobParticipant(jobId))`; create adds a 10 MB and image
+  content-type limit; `update: if false`; `delete: if isAdmin()`. Checking cost five minutes. The
+  feature behind them did not exist.
+- **No photo could ever reach those rules.** `addJobPost` uploaded *before* the job document was
+  written, and `isJobParticipant` *reads that document* — so the predicate was false for every
+  upload, every attachment was refused, and the loop dropped the null URL without a word. The order
+  is the defect, and it is now stated once, in `ProofPhotoRecorder`: refuse unless the job accepts
+  proof, upload, then record the URL Storage issued.
+- **The screen showed a bundled drawable instead.** `job.beforePhotoUrl ?: "img_before_leak"` meant
+  a job with no proof displayed the same stock picture of a leaking pipe, labelled `BEFORE JOB.
+  This is the evidence a resident is asked to release escrow against.
+- **The "after" card recorded evidence nobody captured.** It had no picker: tapping it assigned the
+  literal `"img_after_repair"` and passed it to `onUpdatePhotos` as an uploaded URL, and the submit
+  gate read that same local — so the button opened on a tap. `onUpdatePhotos` took two
+  caller-supplied strings and is deleted, not fixed; a URL now comes from `putBytes`/`downloadUrl`
+  or not at all.
+- **Two server gaps would have failed a real upload anyway.** `firestore.rules` had no update branch
+  that leaves `status` unchanged while touching a proof column, and `syncJobToFirestore` never sent
+  `beforePhotoUrl`/`afterPhotoUrl`. Both are fixed and both are **executed**: four new emulator tests
+  run the branches (participant may file, stranger may not; filing cannot smuggle a status, money or
+  assignment change; no proof on an unstarted job; posting photos stay owner-only while open).
+- **The test was checked against the broken code first.** All three assertions describing the defect
+  fail on the pre-fix source; a test that passes on the bug proves nothing.
+- **NOT verified, and the note says so.** The Storage rules themselves remain unexecutable here — the
+  emulator 400s every upload with an empty body (REM-014) — so `storage.rules.test.mjs` stays gated at
+  six tests. The pipeline is proven; the end-to-end upload has never run against a real bucket.
+- **Ten files were already over the 800-line budget**, and the size guard refuses a registered file
+  that grows. The new logic landed in nine new files (`ProofPhotoPaths`, `JobProofPhotoUploader`,
+  `BoundedImageRead`, `ProofPhotoPolicy`, `ProofPhotoRecorder`, `ProofPhotoSection`, `ProofPhotoCapture`,
+  `ProofPhotoUploads`, `JobProofPhotoDao`); none of the registered eleven grew.
+
 ### [2026-11-24] [REM-014] Storage rules: a real suite, and the emulator that will not accept uploads
 
 - **The story asked for Storage emulator tests. There could not be any**, because
