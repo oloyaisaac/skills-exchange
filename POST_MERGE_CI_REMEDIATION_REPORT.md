@@ -235,6 +235,7 @@ Tests **B47–B49**. Distinct keys in the same map still parse.
 
 ---
 
+<<<<<<< HEAD
 ## 5b. F8 — INFORMATIONAL — the reader died with a raw stack trace
 
 Only the `documentation` job installs root dependencies, but `supply-chain`, `secret-scan` and
@@ -283,6 +284,8 @@ reports 640 and fails on `fuzzy@0.1.3`; that is the sandbox-contamination case f
 are **deliberately left as written**: the review is the defect record for a specific commit, and editing
 it to match the fixed code would destroy the evidence of what was found.
 
+=======
+>>>>>>> origin/main
 ## 6. F6 — LOW — corrections to `CI_INTEGRITY_HARDENING_REPORT.md`
 
 Four claims corrected in place, each marked `CORRECTION (post-merge, …)` and left visible rather than
@@ -343,6 +346,7 @@ refused; one invoked with it is accepted). Proven by deleting the flag from `ci.
 
 ---
 
+<<<<<<< HEAD
 ## 8b. Found during the second self-audit — "wired" accepted a no-op
 
 Chasing whether the new `REQUIRED-FLAG` direction could be satisfied by printing rather than running, I
@@ -379,6 +383,8 @@ Selftest extended with the echo case and the `&&` form. This is a pre-existing d
 by the remediation — but it was materially weakening the protection §8 added, so it is fixed here rather
 than noted and left.
 
+=======
+>>>>>>> origin/main
 ## 9. Regression and integration verification
 
 All commands run in this environment. Nothing below is copied from a previous report.
@@ -428,12 +434,19 @@ duplicate keys inside `container` are **all still refused**.
 |---|---|
 | `scripts/lib/workflow_structure.mjs` | +`container`/`services` with structure validation; four semantic checks (F3); non-string duplicate keys (F5); dead code and unused imports removed (F4) |
 | `scripts/check_ci_integrity.mjs` | root-first reference resolution (F1); `--require-differential`; `REQUIRED-FLAG` declaration; 20 new assertions (A20–A25, B36–B49) |
+<<<<<<< HEAD
 | `scripts/check_guard_wiring.mjs` | declared `REQUIRED-FLAG` must be present at the call site; command-position matching so a printed command is not "wired"; selftest cases |
+=======
+| `scripts/check_guard_wiring.mjs` | new direction: declared `REQUIRED-FLAG` must be present at the call site; selftest cases |
+>>>>>>> origin/main
 | `scripts/check_workflow_structure.mjs` | selftest fixtures updated for the now-required `runs-on:`; container/services and semantic cases (13b–13e); dead-branch comment |
 | `.github/workflows/ci.yml` | invokes the suite with `--require-differential`, with rationale |
 | `CI_INTEGRITY_HARDENING_REPORT.md` | four corrections + evidence-layer preamble |
 | `docs/DOCUMENT_MAP.md` | registers `PR_178_INDEPENDENT_FINAL_REVIEW.md` and this report |
+<<<<<<< HEAD
 | `docs/qa/TEST_STRATEGY.md`, `verification/reports/VERIFICATION_01.md` | supply-chain component count corrected 234 → **238** (see §5c) |
+=======
+>>>>>>> origin/main
 
 **Preserved, verified byte-identical to `main`:** `prd.json` (`e9e32993…`), `requirement_file.md`
 (`2296066a…`), all of `functions/`, and every existing test file.
@@ -468,12 +481,18 @@ checks *pass* (verified), checks are *required* (not evidenced), checks are *imp
 | Four additional schema findings resolved | **done** — B42–B46 |
 | Dead code and misleading comments removed | **done** — plus one unreachable branch kept and documented |
 | Gate-bypass protections still effective | **done** — 7 vectors re-tested |
+<<<<<<< HEAD
 | "Wired" cannot be satisfied by a no-op | **done** — pre-existing hole, found by self-audit and fixed (§8b) |
 | Regression and mutation tests pass | **done** — mutants caught in both directions |
 | Coverage thresholds enforced | **done** — 90/80/90, untouched |
 | Documentation accurate | **done** — four corrections, layered preamble, two drifted counts re-measured (§5c) |
 | F8 addressed | **done** — actionable diagnostic, still fails closed (§5b) |
 | F9 (suite is not vacuous) | **re-confirmed** — mutants caught in both directions (§1); not a defect, no change needed |
+=======
+| Regression and mutation tests pass | **done** — mutants caught in both directions |
+| Coverage thresholds enforced | **done** — 90/80/90, untouched |
+| Documentation accurate | **done** — four corrections, layered preamble |
+>>>>>>> origin/main
 | `prd.json` / `requirement_file.md` preserved | **done** — byte-identical |
 | One consolidated PR open | see PR |
 | CI green on the exact final head | see PR |

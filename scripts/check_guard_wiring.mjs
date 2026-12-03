@@ -171,11 +171,15 @@ export function auditWiring({ workflowText, liveText, guards, sources, exists, s
     const flag = declared[1];
     const name = guard.split("/").pop();
     const escapes = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+<<<<<<< HEAD
     // Same command-position rule as direction 1, so a flag cannot be satisfied by printing it either.
     const withFlag = new RegExp(
       `(?:^|[;&|]\\s*|\\bthen\\s+|\\bdo\\s+|\\belse\\s+)node\\s+[^\\n]*?(?<![\\w.-])${escapes}(?![\\w.-])[^\\n]*?${flag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
       "m",
     );
+=======
+    const withFlag = new RegExp(`${escapes}\\s+${flag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+>>>>>>> origin/main
     if (!withFlag.test(invokedText)) {
       problems.push(
         `${guard} declares REQUIRED-FLAG ${flag} but no workflow invokes it with that flag. The guard ` +
@@ -282,6 +286,7 @@ function selftest() {
     throw new Error("selftest: a guard invoked WITH its required flag was refused");
   }
 
+<<<<<<< HEAD
   // 2d. R16-6: a guard that is only PRINTED is not wired. `echo node scripts/check_a.mjs` reached the
   //     original basename-anywhere match, so a no-op passed as a wired check -- the F1 failure mode.
   const printedNotRun = {
@@ -300,6 +305,8 @@ function selftest() {
     throw new Error("selftest: a guard run after `&&` was refused");
   }
 
+=======
+>>>>>>> origin/main
   // 3. a reference that does not resolve
   const missing = {
     ...base,
@@ -317,7 +324,11 @@ function selftest() {
 
   console.log(
     `check_guard_wiring --selftest: OK (an uninvoked guard, a guard invoked without its declared ` +
+<<<<<<< HEAD
       `REQUIRED-FLAG, a guard that is only echoed, a guard whose selftest never runs, a ` +
+=======
+      `REQUIRED-FLAG, a guard whose selftest never runs, a ` +
+>>>>>>> origin/main
       `missing reference and an empty scripts/ are each refused)`
   );
 }
