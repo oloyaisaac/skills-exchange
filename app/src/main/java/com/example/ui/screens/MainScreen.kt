@@ -244,10 +244,17 @@ fun MainScreen(
     var isAdminQueueOpen by remember { mutableStateOf(false) }
     // R10-P2-02: safety-desk (report triage) entry.
     var isSafetyDeskOpen by remember { mutableStateOf(false) }
+    // REM-040: the admin SOS desk. Before this, the ViewModel's acknowledge/resolve functions had
+    // zero call sites and no composable referenced an incident at all — the server could page an
+    // operator who then had no screen on which to act.
+    var isAdminSosDeskOpen by remember { mutableStateOf(false) }
     // REM-023: no local unlock; the server decides whether this account is an operator.
     val isAdminUnlocked by viewModel.isAdminVerified.collectAsStateWithLifecycle()
     val adminQueue by viewModel.adminVerificationQueue.collectAsStateWithLifecycle()
     val isAdminQueueLoading by viewModel.isAdminQueueLoading.collectAsStateWithLifecycle()
+    val adminSosQueue by viewModel.adminSosQueue.collectAsStateWithLifecycle()
+    val adminSosLoading by viewModel.adminSosLoading.collectAsStateWithLifecycle()
+    val adminSosError by viewModel.adminSosError.collectAsStateWithLifecycle()
     // R10-P2-02: the reporter's own outcome, and the safety desk's rows / metrics / last decision.
     val reportState by viewModel.reportState.collectAsStateWithLifecycle()
     val adminReportsQueue by viewModel.adminReportsQueue.collectAsStateWithLifecycle()
@@ -961,6 +968,9 @@ fun MainScreen(
         isAdminUnlocked = isAdminUnlocked,
         adminPendingCount = adminQueue.size,
         onOpenAdminQueue = { isAdminQueueOpen = true },
+        // REM-040: SOS desk entry, action count included so a page is visible from the drawer.
+        onOpenAdminSosDesk = { isAdminSosDeskOpen = true },
+        adminActiveSosCount = adminSosQueue.size,
         // AUDIT-A-ARBITRATE: dispute arbitration console entry.
         onOpenAdminArbitration = { isAdminArbitrationOpen = true },
         // R10-P2-02: the safety desk.
@@ -994,6 +1004,25 @@ fun MainScreen(
             viewModel.submitAdminDecision(userId, decision, feedback, onResult)
         },
         onDismiss = { isAdminQueueOpen = false }
+    )
+
+    // REM-040: the first surface on which an operator can ACKNOWLEDGE an emergency. Authorization
+    // stays in the callables; this sheet only makes an authorized response possible.
+    AdminSosDeskSheet(
+        isOpen = isAdminSosDeskOpen,
+        queue = adminSosQueue,
+        isLoading = adminSosLoading,
+        isAdminUnlocked = isAdminUnlocked,
+        error = adminSosError,
+        onUnlockOperator = { viewModel.verifyAdminAccess() },
+        onRefresh = { viewModel.loadAdminSosQueue() },
+        onAcknowledge = { incidentId, onResult ->
+            viewModel.acknowledgeSosIncident(incidentId, onResult)
+        },
+        onResolve = { incidentId, onResult ->
+            viewModel.resolveSosIncident(incidentId, onResult)
+        },
+        onDismiss = { isAdminSosDeskOpen = false }
     )
 
     // AUDIT-A-ARBITRATE: admin dispute arbitration console.

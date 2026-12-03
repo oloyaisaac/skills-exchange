@@ -99,6 +99,37 @@
     <string name="drawer_admin_sub_locked">Operator access locked</string>
     <string name="drawer_admin_badge_open">Operator</string>
     <string name="drawer_admin_badge_locked">Locked</string>
+    <!-- REM-040: the SOS desk. Kept separate from the verification queue because reviewing an
+         application can wait and an active emergency cannot. -->
+    <string name="drawer_sos_title">SOS Desk</string>
+    <string name="drawer_sos_sub_count">%1$d active emergency(ies)</string>
+    <string name="drawer_sos_sub_empty">No active emergency</string>
+    <string name="drawer_sos_badge_none">—</string>
+    <string name="drawer_sos_badge_count">%1$d</string>
+    <!-- REM-040: the SOS desk sheet. Resource-backed rather than inline, because the copy debt is
+         frozen at 607 and a new screen must not add to it. -->
+    <string name="sos_desk_locked_body">Operator access is locked. Incidents arrive only from the admin-gated queue, and acknowledging stays disabled until the server confirms this account.</string>
+    <string name="sos_desk_trust_body">Server-enforced queue. Acknowledging tells the raiser a human has seen the alarm; resolving closes it. Both run through the admin-gated callables.</string>
+    <string name="sos_desk_unlock">Unlock operator console on this device</string>
+    <string name="sos_desk_none_active">No active incidents</string>
+    <string name="sos_desk_active_count">%1$d active incident(s)</string>
+    <string name="sos_desk_refresh">Refresh</string>
+    <string name="sos_desk_refreshing">Refreshing…</string>
+    <string name="sos_desk_empty">No active SOS. Either nobody needs help, or this account lacks the admin claim.</string>
+    <string name="sos_desk_ack">Acknowledge</string>
+    <string name="sos_desk_resolve">Resolve</string>
+    <string name="sos_desk_working">Working…</string>
+    <string name="sos_desk_ack_ok">Acknowledged %1$s. The raiser now sees that a human responded.</string>
+    <string name="sos_desk_resolve_ok">Resolved %1$s.</string>
+    <string name="sos_desk_rejected">Backend rejected it (no admin claim, already cleared, or network).</string>
+    <string name="sos_desk_raised">Raised %1$s</string>
+    <string name="sos_desk_raised_in">Raised %1$s • %2$s</string>
+    <string name="sos_desk_acknowledged_at">Acknowledged %1$s</string>
+    <string name="sos_desk_raiser">Raiser %1$s</string>
+    <string name="sos_desk_unknown_raiser">unknown</string>
+    <string name="sos_desk_unknown_time">unknown time</string>
+    <string name="sos_desk_close">Close</string>
+    <string name="sos_desk_title">SAFETY DESK • ACTIVE SOS</string>
     <string name="drawer_dispute_title">Dispute Arbitration</string>
     <string name="drawer_dispute_sub">Review disputes, evidence, and issue resolutions</string>
     <string name="drawer_desk_title">Safety Desk</string>

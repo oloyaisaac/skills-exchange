@@ -1691,10 +1691,31 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * fail-closed gate (unauthenticated callers are refused).
      */
     fun acknowledgeSosIncident(incidentId: String) {
+        acknowledgeSosIncident(incidentId) { }
+    }
+
+    /**
+     * REM-040: the UI-callable form. The operator needs to know whether the acknowledgement
+     * actually landed — an emergency desk that shows a spinner and then silence is worse than one
+     * that says the call failed, because the operator will believe the raiser was notified.
+     */
+    fun acknowledgeSosIncident(incidentId: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
-            val actorUid = currentAuthenticatedUid() ?: return@launch
-            val ok = repository.acknowledgeSos(incidentId, actorUid)
+            val actorUid = currentAuthenticatedUid()
+            if (actorUid == null) {
+                _adminSosError.value = "Sign in before acknowledging an incident."
+                onResult(false)
+                return@launch
+            }
+            val ok = try {
+                repository.acknowledgeSos(incidentId, actorUid)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                false
+            }
             if (ok) loadAdminSosQueue() else _adminSosError.value = "Could not acknowledge incident (not found or already resolved)."
+            onResult(ok)
         }
     }
 
@@ -1703,10 +1724,27 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * Server callable enforces the admin claim.
      */
     fun resolveSosIncident(incidentId: String) {
+        resolveSosIncident(incidentId) { }
+    }
+
+    /** REM-040: the UI-callable form, for the same reason as [acknowledgeSosIncident]. */
+    fun resolveSosIncident(incidentId: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
-            val actorUid = currentAuthenticatedUid() ?: return@launch
-            val ok = repository.resolveSosIncident(incidentId, actorUid)
+            val actorUid = currentAuthenticatedUid()
+            if (actorUid == null) {
+                _adminSosError.value = "Sign in before resolving an incident."
+                onResult(false)
+                return@launch
+            }
+            val ok = try {
+                repository.resolveSosIncident(incidentId, actorUid)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                false
+            }
             if (ok) loadAdminSosQueue() else _adminSosError.value = "Could not resolve incident (not found or not authorized)."
+            onResult(ok)
         }
     }
 

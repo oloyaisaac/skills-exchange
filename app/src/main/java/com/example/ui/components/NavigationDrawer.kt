@@ -87,6 +87,11 @@ fun AppNavigationDrawer(
     isAdminUnlocked: Boolean = false,
     adminPendingCount: Int = 0,
     onOpenAdminQueue: () -> Unit = {},
+    // REM-040: SOS desk. The count is shown so an active emergency is visible from the drawer,
+    // not hidden one tap deeper — an operator who has to guess whether someone needs help is
+    // the failure mode this story exists to remove.
+    onOpenAdminSosDesk: () -> Unit = {},
+    adminActiveSosCount: Int = 0,
     /** AUDIT-A-ARBITRATE: opens the dispute arbitration console. UI visibility only —
      * the `resolveDispute` callable + firestore.rules remain the real authorizer.
      */
@@ -520,6 +525,27 @@ fun AppNavigationDrawer(
                             onClick = {
                                 onDismiss()
                                 onOpenAdminQueue()
+                            }
+                        )
+
+                        // REM-040: the SOS desk. Distinct from the verification queue on purpose:
+                        // reviewing a worker application can wait, an active emergency cannot.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.WarningAmber,
+                            title = stringResource(R.string.drawer_sos_title),
+                            subtitle = when {
+                                !isAdminUnlocked -> stringResource(R.string.drawer_admin_sub_locked)
+                                adminActiveSosCount > 0 ->
+                                    stringResource(R.string.drawer_sos_sub_count, adminActiveSosCount)
+                                else -> stringResource(R.string.drawer_sos_sub_empty)
+                            },
+                            badgeText = if (adminActiveSosCount > 0)
+                                stringResource(R.string.drawer_sos_badge_count, adminActiveSosCount)
+                            else stringResource(R.string.drawer_sos_badge_none),
+                            badgeColor = if (adminActiveSosCount > 0) RedDanger else Slate500,
+                            onClick = {
+                                onDismiss()
+                                onOpenAdminSosDesk()
                             }
                         )
 
