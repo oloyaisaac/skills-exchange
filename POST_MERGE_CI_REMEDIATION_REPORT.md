@@ -235,6 +235,54 @@ Tests **B47–B49**. Distinct keys in the same map still parse.
 
 ---
 
+## 5b. F8 — INFORMATIONAL — the reader died with a raw stack trace
+
+Only the `documentation` job installs root dependencies, but `supply-chain`, `secret-scan` and
+`functions` all run guard scripts. Today no guard in those jobs imports the reader, so nothing breaks —
+verified: the four reader consumers (`check_ci_integrity`, `check_guard_wiring`, `check_suite_counts`,
+`check_test_registration`, `check_workflow_structure`) all run under `documentation`, which does
+`npm ci` at root. But `yaml` is imported with a bare specifier, so the failure mode was:
+
+```
+node:internal/modules/package_json_reader:314
+  throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);
+Cannot find package 'yaml' imported from scripts/lib/workflow_structure.mjs
+```
+
+Exit 1 — correct, it fails closed — but the trace names the module, never the missing dependency or the
+command that installs it. A future guard added to `secret-scan` would produce this and nothing else.
+
+**Correction:** the import is now a guarded dynamic import that fails with the remedy:
+
+```
+workflow_structure: the `yaml` package is not installed, so no workflow can be read.
+  This guard needs the ROOT dependencies — run `npm ci` at the repository root first.
+  (A checkout with only `functions/` installed will not have it: `yaml` is a root dependency.)
+```
+
+Verified in a clone with no `node_modules` at all: exit 1, three lines, no stack trace. The package is
+`"type": "module"` and every consumer imports it as ESM, so the top-level `await import` is valid
+throughout — confirmed by importing the module and listing its four exports.
+
+This is a real gap in my first pass: the remediation covered F1–F7 and the review's own §13 correction
+plan stops at item 4, but F8 was listed as a finding and I had left it unaddressed.
+
+## 5c. Documentation counts that had drifted
+
+Found while reconciling the numbers in §9 against the living docs:
+
+| File | Claimed | Measured | Note |
+|---|---|---|---|
+| `docs/qa/TEST_STRATEGY.md` | 234 production components | **238** | produced by `main` `c176fae` **and** this branch from a clean `functions/` install — the figure had drifted from the lockfile, not from any code change |
+| `verification/reports/VERIFICATION_01.md` | SBOM 234 components | **238** | same |
+
+Both corrected, with the measurement command and the clean-install caveat (a stray `firebase-tools`
+reports 640 and fails on `fuzzy@0.1.3`; that is the sandbox-contamination case from §7).
+
+`PR_178_INDEPENDENT_FINAL_REVIEW.md` still quotes 75 assertions and 31 reader-selftest assertions. Those
+are **deliberately left as written**: the review is the defect record for a specific commit, and editing
+it to match the fixed code would destroy the evidence of what was found.
+
 ## 6. F6 — LOW — corrections to `CI_INTEGRITY_HARDENING_REPORT.md`
 
 Four claims corrected in place, each marked `CORRECTION (post-merge, …)` and left visible rather than
@@ -295,6 +343,42 @@ refused; one invoked with it is accepted). Proven by deleting the flag from `ci.
 
 ---
 
+## 8b. Found during the second self-audit — "wired" accepted a no-op
+
+Chasing whether the new `REQUIRED-FLAG` direction could be satisfied by printing rather than running, I
+found the **same hole in the original direction 1**, present at `c176fae` and in my first pass:
+
+```
+$ (change the step to)  - run: echo node scripts/check_ci_integrity.mjs --require-differential
+$ node scripts/check_guard_wiring.mjs
+check_guard_wiring: OK (79 guard scripts, all invoked ...)     ← both versions passed
+```
+
+The check matched the guard's basename **anywhere in the workflow text**, so a step that merely printed
+the command satisfied it. That is structurally the same defect as F1: a protection that looks present
+and does nothing. It also meant the `REQUIRED-FLAG` protection added in §8 could have been satisfied by
+`echo … --require-differential`.
+
+Correction: both directions now require `node` in **command position** — start of a line, or after a
+shell separator (`&&`, `;`, `|`, `then`, `do`, `else`). Verified against ten invocation forms:
+
+| Form | Wired? |
+|---|---|
+| `node scripts/x.mjs --flag` | yes |
+| `node ./scripts/x.mjs --flag` | yes |
+| `npm ci && node scripts/x.mjs --flag` | yes |
+| `cd x; node scripts/x.mjs --flag` | yes |
+| `if true; then node scripts/x.mjs --flag; fi` | yes |
+| `for …; do node scripts/x.mjs --flag; done` | yes |
+| `node scripts/x.mjs` (no flag) | yes / **flag missing → refused** |
+| `echo node scripts/x.mjs --flag` | **no** |
+| `printf node scripts/x.mjs --flag` | **no** |
+| `# node scripts/x.mjs --flag` | **no** |
+
+Selftest extended with the echo case and the `&&` form. This is a pre-existing defect, not one created
+by the remediation — but it was materially weakening the protection §8 added, so it is fixed here rather
+than noted and left.
+
 ## 9. Regression and integration verification
 
 All commands run in this environment. Nothing below is copied from a previous report.
@@ -344,11 +428,12 @@ duplicate keys inside `container` are **all still refused**.
 |---|---|
 | `scripts/lib/workflow_structure.mjs` | +`container`/`services` with structure validation; four semantic checks (F3); non-string duplicate keys (F5); dead code and unused imports removed (F4) |
 | `scripts/check_ci_integrity.mjs` | root-first reference resolution (F1); `--require-differential`; `REQUIRED-FLAG` declaration; 20 new assertions (A20–A25, B36–B49) |
-| `scripts/check_guard_wiring.mjs` | new direction: declared `REQUIRED-FLAG` must be present at the call site; selftest cases |
+| `scripts/check_guard_wiring.mjs` | declared `REQUIRED-FLAG` must be present at the call site; command-position matching so a printed command is not "wired"; selftest cases |
 | `scripts/check_workflow_structure.mjs` | selftest fixtures updated for the now-required `runs-on:`; container/services and semantic cases (13b–13e); dead-branch comment |
 | `.github/workflows/ci.yml` | invokes the suite with `--require-differential`, with rationale |
 | `CI_INTEGRITY_HARDENING_REPORT.md` | four corrections + evidence-layer preamble |
 | `docs/DOCUMENT_MAP.md` | registers `PR_178_INDEPENDENT_FINAL_REVIEW.md` and this report |
+| `docs/qa/TEST_STRATEGY.md`, `verification/reports/VERIFICATION_01.md` | supply-chain component count corrected 234 → **238** (see §5c) |
 
 **Preserved, verified byte-identical to `main`:** `prd.json` (`e9e32993…`), `requirement_file.md`
 (`2296066a…`), all of `functions/`, and every existing test file.
@@ -383,9 +468,12 @@ checks *pass* (verified), checks are *required* (not evidenced), checks are *imp
 | Four additional schema findings resolved | **done** — B42–B46 |
 | Dead code and misleading comments removed | **done** — plus one unreachable branch kept and documented |
 | Gate-bypass protections still effective | **done** — 7 vectors re-tested |
+| "Wired" cannot be satisfied by a no-op | **done** — pre-existing hole, found by self-audit and fixed (§8b) |
 | Regression and mutation tests pass | **done** — mutants caught in both directions |
 | Coverage thresholds enforced | **done** — 90/80/90, untouched |
-| Documentation accurate | **done** — four corrections, layered preamble |
+| Documentation accurate | **done** — four corrections, layered preamble, two drifted counts re-measured (§5c) |
+| F8 addressed | **done** — actionable diagnostic, still fails closed (§5b) |
+| F9 (suite is not vacuous) | **re-confirmed** — mutants caught in both directions (§1); not a defect, no change needed |
 | `prd.json` / `requirement_file.md` preserved | **done** — byte-identical |
 | One consolidated PR open | see PR |
 | CI green on the exact final head | see PR |

@@ -59,7 +59,25 @@
  * `schema: "core"`, so `on:` stays the string `"on"` (YAML 1.2) and `if: false` stays the string
  * `"false"` — the guards compare these as text and must keep doing so.
  */
-import YAML from "yaml";
+// R16-6 (review F8): only the `documentation` job installs root dependencies. The `supply-chain`,
+// `secret-scan` and `functions` jobs run guard scripts without them, so a guard that imports this module
+// from one of those jobs would die on a raw `ERR_MODULE_NOT_FOUND` stack trace — correct (it fails
+// closed, exit 1) but unactionable: the reader named its own file, not the missing dependency or the
+// command that installs it. Fail with the remedy instead.
+let YAML;
+try {
+  ({ default: YAML } = await import("yaml"));
+} catch (error) {
+  const missing = error?.code === "ERR_MODULE_NOT_FOUND";
+  console.error(
+    missing
+      ? "workflow_structure: the `yaml` package is not installed, so no workflow can be read.\n" +
+        "  This guard needs the ROOT dependencies — run `npm ci` at the repository root first.\n" +
+        "  (A checkout with only `functions/` installed will not have it: `yaml` is a root dependency.)"
+      : `workflow_structure: could not load the \`yaml\` package: ${error?.message ?? error}`,
+  );
+  process.exit(1);
+}
 
 /** Raised for any document that is not a workflow this repository would accept. Never swallowed. */
 export class WorkflowParseError extends Error {

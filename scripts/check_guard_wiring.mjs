@@ -135,7 +135,15 @@ export function auditWiring({ workflowText, liveText, guards, sources, exists, s
     const name = guard.split("/").pop();
     // Match the basename as a whole token so `check_suite_counts.mjs` cannot satisfy
     // `check_suite_counts_extra.mjs`.
-    const invoked = new RegExp(`(^|[\\s/\"'])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "m");
+    // R16-6 (post-merge): the command must actually RUN the guard. The previous pattern matched the
+    // basename anywhere in the text, so `echo node scripts/check_x.mjs` — or any prefix that prints
+    // rather than executes — counted as wired while the guard never ran. That is the same failure mode
+    // as F1: a protection that looks present and does nothing. Require `node` in command position:
+    // start of a line, or after a shell separator.
+    const invoked = new RegExp(
+      `(?:^|[;&|]\\s*|\\bthen\\s+|\\bdo\\s+|\\belse\\s+)node\\s+[^\\n]*?(?<![\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`,
+      "m",
+    );
     if (!invoked.test(invokedText)) {
       problems.push(
         `${guard} exists but no workflow invokes it. A check the pipeline never runs is a suggestion, ` +
@@ -163,7 +171,11 @@ export function auditWiring({ workflowText, liveText, guards, sources, exists, s
     const flag = declared[1];
     const name = guard.split("/").pop();
     const escapes = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const withFlag = new RegExp(`${escapes}\\s+${flag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+    // Same command-position rule as direction 1, so a flag cannot be satisfied by printing it either.
+    const withFlag = new RegExp(
+      `(?:^|[;&|]\\s*|\\bthen\\s+|\\bdo\\s+|\\belse\\s+)node\\s+[^\\n]*?(?<![\\w.-])${escapes}(?![\\w.-])[^\\n]*?${flag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+      "m",
+    );
     if (!withFlag.test(invokedText)) {
       problems.push(
         `${guard} declares REQUIRED-FLAG ${flag} but no workflow invokes it with that flag. The guard ` +
@@ -270,6 +282,24 @@ function selftest() {
     throw new Error("selftest: a guard invoked WITH its required flag was refused");
   }
 
+  // 2d. R16-6: a guard that is only PRINTED is not wired. `echo node scripts/check_a.mjs` reached the
+  //     original basename-anywhere match, so a no-op passed as a wired check -- the F1 failure mode.
+  const printedNotRun = {
+    ...base,
+    workflowText: "echo node scripts/check_a.mjs",
+  };
+  const printed = auditWiring(printedNotRun);
+  if (!printed.some((p) => p.includes("no workflow invokes"))) {
+    throw new Error("selftest: a guard that is only echoed was treated as wired");
+  }
+  const runAfterAnd = {
+    ...base,
+    workflowText: "npm ci && node scripts/check_a.mjs --selftest",
+  };
+  if (auditWiring(runAfterAnd).length !== 0) {
+    throw new Error("selftest: a guard run after `&&` was refused");
+  }
+
   // 3. a reference that does not resolve
   const missing = {
     ...base,
@@ -287,7 +317,7 @@ function selftest() {
 
   console.log(
     `check_guard_wiring --selftest: OK (an uninvoked guard, a guard invoked without its declared ` +
-      `REQUIRED-FLAG, a guard whose selftest never runs, a ` +
+      `REQUIRED-FLAG, a guard that is only echoed, a guard whose selftest never runs, a ` +
       `missing reference and an empty scripts/ are each refused)`
   );
 }
