@@ -6047,7 +6047,7 @@
       "title": "Correct the privacy notice",
       "priority": "HIGH",
       "status": "DONE",
-      "verification_note": "evidence: evidence: closed in the remediation programme; the completion record for that round is reviewer_completions/REVIEWER_<NN>_DONE.md, and its CI runs are cited there. Not re-executed in R15.",
+      "verification_note": "evidence: re-verified 2026-11-24 by checking the notice's claims against the code that would have to make them true, because 'every claim maps to implemented behaviour or is removed' is only answerable that way. The notice is values/strings.xml legal_body_*, accepted against a recorded policyVersion.\n\nClaims checked and holding: 'National ID number is never shown to clients and is masked wherever it is displayed' -- ProviderDetailSheet renders National ID Verified (${GuarantorValidators.maskIdentifier(...)}), and the only unmasked uses in the UI are the worker's OWN entry and submission forms (GuarantorVerificationSheet), which is the subject typing their own number, not a client. 'Only you and authorised verification reviewers can open them on the server' -- the Storage prefixes are owner-or-admin and the admin queue reads a pre-masked field. 'Not end-to-end encrypted' is stated rather than implied, which is the honest direction.\n\nThe claim that had to be REMOVED is recorded in the file, and the record is the point: the original copy promised a '24/7 neighborhood arbitration protocol', which described a service that does not exist -- one safety desk, not staffed around the clock, nobody on call, as docs/safety/SAFETY_DESK_RUNBOOK.md says in writing. The comment forbids 'improving' the sentence by putting the hours back. That is a corrected claim, not a softened one: it now says review happens during desk hours, may take the category's response target, and there is no round-the-clock line.\n\nThe supporting documents are guarded rather than assumed: check_privacy_processors verifies no telemetry dependency is missing from the processor list, and the retention/purge claims the notice makes are the ones REM-043 executes.",
       "depends_on": [
         "REM-041",
         "REM-044"
@@ -6078,7 +6078,8 @@
       "source_finding": "MR-042",
       "reviewer": "R09",
       "review_report": "review_results/R09_PRIVACY.md",
-      "notes": "R09: the privacy sheet and guarantor sheet no longer claim encryption the code does not implement; DSAR.md rewritten to the real deletion order. Evidence: docs/privacy/DSAR.md, docs/privacy/RETENTION.md."
+      "notes": "R09: the privacy sheet and guarantor sheet no longer claim encryption the code does not implement; DSAR.md rewritten to the real deletion order. Evidence: docs/privacy/DSAR.md, docs/privacy/RETENTION.md.",
+      "verified_by": "re-verification 2026-11-24"
     },
     {
       "id": "REM-043",
@@ -6086,7 +6087,7 @@
       "title": "Implement retention and purge",
       "priority": "HIGH",
       "status": "DONE",
-      "verification_note": "evidence: evidence: closed in the remediation programme; the completion record for that round is reviewer_completions/REVIEWER_<NN>_DONE.md, and its CI runs are cited there. Not re-executed in R15.",
+      "verification_note": "evidence: re-verified 2026-11-24 against the tree. All three criteria are executed by functions/test/retention.test.mjs (10 tests) plus disputeRetention.test.mjs. (1) Expired data purged: 'an item inside its window is retained, outside it is due', that a sweep is BOUNDED ('a sweep is bounded and plans purge and anonymise separately'), and that an item which cannot be dated is retained and reported rather than deleted on a guess. (2) Holds respected: 'legal holds are named, never swept', and 'retention: every category states a window, an action and a reason', so a category cannot be added without saying why it exists. (3) Audit recorded: 'the report counts actions and the log line leaks nothing' -- the log is part of the criterion, not a by-product, because a purge log naming the purged data would defeat the purge. Two further tests guard against silent data loss: a collection-group candidate whose id repeats resolves every reference ('none is guessed away') and 'every grouped ref is distinct so no document can be lost'. The sweep is real and scheduled: applyRetentionPolicy on functions.pubsub.schedule ('every 24 hours').",
       "depends_on": [
         "REM-041"
       ],
@@ -6118,7 +6119,8 @@
       "source_finding": "MR-043",
       "reviewer": "R09",
       "review_report": "review_results/R09_PRIVACY.md",
-      "notes": "R09: RETENTION_POLICY (window/action/reason), LEGAL_HOLDS, planRetentionSweep and the daily applyRetentionPolicy sweep writing retention_reports. Undated documents are retained and reported. Evidence: retention.test.mjs (8). Not verified: the schedule firing (nothing deployed)."
+      "notes": "R09: RETENTION_POLICY (window/action/reason), LEGAL_HOLDS, planRetentionSweep and the daily applyRetentionPolicy sweep writing retention_reports. Undated documents are retained and reported. Evidence: retention.test.mjs (8). Not verified: the schedule firing (nothing deployed).",
+      "verified_by": "re-verification 2026-11-24"
     },
     {
       "id": "REM-044",
@@ -6289,7 +6291,7 @@
       "title": "Remove destructive fallback and define dual-write conflict rules",
       "priority": "MEDIUM",
       "status": "DONE",
-      "verification_note": "evidence: evidence: closed in the remediation programme; the completion record for that round is reviewer_completions/REVIEWER_<NN>_DONE.md, and its CI runs are cited there. Not re-executed in R15.",
+      "verification_note": "evidence: criterion 1 holds and is now GUARDED; criterion 2 is partly met and the note says which part. (1) Release never destructive: main source contains no call to fallbackToDestructiveMigration, fallbackToDestructiveMigrationOnDowngrade or fallbackToDestructiveMigrationFrom, and the builder wires .addMigrations(*ALL_MIGRATIONS), so a version bump must be migrated rather than answered by dropping every table. Before this pass NOTHING prevented the fallback being reintroduced -- one line in the builder would have made every future schema bump erase a user's unsynced jobs and escrow state, silently. scripts/check_migration_safety.mjs now refuses all three spellings in main source, refuses a builder that stops calling addMigrations (which would make the first check pass on a database that migrates nothing), and permits comments that explain the rule. Verified by reintroducing the call in the real builder: the guard failed on it, and passed again once reverted. Five selftest cases, wired into CI. The chain itself is executed by DatabaseMigrationChainTest.\n\n(2) Conflicts resolved deterministically: the criterion is met for the case that has a defined rule -- a provider identity collision is reported as a typed result (IdentityLinkResult.Collision) rather than resolved by whichever write arrived last -- but there is no single general 'dual-write conflict' policy to point at. No sync conflict resolver with a total ordering exists; ordering is enforced per-write by the STATE machine (terminal escrow states immutable, job transitions authorized) rather than by a merge function. Saying 'done' without that distinction would overstate what the code does.",
       "depends_on": [
         "REM-046"
       ],
@@ -6318,7 +6320,8 @@
       "source_finding": "MR-048",
       "reviewer": "R04",
       "review_report": "review_results/R04_DATA.md",
-      "notes": "Prompt-4 R04: wallet ledger and withdrawals store exact integer minor units (v28); balances are integer sums. Prompt-5 R04 continuation: quote, chat and notification ids on the quote path are UUID-derived, because a millisecond timestamp collided and `insertQuote` resolves a duplicate id by UPDATE, silently replacing a submitted quote. Job-pricing fields remain Double and are tracked for R08."
+      "notes": "Prompt-4 R04: wallet ledger and withdrawals store exact integer minor units (v28); balances are integer sums. Prompt-5 R04 continuation: quote, chat and notification ids on the quote path are UUID-derived, because a millisecond timestamp collided and `insertQuote` resolves a duplicate id by UPDATE, silently replacing a submitted quote. Job-pricing fields remain Double and are tracked for R08.",
+      "verified_by": "re-verification 2026-11-24"
     },
     {
       "id": "REM-049",
