@@ -332,7 +332,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         pushTopic = topic
         // R05-P2-02: the topic is only a fallback; the real address is this device's token stored
         // server-side under the authenticated uid. Registered on every sign-in and app start.
-        com.example.data.remote.PushTokenRegistrar.registerCurrentToken()
+        com.example.data.remote.PushTokenRegistrar.registerCurrentToken(viewModelScope)
     }
 
     init {
@@ -3822,14 +3822,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         com.example.data.remote.SkillsExchangeMessagingService.getToken { token ->
             fcmToken.value = token
             // R05-P2-02: hand the token to the backend; it is never logged.
-            if (token != null) com.example.data.remote.PushTokenRegistrar.registerInBackground(token)
+            if (token != null) com.example.data.remote.PushTokenRegistrar.registerInBackground(token, viewModelScope)
         }
     }
 
     fun onFcmTokenRefreshed(token: String) {
         fcmToken.value = token
         // R05-P2-02: a refreshed token must reach the backend too, otherwise pushes stop silently.
-        com.example.data.remote.PushTokenRegistrar.registerInBackground(token)
+        com.example.data.remote.PushTokenRegistrar.registerInBackground(token, viewModelScope)
         // AUTH-002: Persist FCM token
         viewModelScope.launch {
             sessionManager.saveFcmToken(token)

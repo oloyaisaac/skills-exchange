@@ -4,8 +4,6 @@ import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -34,7 +32,6 @@ object PushTokenRegistrar {
      */
     private val TOKEN_PATTERN = Regex("^[A-Za-z0-9_.:\\-]{20,2048}$")
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** True only for a string shaped like an FCM registration token. */
     fun isWellFormed(token: String?): Boolean = token != null && TOKEN_PATTERN.matches(token)
@@ -95,16 +92,29 @@ object PushTokenRegistrar {
         }
     }
 
-    /** Fire-and-forget registration for callback-based call sites (FCM service, ViewModel). */
-    fun registerInBackground(token: String) {
+    /**
+     * Registers [token] inside the CALLER's scope.
+     *
+     * REM-052: this used to own a `CoroutineScope(SupervisorJob() + Dispatchers.IO)` of its own --
+     * a scope created on first touch, never cancelled, existing only to turn `register` (suspend)
+     * into fire-and-forget. That is the ad-hoc-scope defect exactly: work launched there outlives
+     * every screen and survives a sign-out mid-flight, so a token belonging to the account that
+     * just left could be written to the account that just arrived. It also made the work
+     * untestable, because there is no way to await a scope nobody holds.
+     *
+     * Taking the caller's scope is not a workaround for that: it is the fix. A ViewModel passes
+     * `viewModelScope`, so the call is cancelled with the screen that started it; cancellation
+     * propagates instead of being absorbed; and a test can pass a scope it controls.
+     */
+    fun registerInBackground(token: String, scope: CoroutineScope) {
         scope.launch { register(token) }
     }
 
     /** Fetches the current token and registers it; safe to call before sign-in. */
-    fun registerCurrentToken() {
+    fun registerCurrentToken(scope: CoroutineScope) {
         try {
             SkillsExchangeMessagingService.getToken { token ->
-                if (token != null) registerInBackground(token)
+                if (token != null) registerInBackground(token, scope)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled

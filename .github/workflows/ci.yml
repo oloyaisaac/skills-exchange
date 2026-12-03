@@ -334,6 +334,9 @@ jobs:
       # REM-048: an unmigratable database version must never be answered by dropping the data.
       - run: node scripts/check_migration_safety.mjs --selftest
       - run: node scripts/check_migration_safety.mjs
+      # REM-052: a coroutine scope nobody can cancel outlives the component that made it.
+      - run: node scripts/check_coroutine_scopes.mjs --selftest
+      - run: node scripts/check_coroutine_scopes.mjs
       # AUDIT-R19: the create/update privileged-field guards in firestore.rules must not drift.
       - run: node scripts/check_rules_field_parity.mjs
       # AUDIT-R19: payout fields the server reads must have a writer somewhere.

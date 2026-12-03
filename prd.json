@@ -6448,7 +6448,7 @@
       "title": "Scope integration coroutines",
       "priority": "MEDIUM",
       "status": "DONE",
-      "verification_note": "evidence: evidence: closed in the remediation programme; the completion record for that round is reviewer_completions/REVIEWER_<NN>_DONE.md, and its CI runs are cited there. Not re-executed in R15.",
+      "verification_note": "evidence: criterion 1 was FALSE and is now fixed; criterion 2 now holds and is asserted. Both were found by writing the guard rather than by reading.\n\nCriterion 1, no ad-hoc scopes: PushTokenRegistrar held `private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)` inside a singleton `object`. It existed only to turn the suspend `register()` into fire-and-forget, it was created on first touch, and NOTHING could ever cancel it -- there was no cancel() call anywhere in the file. Work launched into it outlived every screen and survived a sign-out mid-flight, so a token belonging to the account that had just left could be written under the account that had just arrived. It is deleted: registerInBackground and registerCurrentToken now TAKE the caller's scope, and every ViewModel call site passes viewModelScope.\n\nCriterion 2, cancellation propagates: this is now structural rather than incidental. The three ViewModel call sites are cancellable with the ViewModel. The one place that genuinely cannot inherit a scope is FirebaseMessagingService.onNewToken -- no caller, and the work must outlive the callback -- so that service owns `serviceScope` and CANCELS it in onDestroy. PushRegistrationTest asserts all three halves: the call passes serviceScope, the field exists, and a regex requires serviceScope.cancel() inside onDestroy. Checked both ways: the regex matches the real file and does NOT match it with the cancel removed.\n\nscripts/check_coroutine_scopes.mjs keeps it: GlobalScope refused outright, and any `val x = CoroutineScope(...)` must be cancelled in the same file or be a framework-owned name. Verified by reinstating the old uncancelled field in the real file -- the guard failed on it and passed once removed. Six selftest cases. Two dead imports (Dispatchers, SupervisorJob) went with the field. Guards 71 -> 72.",
       "depends_on": [
         "REM-001"
       ],
@@ -6477,7 +6477,8 @@
       "source_finding": "MR-052",
       "reviewer": "R05",
       "review_report": "review_results/R05_INTEGRATIONS.md",
-      "notes": "R05: AfricaTalkingService is suspend-only (no CoroutineScope), callers use viewModelScope; IntegrationHygieneTest pins the absence of ad-hoc scopes."
+      "notes": "R05: AfricaTalkingService is suspend-only (no CoroutineScope), callers use viewModelScope; IntegrationHygieneTest pins the absence of ad-hoc scopes.",
+      "verified_by": "re-verification 2026-11-24"
     },
     {
       "id": "REM-053",

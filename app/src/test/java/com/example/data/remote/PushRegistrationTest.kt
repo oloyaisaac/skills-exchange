@@ -81,7 +81,18 @@ class PushRegistrationTest {
         val source = repoFile("app/src/main/java/com/example/data/remote/SkillsExchangeMessagingService.kt").readText()
         assertFalse(source.contains("Refreshed FCM token: \$token"))
         assertFalse("the old log-only uploader must be gone", source.contains("sendTokenToServer"))
-        assertTrue(source.contains("PushTokenRegistrar.registerInBackground(token)"))
+        // REM-052: the call now passes the service's own scope, which `onDestroy` cancels. Both
+        // halves are asserted, because passing a scope and never cancelling it is exactly the
+        // ad-hoc-scope defect this change removed.
+        assertTrue(source.contains("PushTokenRegistrar.registerInBackground(token, serviceScope)"))
+        assertTrue(
+            "the service must own a scope it can cancel, not borrow a singleton's",
+            source.contains("private val serviceScope = CoroutineScope(")
+        )
+        assertTrue(
+            "a scope that is never cancelled outlives the component that started it",
+            Regex("override fun onDestroy\(\)\s*\{[^}]*serviceScope\.cancel\(\)").containsMatchIn(source)
+        )
         assertTrue(source.contains("PushTokenRegistrar.redacted(token)"))
     }
 
