@@ -56,6 +56,9 @@ jobs:
           }
           echo "audit passed: no high or critical advisories"
       - run: npm run build
+      # R16-2: after the build, prove the compiled artifact is newer than every source. This is the
+      # job that compiles; the documentation job has no `lib/` and must not run the live check.
+      - run: node ../scripts/check_build_freshness.mjs
       - run: npm test
       # R11-P2-06/R11 flake policy: the suite is deterministic or it is not evidence. Three
       # identical runs must produce identical results; the backend suite is pure Node with injected
@@ -420,7 +423,6 @@ jobs:
       # rebuild means testing the previous compile. CI builds first; local runs did not, and nothing
       # said so. This proves the freshness check can refuse a stale artifact.
       - run: node scripts/check_build_freshness.mjs --selftest
-      - run: node scripts/check_build_freshness.mjs
       # MATCH-015: a race test that awaits in a loop cannot fail; a per-suite report must name what
       # it could not run rather than counting it as passing.
       - run: node scripts/check_concurrency_coverage.mjs --selftest
