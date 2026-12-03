@@ -73,7 +73,7 @@ awaiting review like everything else here. A mistranslation no longer means a co
 a person agreed to something other than what they were shown. Review this text first, and record who
 reviewed it and when.
 
-**The remaining debt is 612 inline sentences** across 105 composables. `scripts/check_ui_copy.mjs`
+**The remaining debt is 607 inline sentences** across 109 composables. `scripts/check_ui_copy.mjs`
 records that number as a baseline and **fails the build if it rises** — so new copy must be a resource
 even while the old copy is still inline. Lowering the baseline is the unfinished half of R12-P2-01.
 
@@ -98,7 +98,7 @@ cannot invent the missing languages.
 
 1. **No human accessibility or translation review.** No TalkBack pass, no Accessibility Scanner run, no
    native-speaker review of `values-sw`.
-2. **612 inline sentences** remain; the guard freezes that number but does not shrink it.
+2. **607 inline sentences** remain; the guard freezes that number but does not shrink it.
 3. **No dark-theme contrast assertions**, and no rendered screenshots to compare.
 4. **No RTL evidence.** `supportsRtl` is declared; nothing exercises it.
 5. **No instrumented test.** Everything above runs on the JVM under Robolectric; nothing runs on a

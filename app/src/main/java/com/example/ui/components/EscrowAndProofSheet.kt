@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,11 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.db.JobPostEntity
 import com.example.data.db.DisputeReason
@@ -77,7 +76,6 @@ fun EscrowAndProofSheet(
      */
     canClaimWorkProgress: Boolean = false,
     onUpdateEscrowStatus: (String) -> Unit,
-    onUpdatePhotos: (beforeUrl: String?, afterUrl: String?) -> Unit,
     onRequestEmergencyAddon: (amount: Double, reason: String) -> Unit,
     onRespondEmergencyAddon: (Boolean) -> Unit,
     onUpdatePaymentChannel: (channel: String, phone: String) -> Unit,
@@ -119,7 +117,15 @@ fun EscrowAndProofSheet(
     // R10-P2-03: the platform's own account of the alert. Null until the server answers; the banner
     // above never promises more than this says.
     sosDispatchMessage: String? = null,
-    sosDispatchAdvisesCall: Boolean = false
+    sosDispatchAdvisesCall: Boolean = false,
+    /**
+     * SEC-008 / AUDIT-C-PHOTO: files one ground-proof photo against the job. Called with the slot
+     * the worker tapped; null (the default) hides the controls entirely, so a read-only surface can
+     * never offer an upload.
+     */
+    onAttachProofPhoto: ((ProofPhotoSlot) -> Unit)? = null,
+    isUploadingProofPhoto: Boolean = false,
+    proofUploadError: String? = null
 ) {
     // R02-P2-06: identity/PIN surface — block screenshots and recents preview.
     SecureScreen()
@@ -153,8 +159,9 @@ fun EscrowAndProofSheet(
     var reviewText by remember { mutableStateOf("") }
     var ratingError by remember { mutableStateOf("") }
 
-    var beforePhoto by remember { mutableStateOf(job.beforePhotoUrl ?: "img_before_leak") }
-    var afterPhoto by remember { mutableStateOf(job.afterPhotoUrl ?: "") }
+    // SEC-008: proof is read from the job row only. These two locals no longer exist as
+    // "something to upload": an absent photo renders as absent (see ProofPhotoCard), and a filed
+    // one is a URL the server can answer for.
 
     var paymentTrustMode by remember { mutableStateOf("FULL_ESCROW") } // mobile-money or cash agreement
 
@@ -544,124 +551,19 @@ fun EscrowAndProofSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // SECTION 2: Ground Proof Verification ("Before" & "After" photos)
-            Text(
-                text = "GROUND PROOF VERIFICATION",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.5.sp,
-                color = Slate500
+            // SECTION 2: Ground Proof Verification ("Before" & "After" photos).
+            //
+            // Extracted to its own file (SEC-008): this sheet is one of the eleven classes already
+            // over the 800-line budget, and the section is where a bundled stock photo stood in for
+            // evidence. See `ProofPhotoSection.kt` for the defect and the shape of the fix.
+            ProofPhotoSection(
+                beforePhotoUrl = job.beforePhotoUrl,
+                afterPhotoUrl = job.afterPhotoUrl,
+                canAttach = canClaimWorkProgress && onAttachProofPhoto != null,
+                isUploading = isUploadingProofPhoto,
+                uploadError = proofUploadError,
+                onAttach = { slot -> onAttachProofPhoto?.invoke(slot) }
             )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Before Photo Card
-                Card(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(130.dp)
-                        .border(1.dp, Slate300, RoundedCornerShape(8.dp)),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = CardDefaults.cardColors(containerColor = Slate100)
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_before_leak),
-                            contentDescription = "Before Photo",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                        Surface(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(6.dp),
-                            shape = RoundedCornerShape(4.dp),
-                            color = Slate900.copy(alpha = 0.8f)
-                        ) {
-                            Text(
-                                text = "BEFORE JOB",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-
-                // After Photo Card
-                Card(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(130.dp)
-                        .border(
-                            1.dp,
-                            if (afterPhoto.isNotBlank()) IndustrialEmerald else AmberUrgent,
-                            RoundedCornerShape(8.dp)
-                        ),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = CardDefaults.cardColors(containerColor = Slate100)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clickable {
-                                afterPhoto = "img_after_repair"
-                                onUpdatePhotos(beforePhoto, "img_after_repair")
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (afterPhoto.isNotBlank()) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_after_repair),
-                                contentDescription = "After Photo",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                            Surface(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(6.dp),
-                                shape = RoundedCornerShape(4.dp),
-                                color = IndustrialEmeraldDark.copy(alpha = 0.9f)
-                            ) {
-                                Text(
-                                    text = "AFTER COMPLETION",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        } else {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(
-                                    imageVector = Icons.Default.AddAPhoto,
-                                    contentDescription = "Upload After Photo",
-                                    tint = AmberUrgent,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                                Text(
-                                    text = "Upload 'After' Photo",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Slate700,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                                Text(
-                                    text = "Required to release escrow",
-                                    fontSize = 10.sp,
-                                    color = Slate500
-                                )
-                            }
-                        }
-                    }
-                }
-            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -1239,7 +1141,10 @@ fun EscrowAndProofSheet(
                 }
 
                 "WORK_IN_PROGRESS" -> {
-                    val canSubmitProof = afterPhoto.isNotBlank()
+                    // SEC-008: the gate reads the JOB ROW, not a local that could be set by tapping
+                    // a picture. Before this fix the local was assigned the literal "img_after_repair"
+                    // on tap, so this gate opened on a photo nobody took.
+                    val canSubmitProof = !job.afterPhotoUrl.isNullOrBlank()
 
                     if (canClaimWorkProgress) {
                     Button(
@@ -1259,7 +1164,7 @@ fun EscrowAndProofSheet(
                         Icon(imageVector = Icons.Default.CameraAlt, contentDescription = "Camera")
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (canSubmitProof) "Submit Proof & Request Escrow Release" else "Upload 'After' Photo First",
+                            text = if (canSubmitProof) "Submit Proof & Request Escrow Release" else "Capture 'After' Photo First",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1267,7 +1172,7 @@ fun EscrowAndProofSheet(
 
                     if (!canSubmitProof) {
                         Text(
-                            text = "📷 Ground proof verification rule: At least 1 'After' photo is required before submitting.",
+                            text = "📷 Ground proof verification rule: at least 1 'after' photo must be filed by the assigned worker before proof can be submitted.",
                             fontSize = 11.sp,
                             color = AmberUrgent,
                             fontWeight = FontWeight.SemiBold,

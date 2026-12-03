@@ -69,7 +69,6 @@ class AccessibilitySemanticsTest {
             EscrowAndProofSheet(
                 job = job,
                 onUpdateEscrowStatus = {},
-                onUpdatePhotos = { _, _ -> },
                 onRequestEmergencyAddon = { _, _ -> },
                 onRespondEmergencyAddon = {},
                 onUpdatePaymentChannel = { _, _ -> },
@@ -139,7 +138,6 @@ class AccessibilitySemanticsTest {
             EscrowAndProofSheet(
                 job = job,
                 onUpdateEscrowStatus = {},
-                onUpdatePhotos = { _, _ -> },
                 onRequestEmergencyAddon = { _, _ -> },
                 onRespondEmergencyAddon = {},
                 onUpdatePaymentChannel = { _, _ -> },
@@ -184,8 +182,7 @@ class AccessibilitySemanticsTest {
                 EscrowAndProofSheet(
                     job = job,
                     onUpdateEscrowStatus = {},
-                    onUpdatePhotos = { _, _ -> },
-                    onRequestEmergencyAddon = { _, _ -> },
+                        onRequestEmergencyAddon = { _, _ -> },
                     onRespondEmergencyAddon = {},
                     onUpdatePaymentChannel = { _, _ -> },
                     onInitiateMobileMoneyPayment = {},

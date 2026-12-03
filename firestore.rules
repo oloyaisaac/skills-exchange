@@ -61,6 +61,29 @@ service cloud.firestore {
                  'doorstepPinVerifiedAt', 'doorstepPinVerifiedBy', 'escrowLockedAt', 'escrowLockedByTransactionId', 'activeCollectionId']);
     }
 
+    // SEC-008: the ground-proof fields, and nothing else, may change when a participant files a
+    // before/after photograph. `photos` is the same set for a job's initial attachments.
+    //
+    // Without a branch for this, the state machine below has no case that leaves `status` unchanged
+    // and touches a photo column, so the mirror of a filed photo was denied at the server boundary
+    // while the worker's own screen showed the picture -- the local/server divergence the rest of
+    // this file works to prevent. It is deliberately narrow: an update that carries a proof field AND
+    // any other key (money, assignment, escrow, status) is not this branch's to allow.
+    function proofFieldUpdateOnly() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['photos', 'beforePhotoUrl', 'afterPhotoUrl', 'updatedAt']);
+    }
+
+    function filesGroundProof() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['beforePhotoUrl', 'afterPhotoUrl']);
+    }
+
+    function addsInitialPhotos() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['photos']);
+    }
+
     // R07-P2-03: escrow state is money state. A client may nudge the non-terminal states that
     // its own workflow owns, but `FUNDS_LOCKED_IN_ESCROW` (payment received), `RELEASED_TO_WORKER`
     // (payout queued) and `REFUNDED` are outcomes written only by the Admin SDK functions. Before
@@ -712,6 +735,27 @@ service cloud.firestore {
         (resource.data.status == 'IN_PROGRESS' && request.resource.data.status == 'COMPLETED' &&
           resource.data.assignedProviderId != null &&
           request.auth.uid == resource.data.assignedProviderId) ||
+
+        // Case 3b (SEC-008): a participant files ground proof -- a before/after photograph --
+        // without moving the job. The job must be underway or finished, only the proof fields may
+        // change, and the actor must be the job's owner or its assigned provider, using the same two
+        // identity fields the rest of this file treats as canonical. This is not a status transition;
+        // it is the write that makes the evidence exist for the transition in Case 4 to judge.
+        (resource.data.status in ['ACCEPTED_FUNDED', 'IN_PROGRESS', 'COMPLETED'] &&
+          request.resource.data.status == resource.data.status &&
+          filesGroundProof() &&
+          proofFieldUpdateOnly() &&
+          (request.auth.uid == resource.data.postedByUid ||
+           request.auth.uid == resource.data.assignedProviderUid ||
+           request.auth.uid == resource.data.assignedProviderId)) ||
+
+        // Case 3c (SEC-008): the owner attaches the photos they picked while posting, once the job
+        // id exists. Only while the job is still open, and only the `photos` list may change.
+        (resource.data.status in ['REQUESTED', 'QUOTED'] &&
+          request.resource.data.status == resource.data.status &&
+          addsInitialPhotos() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photos', 'updatedAt']) &&
+          request.auth.uid == resource.data.postedByUid) ||
 
         // Case 4: Client approving & releasing funds -> RELEASED or DISPUTED (OWNER ONLY)
         (resource.data.status == 'COMPLETED' &&

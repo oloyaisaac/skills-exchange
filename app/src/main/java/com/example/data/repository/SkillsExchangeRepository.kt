@@ -44,6 +44,10 @@ class SkillsExchangeRepository(
      * need Firebase Functions initialised.
      */
     private val serverWallet: ServerWalletService by lazy { ServerWalletService() }
+    /** SEC-008: proof photos; mirrors through this repository's own retry queue. */
+    private val proofPhotoRecorder: ProofPhotoRecorder by lazy {
+        ProofPhotoRecorder(db, firebaseService) { id -> db.jobPostDao().getJobById(id)?.let { syncJobWithRetry(it) } }
+    }
     // R04-P2-06: both feeds are viewer-scoped. Providers must be KYC-approved to be listed; jobs
     // are open work plus the viewer's own or assigned jobs. Neither flow is an authorization
     // boundary — every mutation still reloads the row and checks the actor.
@@ -645,15 +649,6 @@ class SkillsExchangeRepository(
 
         val randomDoorstepPin = (1000..9999).random().toString()
 
-        // AUDIT-C-PHOTO: Upload photos first, persist download URLs in Room
-        val photoUrls = mutableListOf<String>()
-        for (photoUri in photoUris) {
-            val url = firebaseService.uploadJobPostPhoto(newJobId, photoUri)
-            if (url != null) {
-                photoUrls.add(url)
-            }
-        }
-
         val job = JobPostEntity(
             id = newJobId,
             title = title,
@@ -670,7 +665,8 @@ class SkillsExchangeRepository(
             apartmentSuite = apartmentSuite,
             landmarkDirections = landmarkDirections,
             scheduledAt = scheduledAt,
-            photos = photoUrls,
+            // SEC-008: empty here by construction; the recorder fills it once the job is mirrored.
+            photos = emptyList(),
             budget = grandTotal,
             urgency = urgency,
             status = "Requested",
@@ -695,6 +691,9 @@ class SkillsExchangeRepository(
             recurringSchedule = if (jobType == "RECURRING") recurringSchedule else ""
         )
         db.jobPostDao().insertJob(job)
+
+        // SEC-008: photos AFTER the mirror -- `storage.rules` authorizes on the job document.
+        if (firebaseService.syncJobToFirestore(job)) proofPhotoRecorder.fileInitialPhotos(newJobId, photoUris)
 
         // R07-P2-01: hand the PIN to the server (hashed) so verification never depends on a value the
         // caller supplies. Best-effort here: the first verification attempt registers it if the
@@ -870,20 +869,9 @@ class SkillsExchangeRepository(
         )
     }
 
-    suspend fun updateJobPhotos(jobId: String, beforeUrl: String?, afterUrl: String?) {
-        db.jobPostDao().updateJobPhotos(jobId, beforeUrl, afterUrl)
-        db.chatMessageDao().insertMessage(
-            ChatMessageEntity(
-                id = newChatMessageId(),
-                jobId = jobId,
-                senderName = "System",
-                isFromUser = false,
-                message = "Ground proof photos updated (Before & After verification attached).",
-                timestampText = "Just now",
-                isSystemNotification = true
-            )
-        )
-    }
+    /** SEC-008: one proof photo; null (never a placeholder) when nothing was filed. */
+    suspend fun attachProofPhoto(jobId: String, slot: ProofPhotoPolicy.Slot, uri: android.net.Uri) =
+        proofPhotoRecorder.file(jobId, slot, uri)
 
     suspend fun requestEmergencyAddon(jobId: String, amount: Double, reason: String) {
         db.jobPostDao().updateEmergencyAddon(

@@ -50,8 +50,9 @@ import java.time.format.DateTimeFormatter
  * `onPostJob` lambda contained `materialsP rovidedBy`. It now holds one coherent declaration per
  * composable, and every value it submits is one the caller actually accepts.
  *
- * Photos are selectable and previewed locally; they are submitted as an empty list because no
- * Storage upload path exists for a quick request yet (passing fake URLs would be worse).
+ * Photos are selectable and previewed locally and handed to the caller as URIs; the caller uploads
+ * them after the job id exists, because `storage.rules` authorizes the job's folder against the
+ * stored job document. The drawer therefore never invents a URL.
  */
 @Composable
 fun JobTypeSelector(
@@ -450,7 +451,7 @@ fun QuickRequestDrawer(
         apartmentSuite: String,
         landmarkDirections: String,
         scheduledAt: Long,
-        photos: List<String>
+        photoUris: List<Uri> // SEC-008: was List<String>; the drawer always passed emptyList()
     ) -> Unit,
     onStartVoiceRecord: () -> Unit = {},
     onStopVoiceRecordAndTranscribe: () -> Unit = {},
@@ -787,7 +788,6 @@ fun QuickRequestDrawer(
                 }
 
                 Spacer(Modifier.height(10.dp))
-                Text("Photos (optional)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
                 Spacer(Modifier.height(4.dp))
                 JobPhotoPicker(
                     selectedUris = photoUris,
@@ -844,7 +844,7 @@ fun QuickRequestDrawer(
                         fontSize = 11.sp
                     )
                 }
-                ReviewRow("Photos", "${photoUris.size} selected (not uploaded yet)")
+                ReviewRow("Photos", if (photoUris.isEmpty()) "none" else "${photoUris.size} selected (uploaded with the request)")
                 if (pricingError) {
                     Text("Check the budget, hours and rate: the price must be positive and within the supported range.", color = MaterialTheme.colorScheme.error)
                 }
@@ -893,7 +893,7 @@ fun QuickRequestDrawer(
                                 apartmentSuite,
                                 landmarkDirections,
                                 scheduledAt,
-                                emptyList()
+                                photoUris
                             )
                         }
                     },

@@ -47,11 +47,17 @@ const DECORATIVE_GLYPHS = ['"•"', '"➔"', '"→"', '"·"'];
  * conditional site removes more than the labels you can see. That is correct — both branches were
  * English-only and both are now translated.
  *
+ * 651 → 607 when SEC-008 replaced the escrow sheet's fabricated proof cards: the two "before"/"after"
+ * captions, the "Upload 'After' Photo" prompt and the two tap-to-assign hints are gone, and the copy
+ * that replaced them (absence, attach, failure, read-only) is eight resources in both locales. The
+ * drop is 43 rather than the handful of literals in that one section because the conditional form
+ * counts both branches of the `text = if (...) "..." else "..."` sites this replaced.
+ *
  * 542 → 651 when the conditional form was counted. Eight spellings assumed a literal sits immediately
  * after `=`, so every button written `text = if (busy) "Submitting…" else "Submit"` was invisible —
  * 111 literals, the single most common inline-copy shape in the app. See `countConditionalCopy`.
  */
-const HARDCODED_COPY_BASELINE = 612;
+const HARDCODED_COPY_BASELINE = 607;
 
 function readStringNames(file) {
   const text = fs.readFileSync(file, "utf8");
