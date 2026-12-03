@@ -2397,15 +2397,22 @@ export const getPendingVerificationQueue = functions.runWith(callable()).https.o
     .limit(limit)
     .get();
 
-  // Guarantor work is queried in its own right, for the reason documented above.
-  // No `orderBy` here on purpose: `status in [...]` + `orderBy` would silently require a
-  // composite index that this repository does not declare (`firestore.indexes.json` is not
-  // part of the project), and the call would fail with FAILED_PRECONDITION on a fresh
-  // project. `buildQueueRows` sorts by the SLA clock and applies the limit anyway, so the
-  // only thing the missing server-side sort costs is a slightly larger read.
+  // R15c: this query used to be UNORDERED, and the comment above it justified that with a claim
+  // that the index file was "not part of the project". It IS part of the project, and it declares
+  // indexes -- including the `worker_kyc(status, submittedAt)` one the KYC query above relies on.
+  // Because of the stale claim, `limit` was applied to an arbitrary subset: with more outstanding
+  // guarantor submissions than `limit`, the ones the page returned were whichever Firestore
+  // happened to hand back. The most urgent submission could be absent from a queue whose entire
+  // purpose is to surface it, and `buildQueueRows` sorting afterwards cannot recover a row that was
+  // never read.
+  //
+  // The composite index is now declared alongside the KYC one, so the two feeds are ordered and
+  // limited on the same principle, and "oldest outstanding submission first" is true of the READ as
+  // well as of the sort.
   const submissionSnapshot = await db
     .collection("guarantor_submissions")
     .where("status", "in", GUARANTOR_REVIEWABLE_STATUSES)
+    .orderBy("submittedAt", "asc")
     .limit(limit)
     .get();
 
