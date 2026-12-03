@@ -106,6 +106,27 @@ function clientFor(uid, claims = {}) {
 
 const as = (label) => clients.get(label).storage;
 
+/**
+ * A Storage client that presents NO token.
+ *
+ * `mockUserToken` is omitted, so requests reach the emulator unauthenticated -- which is the only
+ * way to execute a rule's `request.auth != null` half. SEC-003's criterion names unauthenticated
+ * access explicitly, so that half has to be exercised rather than assumed.
+ */
+function unauthenticated() {
+  let client = clients.get("unauthenticated");
+  if (!client) {
+    // No `mockUserToken`: the second argument to `initializeApp` is the app NAME, the option bag
+    // above carries no name of its own, and `undefined` must not leak into it.
+    const app = initializeApp(appOptions, "storage-test-anon");
+    const storage = getStorage(app);
+    connectStorageEmulator(storage, "127.0.0.1", storageEmulatorPort);
+    client = { app, storage };
+    clients.set("unauthenticated", client);
+  }
+  return client;
+}
+
 test.before(async () => {
   if (!ENABLED) return;
   env = await initializeTestEnvironment({
@@ -196,4 +217,98 @@ test("an admin can read and delete the job's evidence", { skip }, async () => {
   const bytes = await getBytes(ref(admin.storage, path));
   assert.ok(bytes.byteLength > 0, "an admin must be able to read evidence");
   await deleteObject(ref(admin.storage, path));
+});
+
+test("a National ID is readable by its owner and an admin, and by nobody else", { skip }, async () => {
+  // SEC-003, executed. Its criterion is that an unauthenticated or non-owner request for a National
+  // ID image is refused -- and until now NOTHING asserted it: the six tests above are all about job
+  // photos, and the KYC prefixes were covered only by a structural read of the rule source. A
+  // structural check cannot tell you whether a rule RESOLVES, which is how `isAdmin()` in this file
+  // came to use dot access on a claim most tokens do not carry.
+  //
+  // The NIN is the most sensitive object in the bucket: it is the document a worker uploads to be
+  // allowed onto the platform, and it must never be world-readable.
+  const path = `users/${OWNER_UID}/kyc/national_id.jpg`;
+  await uploadString(ref(as("owner"), path), BYTES, IMAGE);
+
+  // The owner can read back what they filed, so a rule that denies everyone cannot pass this test.
+  const own = await getBytes(ref(as("owner"), path));
+  assert.ok(own.byteLength > 0, "the owner must be able to read their own National ID");
+
+  // Another signed-in account cannot.
+  await assert.rejects(
+    getBytes(ref(as("stranger"), path)),
+    "a stranger must not be able to read another user's National ID"
+  );
+
+  // Nor can an unauthenticated client.
+  await assert.rejects(
+    getBytes(ref(unauthenticated().storage, path)),
+    "an unauthenticated client must not read a National ID"
+  );
+
+  // An admin can, which is the review path -- and proves the refusal above is the rule discriminating
+  // rather than the prefix being broken for everyone.
+  const admin = clientFor(ADMIN_UID, { admin: true });
+  const byAdmin = await getBytes(ref(admin.storage, path));
+  assert.ok(byAdmin.byteLength > 0, "an admin reviewer must be able to read a National ID");
+});
+
+test("a signed-in stranger cannot write into another user's KYC folder", { skip }, async () => {
+  // The write half of SEC-003. `allow write: if isOwner(userId) || isAdmin()` is the whole boundary:
+  // `accountDeletion` purges this prefix as personal data, so a foreign write is both a disclosure
+  // vector and a way to plant material that would later be attributed to the account holder.
+  await assert.rejects(
+    uploadString(ref(as("stranger"), `users/${OWNER_UID}/kyc/planted.jpg`), BYTES, IMAGE),
+    "a stranger must not be able to write into another user's KYC folder"
+  );
+});
+
+test("a guarantor's NIN image is owner-or-admin only, and an oversized upload is refused", { skip }, async () => {
+  // REG-002 / SEC-003. A guarantor is a THIRD PARTY who may never have used this app: the worker
+  // uploads their national ID and photograph to vouch for them. The prefix had no behavioural test,
+  // only a structural one, so nothing executed the claim that the guarantor's document stays private.
+  const path = `users/${OWNER_UID}/guarantors/nin.jpg`;
+  await uploadString(ref(as("owner"), path), BYTES, IMAGE);
+  const own = await getBytes(ref(as("owner"), path));
+  assert.ok(own.byteLength > 0, "the worker must be able to read the guarantor document they filed");
+  await assert.rejects(
+    getBytes(ref(as("stranger"), path)),
+    "a stranger must not be able to read a third party's NIN image"
+  );
+  await assert.rejects(
+    getBytes(ref(unauthenticated().storage, path)),
+    "an unauthenticated client must not read a third party's NIN image"
+  );
+  // The size limit is part of this prefix's rule and had never been exercised: 9 MB is over the 8 MB
+  // ceiling that exists precisely because these are photographs of identity documents.
+  const oversized = "x".repeat(9 * 1024 * 1024);
+  await assert.rejects(
+    uploadString(ref(as("owner"), `users/${OWNER_UID}/guarantors/big.jpg`), oversized, IMAGE),
+    "an upload past the prefix's size limit must be refused"
+  );
+});
+
+test("a qualification certificate may not be replaced once submitted", { skip }, async () => {
+  // F-6.6: certificates are VERIFICATION EVIDENCE. A blanket `allow write` let an owner overwrite an
+  // approved certificate with different bytes after review, which makes the approval describe a file
+  // that no longer exists. The prefix had no behavioural test.
+  const owner = as("owner");
+  const path = `users/${OWNER_UID}/certificates/cert.jpg`;
+  await uploadString(ref(owner, path), BYTES, IMAGE);
+  await assert.rejects(
+    uploadString(ref(owner, path), "swapped-after-approval", IMAGE),
+    "an existing certificate must not be overwritable, even by its owner"
+  );
+  const bytes = await getBytes(ref(owner, path));
+  assert.equal(
+    new TextDecoder().decode(bytes),
+    BYTES,
+    "the bytes on file must be the ones that were reviewed"
+  );
+  // And the same certificate is not readable by anyone else.
+  await assert.rejects(
+    getBytes(ref(as("stranger"), path)),
+    "a stranger must not be able to read another worker's certificate"
+  );
 });

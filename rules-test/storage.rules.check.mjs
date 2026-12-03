@@ -157,6 +157,28 @@ for (const header of ["match /avatars/{userId}/{allPaths=**}", "match /users/{us
   }
 }
 
+// 5b. SEC-003: every private prefix the behavioural suite claims to protect must actually be
+// EXERCISED by it.
+//
+// This is the gap that let SEC-003 sit unverified: the six Storage tests were all about job photos,
+// and `users/{userId}/kyc` -- the prefix holding National ID images -- was asserted only here, by a
+// structural read. A structural check can prove the rule's TEXT is owner-or-admin; it cannot tell
+// you the rule RESOLVES, or that the string matches the path a client actually writes. The suite now
+// has explicit KYC tests, and this guard keeps the two files honest about each other: a prefix
+// covered structurally but never executed fails here rather than passing as "covered".
+{
+  const behavioural = readFileSync(join(here, "storage.rules.test.mjs"), "utf8");
+  for (const prefix of ["kyc", "guarantors", "certificates"]) {
+    // A test path must NAME the prefix: `users/{uid}/kyc/...` built at run time, so match the
+    // literal `/${prefix}/` segment inside a test's path expression.
+    const namesPrefix = new RegExp(`\\$\\{[^}]+\\}/${prefix}/|/users/[^/\n]+/${prefix}/`).test(behavioural);
+    check(
+      namesPrefix,
+      `${prefix} is pinned structurally but no behavioural Storage test touches a ${prefix} path`
+    );
+  }
+}
+
 // 6. No block may grant an authenticated stranger blanket write.
 check(!/allow write: if isAuthenticated\(\);/.test(source), "no block may allow any session to write");
 

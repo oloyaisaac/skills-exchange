@@ -220,7 +220,7 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 116" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 120" "$RUNNER_TEMP/rules.log"
           grep -qx "# pass 110" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
