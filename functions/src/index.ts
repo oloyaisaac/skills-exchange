@@ -2073,7 +2073,7 @@ export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRIC
 /**
  * MODULE 4: AFRICA'S TALKING / TWILIO SMS INTEGRATION UTILITY
  */
-const smsTransport: SmsTransport = async (url, body, headers) => {
+const defaultSmsTransport: SmsTransport = async (url, body, headers) => {
   const response = await axios.post(url, body, {
     headers,
     timeout: 15000,
@@ -2081,6 +2081,25 @@ const smsTransport: SmsTransport = async (url, body, headers) => {
   });
   return { status: response.status, data: response.data };
 };
+
+/**
+ * REM-034: the seam between the SOS trigger and the SMS provider.
+ *
+ * `onSosIncidentCreated` decides whether to page a human and then must report what actually
+ * happened. That decision is untestable while the only transport is a module-level const that dials
+ * Africa's Talking: the Firestore emulator can run the trigger, but it cannot make a real provider
+ * fail on request, so the `FAILED` branch had no test and the story stayed pending on it.
+ *
+ * The seam is a single ASSIGNMENT rather than an injection through every caller, because the
+ * transport is read at send time and the trigger has no construction point of its own. Tests set it
+ * and restore it in `afterEach`; production never touches it, so the default is the real dialer.
+ */
+let smsTransport: SmsTransport = defaultSmsTransport;
+
+/** Test-only override for the SMS transport. Pass `null` to restore the real dialer. */
+export function setSmsTransportForTests(transport: SmsTransport | null): void {
+  smsTransport = transport ?? defaultSmsTransport;
+}
 
 /**
  * REM-034: deliver a real SMS. Returns false — and never claims delivery — when the provider is

@@ -1,0 +1,159 @@
+/**
+ * REM-034/REM-035: the SOS dispatch TRIGGER, executed.
+ *
+ * The unit tests cover the parts: `sosDispatch.test.mjs` picks recipients and builds the message,
+ * `sms.test.mjs` injects a provider rejection and a thrown network error into the sender, and
+ * `sosStatus.test.mjs` pins the words shown to a human. None of them ran the trigger. So the branch
+ * this story is actually about — "an SOS was raised, the provider failed, what did the incident
+ * record?" — had no test at all, and the story stayed pending on it.
+ *
+ * This runs `onSosIncidentCreated` against the Firestore emulator through
+ * `firebase-functions-test`, with the SMS transport replaced by a fake. It asserts the three
+ * outcomes the story names:
+ *
+ *   1. delivery success records `SENT` with real counts;
+ *   2. a failing provider records `FAILED` — never `SENT` — and the counts say zero delivered;
+ *   3. no recipients at all records `NO_RECIPIENTS` instead of silently returning.
+ *
+ * Run with `npm run test:sos` under `firebase emulators:exec --only firestore`.
+ *
+ * WHY A SEPARATE FILE: `handlers.emulator.mjs` is pinned to an exact test count in CI, and this
+ * suite needs a different environment (an SMS transport override and a clean process per file is
+ * easier than restoring global state between 89 handlers). Keeping it separate also keeps the
+ * pinned count meaningful.
+ */
+const PROJECT_ID = process.env.GCLOUD_PROJECT || "demo-skills-exchange";
+process.env.GCLOUD_PROJECT = PROJECT_ID;
+process.env.GOOGLE_CLOUD_PROJECT = PROJECT_ID;
+process.env.FIREBASE_CONFIG = process.env.FIREBASE_CONFIG || JSON.stringify({ projectId: PROJECT_ID });
+process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080";
+
+import test, { beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import admin from "firebase-admin";
+import functionsTest from "firebase-functions-test";
+
+// `../lib/index.js` initialises the default admin app itself, so this must not do it first.
+const { onSosIncidentCreated, setSmsTransportForTests } = await import("../lib/index.js");
+
+const db = admin.firestore();
+const wrapped = onSosIncidentCreated;
+
+/** A complete incident, as the client writes it. */
+function incident(overrides = {}) {
+  return {
+    jobId: "job_1",
+    district: "Kira",
+    latitude: 0.1234,
+    longitude: 32.5678,
+    postedByUid: "owner_1",
+    assignedProviderUid: "worker_1",
+    ...overrides,
+  };
+}
+
+/**
+ * Firestore stores timestamps as `Timestamp`, and the dispatch plan reads `status`/`dispatch` off the
+ * document. Writing a plain object is enough: the trigger reads it back through `snapshot.data()`.
+ */
+async function raise(incidentId, data) {
+  const ref = db.collection("sosIncidents").doc(incidentId);
+  await ref.set(data);
+  await wrapped(ref);
+  return ref;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The trigger writes `dispatch` with `set(..., {merge:true})`; poll briefly rather than assume sync. */
+async function readDispatch(ref, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const snap = await ref.get();
+    const dispatch = snap.get("dispatch");
+    if (dispatch && dispatch.status) return dispatch;
+    await sleep(50);
+  }
+  return null;
+}
+
+let sentTo = [];
+
+beforeEach(async () => {
+  sentTo = [];
+  for (const name of ["sosIncidents", "users", "jobs"]) {
+    const snap = await db.collection(name).get();
+    for (let i = 0; i < snap.docs.length; i += 450) {
+      const batch = db.batch();
+      snap.docs.slice(i, i + 450).forEach((doc) => batch.delete(doc.ref));
+      await batch.commit();
+    }
+  }
+  await db.collection("jobs").doc("job_1").set({ postedByUid: "owner_1", district: "Kira" });
+  // The trigger reads the RAISER's profile for an emergency contact. Present but without one: that
+  // is the real shape today (`emergencyContactPhone` has no writer), and it proves the platform
+  // numbers still receive the alert.
+  await db.collection("users").doc("worker_1").set({ fullName: "Provider" });
+  process.env.SOS_DISPATCH_NUMBERS = "+256700111222,+256700333444";
+  process.env.AFRICASTALKING_API_KEY = "test-key";
+  process.env.AFRICASTALKING_USERNAME = "test-user";
+});
+
+afterEach(() => {
+  setSmsTransportForTests(null);
+  delete process.env.SOS_DISPATCH_NUMBERS;
+});
+
+test("a delivered alert records SENT with the real recipient and delivery counts", async () => {
+  setSmsTransportForTests(async () => ({ status: 200, data: { SMSMessageData: { Recipients: [{ status: "Success" }] } } }));
+  const ref = await raise("sos_sent", incident());
+  const dispatch = await readDispatch(ref);
+
+  assert.ok(dispatch, "the trigger must record a dispatch outcome");
+  assert.equal(dispatch.status, "SENT", "a delivered alert must be SENT");
+  assert.equal(dispatch.recipients, 2, "both platform numbers must be addressed");
+  assert.equal(dispatch.delivered, 2, "both deliveries must be counted");
+});
+
+test("a failing provider records FAILED and never claims delivery", async () => {
+  // The branch that had no test: this is REM-034's "never fabricate success".
+  setSmsTransportForTests(async () => {
+    throw new Error("network down");
+  });
+  const ref = await raise("sos_failed", incident());
+  const dispatch = await readDispatch(ref);
+
+  assert.ok(dispatch, "a failed dispatch must still be recorded, not swallowed");
+  assert.equal(dispatch.status, "FAILED", "a failing provider must never read as SENT");
+  assert.equal(dispatch.delivered, 0, "nothing was delivered, so the count must be zero");
+  assert.equal(dispatch.recipients, 2, "the attempt still addressed two numbers");
+});
+
+test("a provider that answers but rejects the message is FAILED, not SENT", async () => {
+  // A 200 with an error body is the shape that looks successful and is not.
+  setSmsTransportForTests(async () => ({
+    status: 200,
+    data: { SMSMessageData: { Recipients: [{ status: "InsufficientBalance" }] } },
+  }));
+  const ref = await raise("sos_rejected", incident());
+  const dispatch = await readDispatch(ref);
+
+  assert.equal(dispatch.status, "FAILED", "a rejected message is not a delivered one");
+  assert.equal(dispatch.delivered, 0);
+});
+
+test("with no recipients the incident records NO_RECIPIENTS instead of returning silently", async () => {
+  process.env.SOS_DISPATCH_NUMBERS = "";
+  let called = false;
+  setSmsTransportForTests(async () => {
+    called = true;
+    return { status: 200, data: {} };
+  });
+  const ref = await raise("sos_none", incident());
+  const dispatch = await readDispatch(ref);
+
+  assert.ok(dispatch, "the silent path is the defect this story fixes");
+  assert.equal(dispatch.status, "NO_RECIPIENTS", "nothing to send to must be stated plainly");
+  assert.equal(dispatch.delivered, 0);
+  assert.equal(called, false, "no provider call may be made with no recipients");
+});

@@ -242,6 +242,62 @@ jobs:
       - name: Static Storage-rules check
         run: node rules-test/storage.rules.check.mjs
 
+  sos-dispatch:
+    name: SOS dispatch trigger (emulator)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci
+        working-directory: functions
+      - run: npm run build
+        working-directory: functions
+      # REM-034: the trigger's FAILED branch had no test — the sender is injectable, but the trigger
+      # wired a module-level transport const, so the emulator could not make a provider fail. This
+      # job proves the outcome the story is about: a failing provider records FAILED, never SENT.
+      - name: Run the SOS dispatch trigger suite
+        run: |
+          set -euo pipefail
+          cd functions
+          set +e
+          npx firebase emulators:exec --config ../firebase.json --only firestore \
+            --project demo-skills-exchange "npm run test:sos" 2>&1 | tee "$RUNNER_TEMP/sos.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/sos.log" || true
+          if [ "$status" -ne 0 ]; then
+            echo "::group::sos suite output"
+            cat "$RUNNER_TEMP/sos.log"
+            echo "::endgroup::"
+            exit "$status"
+          fi
+          grep -qx "# fail 0" "$RUNNER_TEMP/sos.log"
+          grep -qx "# tests 4" "$RUNNER_TEMP/sos.log"
+          grep -qx "# pass 4" "$RUNNER_TEMP/sos.log"
+      - name: Publish the SOS log on failure
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p ci-logs
+          cp "$RUNNER_TEMP/sos.log" ci-logs/sos.log 2>/dev/null || true
+          printf 'run: %s\ncommit: %s\nsource: sos-dispatch\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/sos.README.txt
+          git config user.email "ci@users.noreply.github.com"
+          git config user.name "CI diagnostics"
+          git checkout --orphan ci-logs-publish
+          git add -f ci-logs
+          git commit -m "ci: sos dispatch diagnostics for $GITHUB_SHA"
+          git push -f origin HEAD:ci-logs-sos
+
   auth-emulator:
     name: Auth emulator (OTP -> real UID)
     runs-on: ubuntu-latest
