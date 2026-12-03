@@ -749,7 +749,9 @@ test("queue: a guarantor-only worker is still visible to an administrator", () =
   assert.equal(workerC.status, "NOT_STARTED");
   assert.equal(workerC.fullLegalName, "Cathy Worker");
   assert.equal(workerC.submittedAt, 0);
-  assert.equal(workerC.slaDeadline, 0);
+  // Corrections in place: this asserted `slaDeadline, 0` and so PINNED the bug -- a guarantor-only
+  // submission sorted first (correctly: it had waited longest) while claiming never to be overdue.
+  assert.equal(workerC.slaDeadline, NOW - 900_000 + REVIEW_SLA_MILLISECONDS);
   assert.equal(workerC.guarantorsAwaitingReview, true);
 
   // A submission that is already decided is not queued as outstanding work.
@@ -794,6 +796,21 @@ test("queue: rows without a timestamp sort last and never claim an SLA", () => {
   assert.deepEqual(rows.map((row) => row.userId), ["worker-timed", "worker-untimed"]);
   assert.equal(rows[1].sortTimestamp, 0);
   assert.equal(rows[1].slaDeadline, 0);
+});
+
+test("queue: a guarantor-only submission carries the SLA its position implies", () => {
+  // Regression: `sortTimestamp` took the EARLIEST of the KYC and guarantor submissions, but
+  // `slaDeadline` read `submittedAt` (KYC) alone. A worker with only a guarantor submission
+  // therefore sorted to the FRONT of the queue -- correctly, it had waited longest -- while
+  // reporting a deadline of 0, i.e. never overdue. The submission most in need of attention was
+  // the one the console could not flag. The two derivations are now the same one.
+  const rows = buildQueueRows(queueFixture());
+  const workerC = rows.find((row) => row.userId === "worker-c");
+  assert.equal(workerC.kycOnFile, false);
+  assert.equal(workerC.submittedAt, 0);
+  assert.equal(workerC.sortTimestamp, NOW - 900_000);
+  assert.equal(workerC.slaDeadline, NOW - 900_000 + REVIEW_SLA_MILLISECONDS);
+  assert.equal(workerC.guarantorSubmittedAt, NOW - 900_000);
 });
 
 test("queue: the queue never carries a full NIN — only the masked form", () => {
