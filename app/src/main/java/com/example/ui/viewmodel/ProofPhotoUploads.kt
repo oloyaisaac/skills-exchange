@@ -27,7 +27,13 @@ import kotlinx.coroutines.launch
 class ProofPhotoUploads(
     private val repository: SkillsExchangeRepository,
     private val scope: CoroutineScope,
-    private val onFiled: (jobId: String) -> Unit = {}
+    /**
+     * Called after the attempt, so the sheet re-reads the job row.
+     *
+     * `suspend` because the caller's refresh reads a `Flow` (`repository.jobs.first()`), which cannot
+     * be done from a plain lambda. It runs inside the same coroutine as the upload, not beside it.
+     */
+    private val onFiled: suspend (jobId: String) -> Unit = {}
 ) {
 
     private val _isUploading = MutableStateFlow(false)
