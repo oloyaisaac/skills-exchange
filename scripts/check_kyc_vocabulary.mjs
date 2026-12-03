@@ -88,7 +88,15 @@ export function vocabulary(rulesSource, indexSource) {
     }
   }
 
-  const fieldRead = (body) => (body.includes(".kycStatus") ? "kycStatus" : body.includes(".status") ? "status" : "?");
+  // Reads either vocabulary, in either spelling: `.status` / `.get('status', …)`.
+  const readsStatus = (body) => /\.status\b/.test(body) || /\.get\(\s*['"]status['"]/.test(body);
+  const readsKycStatus = (body) => /\.kycStatus\b/.test(body) || /\.get\(\s*['"]kycStatus['"]/.test(body);
+  const fieldRead = (body) => {
+    if (readsStatus(body) && readsKycStatus(body)) return "both";
+    if (readsKycStatus(body)) return "kycStatus";
+    if (readsStatus(body)) return "status";
+    return "?";
+  };
 
   return {
     predicateReads: fieldRead(predicateBody),
@@ -123,6 +131,26 @@ export function check(rootDir) {
     v.activationReads === "status" &&
     // The creation rule must then require that same field, or the client shape is still separate.
     v.creationField === "status";
+
+  // SEC-005: the predicate may instead read BOTH vocabularies. That is not a half-edit -- it is the
+  // state that makes the gate reachable, because an approval written to either field is honoured.
+  // It is only acceptable while the admin writer is on `status` (the field the activation gate
+  // reads) and the creation rule still forbids the client setting APPROVED.
+  if (v.predicateReads === "both") {
+    if (v.adminWrites !== "status") {
+      problems.push(
+        `isWorkerKycApproved() reads both vocabularies but the admin writer now writes ` +
+          `\`${v.adminWrites}\`; the predicate must keep covering the field the admin actually writes.`
+      );
+    }
+    if (!v.creationForbidsApproved) {
+      problems.push(
+        "the worker_kyc creation rule no longer forbids kycStatus 'APPROVED'. That rule is the only " +
+          "reason a worker cannot self-approve; removing it is a HIGH-severity change, not a cleanup."
+      );
+    }
+    return problems;
+  }
 
   if (converged) return problems; // moved to one vocabulary; nothing to pin
 
@@ -162,8 +190,8 @@ function main() {
     process.exit(1);
   }
   console.log(
-    "check_kyc_vocabulary: OK (the two vocabularies are unchanged and the split is documented; " +
-      "isWorkerKycApproved() is unreachable until they converge)"
+    "check_kyc_vocabulary: OK (isWorkerKycApproved() reads both vocabularies, so an approval the " +
+      "admin review writes to either field is honoured; the creation rule still forbids self-approval)"
   );
 }
 
@@ -173,6 +201,18 @@ function runSelfTest() {
   const rules = path.join(tmp, "firestore.rules");
   const index = path.join(tmp, "functions/src/index.ts");
 
+  // SEC-005 shape: the predicate reads every field an approval can land in.
+  const RULES_BOTH = `
+    function isWorkerKycApproved() {
+      return exists(/x) &&
+        (get(/x).data.get('status', '') == 'APPROVED' ||
+         get(/x).data.get('kycStatus', '') == 'APPROVED');
+    }
+    function isKycClientSubmitted() {
+      return request.resource.data.keys().hasOnly(['kycStatus', 'workerId'])
+          && request.resource.data.kycStatus != 'APPROVED';
+    }
+`;
   const RULES = (predicateField) => `
     function isWorkerKycApproved() {
       return exists(/x) && get(/x).data.${predicateField} == 'APPROVED';
@@ -225,12 +265,27 @@ function runSelfTest() {
   fs.writeFileSync(index, INDEX("status", "status"));
   expect("fully converged", check(tmp), false);
 
+  // 5. SEC-005: a predicate reading BOTH vocabularies is the state that makes the gate reachable,
+  //    and is allowed while the admin writer is on `status`.
+  fs.writeFileSync(rules, RULES_BOTH);
+  fs.writeFileSync(index, INDEX("status", "status"));
+  expect("predicate reads both vocabularies", check(tmp), false);
+
+  // 6. ...but not if the admin writer has drifted to a field the predicate does not cover.
+  fs.writeFileSync(index, INDEX("approvalState", "status"));
+  expect("both-vocabulary predicate with a drifted admin writer", check(tmp), true);
+
+  // 7. ...and never with the self-approval guard removed.
+  fs.writeFileSync(index, INDEX("status", "status"));
+  fs.writeFileSync(rules, RULES_BOTH.replace("kycStatus != 'APPROVED'", "kycStatus != kycStatus"));
+  expect("both-vocabulary predicate with self-approval allowed", check(tmp), true);
+
   fs.rmSync(tmp, { recursive: true, force: true });
   if (failures > 0) {
     console.error(`check_kyc_vocabulary --selftest: ${failures} case(s) failed`);
     process.exit(1);
   }
-  console.log("check_kyc_vocabulary --selftest: OK (4 cases: both half-fixes caught, convergence allowed)");
+  console.log("check_kyc_vocabulary --selftest: OK (7 cases: both half-fixes caught, convergence and the both-vocabulary predicate allowed, drifted writer and self-approval refused)");
 }
 
 main();

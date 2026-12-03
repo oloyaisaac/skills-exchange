@@ -96,32 +96,27 @@ service cloud.firestore {
          resource.data.escrowStatus == 'QUOTE_PENDING');
     }
 
-    // AUDIT-R39: this predicate reads `kycStatus`, and NOTHING writes `kycStatus: 'APPROVED'`.
+    // SEC-005: the approval gate reads every field an approval can actually land in.
     //
-    // `worker_kyc` has two vocabularies in one document. The client-submitted shape (the create
-    // rule's allowlist) carries `kycStatus`, and that rule explicitly forbids `'APPROVED'`. The
-    // admin review callable writes `status` instead (`kyc_review`, index.ts, `{ status: newStatus }`),
-    // and the activation gate reads `status` for exactly that reason. So `kycStatus` is frozen at
-    // whatever a worker submitted, and the only value that satisfies this predicate is one the
-    // creation rule refuses to accept.
+    // `worker_kyc` ended up with two vocabularies for one fact. The `kyc_review` callable -- the
+    // only writer that can approve anyone -- writes `status`, because the activation gate
+    // (`setWorkerActivationStatus`) reads `status`. The client is the only producer of `kycStatus`
+    // and its creation rule requires `kycStatus != 'APPROVED'`, while every client update to this
+    // collection is admin-only. So for a long time this predicate, which read `kycStatus` alone,
+    // was FALSE for every account: the quote create rule below it denied every worker, and a
+    // worker could not bid on a job at all. The suite missed it because its fixture seeded
+    // `kycStatus: 'APPROVED'` with rules bypassed -- a state no writer in this repository produces.
     //
-    // Consequence: this predicate is false for every account, so the transitions that depend on it
-    // -- ACCEPTED_FUNDED to IN_PROGRESS for the assigned worker, and the guarantor-submission
-    // create -- are unreachable. The rules suite never caught it because its fixture seeds
-    // `{ kycStatus: 'APPROVED' }` with rules bypassed: a value no writer in the repository produces.
-    // That is the same shape of defect as the `worker_training` fixture noted below, which had been
-    // asserting a gate on a field the writer never set.
-    //
-    // NOT changed here, deliberately. Making this predicate read `status` would silently ENABLE a
-    // transition that has never run in production, on a build where escrow collections and payouts
-    // are both switched off -- a behavioural change disguised as a rename. The correct fix is one
-    // KYC vocabulary across the client shape, the admin writer and this predicate, which is a
-    // migration rather than a rule edit. `scripts/check_kyc_vocabulary.mjs` pins the split so it
-    // cannot be forgotten and cannot be "fixed" by quietly editing one side.
+    // Both fields are accepted here, because both are legitimate: `status` is what the admin
+    // review writes today, and `kycStatus` is the name an older client submission used. Reading
+    // either one is safe -- neither can be set to APPROVED by a client, which is the property that
+    // matters. `scripts/check_kyc_vocabulary.mjs` still pins the two vocabularies so the split
+    // cannot quietly grow; this predicate is the one place that must understand both.
     function isWorkerKycApproved() {
       return isAuthenticated() &&
         exists(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)).data.kycStatus == 'APPROVED';
+        (get(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)).data.get('status', '') == 'APPROVED' ||
+         get(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)).data.get('kycStatus', '') == 'APPROVED');
     }
 
     // REG-002: verification photographs must live under the submitting worker's own
