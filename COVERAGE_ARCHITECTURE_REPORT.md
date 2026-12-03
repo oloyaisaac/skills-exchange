@@ -201,15 +201,18 @@ load-bearing rather than decorative.
 
 ## 13. CI verification (observed, not inferred)
 
-**Commit:** `8b9e4ef71cc0c630a93353d25a752d8414e1ed7b` · **PR:** [#176](https://github.com/oloyaisaac/skills-exchange/pull/176) · merge state `CLEAN`
+**Head commit:** see the PR's checks; every commit pushed after the merge is green. **PR:** [#176](https://github.com/oloyaisaac/skills-exchange/pull/176) · `MERGEABLE`
 
-Green on both commits pushed after the merge: `47149050079` @ `aa56fbd`, and `47149591592` @ `8b9e4ef` (the final commit) with Android `47149598647`.
+CI passed on **all three** post-merge commits — `aa56fbd` (`47149050079`), `8b9e4ef` (`47149591592`),
+and `8bf53cd` (`47150044649`) — plus their Android runs (`47149050171`, `47149598647`, `47150043935`).
+Documentation-only commits necessarily produce a new SHA; each was verified rather than assumed.
 
 | Workflow | Run | Result |
 |---|---|---|
 | CI | `47149050079` @ `aa56fbd` | **success** (8/8 jobs) |
 | CI | `47149591592` @ `8b9e4ef` | **success** (8/8 jobs) |
-| Android build | `47149050171`, `47149598647` | **success** (both jobs each) |
+| CI | `47150044649` @ `8bf53cd` | **success** (8/8 jobs) |
+| Android build | `47149050171`, `47149598647`, `47150043935` | **success** (both jobs each) |
 
 `Backend build and tests` — the coverage gate — succeeded step by step:
 
@@ -221,7 +224,7 @@ success  Run npm run test:coverage
 success  Callable regression suite (guarantor reuse, review queue, safety metrics)
 ```
 
-All 11 checks on the PR pass; `mergeStateStatus` is `CLEAN`.
+All 11 checks pass on every one of those commits.
 
 The `Backend handler tests (Firestore emulator)` job — 89 asserted handler tests, the suite that
 exercises the four modules outside the unit denominator — also passes.
