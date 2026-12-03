@@ -262,6 +262,10 @@ jobs:
         working-directory: functions
       - run: npm run build
         working-directory: functions
+      # The CLI, at the repository root, exactly as the other emulator jobs do. Without it
+      # `npx firebase emulators:exec` exits with "could not determine executable to run" — which is
+      # how this job failed the first time; the published log made it a one-line diagnosis.
+      - run: npm install --no-save --no-audit --no-fund firebase-tools@13
       # REM-034: the trigger's FAILED branch had no test — the sender is injectable, but the trigger
       # wired a module-level transport const, so the emulator could not make a provider fail. This
       # job proves the outcome the story is about: a failing provider records FAILED, never SENT.
