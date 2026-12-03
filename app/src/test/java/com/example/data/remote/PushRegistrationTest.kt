@@ -91,7 +91,7 @@ class PushRegistrationTest {
         )
         assertTrue(
             "a scope that is never cancelled outlives the component that started it",
-            Regex("override fun onDestroy\(\)\s*\{[^}]*serviceScope\.cancel\(\)").containsMatchIn(source)
+            Regex("override fun onDestroy\\(\\)\\s*\\{[^}]*serviceScope\\.cancel\\(\\)").containsMatchIn(source)
         )
         assertTrue(source.contains("PushTokenRegistrar.redacted(token)"))
     }
