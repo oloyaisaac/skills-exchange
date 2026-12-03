@@ -51,6 +51,28 @@ export function hasAdminClaim(token: unknown): boolean {
   return typeof token === "object" && token !== null && (token as Record<string, unknown>).admin === true;
 }
 
+/**
+ * REM-023: the decision half of `getAdminAccess`, exported so it can be tested.
+ *
+ * Same reason as `dispatchSosIncident`: an `.onCall` handler takes a runtime context that no unit
+ * test can fabricate honestly, and this was the one security-relevant callable in the backend with
+ * NO test at all — the function it delegates to (`hasAdminClaim`) is tested, but the wrapper that
+ * decides between "unauthenticated" and "here is your answer" was not, and that wrapper is what the
+ * client's entire operator gate trusts.
+ *
+ * Returns the answer rather than throwing, so the caller maps it to HttpsError and a test can assert
+ * on a value instead of on a thrown runtime error.
+ */
+export function evaluateAdminAccess(context: { auth?: { token?: unknown } } | null | undefined):
+  | { ok: true; admin: boolean }
+  | { ok: false; code: "unauthenticated"; message: string } {
+  if (!context || !context.auth) {
+    return { ok: false, code: "unauthenticated", message: "Sign in to check operator access" };
+  }
+  // Deliberately returns only the boolean: the client needs a gate, not a claims dump.
+  return { ok: true, admin: hasAdminClaim(context.auth.token) };
+}
+
 export const ADMIN_AUDIT_ACTIONS: readonly AdminAuditAction[] = [
   "GRANT",
   "REVOKE",

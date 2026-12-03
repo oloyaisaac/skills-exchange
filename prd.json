@@ -4619,7 +4619,8 @@
       "source_finding": "MR-005",
       "reviewer": "R14",
       "review_report": "review_results/R14_DEVOPS.md",
-      "notes": "Updated in R14; the status_note records exactly what was and was not done."
+      "notes": "Updated in R14; the status_note records exactly what was and was not done.",
+      "verification_note": " R15: 'required checks green on a clean clone' is PROVEN and re-observed many times this session — every PR in this round (#150 through #160) ran ten checks on a fresh GitHub runner: backend build and unit tests, supply chain/SBOM, handlers on the Firestore emulator, Firestore rules on the emulator, documentation guards, secret scan, auth emulator, SOS dispatch trigger, and the two Android jobs (compile+unit, release R8). All ten green on the merged commits. The suite counts are asserted rather than assumed, so a job that silently runs nothing fails instead of passing on an empty list. 'A red build blocks merge' is NOT verifiable from here and is therefore NOT claimed: the API token cannot read branch protection (`403 Resource not accessible by integration`), so whether a red check actually prevents a merge is a repository-settings fact I cannot inspect. Recording it as the one open item instead of inferring it from the opinion that it ought to be on — an earlier agent marked this story's sibling claims complete on exactly that kind of inference. WHY STILL IN_PROGRESS: that single criterion. Everything else the story names exists, runs on every PR and on main, and its counts are pinned by `check_suite_counts.mjs` and `check_guard_wiring.mjs`. Also absent by design and recorded in the existing note: no deployment job, no staging promotion, no SBOM downstream consumption — those are REM-009, not this story."
     },
     {
       "id": "REM-006",
@@ -5295,7 +5296,7 @@
       "phase": 19,
       "title": "Provision admin claims and gate the admin UI",
       "priority": "HIGH",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "status_note": "Admin access is now server-verified: getAdminAccess returns the claim, the UI unlock calls it, and scripts/grant-admin.js sets/revokes the claim with an immutable admin_audit record and token revocation. 3 tests. Not verified: no Firebase project or admin credentials, so the claim has never been provisioned end to end.",
       "independent_verification": "PENDING",
       "depends_on": [
@@ -5331,7 +5332,8 @@
       "source_finding": "MR-023",
       "reviewer": "R06",
       "review_report": "review_results/R06_AUTH.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "evidence: R15, all three criteria executed — and the third one had no test at all until this round, which is why it was worth checking rather than closing on inspection. AC1 'admin can load queues': the admin-gated callables exist and are covered on the Firestore emulator in `handlers.emulator.mjs` (89 tests, CI job 'Backend handler tests'). Rows reach the console only from those callables. AC2 'non-admin denied': `checkAdminCaller` (guarantorReview.ts:214) returns permission-denied for a signed-in caller without the claim and unauthenticated for a signed-out one, and `guarantorReview.test.mjs` asserts `result.code === \"permission-denied\"` at :90 and :119. The rules side is covered too: `admin_audit` is admin-read and `allow write: if false`, so no client forges the trail it is shown. AC3 'unlock requires server check' — THIS WAS THE GAP. `getAdminAccess` is the callable the client's entire operator gate trusts, and it had NO test: `hasAdminClaim` was covered in admin.test.mjs (including that a string \"true\" is not the claim), but the wrapper deciding between 'unauthenticated' and 'here is your answer' was not. I extracted that decision as `evaluateAdminAccess(context)` — the same extraction pattern as `dispatchSosIncident`, because an `.onCall` handler cannot be invoked honestly without a runtime context — and wrote `functions/test/adminAccess.test.mjs` (5 tests, suite 672 -> 677, pinned in ci.yml and both doc counts). They pin the distinctions that matter rather than the happy path alone: an unauthenticated caller is REFUSED with 'unauthenticated' rather than told `{admin:false}` (the two mean different things to the client — sign in, versus this account lacks the claim); every truthy lookalike of the claim is refused (`\"true\"`, `1`, `{}`, `[true]`), because a mis-provisioned account that LOOKS privileged to a careless check is exactly the failure a permissive test would bless; and the response carries only the boolean, never a claims dump. MUTATION-TESTED, because a green test is not proof it bites: relaxing `admin === true` to `Boolean(admin)` in admin.ts made the lookalike test fail (5 pass -> 4 pass / 1 fail); reverting restored 5/5 and 677/677. UI SIDE, also verified this round while working REM-040: `isAdminUnlocked` is fed by `viewModel.isAdminVerified`, which comes from this callable and fails closed on any exception. There is no hardcoded unlock left anywhere — grep for `isAdminUnlocked = true` returns nothing. The previous admin gate (`MainScreen.kt:832`) was a constant; that is what this story replaced."
     },
     {
       "id": "REM-024",

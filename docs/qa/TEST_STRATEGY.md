@@ -11,8 +11,8 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `cd functions && npm test` | **672** in 54 files | local + CI (`Backend build and tests`), count pinned to 672 in CI | yes |
-| Backend coverage floor | same files | `npm run test:coverage` | 672 | CI, same job | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `cd functions && npm test` | **677** in 55 files | local + CI (`Backend build and tests`), count pinned to 672 in CI | yes |
+| Backend coverage floor | same files | `npm run test:coverage` | 677 | CI, same job | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **89** | CI (`Backend handler tests`), count pinned to 89 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **122** (112 executed, 10 gated) | CI (`Firestore rules tests`), count pinned to 122 in CI | yes |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
@@ -42,7 +42,7 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (672), the same suite repeated three times with an
+1. `functions`: install, `tsc` build, `npm test` (677), the same suite repeated three times with an
    identical pass count, and `npm run test:coverage` against the floors in §3.
 2. `functions-handlers`: the 50 handler tests on the Firestore emulator; the step asserts
    `# pass 50` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.

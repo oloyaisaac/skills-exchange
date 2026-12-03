@@ -131,7 +131,7 @@ import {
   isDuplicateSos,
   planAdminSosTransition,
 } from "./sosAbuse";
-import { hasAdminClaim, buildAdminAuditRecord } from "./admin";
+import { hasAdminClaim, buildAdminAuditRecord, evaluateAdminAccess } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
 import { isTokenRevoked, REVOKED_MESSAGE } from "./sessionRevocation";
 import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
@@ -4964,11 +4964,9 @@ export const exportMyData = functions.runWith(callable()).https.onCall(async (_d
 // =====================================================================================
 
 export const getAdminAccess = functions.runWith(callable()).https.onCall(async (_data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError("unauthenticated", "Sign in to check operator access");
-  }
-  // Deliberately returns only the boolean: the client needs a gate, not a claims dump.
-  return { admin: hasAdminClaim(context.auth.token) };
+  const decision = evaluateAdminAccess(context);
+  if (!decision.ok) throw new functions.https.HttpsError(decision.code, decision.message);
+  return { admin: decision.admin };
 });
 
 // =====================================================================================
