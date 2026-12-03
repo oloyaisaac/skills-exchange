@@ -70,7 +70,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 677" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 678" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)

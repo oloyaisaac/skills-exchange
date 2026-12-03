@@ -627,7 +627,12 @@ export function projectQueueRow(input: {
     nationalIdNumberMasked: maskIdentifier(kyc ? kyc["nationalIdNumber"] : ""),
     status,
     submittedAt,
-    slaDeadline: submittedAt > 0 ? submittedAt + REVIEW_SLA_MILLISECONDS : 0,
+    // The deadline belongs to whichever review has been WAITING LONGEST, which is the same
+    // timestamp the queue sorts by. Using `submittedAt` alone made a guarantor-only worker sort
+    // first (correct) while reporting `slaDeadline: 0` (never overdue) -- so the longest-waiting
+    // submission was the one the console could not say was late. Both are derived from
+    // `sortTimestamp` now, so ordering and alerting cannot disagree.
+    slaDeadline: sortTimestamp > 0 ? sortTimestamp + REVIEW_SLA_MILLISECONDS : 0,
     idFrontStoragePath: asString(kyc ? kyc["idFrontStoragePath"] : ""),
     idBackStoragePath: asString(kyc ? kyc["idBackStoragePath"] : ""),
     reviewFeedback: asString(kyc ? kyc["reviewFeedback"] : ""),
