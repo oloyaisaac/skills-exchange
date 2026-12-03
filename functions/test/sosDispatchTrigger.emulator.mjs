@@ -66,6 +66,13 @@ function incident(overrides = {}) {
 /**
  * Firestore stores timestamps as `Timestamp`, and the dispatch plan reads `status`/`dispatch` off the
  * document. Writing a plain object is enough: the trigger reads it back through `snapshot.data()`.
+ *
+ * EVERY TEST MUST USE ITS OWN `jobId`. REM-038's duplicate guard keys on the job, not the raiser
+ * (`index.ts:2180-2198`), because the client's document id is `sos_<jobId>` — so four tests sharing
+ * `job_1` made the second, third and fourth look like duplicates of the first and record
+ * SUPPRESSED. That is the guard working: the dispatch is correctly refused. It is also why the
+ * later cases failed while the first passed, and why clearing the rate-limit subcollection alone
+ * did not help.
  */
 async function raise(incidentId, data) {
   const ref = db.collection("sosIncidents").doc(incidentId);
@@ -99,6 +106,16 @@ let sentTo = [];
 
 beforeEach(async () => {
   sentTo = [];
+  // REM-038's throttle lives in a SUBCOLLECTION (`users/{uid}/sosRateLimits/sos`, see
+  // `sosAbuse.ts:26`) and a flat top-level delete never reaches it. It must be cleared BEFORE the
+  // parent `users` documents are deleted: reading the subcollection afterwards finds nothing,
+  // because the parent is already gone — which is why the first attempt at this fix changed
+  // nothing and the fourth case still recorded SUPPRESSED.
+  const usersBefore = await db.collection("users").get();
+  for (const user of usersBefore.docs) {
+    const limits = await user.ref.collection("sosRateLimits").get();
+    for (const limit of limits.docs) await limit.ref.delete();
+  }
   for (const name of ["sosIncidents", "users", "jobs"]) {
     const snap = await db.collection(name).get();
     for (let i = 0; i < snap.docs.length; i += 450) {
@@ -106,15 +123,6 @@ beforeEach(async () => {
       snap.docs.slice(i, i + 450).forEach((doc) => batch.delete(doc.ref));
       await batch.commit();
     }
-  }
-  // REM-038's throttle lives in a SUBCOLLECTION (`users/{uid}/sosRateLimits/sos`, see
-  // `sosAbuse.ts:26`) and a flat top-level delete does not reach it. Without this, the previous
-  // test's raise counts against the next one and the dispatch is recorded as SUPPRESSED instead of
-  // the outcome under test — which is how the fourth case failed while the first three passed.
-  const users = await db.collection("users").get();
-  for (const user of users.docs) {
-    const limits = await user.ref.collection("sosRateLimits").get();
-    for (const limit of limits.docs) await limit.ref.delete();
   }
   await db.collection("jobs").doc("job_1").set({ postedByUid: "owner_1", district: "Kira" });
   // The trigger reads the RAISER's profile for an emergency contact. Present but without one: that
@@ -137,7 +145,7 @@ afterEach(() => {
 
 test("a delivered alert records SENT with the real recipient and delivery counts", async () => {
   setSmsTransportForTests(async () => ({ status: 200, data: { SMSMessageData: { Recipients: [{ status: "Success" }] } } }));
-  const ref = await raise("sos_sent", incident());
+  const ref = await raise("sos_sent", incident({ jobId: "job_sent" }));
   const dispatch = await readDispatch(ref);
 
   assert.ok(dispatch, "the trigger must record a dispatch outcome");
@@ -151,7 +159,7 @@ test("a failing provider records FAILED and never claims delivery", async () => 
   setSmsTransportForTests(async () => {
     throw new Error("network down");
   });
-  const ref = await raise("sos_failed", incident());
+  const ref = await raise("sos_failed", incident({ jobId: "job_failed" }));
   const dispatch = await readDispatch(ref);
 
   assert.ok(dispatch, "a failed dispatch must still be recorded, not swallowed");
@@ -166,7 +174,7 @@ test("a provider that answers but rejects the message is FAILED, not SENT", asyn
     status: 200,
     data: { SMSMessageData: { Recipients: [{ status: "InsufficientBalance" }] } },
   }));
-  const ref = await raise("sos_rejected", incident());
+  const ref = await raise("sos_rejected", incident({ jobId: "job_rejected" }));
   const dispatch = await readDispatch(ref);
 
   assert.equal(dispatch.status, "FAILED", "a rejected message is not a delivered one");
@@ -180,7 +188,7 @@ test("with no recipients the incident records NO_RECIPIENTS instead of returning
     called = true;
     return { status: 200, data: {} };
   });
-  const ref = await raise("sos_none", incident());
+  const ref = await raise("sos_none", incident({ jobId: "job_none" }));
   const dispatch = await readDispatch(ref);
 
   assert.ok(dispatch, "the silent path is the defect this story fixes");
