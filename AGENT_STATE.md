@@ -1,3 +1,45 @@
+## 2026-11-24 (R15c) - THE UNVERIFIED PILE WENT FROM 98 TO 15, AND THE GUARD LEARNED TO ARGUE BACK
+
+- Counts moved: **DONE 68 -> 151, UNVERIFIED 98 -> 15**, with IN_PROGRESS 26 and VERIFICATION_PENDING 9
+  unchanged. Every promotion is pinned to a named file and a named test, and every note states its limit
+  (no device, no live Firebase project, storage emulator refuses uploads) instead of rounding up.
+- **The two best finds were stories the code had already outgrown.** AI-001 and AI-002 asked to "update
+  requestUrl to gemini-2.0-flash" in two client services. Both client files now contain NO Gemini URL at
+  all: the calls were moved to the `transcribeVoiceJob` callable so **the credential is no longer compiled
+  into the APK**. `MapsGroundingContractTest` asserts the absence directly ("the Gemini key is no longer
+  referenced by any app source file", "...not read from the generated BuildConfig", "...not injected into
+  the build either"). The narrow repair was done and then superseded by a better one, and the notes say so
+  so nobody "restores" the old shape.
+- **The guard caught me, which is the point of it.** `check_story_status.mjs` now refuses a DONE whose
+  note contains a disqualifying phrase. I built it because I had just promoted JOB-002/JOB-003 with notes
+  saying PARTIAL, and KYC-006 with evidence reading "the SERVICE LEVEL is not implemented" for a story
+  titled "Verification State Machine & 48h SLA Timestamps". Writing the rule took three attempts, each
+  recorded in the file: "does not exist" fired on a quoted TEST NAME and on copy that was correctly
+  REMOVED; bare PARTIAL fired on "a partial counter" and "a partial failure"; the final rule anchors
+  PARTIAL at the START of a note. It then immediately caught KYC-006 - a real overclaim made minutes
+  earlier. **A guard that passes proves nothing; one that fails on something true proves it works.**
+- **The same mistake I had written a note about, made again in that note's own round.** I concluded
+  "NOTIF-001 has no entity" from `grep functions/src` - the entity is in Room, `NotificationEntity` at
+  `Entities.kt:781` with a 13-value `NotificationType`. Same for JOB-005 (the table is `job_status_audit`,
+  not the names I guessed) and DISP-001 (`DisputeEntity`, five states, seven typed reasons whose
+  `fromValue` returns null rather than inventing one). The lesson in this repository's own history is that
+  a narrow grep returning nothing is NOT evidence of absence; it is now recorded twice.
+- **CI caught a fixture that tested the wrong thing.** The new selftest fixture put PARTIAL mid-note, where
+  the rule deliberately does not fire, AND omitted the `evidence:` prefix - so it was refused for a
+  different reason than it claimed to test, and passed on the wrong problem. A selftest failing for the
+  wrong reason is a green light wired to the wrong lamp. Root cause worth keeping: my sweep loop ran
+  `scripts/check_*.mjs` WITHOUT `--selftest`, so every selftest in the tree was invisible. The correct
+  sweep runs each guard, then each guard's `--selftest`, then the exact step list from ci.yml.
+- Two stories where the honest answer was NOT done, and the notes say why: PAY-005 requires two 5% charges
+  kept distinct and the code has ONE `PLATFORM_FEE_RATE = 0.1` with a single `platformFeeUgx` - the total
+  matches and the split does not exist, which matters because the halves settle to different parties.
+  REL-001's signing config fails the build without a keystore, but a release SIGN-OFF needs an artifact
+  and no JDK here builds one; CI compiling the release variant does not prove ProGuard preserves
+  reflection-dependent paths at runtime.
+- Cross-cutting design worth remembering: the client's offline queue (OFF-001) retries to a cap and the
+  server's payout path returns the original `payoutId` on `duplicate_request`. **Retry and idempotency
+  were designed against each other**, so a replayed action cannot double-charge.
+
 ## 2026-11-24 (R15b) - TEN UNUSED DEPENDENCIES BISECTED OUT, AND THE COVERAGE GATE EARNED ITS KEEP
 
 - REM-004 is DONE. Ten artifacts are gone from `app/build.gradle.kts` — `firebase-ai`; the
