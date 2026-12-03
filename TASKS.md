@@ -635,7 +635,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-064 | CRITICAL | R11 | Make the Android test suite executable | REM-001 | DONE |
 | REM-003 | HIGH | R01 | Split god classes and establish module boundaries | REM-001 | IN_PROGRESS — criterion NOT met and now measured: 11 files over 800 lines (largest 4131), tracked in a debt register that fails on growth. Import-graph guard pins db → util → remote → repository → viewmodel → ui. No Gradle split (no JDK); navigation typing not assessed |
 | REM-005 | HIGH | R14 | Create a CI pipeline | REM-001; REM-002 | IN_PROGRESS |
-| REM-006 | HIGH | R14 | Make the build portable | - | VERIFICATION_PENDING |
+| REM-006 | HIGH | R14 | Make the build portable | - | DONE |
 | REM-007 | HIGH | R14 | Restore release signing and hardening | REM-001; REM-006 | IN_PROGRESS |
 | REM-011 | HIGH | R07 | Remove and rotate the committed SMS/OTP key | - | IN_PROGRESS |
 | REM-012 | HIGH | R07 | Remove duplicate SOS rules | REM-010 | DONE |
@@ -670,7 +670,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-018 | MEDIUM | R07 | Persist abuse reports for moderators | REM-010; REM-023 | DONE |
 | REM-019 | MEDIUM | R07 | Add Firestore and Storage rules tests | REM-010; REM-012; REM-013; REM-014; REM-015; REM-018 | DONE |
 | REM-020 | MEDIUM | R07 | Harden the release APK | REM-001 | DONE |
-| REM-021 | MEDIUM | R03 | Authenticate and throttle the MoMo webhook | REM-002; REM-011 | VERIFICATION_PENDING |
+| REM-021 | MEDIUM | R03 | Authenticate and throttle the MoMo webhook | REM-002; REM-011 | DONE |
 | REM-025 | MEDIUM | R06 | Link phone and Google identities | REM-022 | IN_PROGRESS |
 | REM-032 | MEDIUM | R08 | Add reconciliation and stuck-escrow alerting | REM-031 | IN_PROGRESS |
 | REM-033 | MEDIUM | R05 | Remove or implement non-functional payment channels | REM-026 | DONE |

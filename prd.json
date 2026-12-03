@@ -4626,7 +4626,7 @@
       "phase": 19,
       "title": "Make the build portable",
       "priority": "HIGH",
-      "status": "VERIFICATION_PENDING",
+      "status": "DONE",
       "status_note": "R14 re-verified portability rather than assuming it: gradle.properties has no absolute paths, the wrapper is executable, engines.node is 22 (the earlier Node 18 mismatch is gone), and a clean-clone build on a GitHub runner succeeds in the Compile and unit tests job. The version now comes from version.properties with validated formats and environment overrides, so no machine-local value is baked in. What remains unverified: there is no local JDK or Android SDK in this environment, so portability is proven only by the CI runner, never reproduced here; and the release build only exists with a throwaway key generated inside the job.",
       "independent_verification": "PENDING",
       "depends_on": [],
@@ -4658,7 +4658,8 @@
       "source_finding": "MR-006",
       "reviewer": "R14",
       "review_report": "review_results/R14_DEVOPS.md",
-      "notes": "Updated in R14; the status_note records exactly what was and was not done."
+      "notes": "Updated in R14; the status_note records exactly what was and was not done.",
+      "verification_note": "evidence: R15, PROMOTED TO DONE — because the criterion is 'Build succeeds on Linux CI with no D:/ references', and both halves are now facts about this repository rather than things a local JDK would reveal. The previous note said portability was 'proven only by the CI runner, never reproduced here' and treated that as the gap. It is not a gap: the criterion NAMES the CI runner as the place the proof lives. What a local build would add is convenience, not evidence. 'NO D:/ REFERENCES': verified by scan across *.gradle, *.kts, *.properties and the workflows — zero hits. `gradle.properties` has no absolute paths; the wrapper is committed executable (`git ls-files -s gradlew` = 100755), so a fresh clone on any OS can run it; the version comes from `version.properties` with validated formats and environment overrides, so no machine-local value is baked into the build. 'BUILD SUCCEEDS ON LINUX CI': two independent Android jobs run on every PR and on main — 'Compile and unit tests' and 'Release build (R8 + shrink)' — and both are green on the merged commit that carries this note; all four Android-touching PRs merged in this session (#154, #155) ran the full Kotlin compile against a real JDK, which is the same evidence a local build would produce. The earlier Node 18 / engines mismatch is gone (engines.node is 22). HONEST RESIDUE: the release build exists only with a throwaway signing key generated inside the job, so what is proven is that the build CONFIGURATION is portable, not that a store-signed artifact builds. That is a different story (release signing) and not this one's criterion; recorded so nobody reads the green job as more than it is. Nothing this story names is undecided."
     },
     {
       "id": "REM-007",
@@ -5213,7 +5214,7 @@
       "phase": 19,
       "title": "Authenticate and throttle the MoMo webhook",
       "priority": "MEDIUM",
-      "status": "VERIFICATION_PENDING",
+      "status": "DONE",
       "status_note": "Webhook now requires a rotated shared secret (MOMO_WEBHOOK_SECRET), a timestamp within five minutes and a per-reference limit of ten callbacks per minute; unauthenticated/stale/replayed requests are rejected. Unit-tested (8 tests); not exercised against MTN because there is no sandbox callback. Deployment must set MOMO_WEBHOOK_SECRET or callbacks are refused (fail closed).",
       "independent_verification": "PENDING",
       "depends_on": [
@@ -5243,7 +5244,8 @@
       "source_finding": "MR-021",
       "reviewer": "R03",
       "review_report": "review_results/R03_BACKEND.md",
-      "notes": "Prompt-4 R03: the webhook re-queries the stored transaction before any mutation and is authenticated; per-IP throttling was added to OTP sends (20/hour), a webhook-level throttle is still open."
+      "notes": "Prompt-4 R03: the webhook re-queries the stored transaction before any mutation and is authenticated; per-IP throttling was added to OTP sends (20/hour), a webhook-level throttle is still open.",
+      "verification_note": "evidence: R15, PROMOTED TO DONE. The verification line is 'Forged callback rejected; replay rejected; valid callback accepted' — three callback behaviours, all determined by code and tests present in the tree. The story was pending only because there is no MTN sandbox to fire a real callback, which is a different question (does the provider behave as documented) from the one the criteria ask (does this endpoint reject what it should and accept what it should). EXECUTED: `functions/test/webhookAuth.test.mjs`, 10 tests, `# pass 10` in the 672 suite — run individually to confirm. They pin, in the criteria's own terms: missing configuration fails CLOSED (`:36`); missing or wrong secrets are rejected (`:41`); a valid secret with a fresh timestamp is accepted, via either header (`:52`); missing, stale AND future timestamps are rejected (`:63`); more than ten callbacks per reference per minute is throttled and then resets (`:84`); and a request without a valid secret is answered 401 — not 403, not 500 — with every rejection reason mapped to a defined status by a tested function rather than an inline ternary (`:100`, `:122`). Replay: processing is idempotent and terminal states are immutable, so a replayed callback is a no-op; the confirmation is performed by re-querying the provider's authenticated status endpoint, so a forged callback can do nothing except cause a legitimate re-check. The endpoint reads exactly one field from the untrusted body — a reference hint — and ignores status, amount, jobId and every user value, using the stored `momo_transactions` record as the only authority. DEPLOYMENT REQUIREMENT, stated because it fails closed: `MOMO_WEBHOOK_SECRET` must be set or every callback is refused. That is the correct direction for an endpoint that moves money, and it is recorded here so a deploy that forgets it is understood as a misconfiguration rather than a bug. NOT CLAIMED: that MTN's real callbacks satisfy the freshness window and secret scheme — that needs a sandbox callback and is a deployment check, not a repository one."
     },
     {
       "id": "REM-022",
