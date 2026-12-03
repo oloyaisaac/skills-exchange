@@ -48,6 +48,11 @@ const db = admin.firestore();
 /** A complete incident, as the client writes it. */
 function incident(overrides = {}) {
   return {
+    // `status` is not decoration: `planSosDispatch` refuses anything that is not ACTIVE
+    // (`sosDispatch.ts:31`), so a fixture without it exercises the early return and the test reads
+    // as "the trigger recorded nothing" instead of the scenario it names. That is exactly how the
+    // first CI run failed.
+    status: "ACTIVE",
     jobId: "job_1",
     district: "Kira",
     latitude: 0.1234,
