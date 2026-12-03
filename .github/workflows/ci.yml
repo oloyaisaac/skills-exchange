@@ -254,6 +254,11 @@ jobs:
           cache-dependency-path: rules-test/package-lock.json
       - run: npm ci
         working-directory: rules-test
+      # The CLI is installed at the REPOSITORY root (as the other emulator jobs do), because the
+      # suite resolves `firebase-tools` through the ancestor `node_modules`. Omitting this is how
+      # this job first failed: the suite refused to run rather than testing a stale listener, and
+      # said exactly which package was missing.
+      - run: npm install --no-save --no-audit --no-fund firebase-tools@13
       # REM-022: the Auth emulator is Node-only, so this needs no JVM -- unlike the Firestore and
       # Storage jobs above. It deliberately runs OUTSIDE the other rules jobs: nesting one emulator
       # inside `emulators:exec --only firestore,storage` is not supported, and mixing this suite into
@@ -267,6 +272,21 @@ jobs:
           grep -qx "# fail 0" "$RUNNER_TEMP/auth.log"
           grep -qx "# tests 3" "$RUNNER_TEMP/auth.log"
           grep -qx "# pass 3" "$RUNNER_TEMP/auth.log"
+      # Same reason as the rules and handler jobs: GitHub's log blobs are not readable from the
+      # delivery environment, so a red mark with no publishable log is undiagnosable.
+      - name: Publish the auth log on failure
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p ci-logs
+          cp "$RUNNER_TEMP/auth.log" ci-logs/auth.log 2>/dev/null || true
+          printf 'run: %s\ncommit: %s\nsource: auth-emulator\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > ci-logs/auth.README.txt
+          git config user.email "ci@users.noreply.github.com"
+          git config user.name "CI diagnostics"
+          git checkout --orphan ci-logs-publish
+          git add -f ci-logs
+          git commit -m "ci: auth emulator diagnostics for $GITHUB_SHA"
+          git push -f origin HEAD:ci-logs-auth
 
   documentation:
     name: Documentation checks
