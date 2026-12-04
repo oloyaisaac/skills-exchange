@@ -477,6 +477,38 @@ This is the third time in this remediation that an assertion passed for the wron
 naming as a pattern: a test that counts problems can be satisfied by an unrelated problem, so where a
 guard has several independent rules, the assertion has to name the rule.
 
+## 8d. Completing the audit of every workflow-reading guard
+
+§8c claimed the class was closed after fixing the deploy guard. This time the claim was checked by
+enumerating every guard that reads a workflow and testing each against an `echo`-style mutant, rather
+than by assertion. The result is that the class IS closed, but for a less tidy reason than "all of them
+now parse": most of them never had the defect.
+
+| Guard | How it decides | Echo-style mutant |
+|---|---|---|
+| `check_guard_wiring` | parsed commands (`runsScript`/`runsWithFlag`) | **blocked** (fixed in §8b) |
+| `check_deploy_ref_gate` | parsed command (`runsCommand`) | **blocked** (fixed in §8c) |
+| `check_suite_counts` | live parsed step bodies, disabled jobs and comment lines skipped (R16-4) | blocked — never had the defect |
+| `check_test_registration` | live bodies; line reduced to its executable part, so a gate inside a comment or after a separator is not counted | blocked — never had the defect |
+| `check_deploy_runbook` | compares the runbook against the workflow header | n/a — answers a documentation question, not "did it run" |
+| `check_build_freshness` | compares compiled output to source; names `ci.yml` only in a comment | n/a — does not read workflows |
+| `check_ci_integrity` | mutates fixtures and asserts the guard's verdict | n/a — tests its own readers, not the live file |
+
+**One near-miss worth recording.** The callables gate can be kept green at runtime without running the
+suite, by replacing the command with a fabricated log:
+
+```yaml
+echo "# tests 19" > /tmp/callables.log; echo "# pass 19" >> …; echo "# fail 0" >> …
+grep -qx "# fail 0" /tmp/callables.log
+grep -qx "# pass 19" "/tmp/callables.log"
+```
+
+Measured: the **step exits 0** and no test runs. The `set -o pipefail` + `grep` scaffold does not protect
+against this on its own — it only protects against an `echo` that leaves the log empty. What catches it is
+`check_test_registration`, which fails with `CI never runs \`npm run test:callables\``. So the defence
+here is the static gate check, not the shell. That is worth knowing before anyone edits the gate step:
+the shell scaffold is not the safety net; the guard is.
+
 ## 9. Regression and integration verification
 
 All commands run in this environment. Nothing below is copied from a previous report.
@@ -570,6 +602,7 @@ checks *pass* (verified), checks are *required* (not evidenced), checks are *imp
 | Gate-bypass protections still effective | **done** — 7 vectors re-tested |
 | "Wired" cannot be satisfied by a no-op | **done** — pre-existing hole, found by self-audit and fixed (§8b) |
 | The deploy gate cannot be neutralised by `echo` | **done** — production-path bypass, found and fixed (§8c) |
+| Every workflow-reading guard audited | **done** — enumerated and tested, not asserted (§8d) |
 | Regression and mutation tests pass | **done** — mutants caught in both directions |
 | Coverage thresholds enforced | **done** — 90/80/90, untouched |
 | Documentation accurate | **done** — four corrections, layered preamble, two drifted counts re-measured (§5c) |
