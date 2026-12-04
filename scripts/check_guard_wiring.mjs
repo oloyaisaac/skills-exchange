@@ -36,6 +36,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseWorkflow, evaluatesToAlways, isNonBlocking } from "./lib/workflow_structure.mjs";
+import { runsScript, runsWithFlag } from "./lib/shell_commands.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -119,46 +120,6 @@ export function liveInvocations(workflowTexts) {
     }
   }
   return { bodies, problems };
-}
-
-/**
- * Splits shell text into individual commands.
- *
- * Command position is what separates "this ran" from "this was printed", and that is a parsing
- * question — one regex cannot do it. Segments are cut on `&&`, `||`, `;`, `|`, and after `then`/`do`/
- * `else`, then each is trimmed of leading `VAR=value` assignments, which are not the command.
- */
-function commandsIn(text) {
-  return text
-    // Newline is the primary separator: a `run: |` block is one command per line, and leaving it out
-    // made an entire job's steps parse as a single segment.
-    .split(/&&|\|\||[;|]|\bthen\b|\bdo\b|\belse\b|\n/)
-    .map((segment) =>
-      segment
-        // A trailing shell comment is not part of the command. `node x.mjs # --flag` must not read as
-        // running the guard with that flag. (Quoted `#` inside arguments is rare in this repo's
-        // workflows and would only make the check stricter, never more permissive.)
-        .replace(/(^|\s)#.*$/, "")
-        .trim()
-        .replace(/^(?:[A-Za-z_][\w]*=[^\s]*\s+)*/, "")
-        .trim(),
-    )
-    .filter(Boolean);
-}
-
-/** True when one command runs `node` with the given script as an argument. */
-function runsScript(text, scriptName) {
-  return commandsIn(text).some((cmd) => /^node\s/.test(cmd) && cmd.includes(scriptName));
-}
-
-/** True when one command runs `node <script>` and carries `flag` as its own argument. */
-function runsWithFlag(text, scriptName, flag) {
-  return commandsIn(text).some(
-    (cmd) =>
-      /^node\s/.test(cmd) &&
-      cmd.includes(scriptName) &&
-      cmd.split(/\s+/).includes(flag),
-  );
 }
 
 export function auditWiring({ workflowText, liveText, guards, sources, exists, selftestFlag }) {
