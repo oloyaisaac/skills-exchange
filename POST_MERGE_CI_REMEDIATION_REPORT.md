@@ -572,6 +572,34 @@ duplicate keys inside `container` are **all still refused**.
 
 ---
 
+## 10b. A verification mistake worth recording
+
+While confirming the merged result, I cloned "main" from the local repository and concluded the deploy-gate
+fix had not landed. That was wrong, and the way it was wrong is instructive:
+
+* `git clone /home/user/skills-exchange` copies the **local** `main` ref, which was stale at `d97d3eb`.
+* GitHub's `main` was `651d5bf` and did contain the fix.
+* The local clone therefore re-ran the *old* code, and the `echo`-mutant "bypassed" — reproducing the
+  pre-fix behaviour correctly, on the wrong tree.
+
+The same mistake would invalidate any verification of "what shipped", because the artefact under test
+would not be the artefact deployed. Verification of `main` in this report was redone against
+`https://github.com/oloyaisaac/skills-exchange.git`:
+
+| Check on real `main` (`651d5bf`) | Result |
+|---|---|
+| `shell_commands.mjs` present | yes |
+| `check_deploy_ref_gate` uses `runsCommand` | yes |
+| echoed deploy gate | **blocked** |
+| echoed integrity guard | **blocked** |
+| flag moved into a separate `echo` | **blocked** |
+| `check_ci_integrity --require-differential` | 95 assertions, 0 failures; 236 steps, 0 mismatches |
+| unit / callables / coverage | 700 / 19 / 681 @ 98.47 · 90.49 · 98.12 |
+| full guard sweep | green except `check_lint_report` (needs Gradle lint XML) |
+
+Every numeric claim in this report was then re-read off the shipped code: 95 assertions (26/49/17/3),
+236 steps, 35 reader-selftest assertions, 79 guards, 238 components, 5379/13175. All match.
+
 ## 11. Remaining limitations
 
 | Not executed here | Reason |
