@@ -39,6 +39,12 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
   in the words "implemented-not-wired". A story that claimed DONE here would be the exact error the
   brief warns about: a module without a caller is not a feature.
 
+- **One commit carries newer `main` content that is not this pass's work.** `TASKS.md` in commit
+  `7497e17` is byte-identical to `origin/main` (`00cf672`) - it arrived in the working tree before this
+  session and was staged deliberately rather than discarded, because the branch base `3a40682` predates
+  it. Its content is main's; only its inclusion here is this commit's. Every other changed file was
+  authored in this pass. The commit message names the story files, and this note is the disclosure.
+
 - **Nothing was deployed, no real money moved, and no legal claim is made.** The cancellation module
   contains no forfeiture percentage and its policy ships unapproved, so no fee can be charged until a
   business decision and legal review set one. The retention catalogue's statutory day counts are
