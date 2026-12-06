@@ -223,3 +223,40 @@ done in this pass without violating the "no unverified change" rule.
 
 Nothing in this repository is **deployed**, **legally certified**, or **exercised against a real
 payment provider**. Any statement to the contrary would be false.
+
+---
+
+## 8. CI evidence (this branch, not a local claim)
+
+Local runs can be misled by files that exist on disk but are not committed — that happened twice in
+this pass and both are recorded below. The figures above were finalised against **real CI runs**.
+
+**PR #183, head `13fb90b` — 11 of 11 checks pass:**
+
+| Check | Result |
+|---|---|
+| Backend build and tests | pass |
+| Backend handler tests (Firestore emulator) | pass |
+| Firestore rules tests (emulator) | pass |
+| SOS dispatch trigger (emulator) | pass |
+| Auth emulator (OTP → real UID) | pass |
+| Documentation checks (136 guards) | pass |
+| Compile and unit tests (Android) | pass |
+| Release build (R8 + shrink) | pass |
+| Secret scan | pass |
+| Supply chain (SBOM, licences, hygiene) | pass |
+
+### Two corrections CI forced, both worth recording
+
+1. **`INDEPENDENT_FINAL_VERIFICATION_REPORT.md` was listed in `DOCUMENT_MAP.md` but never committed.**
+   The documentation job failed on a clean checkout with "listed but missing". The local run passed
+   only because the file sat untracked on disk. Fixed by committing the report.
+2. **Six documents quoted a coverage split the new modules invalidated.** Adding ~2,200 compiled lines
+   moved the tree from 13,175 to 15,376 lines and the pure-core gate from 98.47 % to 98.27 %.
+   `report_coverage_transparency.mjs --check-docs` recomputes this and failed on every document that
+   quoted the old numbers.
+
+**A number written from memory was wrong twice in this pass** — `257` new tests (actually 263) and
+`98.63/90.33/99.46` (a `c8` measurement, not the gate's `98.27/90.35/98.42`). Both were corrected
+against the command's own output. The lesson is in the process, not the arithmetic: a figure quoted in
+a document must be pasted from a run, never recalled.
