@@ -1,3 +1,382 @@
+## 2026-11-24 (B1) - TWELVE TRUST, SAFETY AND PRIVACY CORES, AND WHAT THEY DO NOT PROVE
+
+Scoped deliberately: the brief asks for implementation across nine phases, and this pass implements
+only what can be *executed and observed in this environment*. No `firestore.rules` edit was made and
+no Kotlin was written, because there is no Java runtime here and an unexecuted rules or UI change is a
+claim, not a feature. Those phases are recorded as blocked, with the exact reason, in
+`docs/TRUST_SAFETY_GAP_MATRIX.md`.
+
+- **Twelve modules, 263 new tests, zero regressions.** `node --test functions/test/*.test.mjs` reports
+  **944/944**: 681 pre-existing pure-core cases plus 263 new ones, counted per file rather than
+  estimated (`disputeWorkflow` 31, `enforcement` 26, `locationPrivacy` 26, `cancellation` 22, `adminRoles`
+  21, `jobAgreement` 21, `incidentReporting` 21, `commission` 20, `consentLedger` 19, `reviewModeration`
+  19, `sensitiveAccess` 19, `dataRights` 18). `tsc` is clean and the coverage gate still passes at
+  98.63 % lines / 90.33 % branches / 99.46 % functions, so the new code did not dilute the floor it is
+  measured against.
+
+- **Each module closes a behaviour the verification found absent**: a hardcoded 0.1 commission, one
+  flat `isAdmin()`, no appeal or suspension path, no consent ledger, no versioned agreement, no
+  location gate beyond the stored field, no dispute lifecycle, no cancellation policy, no incident
+  reporting, no review moderation, no audit for *reads* of private data (the existing guard exempts
+  read-only callables, which are the only ones that read KYC), and no per-category retention with a
+  legal hold.
+
+- **The suites caught four real defects in this pass**, which is the argument for writing them:
+  `withdraw()` refused only `RESOLVED`, so a **decided** dispute could be withdrawn to erase an
+  adverse outcome; `isFrozenForSafety` was written against an invented `EnforcementRecord` shape
+  instead of the real field names; `publicIncidentView` leaked an `outcome: undefined` key that
+  serialises as `"outcome": null`; and a moderation test passed for the wrong reason because the
+  chosen role never held `payment.read`.
+
+- **Two counts were stale because of this work and are now honest.** `ci.yml` pinned `# pass 700`;
+  the suite now prints **963** (944 pure-core + 19 callables) and the pin, `docs/qa/TEST_STRATEGY.md`
+  and the coverage-floor row were corrected to what the run actually emits. `check_suite_counts.mjs`
+  independently recomputes both numbers and passes.
+
+- **Every new story is `VERIFICATION_PENDING`, not `DONE`.** The behaviour is implemented and its
+  tests execute; no callable calls these modules, so nothing is reachable from the app. `prd.json`
+  gained 12 `SAFETY-0NN` stories and `docs/traceability.md` gained 12 requirement rows, each ending
+  in the words "implemented-not-wired". A story that claimed DONE here would be the exact error the
+  brief warns about: a module without a caller is not a feature.
+
+- **Nothing was deployed, no real money moved, and no legal claim is made.** The cancellation module
+  contains no forfeiture percentage and its policy ships unapproved, so no fee can be charged until a
+  business decision and legal review set one. The retention catalogue's statutory day counts are
+  labelled placeholders; `docs/legal/UGANDA_COMPLIANCE_REGISTER.md` records what a Ugandan lawyer must
+  confirm before any of them is asserted as law.
+
+## 2026-12-03 (R16) - THE GUARD COULD NOT SEE WHAT IT POLICED
+
+- The PR #176 review found the coverage *architecture* sound but the *guard* blind: `onDisk` was built
+  with a flat `readdirSync`, so the three files in `test/callables/` were invisible to the very check
+  that exists to police them (57 entries, `includes callables? false`). Deleting `test:callables` from
+  `npm test` and from CI left the guard **green** while its message claimed "CI runs every gate".
+
+- **Root cause, generalised:** each guard encoded a *snapshot* of the tree rather than the *invariant*.
+  A flat scan and a hardcoded gate list both describe today's layout; the tree grows a subdirectory or
+  a suite and the description silently stops matching.
+
+- **Ownership was also modelled wrongly.** `npm test` is an umbrella: it runs `test/*.test.mjs` AND
+  `test/callables/*.test.mjs` (58 files, 700 tests), while `test:callables` re-runs those 3 as a
+  focused pinned gate. "Every file is run by exactly one script" is therefore false about the real
+  architecture. Ownership is now **declared** (`owns`/`includes`), never inferred.
+
+- **Nine rules**, all derived from one registry: recursive discovery, ownership, declaration drift,
+  duplication (same basename in two suite dirs), stale globs, phantom files, unknown suites, missing
+  test directory, coverage scope. The CI gate list is derived from the same registry, so a new runner
+  cannot be forgotten, and a renamed script surfaces twice.
+
+- **Negative tests, 23 across three guards** — previously `check_suite_counts` had none at all.
+  Registration 12, suite-counts 5, build-freshness 6, each asserting the *reason*, not just a non-zero
+  exit. An earlier draft passed 12/12 with three cases failing for the wrong reason; the harness caught it.
+
+- **Stale compiled artifacts are now refused locally.** Tests import `lib/*.js`, which is untracked;
+  edit `src/` without `tsc` and you test the previous compile. CI built first, local runs did not.
+  `check_build_freshness` is prefixed to all five test scripts (exit 1 stale / 0 fresh, proved on the
+  real tree) and never rebuilds, so it cannot mask a broken build.
+
+- **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
+  measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
+  **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
+  is 5,379 of 13,175 compiled lines (**40.8 %**), so the gate's number is a statement about the pure
+  cores, never about the backend. The assignment brief transposed branch and function; the header is
+  `line % | branch % | funcs %`.
+
+- Thresholds unchanged 90/80/90, no exclusions, `src/` untouched (`8a58377c…`), refund still BLOCKED.
+
+## 2026-11-24 (R15c-5) - THE COVERAGE GATE WAS MEASURING THE WRONG THING
+
+- PR #175 turned `main` red: 97.47% -> 60.43%, exit 0 -> 1, with all 700 tests passing. The obvious
+  fix -- exclude `lib/index.js` -- recovered only to 85.99%, still red. That is why this needed an
+  architecture repair, not a config flag.
+
+- **Root cause.** `--test-coverage-include='lib/**/*.js'` measures every module the COVERAGE run
+  loads. The three callable tests import `lib/index.js`, and the entry point requires ~40 modules, so
+  one test dragged its whole import graph into a 90% floor at whatever coverage unrelated tests gave
+  it. Demonstrated directly: the same two files, with and without one `index.js`-loading test, gave
+  **30.26% vs 100.00%**. The graph was the problem, not the file.
+
+- **A second, older defect.** `include='lib/**/*.js'` measures COMPILED CommonJS, but tests imported
+  `../src/*.ts` for 6 suites. Node keys coverage by the file it executes, so the `.js` copy was simply
+  absent from the report. That is why the pre-#175 report held only 37 of 45 modules and still read
+  97.47%: eight modules were never measured at all. `guarantorReview` proved it -- 100.00% from its
+  own test, 50.38% line / 0.00% function when reached through `require()`.
+
+- **Fix, in three parts.**
+  1. All tests now import the COMPILED layer -- the artifact production runs. No source/compiled skew.
+  2. The three callable suites moved to `test/callables/` and run as their own registered, pinned gate
+     (`test:callables`, 19 tests). They no longer share a coverage process with the pure cores.
+  3. `test:coverage` measures `test/*.test.mjs` only -- the suite where every module is loaded by its
+     own dedicated test. 90/80/90 untouched, no exclusions, no wildcards.
+
+- **Result: 98.47% line / 90.49% branch / 98.12% function, exit 0.** Higher than the old 97.47%
+  because the six converted suites now credit modules that were previously invisible, not because
+  anything was excluded.
+
+- The three guards that encode this were updated, not bypassed: `check_test_registration` (replaced
+  "coverage == test" with "coverage == the pure-core set, and the callable set is separately
+  registered and mandated"), `check_suite_counts` (five pinned suites now), and the docs.
+
+- Regression protection re-proved AFTER the move: guarantor reuse 5/6 fail, safety metrics 4/7 fail,
+  KYC queue 3/6 fail when the original defects are restored. Refund history stays BLOCKED.
+
+- **The PR was CONFLICTING and produced no CI run at all.** The branch was cut from `b578764`, whose
+  content equals `2098b7d` but which is not its ancestor (`2098b7d` is a squash), so the merge ref
+  could not be built and `pull_request` workflows never triggered. A merge resolved it, and that
+  merge exposed three defects: the `git mv` renames were undone so all 19 callable tests ran TWICE
+  (719, caught only by running `npm test`); a retargeted doc row was skipped silently by
+  `if (!suite) continue`, so a corrupted 999 passed; and my own CI pin of 681 was wrong because the
+  flake step greps `npm test` (700), not `test:coverage` (681). All three fixed and each fix proved
+  by making the guard fail on purpose.
+- **CI is green on `aa56fbd`**: run `47149050079` success (8/8 jobs, including the new pinned
+  `test:callables` step) and `47149050171` success. PR #176 merge state `CLEAN`. The run log itself
+  could not be read (`gh run view --log` blocked by egress), so CI's own percentages are not quoted;
+  the step outcomes are GitHub's.
+
+
+## 2026-11-24 (R15c-3) - REGRESSION TEST HARDENING: FOUR FIXES NOW HAVE TESTS THAT CAN FAIL
+
+- The verification report left one substantive gap: fixes 2-5 were in the source but a REGRESSION
+  would not have been caught. Fix 4's test was documentary (it asserted arithmetic on an unchanged
+  pure helper); fix 5's hand-fed its own input. Both could stay green with the bug back in place.
+
+- The method that fixed this: install a fake at exactly ONE boundary (`admin.firestore()`) and drive
+  the REAL compiled callable. Everything above the boundary -- argument validation,
+  `loadPriorGuarantors`, the query it builds, `reviewGuarantorIntake`, the refusal it raises -- is
+  production code. A test that feeds `existing` to a helper cannot regress a query, because the query
+  is what broke. (`functions/test/support/fakeFirestore.mjs`.)
+
+- Three new files, 19 tests, 681 -> 700. Each was proved against the GENUINE original defect taken
+  from git history, not a paraphrase of it:
+
+  | Task | Original defect | Tests that fail with it restored |
+  |---|---|---|
+  | Guarantor reuse | `.collection("guarantors").limit(500)` (`f9b67a7^:3194`) | 5 of 6 |
+  | Safety metrics | `.limit(500)`, window applied in memory (`f9b67a7^`) | 4 of 7 |
+  | KYC queue order | unordered `guarantor_submissions` read + limit | 3 of 6 |
+
+- Under the restored guarantor defect the reused submission was **ACCEPTED** (`expected: false,
+  actual: true`) -- the production bug, reproduced, not described.
+
+- **What is still NOT tested, and why it is not a scheduling problem.** Refund history (task 2) is
+  **unreachable by design**: `REFUNDS_ENABLED = false` at `index.ts:3955` makes `refreshRefundStatus`
+  return at :1582 before any provider call, so `applyRefundEffect` -- where the fixed query lives --
+  cannot run. It is not exported, and `src/index.ts` cannot be imported by Node's type-stripping
+  (it uses TypeScript parameter properties, `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`). A test was written
+  honestly as far as that allows and then deleted rather than left asserting a duplicate of the
+  production query. The real fix is to extract `applyRefundEffect` into its own module, or move the
+  read into one that can be imported; neither is a test-only change, so it needs a decision.
+
+- Guard: `check_firestore_indexes` had one rule with no case of its own (the "indexes.json is not part
+  of the project" claim that JUSTIFIED an unordered query). The rule is now an exported function with
+  11 selftest cases -- 4 positive, 4 negative, plus line-scan and message assertions -- and neutering
+  it in an isolated copy fails 7 of them and exits 1.
+
+- Documentation: three `prd.json` notes claimed `check_suite_counts` "pins ... 8 indexes". It pins no
+  index count at all, and the real count is 9. Corrected to name the guard that does report it.
+
+## 2026-11-24 (R15c-2) - ONE BUG CLASS, SIX TIMES: A LIMIT THAT IS NOT A PERF BOUND
+
+- After re-deriving KYC-006 I noticed its SLA was computed from a value the queue also SORTED by, and
+  those two had drifted apart. Chasing that produced six instances of a single bug class:
+
+  | Where | Consequence |
+  |---|---|
+  | KYC queue SLA | deadline read KYC `submittedAt`, sort read the earlier of two reviews |
+  | KYC queue order | decided (APPROVED) work led the queue of outstanding work |
+  | KYC guarantor query | unordered + limited, so the most urgent row **could never be read** |
+  | Refund history | `limit(20)` under-counted refunds, **over-stating escrow by thousands** |
+  | Guarantor reuse | `limit(500)` scan, so the collusion rule **stopped working past 500 records** |
+  | Safety metrics | window applied in memory, so the **incident count FELL as incidents rose** |
+
+- **The shared mistake: treating `limit(n)` as a performance bound when it is a CORRECTNESS bound.**
+  Every one of these reads a set, then answers a question about the WHOLE set -- "what is still
+  outstanding", "what has already been refunded", "has this guarantor been used before", "how many
+  incidents" -- from a prefix of it. The arithmetic looks right at every step; only the answer is
+  wrong, and it is wrong silently.
+
+- Severity ordering matters more than the count. The safety one is worst because the error is
+  self-concealing: a desk under an incident spike reads a LOWER count, i.e. the metric says things are
+  improving exactly when they are not. The escrow one is worst for money: 10,000 funded with thirty
+  settled 300-refunds reported 3,500 still payable where 500 is right. The trust & safety one is worst
+  for trust: a reuse rule that decays as the platform grows is worse than one never written, because
+  nothing in the response says the answer was partial.
+
+- **The fix pattern is always the same three parts**, and it is worth applying by habit now:
+  1. push the filter into the QUERY (time range, fingerprint `in` list, worker id list) so the read
+     answers the question asked;
+  2. keep a cap, but make it a BACKSTOP and REFUSE when it is hit rather than return a partial answer
+     -- `failed-precondition` is the honest code for "I could not see everything";
+  3. derive every dependent value from the SAME source, so position and deadline (or total and
+     remainder) cannot disagree.
+
+- `check_firestore_indexes.mjs` earned its keep three times: it caught the missing
+  `guarantor_submissions` and `refunds` indexes the moment an `orderBy` was added, and it now also
+  REFUSES source that claims the index file is absent -- the stale claim that justified the unordered
+  KYC query in the first place. A false justification is worse than none: it turns a missing index into
+  a design decision nobody revisits.
+
+- Tests were reversion-proven in every case, which is the only reason to trust them here: the KYC fix
+  fails THREE tests when reverted (two assertions that had encoded the old behaviour plus the new
+  regression), and the two ordering assertions that had to be reversed were not sloppy -- they were
+  correct descriptions of a wrong behaviour.
+
+- Two notes corrected after the fact, both recorded rather than quietly edited: KYC-006's SLA exists and
+  is tested (`REVIEW_SLA_MILLISECONDS` in `guarantorReview.ts`, missed by a one-level grep), and the
+  existing test asserting `slaDeadline, 0` for a guarantor-only worker had PINNED the first bug.
+
+## 2026-11-24 (R15c) - THE UNVERIFIED PILE WENT FROM 98 TO 15, AND THE GUARD LEARNED TO ARGUE BACK
+
+- Counts moved: **DONE 68 -> 151, UNVERIFIED 98 -> 15**, with IN_PROGRESS 26 and VERIFICATION_PENDING 9
+  unchanged. Every promotion is pinned to a named file and a named test, and every note states its limit
+  (no device, no live Firebase project, storage emulator refuses uploads) instead of rounding up.
+- **The two best finds were stories the code had already outgrown.** AI-001 and AI-002 asked to "update
+  requestUrl to gemini-2.0-flash" in two client services. Both client files now contain NO Gemini URL at
+  all: the calls were moved to the `transcribeVoiceJob` callable so **the credential is no longer compiled
+  into the APK**. `MapsGroundingContractTest` asserts the absence directly ("the Gemini key is no longer
+  referenced by any app source file", "...not read from the generated BuildConfig", "...not injected into
+  the build either"). The narrow repair was done and then superseded by a better one, and the notes say so
+  so nobody "restores" the old shape.
+- **The guard caught me, which is the point of it.** `check_story_status.mjs` now refuses a DONE whose
+  note contains a disqualifying phrase. I built it because I had just promoted JOB-002/JOB-003 with notes
+  saying PARTIAL, and KYC-006 with evidence reading "the SERVICE LEVEL is not implemented" for a story
+  titled "Verification State Machine & 48h SLA Timestamps". Writing the rule took three attempts, each
+  recorded in the file: "does not exist" fired on a quoted TEST NAME and on copy that was correctly
+  REMOVED; bare PARTIAL fired on "a partial counter" and "a partial failure"; the final rule anchors
+  PARTIAL at the START of a note. It then immediately caught KYC-006 - a real overclaim made minutes
+  earlier. **A guard that passes proves nothing; one that fails on something true proves it works.**
+- **The same mistake I had written a note about, made again in that note's own round.** I concluded
+  "NOTIF-001 has no entity" from `grep functions/src` - the entity is in Room, `NotificationEntity` at
+  `Entities.kt:781` with a 13-value `NotificationType`. Same for JOB-005 (the table is `job_status_audit`,
+  not the names I guessed) and DISP-001 (`DisputeEntity`, five states, seven typed reasons whose
+  `fromValue` returns null rather than inventing one). The lesson in this repository's own history is that
+  a narrow grep returning nothing is NOT evidence of absence; it is now recorded twice.
+- **CI caught a fixture that tested the wrong thing.** The new selftest fixture put PARTIAL mid-note, where
+  the rule deliberately does not fire, AND omitted the `evidence:` prefix - so it was refused for a
+  different reason than it claimed to test, and passed on the wrong problem. A selftest failing for the
+  wrong reason is a green light wired to the wrong lamp. Root cause worth keeping: my sweep loop ran
+  `scripts/check_*.mjs` WITHOUT `--selftest`, so every selftest in the tree was invisible. The correct
+  sweep runs each guard, then each guard's `--selftest`, then the exact step list from ci.yml.
+- Two stories where the honest answer was NOT done, and the notes say why: PAY-005 requires two 5% charges
+  kept distinct and the code has ONE `PLATFORM_FEE_RATE = 0.1` with a single `platformFeeUgx` - the total
+  matches and the split does not exist, which matters because the halves settle to different parties.
+  REL-001's signing config fails the build without a keystore, but a release SIGN-OFF needs an artifact
+  and no JDK here builds one; CI compiling the release variant does not prove ProGuard preserves
+  reflection-dependent paths at runtime.
+- Cross-cutting design worth remembering: the client's offline queue (OFF-001) retries to a cap and the
+  server's payout path returns the original `payoutId` on `duplicate_request`. **Retry and idempotency
+  were designed against each other**, so a replayed action cannot double-charge.
+
+## 2026-11-24 (R15b) - TEN UNUSED DEPENDENCIES BISECTED OUT, AND THE COVERAGE GATE EARNED ITS KEEP
+
+- REM-004 is DONE. Ten artifacts are gone from `app/build.gradle.kts` — `firebase-ai`; the
+  credentials trio (`androidx.credentials:credentials`,
+  `:credentials-play-services-auth`, `identity.googleid:googleid`); and the
+  retrofit/moshi/okhttp cluster (`retrofit`, `converter-moshi`, `moshi-kotlin` plus its KSP codegen,
+  `okhttp`, `logging-interceptor`). 43 `implementation(libs…` lines became 34.
+- **A bulk prune broke the build twice and the logs were unreadable both times** (blob URL returns
+  EOF; the only annotations are "exit code 1" and a Node-20 deprecation notice). Reading harder was
+  not available, so the work became a bisect: three groups, one build each. firebase-ai alone is
+  green, the credentials trio is green, the retrofit cluster is green. That is the method this
+  repository should keep using for build-file questions — **a prefix scan proves an import exists,
+  not that nothing links reflectively**, and only a build answers the second question.
+- One prune was a mistake worth recording. `play-services-auth` looked removable and is not:
+  `GoogleSignInHelper.kt:5-7` imports `com.google.android.gms.auth.api.signin.*`, and nothing at all
+  uses the `androidx.credentials` replacement. It is kept, with the reason inline in the build file.
+- **Deleting the orphaned version-catalog aliases went red 8/10 and was reverted.** The prune left
+  ten orphan aliases and seven orphan version pins in `gradle/libs.versions.toml`. Removing them
+  looks like hygiene and breaks the build. They are inert. Leave the catalog alone; a green
+  dependency prune does not license a catalog edit.
+- The guard's baseline is now empty: 37 declared dependencies each have an importer, 8 are skipped
+  by nature, **0 known-unused**. The guard also states its own limit in its output — it proves an
+  import exists, not that Gradle resolved the artifact for every variant.
+- REM-023 is DONE and turned up the round's best find: `getAdminAccess` — the callable the client's
+  entire operator gate trusts — **had no test**. Its delegate `hasAdminClaim` was covered; the
+  wrapper choosing between "unauthenticated" and "here is your answer" was not. Extracted as
+  `evaluateAdminAccess()`, 5 tests, suite 672 -> 677. Mutation-tested: `admin === true` ->
+  `Boolean(admin)` kills the truthy-lookalike test, and the probe was run in both locations.
+- **The coverage floor caught what 677 passing tests did not.** The new test imported
+  `../lib/index.js`; `index.ts` registers every callable, so loading it pulled all 55 compiled
+  modules into the coverage report and diluted whole-tree coverage to 57.62% against a 90% floor —
+  while every test passed. Moving `evaluateAdminAccess` beside `hasAdminClaim` and importing
+  `../lib/admin.js` restored 97.47%. Lesson: every test imports the narrow module it exercises.
+- Housekeeping: the backend count pin moved 672 -> 677 in `ci.yml`, `docs/qa/TEST_STRATEGY.md` and
+  `scripts/check_suite_counts.mjs`, and the test-file count 54 -> 55.
+- Branch protection is still unreadable (`403 Resource not accessible by integration`), so "a red
+  build blocks merge" remains unproven from here and is recorded as unproven rather than inferred.
+- Not verified: nothing deployed, no device, no Firebase project, no provider sandbox. The nine
+  VERIFICATION_PENDING money stories are unchanged and still waiting on live credentials.
+
+## 2026-11-24 (R15) - THE 103 "UNVERIFIED" STORIES WERE SAMPLED, NOT ASSUMED
+
+- The open suspicion behind those 103 rows was that some were fabricated: an earlier agent marked
+  stories complete with `verified_by=code_inspection`, and the Prompt-4 cycle found several of those
+  claims wrong. Sampling them one at a time was too slow to finish, so I measured the population
+  first: for every UNVERIFIED story, take the identifiers its own TASKS.md row names and look for
+  them in `app/src/main/java` and `app/src/test/java`.
+- **Result: 95 of 99 sampled stories name at least one symbol that appears BOTH in source and in a
+  test; 4 appear in source only; ZERO name nothing at all.** The rows are therefore descriptions of
+  code that exists, not inventions. That is the opposite of what the suspicion predicted, and it
+  changes what the remaining work is: not "find the fabrications" but "decide, story by story,
+  whether what exists meets the criterion".
+- Six were then checked by hand and all six held: AUTH-001 (a server-minted token becomes a real
+  signed-in UID against the Auth emulator, plus session restore on both sides), SKILL-001 (exactly
+  125 `ServiceTaxonomyItem` constructions, asserted as `assertEquals(125, ...)` in CI),
+  SKILL-002 (`validateWorkerSkills` with a crossover-family list and 11 tests), ROLE-003
+  (`WorkerVerificationStatusView` gated on `isWorkerActivated`, mounted from MainScreen), JOB-001
+  (`jobType`/`recurringSchedule` on the entity, exercised by the v11-to-v35 migration chain), and
+  STAB-003 (`:app:testDebugUnitTest` in the Android workflow).
+- **I WAS WRONG ONCE, IN THE SAME DIRECTION THE AUDIT EXISTS TO CATCH.** On SKILL-002 I grepped four
+  plausible names in two plausible directories, found nothing, and nearly filed a false accusation
+  that the completion claim was fabricated. The symbol was `validateWorkerSkills` on
+  `ServiceTaxonomyCatalog`, in `data/db/`. A narrow grep returning nothing is not evidence of
+  absence, and a false accusation of fabrication is the same class of error as the fabrication it
+  accuses — just pointing the other way. The rule for the rest of the sweep: search for the symbol
+  the row NAMES before concluding anything is missing.
+- Promoted on executed evidence: AUTH-001, SKILL-001, SKILL-002, ROLE-003, JOB-001, REM-006
+  (portable build), REM-021 (webhook auth), plus REM-012/015/016 earlier in the session. Counts moved
+  DONE 56 -> 66, NOT_STARTED 1 -> 0, VERIFICATION_PENDING 14 -> 10.
+- Also closed in this round: REM-040's dispatch read `emergencyContactPhone`, a field nothing has
+  ever written, while the app collects `backupContactPhone` — so the runbook's personal-contact leg
+  could never fire and the incident recorded `emergencyContactOnFile: false` about a field the user
+  had filled in. Fixed, with a fifth emulator test that asserts on the transport that the saved
+  number is dialled.
+
+## 2026-11-24 (Prompt-5 R04 continuation) - DISPLAYED MONEY NOW COMES FROM THE STORAGE RULE
+
+- R04 is still **PARTIALLY VERIFIED / not approved** (`VERIFICATION_EXECUTION_STATE.md` §1). This round
+  did not attempt to approve it: it closed four precision defects where the app displayed or exported
+  an amount different from the one it stored, then recorded them as implementation evidence only.
+- Preview: `QuoteProposalValidators.formatUgxTotal` truncated with `toLong()`, so 1.125 UGX/h × 1 h
+  previewed "UGX 1" while 113 minor units were stored and "UGX 1.13" was announced. The sheet now
+  converts with `Money.toMinorUnits` (`previewMinor`), formats from minor units, shows `UGX —` plus a
+  translated sentence and disables Submit when the total is not representable.
+- Identity: `quote_${System.currentTimeMillis()}` collided for two submissions in one millisecond and
+  `insertQuote` resolves a duplicate id by UPDATE, so the second quote silently replaced the first.
+  Quote and notification ids are UUID-based now; the chat id keeps its millisecond prefix plus a UUID
+  suffix, because chat is read `ORDER BY id ASC`. A new test submits twice, asserts both rows survive
+  with their own amounts and that the message id stays time-ordered.
+- One rendering per amount: `SearchModal` used `hourlyRate.toInt()`, `ShareHelper.shareJob` printed
+  `$$budget`, the recurring-proposal message interpolated a raw Double, and the review step echoed the
+  typed string. All go through `CurrencyRegion.format` or `Money.legacyMajorUnitsText`; a recurring
+  proposal whose rate `Money.toMinorUnits` refuses is not written (`submitRecurringProposal` returns
+  false and the ViewModel stops).
+- Export honesty: `DataBackupDialog` called two tables the user's "full on-device database (GDPR Art.
+  20)". It is a device catalogue copy — no chat, wallet, withdrawals, quotes, disputes or recovery —
+  and now says so in the UI and the JSON (`exportKind`, `exportScopeNote`). Money fields are
+  `budgetLegacyReal`/`hourlyRateLegacyReal` strings; a seeded placeholder MoMo number is exported as
+  null.
+- Decision record: `DECISIONS.md` D-2026-11-20-16. Evidence: new tests in `QuoteProposalValidatorsTest`
+  (42 preview-vs-stored combinations), `MoneyTest`, `DataBackupHelperTest` (new file) and
+  `CriticalFlowComposeTest`, plus the two-submission case in `QuoteAuthorizationSecurityTest`.
+- Not claimed: **no local Android run** (no JDK/SDK here) — the evidence is a CI run on this branch;
+  VC-05 (fourteen REAL money columns + two `walletBalanceDisplay`), VC-06, VC-07 and VC-08 remain
+  open; no column converted, no ledger input, server call or quarantine state touched; R05 stays
+  closed and R04 still needs an independent verifier.
+- Next action: read the Android and CI runs for this branch; if green, continue R04's open conditions
+  (VC-05/VC-08 need an owner decision and authoritative historical evidence, not more UI work), then
+  re-verify R04 independently before opening R05.
+
 ## 2026-11-20 (Prompt-4 R14 COMPLETE) - DEVOPS AND SUPPLY CHAIN GATE PASSED
 
 - R14 closed on `arena/29125468-skills-exchange` (PR #30), from `main` at `6f659d7`. Each finding was
