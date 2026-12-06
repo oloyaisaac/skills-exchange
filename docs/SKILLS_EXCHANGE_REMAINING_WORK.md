@@ -152,7 +152,7 @@ GAP-011 (receipts) → GAP-001 (deployment).
 
 New stories only; **no existing story's status was changed, none promoted, none deleted**:
 
-`GAP-001` … `GAP-024` — 24 stories, all `NOT_STARTED`, with dependencies and acceptance criteria.
+`GAP-001` … `GAP-026` — 26 stories, all `NOT_STARTED`, with dependencies and acceptance criteria.
 
 > **Note on honesty:** several of these describe work that a reader might assume is done because a
 > module or callable exists (e.g. review moderation, enforcement, sensitive-access audit). They are

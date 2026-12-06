@@ -144,7 +144,7 @@ or if a requirement id named here does not exist above. Counts are story counts,
 | `MATCH` | 16 | `REQ-MATCH-01` | Intelligent worker matching and automatic dispatch (phase 20). The geohash, discovery, eligibility/ranking and dispatch seams are implemented as pure, unit-tested modules; the Android surfaces, callables, rules and FCM delivery are not built, which is the gap |
 | `SAFETY` | 12 | `REQ-TS-01`, `REQ-TS-02`, `REQ-TS-03`, `REQ-TS-04`, `REQ-TS-05`, `REQ-TS-06`, `REQ-TS-07`, `REQ-TS-08`, `REQ-TS-09`, `REQ-TS-10`, `REQ-TS-11`, `REQ-TS-12` | The Phase 1-8 trust, safety and privacy cores. Each is a pure module with executed tests and no caller: the behaviour is proven, the integration is not, which is why every row above says implemented-not-wired |
 | `INT` | 16 | `REQ-INT-01`, `REQ-INT-02`, `REQ-INT-03`, `REQ-INT-04`, `REQ-INT-05`, `REQ-INT-06`, `REQ-INT-07`, `REQ-INT-08`, `REQ-INT-09`, `REQ-INT-10`, `REQ-INT-11`, `REQ-INT-12`, `REQ-INT-13`, `REQ-INT-14`, `REQ-INT-15`, `REQ-INT-16` | Integration stories from `docs/PR183_INTEGRATION_AUDIT.md`. Each names the live implementation and the pure core it must be joined to; a story is only done when a user can reach the behaviour and the server enforces it |
-| `GAP` | 24 | `REQ-GAP-01`, `REQ-GAP-02`, `REQ-GAP-03`, `REQ-GAP-04`, `REQ-GAP-05`, `REQ-GAP-06` | Gaps found by `docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md` that had no PRD story at all. Each is NOT_STARTED with the evidence for the gap in its note |
+| `GAP` | 26 | `REQ-GAP-01`, `REQ-GAP-02`, `REQ-GAP-03`, `REQ-GAP-04`, `REQ-GAP-05`, `REQ-GAP-06` | Gaps found by `docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md` that had no PRD story at all. Each is NOT_STARTED with the evidence for the gap in its note |
 
 ## Known gaps
 
