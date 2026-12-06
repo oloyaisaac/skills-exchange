@@ -11,7 +11,8 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
   estimated (`disputeWorkflow` 31, `enforcement` 26, `locationPrivacy` 26, `cancellation` 22, `adminRoles`
   21, `jobAgreement` 21, `incidentReporting` 21, `commission` 20, `consentLedger` 19, `reviewModeration`
   19, `sensitiveAccess` 19, `dataRights` 18). `tsc` is clean and the coverage gate still passes at
-  98.63 % lines / 90.33 % branches / 99.46 % functions, so the new code did not dilute the floor it is
+  98.27 % lines / 90.35 % branches / 98.42 % functions (the coverage gate's own figures), so the new
+  code did not dilute the floor it is
   measured against.
 
 - **Each module closes a behaviour the verification found absent**: a hardcoded 0.1 commission, one
@@ -84,7 +85,7 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
 - **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
   measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
   **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
-  is 5,379 of 13,175 compiled lines (**40.8 %**), so the gate's number is a statement about the pure
+  is 5,379 of 15,376 compiled lines (35.0 %), so the gate's number is a statement about the pure
   cores, never about the backend. The assignment brief transposed branch and function; the header is
   `line % | branch % | funcs %`.
 

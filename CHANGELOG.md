@@ -7,7 +7,7 @@
   agreement, location privacy, dispute lifecycle, cancellation cases A-G, incident reporting, review
   moderation, hash-chained sensitive-access audit, and per-category retention with legal holds.
 - **What is proven:** `tsc` clean, `node --test functions/test/*.test.mjs` 944/944, coverage gate
-  98.63/90.33/99.46 against 90/80/90 floors, and 74 of 75 repository guards green (the 75th needs a
+  98.27/90.35/98.42 against 90/80/90 floors, and 74 of 75 repository guards green (the 75th needs a
   JDK to produce a lint report).
 - **What is not:** no callable calls these modules and no screen shows them, so all 12 stories are
   `VERIFICATION_PENDING`. `firestore.rules` was deliberately not edited (no emulator here) and no
