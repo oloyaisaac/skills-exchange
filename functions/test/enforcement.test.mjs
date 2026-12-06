@@ -1,0 +1,222 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  RESTRICTABLE_CAPABILITIES,
+  applyAppealOutcome,
+  buildEnforcement,
+  checkAppealDecidable,
+  decideAppeal,
+  isRestrictedAt,
+  restrictedCapabilities,
+  submitAppeal,
+} from "../lib/enforcement.js";
+
+const T0 = 1_800_000_000_000;
+const DAY = 86_400_000;
+
+const base = {
+  enforcementRef: "ENF-1",
+  targetUid: "worker-1",
+  actorUid: "admin-1",
+  policyRef: "POL-CONDUCT-3",
+  issuedAt: T0,
+  appealable: true,
+};
+
+const suspension = () =>
+  buildEnforcement({ ...base, action: "SUSPENSION", expiresAt: T0 + 7 * DAY });
+
+test("a warning records but restricts nothing", () => {
+  const w = buildEnforcement({ ...base, action: "WARNING" });
+  assert.deepEqual(w.revoked, []);
+  assert.equal(isRestrictedAt([w], "worker-1", "accept_job", T0 + DAY), false);
+});
+
+test("a suspension removes work capabilities but keeps sign_in so the user can appeal", () => {
+  const s = suspension();
+  assert.equal(isRestrictedAt([s], "worker-1", "accept_job", T0 + DAY), true);
+  assert.equal(isRestrictedAt([s], "worker-1", "receive_payout", T0 + DAY), true);
+  assert.equal(isRestrictedAt([s], "worker-1", "sign_in", T0 + DAY), false);
+  assert.ok(!s.revoked.includes("sign_in"));
+});
+
+test("a suspension expires on its own clock", () => {
+  const s = suspension();
+  assert.equal(isRestrictedAt([s], "worker-1", "accept_job", T0 + 6 * DAY), true);
+  assert.equal(isRestrictedAt([s], "worker-1", "accept_job", T0 + 8 * DAY), false);
+});
+
+test("a restriction is targeted: another user is unaffected", () => {
+  const s = suspension();
+  assert.equal(isRestrictedAt([s], "worker-2", "accept_job", T0 + DAY), false);
+});
+
+test("termination removes sign_in and never expires", () => {
+  const t = buildEnforcement({ ...base, action: "TERMINATION", evidenceRef: "EVID-9" });
+  assert.equal(isRestrictedAt([t], "worker-1", "sign_in", T0 + 10_000 * DAY), true);
+  assert.deepEqual([...t.revoked].sort(), [...RESTRICTABLE_CAPABILITIES].sort());
+});
+
+test("termination requires evidence", () => {
+  assert.throws(
+    () => buildEnforcement({ ...base, action: "TERMINATION" }),
+    /TERMINATION requires evidenceRef/,
+  );
+});
+
+test("termination cannot carry an expiry", () => {
+  assert.throws(
+    () => buildEnforcement({ ...base, action: "TERMINATION", evidenceRef: "E", expiresAt: T0 + DAY }),
+    /TERMINATION cannot carry expiresAt/,
+  );
+});
+
+test("a timed restriction requires an end date", () => {
+  assert.throws(() => buildEnforcement({ ...base, action: "SUSPENSION" }), /requires expiresAt/);
+  assert.throws(
+    () => buildEnforcement({ ...base, action: "RESTRICTION" }),
+    /requires expiresAt/,
+  );
+});
+
+test("an end date must be in the future", () => {
+  assert.throws(
+    () => buildEnforcement({ ...base, action: "SUSPENSION", expiresAt: T0 }),
+    /expiresAt must be after issuedAt/,
+  );
+});
+
+test("an enforcement act needs a policy reference", () => {
+  assert.throws(
+    () => buildEnforcement({ ...base, action: "WARNING", policyRef: "  " }),
+    /policyRef is required/,
+  );
+});
+
+test("an administrator cannot enforce against themselves", () => {
+  assert.throws(
+    () => buildEnforcement({ ...base, action: "WARNING", targetUid: "admin-1" }),
+    /own account/,
+  );
+});
+
+test("an act must name its administrator", () => {
+  assert.throws(() => buildEnforcement({ ...base, action: "WARNING", actorUid: "" }), /administrator/);
+});
+
+test("restrictedCapabilities lists exactly what is blocked", () => {
+  const s = suspension();
+  assert.deepEqual(restrictedCapabilities([s], "worker-1", T0 + DAY).sort(), [
+    "accept_job",
+    "post_job",
+    "receive_payout",
+    "send_message",
+    "submit_review",
+  ]);
+});
+
+test("the newest expiry governs when several records overlap", () => {
+  const short = buildEnforcement({ ...base, action: "RESTRICTION", expiresAt: T0 + DAY });
+  const longer = buildEnforcement({ ...base, enforcementRef: "ENF-2", action: "RESTRICTION", expiresAt: T0 + 30 * DAY });
+  assert.equal(isRestrictedAt([short, longer], "worker-1", "post_job", T0 + 5 * DAY), true);
+  assert.equal(isRestrictedAt([short, longer], "worker-1", "post_job", T0 + 40 * DAY), false);
+});
+
+// Appeals
+test("the subject may appeal within the window", () => {
+  const a = submitAppeal(suspension(), { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0 + DAY, windowMs: 14 * DAY });
+  assert.equal(a.deadline, T0 + 15 * DAY);
+  assert.equal(a.outcome, undefined);
+});
+
+test("a third party cannot appeal someone else's decision", () => {
+  assert.throws(
+    () => submitAppeal(suspension(), { appealRef: "AP-1", submittedBy: "worker-2", submittedAt: T0, windowMs: DAY }),
+    /only the subject/,
+  );
+});
+
+test("a final decision cannot be appealed", () => {
+  const final = buildEnforcement({ ...base, action: "SUSPENSION", expiresAt: T0 + DAY, appealable: false });
+  assert.throws(() => submitAppeal(final, { appealRef: "A", submittedBy: "worker-1", submittedAt: T0, windowMs: DAY }), /not appealable/);
+});
+
+test("the issuing administrator cannot decide the appeal", () => {
+  const s = suspension();
+  const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
+  assert.deepEqual(checkAppealDecidable(a, s, { outcome: "UPHELD", decidedBy: "admin-1", decidedAt: T0 + DAY }), {
+    ok: false,
+    reason: "SELF_REVIEW",
+  });
+});
+
+test("an appeal is decided once", () => {
+  const s = suspension();
+  const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
+  const decided = decideAppeal(a, s, { outcome: "UPHELD", decidedBy: "admin-2", decidedAt: T0 + DAY });
+  assert.deepEqual(checkAppealDecidable(decided, s, { outcome: "OVERTURNED", decidedBy: "admin-3", decidedAt: T0 + DAY }), {
+    ok: false,
+    reason: "ALREADY_DECIDED",
+  });
+});
+
+test("a different administrator may decide", () => {
+  const s = suspension();
+  const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
+  const decided = decideAppeal(a, s, { outcome: "OVERTURNED", decidedBy: "admin-2", decidedAt: T0 + DAY });
+  assert.equal(decided.outcome, "OVERTURNED");
+  assert.equal(decided.decidedBy, "admin-2");
+});
+
+test("a decision after the deadline is refused", () => {
+  const s = suspension();
+  const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: DAY });
+  assert.deepEqual(checkAppealDecidable(a, s, { outcome: "UPHELD", decidedBy: "admin-2", decidedAt: T0 + 9 * DAY }), {
+    ok: false,
+    reason: "WINDOW_CLOSED",
+  });
+});
+
+test("OVERTURNED lifts the restriction but keeps the decision on record", () => {
+  const s = suspension();
+  const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
+  const decided = decideAppeal(a, s, { outcome: "OVERTURNED", decidedBy: "admin-2", decidedAt: T0 + DAY });
+  const lifted = applyAppealOutcome(s, decided);
+  assert.deepEqual(lifted.revoked, []);
+  assert.equal(isRestrictedAt([lifted], "worker-1", "accept_job", T0 + 2 * DAY), false);
+  // The record still exists and still names the actor: the mistake is auditable.
+  assert.equal(lifted.enforcementRef, s.enforcementRef);
+  assert.equal(lifted.actorUid, "admin-1");
+});
+
+test("UPHELD leaves the restriction running", () => {
+  const s = suspension();
+  const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
+  const decided = decideAppeal(a, s, { outcome: "UPHELD", decidedBy: "admin-2", decidedAt: T0 + DAY });
+  const kept = applyAppealOutcome(s, decided);
+  assert.equal(isRestrictedAt([kept], "worker-1", "accept_job", T0 + 2 * DAY), true);
+});
+
+test("REDUCED brings the end date forward", () => {
+  const s = suspension();
+  const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
+  const decided = decideAppeal(a, s, { outcome: "REDUCED", decidedBy: "admin-2", decidedAt: T0 + 2 * DAY });
+  const reduced = applyAppealOutcome(s, decided);
+  assert.equal(isRestrictedAt([reduced], "worker-1", "accept_job", T0 + 3 * DAY), false);
+  assert.equal(isRestrictedAt([reduced], "worker-1", "accept_job", T0 + DAY), true);
+});
+
+test("an appeal cannot be applied to a different decision", () => {
+  const s = suspension();
+  const other = buildEnforcement({ ...base, enforcementRef: "ENF-9", action: "SUSPENSION", expiresAt: T0 + DAY });
+  const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
+  const decided = decideAppeal(a, s, { outcome: "OVERTURNED", decidedBy: "admin-2", decidedAt: T0 + DAY });
+  assert.throws(() => applyAppealOutcome(other, decided), /does not belong/);
+});
+
+test("an outcome-less appeal cannot be applied", () => {
+  const s = suspension();
+  const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
+  assert.throws(() => applyAppealOutcome(s, a), /no outcome/);
+});
