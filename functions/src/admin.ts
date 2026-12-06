@@ -35,7 +35,9 @@ export type AdminAuditAction =
   | "KYC_RESUBMIT"
   | "WORKER_ACTIVATE"
   | "WORKER_SUSPEND"
-  | "DISPUTE_RESOLVE";
+  | "DISPUTE_RESOLVE"
+  // GAP-005: closing out a reconciliation record whose original decision could not be audited.
+  | "RECONCILIATION_COMPLETE";
 
 export interface AdminAuditInput {
   action?: unknown;
@@ -82,6 +84,7 @@ export const ADMIN_AUDIT_ACTIONS: readonly AdminAuditAction[] = [
   "WORKER_ACTIVATE",
   "WORKER_SUSPEND",
   "DISPUTE_RESOLVE",
+    "RECONCILIATION_COMPLETE",
 ] as const;
 
 export function buildAdminAuditRecord(input: AdminAuditInput, now: number): AdminAuditRecord {

@@ -1292,8 +1292,8 @@ test("a dispute can only be filed in your own name, and only an admin may resolv
   await assertSucceeds(updateDoc(doc(as(ADMIN, adminAuth()), "disputes", "d1"), { status: "RESOLVED" }));
 });
 
-test("the refund ledger and the admin audit trail are admin-read and never client-written", async () => {
-  for (const [collectionName, id] of [["refunds", "r1"], ["admin_audit", "a1"]]) {
+test("the refund ledger, the audit trail and the reconciliation markers are admin-read and never client-written", async () => {
+    for (const [collectionName, id] of [["refunds", "r1"], ["admin_audit", "a1"], ["admin_audit_reconciliation", "rec1"]]) {
     const ref = (db) => doc(db, collectionName, id);
     await assertFails(getDoc(ref(anon())));
     await assertFails(getDoc(ref(as(OWNER, freshAuth()))));

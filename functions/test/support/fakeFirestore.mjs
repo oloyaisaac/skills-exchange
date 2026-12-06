@@ -66,14 +66,57 @@ function matchesFilter(data, filter) {
   }
 }
 
-/** A snapshot map as `firebase-admin` exposes it: `.get(field)`, `.data()`, `.id`, `.exists`. */
-function makeDocSnap(id, value) {
+/**
+ * A `Timestamp`-shaped value backed by the real SDK class.
+ *
+ * The sentinel/`Timestamp` statics the fake attaches are the genuine ones, so the values the production
+ * code compares are the same type it will see in production.
+ */
+function makeTimestamp(version) {
+  return { toMillis: () => version, seconds: version, nanoseconds: 0, isEqual: (other) => !!other && other.toMillis() === version };
+}
+
+/**
+ * Whether a value is Firestore's `FieldValue.delete()` sentinel.
+ *
+ * The real sentinel is a `DeleteTransform` instance from the installed SDK -- the fake deliberately does
+ * not reimplement it, so this recognises it by class rather than by inventing a marker of its own.
+ */
+function isDeleteSentinel(value) {
+  return !!value && typeof value === "object" && (value.constructor?.name === "DeleteTransform");
+}
+
+/**
+ * A snapshot map as `firebase-admin` exposes it: `.get(field)`, `.data()`, `.id`, `.exists`, `.updateTime`.
+ *
+ * `updateTime` is the document's version token, and it is what makes compare-and-swap possible. It
+ * cannot be replaced by value comparison: a concurrent writer that stores the *same* value leaves every
+ * field identical, so "the fields match what I read" is still true even though the document has been
+ * written since. Production `writeIfUnchanged`/`restoreIfUnchanged` therefore compare this token.
+ */
+function makeDocSnap(id, value, version = 0) {
   const exists = value !== undefined && value !== null;
   const data = exists ? value : undefined;
   return {
     id,
     exists,
     ref: { id },
+    // Real Firestore reports `updateTime === undefined` for a document that does not exist (its own
+    // `DocumentSnapshot#updateTime` example guards with `if (documentSnapshot.exists)`), and that
+    // `undefined` is exactly what tells the production code to `create()` rather than `update()`.
+    // An earlier version of this fake always returned a timestamp, which made the create branch
+    // unreachable from every test in the suite -- a whole compensation path with no coverage.
+    //
+    // For existing documents the time is monotonic: two reads agree, every write changes it. `isEqual`
+    // mirrors the real `Timestamp` API, which is what the production compare-and-swap calls.
+    updateTime: exists
+      ? {
+          toMillis: () => version,
+          seconds: version,
+          nanoseconds: 0,
+          isEqual: (other) => !!other && other.toMillis() === version,
+        }
+      : undefined,
     data: () => (exists ? { ...data } : undefined),
     get: (field) => (exists ? data[field] : undefined),
   };
@@ -156,7 +199,11 @@ class Query {
     const ids = this._matchingEntries();
     const docs = ids.map((id) => {
       this.store.queriedDocIds.add(id);
-      return makeDocSnap(id, { ...this.store.collections.get(this.collectionPath).get(id) });
+      return makeDocSnap(
+        id,
+        { ...this.store.collections.get(this.collectionPath).get(id) },
+        this.store.versionOf({ collectionPath: this.collectionPath, id })
+      );
     });
     return makeQuerySnap(docs);
   }
@@ -168,7 +215,10 @@ class CollectionRef extends Query {
   }
 
   doc(id) {
-    return new DocRef(this.store, this.collectionPath, id);
+    // `collection.doc()` with no argument allocates a new id in Firestore. `runTransaction`-based
+    // writes rely on that, so the stand-in allocates one too rather than producing `undefined`.
+    const resolved = id === undefined ? `auto_${this.store.autoId++}` : id;
+    return new DocRef(this.store, this.collectionPath, resolved);
   }
 
   async add(value) {
@@ -196,19 +246,87 @@ class DocRef {
     const rows = this.store.collections.get(this.collectionPath);
     const value = rows ? rows.get(this.id) : undefined;
     if (value !== undefined) this.store.queriedDocIds.add(this.id);
-    return makeDocSnap(this.id, value === undefined ? undefined : { ...value });
+    return makeDocSnap(
+      this.id,
+      value === undefined ? undefined : { ...value },
+      this.store.versionOf(this)
+    );
+  }
+
+  /** Firestore's "no entity to update" style failure, raised when a precondition does not hold. */
+  #preconditionFailed() {
+    const error = new Error("9 FAILED_PRECONDITION: the stored version does not match the provided version");
+    error.code = 9;
+    return error;
+  }
+
+  /** Whether the document is still at `precondition.lastUpdateTime`, if one was supplied. */
+  #versionMatches(precondition) {
+    if (!precondition || precondition.lastUpdateTime === undefined) return true;
+    return this.store.versionOf(this) === precondition.lastUpdateTime.toMillis();
   }
 
   async set(value) {
     this.store.ensure(this.collectionPath).set(this.id, { ...value });
+    const version = this.store.bumpVersion(this.collectionPath, this.id);
     this.store.writes.push({ collection: this.collectionPath, id: this.id, value });
+    return this.store.makeWriteResult(version);
   }
 
-  async update(value) {
+  /**
+   * `update(data, precondition?)` -- a real compare-and-swap.
+   *
+   * `Precondition.lastUpdateTime` is enforced the way the server enforces it: if the document is not at
+   * that version the write is refused with FAILED_PRECONDITION and nothing is stored. `FieldValue.delete()`
+   * values remove the field, which is how an absent field is restored as absent.
+   */
+  async update(value, precondition) {
     const rows = this.store.ensure(this.collectionPath);
-    rows.set(this.id, { ...(rows.get(this.id) ?? {}), ...value });
+    if (!rows.has(this.id)) throw this.#preconditionFailed();
+    if (!this.#versionMatches(precondition)) throw this.#preconditionFailed();
+    const current = { ...(rows.get(this.id) ?? {}) };
+    for (const [field, next] of Object.entries(value)) {
+        if (isDeleteSentinel(next)) delete current[field];
+      else current[field] = next;
+    }
+    rows.set(this.id, current);
+    const version = this.store.bumpVersion(this.collectionPath, this.id);
     this.store.writes.push({ collection: this.collectionPath, id: this.id, value, update: true });
+    return this.store.makeWriteResult(version);
   }
+
+  /**
+   * `delete(precondition?)` -- the same compare-and-swap as `update`.
+   *
+   * `DocumentReference.delete({ lastUpdateTime })` is documented as failing "if the document doesn't exist
+   * or was last updated at a different time", so a document another actor has changed since our create is
+   * refused rather than deleted out from under them.
+   */
+  async delete(precondition) {
+    const rows = this.store.ensure(this.collectionPath);
+    if (!rows.has(this.id)) throw this.#preconditionFailed();
+    if (!this.#versionMatches(precondition)) throw this.#preconditionFailed();
+    rows.delete(this.id);
+    const version = this.store.bumpVersion(this.collectionPath, this.id);
+    this.store.writes.push({ collection: this.collectionPath, id: this.id, kind: "delete" });
+    return this.store.makeWriteResult(version);
+  }
+
+
+  /** `create(data)` -- fails if the document already exists, as the SDK does. */
+  async create(value) {
+    const rows = this.store.ensure(this.collectionPath);
+    if (rows.has(this.id)) {
+      const error = new Error("6 ALREADY_EXISTS: document already exists");
+      error.code = 6;
+      throw error;
+    }
+    rows.set(this.id, { ...value });
+    const version = this.store.bumpVersion(this.collectionPath, this.id);
+    this.store.writes.push({ collection: this.collectionPath, id: this.id, value });
+    return this.store.makeWriteResult(version);
+  }
+
 }
 
 export class FakeFirestore {
@@ -277,12 +395,145 @@ export class FakeFirestore {
     };
   }
 
-  async runTransaction(fn) {
-    return fn({
-      get: (ref) => ref.get(),
-      set: (ref, value) => ref.set(value),
-      update: (ref, value) => ref.update(value),
-    });
+    /**
+     * Runs `fn` with a transaction handle.
+     *
+     * Writes are buffered and applied only if `fn` resolves, which is the property the production code
+     * now depends on: `recordAdminDecision` stages its `admin_audit` write inside a transaction, and a
+     * rejection must leave no row behind. Applying writes eagerly would let a failed transaction appear
+     * to have written -- exactly the false pass this harness exists to prevent.
+     */
+    /**
+     * Runs `fn` with optimistic concurrency, the way Firestore does.
+     *
+     * The first version of this stand-in buffered writes and applied them blindly. That is enough for
+     * "a rejected transaction persists nothing", but it cannot express a *conflict*: two transactions
+     * that both read a document and then write it would both commit, the second silently clobbering the
+     * first. Real Firestore aborts the second and retries it, which is exactly the guarantee
+     * `restoreIfUnchanged` relies on -- so a fake without it would let a lost-update bug pass.
+     *
+     * Each document therefore carries a version that increments on every write. A transaction records
+     * the version it saw on each read, and the commit is rejected if any of them changed. Rejected
+     * attempts are retried with a fresh read, up to `maxAttempts`, mirroring the SDK's own retry.
+     */
+    async runTransaction(fn, maxAttempts = 5) {
+      const store = this;
+      let attempts = 0;
+      for (;;) {
+        attempts += 1;
+        const versionsSeen = new Map();
+        const staged = [];
+
+        const snapshot = () => ({
+          get: async (ref) => {
+            const snap = await ref.get();
+            versionsSeen.set(`${ref.collectionPath}/${ref.id}`, store.versionOf(ref));
+            return snap;
+          },
+            set: (ref, value) => {
+              staged.push({ kind: "set", ref, value });
+            },
+            // `Transaction.create()` -- fails with ALREADY_EXISTS when the document is there, which is
+            // what makes "create the record, or discover someone already created it" atomic.
+            create: (ref, value) => {
+              staged.push({ kind: "create", ref, value });
+            },
+            update: (ref, value) => {
+              staged.push({ kind: "update", ref, value });
+            },
+            delete: (ref) => {
+              staged.push({ kind: "delete", ref });
+            },
+        });
+
+        const result = await fn(snapshot());
+
+        // Conflict check: any document read inside the transaction that has changed since is a conflict.
+        let conflict = false;
+        for (const [key, seen] of versionsSeen) {
+          const [collectionPath, id] = [key.slice(0, key.lastIndexOf("/")), key.slice(key.lastIndexOf("/") + 1)];
+          if (store.versionOf({ collectionPath, id }) !== seen) {
+            conflict = true;
+            break;
+          }
+        }
+        if (conflict) {
+          if (attempts >= maxAttempts) {
+            const error = new Error("10 ABORTED: too much contention on these documents (simulated)");
+            error.code = 10;
+            throw error;
+          }
+          // A real transaction re-runs its body against fresh data; so does this one.
+          continue;
+        }
+
+          // Apply all-or-nothing, like a real commit.
+          //
+          // The previous loop applied each staged write straight to the store, so if a later write threw
+          // (an audit write failing, say) the earlier ones STAYED COMMITTED. That is not a transaction --
+          // and it silently defeated every test of "the record and its audit row are committed together".
+          // Snapshot the touched rows, apply, and roll the snapshot back on any failure.
+          const savedRows = new Map();
+          for (const op of staged) {
+            const key = `${op.ref.collectionPath}/${op.ref.id}`;
+            if (!savedRows.has(key)) {
+              const rows = store.collections.get(op.ref.collectionPath);
+              savedRows.set(key, {
+                collectionPath: op.ref.collectionPath,
+                id: op.ref.id,
+                value: rows && rows.has(op.ref.id) ? { ...rows.get(op.ref.id) } : undefined,
+                version: store.versionOf(op.ref),
+              });
+            }
+          }
+          try {
+            for (const op of staged) {
+              if (op.kind === "create") {
+                const rows = store.ensure(op.ref.collectionPath);
+                if (rows.has(op.ref.id)) {
+                  const error = new Error("6 ALREADY_EXISTS: document already exists (transaction create)");
+                  error.code = 6;
+                  throw error;
+                }
+                await op.ref.create(op.value);
+              } else if (op.kind === "set") await op.ref.set(op.value);
+              else if (op.kind === "update") await op.ref.update(op.value);
+              else await op.ref.delete();
+            }
+          } catch (writeError) {
+            // Undo every staged write: a failed commit leaves no trace.
+            for (const saved of savedRows.values()) {
+              const rows = store.collections.get(saved.collectionPath);
+              if (saved.value === undefined) rows?.delete(saved.id);
+              else rows?.set(saved.id, saved.value);
+              if (!store.versions) store.versions = new Map();
+              store.versions.set(`${saved.collectionPath}/${saved.id}`, saved.version);
+            }
+            throw writeError;
+          }
+        return result;
+      }
+    }
+
+    /** The write counter for a document, used only to detect conflicting transaction commits. */
+    versionOf(ref) {
+      if (!this.versions) this.versions = new Map();
+      return this.versions.get(`${ref.collectionPath}/${ref.id}`) ?? 0;
+    }
+
+    /** Records a write so an in-flight transaction can notice it was overtaken. */
+  bumpVersion(collectionPath, id) {
+    if (!this.versions) this.versions = new Map();
+    const key = `${collectionPath}/${id}`;
+    const next = (this.versions.get(key) ?? 0) + 1;
+    this.versions.set(key, next);
+    // Returned so a write can report the version it produced, the way `WriteResult.writeTime` does.
+    return next;
+  }
+
+  /** A `WriteResult` whose `writeTime` is the version this write produced. */
+  makeWriteResult(version) {
+    return { writeTime: makeTimestamp(version) };
   }
 
   seedCollection(path, rows) {
@@ -336,14 +587,27 @@ export async function loadBackendWithFakeFirestore(fake) {
 
   activeFake = fake;
 
-  // `admin.firestore` is defined as a getter on the namespace, so a plain assignment throws.
-  if (!LOADED) {
-    Object.defineProperty(admin, "firestore", {
-      configurable: true,
-      get: () => () => fakeDb,
-    });
-    LOADED = true;
-  }
+    // `admin.firestore` is defined as a getter on the namespace, so a plain assignment throws.
+    //
+    // The boundary replaces the *call* (`admin.firestore()`), but production code also reaches for the
+    // namespace statics -- `admin.firestore.FieldValue.serverTimestamp()` in the admin callables, for
+    // instance. Those are real SDK values, not database access, so the genuine ones are attached to the
+    // stand-in rather than reimplemented: a test that used a fake timestamp would not be testing the
+    // value the production code actually writes.
+    if (!LOADED) {
+      const realFirestore = admin.firestore;
+      const stand_in = () => fakeDb;
+      for (const key of ["FieldValue", "Timestamp", "GeoPoint"]) {
+        if (realFirestore[key] !== undefined) {
+          Object.defineProperty(stand_in, key, { value: realFirestore[key], enumerable: true });
+        }
+      }
+      Object.defineProperty(admin, "firestore", {
+        configurable: true,
+        get: () => stand_in,
+      });
+      LOADED = true;
+    }
 
   // Resolve from the functions/ package root, not from this file's directory.
   const libUrl = new URL("../../lib/index.js", import.meta.url);

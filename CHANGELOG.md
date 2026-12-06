@@ -1,5 +1,101 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [GAP-005] Correction round: compensation made concurrency-safe, and audit failures recorded durably
+
+The first fix (below) was reviewed and **not approved**. Five defects were found and reproduced; this
+entry records the corrections. The ordering it chose — mutation, then audit, then compensate — stands.
+
+- **Lost update in compensation.** Restoring the value read before the write erased any administrative
+  change made in between. Reproduced: with a competing write to `providers.isActivated`, the loser's
+  compensation wrote `true` back over a newer `false`. Fixed by making the *forward* write conditional
+  (`writeIfUnchanged`) rather than by making the undo smarter: a decision that loses the race now never
+  applies, so the compensation only ever runs against a document known untouched since its read.
+- **Value comparison is not a version — found by a test, not by review.** The first attempt at the fix
+  compared field values. A test then failed to pass, and it was right to fail: two administrators both
+  suspending the same worker write *identical* data, so "the field still holds what I wrote" is true for
+  a document that has been written since. Both the conditional write and the compensation now compare
+  `DocumentSnapshot.updateTime`, which is monotonic and changes on every write, including a same-value
+  one. `FakeFirestore` gained an `updateTime` so this is testable at all.
+- **KYC review metadata was destroyed.** Compensation restored `status` and blanked `reviewFeedback`,
+  `reviewedAt` and `reviewedBy`, erasing a previous reviewer's reason and identity. The whole prior
+  review state is now captured and restored in one guarded write, with `present` distinguishing an
+  absent field from one holding `null` from one holding a value.
+- **False "nothing has changed" on a dispute.** The `WORKER_SUSPENDED` branch reused the generic message,
+  telling the operator "Nothing has changed; please retry" while the dispute was already `RESOLVED`.
+  Every failure path in `resolveDispute` now distinguishes: not applied, restored, left alone because
+  someone else changed it (compensated), and a refund that may already have reached the provider. None
+  of them invites a retry of a possibly-completed refund.
+- **No durable record of an unattributable decision.** Failures existed only as log lines. A marker is
+  now written to `admin_audit_reconciliation` (operation, entity type/id, actor, failure timestamp,
+  `auditStatus: MISSING`, compensation status, `requiresManualReconciliation`,
+  `reconciliationStatus: PENDING`). `firestore.rules` makes it admin-readable and client-unwritable,
+  matching `/admin_audit`; only the Admin SDK writes it, and the rules test asserts a client write —
+  including by an admin — fails. If the marker write itself fails, the call says so and never claims the
+  failure is tracked.
+- **The test double could not detect a conflict.** `FakeFirestore.runTransaction` buffered writes and
+  applied them unconditionally, so two overlapping transactions both committed and the lost update
+  passed. It now models optimistic concurrency: read set, conflict, retry against fresh data, bounded
+  attempts, and nothing persisted from a rejected transaction. Five tests pin that behaviour.
+  **Limitation stated, not glossed:** it is still a double. Real transaction isolation, latency and
+  multi-region behaviour are out of scope, so these tests support "the code does not rely on behaviour
+  Firestore lacks" — not "the deployed system is concurrency-safe". Emulator and staging runs remain
+  owner/CI work.
+- **Tests: 976 -> 989** (949 pure-core + 40 callables), all passing; `tsc` and build clean. Eleven new
+  tests cover the four dispute failure states, metadata restoration, the lost update, marker durability,
+  marker-write failure, and the double's concurrency semantics. The lost-update test was confirmed to
+  fail when the version guard is removed.
+- **Guards:** `check_admin_audit_written` learned the `writeIfUnchanged(` mutation form (still requires a
+  real write before the audit, so R31 is not weakened), and `check_kyc_vocabulary` learned the
+  conditional-write payload form with its 7-case selftest still passing. Guard sweep 74/75; the one
+  failure is `check_lint_report`, which needs the Gradle/Android toolchain and fails on a missing report
+  rather than on anything in these changes.
+
+### [2026-11-24] [GAP-005] Administrative audit failures now fail the operation instead of succeeding silently
+
+- **The defect:** `recordAdminDecision` wrapped `admin_audit.add` in a `try/catch` that only called
+  `console.error`, and every caller then returned `{ success: true }`. A KYC approval, a worker
+  suspension or a dispute resolution could therefore complete with no audit row and no indication to
+  the operator. Because the protected write happens *before* the audit write, the result was a
+  completed state change with nothing naming who ordered it.
+- **The fix:** a failed mandatory audit write now throws a client-safe `HttpsError` (`internal`) and
+  never returns a success value. The underlying error is logged server-side only; the client sees a
+  message that names no collection, permission, project or stack frame. The write is staged in
+  `runTransaction` so a transient `ABORTED` is retried rather than lost.
+- **Partial-success handling, stated honestly:** ordering is unchanged (audit after mutation), because
+  recording first would let a failed mutation leave an audit line claiming a decision that never
+  happened — the R31 rule in `check_admin_audit_written.mjs` enforces this. Each call site therefore
+  compensates: `reviewWorkerApplication` restores the previous KYC status, `setWorkerActivationStatus`
+  restores the prior `isActivated` value, and `resolveDispute`'s suspension branch restores the flag.
+  `resolveDispute`'s final `DISPUTE_RESOLVE` record is **not** compensated, because a refund may
+  already have reached the provider; there the call fails with a message stating the decision stands
+  and needs manual audit reconciliation. No claim of atomicity is made anywhere.
+- **Two side findings, both fixed because the same read made them free:**
+  `setWorkerActivationStatus` recorded `before: { isActivated: !activate }`, which misreported the
+  prior state whenever the worker was already in the requested state; it now records the value it
+  actually read. `resolveDispute` read the prior status twice from a snapshot; it now uses the same
+  value for the audit `before` and the compensation.
+- **Guard hardened, not relaxed:** `check_admin_audit_written.mjs` now accepts either write form
+  (`.add(` or `.doc(` on `admin_audit`) and additionally **fails if any `catch` in
+  `recordAdminDecision` does not rethrow**. Verified by reintroducing the original swallow: the guard
+  turns red with the exact defect named, and green again when restored.
+- **Tests:** 13 new cases in `functions/test/callables/adminAuditFailSafe.test.mjs`, driving the real
+  compiled callables through the `FakeFirestore` boundary — success paths (A1–A3), failed-write paths
+  (B1–B3), error-propagation/no-swallow checks (C1–C3), and the brief's Test D: a non-admin is refused
+  before any write, an unauthenticated caller is refused, a validation refusal still reports its own
+  error code, and the existing activation notification path still runs (D1–D4). Backend suite
+  **976/976** (was 963), guards **74/75** (the 75th, `check_lint_report`, needs a JDK).
+- **Test-harness correction:** `fakeFirestore.mjs` replaced `admin.firestore` with a bare function, so
+  `admin.firestore.FieldValue` was `undefined` and no callable that writes a server timestamp could be
+  exercised at all. The stand-in now carries the real SDK `FieldValue`/`Timestamp`/`GeoPoint`, buffers
+  transaction writes so a rejected transaction persists nothing, and allocates an id for
+  `collection.doc()`. These are harness changes; production behaviour is unchanged by them.
+- **Not done, deliberately:** the seven other unaudited admin callables (`refundEscrow`,
+  `openReconciliationCase`, `recordReconciliationEvidenceFingerprint`, `reviewGuarantorSubmission`,
+  `resolveReport`, `acknowledgeSos`, `resolveSosIncident`) are GAP-004 and remain unaddressed.
+- **Status:** implemented and locally tested only. Not CI-tested, not staging-tested, not
+  production-tested. Nothing was deployed; no rules, payment logic, status vocabulary or PRD status
+  was changed.
+
 ### [2026-11-24] [B1] Twelve trust, safety and privacy cores; 944/944 tests; nothing wired yet
 
 - **Implemented as pure TypeScript cores with executed `node:test` coverage** (263 new cases):

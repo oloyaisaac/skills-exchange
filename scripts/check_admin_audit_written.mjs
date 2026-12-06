@@ -30,6 +30,24 @@ const MUST_AUDIT = [
   "reviewWorkerApplication",
   "setWorkerActivationStatus",
   "resolveDispute",
+    // GAP-005: writes admin_audit and admin_audit_reconciliation, so it must be attributed like any
+    // other administrative decision. It audits FIRST and only then closes the marker.
+    "completeAuditReconciliation",
+    // GAP-004 territory, NOT fixed here: these two mutate without audit records. Listed so the gap
+    // is explicit and visible rather than hidden by a guard that could not see them.
+];
+
+/**
+ * Admin-gated callables that MUTATE WITHOUT an audit record. This is the GAP-004 backlog, not a
+ * classification: listed so that widening this guard's gate detection does not silently start
+ * passing a set of unaudited writers, and so the gap is named in one place. Adding a name here is
+ * a statement that the gap exists, not that it is acceptable. GAP-005 does not fix them.
+ */
+const KNOWN_UNAUDITED = [
+  "reviewGuarantorSubmission",
+  "resolveReport",
+  "applyRetentionPolicy",
+  "recordReconciliationEvidenceFingerprint",
 ];
 
 /** Admin-gated callables that only READ. Listed so the set is closed and reviewed. */
@@ -39,6 +57,11 @@ const READ_ONLY = [
   "getSosQueue",
   // Reads one incident's dispatch status for the SOS console; writes nothing.
   "getSosDispatchStatus",
+    // Found by widening the gate detection to `authorizeAdmin(context)`. These three only read, so
+    // they are classified rather than failing the guard vacuously.
+    "getGuarantorSubmission",
+    "getReportsQueue",
+    "getSafetyMetrics",
 ];
 
 const errors = [];
@@ -49,6 +72,35 @@ try {
 } catch {
   console.error(`  \u2716 ${INDEX} is missing`);
   process.exit(1);
+}
+
+/** The balanced `{...}` starting at `open`. */
+function braceBlock(source, open) {
+  if (open < 0) return "";
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(open, i + 1);
+    }
+  }
+  return "";
+}
+
+/**
+ * The body of a plain `async function name(...)` declaration.
+ *
+ * `callableBody` above only understands `https.onCall` handlers, so it cannot read a helper. The
+ * parameter list may itself contain a type literal (`input: { ... }`), so the first `{` is skipped.
+ */
+function functionBodyAt(source, start) {
+  const paramOpen = source.indexOf("{", start);
+  if (paramOpen === -1) return "";
+  const params = braceBlock(source, paramOpen);
+  const afterParams = paramOpen + params.length;
+  const bodyOpen = source.indexOf("{", afterParams);
+  return braceBlock(source, bodyOpen);
 }
 
 /** The balanced body of a callable, from its `https.onCall(async (...) => {` to the matching brace. */
@@ -72,12 +124,15 @@ const gated = new Set();
 for (const match of index.matchAll(/export const (\w+)\s*=[\s\S]*?https\.onCall\(/g)) {
   const start = match.index;
   const body = callableBody(index, match[1]);
-  if (body && /\bisAdmin\s*\(\s*context\s*\)/.test(body)) gated.add(match[1]);
+    // `authorizeAdmin(context)` is the same gate expressed as a helper that also returns the
+    // operator's uid; it throws for a non-admin. Recognising only the `isAdmin(context)` spelling
+    // left every callable that used the helper invisible to this guard.
+    if (body && /\b(isAdmin|authorizeAdmin)\s*\(\s*context\s*\)/.test(body)) gated.add(match[1]);
   void start;
 }
 
 for (const name of gated) {
-  if (!MUST_AUDIT.includes(name) && !READ_ONLY.includes(name)) {
+  if (!MUST_AUDIT.includes(name) && !READ_ONLY.includes(name) && !KNOWN_UNAUDITED.includes(name)) {
     errors.push(
       `${name} is admin-gated but unclassified. Add it to MUST_AUDIT (if it changes anything) or ` +
         `READ_ONLY, so its attribution is a decision rather than an omission.`
@@ -121,7 +176,17 @@ for (const name of MUST_AUDIT) {
   if (!body) continue;
   const auditAt = body.search(/\brecordAdminDecision\(/);
   if (auditAt === -1) continue;
-  const writes = ["update(", "delete(", "performEscrowRefund(", "applyRefundToEscrow("];
+  // GAP-005: `writeIfUnchanged` is the conditional-write helper every audited mutation now goes through.
+  // It must count as a mutation here, or a callable whose only write is conditional would be misread as
+  // "audit recorded before anything happened", and the guard would become something to argue with
+  // instead of trust. Listing it keeps the guard strict: it still requires a real write first.
+  const writes = [
+    "update(",
+    "delete(",
+    "performEscrowRefund(",
+    "applyRefundToEscrow(",
+    "writeIfUnchanged(",
+  ];
   const before = body.slice(0, auditAt);
   const isReadOnlyPrefix = !writes.some((needle) => before.includes(needle));
   if (isReadOnlyPrefix) {
@@ -159,10 +224,39 @@ for (const match of index.matchAll(/export const (\w+)\s*=[\s\S]*?https\.onCall\
   }
 }
 
-// The audit helper must itself write to the collection, or every call above is decorative.
-if (!/collection\(\s*["']admin_audit["']\s*\)\s*\.add\(/.test(index)) {
-  errors.push(`${INDEX}: recordAdminDecision does not write to admin_audit`);
-}
+  // The audit helper must itself write to the collection, or every call above is decorative.
+  //
+  // GAP-005: the helper now stages the write inside a transaction so it is retried on contention and
+  // cannot be dropped silently, which means the write is `transaction.set(<admin_audit doc>, record)`
+  // rather than `.add(...)`. Either form has to name the collection, so both are accepted -- the check
+  // is that a write to `admin_audit` exists, not that it uses one particular method name.
+  const writesAdminAudit =
+    /collection\(\s*["']admin_audit["']\s*\)\s*\.add\(/.test(index) ||
+    /collection\(\s*["']admin_audit["']\s*\)\s*\.doc\(/.test(index);
+  if (!writesAdminAudit) {
+    errors.push(`${INDEX}: recordAdminDecision does not write to admin_audit`);
+  }
+
+  // GAP-005: the helper must not swallow its own failure. A `try { ... } catch { ... }` that returns
+  // normally turns "the audit row was never written" into a successful response, which is precisely
+  // the defect this guard's callers depend on the helper not having.
+  const helperStart = index.indexOf("async function recordAdminDecision(");
+  if (helperStart === -1) {
+    errors.push(`${INDEX}: recordAdminDecision is missing`);
+  } else {
+    const helperBody = functionBodyAt(index, helperStart);
+    const catches = [...helperBody.matchAll(/\bcatch\s*(?:\([^)]*\))?\s*\{/g)];
+    for (const match of catches) {
+      const open = helperBody.indexOf("{", match.index + match[0].length - 1);
+      const block = braceBlock(helperBody, open);
+      if (block && !/\bthrow\b/.test(block)) {
+        errors.push(
+          `recordAdminDecision has a catch block that does not rethrow. An audit write that only logs ` +
+            `lets a protected administrative action report success with no record of who ordered it.`
+        );
+      }
+    }
+  }
 
 if (errors.length) {
   for (const error of errors) console.error(`  \u2716 ${error}`);

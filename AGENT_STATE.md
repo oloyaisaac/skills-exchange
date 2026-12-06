@@ -1,3 +1,130 @@
+## 2026-11-24 (GAP-005, fourth correction round) - REVIEW FINDINGS FIXED
+
+The independent review rejected the third round and named three defects plus a flaky test. All four are
+addressed. Still `VERIFICATION_PENDING`: nothing committed, pushed or deployed, and no emulator or CI run.
+
+- **Dedup was millisecond-scoped.** Measured 46/300 duplicates on an immediate retry; identity is now the
+  logical operation (operation + entity + actor + intended transition), so retries collapse and different
+  decisions do not. Creation is an atomic create-or-get. Re-measured: 0/300.
+- **A failed completion could erase another administrator's completion.** The status change and its audit
+  row now commit in one transaction, so there is no revert. This also exposed that the fake applied
+  transactional writes one at a time -- it now rolls back, which is what makes the atomicity testable.
+- **A created document was left behind as a phantom.** Compensation now deletes it under a
+  `lastUpdateTime` precondition, and the fake reports `updateTime === undefined` for missing documents so
+  the create branch is actually reachable in tests.
+- **Mutation-tested:** each finding's regression test was shown to fail when its protection is removed.
+- **Evidence:** tsc 0; build 0; backend **1016/1016** (949 core + 67 callables, was 1004/55); 12 full-suite
+  runs with 0 failures; R2 alone 40x with 0 failures; guards 74/75 (`check_lint_report` needs Gradle).
+- **Not done:** no emulator (no Firebase CLI, no JDK), no rules execution, no CI, no deployment. The fake
+  models `lastUpdateTime`, `writeTime` and transaction atomicity; that makes the tests meaningful but does
+  not prove Firestore's real behaviour under concurrency.
+
+## 2026-11-24 (GAP-005, third correction round) - VERSION RACE FIXED, RECONCILIATION CLOSED OUT
+
+The independent review of the second round found three defects; this pass fixes them. Still
+`VERIFICATION_PENDING`: nothing is committed, pushed or deployed, and no emulator or CI run was executed.
+
+- **The version race (the serious one).** Compensation trusted a version captured by a separate read
+  after the forward write committed; a competing admin writing in that gap became the expected token and
+  was then overwritten. Reproduced before fixing (admin B's `REJECTED` erased, operator told "Nothing was
+  changed"), and re-probed after: admin B's decision now survives and the message says another change was
+  made. The fix removes the read entirely -- `update(data, { lastUpdateTime })` returns
+  `WriteResult.writeTime`, which is the committed version from the commit response.
+- **KYC field states.** Absent is restored absent (`FieldValue.delete()`), null stays null, populated is
+  restored exactly. Three tests, one per state.
+- **Reconciliation is now completable.** New admin-only `completeAuditReconciliation`: validates id and a
+  substantive note, re-checks PENDING and that the original failure fields are unchanged inside a
+  transaction, writes a `RECONCILIATION_COMPLETE` audit row, and undoes the completion if that write fails.
+  Idempotent for the same resolution; refuses to rewrite a completed record with a different one.
+- **Records carry before/after** (`intendedBefore`/`intendedAfter`) and a deterministic id, so one failure is
+  one record.
+- **A guard blind spot, found and reported.** `check_admin_audit_written` saw only `isAdmin(context)`;
+  widening it to `authorizeAdmin(context)` took the gated set from 7 to 15 and exposed five GAP-004
+  mutators with no audit record. They are recorded in `KNOWN_UNAUDITED`, **not fixed** -- that is GAP-004.
+- **Evidence:** tsc 0; build 0; backend **1004/1004** (949 core + 55 callables, was 989/40); guards 74/75
+  (`check_lint_report` needs the Gradle/Android toolchain). CI pins re-derived from actual output: 1004/55.
+- **Not done:** no emulator (no Firebase CLI, no JDK), no rules execution, no CI, no deployment. The fake
+  implements `lastUpdateTime` as a version compare-and-swap, which makes the tests meaningful but does not
+  prove Firestore's own behaviour under real concurrency.
+
+## 2026-11-24 (GAP-005, correction round) - COMPENSATION MADE SAFE; STILL VERIFICATION_PENDING
+
+The round below was reviewed and **not approved**. Five defects were reproduced and corrected. Nothing
+here is committed, pushed or deployed; GAP-005 stays `VERIFICATION_PENDING` and is not being declared
+complete.
+
+- **Lost update.** Compensation restored a value read before the write, overwriting any administrative
+  change made in between. The fix is at the forward write, not the undo: `writeIfUnchanged` applies the
+  mutation only if the document is still at the version that was read, so a losing decision never
+  applies. Reported to the operator as retriable `aborted`.
+
+- **A version token, not a value comparison.** The first correction compared field values. A test failed
+  and was right to: two admins suspending the same worker write identical data, so the comparison cannot
+  tell "untouched" from "written with the same value". `DocumentSnapshot.updateTime` is compared instead.
+  `FakeFirestore` gained `updateTime` (monotonic, `isEqual`) so this is expressible in a test.
+
+- **KYC metadata was erased.** The prior `reviewFeedback`/`reviewedAt`/`reviewedBy` were blanked on
+  compensation. All four review fields are now captured with a `present` flag (absent vs `null` vs value)
+  and restored together in one guarded write.
+
+- **False "nothing changed" on disputes.** `resolveDispute`'s suspension branch said "Nothing has changed;
+  please retry" with the dispute already `RESOLVED`. Every dispute failure path now states which of the
+  four situations applies, and never invites a retry of a possibly-completed refund.
+
+- **No durable record.** `admin_audit_reconciliation` now holds operation, entity type/id, actor, failure
+  timestamp, `auditStatus`, compensation status, `requiresManualReconciliation` and
+  `reconciliationStatus`. Rules: admin-read, no client write (the rules test asserts an admin client write
+  fails too). A marker write that fails is reported as such; it is never presented as tracked.
+
+- **The double could not detect a conflict.** `runTransaction` now models read set, conflict, retry and
+  bounded attempts, instead of applying buffered writes unconditionally. Stated limitation: it is still a
+  double. It does **not** establish that the deployed system is concurrency-safe — only that the code does
+  not depend on behaviour Firestore lacks. Emulator and staging runs were not executed here.
+
+- **Evidence:** `tsc` 0; build exit 0; backend **989/989** (949 + 40 callables, was 976/32); guards
+  **74/75** (`check_lint_report` still needs the Gradle/Android toolchain; the only failure). CI pins
+  re-derived from actual output: 989 and 40. The lost-update test was verified to fail with the version
+  guard removed.
+
+- **Not done, deliberately:** no emulator run (not installed), no rules execution, no deployment, no
+  automatic refund reversal and no retry mechanism — inventing either would be worse than the gap.
+
+## 2026-11-24 (GAP-005) - A MANDATORY AUDIT WRITE NOW FAILS THE OPERATION
+
+Scoped to one defect. No rules edit, no Kotlin, no deployment, no PRD status change.
+
+- **What was broken.** `recordAdminDecision` caught its own `admin_audit.add` failure, logged it, and
+  returned normally; all four call sites then returned `{ success: true }`. The protected write happens
+  *before* the audit write, so the failure mode was a completed KYC approval or worker suspension with
+  nothing naming the operator.
+
+- **What changed.** The helper rethrows as a client-safe `HttpsError("internal")`; detail is logged
+  server-side only. The write is staged in `runTransaction` for retry on abort. Each of the three
+  mutating callables compensates the mutation it made and rethrows, except `resolveDispute`'s final
+  record, where a refund may already be out — that one fails with "the decision stands, add the audit
+  record manually". No atomicity is claimed for two separate Firestore writes.
+
+- **Ordering is unchanged on purpose.** Recording before mutating would leave an audit line for a
+  decision that never happened, and `check_admin_audit_written.mjs` (R31) exists to prevent exactly
+  that. So the fix keeps "audit describes what happened" and adds "and if it cannot be written, say so".
+
+- **The guard was widened and strengthened.** It now accepts a transactional write to `admin_audit`
+  (`doc()` as well as `add()`) and fails on any non-rethrowing `catch` in the helper. Proven by
+  re-injecting the original swallow: red, naming the defect; restored: green.
+
+- **A test-harness defect was blocking honest testing.** `fakeFirestore.mjs` replaced
+  `admin.firestore` with a bare function, so `admin.firestore.FieldValue.serverTimestamp()` was
+  `undefined` and *no* admin callable could be exercised. Carrying the real SDK statics means the
+  tests now write the timestamp production writes, not a stand-in. Transaction writes are buffered so
+  a rejected transaction persists nothing — the property the fix relies on.
+
+- **Evidence:** `tsc` 0 errors; build exit 0; backend **976/976** (963 before, 13 new); guards **74/75**
+  (`check_lint_report` needs a JDK). CI pinned counts updated to 972 and 28 so the suite cannot shrink
+  unnoticed. **Not** CI-run, staging-run or device-run from here.
+
+- **Left alone:** the seven other unaudited admin mutators (GAP-004), the status vocabulary (GAP-003),
+  KYC submission (GAP-002), and everything else in the GAP list.
+
 ## 2026-11-24 (B1) - TWELVE TRUST, SAFETY AND PRIVACY CORES, AND WHAT THEY DO NOT PROVE
 
 Scoped deliberately: the brief asks for implementation across nine phases, and this pass implements
