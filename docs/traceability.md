@@ -94,6 +94,13 @@ a verification standpoint.
 | REQ-INT-15 | Administrative authority is a role, not a boolean (§16) | `functions/src/adminRoles.ts` (unwired), `functions/src/admin.ts` (live) | `functions/test/adminRoles.test.mjs`, `functions/test/admin.test.mjs` | 16 callables authorize through one claim check; all administrators are equivalent |
 | REQ-INT-16 | Every read and write of a sensitive record is audited (§8) | `functions/src/sensitiveAccess.ts` (unwired), `functions/src/admin.ts` (partial) | `functions/test/sensitiveAccess.test.mjs`, `scripts/check_admin_audit_written.mjs` | 9 of 16 admin-gated callables are unclassified by the audit guard, including `refundEscrow`, which moves money |
 
+| REQ-GAP-01 | The rules and functions under test are the ones actually deployed (§17) | `.github/workflows/deploy.yml`, `firestore.rules` | `scripts/check_deploy_ref_gate.mjs` | **Not achieved**: 122 deploy runs, every Deploy step skipped for want of a service-account secret |
+| REQ-GAP-02 | A worker can complete identity verification inside the app (§5) | `app/src/main/java/com/example/data/remote/FirebaseService.kt` | `app/src/test/java/com/example/data/remote/UploadEvidenceContractTest.kt` | **Broken**: the upload method is defined and called by no production file; `index.ts:2396` records the same gap |
+| REQ-GAP-03 | Every administrator action that changes data is attributed, and cannot silently go unaudited (§16) | `functions/src/index.ts` | `scripts/check_admin_audit_written.mjs` | **Partial**: 5 mutating callables unaudited; a failed audit write does not fail the operation |
+| REQ-GAP-04 | A user can block another user (§13) | (none) | (none) | **Absent**: no implementation anywhere in the 113 Kotlin files |
+| REQ-GAP-05 | Age and prohibited-service rules are enforced (§8, §13) | (none) | (none) | **Absent**: no age gate, no prohibited-service list |
+| REQ-GAP-06 | Payments produce a receipt the payer can read (§7) | (none) | (none) | **Absent**: no receipt document type |
+
 ## Story coverage by area (R15-P2-02)
 
 The table above maps *requirements* to code and tests. The review's second finding was that it covered
@@ -137,6 +144,7 @@ or if a requirement id named here does not exist above. Counts are story counts,
 | `MATCH` | 16 | `REQ-MATCH-01` | Intelligent worker matching and automatic dispatch (phase 20). The geohash, discovery, eligibility/ranking and dispatch seams are implemented as pure, unit-tested modules; the Android surfaces, callables, rules and FCM delivery are not built, which is the gap |
 | `SAFETY` | 12 | `REQ-TS-01`, `REQ-TS-02`, `REQ-TS-03`, `REQ-TS-04`, `REQ-TS-05`, `REQ-TS-06`, `REQ-TS-07`, `REQ-TS-08`, `REQ-TS-09`, `REQ-TS-10`, `REQ-TS-11`, `REQ-TS-12` | The Phase 1-8 trust, safety and privacy cores. Each is a pure module with executed tests and no caller: the behaviour is proven, the integration is not, which is why every row above says implemented-not-wired |
 | `INT` | 16 | `REQ-INT-01`, `REQ-INT-02`, `REQ-INT-03`, `REQ-INT-04`, `REQ-INT-05`, `REQ-INT-06`, `REQ-INT-07`, `REQ-INT-08`, `REQ-INT-09`, `REQ-INT-10`, `REQ-INT-11`, `REQ-INT-12`, `REQ-INT-13`, `REQ-INT-14`, `REQ-INT-15`, `REQ-INT-16` | Integration stories from `docs/PR183_INTEGRATION_AUDIT.md`. Each names the live implementation and the pure core it must be joined to; a story is only done when a user can reach the behaviour and the server enforces it |
+| `GAP` | 24 | `REQ-GAP-01`, `REQ-GAP-02`, `REQ-GAP-03`, `REQ-GAP-04`, `REQ-GAP-05`, `REQ-GAP-06` | Gaps found by `docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md` that had no PRD story at all. Each is NOT_STARTED with the evidence for the gap in its note |
 
 ## Known gaps
 

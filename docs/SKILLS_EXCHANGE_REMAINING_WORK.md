@@ -1,0 +1,173 @@
+# Skills Exchange — Remaining Work and Roadmap
+
+**Companion to:** `docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md` (the audit and its evidence)
+**Date:** 2026-11-24 · **Branch:** `arena/15535ed2-skills-exchange` @ `09c1c77`
+**Mode:** planning only. Nothing here has been built, deployed, migrated or transacted.
+
+Statuses use the same vocabulary as the audit. IDs reuse existing PRD story IDs where one exists;
+`INT-0NN` are the integration stories added by the PR #183 audit; `GAP-0NN` are new, for gaps that had
+no story at all.
+
+---
+
+# 1. COMPLETE REMAINING-WORK TABLE
+
+| ID | Feature / task | Current status | What is missing | What is needed | Dependencies | Priority |
+|---|---|---|---|---|---|---|
+| **GAP-001** | Deploy rules, indexes, functions | **NOT IMPLEMENTED — never deployed** | Any real deployment | Firebase service-account secret in repo secrets; run `deploy.yml` | owner provides credential | **P0** |
+| **GAP-002** | Worker submits identity verification | **BROKEN** — `uploadKycDocument` never called | Call site + screen | Compose KYC form → `uploadKycDocument` → create `worker_kyc` doc with `kycStatus` | rules allow it already | **P0** |
+| **GAP-003** | Admin KYC approval writes a real document | **BROKEN** — `.update()` on a non-existent doc | Document must exist (GAP-002) | Verify field spelling; make approval idempotent | GAP-002 | **P0** |
+| **GAP-004** | Audit every money-moving admin call | **BROKEN** — `refundEscrow` unaudited | 5 callables lack audit | Call `recordAdminDecision` in each; make audit failure fail the operation | none | **P0** |
+| **GAP-005** | Admin audit guard sees every gate form | **BROKEN** — checks 7 of 15 | Detection of `hasAdminClaim`/`authorizeAdmin` | Extend `check_admin_audit_written.mjs`; add negative tests | none | **P0** |
+| **GAP-006** | Role-based admin authorization | **BUILT BUT NOT INTEGRATED** | Wiring `adminRoles` | Replace claim boolean with `authorize(actor, capability)`; provision roles | GAP-005 | **P1** |
+| **INT-001** | Job status bridge (REQUESTED↔POSTED) | **NOT IMPLEMENTED** | No mapping | Choose: emit `POSTED` or accept `REQUESTED` in runner; test both | none | **P0** |
+| **INT-002** | `dispatchEnabled` writer | **NOT IMPLEMENTED** | No writer exists | Server-set opt-in on job create | INT-001 | **P0** |
+| **INT-003** | Jobs without coordinates | **BEHAVES SILENTLY** | No skip reason | Require location at post time, or report skips | INT-001 | **P1** |
+| **INT-004** | Matching end-to-end proof | **NOT IMPLEMENTED** | No E2E test | Emulator test: electrician job → electrician only | INT-001/002 | **P0** |
+| **INT-005** | Policy version on jobs | **NOT IMPLEMENTED** | No version stamp | Add `pricingPolicyVersion`; no fee change | none | **P1** |
+| **INT-006** | Versioned commission | **BROKEN** — hardcoded 10 % | `pricing.ts:6` constant | `resolveFeePolicy`; legacy rate preserved | INT-005 + legal Q1 | **P0 before money** |
+| **INT-007** | Digital job agreements | **NOT IMPLEMENTED** | Whole feature | `job_agreements` + both-party accept + screen | INT-001 | **P1** |
+| **INT-008** | Dispute field migration | **NOT IMPLEMENTED** | `ESCALATED` unmapped | Additive migration; never delete fields | legal | **P1** |
+| **INT-009** | Cancellation policy | **NOT IMPLEMENTED** | No policy/fee | Policy + `refundEscrow` wiring | legal terms | **P1** |
+| **INT-010** | Consent content-hash | **PARTIALLY IMPLEMENTED** | No content hash | Extend existing `consents` docs | none | **P2** |
+| **INT-011** | Legal holds in retention sweep | **BUILT BUT NOT INTEGRATED** | Sweep ignores holds | Consult holds in `applyRetentionPolicy` | none | **P1** |
+| **INT-012** | Data correction | **NOT IMPLEMENTED** | No callable | Correction callable + audit | none | **P2** |
+| **INT-013** | Enforcement records | **BUILT BUT NOT INTEGRATED** | No collection | `users/{uid}/enforcement`; gate capabilities | GAP-006 | **P1** |
+| **INT-014** | One incident store | **PARTIALLY IMPLEMENTED** | Two parallel models | Merge `incidentReporting` into `reports` | INT-013 | **P1** |
+| **INT-015** | Operator roles | duplicate of GAP-006 | — | — | — | **P1** |
+| **INT-016** | Sensitive-access read audit | **BUILT BUT NOT INTEGRATED** | Chain not persisted | Wrap reads; persist; verify job | GAP-006 | **P1** |
+| **GAP-007** | Block a user | **NOT IMPLEMENTED** | Zero code | Block collection + rules + UI | none | **P1** |
+| **GAP-008** | Age confirmation | **NOT IMPLEMENTED** | Zero code | 18+ gate at signup + server check | legal | **P1** |
+| **GAP-009** | Prohibited services policy | **NOT IMPLEMENTED** | No list | Policy list + taxonomy filter | legal | **P2** |
+| **GAP-010** | Professional licensing check | **NOT IMPLEMENTED** | No licence field | Licence field + verification for regulated trades | legal | **P2** |
+| **GAP-011** | Payment receipts | **NOT IMPLEMENTED** | No receipt type | Receipt document + screen | MTN | **P1** |
+| **GAP-012** | Review moderation | **BUILT BUT NOT INTEGRATED** | No hide/restore path | Moderation queue + `recomputeAggregate` | none | **P2** |
+| **GAP-013** | Provider responses to reviews | **NOT IMPLEMENTED** | No field | Response field + rules | GAP-012 | **P3** |
+| **GAP-014** | Report abusive reviews | **NOT IMPLEMENTED** | No report type | Extend report reasons | GAP-012 | **P2** |
+| **GAP-015** | Dispute appeals | **BUILT BUT NOT INTEGRATED** | No live appeal path | Appeal callable + different-decider rule | INT-008 | **P1** |
+| **GAP-016** | Admin web dashboard | **NOT IMPLEMENTED** | Whole product | Separate app | GAP-006 | **P2** |
+| **GAP-017** | Crash/ANR telemetry | **NOT IMPLEMENTED** | No reporter | Enable after privacy approval | legal | **P2** |
+| **GAP-018** | Release signing key + Play artifact | **BLOCKED** | No keystore | You create + store key; signed AAB | owner | **P0 before users** |
+| **GAP-019** | Device end-to-end pilot | **NOT DONE** | No device run | Manual pilot, both roles, one job | GAP-001..003, INT-001/002 | **P0 before users** |
+| **GAP-020** | TalkBack + accessibility pass | **NOT DONE** | No device pass | Manual audit | APK | **P2** |
+| **GAP-021** | MTN sandbox verification | **BLOCKED** | No credential | Sandbox keys | MTN | **P0 before money** |
+| **GAP-022** | Escrow legal characterisation | **BLOCKED** | No legal answer | Written opinion | BoU/counsel | **P0 before money** |
+| **GAP-023** | DPIA + data-collector registration | **BLOCKED** | No DPIA, no registration | Lawyer + PDPO filing | counsel | **P0 before users** |
+| **GAP-024** | Published ToS + Privacy Notice | **DOCUMENTATION ONLY** | Unreviewed copy in `strings.xml` | Lawyer-reviewed text, hosted | counsel | **P0 before users** |
+
+---
+
+# 2. WHAT IS NEEDED, BY CATEGORY
+
+### 1. Work that can be completed entirely in code
+GAP-002, GAP-003, GAP-004, GAP-005, GAP-006, INT-001, INT-002, INT-003, INT-004, INT-005, INT-011,
+INT-012, INT-013, INT-016, GAP-007, GAP-012, GAP-014, GAP-015.
+*All of these are unblocked today and need no external input.*
+
+### 2. Decisions **you** must make as project owner
+1. **INT-001**: should a posted job become `POSTED`, or should the dispatcher accept `REQUESTED`?
+2. **INT-002**: is automatic dispatch **opt-in per job**, or on by default?
+3. **INT-003**: must a job have a location to be posted?
+4. **INT-006**: what is the commission rate, and does it vary by category?
+5. **INT-009**: do you want a late-cancellation fee at all? How much?
+6. **GAP-008**: what is the minimum age?
+7. **GAP-009**: which services are prohibited?
+8. **Escrow model**: do you intend to hold funds, or should MoMo pay the provider directly?
+
+### 3. Credentials / approvals from external providers
+| Need | Type | Where it goes |
+|---|---|---|
+| Firebase deploy | Service-account JSON | GitHub Actions secret `FIREBASE_SERVICE_ACCOUNT` |
+| MTN MoMo | Sandbox API user + key + subscription key | Firebase Secret Manager, never the repo |
+| FCM | Server key | Secret Manager |
+| Play Console | App signing + upload key | Play Console; keystore in secure storage |
+| Crash reporting | DSN/API key | Secret Manager, only after GAP-017 privacy approval |
+
+**I am not asking you for any of these and will not store them in the repository.**
+
+### 4. Legal / regulatory questions requiring professional confirmation
+Escrow characterisation (BoU); merchant-agreement scope for third-party payout (MTN/Airtel);
+AML status (FIA); DPIA and registration (PDPO); breach-notification period; cross-border transfer
+basis; ToS enforceability; worker classification; age and prohibited-service obligations;
+retention periods (currently placeholders in `dataRights.ts`).
+
+### 5. Physical / manual tasks
+One supervised pilot job with a real client and a real worker; a device accessibility pass; a
+walkthrough of the admin console by an actual operator.
+
+### 6. Testing requiring a device or emulator
+INT-004 (emulator), GAP-019 (device), GAP-020 (device), the 219 emulator declarations and 803 Android
+tests — **none of which I can run here** (`java: command not found`).
+
+### 7. Must be complete before accepting real payments
+GAP-022 (legal) → GAP-021 (MTN sandbox) → INT-006 (versioned commission) → GAP-004 (audited refunds) →
+GAP-011 (receipts) → GAP-001 (deployment).
+
+---
+
+# 3. ROADMAP
+
+### Phase 0 — Make the system real (no new features)
+- **Build:** deploy rules/indexes/functions; extend the audit guard; add audit to the 5 callables;
+  make audit failure fail the operation.
+- **Why:** until rules are deployed, nothing else can be tested, and money can move unaudited.
+- **Test:** one deploy run where the Deploy step actually executes; emulator suites on deployed rules.
+- **Evidence:** a deploy run whose `Deploy` step is `success`, not `skipped`.
+- **Must not launch before:** nothing. This *is* the precondition.
+
+### Phase 1 — Worker verification works end to end
+- **Build:** GAP-002, GAP-003. KYC form → upload → document → admin approval.
+- **Why:** quoting requires `isWorkerKycApproved()`. Today a worker cannot legitimately quote.
+- **Test:** emulator test asserting a hired worker goes `SUBMITTED → APPROVED → can quote`.
+- **Evidence:** a worker account whose `worker_kyc` document exists and can be approved.
+
+### Phase 2 — Matching actually runs
+- **Build:** INT-001..INT-004.
+- **Why:** the core product loop is dead.
+- **Test:** INT-004 — electrician job, plumber + electrician, one sweep, only the electrician notified.
+- **Evidence:** the plumber's uid in no `dispatch_attempts` document.
+
+### Phase 3 — Safety and admin integrity
+- **Build:** GAP-006, GAP-007, INT-013, INT-014, INT-016, GAP-015.
+- **Why:** every admin is currently omnipotent and unlogged; users cannot block anyone.
+- **Test:** a KYC-only operator is refused a refund; a denial appears in the audit chain.
+
+### Phase 4 — Money correctness (gated on law)
+- **Build:** INT-005, INT-006, GAP-011, INT-009.
+- **Why:** the 10 % is hardcoded and unversioned.
+- **Test:** a legacy job keeps its original rate after a policy change.
+- **Gate:** **do not start until GAP-022 is answered.**
+
+### Phase 5 — Agreements, disputes, reviews
+- **Build:** INT-007, INT-008, GAP-012, GAP-014.
+- **Test:** INT-008 must load a legacy dispute and still resolve it.
+
+### Phase 6 — Legal surface and pilot
+- **Build:** GAP-008, GAP-024, GAP-023.
+- **Then:** GAP-019 device pilot with real people.
+
+---
+
+# 4. PRD CHANGES MADE BY THIS AUDIT
+
+New stories only; **no existing story's status was changed, none promoted, none deleted**:
+
+`GAP-001` … `GAP-024` — 24 stories, all `NOT_STARTED`, with dependencies and acceptance criteria.
+
+> **Note on honesty:** several of these describe work that a reader might assume is done because a
+> module or callable exists (e.g. review moderation, enforcement, sensitive-access audit). They are
+> `NOT_STARTED` as *integrations* deliberately. The `SAFETY-0NN` and `INT-0NN` stories track the
+> modules; these track reaching the user.
+
+---
+
+# 5. FINAL DIFF VERIFICATION
+
+This audit must not have changed functional code. Verified by command:
+
+```
+git status --porcelain            -> only docs/ files and prd.json
+git diff --stat -- functions app firestore.rules storage.rules .github  -> (empty)
+```
+
+If that diff is not empty, this audit is invalid and must be reverted.
