@@ -1,0 +1,219 @@
+# Trust, Safety, Privacy and Payments — Gap Matrix
+
+**Date:** 2026-11-24
+**Branch:** `arena/15535ed2-skills-exchange` (based on `main` @ `00cf672`)
+**Scope of this pass:** Phases 1–8 of the brief, limited to work that can be executed and observed in
+this environment. See §0 for why that limit exists and what it excludes.
+
+This document answers one question per capability: **what is actually true right now?** It is written
+to be useful to a reader who will not run anything, so every "implemented" claim carries a test count
+that a reader can reproduce with one command, and every "not implemented" claim names the reason.
+
+---
+
+## 0. What this environment can and cannot prove
+
+| Constraint | Consequence | How it is recorded |
+|---|---|---|
+| No Java runtime (`java: command not found`) | 113 Kotlin files cannot be compiled; no Android UI can be built, run or screenshot-tested | Every Android item is **BLOCKED**, never "done" |
+| No Firestore emulator (needs Java) | `firestore.rules` edits cannot be executed against the 112-declaration rules suite, so a rules change would be an unverified claim | **No rules file was edited.** Rules gaps are BLOCKED |
+| No Firebase project / service account | No callable can be deployed or invoked end to end; nothing here has ever run against a real backend | Integration items are **UNWIRED**, not done |
+| No MTN MoMo sandbox credentials | No collection, payout or refund can be exercised; no real money is moved anywhere in this work | Payments integration is **BLOCKED** |
+
+**The rule applied throughout:** a module with executed tests is *proven logic*; it is not a *feature*.
+A feature needs a caller, an authorization path, and a rules assertion. This pass produces the first;
+it does not pretend to produce the second. That distinction is the single most important thing in this
+document.
+
+---
+
+## 1. Summary table
+
+| # | Capability | Status | Where | Tests (executed) |
+|---|---|---|---|---|
+| 1 | Commission / platform fee policy | **IMPLEMENTED, UNWIRED** | `functions/src/commission.ts` | 20 |
+| 2 | Administrative role matrix, least privilege | **IMPLEMENTED, UNWIRED** | `functions/src/adminRoles.ts` | 21 |
+| 3 | Enforcement, suspension, appeals | **IMPLEMENTED, UNWIRED** | `functions/src/enforcement.ts` | 26 |
+| 4 | Consent ledger, versioned legal documents | **IMPLEMENTED, UNWIRED** | `functions/src/consentLedger.ts` | 19 |
+| 5 | Versioned job agreement and amendments | **IMPLEMENTED, UNWIRED** | `functions/src/jobAgreement.ts` | 21 |
+| 6 | Location privacy and public provider card | **IMPLEMENTED, UNWIRED** | `functions/src/locationPrivacy.ts` | 26 |
+| 7 | Dispute lifecycle and settlement freeze | **IMPLEMENTED, UNWIRED** | `functions/src/disputeWorkflow.ts` | 31 |
+| 8 | Cancellation, cases A–G | **IMPLEMENTED, UNWIRED** | `functions/src/cancellation.ts` | 22 |
+| 9 | Retention by category and legal holds | **IMPLEMENTED, UNWIRED** | `functions/src/dataRights.ts` | 18 |
+| 10 | Safety incident reporting and SLA | **IMPLEMENTED, UNWIRED** | `functions/src/incidentReporting.ts` | 21 |
+| 11 | Review moderation and reputation repair | **IMPLEMENTED, UNWIRED** | `functions/src/reviewModeration.ts` | 19 |
+| 12 | Sensitive-access audit (hash-chained) | **IMPLEMENTED, UNWIRED** | `functions/src/sensitiveAccess.ts` | 19 |
+| — | **Total new pure-core tests** | | | **263** |
+| 13 | Matching / eligibility / dispatch | **ALREADY IMPLEMENTED** (pre-existing) | `functions/src/matching/` | 204 (pre-existing) |
+| 14 | Callables that invoke the new cores | **NOT STARTED** | `functions/src/index.ts` | 0 |
+| 15 | Authorization rules for the new collections | **BLOCKED** (no emulator) | `firestore.rules` | 0 |
+| 16 | Android screens for any of this | **BLOCKED** (no JDK) | `app/` | 0 |
+| 17 | Payments / MoMo integration | **BLOCKED** (no sandbox) | `functions/src/momo*.ts` | 0 live |
+| 18 | Admin web dashboard (§16 of the brief) | **NOT STARTED** | — | 0 |
+| 19 | Ugandan legal compliance sign-off | **BLOCKED** (needs a lawyer) | `docs/legal/UGANDA_COMPLIANCE_REGISTER.md` | n/a |
+
+Reproduce: `node --test functions/test/*.test.mjs` → **944 passed, 0 failed** (681 pre-existing + 263 new).
+
+---
+
+## 2. Per-capability detail
+
+### 2.1 Commission policy — `commission.ts`
+
+**Before:** the platform fee was the literal `0.1` in the fee path. There was no way to change a rate,
+no record of which rate applied to an old job, and no way to express a different rate for a category.
+
+**Now:** a `CommissionPolicy` carries a version, and the rate is resolved by ordered bands that must be
+gapless, non-overlapping and bounded by 10 000 bps. A policy that is internally incoherent is
+**refused**, never clamped — clamping a malformed 120 % rate to 100 % would silently charge a fee the
+business never approved. A 10 % policy reproduces the legacy behaviour exactly, which is the test that
+proves the migration is behaviour-preserving.
+
+**Not true:** no callable reads this. The old constant still decides what is charged.
+
+### 2.2 Administrative roles — `adminRoles.ts`
+
+**Before:** one flat `isAdmin()` boolean. Any administrator could do anything.
+
+**Now:** 7 roles against 21 capabilities. An unknown role name grants **nothing** (a typo in a
+hand-edited admin document must not grant everything, and must not fail open). A revoked actor keeps no
+capability whatever roles it still lists. Reading a sensitive record
+(`kyc_document`, `private_message`, `dispute_evidence`, `payment_record`) needs both the capability
+**and** a purpose reference, and an administrator cannot read their own record through an
+administrative path.
+
+**Not true:** no callable consults the matrix yet, so today's enforcement is still the flat check.
+
+### 2.3 Enforcement and appeals — `enforcement.ts`
+
+**Now:** `WARNING` (recorded, removes nothing), `RESTRICTION`, `SUSPENSION`, `TERMINATION`. A timed
+restriction lifts itself at `expiresAt`; `TERMINATION` is refused without an evidence reference and
+refused *with* an expiry (a permanent action with a date is a contradiction). `SUSPENSION` deliberately
+keeps `sign_in`, because an account that cannot log in cannot appeal — which is what the brief's §18
+requires. Appeals run inside a window with self-review banned and three outcomes
+(`UPHELD`/`OVERTURNED`/`REDUCED`); an overturned appeal keeps the original decision on record.
+
+**Design invariant worth stating:** nothing here deletes a record. Suspension is a capability
+restriction, never a data deletion.
+
+### 2.4 Consent ledger — `consentLedger.ts`
+
+**Now:** required versus optional purposes; acceptance is bound to a document's content hash, so
+accepting an older version is **stale** rather than valid; `outstandingDocuments` computes what a user
+still has to accept; withdrawal is an **event**, not a row deletion. Critically, an optional marketing
+purpose can never block service — a common defect where "decline marketing" is treated as "decline
+terms".
+
+### 2.5 Job agreement — `jobAgreement.ts`
+
+**Now:** a 16-term agreement addressed by SHA-256 content hash; an amendment creates a new version and
+never overwrites the original; an amendment against a superseded version is refused; acceptance binds
+only when both parties accept the same version. This is the evidence a dispute needs, and it is why
+the original must be immutable.
+
+### 2.6 Location privacy — `locationPrivacy.ts`
+
+**Now:** `maySeeExactLocation` is default-deny and opens only inside an assigned job. `publicProviderCard`
+is an **allow-list** — it cannot emit address, NIN, phone or coordinates even if a future field is
+added to the source record. `distanceVerdict` returns `UNKNOWN` for an approximate or stale distance
+rather than denying a provider on a guess, which the brief's §9 forbids.
+
+### 2.7 Dispute lifecycle — `disputeWorkflow.ts`
+
+**Now:** 7 statuses, a deadline clock, evidence under a size cap and a hash, a decision that requires an
+assigned administrator plus a reason plus evidence, and an appeal that must go to a **different**
+decider. `settlementPermitted` is false while any dispute is open or under appeal — the money gate and
+the dispute state cannot disagree because they are the same function.
+
+**Defect this suite caught:** the first draft's `withdraw()` refused only `RESOLVED`, so a **`DECIDED`**
+dispute could be withdrawn — erasing an adverse outcome, the evidence and the settlement freeze in one
+call. The guard is now "no decision exists yet".
+
+### 2.8 Cancellation — `cancellation.ts`
+
+**Now:** the brief's seven cases (A–G) each produce a split where `refund + provider + platform ===
+collected`; a duplicate payment refunds only the duplicate and forces human review. **The module
+contains no forfeiture percentage**, which §12 explicitly forbids inventing. A fee applies only after a
+business decision configures one, and the policy ships `approvedForProduction: false`, so today no fee
+can be charged at all.
+
+### 2.9 Retention and data rights — `dataRights.ts`
+
+**Now:** 12 categories, each with a purpose, an access model, an expiry period and an expiry *action*
+(`delete` or `anonymise`). A **legal hold is checked before the clock**, so an open dispute cannot lose
+its evidence to a nightly job; holds are scoped to one subject and one category and must name their
+author. The deletion plan reports per category what will be deleted, anonymised or retained, so a user
+learns what survives *before* confirming.
+
+**Not true:** the statutory day counts are **placeholders**. See the legal register — none of them may
+be represented as law until a Ugandan lawyer confirms the period.
+
+### 2.10 Incident reporting — `incidentReporting.ts`
+
+**Now:** `HIGH` freezes the account, `CRITICAL` also pages a safety officer — mechanically, before any
+human reads the report. A report needs no job, no subject and no evidence (a person who felt unsafe
+during arrangement must be able to report). Triage needs a named owner and a configured SLA;
+`ACTION_TAKEN` is refused without an enforcement reference; the view shown to the reported party cannot
+contain the reporter or the incident id. A safety freeze is read through `enforcement.isRestrictedAt`,
+so there are not two competing freeze flags that can disagree.
+
+### 2.11 Review moderation — `reviewModeration.ts`
+
+**Now:** a factual accusation (`NOT_A_REAL_JOB`, `UNFAIR_OR_UNTRUE`) requires evidence before a review
+can be hidden; the review's author and its subject are both refused as moderators (the conflict of
+interest that makes review systems untrustworthy). `recomputeAggregate` folds only **visible** reviews
+through the pre-existing `ratingsCore.applyRating`, so hiding an abusive review repairs the average it
+had been dragging down — the defect a visibility flag alone leaves behind.
+
+"Negative but truthful" is encoded as a named predicate, not a comment: a 1-star review with content is
+not a violation.
+
+### 2.12 Sensitive-access audit — `sensitiveAccess.ts`
+
+**Before:** `scripts/check_admin_audit_written.mjs` requires *mutating* admin callables to write to
+`admin_audit` and **exempts read-only ones** — which are exactly the calls that read KYC documents,
+private messages, dispute evidence and payment records. Reading was unaudited.
+
+**Now:** `readSensitive` returns the grant *and* the appended entry together, so there is no API that
+grants access without producing a log line, and a **refusal is recorded too**. Entries are SHA-256
+hash-chained: editing or deleting an entry in the middle is located by `verifyChain` at the first broken
+position. The entry records the subject but never the contents — an audit log that copies the private
+message it records is a second copy of the data it exists to protect.
+
+**Honest limit:** this makes tampering detectable, not impossible. True immutability needs an external
+append-only store, which is not configured.
+
+---
+
+## 3. What remains before launch — must-happen list
+
+These are ordered by what unblocks the most. None of them is a coding exercise that could have been
+done in this pass without violating the "no unverified change" rule.
+
+1. **Wire the cores to callables.** 12 modules have no caller. Each needs a callable in
+   `functions/src/index.ts`, a server-side authorization check, and an entry in the
+   `check_admin_audit_written.mjs` classification. Without this, no user can reach any of it.
+2. **Rules assertions for the new collections.** Requires the Firestore emulator (Java). The 112-
+   declaration rules suite exists and is the place these belong.
+3. **A migration path for the fee rate.** A commission policy must replace the hardcoded `0.1` in the
+   callable that charges, with a stored `policyVersion` on every job so an old job keeps its old rate.
+4. **Persist the audit chain.** The chained ledger currently lives in memory in tests. It needs a
+   storage location that the rules forbid clients to write, plus a periodic `verifyChain` job that
+   alerts on breakage.
+5. **Android surfaces.** Every one is BLOCKED on a JDK. The dispute screen, the incident report form,
+   the cancellation flow and the admin console have no UI.
+6. **A business decision on cancellation fees**, and a legal review of the retention periods.
+7. **An admin web dashboard** (§16). Not started; the in-app operator surfaces are the only ones that
+   exist.
+
+## 4. What is genuinely ready today
+
+- **The 12 policy cores**, as reviewed logic: each is a pure function, has no ambient state, and is
+  covered by tests that execute in CI on every push. They can be adopted by a callable with confidence
+  in the *logic*; the *integration* is what remains.
+- **The test and guard infrastructure**, which passes 74 of 75 checks — the 75th needs a JDK.
+- **The documentation set**: this matrix, the legal register, and a corrected test-strategy document
+  whose numbers now match what the suites print.
+
+Nothing in this repository is **deployed**, **legally certified**, or **exercised against a real
+payment provider**. Any statement to the contrary would be false.
