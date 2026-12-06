@@ -532,6 +532,18 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // GAP-005: a durable marker for an administrative decision whose mandatory audit record could not
+    // be written. It exists so reconciliation does not depend on someone reading Cloud Logging.
+    //
+    // Same trust boundary as `/admin_audit`: written only by the Admin SDK, which bypasses these
+    // rules, read only by an administrator, and writable by no client at all -- including an admin.
+    // A client that could write here could hide a missing audit record, which is the defect this
+    // collection exists to expose.
+    match /admin_audit_reconciliation/{reconciliationId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     // REM-038: the per-user SOS throttle counter. A client that could write this document could
     // reset its own throttle, which is the same as not having one, so nobody may.
     match /users/{userId}/sosRateLimits/{docId} {

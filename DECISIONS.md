@@ -1,3 +1,76 @@
+### D-2026-11-24-16 - Audit after mutation, and compensate; never claim atomicity we do not have
+
+GAP-005 asked for the audit record to be written *before* the protected side effect "where possible".
+It is not possible here, and doing it would trade one defect for a worse one.
+
+`scripts/check_admin_audit_written.mjs` (R31) requires the record to describe what **happened**. Write
+the audit first and a failed mutation leaves a line saying an operator approved KYC or suspended a
+worker when neither occurred — an audit trail that asserts things that never happened is worse than a
+gap, because it is trusted.
+
+So the ordering stands, and the residual risk is inverted: the mutation commits and the audit write
+then fails. Resolution:
+
+1. **Compensate where the mutation is a single Firestore write.** `reviewWorkerApplication` restores
+   the previous KYC status; `setWorkerActivationStatus` restores the `isActivated` value it read before
+   writing; `resolveDispute`'s suspension branch restores the flag. The call then fails.
+2. **Do not compensate where an external effect may exist.** `resolveDispute`'s final `DISPUTE_RESOLVE`
+   record follows a possible refund request to the payment provider. Reverting the dispute row there
+   would claim a rollback that did not happen. Instead the call fails with a message stating the
+   decision stands and needs manual audit reconciliation.
+3. **Never say "transactional".** Two separate Firestore writes are not atomic. `runTransaction` is
+   used only to retry the audit write on contention, and the code comments say so.
+
+A fully atomic version would need the whole decision inside one transaction, which the review flow
+cannot support: it reads derived review fields before it writes, and it notifies users afterwards.
+That is a larger change than GAP-005 and is not attempted here.
+
+### D-2026-11-24-17 - Compare-and-swap on `updateTime`, and a durable reconciliation marker
+
+Supersedes the *mechanics* of D-2026-11-24-16 point 1. The ordering (mutation -> audit -> compensate)
+stands; how the compensation decides whether it is still safe to act does not.
+
+Review of the first GAP-5 fix found three defects in that compensation, all reproduced before being
+fixed:
+
+1. **Blind restore was a lost update.** Restoring the value read before the write overwrote any
+   administrative change made in between. Fixed by making the *forward* write conditional rather than
+   trying to be clever in the undo.
+2. **Value comparison is not a version.** The first correction restored only while the field still held
+   the value it had written. A test then showed this is still wrong: two administrators both suspending
+   a worker write identical data, so the check passes for a document that has genuinely been written
+   since. Firestore exposes `DocumentSnapshot.updateTime`, which is monotonic and changes on every
+   write, including one that stores the same value. Both `writeIfUnchanged` and `restoreIfUnchanged`
+   compare that token instead of the fields.
+3. **KYC compensation destroyed prior review metadata.** It restored `status` and blanked
+   `reviewFeedback`/`reviewedAt`/`reviewedBy`, erasing a previous reviewer's reason and identity. The
+   whole prior review state is now captured and restored, with `present` distinguishing an absent field
+   from one holding `null`.
+
+The conditional forward write also means a decision that loses a race never applies at all, which is
+what makes the later compensation safe: by the time it runs, the document is known untouched since the
+read.
+
+**Durable reconciliation.** A failed audit write was previously recorded only in Cloud Logging, which
+nobody can query from the console and which rotates. A decision whose audit could not be written now
+also writes a marker to `admin_audit_reconciliation`: operation, entity type and id, actor, failure
+timestamp, `auditStatus: MISSING`, compensation status, `requiresManualReconciliation`, and
+`reconciliationStatus: PENDING`. Rules make it admin-readable and client-unwritable, matching
+`/admin_audit`; only the Admin SDK writes it. If the marker itself cannot be written, the call says so
+explicitly and the log tail remains the only record -- it never claims the failure is tracked.
+
+**Dispute messages.** `resolveDispute` reaches its failure paths with the dispute already `RESOLVED`
+and, for refund resolutions, a provider request possibly in flight. Its messages therefore never say
+"nothing changed" and never invite a retry; they distinguish "not applied", "restored", "left alone
+because someone else changed it", and "a refund may still complete".
+
+**Test double.** `FakeFirestore.runTransaction` now models optimistic concurrency (read set, conflict,
+retry, bounded attempts) instead of buffering and applying blindly, because the blind version let the
+lost update pass. Stated limitation: it is still a double. It does not model real transaction isolation,
+latency or multi-region behaviour, so it supports the claim that the code does not rely on behaviour
+Firestore lacks -- not a claim that the deployed system has been concurrency-tested. That would need the
+Firestore emulator or staging, neither of which was run here.
+
 # DECISIONS.md — Skills Exchange Architectural & Design Decisions
 
 All significant architectural, design, and implementation decisions are recorded here. This allows future agents and developers to understand why specific choices were made.

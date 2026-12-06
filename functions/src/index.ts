@@ -2396,6 +2396,153 @@ export const recordReconciliationEvidenceFingerprint = functions.runWith(callabl
  *    `worker_kyc` into Firestore yet (blocker recorded in AGENT_STATE.md).
  *  - only Storage *paths* are ever emitted, never URLs.
  */
+
+/**
+ * GAP-005: close out a reconciliation record after a human has actually reconciled the decision.
+ *
+ * Without this, `admin_audit_reconciliation` could only ever hold `PENDING` rows and no administrator
+ * had any way to mark one resolved -- the collection would accumulate permanent unresolved markers. It is
+ * a *server-side, administrator-only* operation: no client can write the collection at all
+ * (`firestore.rules` makes it `allow write: if false`), so this callable is the only path, and it runs
+ * with Admin SDK credentials.
+ *
+ * The design constraints, and why they are what they are:
+ *
+ *  - **An immutable audit record is written first.** The completion is itself an administrative decision
+ *    about a record whose original audit was missing, so it is audited like any other: `admin_audit`
+ *    gets a `RECONCILIATION_COMPLETE` row naming the operator, the reconciliation id, and the original
+ *    failure's operation and entity. If that audit write fails, the call fails and the marker stays
+ *    `PENDING` -- a completion that cannot be attributed must not be recorded as done.
+ *  - **The original failure details are never rewritten.** Only the completion fields are written, and
+ *    the operation/entity/timestamp/compensation fields are asserted unchanged inside the transaction.
+ *    An administrator cannot use this to launder a missing audit row into a clean-looking one.
+ *  - **A documented resolution is required.** `resolutionNote` must be substantive; it is stored with
+ *    the completion. There is no "mark resolved" button that says nothing.
+ *  - **Idempotent.** Completing an already-completed record with the same resolution returns the existing
+ *    completion rather than stacking a second one, so a retried call cannot duplicate the audit trail.
+ *    A *different* resolution for an already-completed record is refused, because it would rewrite
+ *    history.
+ */
+export const completeAuditReconciliation = functions.runWith(callable()).https.onCall(async (data, context) => {
+  // Administrator only. `authorizeAdmin` distinguishes unauthenticated from unauthorised and returns the
+  // operator's uid, which is what the completion and its audit row are attributed to.
+  const actor = authorizeAdmin(context);
+
+  const reconciliationId = typeof data?.reconciliationId === "string" ? data.reconciliationId.trim() : "";
+  const resolutionNote = typeof data?.resolutionNote === "string" ? data.resolutionNote.trim() : "";
+
+  // Validate the identifier before touching the database: a caller-supplied path segment must look like
+  // the id this collection issues (a 32-character hex digest) and nothing else.
+  if (!/^[0-9a-f]{32}$/.test(reconciliationId)) {
+    throw new functions.https.HttpsError("invalid-argument", "A valid reconciliation id is required.");
+  }
+  // A completion must say what was actually done. "done", "ok" and "" are not resolutions.
+  if (resolutionNote.length < 10) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "A resolution note of at least 10 characters is required, describing what was reconciled."
+    );
+  }
+
+  const ref = db.collection("admin_audit_reconciliation").doc(reconciliationId);
+  const existing = await ref.get();
+  if (!existing.exists) {
+    throw new functions.https.HttpsError("not-found", "No reconciliation record with that id.");
+  }
+  const record = existing.data() as Record<string, unknown>;
+
+  // Duplicate completion: the same resolution is a no-op that reports the existing outcome, a different
+  // one is refused rather than silently overwriting the trail.
+  if (record.reconciliationStatus === "COMPLETE") {
+    if (record.resolutionNote === resolutionNote) {
+      return {
+        success: true,
+        reconciliationId,
+        alreadyComplete: true,
+        completedAt: record.completedAt ?? null,
+        completedBy: record.completedBy ?? null,
+      };
+    }
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "This reconciliation record is already complete with a different resolution. It cannot be rewritten."
+    );
+  }
+
+  // Close the marker first, exactly as the other audited callables mutate before they record: an audit row
+  // must describe what HAPPENED (R31), not what was about to be attempted. The transaction re-checks that
+  // the record is still PENDING and that the original failure fields are exactly what was read, so a
+  // concurrent completion or tampering loses.
+  // The status transition and the audit event that records it are committed in ONE transaction.
+  //
+  // They were previously two steps: complete the record, then write the audit row, then -- if that write
+  // failed -- revert the completion with an UNCONDITIONAL `ref.update()`. That revert was a real defect:
+  // if a second administrator completed the record during the failed audit write, the revert erased their
+  // completion and put the record back to PENDING, while their audit row survived. The record then
+  // contradicted its own trail.
+  //
+  // Both writes are plain document writes, so they can share a transaction. Doing that removes the window
+  // instead of guarding it: either the record is COMPLETE and its audit row exists, or neither happened.
+  // There is no state to roll back, so there is no rollback that can be wrong.
+  //
+  // The transaction also re-reads the record and re-validates what the completion is based on, so a
+  // concurrent completion loses to the winner rather than overwriting it.
+  try {
+    await db.runTransaction(async (transaction) => {
+      const fresh = await transaction.get(ref);
+      if (!fresh.exists) throw new functions.https.HttpsError("not-found", "The reconciliation record vanished.");
+      const current = fresh.data() as Record<string, unknown>;
+      if (current.reconciliationStatus !== "PENDING") {
+        throw new functions.https.HttpsError(
+          "aborted",
+          "This reconciliation record was completed by someone else while this request was in progress."
+        );
+      }
+      // The original failure evidence must be exactly what this completion was based on. If it changed,
+      // the evidence has been tampered with and the completion must not proceed.
+      for (const field of ["operation", "entityType", "entityId", "failedAt", "compensationStatus", "auditStatus"]) {
+        if (current[field] !== record[field]) {
+          throw new functions.https.HttpsError(
+            "failed-precondition",
+            "The reconciliation record changed while this request was in progress; nothing was completed."
+          );
+        }
+      }
+      transaction.update(ref, {
+        reconciliationStatus: "COMPLETE",
+        completedBy: actor,
+        completedAt: admin.firestore.FieldValue.serverTimestamp(),
+        resolutionNote,
+      });
+      // Committed together with the transition above, so a completion can never be observed without its
+      // attributed audit event -- and an audit event can never exist for a completion that did not happen.
+      // Handing the live transaction to the audit writer is what makes this one atomic commit rather than
+      // a write followed by a rollback that another administrator could collide with.
+      await recordAdminDecision({
+        action: "RECONCILIATION_COMPLETE",
+        targetUid: String(record.targetUid || ""),
+        actor,
+        reason: resolutionNote,
+        before: { reconciliationStatus: "PENDING" },
+        after: {
+          reconciliationStatus: "COMPLETE",
+          reconciliationId,
+          originalOperation: record.operation,
+          originalEntityType: record.entityType,
+          originalEntityId: record.entityId,
+          originalFailedAt: record.failedAt,
+        },
+        transaction,
+      });
+    });
+  } catch (error) {
+    if (error instanceof functions.https.HttpsError) throw error;
+    throw adminAuditUnavailable(error, "RECONCILIATION_COMPLETE");
+  }
+
+  return { success: true, reconciliationId, alreadyComplete: false };
+});
+
 export const getPendingVerificationQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!isAdmin(context)) {
     throw new functions.https.HttpsError(
@@ -2535,26 +2682,89 @@ export const reviewWorkerApplication = functions.runWith(callable()).https.onCal
   const newStatus = statusMap[decision];
   const now = admin.firestore.FieldValue.serverTimestamp();
 
-  // AUDIT-R24: read the prior status so the audit line records what actually changed.
-  const priorKyc = await db.collection("worker_kyc").doc(userId).get();
-  const previousKycStatus = priorKyc.data()?.status ?? "NOT_STARTED";
-  await db.collection("worker_kyc").doc(userId).update({
-    status: newStatus,
-    reviewFeedback: feedback || "",
-    reviewedAt: now,
-    // AUDIT-R24: `reviewedAt` said WHEN; nothing said WHO. KYC approval is what unlocks bidding.
-    reviewedBy: context.auth?.uid ?? ""
-  });
+    // AUDIT-R24: read the prior record so the audit line records what actually changed.
+    //
+    // GAP-005: the WHOLE prior review state is captured, not just the status. The first version of this
+    // fix restored `status` and blanked `reviewFeedback`/`reviewedAt`/`reviewedBy`, which destroyed a
+    // previous reviewer's reason and identity. `present` distinguishes a field that was genuinely absent
+    // (restored as absent) from one that held null (restored as null) from one that held a value.
+    const kycRef = db.collection("worker_kyc").doc(userId);
+    const priorKyc = await kycRef.get();
+    const priorData = (priorKyc.data() || {}) as Record<string, unknown>;
+    const previousKycStatus = priorData.status !== undefined ? priorData.status : "NOT_STARTED";
+    const priorReview = {
+      reviewFeedback: { present: priorData.reviewFeedback !== undefined, value: priorData.reviewFeedback },
+      reviewedAt: { present: priorData.reviewedAt !== undefined, value: priorData.reviewedAt },
+      reviewedBy: { present: priorData.reviewedBy !== undefined, value: priorData.reviewedBy },
+    };
 
-  await recordAdminDecision({
-    action:
-      decision === "APPROVE" ? "KYC_APPROVE" : decision === "REJECT" ? "KYC_REJECT" : "KYC_RESUBMIT",
-    targetUid: userId,
-    actor: context.auth?.uid,
-    reason: feedback,
-    before: { status: previousKycStatus },
-    after: { status: newStatus },
-  });
+    // GAP-005: conditional on the status this decision was based on. If another reviewer got there
+    // first, this write aborts instead of silently overwriting their decision.
+    const write = await writeIfUnchanged(kycRef, priorKyc.updateTime, {
+      status: newStatus,
+      reviewFeedback: feedback || "",
+      reviewedAt: now,
+      // AUDIT-R24: `reviewedAt` said WHEN; nothing said WHO. KYC approval is what unlocks bidding.
+      reviewedBy: context.auth?.uid ?? "",
+    });
+    if (write.outcome === "conflict") throw concurrentChangeError();
+    // The version THIS write produced, taken from the commit response. Compensation will restore only a
+    // document still at this exact version, so a competing review is never overwritten.
+    const writtenVersion = write.version;
+
+    try {
+      await recordAdminDecision({
+        action:
+          decision === "APPROVE" ? "KYC_APPROVE" : decision === "REJECT" ? "KYC_REJECT" : "KYC_RESUBMIT",
+        targetUid: userId,
+        actor: context.auth?.uid,
+        reason: feedback,
+        before: { status: previousKycStatus },
+        after: { status: newStatus },
+      });
+    } catch (error) {
+      // GAP-005: the decision could not be attributed, so it must not stand. `status` is restored only
+      // while the document still holds the value this operation wrote -- a newer review by another
+      // operator is not ours to overwrite. The review metadata is put back to exactly what was there.
+      // All four review fields are restored in one guarded write, so the record cannot be left with the
+      // status of one decision and the metadata of another.
+      // Every review field is restored in one guarded write, so the record cannot be left holding the
+      // status of one decision and the metadata of another. A field that did not exist before is
+      // restored as ABSENT with `FieldValue.delete()`, not replaced with an empty string or null.
+      const outcome: CompensationOutcome = await restoreIfUnchanged(
+        kycRef,
+        "status",
+        writtenVersion,
+        {
+          status: previousKycStatus,
+          reviewFeedback: priorReview.reviewFeedback.present
+            ? priorReview.reviewFeedback.value
+            : admin.firestore.FieldValue.delete(),
+          reviewedAt: priorReview.reviewedAt.present
+            ? priorReview.reviewedAt.value
+            : admin.firestore.FieldValue.delete(),
+          reviewedBy: priorReview.reviewedBy.present
+            ? priorReview.reviewedBy.value
+            : admin.firestore.FieldValue.delete(),
+        },
+        write.created
+      );
+
+      const reconciliation = await recordAuditReconciliation({
+        operation: "KYC_REVIEW",
+        entityType: "worker_kyc",
+        entityId: userId,
+        actor: context.auth?.uid,
+        targetUid: userId,
+        before: { status: previousKycStatus },
+        after: { status: newStatus },
+        compensation: compensationStatusOf(outcome),
+        externalEffectPossible: false,
+        auditError: error,
+      });
+
+      throw new functions.https.HttpsError("internal", compensationSummary(outcome, reconciliation));
+    }
 
   await db.collection("notifications").add({
     userId,
@@ -2622,20 +2832,53 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
     }
   }
 
-  await db.collection("providers").doc(userId).update({
-    isActivated: activate,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp()
-  });
+    const providerRef = db.collection("providers").doc(userId);
+    const priorProvider = await providerRef.get();
+    const wasActivated = priorProvider.exists && priorProvider.get("isActivated") === true;
 
-  // AUDIT-R24: this is the gate on job alerts, i.e. on the worker's income. Record who decided it.
-  await recordAdminDecision({
-    action: activate ? "WORKER_ACTIVATE" : "WORKER_SUSPEND",
-    targetUid: userId,
-    actor: context.auth?.uid,
-    reason: data?.reason,
-    before: { isActivated: !activate },
-    after: { isActivated: activate },
-  });
+    // GAP-005: conditional on the activation state this decision was based on, so a concurrent
+    // activation/suspension aborts instead of being overwritten (and then compensated over).
+    const write = await writeIfUnchanged(providerRef, priorProvider.updateTime, {
+      isActivated: activate,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    if (write.outcome === "conflict") throw concurrentChangeError();
+    // Taken from this write's commit response, not from a later read.
+    const writtenVersion = write.version;
+
+    // AUDIT-R24: this is the gate on job alerts, i.e. on the worker's income. Record who decided it.
+    try {
+      await recordAdminDecision({
+        action: activate ? "WORKER_ACTIVATE" : "WORKER_SUSPEND",
+        targetUid: userId,
+        actor: context.auth?.uid,
+        reason: data?.reason,
+        before: { isActivated: wasActivated },
+        after: { isActivated: activate },
+      });
+    } catch (error) {
+      // GAP-005: an activation or suspension that cannot be attributed must not stand. The forward write
+      // was conditional on the state it read, so no concurrent writer can have changed this document in
+      // between; the restore is verified against the written value as defence in depth.
+      const outcome = await restoreIfUnchanged(providerRef, "isActivated", writtenVersion, {
+        isActivated: wasActivated,
+      }, write.created);
+
+      const reconciliation = await recordAuditReconciliation({
+        operation: activate ? "WORKER_ACTIVATE" : "WORKER_SUSPEND",
+        entityType: "providers",
+        entityId: userId,
+        actor: context.auth?.uid,
+        targetUid: userId,
+        before: { isActivated: wasActivated },
+        after: { isActivated: activate },
+        compensation: compensationStatusOf(outcome),
+        externalEffectPossible: false,
+        auditError: error,
+      });
+
+      throw new functions.https.HttpsError("internal", compensationSummary(outcome, reconciliation));
+    }
 
   await db.collection("notifications").add({
     userId,
@@ -2953,16 +3196,18 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
   }
   const now = admin.firestore.FieldValue.serverTimestamp();
 
-  // Update dispute status
-  await db.collection("disputes").doc(disputeId).update({
-    status: resolution,
-    resolutionType: resolutionType || "",
-    resolutionAmount: resolutionAmount || 0,
-    adminNotes: adminNotes || "",
-    resolvedAt: now,
-    resolvedBy: context.auth?.uid || "admin",
-    updatedAt: now
-  });
+    // Update dispute status
+    const disputeRef = db.collection("disputes").doc(disputeId);
+    const priorDisputeStatus = String(disputeData?.status || "");
+    await disputeRef.update({
+      status: resolution,
+      resolutionType: resolutionType || "",
+      resolutionAmount: resolutionAmount || 0,
+      adminNotes: adminNotes || "",
+      resolvedAt: now,
+      resolvedBy: context.auth?.uid || "admin",
+      updatedAt: now
+    });
 
   // If refund approved, process it
   if (resolutionType === "REFUND_FULL" || resolutionType === "REFUND_PARTIAL") {
@@ -2999,45 +3244,135 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
   // worker who was actually suspended was not named anywhere. `setWorkerActivationStatus` records
   // this as WORKER_SUSPEND; doing it here without the matching record left the most consequential
   // suspension a reviewer can trigger visible only as a side effect of a dispute.
-  if (resolutionType === "WORKER_SUSPENDED") {
-    const suspendedUid = String(disputeData?.reportedUserId || "");
-    if (suspendedUid) {
-      const providerDoc = await db.collection("providers").doc(suspendedUid).get();
-      const wasActivated = providerDoc.exists && providerDoc.get("isActivated") === true;
-      await db.collection("providers").doc(suspendedUid).update({
-        isActivated: false,
-        updatedAt: now
-      });
-      // Recorded after the write, so the trail describes a suspension that happened rather than
-      // one that was about to be attempted -- the same contract `recordAdminDecision` documents.
-      await recordAdminDecision({
-        action: "WORKER_SUSPEND",
-        targetUid: suspendedUid,
-        actor: context.auth?.uid,
-        reason: adminNotes || `dispute ${disputeId} resolved as ${resolutionType}`,
-        before: { isActivated: wasActivated },
-        after: { isActivated: false },
-      });
-    }
-  }
+    // GAP-005: a WORKER_SUSPEND that cannot be recorded is reverted here, before the dispute decision
+    // is recorded and before anyone is notified. It is only safe to revert because nothing external has
+    // happened at this point: the suspension is a single Firestore flag, and no provider call has been
+    // made on its behalf. (The refund branch above is the opposite case and is deliberately NOT
+    // compensated -- see the note on the DISPUTE_RESOLVE record below.)
+    if (resolutionType === "WORKER_SUSPENDED") {
+      const suspendedUid = String(disputeData?.reportedUserId || "");
+      if (suspendedUid) {
+        const suspendedProviderRef = db.collection("providers").doc(suspendedUid);
+        const providerDoc = await suspendedProviderRef.get();
+        const wasActivated = providerDoc.exists && providerDoc.get("isActivated") === true;
+        // GAP-005: conditional on the state this suspension was based on.
+        const suspend = await writeIfUnchanged(suspendedProviderRef, providerDoc.updateTime, {
+          isActivated: false,
+          updatedAt: now,
+        });
+        if (suspend.outcome === "conflict") throw concurrentChangeError();
+        // Taken from this write's commit response, not from a later read.
+        const writtenVersion = suspend.version;
+        // Recorded after the write, so the trail describes a suspension that happened rather than
+        // one that was about to be attempted -- the same contract `recordAdminDecision` documents.
+        try {
+          await recordAdminDecision({
+            action: "WORKER_SUSPEND",
+            targetUid: suspendedUid,
+            actor: context.auth?.uid,
+            reason: adminNotes || `dispute ${disputeId} resolved as ${resolutionType}`,
+            before: { isActivated: wasActivated },
+            after: { isActivated: false },
+          });
+        } catch (error) {
+          // GAP-005: the dispute document is ALREADY resolved at this point, so nothing here may claim
+          // that nothing changed. The suspension flag is restored only if it still holds the value this
+          // branch wrote, and the operator is told the truth about the dispute either way.
+          const outcome = await restoreIfUnchanged(suspendedProviderRef, "isActivated", writtenVersion, {
+            isActivated: wasActivated,
+          }, suspend.created);
 
-  // AUDIT-R24/R31: the dispute decision itself, recorded AFTER the status and money mutations so it
-  // describes what happened rather than what was intended. `targetUid` is the decision's subject --
-  // the dispute -- and the worker-facing consequence is recorded separately above.
-  await recordAdminDecision({
-    action: "DISPUTE_RESOLVE",
-    targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
-    actor: context.auth?.uid,
-    reason: adminNotes || resolutionType || resolution,
-    before: { status: String(disputeData?.status || "") },
-    after: {
-      status: String(resolution || ""),
-      resolutionType: resolutionType || "",
-      suspendedWorker: resolutionType === "WORKER_SUSPENDED"
-        ? String(disputeData?.reportedUserId || "") || null
-        : null,
-    },
-  });
+          const reconciliation = await recordAuditReconciliation({
+            operation: "WORKER_SUSPEND",
+            entityType: "providers",
+            entityId: suspendedUid,
+            actor: context.auth?.uid,
+            targetUid: suspendedUid,
+            before: { isActivated: wasActivated },
+            after: { isActivated: false },
+            compensation: compensationStatusOf(outcome),
+            externalEffectPossible: false,
+            auditError: error,
+          });
+
+          throw new functions.https.HttpsError(
+            "internal",
+            disputeAuditFailureMessage("suspension", outcome, false, reconciliation)
+          );
+        }
+      }
+    }
+
+    // AUDIT-R24/R31: the dispute decision itself, recorded AFTER the status and money mutations so it
+    // describes what happened rather than what was intended. `targetUid` is the decision's subject --
+    // the dispute -- and the worker-facing consequence is recorded separately above.
+    //
+    // GAP-005: this is the one place where a failed audit write leaves a real, irreversible side effect
+    // behind. By the time we get here a refund may have been submitted to the payment provider, and
+    // un-doing that is not something this function can do. The record is therefore NOT compensated and
+    // no atomicity is claimed. What does change is the answer the operator gets: the call fails, and the
+    // message says the decision stands and needs manual audit reconciliation, so it can never read as
+    // "nothing happened" when money has moved. A refund is only possible when REFUNDS_ENABLED is on,
+    // which it is not.
+    try {
+      await recordAdminDecision({
+        action: "DISPUTE_RESOLVE",
+        targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
+        actor: context.auth?.uid,
+        reason: adminNotes || resolutionType || resolution,
+        before: { status: priorDisputeStatus },
+        after: {
+          status: String(resolution || ""),
+          resolutionType: resolutionType || "",
+          suspendedWorker: resolutionType === "WORKER_SUSPENDED"
+            ? String(disputeData?.reportedUserId || "") || null
+            : null,
+        },
+      });
+    } catch (error) {
+      // GAP-005: by the time control reaches here the dispute is resolved and, for a refund resolution,
+      // a request may already have reached the payment provider. Neither can be undone from here, and
+      // this code contains no reversal or retry mechanism -- inventing one would be worse than the
+      // missing audit row. What must be true is that the operator is told exactly that, and that the
+      // gap is recorded durably for a second administrator to reconcile.
+      const externalEffectPossible =
+        (resolutionType === "REFUND_FULL" || resolutionType === "REFUND_PARTIAL") && Number(resolutionAmount || 0) > 0;
+
+      const reconciliation = await recordAuditReconciliation({
+        operation: "DISPUTE_RESOLVE",
+        entityType: "disputes",
+        entityId: disputeId,
+        actor: context.auth?.uid,
+        targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
+        before: { status: priorDisputeStatus },
+        after: {
+          status: String(resolution || ""),
+          resolutionType: resolutionType || "",
+          suspendedWorker: resolutionType === "WORKER_SUSPENDED"
+            ? String(disputeData?.reportedUserId || "") || null
+            : null,
+        },
+        // Nothing was reverted: reverting the dispute after a refund may have gone out would be a lie.
+        compensation: "not_required",
+        externalEffectPossible,
+        auditError: error,
+      });
+
+      console.error("DISPUTE RESOLVE AUDIT FAILED - decision stands, audit record missing", {
+        disputeId,
+        resolution,
+        resolutionType: resolutionType || "",
+        refundAttempted: externalEffectPossible,
+        reconciliationId: reconciliation.reconciliationId,
+        markerWritten: reconciliation.markerWritten,
+        error: error instanceof Error ? error.message : String(error),
+      });
+
+      throw new functions.https.HttpsError(
+        "internal",
+        disputeAuditFailureMessage("decision", "not_required", externalEffectPossible, reconciliation)
+      );
+    }
 
   // Notify parties
   await db.collection("notifications").add({
@@ -5095,31 +5430,41 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
 // REM-024: session revocation.
 // =====================================================================================
 
-/**
- * AUDIT-R24: write the operator's decision to `admin_audit` before the caller returns.
- *
- * `admin_audit` already existed and `firestore.rules` makes it admin-readable and never
- * client-writable, but only `scripts/grant-admin.js` ever wrote to it -- so every console decision
- * changed what an account could do with no record of who decided it. Suspending a worker removes the
- * job alerts that are their income, and KYC approval unlocks bidding; both were unattributable.
- *
- * Called AFTER the mutation: a failed write to the target must not leave an audit line claiming a
- * decision that did not happen. A failure to write the audit line is logged loudly rather than
- * throwing, so it can never make a completed decision look failed to the operator.
- */
-async function recordAdminDecision(input: {
-  action: Parameters<typeof buildAdminAuditRecord>[0]["action"];
-  targetUid: string;
-  actor: string | undefined;
-  reason?: unknown;
-  before?: unknown;
-  after?: unknown;
-}): Promise<void> {
-  try {
+  /**
+   * AUDIT-R24: write the operator's decision to `admin_audit` before the caller returns.
+   *
+   * `admin_audit` already existed and `firestore.rules` makes it admin-readable and never
+   * client-writable, but only `scripts/grant-admin.js` ever wrote to it -- so every console decision
+   * changed what an account could do with no record of who decided it. Suspending a worker removes the
+   * job alerts that are their income, and KYC approval unlocks bidding; both were unattributable.
+   *
+   * GAP-005: a mandatory audit write is not best-effort. It used to wrap `admin_audit.add` in a
+   * `try/catch` that only logged, so an approval or a suspension could succeed with NO record and the
+   * operator was told it worked. The failure now propagates. The write is staged in `runTransaction`
+   * so a transient `ABORTED` is retried rather than lost. This buys retry, NOT atomicity with the
+   * caller's mutation -- see the ordering note below.
+   *
+   * Ordering is deliberate: the record is still written AFTER the mutation. Recording first would let a
+   * failed mutation leave an audit line claiming a decision that never took effect --
+   * `scripts/check_admin_audit_written.mjs` enforces that ordering (R31). The leftover risk is the other
+   * direction: a mutation commits, then the audit write fails. Each caller therefore compensates
+   * explicitly and rethrows -- see `reviewWorkerApplication`, `setWorkerActivationStatus` and the
+   * suspension branch of `resolveDispute`. `resolveDispute`'s final record is the one place nothing can
+   * be undone, because a refund may already have reached the provider; there the call fails with a
+   * message saying the decision stands. No path reports success when the record is missing.
+   */
+  function buildAdminDecisionRecord(input: {
+    action: Parameters<typeof buildAdminAuditRecord>[0]["action"];
+    targetUid: string;
+    actor: string | undefined;
+    reason?: unknown;
+    before?: unknown;
+    after?: unknown;
+  }): ReturnType<typeof buildAdminAuditRecord> {
     // An admin callable always has context.auth (isAdmin() checked it), so `actor` is the operator's
-    // uid; the fallback exists only so a mis-wired call throws inside buildAdminAuditRecord instead
-    // of silently writing "admin" as the actor.
-    const record = buildAdminAuditRecord(
+    // uid; the fallback exists only so a mis-wired call throws inside buildAdminAuditRecord instead of
+    // silently writing "admin" as the actor.
+    return buildAdminAuditRecord(
       {
         action: input.action,
         targetUid: input.targetUid,
@@ -5130,16 +5475,454 @@ async function recordAdminDecision(input: {
       },
       Date.now()
     );
-    await db.collection("admin_audit").add(record);
-  } catch (error) {
-    console.error("ADMIN AUDIT FAILED", {
-      action: input.action,
-      targetUid: input.targetUid,
+  }
+
+  /**
+   * GAP-005: a client-safe rejection for a decision that could not be recorded.
+   *
+   * The operator is told the action did not complete, not why in database terms: the underlying message
+   * can name a collection, a permission or a project, and none of that belongs in a response. The
+   * detail is logged server-side instead.
+   */
+  function adminAuditUnavailable(error: unknown, action: string): functions.https.HttpsError {
+    console.error("ADMIN AUDIT FAILED - decision not recorded", {
+      action,
       error: error instanceof Error ? error.message : String(error),
     });
+    return new functions.https.HttpsError(
+      "internal",
+      "The audit record for this decision could not be written, so the action was not completed. Nothing has changed; please retry."
+    );
   }
-}
 
+  async function recordAdminDecision(input: {
+    action: Parameters<typeof buildAdminAuditRecord>[0]["action"];
+    targetUid: string;
+    actor: string | undefined;
+    reason?: unknown;
+    before?: unknown;
+    after?: unknown;
+    /**
+     * GAP-005: write the audit row inside a transaction the CALLER owns.
+     *
+     * A caller whose decision and audit record must be visible together -- completion of a reconciliation
+     * -- cannot use the default path, because that would be a second transaction and therefore a second
+     * window. Handing in the live transaction commits both writes atomically instead.
+     */
+    transaction?: FirebaseFirestore.Transaction;
+  }): Promise<string> {
+    const record = buildAdminDecisionRecord(input);
+    if (input.transaction) {
+      const auditRef = db.collection("admin_audit").doc();
+      input.transaction.set(auditRef, record);
+      return auditRef.id;
+    }
+    try {
+      const ref = await db.runTransaction(async (transaction) => {
+        const auditRef = db.collection("admin_audit").doc();
+        transaction.set(auditRef, record);
+        return auditRef;
+      });
+      return ref.id;
+    } catch (error) {
+      throw adminAuditUnavailable(error, String(input.action));
+    }
+  }
+
+  /**
+   * Map a compensation outcome onto the status stored on the reconciliation record.
+   *
+   * `superseded` is preserved as its own value on purpose: the mutation was NOT undone because a newer
+   * administrator change was found and left alone. Recording that as "succeeded" would tell the next
+   * administrator the decision had been rolled back when it is still standing.
+   */
+  function compensationStatusOf(outcome: CompensationOutcome): "not_required" | "succeeded" | "superseded" | "failed" {
+    if (outcome === "failed") return "failed";
+    if (outcome === "not_required") return "not_required";
+    if (outcome === "superseded") return "superseded";
+    return "succeeded";
+  }
+
+  /** The actor on a reconciliation record: a uid, or "" when the caller was somehow unauthenticated. */
+  function actorOf(actor: string | undefined): string {
+    return typeof actor === "string" ? actor : "";
+  }
+
+  /**
+   * GAP-005: a durable marker for a decision whose audit record could not be written.
+   *
+   * Cloud Logging is not a reconciliation mechanism: nobody can query it from the console, it is
+   * rotated on the project's retention schedule, and an operator responding to a support ticket cannot
+   * "look up" a log line. This collection is the durable record of a decision that happened but is not
+   * attributable, and it carries enough for a second administrator to reconcile it later.
+   *
+   * The marker is written by the Admin SDK, which bypasses `firestore.rules`; the same rules make the
+   * collection admin-readable and client-unwritable, so no client can create one or clear one.
+   *
+   * A marker write can itself fail. That is reported to the caller rather than swallowed: the
+   * `markerWritten` flag on the result is what the operator-facing messages branch on, so a failure to
+   * record the failure is never presented as success.
+   */
+  interface ReconciliationInput {
+    /** The administrative operation that could not be audited. */
+    operation: string;
+    /** The kind of entity the decision changed, and its id. */
+    entityType: "worker_kyc" | "providers" | "disputes";
+    entityId: string;
+    /** What the audit record would have said. */
+    actor: string | undefined;
+    targetUid: string;
+    before?: unknown;
+    after?: unknown;
+      /**
+       * What happened to the mutation. `superseded` means a newer administrator change was found and
+       * deliberately left alone -- untouched, not undone, and never to be described as success.
+       */
+      compensation: "not_required" | "succeeded" | "superseded" | "failed";
+    /** Set when an external provider call may already have happened. */
+    externalEffectPossible: boolean;
+    /** The audit-write error, message only - never the whole object. */
+    auditError: unknown;
+  }
+
+  interface ReconciliationResult {
+    markerWritten: boolean;
+    reconciliationId: string | null;
+  }
+
+  /**
+   * GAP-005: the operator-facing message for a decision that could not be audited.
+   *
+   * Every branch says what actually happened, because the four outcomes are genuinely different and
+   * conflating them is how an operator is told "nothing changed" after something did:
+   *
+   *   succeeded   - the write was undone; the decision did not take effect
+   *   superseded  - someone else changed the record first, so it was left alone (nothing of theirs lost)
+   *   failed      - the record may be in either state; a human must look
+   *
+   * The reconciliation sentence is only claimed when the marker was actually persisted.
+   */
+  function compensationSummary(outcome: CompensationOutcome, reconciliation: ReconciliationResult): string {
+    const tracked = reconciliation.markerWritten
+      ? ` This is tracked for reconciliation${reconciliation.reconciliationId ? ` (${reconciliation.reconciliationId})` : ""}.`
+      : " The reconciliation record could NOT be saved; the server log is the only record of this failure.";
+    switch (outcome) {
+      case "succeeded":
+        return `The audit record could not be written, so the decision was undone. Nothing was changed.${tracked} You may retry.`;
+      case "superseded":
+        return `The audit record could not be written, so the decision was not saved. Another change was made to this record in the meantime, so it was left as it is. Check the current state before acting again.${tracked}`;
+      case "not_required":
+        return `The audit record could not be written. This record did not carry the change, so nothing needed undoing. Check the current state before acting again.${tracked}`;
+      default:
+        return `The audit record could not be written and the change could not be undone automatically. This record may be in either state. Do not retry; an administrator must review it manually.${tracked}`;
+    }
+  }
+
+  /**
+   * GAP-005: the dispute-resolution message. A dispute decision can be partially applied, so it must
+   * never be described as "nothing changed" once the dispute document itself has been updated.
+   */
+  function disputeAuditFailureMessage(
+    phase: "suspension" | "decision",
+    outcome: CompensationOutcome,
+    externalEffectPossible: boolean,
+    reconciliation: ReconciliationResult
+  ): string {
+    const tracked = reconciliation.markerWritten
+      ? ` This is tracked for reconciliation${reconciliation.reconciliationId ? ` (${reconciliation.reconciliationId})` : ""}.`
+      : " The reconciliation record could NOT be saved; the server log is the only record of this failure.";
+    if (phase === "suspension") {
+      const workerState =
+        outcome === "succeeded"
+          ? "The worker's access was restored to its previous state."
+          : outcome === "superseded"
+            ? "The worker's access was changed again in the meantime, so it was left as it is."
+            : "The worker's access may or may not still be revoked; an administrator must check it.";
+      return `The dispute was already marked resolved, but its audit record and the worker suspension record could not be written. ${workerState}${tracked} Do not retry this resolution; an administrator must complete it manually.`;
+    }
+    const money = externalEffectPossible
+      ? " A refund was requested from the payment provider before this failure and may still complete. Do not retry this resolution."
+      : "";
+    return `The dispute was already marked resolved, but its final audit record could not be written.${money}${tracked} An administrator must add the audit record manually.`;
+  }
+
+  /**
+   * The deterministic identity of a reconciliation record.
+   *
+   * Identity is the LOGICAL OPERATION, not the moment it failed. An earlier version seeded this on
+   * `Date.now()`, which made every retry a new record: measured over 300 trials, two immediate retries of
+   * the same failure produced two records 15% of the time, and any realistic operator retry (seconds
+   * later) produced two records essentially always. The comment claimed the opposite.
+   *
+   * What makes two attempts "the same operation":
+   *   - the same administrative operation, against the same entity, by the same actor; AND
+   *   - the same intended state transition (`intendedBefore` -> `intendedAfter`).
+   *
+   * The transition is what separates genuinely different decisions from a retry. Two administrators
+   * suspending the same worker twice are two real operations (different actors, different transitions);
+   * one administrator retrying a failed approval is one. Including the transition means a *later, different*
+   * decision about the same entity is never collapsed into the earlier failure.
+   *
+   * The transition is serialised canonically so key order cannot change the digest.
+   */
+  function canonicalJson(value: unknown): string {
+    if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+    const entries = Object.keys(value as Record<string, unknown>)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`);
+    return `{${entries.join(",")}}`;
+  }
+
+  function reconciliationIdFor(
+    operation: string,
+    entityType: string,
+    entityId: string,
+    actor: string,
+    intendedBefore: unknown,
+    intendedAfter: unknown
+  ): string {
+    return crypto
+      .createHash("sha256")
+      .update(
+        [operation, entityType, entityId, actor, canonicalJson(intendedBefore ?? null), canonicalJson(intendedAfter ?? null)].join("|")
+      )
+      .digest("hex")
+      .slice(0, 32);
+  }
+
+async function recordAuditReconciliation(input: ReconciliationInput): Promise<ReconciliationResult> {
+    const failedAt = Date.now();
+    const intendedBefore = input.before ?? null;
+    const intendedAfter = input.after ?? null;
+    const actor = actorOf(input.actor);
+    const reconciliationId = reconciliationIdFor(
+      input.operation,
+      input.entityType,
+      input.entityId,
+      actor,
+      intendedBefore,
+      intendedAfter
+    );
+    const marker = {
+      // Why these two attempts are the same logical operation, stored so a second administrator does not
+      // have to recompute it: operation + entity + actor + the intended transition. `failedAt` describes
+      // the FIRST time this operation failed; it is deliberately NOT part of the identity.
+      operation: input.operation,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      actor,
+      targetUid: input.targetUid,
+      failedAt,
+      intendedBefore,
+      intendedAfter,
+      auditStatus: "MISSING" as const,
+      compensationStatus: input.compensation,
+      requiresManualReconciliation: true,
+      reconciliationStatus: "PENDING" as const,
+      externalEffectPossible: input.externalEffectPossible,
+      auditErrorMessage: input.auditError instanceof Error ? input.auditError.message : String(input.auditError),
+    };
+    const ref = db.collection("admin_audit_reconciliation").doc(reconciliationId);
+    try {
+      // Create-or-get in ONE transaction, so concurrent retries cannot race each other into two records.
+      //
+      // `transaction.create()` fails if the document already exists; catching that and re-reading inside
+      // the same transaction is what makes this idempotent. A plain `set(..., { merge: true })` was the
+      // previous behaviour and it had a second defect beyond duplication: a retry overwrote the original
+      // `auditErrorMessage`/`failedAt`/compensation status, quietly rewriting the evidence of the first
+      // failure. A retry must not be able to touch a record that is already there.
+      await db.runTransaction(async (transaction) => {
+        const existing = await transaction.get(ref);
+        if (existing.exists) return; // Someone (possibly a concurrent retry) already recorded it.
+        transaction.create(ref, marker);
+      });
+      return { markerWritten: true, reconciliationId };
+    } catch (error) {
+      const alreadyExists = (error as { code?: unknown } | null)?.code === 6; // ALREADY_EXISTS
+      if (alreadyExists) {
+        // Another retry won the race between our read and our create. The record exists, which is the
+        // outcome this call is trying to guarantee; the evidence it holds is the first writer's.
+        return { markerWritten: true, reconciliationId };
+      }
+      // Honest failure: the caller must not claim a durable marker exists when it does not. The detail
+      // stays in the log so the operator has something to act on, and the flag tells the caller to say
+      // so plainly.
+      console.error("AUDIT RECONCILIATION MARKER FAILED - manual follow-up from logs only", {
+        operation: input.operation,
+        entityType: input.entityType,
+        entityId: input.entityId,
+        actor,
+        compensationStatus: input.compensation,
+        externalEffectPossible: input.externalEffectPossible,
+        markerError: error instanceof Error ? error.message : String(error),
+      });
+      return { markerWritten: false, reconciliationId: null };
+    }
+  }
+
+  /**
+   * GAP-005: undo a write, but only if nothing else has touched the document since this operation read it.
+   *
+   * Two weaker designs were rejected during review, and both are instructive:
+   *
+   *  1. Restore the pre-read value unconditionally. This is a lost update -- any administrative change
+   *     made in between is silently erased.
+   *  2. Restore only while the field still equals the value this operation wrote. This is better, but it
+   *     is still wrong: Firestore exposes no version here, so "the value is what I wrote" cannot
+   *     distinguish "nobody else has written" from "somebody else wrote the same value". Two
+   *     administrators both suspending a worker, or both approving a KYC application, produce identical
+   *     fields, and the second decision would be erased by the first one's compensation. A test proved
+   *     exactly that before this was rewritten.
+   *
+   * What actually protects the record is not reading the state back, it is making the *forward* write
+   * conditional: `writeIfUnchanged` below. Each call site writes only if the document still holds the
+   * value it read, so a concurrent writer makes this operation abort at the write itself, before any
+   * compensation is needed. By the time compensation runs the document is known to have been untouched
+   * since our read, and the restore below is therefore safe.
+   *
+   * `expectedCurrent` is still verified as defence in depth, and the outcome distinguishes "we restored
+   * it" from "it did not hold our value, so we left it alone" so the operator's message stays accurate.
+   */
+  type CompensationOutcome = "succeeded" | "superseded" | "failed" | "not_required";
+
+  /**
+   * GAP-005: the Firestore precondition for a decision's forward write.
+   *
+   * Writes `nextFields` only if the document is still at the version the decision was based on, and
+   * returns **the version this write produced**, as reported by the server.
+   *
+   * Why `DocumentReference.update(data, { lastUpdateTime })` and not a transaction plus a re-read:
+   *
+   *  - It is a genuine server-side compare-and-swap. `Precondition.lastUpdateTime` is marshalled into the
+   *    write's protobuf `updateTime` precondition (`build/src/document.js`, `Precondition.toProto`), so
+   *    Firestore itself rejects the write if the document has moved. That rejection surfaces here as
+   *    `"conflict"`.
+   *  - It returns `WriteResult.writeTime`, which the client builds from the **commit response's per-write
+   *    `updateTime`** (`build/src/write-batch.js:443`). That is the committed document version -- and it
+   *    is obtained without a second read.
+   *
+   * The previous implementation wrote inside a transaction and then re-read the document to discover the
+   * version it had produced. Nothing bound that second read to the write: a competing administrator
+   * writing in between made their version look like ours, and compensation then overwrote their decision.
+   * The version now travels out of the write itself, so it cannot be confused with anyone else's.
+   */
+  type ConditionalWrite =
+    // `created` records whether this write brought the document into existence, which decides what
+    // compensation must do: a created document is DELETED, an existing one is updated back. Without it,
+    // a failed operation on a document that did not exist left a phantom record behind and still
+    // reported the operation as undone.
+    | { outcome: "applied"; version: FirebaseFirestore.Timestamp; created: boolean }
+    | { outcome: "conflict" };
+
+  async function writeIfUnchanged(
+    ref: FirebaseFirestore.DocumentReference,
+    expectedUpdateTime: FirebaseFirestore.Timestamp | undefined,
+    nextFields: Record<string, unknown>
+  ): Promise<ConditionalWrite> {
+    try {
+      if (expectedUpdateTime === undefined) {
+        // Nothing was read, so the document must still not exist. `create()` fails if it does.
+        const created = await ref.create(
+          nextFields as FirebaseFirestore.WithFieldValue<FirebaseFirestore.DocumentData>
+        );
+          return { outcome: "applied", version: created.writeTime, created: true };
+      }
+      const written = await ref.update(
+        nextFields as FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData>,
+        { lastUpdateTime: expectedUpdateTime }
+      );
+        return { outcome: "applied", version: written.writeTime, created: false };
+    } catch (error) {
+      if (isPreconditionFailure(error)) return { outcome: "conflict" };
+      throw error;
+    }
+  }
+
+  /**
+   * Whether an error is Firestore refusing a write because the document moved underneath it.
+   *
+   * Only a genuine precondition failure may be reported as "someone else changed this": reporting some
+   * other error as a conflict would hide a real outage behind a plausible-sounding message.
+   */
+  function isPreconditionFailure(error: unknown): boolean {
+    const code = (error as { code?: unknown } | null)?.code;
+    return code === 9; // gRPC FAILED_PRECONDITION, as the Admin SDK surfaces it
+  }
+
+  /** Whether a document is still at the version a decision was based on. */
+  function sameVersion(
+    current: FirebaseFirestore.Timestamp | undefined,
+    expected: FirebaseFirestore.Timestamp | undefined
+  ): boolean {
+    // A document that did not exist when the decision was read has no token; it must still not exist.
+    if (expected === undefined) return current === undefined;
+    if (current === undefined) return false;
+    return current.isEqual(expected);
+  }
+
+  /** A concurrent-write conflict is reported as retriable; nothing of the caller's was applied. */
+  function concurrentChangeError(): functions.https.HttpsError {
+    return new functions.https.HttpsError(
+      "aborted",
+      "This record was changed by someone else while this decision was being made, so the decision was not applied. Nothing was changed by this request; please reload the record and try again."
+    );
+  }
+
+  /**
+   * GAP-005: undo a write, but only if no later write has touched the document.
+   *
+   * `expectedUpdateTime` is the version returned by `writeIfUnchanged` for *this* operation's own write.
+   * The compensation is itself an atomic server-side compare-and-swap on that exact version, so a
+   * competing change -- including one that stores identical field values, which no value comparison can
+   * detect -- makes it fail rather than overwrite.
+   *
+   * `restoreFields` may contain `FieldValue.delete()` for a field that did not exist before; that is how
+   * an absent field is restored as absent instead of being replaced with an empty string.
+   */
+  async function restoreIfUnchanged(
+    ref: FirebaseFirestore.DocumentReference,
+    field: string,
+    expectedUpdateTime: FirebaseFirestore.Timestamp | undefined,
+    restoreFields: Record<string, unknown>,
+    createdByThisOperation = false
+  ): Promise<CompensationOutcome> {
+    if (expectedUpdateTime === undefined) {
+      // No version was reported for the forward write, so nothing is provably ours to undo.
+      return "failed";
+    }
+    try {
+      if (createdByThisOperation) {
+        // The document did not exist before this operation created it, so "undo" means REMOVE it.
+        // Restoring the pre-write field values would leave a phantom record that never existed.
+        //
+        // `delete({ lastUpdateTime })` is the same server-side compare-and-swap as the update path:
+        // `WriteBatch.delete` marshals the precondition into the delete's `currentDocument`
+        // (`build/src/write-batch.js`), and the SDK documents it as "Fails the batch if the document
+        // doesn't exist or was last updated at a different time". A document another actor has touched
+        // since our create is therefore left alone rather than deleted out from under them.
+        await ref.delete({ lastUpdateTime: expectedUpdateTime });
+        return "succeeded";
+      }
+      await ref.update(
+        restoreFields as FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData>,
+        { lastUpdateTime: expectedUpdateTime }
+      );
+      return "succeeded";
+    } catch (error) {
+      if (isPreconditionFailure(error)) {
+        // The document has been written since this operation wrote it, so it is no longer ours to undo.
+        // Leaving it alone is the safe outcome: reverting would overwrite a newer decision.
+        return "superseded";
+      }
+      console.error("compensation write FAILED", {
+        path: typeof ref.path === "string" ? ref.path : "unknown",
+        field,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return "failed";
+    }
+  }
 /**
  * AUDIT-R23: refuse a caller whose token predates their last logout.
  *

@@ -56,27 +56,51 @@ export function vocabulary(rulesSource, indexSource) {
   const predicateBody = rulesFunction("isWorkerKycApproved");
   const creationBody = rulesFunction("isKycClientSubmitted");
 
-  // The admin review writer: `.update({ ... })` on the worker_kyc doc.
-  const adminAt = indexSource.indexOf('collection("worker_kyc")');
-  let adminBody = "";
-  if (adminAt >= 0) {
-    const rest = indexSource.slice(adminAt);
-    const updateAt = rest.indexOf(".update({");
-    if (updateAt >= 0) {
-      const open = adminAt + updateAt + ".update(".length;
-      let depth = 0;
-      for (let i = open; i < indexSource.length; i += 1) {
-        if (indexSource[i] === "{") depth += 1;
-        else if (indexSource[i] === "}") {
-          depth -= 1;
-          if (depth === 0) {
-            adminBody = indexSource.slice(open, i + 1);
-            break;
+    // The admin review writer, in either form: `.update({ ... })` on the worker_kyc doc, or the
+    // GAP-005 conditional write `writeIfUnchanged(kycRef, token, { ... })`, which passes the same
+    // fields as an object literal one argument later. Both forms are followed to the object that names
+    // the field, so a writer that drifts is still caught whichever form it uses -- and a writer this
+    // guard cannot parse yields "?" and fails loudly rather than passing silently.
+    //
+    // The search starts at the admin review callable rather than at the first `worker_kyc` reference in
+    // the file, which belongs to a different flow entirely.
+    // Prefer the named callable, so later `worker_kyc` references (the activation gate, other flows) do
+    // not mask the admin writer. Fixtures and smaller files may not name it; there the first
+    // `worker_kyc` reference is the writer, which is how this guard located it before.
+    const namedAt = indexSource.indexOf("reviewWorkerApplication");
+    const reviewAt = namedAt >= 0 ? namedAt : indexSource.indexOf('collection("worker_kyc")');
+    let adminBody = "";
+    if (reviewAt >= 0) {
+      const rest = indexSource.slice(reviewAt);
+      const directAt = rest.indexOf(".update({");
+      const condMatch = /writeIfUnchanged\(\s*kycRef\s*,\s*[^,]+,/.exec(rest);
+      // Whichever form comes first inside this callable is the one it actually uses; later callables
+      // also contain `.update({`, so taking the first match of either independently would read a
+      // different function's payload.
+      let openAt = -1;
+      const directPos = directAt >= 0 ? directAt : Infinity;
+      const condPos = condMatch ? condMatch.index : Infinity;
+      if (directPos < condPos) {
+        openAt = reviewAt + directAt + ".update(".length;
+      } else if (condMatch) {
+        // Start after the token argument, then take the next `{` as the payload.
+        const afterToken = reviewAt + condMatch.index + condMatch[0].length;
+        openAt = indexSource.indexOf("{", afterToken);
+      }
+      if (openAt >= 0) {
+        let depth = 0;
+        for (let i = openAt; i < indexSource.length; i += 1) {
+          if (indexSource[i] === "{") depth += 1;
+          else if (indexSource[i] === "}") {
+            depth -= 1;
+            if (depth === 0) {
+              adminBody = indexSource.slice(openAt, i + 1);
+              break;
+            }
           }
         }
       }
     }
-  }
 
   // The activation gate: the read of the same document followed by the field it consults.
   let activationReads = "?";
