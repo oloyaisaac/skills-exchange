@@ -17,7 +17,7 @@ package com.example.util
  * Dispute resolution amounts are stored as nullable resolutionAmountMinor INTEGER; null requires
  * review, and their original legacy values are retained in dispute_amount_recovery. Quote, dispute, and wallet
  * recovery tables may contain original REAL values and are not used as payment authority.
- * The two walletBalanceDisplay columns (named walletBalance before migration 29→30) default to 185.0 and a DAO setter exists; they are not known to
+ * The two walletBalanceDisplay columns (named walletBalance before migration 29→30) both default to 0.0 since F-3.1 and F-23.1; a DAO setter exists, and they are not known to
  * be synchronized with the ledger. They must not be used for cashout authorization.
  *
  * The schema guard is a heuristic: it checks money-shaped column names, direct Kotlin member
@@ -67,6 +67,21 @@ object Money {
 
     /** `1234567` -> `"UGX 12,345.67"`. */
     fun formatUgx(minorUnits: Long): String = "UGX " + format(minorUnits)
+
+    /**
+     * A legacy REAL major-unit amount as text, for the surfaces that still read those columns
+     * (quote rate, recurring rate, provider rate). Carries no currency symbol and no claim that the
+     * number is authoritative: it is the smallest honest display of a field this class documents as
+     * legacy. Null for NaN/±Infinity, so a corrupt value is never rendered as a price.
+     *
+     * This is presentation only. It does not convert, round for storage or make the value payable;
+     * D-2026-11-20-15 lists the conversion work that remains.
+     */
+    fun legacyMajorUnitsText(amount: Double): String? {
+        if (amount.isNaN() || amount.isInfinite()) return null
+        val plain = java.math.BigDecimal.valueOf(amount).stripTrailingZeros().toPlainString()
+        return if (plain == "-0") "0" else plain
+    }
 
     /** Guards the `Long` range so an absurd amount is rejected instead of overflowing. */
     private val MAX_MINOR_UNITS: Long = Long.MAX_VALUE / 2

@@ -27,6 +27,50 @@ object JobMoney {
 
     fun isLaborOnly(materialsProvidedBy: String): Boolean = materialsProvidedBy in LABOR_ONLY_MATERIALS
 
+    /**
+     * N1: the price of a job whose quoted amount the resident has ACCEPTED.
+     *
+     * The defect this exists for: `respondToQuote` accepted the quote, told the worker "your quote
+     * has been accepted", and never wrote the agreed amount to the job. `EscrowAndProofSheet`
+     * charges `job.grandTotal`, so a worker who quoted 400,000 for a job created at 250,000 was paid
+     * out of a 250,000 escrow -- the agreed price had no financial effect whatsoever.
+     *
+     * The quote is the negotiated price, so it becomes the grand total. Labour is derived from the
+     * quoted rate x hours, and with the fee fixed at 10% of labour, the materials component is
+     * whatever makes the parts sum back to the agreed total exactly:
+     *
+     *     materials = grandTotal - labour - fee
+     *
+     * The components are therefore *derived from* the accepted price rather than re-pricing it. If
+     * a consistent split cannot be produced (a quote below its own fee, or values that cannot be
+     * represented exactly) this returns null so the caller can refuse rather than guess.
+     */
+    fun fromAcceptedQuote(
+        totalQuoteMinor: Long,
+        proposedRate: Double,
+        proposedHours: Double
+    ): Split? {
+        if (totalQuoteMinor <= 0L || totalQuoteMinor > MAX_SAFE_UGX) return null
+        if (!proposedRate.isFinite() || proposedRate <= 0.0 || proposedRate > MAX_SAFE_UGX.toDouble()) return null
+        if (!proposedHours.isFinite() || proposedHours <= 0.0 || proposedHours > MAX_SAFE_UGX.toDouble()) return null
+
+        val grandTotal = totalQuoteMinor
+        val laborTotal = roundNonNegative(proposedRate * proposedHours) ?: return null
+        if (laborTotal == 0L) return null
+        // Same quotient/remainder rounding as split() and the backend.
+        val platformFee = laborTotal / 10 + if (laborTotal % 10 >= 5) 1 else 0
+        if (laborTotal > grandTotal) return null
+        if (laborTotal > MAX_SAFE_UGX - platformFee) return null
+        val materialsSubtotal = grandTotal - laborTotal - platformFee
+        if (materialsSubtotal < 0L) return null
+        return Split(
+            laborTotal = laborTotal.toDouble(),
+            materialsSubtotal = materialsSubtotal.toDouble(),
+            platformFee = platformFee.toDouble(),
+            grandTotal = grandTotal.toDouble()
+        )
+    }
+
     // JavaScript/Firestore payment boundary: every stored whole-UGX value must remain exact.
     private const val MAX_SAFE_UGX = 9_007_199_254_740_991L
 
@@ -37,6 +81,16 @@ object JobMoney {
         val rounded = if (value - whole >= 0.5) whole + 1.0 else whole
         if (rounded > MAX_SAFE_UGX.toDouble()) return null
         return rounded.toLong()
+    }
+
+    /**
+     * Whether [budget] alone can enter a split at all: finite, non-negative and inside the range the
+     * server accepts. Deliberately narrow — it does not validate hours or rate, so a review screen
+     * can say "this budget cannot be priced" without implying the rest of the form is valid.
+     */
+    fun splitProbe(budget: Double): Long? {
+        if (!budget.isFinite() || budget < 0.0 || budget > MAX_SAFE_UGX.toDouble()) return null
+        return roundNonNegative(budget)
     }
 
     /** Returns null without manufacturing a price if inputs or the result are not safely representable. */

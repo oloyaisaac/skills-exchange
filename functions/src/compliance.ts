@@ -6,6 +6,27 @@
 // identity document.
 
 export const CONSENT_VERSION = "2026-11-19";
+
+/**
+ * Require a consent receipt to name the policy version that is CURRENTLY in force.
+ *
+ * Without this, `CONSENT_VERSION` was decorative: it was reported back to the client and never
+ * compared with anything. A receipt was accepted as long as its version merely *looked* like a date,
+ * so consenting to `2020-01-01`, or to any other version a previous policy used, satisfied the check
+ * forever. That defeats the purpose of versioning the consent at all -- when the policy changes, the
+ * person must be asked again, and the server has to be the one that enforces it.
+ *
+ * Fails closed: an empty, malformed or merely different version is refused.
+ */
+export function requireCurrentConsentVersion(version: string): void {
+  if (version !== CONSENT_VERSION) {
+    throw new Error(
+      `consent must be given against the current policy version (${CONSENT_VERSION}); ` +
+        `received '${version}'`
+    );
+  }
+}
+
 export const REQUIRED_CONSENT_KEYS = ["terms", "privacy", "dataProcessing"] as const;
 export const DSAR_SLA_DAYS = 30;
 export const CONSENT_VERSION_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -29,6 +50,7 @@ export function buildConsentRecord(input: ConsentInput | undefined, now: number)
   if (!CONSENT_VERSION_PATTERN.test(version)) {
     throw new Error("a dated policy version is required");
   }
+  requireCurrentConsentVersion(version);
   const grants = input?.grants ?? {};
   for (const key of REQUIRED_CONSENT_KEYS) {
     if (grants[key] !== true) {
@@ -121,6 +143,7 @@ export function buildGuarantorConsentRecord(
   if (!CONSENT_VERSION_PATTERN.test(version)) {
     throw new Error("a dated guarantor consent version is required");
   }
+  requireCurrentConsentVersion(version);
   if (input?.confirmed !== true) {
     throw new Error("each guarantor must have been told and must have agreed before submission");
   }

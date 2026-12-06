@@ -12,7 +12,10 @@ package com.example.util
  */
 object AdminQueueDecisions {
 
-    /** Server allow-list mirrored from `functions/src/index.ts` reviewWorkerApplication. */
+    /**
+     * Server allow-list mirrored from `GUARANTOR_DECISIONS` in `functions/src/guarantorReview.ts`,
+     * enforced by `scripts/check_cross_language_vocab.mjs`.
+     */
     val VALID_DECISIONS = setOf("APPROVE", "REJECT", "CHANGES_REQUIRED")
 
     /**

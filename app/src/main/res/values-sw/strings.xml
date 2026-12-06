@@ -2,7 +2,7 @@
 <!--
   R12-P2-01: Swahili, because the app targets Uganda, Kenya, Tanzania and Rwanda and shipped English
   only. DRAFT: these translations were written for this round and have NOT been reviewed by a native
-  speaker or a professional translator. Ship-blocking before release — `docs/ux/LOCALISATION.md`
+  speaker or a professional translator. Ship-blocking before release — `docs/ux/ACCESSIBILITY_AND_LOCALISATION.md`
   records that as an open item rather than presenting this as a finished locale.
 -->
 <resources>
@@ -18,11 +18,138 @@
     <string name="escrow_releasing">Inatoa kwa seva...</string>
     <string name="escrow_release_failed">Utoaji umeshindikana: %1$s</string>
 
+    <string name="proof_before_heading">Kabla</string>
+    <string name="proof_after_heading">Baada</string>
+    <string name="proof_before_missing">Hakuna picha ya "kabla" iliyowasilishwa kwa kazi hii.</string>
+    <string name="proof_after_missing">Hakuna picha ya "baada" iliyowasilishwa. Uthibitisho wa kazi unahitajika kabla ya kutoa fedha.</string>
+    <string name="proof_attach_before">Ambatisha picha ya kabla</string>
+    <string name="proof_attach_after">Ambatisha picha ya baada</string>
+    <string name="proof_replacing">Badilisha picha</string>
+    <string name="proof_uploading">Inapakia picha. Itawasilishwa tu baada ya Storage kuthibitisha.</string>
+    <string name="proof_upload_failed">Picha haikupakiwa, kwa hivyo haikuwasilishwa kama uthibitisho: %1$s</string>
+    <string name="proof_not_an_upload">Picha za uthibitisho zilizopo hazibadilishiki. Kuongeza moja hakubadilishi ile iliyokwisha wasilishwa.</string>
+
     <string name="offline_banner">Hakuna mtandao — unaona data iliyohifadhiwa. Mabadiliko yanasubiri.</string>
     <string name="offline_banner_queued">Mabadiliko %1$d yanasubiri kufika kwa seva. Yanahifadhiwa kwenye kifaa hiki hadi yafike.</string>
+    <string name="offline_banner_failed">Mabadiliko %1$d hayakuweza kutumwa na hayatujaribiwa tena. Tafadhali yafanye tena ukiwa mtandaoni.</string>
+
+    <string name="quote_total_unrepresentable">Kiwango hiki na saa hizi hutoa jumla isiyoweza kuhifadhiwa kwa usahihi. Rekebisha mojawapo ya sehemu kabla ya kuwasilisha.</string>
 
     <string name="onboarding_role_question">Unajielezaje?</string>
     <string name="onboarding_profile_title">Kamilisha Taarifa za Wasifu</string>
     <string name="onboarding_send_code">Tuma Msimbo wa Uthibitisho</string>
     <string name="onboarding_verify_continue">Thibitisha na Uendelee</string>
+
+    <!-- DRAFT: written for this round, NOT reviewed by a native speaker, same caveat as the rest of
+         this file. These are the five sections of the privacy policy a user accepts by tapping
+         "I Understand & Agree" — the highest-stakes copy in the app, and until now it existed only
+         in English. audit/REVIEWER_30.md §5d. -->
+    <string name="legal_title_data_collection">1. Ukusanyaji wa Data na Uthibitisho wa Kitambulisho cha Kitaifa</string>
+    <string name="legal_body_data_collection">Skills Exchange hukusanya namba za simu na kumbukumbu za Kitambulisho cha Kitaifa zinazohitajika kuthibitisha wafanyakazi, kwa ajili ya kuzuia udanganyifu, usalama wa wakazi na beji za uthibitisho. Kumbukumbu hizi ziko katika hati za akaunti zenye udhibiti wa ufikiaji ambazo ni wewe na wakaguzi waliidhinishwa pekee mnaweza kuzifungua kwenye seva; hazijasimbwa kwa njia ya mwisho-hadi-mwisho, na hazijawahi kuuzwa. Namba yako ya Kitambulisho cha Kitaifa haionyeshwi kwa wateja kamwe na hufichwa kila inapoonyeshwa.</string>
+    <string name="legal_title_escrow_payments">2. Escrow ya Pesa za Simu na Malipo</string>
+    <string name="legal_body_escrow_payments">Malipo yanayoshikiliwa katika Escrow kupitia MTN MoMo hufungwa hadi idhini ya mkazi au kuachiliwa kwa pande zote. Mgogoro huzuia fedha wakati mwendeshaji anaukagua. Ukaguzi hufanyika ndani ya saa za dawati na unaweza kuchukua hadi muda unaolengwa kwa aina ya tatizo; hakuna simu ya usuluhishi inayofanya kazi usiku na mchana. Ikiwa pesa ziko hatarini na mtu yuko hatarini, piga simu polisi au gari la wagonjwa mwenyewe.</string>
+    <string name="legal_title_location_privacy">3. Faragha ya Mahali Karibu Nafasi</string>
+    <string name="legal_body_location_privacy">Akaunti ambazo hazijathibitishwa haziwezi kuona viwianishi sahihi vya GPS au namba za mtaa. Maeneo ya wilaya kwa ujumla huonyeshwa ili kulinda faragha ya mteja hadi nukuu ikubaliwe.</string>
+    <string name="legal_title_your_rights">4. Haki Zako, Kuhamisha Data na Kufuta Akaunti</string>
+    <string name="legal_body_your_rights">Unabaki mmiliki wa data yako. Unaweza kupakua nakala ya JSON ya kila kitu tunachoshikilia kukuhusu, na unaweza kufuta akaunti yako, kutoka skrini hii wakati wowote. Ufutaji huondoa kumbukumbu zako, picha zako na ujumbe wako. Kumbukumbu za malipo, uthibitisho wa utambulisho, idhini na malalamiko huhifadhiwa kwa muda unaohitajika na sheria — hadi miaka saba — kisha hufutwa. Kumbukumbu za malalamiko huhifadhiwa baada ya kuondoa utambulisho wako badala ya kubaki na jina lako, kwa sababu malalamiko yanahusu kazi na mtu mwingine pia, si wewe peke yako. Ufutaji wako utakapokamilika tutakuambia hasa ni aina gani zilihifadhiwa na kwa nini.</string>
+    <string name="legal_title_consent_here">5. Idhini Unayotoa Hapa</string>
+    <string name="legal_body_consent_here">Kukubali hapa chini kunarekodi makubaliano yako na Masharti, Sera hii ya Faragha na uchakataji ulioelezwa hapo juu, kwenye seva zetu, dhidi ya toleo la sera %1$s, pamoja na muda uliokubali. Nakala inabaki kusomeka kwako. Unaweza kuiondoa wakati wowote; kumbukumbu ya ulichokubali, na ulipoondoa, huhifadhiwa ili makubaliano yabaki yakiweza kuthibitishwa.</string>
+
+    <!-- DRAFT: written for this round, NOT reviewed by a native speaker, same caveat as the rest of
+         this file. R12-P2-01: drawer labels. -->
+
+    <string name="drawer_wallet_title">Pochi ya MoMo na Escrow</string>
+    <string name="drawer_wallet_sub_auth">Kiasi hakipatikani hadi upatanisho ukamilike</string>
+    <string name="drawer_wallet_sub_guest">Ingia ili kuona taarifa za pochi</string>
+    <string name="drawer_wallet_badge">Haipatikani</string>
+    <string name="drawer_profile_title">Picha ya Wasifu na Mawasiliano ya Akiba</string>
+    <string name="drawer_profile_sub_auth">Sasisha picha, namba ya akiba na wasifu</string>
+    <string name="drawer_profile_sub_guest">Ingia ili kuhariri wasifu wako</string>
+    <string name="drawer_history_title">Historia ya Kazi na Risiti za Vifaa</string>
+    <string name="drawer_history_sub">Tazama mikataba ya zamani na risiti zilizopakiwa</string>
+    <string name="drawer_kyc_title">Kitambulisho cha Kitaifa na Uthibitisho</string>
+    <string name="drawer_kyc_sub_status">Hali ya KYC: %1$s</string>
+    <string name="drawer_kyc_sub_guest">Hatua inahitajika kufungua taarifa za mawasiliano</string>
+    <string name="drawer_kyc_badge_verified">Imethibitishwa</string>
+    <string name="drawer_kyc_badge_pending">Inasubiri</string>
+    <string name="drawer_kyc_badge_guest">Mgeni</string>
+    <string name="drawer_safety_title">Uaminifu, Usalama na SOS ya Dharura</string>
+    <string name="drawer_safety_sub">Usuluhishi wa migogoro na tahadhari za hofu kwa kazi</string>
+    <string name="drawer_admin_title">Foleni ya Uthibitisho wa Msimamizi</string>
+    <string name="drawer_admin_sub_count">Maombi %1$d yanasubiri ukaguzi</string>
+    <string name="drawer_admin_sub_empty">Foleni imefunguliwa — hakuna linalosubiri ukaguzi</string>
+    <string name="drawer_admin_sub_locked">Ufikiaji wa mwendeshaji umefungwa</string>
+    <string name="drawer_admin_badge_open">Mwendeshaji</string>
+    <string name="drawer_admin_badge_locked">Imefungwa</string>    <string name="drawer_sos_title">Dawati la SOS</string>
+    <string name="drawer_sos_sub_count">Dharura %1$d zinazoendelea</string>
+    <string name="drawer_sos_sub_empty">Hakuna dharura inayoendelea</string>
+    <string name="drawer_sos_badge_none">—</string>
+    <string name="drawer_sos_badge_count">%1$d</string>    <string name="sos_desk_locked_body">Ufikiaji wa mwendeshaji umefungwa. Matukio huja tu kutoka foleni inayodhibitiwa na msimamizi, na kuthibitisha kunabaki kimezimwa hadi seva ithibitishe akaunti hii.</string>
+    <string name="sos_desk_trust_body">Foleni inayodhibitiwa na seva. Kuthibitisha humwambia aliyeibua kuwa mtu ameona kengele; kutatua hufunga tukio. Zote hupitia vipengele vinavyodhibitiwa na msimamizi.</string>
+    <string name="sos_desk_unlock">Fungua dawati la mwendeshaji kwenye kifaa hiki</string>
+    <string name="sos_desk_none_active">Hakuna tukio linaloendelea</string>
+    <string name="sos_desk_active_count">Tukio %1$d linaloendelea</string>
+    <string name="sos_desk_refresh">Onyesha upya</string>
+    <string name="sos_desk_refreshing">Inaonyesha upya…</string>
+    <string name="sos_desk_empty">Hakuna SOS inayoendelea. Ama hakuna anayehitaji msaada, au akaunti hii haina idhini ya msimamizi.</string>
+    <string name="sos_desk_ack">Thibitisha</string>
+    <string name="sos_desk_resolve">Tatua</string>
+    <string name="sos_desk_working">Inafanya kazi…</string>
+    <string name="sos_desk_ack_ok">Imehithibitishwa %1$s. Aliyeibua sasa anaona kuwa mtu alijibu.</string>
+    <string name="sos_desk_resolve_ok">Imetatuliwa %1$s.</string>
+    <string name="sos_desk_rejected">Seva ilikataa (hakuna idhini ya msimamizi, tayari imefutwa, au mtandao).</string>
+    <string name="sos_desk_raised">Iliibuliwa %1$s</string>
+    <string name="sos_desk_raised_in">Iliibuliwa %1$s • %2$s</string>
+    <string name="sos_desk_acknowledged_at">Ilithibitishwa %1$s</string>
+    <string name="sos_desk_raiser">Aliyeibua %1$s</string>
+    <string name="sos_desk_unknown_raiser">haijulikani</string>
+    <string name="sos_desk_unknown_time">muda haijulikani</string>
+    <string name="sos_desk_close">Funga</string>
+    <string name="sos_desk_title">DAWATI LA USALAMA • SOS INAYOENDELEA</string>
+    <string name="drawer_dispute_title">Usuluhishi wa Migogoro</string>
+    <string name="drawer_dispute_sub">Kagua migogoro, ushahidi na maazimio yaliyotolewa</string>
+    <string name="drawer_desk_title">Dawati la Usalama</string>
+    <string name="drawer_desk_sub">Panga ripoti za usalama, udanganyifu na unyanyasaji kwa muda wao</string>
+    <string name="drawer_backup_title">Uhamishaji wa Data na Nakala Rudufu</string>
+    <string name="drawer_backup_sub">Hamisha hifadhidata kwa muundo huria wa JSON (GDPR)</string>
+    <string name="drawer_privacy_title">Sera ya Faragha na Masharti</string>
+    <string name="drawer_privacy_sub">Utunzaji wa data, escrow ya MoMo na miongozo ya usalama</string>
+    <string name="drawer_google_title">Unganisha Kuingia kwa Google</string>
+    <string name="drawer_google_sub">Tumia Google kuingia katika akaunti hii hii</string>
+    <string name="drawer_delete_title">Futa Akaunti na Data</string>
+    <string name="drawer_delete_sub">Ondoa kumbukumbu na wasifu kabisa</string>
+    <string name="drawer_delete_badge">Ya kudumu</string>
+    <string name="availability_blocked_denied">Ruhusa ya mahali imezimwa, kwa hivyo hauwezi kupata kazi. Ruhusu ufikiaji wa mahali ili urudi mtandaoni.</string>
+    <string name="availability_blocked_revoked">Ufikiaji wa mahali umezimwa kwenye mipangilio, kwa hivyo hupati kazi tena.</string>
+    <string name="availability_blocked_services">Huduma za mahali zimezimwa kwenye simu hii. Ziwasha ili upate kazi.</string>
+    <string name="availability_blocked_insufficient">Hatukuweza kupata mahali panapofaa, kwa hivyo hupati kazi kwa sasa.</string>
+    <string name="availability_toggle_failed">Imeshindikana kubadilisha upatikanaji. Angalia muunganisho wako na ujaribu tena.</string>
+    <string name="availability_switch_on_description">Upo tayari kwa kazi. Gusa ili uache kupokea kazi.</string>
+    <string name="availability_switch_off_description">Hupo tayari kwa kazi. Gusa ili uanze kupokea kazi.</string>
+    <string name="matching_searching">Tunatafuta wafanyakazi karibu nawe</string>
+    <string name="matching_searching_hint">Tutakujulisha mara mtu anapokubali. Unaweza kughairi wakati tunatafuta.</string>
+    <string name="matching_not_dispatched">Kazi hii haitafutwi wafanyakazi</string>
+    <string name="matching_not_dispatched_hint">Washa utafutaji ili wafanyakazi karibu nawe wawasiliane nawe.</string>
+    <string name="matching_assigned">Mfanyakazi amekubali kazi yako</string>
+    <string name="matching_cancelled">Umeghairi kazi hii</string>
+    <string name="matching_expired">Kazi hii ilimalizika kabla mtu yeyote kukubali</string>
+    <string name="matching_no_workers">Hakuna mtu aliyekuwa tayari karibu nawe</string>
+    <string name="matching_no_workers_hint">Hakuna mfanyakazi tayari aliyepatikana karibu. Jaribu tena baadaye au panua eneo.</string>
+    <string name="matching_all_declined">Kila mtu tuliyemuuliza alikataa</string>
+    <string name="matching_all_declined_hint">Wafanyakazi waliona kazi yako na kuikataa. Kuongeza maelezo au kurekebisha bei kunaweza kusaidia.</string>
+    <string name="matching_all_timed_out">Hakuna aliyelijibu kwa wakati</string>
+    <string name="matching_all_timed_out_hint">Wafanyakazi waliwasiliana nao lakini hawakujibu kwa wakati. Inafaa kujaribu tena.</string>
+    <string name="matching_radii_exhausted">Hakuna wafanyakazi waliopatikana katika maeneo yoyote ya karibu</string>
+    <string name="matching_attempts_exhausted">Tuliacha kutafuta baada ya raundi kadhaa</string>
+    <string name="matching_no_location">Hatukuweza kutumia mahali ulipo</string>
+    <string name="matching_no_location_hint">Weka eneo lako kwenye kazi ili tupate wafanyakazi karibu nalo.</string>
+    <string name="matching_error">Utafutaji ulisimama bila kutarajiwa</string>
+    <string name="matching_error_hint">Kuna hitilafu wakati wa kutafuta wafanyakazi. Tuma kazi tena au wasiliana na msaada.</string>
+    <string name="safety_dial_emergency">Piga simu kwa dharura (999)</string>
+    <string name="opportunity_seconds_remaining">Sekunde %1$d zimebaki kujibu</string>
+    <string name="opportunity_expired">Ofa hii imeisha muda</string>
+    <string name="opportunity_accepted">Umekubali kazi hii</string>
+    <string name="opportunity_declined">Umekataa kazi hii</string>
+    <string name="opportunity_accept">Kubali</string>
+    <string name="opportunity_decline">Kataa</string>
 </resources>

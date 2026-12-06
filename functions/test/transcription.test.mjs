@@ -77,3 +77,28 @@ test("R05-P2-03: a suggested budget is whole Uganda shillings, never a fraction"
   assert.match(buildTranscriptionPrompt(), /Uganda shillings/);
   assert.doesNotMatch(buildTranscriptionPrompt(), /USD/);
 });
+
+// ACCURACY: the prompt is the only thing standing between "a plausible form" and "what the user
+// actually said". These assertions pin the instructions that do that work, so a future edit that
+// drops one fails here instead of quietly degrading suggestions in production.
+test("the prompt tells the model not to invent details or guess a budget", () => {
+  const prompt = buildTranscriptionPrompt();
+  assert.match(prompt, /Only use details the speaker actually said/);
+  assert.match(prompt, /set "suggestedBudget" to 0 rather than guessing/);
+  assert.match(prompt, /Never invent words for unclear audio/);
+});
+
+test("the prompt is explicit about local speech and verbatim transcription", () => {
+  const prompt = buildTranscriptionPrompt();
+  assert.match(prompt, /Ugandan English/);
+  assert.match(prompt, /Luganda/);
+  assert.match(prompt, /Transcribe verbatim/);
+  // Amounts spoken as words must reach the form as digits, or a budget typed by voice is unusable.
+  assert.match(prompt, /as digits/);
+});
+
+test("a budget of 0 survives validation: it means 'not stated', not an error", () => {
+  const job = validateTranscribedJob({ ...valid, suggestedBudget: 0 });
+  assert.equal(job.suggestedBudget, 0);
+  assert.equal(Number.isInteger(job.suggestedBudget), true);
+});

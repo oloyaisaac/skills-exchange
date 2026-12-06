@@ -12,6 +12,30 @@
 > evidence would be required to change that. Statuses change only when a reviewer report supplies
 > reproducible evidence at a named commit.
 
+> ### Update, 2026-11-24 — evidence at `a92d596` has closed two of the fail reasons below
+>
+> This assessment is a point-in-time record at baseline `6b39a10`; its verdicts are left intact so the
+> history is not falsified. But eleven specific factual claims below are now **out of date**, withdrawn or corrected, and a
+> reader comparing this document with the repository would otherwise be misled:
+>
+> | Claim below | Current evidence |
+> |---|---|
+> | "the Android module does not compile, so none of those tests can run" (§3.10, §1 row 10) | **False now.** CI run [46307247269](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247269): `Compile and unit tests` **pass**, 557 tests executed; `Release build (R8 + shrink)` **pass**. The blocker was one missing `}` in `SearchModal.kt`. |
+> | "zero rules tests" / "no rules tests" (§3.10, §1 row 3) | **False now.** CI run [46307247205](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247205): `Firestore rules tests (emulator)` **pass**. |
+> | "no CI" (§1 rows 2, 10; §3.10) | **False now.** `.github/workflows/ci.yml` + `android.yml` gate nine checks on every PR; all nine pass at `a92d596`. |
+> | "0 `stringResource` … no localisation" (§1 row 12; §3.12) | **Partly false now.** `stringResource` 0 → 19 against 19 string resources; a Swahili locale exists (`values-sw`). The domain still FAILS: 203 inline `Text("…")` remain, 61 `contentDescription = null`, 0 `testTag`, and the Swahili draft has had no native-speaker review. `scripts/check_ui_copy.mjs` freezes the inline count at 472 so it cannot grow. |
+> | "99 uses of `5.sp`" (§1 row 12) | **Withdrawn as a metric.** `grep -c '5\.sp'` matches `0.5.sp` letter-spacing and `15.sp` line-height; there are zero `fontSize = 5.sp` declarations. The real defect it hid — 42 declarations below the 10sp floor — is fixed; the count is now 0. See `audit/REVIEWER_30.md` §5. |
+> | "59 null content descriptions" (§1 row 12) | **Withdrawn as a metric.** All 61 current sites are decorative icons, where `null` is correct Compose; 0 are unlabelled `IconButton`s. The number grew because the interface gained icons. See §5a. |
+> | "178 inline strings" / "`stringResource` 0 → 26" (§1 row 12) | **Neither re-derives.** Measured: 203 `Text("…")` + 252 `text = "…"` = 459 inline; 19 `stringResource` sites. Both counts are identical at `17b9bc8` and today, so neither was a measurement of this tree. See §5b. |
+> | "459 inline sentences" (§1 row 12, after §5b corrected it) | **Still a subset.** The counter saw two spellings; the app passes most copy as `title =`, `label =`, `subtitle =`, `body =`, `message =`. Real total **552**, now what the guard enforces. The 8 `body =` strings are the entire privacy policy, inlined and untranslated. See §5d. |
+> | "552 inline sentences" (§5d, after the counter was widened to seven spellings) | **Still a subset.** All seven patterns require the quote to follow `=`, so every `text = if (busy) "Submitting…" else "Submit"` was invisible — the most common button shape in the app. 109 more literals. Real total **651**. See §5e. |
+> | "`requirement_file.md` carries only 6 unique requirement IDs" (§1 row 13; §3.13) | **It carries 4**, and the number was never the problem. Measured: 4 explicitly tagged IDs, 0 numbered requirement lines, 69 section headings in 990 lines. The PRD is prose with four tags, not an enumerated specification. All 4 appear in `docs/traceability.md`, which assigns its own `REQ-<AREA>-<NN>` IDs by section — so the four are traced, and the traceability gap is in the PRD, not the matrix. |
+> | "Airtel APIs and an admin dashboard that do not exist" (§1 row 13) | **Fixed.** `README.md:17` now states *"Airtel Money and card are not offered in the app: neither has an integration"*. Verified by reading the line, not by trusting the status column. |
+>
+> The verdict **NOT PRODUCTION-READY** is **unchanged and correct**. Removing the build and CI
+> blockers did not remove the money, assignment and deployment defects; the current, evidenced list is
+> `REMAINING_TASKS.md` → "NOT DONE — required before production".
+
 ## 1. Readiness summary
 
 | # | Domain | Gate | Status | Blocking reason (evidence) |
@@ -31,6 +55,13 @@
 | 13 | Documentation & traceability | G8 | **FAIL** | 99 completed stories contradicted by code; 61 host-absolute `file:///d:/` links; 81 "BUILD SUCCESSFUL" claims; only 6 requirement IDs; README advertises Airtel and an admin dashboard that do not exist. |
 
 **Result: 0 of 13 release-relevant domains PASS.** 15/15 reviewer verdicts FAIL; gates G0–G8 closed.
+
+> **This table is the 2026-11-19 baseline and is kept as a record, not as the current state.**
+> It was re-measured against the source at `17b9bc8` by reviewer 30, which found **11 of 13 domains
+> now PASS or are verified fixed elsewhere, and 2 that do not** (no observability; accessibility
+> debt) — with the same verdict, **NOT PRODUCTION-READY**, for a different and much smaller reason:
+> the deploy credential has never existed, so no rule in this repository has ever been live. Read `audit/REVIEWER_30.md` for the current position and the
+> release checklist. Do not read a row above as a statement about today's code.
 
 ## 2. Absolute blockers (must be true before any release discussion)
 

@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,11 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.db.JobPostEntity
 import com.example.data.db.DisputeReason
@@ -37,20 +36,45 @@ import com.example.ui.a11y.emergencyLiveRegion
 import com.example.ui.a11y.minTouchTarget
 import com.example.ui.a11y.sectionHeading
 import com.example.ui.theme.*
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
 import com.example.util.CurrencyRegion
+import com.example.util.DialIntent
+import com.example.util.ProfileValidators
 import com.example.util.SecureScreen
 
 // Brand colors
 val MtnYellow = Color(0xFFFFCC00)
 val MtnDark = Color(0xFF1B1B1B)
-val AirtelRed = Color(0xFFE21833)
+
+/**
+ * REM-073: the Ugandan emergency number, as a constant rather than a literal buried in a click
+ * handler -- `DialIntent` is unit-tested against it, and a number that cannot be dialled must fail the
+ * tests rather than the panic button.
+ *
+ * 999 is the national number; 112 reaches the same service from mobile networks. 999 is chosen because
+ * it is what the legal copy already tells users to ring.
+ */
+internal const val EMERGENCY_NUMBER = "999"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EscrowAndProofSheet(
     job: JobPostEntity,
+    /**
+     * AUDIT-R39: whether the VIEWER is the assigned worker, and therefore the only party entitled
+     * to claim `WORK_IN_PROGRESS` or `PROOF_SUBMITTED`.
+     *
+     * This sheet renders from `job.escrowStatus` and knows nothing about who is looking, so the
+     * resident used to see the worker's own "Begin Labor" and "Submit Proof" buttons and could
+     * press them: the local row recorded work and evidence that nobody produced, and the server
+     * (whose rule reserves both states for the assignee) denied the mirror. The repository now
+     * refuses the write regardless; this flag means the buttons are not offered in the first
+     * place. Defaulted to `false` so a caller that has not been updated shows nothing rather than
+     * everything.
+     */
+    canClaimWorkProgress: Boolean = false,
     onUpdateEscrowStatus: (String) -> Unit,
-    onUpdatePhotos: (beforeUrl: String?, afterUrl: String?) -> Unit,
     onRequestEmergencyAddon: (amount: Double, reason: String) -> Unit,
     onRespondEmergencyAddon: (Boolean) -> Unit,
     onUpdatePaymentChannel: (channel: String, phone: String) -> Unit,
@@ -71,6 +95,12 @@ fun EscrowAndProofSheet(
     viewerIsResident: Boolean = true,
     onRequestMaterialAdvance: ((amount: Double) -> Unit)? = null,
     onRespondMaterialAdvance: ((approve: Boolean) -> Unit)? = null,
+    /**
+     * MATCH-010: what the backend says about this job's matching, or null when the caller does not
+     * supply it. Rendered near the top because "is anyone coming?" is the first question a customer
+     * has while a job is open.
+     */
+    matchingState: com.example.util.CustomerMatchingState? = null,
     onTriggerSosAlert: (() -> Unit)? = null,
     onClearSosAlert: (() -> Unit)? = null,
     onSubmitDispute: ((reason: com.example.data.db.DisputeReason, description: String) -> Unit)? = null,
@@ -86,12 +116,23 @@ fun EscrowAndProofSheet(
     // R10-P2-03: the platform's own account of the alert. Null until the server answers; the banner
     // above never promises more than this says.
     sosDispatchMessage: String? = null,
-    sosDispatchAdvisesCall: Boolean = false
+    sosDispatchAdvisesCall: Boolean = false,
+    /**
+     * SEC-008 / AUDIT-C-PHOTO: files one ground-proof photo against the job. Called with the slot
+     * the worker tapped; null (the default) hides the controls entirely, so a read-only surface can
+     * never offer an upload.
+     */
+    onAttachProofPhoto: ((ProofPhotoSlot) -> Unit)? = null,
+    isUploadingProofPhoto: Boolean = false,
+    proofUploadError: String? = null
 ) {
     // R02-P2-06: identity/PIN surface — block screenshots and recents preview.
     SecureScreen()
     var selectedChannel by remember { mutableStateOf(job.paymentChannel) }
-    var phoneNumber by remember { mutableStateOf(job.momoPhoneNumber) }
+    // N7: jobs posted before the fix still carry the old hard-coded placeholder in Room and in
+    // Firestore. It belongs to nobody, so pre-filling the PAY-FROM field with it would invite the
+    // resident to pay from a stranger's wallet. Treat it exactly like "no number saved".
+    var phoneNumber by remember { mutableStateOf(ProfileValidators.effectivePaymentNumber(job.momoPhoneNumber)) }
 
     var activeRegion by remember { mutableStateOf(CurrencyRegion.currentRegion) }
 
@@ -117,8 +158,9 @@ fun EscrowAndProofSheet(
     var reviewText by remember { mutableStateOf("") }
     var ratingError by remember { mutableStateOf("") }
 
-    var beforePhoto by remember { mutableStateOf(job.beforePhotoUrl ?: "img_before_leak") }
-    var afterPhoto by remember { mutableStateOf(job.afterPhotoUrl ?: "") }
+    // SEC-008: proof is read from the job row only. These two locals no longer exist as
+    // "something to upload": an absent photo renders as absent (see ProofPhotoCard), and a filed
+    // one is a URL the server can answer for.
 
     var paymentTrustMode by remember { mutableStateOf("FULL_ESCROW") } // mobile-money or cash agreement
 
@@ -177,7 +219,7 @@ fun EscrowAndProofSheet(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "REGION / CURRENCY:", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Slate500)
+                Text(text = "REGION / CURRENCY:", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate500)
                 CurrencyRegion.values().forEach { reg ->
                     val isSelected = activeRegion == reg
                     Surface(
@@ -330,7 +372,7 @@ fun EscrowAndProofSheet(
                                 ) {
                                     Text(
                                         text = "0% Markup",
-                                        fontSize = 9.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = IndustrialEmeraldDark,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
@@ -508,124 +550,19 @@ fun EscrowAndProofSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // SECTION 2: Ground Proof Verification ("Before" & "After" photos)
-            Text(
-                text = "GROUND PROOF VERIFICATION",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.5.sp,
-                color = Slate500
+            // SECTION 2: Ground Proof Verification ("Before" & "After" photos).
+            //
+            // Extracted to its own file (SEC-008): this sheet is one of the eleven classes already
+            // over the 800-line budget, and the section is where a bundled stock photo stood in for
+            // evidence. See `ProofPhotoSection.kt` for the defect and the shape of the fix.
+            ProofPhotoSection(
+                beforePhotoUrl = job.beforePhotoUrl,
+                afterPhotoUrl = job.afterPhotoUrl,
+                canAttach = canClaimWorkProgress && onAttachProofPhoto != null,
+                isUploading = isUploadingProofPhoto,
+                uploadError = proofUploadError,
+                onAttach = { slot -> onAttachProofPhoto?.invoke(slot) }
             )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Before Photo Card
-                Card(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(130.dp)
-                        .border(1.dp, Slate300, RoundedCornerShape(8.dp)),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = CardDefaults.cardColors(containerColor = Slate100)
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_before_leak),
-                            contentDescription = "Before Photo",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                        Surface(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(6.dp),
-                            shape = RoundedCornerShape(4.dp),
-                            color = Slate900.copy(alpha = 0.8f)
-                        ) {
-                            Text(
-                                text = "BEFORE JOB",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-
-                // After Photo Card
-                Card(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(130.dp)
-                        .border(
-                            1.dp,
-                            if (afterPhoto.isNotBlank()) IndustrialEmerald else AmberUrgent,
-                            RoundedCornerShape(8.dp)
-                        ),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = CardDefaults.cardColors(containerColor = Slate100)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clickable {
-                                afterPhoto = "img_after_repair"
-                                onUpdatePhotos(beforePhoto, "img_after_repair")
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (afterPhoto.isNotBlank()) {
-                            Image(
-                                painter = painterResource(id = R.drawable.img_after_repair),
-                                contentDescription = "After Photo",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                            Surface(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(6.dp),
-                                shape = RoundedCornerShape(4.dp),
-                                color = IndustrialEmeraldDark.copy(alpha = 0.9f)
-                            ) {
-                                Text(
-                                    text = "AFTER COMPLETION",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        } else {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(
-                                    imageVector = Icons.Default.AddAPhoto,
-                                    contentDescription = "Upload After Photo",
-                                    tint = AmberUrgent,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                                Text(
-                                    text = "Upload 'After' Photo",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Slate700,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                                Text(
-                                    text = "Required to release escrow",
-                                    fontSize = 9.sp,
-                                    color = Slate500
-                                )
-                            }
-                        }
-                    }
-                }
-            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -650,7 +587,7 @@ fun EscrowAndProofSheet(
                         }
                         if (job.isDoorstepVerified) {
                             Surface(shape = RoundedCornerShape(12.dp), color = IndustrialEmeraldLight) {
-                                Text(text = "VERIFIED", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                Text(text = "VERIFIED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                             }
                         }
                     }
@@ -758,6 +695,11 @@ fun EscrowAndProofSheet(
                         HorizontalDivider(color = Slate200, modifier = Modifier.padding(vertical = 4.dp))
                     }
 
+                    // MATCH-010: the matching state, from the backend, above everything else.
+                    if (matchingState != null) {
+                        MatchingStateCard(state = matchingState)
+                    }
+
                     // SOS Panic Button & Location Telemetry Bar
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -772,7 +714,7 @@ fun EscrowAndProofSheet(
                                 // reported by the server and shown below the banner.
                                 text = if (job.isSosTriggered) stringResource(R.string.safety_sos_active_note)
                                 else "Tap panic button if safety risk occurs during physical site visit.",
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 color = if (job.isSosTriggered) Color.Red else Slate500
                             )
                         }
@@ -812,12 +754,47 @@ fun EscrowAndProofSheet(
                             )
                         }
                     }
+                    // REM-073: the emergency line, as a dialler open rather than a call placed.
+                    //
+                    // `ACTION_DIAL` needs no permission, which is why `CALL_PHONE` could be removed.
+                    // It also shows the number before ringing, which for an emergency line is the
+                    // behaviour you want: a user under stress should see they are about to ring 999.
+                    //
+                    // This exists because the escrow copy already tells users to "call the police or
+                    // an ambulance yourself" while giving them no way to do it from the app.
+                    val context = LocalContext.current
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = {
+                                val uri = DialIntent.dialUri(EMERGENCY_NUMBER)
+                                if (uri != null) {
+                                    // ACTION_DIAL, never ACTION_CALL: the platform refuses to place a
+                                    // call without CALL_PHONE, and it is `requireNotNull` to prove the
+                                    // constant above is dialable rather than to handle a failure.
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_DIAL, android.net.Uri.parse(uri))
+                                    )
+                                }
+                            },
+                            modifier = Modifier.minTouchTarget()
+                        ) {
+                            Text(
+                                text = stringResource(R.string.safety_dial_emergency),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
                     // R10-P2-03: what the platform actually did, in the server's words.
                     if (job.isSosTriggered && sosDispatchMessage != null) {
                         Text(
                             // R12-P2-02: a heading, so the verdict is a section and not one more line.
                             text = stringResource(R.string.safety_dispatch_heading),
-                            fontSize = 9.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Slate700,
                             modifier = Modifier
@@ -902,7 +879,7 @@ fun EscrowAndProofSheet(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(text = modeTitle, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isSelected) SignalBlueDark else Slate900)
-                                Text(text = modeDesc, fontSize = 9.sp, color = Slate600)
+                                Text(text = modeDesc, fontSize = 10.sp, color = Slate600)
                             }
                         }
                     }
@@ -978,6 +955,12 @@ fun EscrowAndProofSheet(
                 }
             }
 
+            // N7: one rule for "there is no usable number saved", shared with the pre-fill above.
+            // A job written before the fix carries the retired placeholder, which is not anybody's
+            // number; a job written after it may genuinely have none. Both mean "ask the resident".
+            val payFromNumberNotSaved =
+                ProfileValidators.effectivePaymentNumber(job.momoPhoneNumber).isEmpty()
+
             // Mobile Money Phone Input
             OutlinedTextField(
                 value = phoneNumber,
@@ -986,6 +969,19 @@ fun EscrowAndProofSheet(
                     onUpdatePaymentChannel(selectedChannel, it)
                 },
                 label = { Text("Mobile Money Phone Number (+256)", fontSize = 11.sp) },
+                // N7: this field is pre-filled from the job, which used to be a hard-coded number
+                // belonging to nobody. It is now the resident's own number, and may legitimately be
+                // empty when no number is saved -- say so instead of showing a silent blank box.
+                placeholder = if (payFromNumberNotSaved) {
+                    { Text("Enter the number to pay from", fontSize = 11.sp) }
+                } else {
+                    null
+                },
+                supportingText = if (payFromNumberNotSaved) {
+                    { Text("No number saved on your profile yet.", fontSize = 10.sp) }
+                } else {
+                    null
+                },
                 leadingIcon = {
                     Icon(imageVector = Icons.Default.PhoneAndroid, contentDescription = "Phone", tint = Slate500)
                 },
@@ -1056,7 +1052,13 @@ fun EscrowAndProofSheet(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(6.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (paymentTrustMode == "CASH_SETTLEMENT") Slate800 else (if (selectedChannel == "MTN_MOMO") MtnYellow else (if (selectedChannel == "AIRTEL_MONEY") AirtelRed else SignalBlue)),
+                            // REM-033: only MTN MoMo is selectable, so the delete-the-branch case is
+                            // the only other one. A leftover Airtel/card arm here would be a colour
+                            // for a channel the sheet cannot offer -- the residue that gets
+                            // re-enabled rather than rewritten, which is how this story happened.
+                            containerColor = if (paymentTrustMode == "CASH_SETTLEMENT") Slate800
+                                else if (selectedChannel == "MTN_MOMO") MtnYellow
+                                else SignalBlue,
                             contentColor = if (paymentTrustMode == "CASH_SETTLEMENT") Color.White else (if (selectedChannel == "MTN_MOMO") MtnDark else Color.White)
                         )
                     ) {
@@ -1095,13 +1097,15 @@ fun EscrowAndProofSheet(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = { onUpdateEscrowStatus("WORK_IN_PROGRESS") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
-                    ) {
-                        Text(text = "Begin Labor (Start Work in Progress)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    if (canClaimWorkProgress) {
+                        Button(
+                            onClick = { onUpdateEscrowStatus("WORK_IN_PROGRESS") },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
+                        ) {
+                            Text(text = "Begin Labor (Start Work in Progress)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
 
@@ -1129,19 +1133,25 @@ fun EscrowAndProofSheet(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    Button(
-                        onClick = { onUpdateEscrowStatus("WORK_IN_PROGRESS") },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
-                    ) {
-                        Text(text = "Begin Labor (Start Work in Progress)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    if (canClaimWorkProgress) {
+                        Button(
+                            onClick = { onUpdateEscrowStatus("WORK_IN_PROGRESS") },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
+                        ) {
+                            Text(text = "Begin Labor (Start Work in Progress)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
 
                 "WORK_IN_PROGRESS" -> {
-                    val canSubmitProof = afterPhoto.isNotBlank()
+                    // SEC-008: the gate reads the JOB ROW, not a local that could be set by tapping
+                    // a picture. Before this fix the local was assigned the literal "img_after_repair"
+                    // on tap, so this gate opened on a photo nobody took.
+                    val canSubmitProof = !job.afterPhotoUrl.isNullOrBlank()
 
+                    if (canClaimWorkProgress) {
                     Button(
                         onClick = {
                             if (canSubmitProof) {
@@ -1159,7 +1169,7 @@ fun EscrowAndProofSheet(
                         Icon(imageVector = Icons.Default.CameraAlt, contentDescription = "Camera")
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (canSubmitProof) "Submit Proof & Request Escrow Release" else "Upload 'After' Photo First",
+                            text = if (canSubmitProof) "Submit Proof & Request Escrow Release" else "Capture 'After' Photo First",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1167,12 +1177,13 @@ fun EscrowAndProofSheet(
 
                     if (!canSubmitProof) {
                         Text(
-                            text = "📷 Ground proof verification rule: At least 1 'After' photo is required before submitting.",
+                            text = "📷 Ground proof verification rule: at least 1 'after' photo must be filed by the assigned worker before proof can be submitted.",
                             fontSize = 11.sp,
                             color = AmberUrgent,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(top = 4.dp)
                         )
+                    }
                     }
                 }
 
@@ -1708,18 +1719,27 @@ fun EscrowAndProofSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         (1..5).forEach { star ->
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = "$star star",
-                                tint = if (star <= selectedStars) AmberUrgent else Slate300,
+                            // F-26.1: the star was 36dp -- below the 48dp floor this app states for
+                            // itself in `Accessibility.kt` and holds the panic button to -- and it
+                            // padded itself INSIDE the clickable, so the hit area was the glyph, not
+                            // the box. The clickable now sits on a 48dp box that contains the 36dp
+                            // glyph, so the target grows and the row looks the same.
+                            Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .minTouchTarget()
                                     .clickable(enabled = !isSubmittingRating) {
                                         selectedStars = star
                                         ratingError = ""
-                                    }
-                                    .padding(4.dp)
-                            )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = "$star star",
+                                    tint = if (star <= selectedStars) AmberUrgent else Slate300,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
                         }
                     }
 
@@ -1833,7 +1853,7 @@ fun EscrowStateMachineBar(currentStatus: String) {
 
                 Text(
                     text = label,
-                    fontSize = 9.sp,
+                    fontSize = 10.sp,
                     fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                     color = if (isActive) SignalBlue else (if (isPassed) IndustrialEmeraldDark else Slate500),
                     modifier = Modifier.padding(top = 2.dp)

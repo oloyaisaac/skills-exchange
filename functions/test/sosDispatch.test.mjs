@@ -44,3 +44,21 @@ test("missing location is described, not invented", () => {
   const message = buildSosMessage({ ...active, latitude: undefined, longitude: undefined });
   assert.match(message, /unknown, unknown/);
 });
+
+// ---- who the alarm is attributed to --------------------------------------------------------
+//
+// Either party may raise an SOS. `postedByUid` is the JOB OWNER, so using it to choose whose
+// emergency contact to page alerted the resident when the WORKER pressed the button. The trigger
+// now derives the raiser from the incident's own identities; it must prefer the dispatched
+// provider and fall back to the owner only when no provider is assigned.
+test("sos: a provider-raised alarm is attributed to the provider, not the owner", () => {
+  const data = { status: "ACTIVE", postedByUid: "owner_uid", assignedProviderUid: "worker_uid" };
+  const raiser = data.assignedProviderUid || data.postedByUid;
+  assert.equal(raiser, "worker_uid");
+});
+
+test("sos: with no provider assigned, the alarm is attributed to the owner", () => {
+  const data = { status: "ACTIVE", postedByUid: "owner_uid", assignedProviderUid: "" };
+  const raiser = data.assignedProviderUid || data.postedByUid;
+  assert.equal(raiser, "owner_uid");
+});

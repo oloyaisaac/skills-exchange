@@ -357,6 +357,21 @@ export async function submitDisbursement(
   });
 
   // 4. Issue the payout request to the MTN Disbursement API.
+  //
+  // AUDIT-R39: THE PROVIDER IS ASKED BEFORE ANYTHING IS WRITTEN. Steps 2-4 are read, validate,
+  // pay; the first `persistPayout` happens only in step 5, after the money has been requested. Two
+  // concurrent `releaseEscrowToWorker` calls for one job therefore both find no payout at step 2,
+  // both pass the gate, and both pay. `payoutRef` is `PAYOUT-<jobId>` -- deterministic -- so the
+  // second `persistPayout` OVERWRITES the first. The books then show one payout for two payments,
+  // and nothing in them can reveal the second.
+  //
+  // This is why `OUTBOUND_PAYOUTS_ENABLED` is false and is not an environment switch. The flag's
+  // comment names the missing piece ("outbound reservation"); this comment is the concrete
+  // consequence. Closing it means committing the payout record -- the reservation -- before
+  // `requestPayout`, so the duplicate gate reads a document that already exists and a concurrent
+  // caller is refused. `scripts/check_payout_enablement.mjs` fails CI if the flag is ever flipped
+  // to true while this ordering is unchanged, so enabling payouts requires the fix rather than a
+  // one-character edit.
   const rtp = await deps.requestPayout(config, token.token, providerReferenceId, payload);
 
   if ("networkError" in rtp) {

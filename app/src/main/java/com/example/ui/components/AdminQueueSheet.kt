@@ -260,7 +260,7 @@ private fun AdminVerificationRow(
                     Text("UID: ${userId.ifBlank { "—" }}", fontSize = 10.sp, color = Slate500)
                 }
                 Surface(shape = RoundedCornerShape(12.dp), color = AmberUrgentLight, border = BorderStroke(1.dp, AmberUrgent)) {
-                    Text(text = status.replace('_', ' '), fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, color = AmberUrgent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                    Text(text = status.replace('_', ' '), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = AmberUrgent, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                 }
             }
             AdminQueueStatusLine(label = "National ID (masked)", value = maskedNin.ifBlank { "Not on file" })

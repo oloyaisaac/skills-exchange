@@ -306,6 +306,43 @@ class WorkerCashoutSecurityTest {
         assertEquals(WithdrawalStatus.CANCELLED.value, db.walletWithdrawalDao().getWithdrawalById(id)!!.status)
     }
 
+    /**
+     * F-25.2: the "withdrawal moved under us" path returns a result, and above all it does not
+     * surface as a coroutine cancellation.
+     *
+     * The old code threw `java.util.concurrent.CancellationException` to force a rollback. That is
+     * the exception the coroutine machinery uses to unwind a scope, so callers did not see a failed
+     * cancellation -- they saw their own coroutine being cancelled, and the UI path had no result
+     * to show.
+     */
+    @Test
+    fun aWithdrawalThatMovedDuringCancellationReturnsInvalidStateRatherThanCancelling() = runBlocking {
+        credit(workerA, 100.0, "c1")
+        repository.requestWorkerCashoutInternal(60.0, momo, "k1", workerA)
+        val id = db.walletWithdrawalDao().getWithdrawalsForWorker(workerA).single().id
+
+        // Move the row out of PENDING behind the repository's back: the guarded UPDATE then matches
+        // zero rows, which is the race the throw used to signal.
+        db.walletWithdrawalDao().transitionStatus(
+            id = id,
+            fromStatus = WithdrawalStatus.PENDING.value,
+            toStatus = WithdrawalStatus.CANCELLED.value,
+            timestamp = System.currentTimeMillis()
+        )
+
+        val res = repository.cancelWorkerWithdrawalInternal(id, workerA)
+
+        assertTrue("a moved withdrawal is a state result, not a cancellation", res is WithdrawalCancelResult.InvalidState)
+        // Nothing was written. A RELEASE is only ever written by a successful cancellation, so the
+        // honest assertion is that there are none -- the earlier version of this line expected 1,
+        // which could only be true if the request path had already released the reservation it had
+        // just made. It never has: `requestWorkerCashoutInternal` writes one RESERVE and no RELEASE.
+        // The line was unreachable until the compile failure above it was fixed, so it had never
+        // run; it contradicted its own comment on the first execution.
+        assertEquals(0, db.walletLedgerDao().getWithdrawalEntries(id).count { it.entryType == "RELEASE" })
+        assertEquals(1, db.walletLedgerDao().getWithdrawalEntries(id).count { it.entryType == "RESERVE" })
+    }
+
     @Test
     fun cancellationDoesNotCreateCreditWithoutOneMatchingLocalReservation() = runBlocking {
         val id = "WD-server-mirror"

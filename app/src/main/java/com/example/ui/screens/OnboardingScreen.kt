@@ -35,13 +35,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.remote.AfricaTalkingService.OtpResponse
 import com.example.data.remote.AfricaTalkingService.VerificationResponse
-import com.example.ui.theme.*
-import com.example.R
 import com.example.ui.a11y.announcementLiveRegion
 import com.example.ui.a11y.sectionHeading
+import com.example.ui.theme.*
 import com.example.ui.viewmodel.SkillsExchangeViewModel
+import com.example.util.CrashSafeReporting
 import com.example.util.GoogleSignInHelper
 import com.example.util.LocationHelper
 
@@ -100,7 +101,8 @@ fun OnboardingScreen(
             LocationHelper.getCurrentLocation(
                 context = context,
                 onLocationReceived = { locResult ->
-                    selectedDistrict = locResult.neighborhoodName
+                    // R13-P2-01: only a resolved name may replace the user's choice.
+                    locResult.neighborhoodName?.let { selectedDistrict = it }
                 },
                 onError = {
                     // Keep the current selection; a GPS failure is not a district.
@@ -146,12 +148,12 @@ fun OnboardingScreen(
                     }
                     task.addOnFailureListener { e ->
                         isGoogleSigningIn = false
-                        Log.d(OnboardingAuthTag, "Google task FAILURE: ${e.message}")
+                        Log.d(OnboardingAuthTag, "Google task FAILURE: ${CrashSafeReporting.message(e)}")
                         viewModel.reportAuthError("Google sign-in failed. Please try again.")
                     }
                 } catch (e: Exception) {
                     isGoogleSigningIn = false
-                    Log.d(OnboardingAuthTag, "Google sign-in exception: ${e.message}")
+                    Log.d(OnboardingAuthTag, "Google sign-in exception: ${CrashSafeReporting.message(e)}")
                     viewModel.reportAuthError("Google sign-in error. Please try again.")
                 }
             }
@@ -169,7 +171,8 @@ fun OnboardingScreen(
             LocationHelper.getCurrentLocation(
                 context = context,
                 onLocationReceived = { locResult ->
-                    selectedDistrict = locResult.neighborhoodName
+                    // R13-P2-01: only a resolved name may replace the user's choice.
+                    locResult.neighborhoodName?.let { selectedDistrict = it }
                 },
                 onError = {
                     // Keep the current selection; a GPS failure is not a district.

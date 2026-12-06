@@ -76,7 +76,7 @@ fun FilterBar(
                 FilterChip(
                     selected = selectedCategory == null,
                     onClick = { onCategorySelect(null) },
-                    label = { Text("All Skills", fontSize = 9.5.sp, fontWeight = FontWeight.Bold) },
+                    label = { Text("All Skills", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
                     modifier = Modifier.height(24.dp),
                     shape = RoundedCornerShape(6.dp),
                     colors = FilterChipDefaults.filterChipColors(
@@ -99,7 +99,7 @@ fun FilterBar(
                     FilterChip(
                         selected = isSelected,
                         onClick = { onCategorySelect(if (isSelected) null else category) },
-                        label = { Text(category, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold) },
+                        label = { Text(category, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) },
                         modifier = Modifier.height(24.dp),
                         shape = RoundedCornerShape(6.dp),
                         colors = FilterChipDefaults.filterChipColors(
@@ -156,7 +156,7 @@ fun FilterBar(
                         ) {
                             Text(
                                 text = "${if (r % 1.0 == 0.0) r.toInt() else r} mi",
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                 color = if (isSelected) SignalBlueDark else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
@@ -188,7 +188,7 @@ fun FilterBar(
                         )
                         Text(
                             text = "Verified Only",
-                            fontSize = 9.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (onlyVerified) IndustrialEmeraldDark else MaterialTheme.colorScheme.onSurfaceVariant
                         )

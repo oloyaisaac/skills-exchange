@@ -85,11 +85,37 @@ test("every personal collection the client wrote is covered by the purge", () =>
     "guarantor_submissions",
     "guarantors",
     "notifications",
-    "disputes",
     "job_quotes",
+    // AUDIT-R22: the emergency log. Carries `postedByUid` plus latitude/longitude, and the raiser
+    // may not be the job owner -- so deleting the job never reached it.
+    "sosIncidents",
   ]) {
     assert.ok(collections.has(name), `${name} must be purged`);
   }
+});
+
+test("disputes are NOT in the deletion list, because a complaint outlives the account", () => {
+  // REM-037: this list used to carry `disputes` twice -- by `reportedBy` and by `reportedUserId` -- so
+  // deleting an account destroyed every complaint filed AGAINST it. A worker with complaints could close
+  // their account and take the complaints with them, and the arbitration history of a job vanished with
+  // whoever deleted first.
+  const disputeRules = QUERY_DELETIONS.filter((rule) => rule.collection === "disputes");
+  assert.deepEqual(
+    disputeRules,
+    [],
+    "a dispute is a record about the job and the other party, not only about the departing account"
+  );
+  assert.match(
+    ERASURE_STEPS.join(" "),
+    /Redact -- not delete -- disputes/,
+    "the published erasure checklist must describe the redaction step the code takes"
+  );
+});
+
+test("a SOS incident is purged by its raiser, not only by job ownership", () => {
+  const rule = QUERY_DELETIONS.find((r) => r.collection === "sosIncidents");
+  assert.ok(rule, "sosIncidents must be covered by the purge");
+  assert.equal(rule.field, "postedByUid", "the incident is keyed to whoever raised it");
 });
 
 test("the deletion callable refuses a stale session and keeps auth as the last step", () => {

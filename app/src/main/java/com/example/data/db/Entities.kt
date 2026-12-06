@@ -148,16 +148,42 @@ data class ServiceProviderEntity(
     var longitude: Double,
     var endorsementsCount: Int,
     // KYC & Verification Layer
-    var nationalIdNumber: String = "UG-8829104-B",
-    var idDocumentUrl: String = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=400&q=80",
-    var selfieVerificationUrl: String = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80",
-    var kycStatus: String = "APPROVED", // "UNVERIFIED", "PENDING_REVIEW", "APPROVED", "REJECTED"
+    //
+    // F-23.1: these three were demo-seed values sitting in the CONSTRUCTOR, the same defect N7 and
+    // F-3.1 already removed from `UserProfileEntity` and `momoNumber` — and this copy outlived that
+    // fix. All eight rows in `initialProviders` omit the field, so every seeded provider carried the
+    // same stranger's national ID and the same stock photographs as their "verified" documents.
+    //
+    // `kycStatus = "APPROVED"` was the worst of the three. `SkillsExchangeViewModel` gates provider
+    // discovery on exactly that value (`N3`), and `ProviderDetailSheet` renders "National ID
+    // Verified (<number>)" from the other one — so the placeholder was not cosmetic: it certified
+    // eight invented people as identity-verified, to any signed-in user, with a plausible NIN
+    // printed next to the badge. The real status is `UNVERIFIED`; approval comes from `worker_kyc`
+    // (`F-20.1`), never from a constructor default.
+    //
+    // Empty means "not provided", as everywhere else. Room does not record Kotlin defaults in the
+    // exported schema (`34.json` shows `default: None` for all four columns), so this changes no
+    // table and needs no migration.
+    var nationalIdNumber: String = "",
+    var idDocumentUrl: String = "",
+    var selfieVerificationUrl: String = "",
+    var kycStatus: String = "UNVERIFIED", // "UNVERIFIED", "PENDING_REVIEW", "APPROVED", "REJECTED"
     var isActivated: Boolean = false,
     // Mobile Money Wallet Schema
-    var momoNumber: String = "+256 772 198 420",
+    // N7: no default number. A real-looking constant here meant every row created without an
+    // explicit value carried the same stranger's MoMo number, and the payment sheet pre-fills from
+    // it. Empty means "not provided", which the UI can ask about; a constant means "wrong".
+    var momoNumber: String = "",
     var momoProvider: String = "MTN_MOMO", // "MTN_MOMO", "AIRTEL_MONEY"
-    /** Legacy REAL value, not proven synchronized with the ledger. Never authorize cashouts with it. */
-    var walletBalanceDisplay: Double = 185.0
+    /**
+     * Legacy REAL value, not proven synchronized with the ledger. Never authorize cashouts with it.
+     *
+     * F-23.1: defaulted to `185.0` — a demo balance. `UserProfileEntity`'s copy was fixed to zero
+     * under F-3.1 and this one was missed, so every seeded provider still carried a balance that
+     * reads as money on the one column the wallet screens treat as a balance. Zero is the only
+     * honest default; the ledger (`getWallet`) is the authority.
+     */
+    var walletBalanceDisplay: Double = 0.0
 )
 
 @Entity(
@@ -201,6 +227,21 @@ data class SkillEndorsementEntity(
 data class JobPostEntity(
     @PrimaryKey val id: String,
     var title: String,
+    /**
+     * D-2026-11-24-2: the point the customer pinned for this job, or null when none was captured.
+     *
+     * Nullable and defaulted so every existing row and every seeded fixture keeps compiling. The
+     * distinction that matters is null-versus-zero: (0, 0) is a real coordinate in the Gulf of Guinea,
+     * and the dispatcher's `resolveCentre` accepts it, so a 0.0 default would dispatch real workers to
+     * the wrong hemisphere rather than reporting NO_LOCATION.
+     *
+     * The matching engine has always read `jobs.latitude`/`jobs.longitude`; until now nothing in the
+     * app ever wrote them, so every job created here resolved to NO_LOCATION and automatic dispatch
+     * never ran. That failed quietly, because NO_LOCATION is also the correct answer for a job that
+     * genuinely has no location.
+     */
+    var latitude: Double? = null,
+    var longitude: Double? = null,
     var streetAddress: String = "",
     var apartmentSuite: String = "",
     var landmarkDirections: String = "",
@@ -274,7 +315,8 @@ data class JobPostEntity(
     var emergencyAddonReceiptUrl: String = "",
     var emergencyAddonStatus: String = "NONE", // "NONE", "PENDING", "APPROVED", "REJECTED"
     var paymentChannel: String = "MTN_MOMO", // "MTN_MOMO", "AIRTEL_MONEY", "CARD"
-    var momoPhoneNumber: String = "+256 772 198 420",
+    // N7: empty, not a constant. See UserProfileEntity.momoNumber.
+    var momoPhoneNumber: String = "",
     var escrowStatus: String = "QUOTE_PENDING", // "QUOTE_PENDING", "DEPOSIT_PROMPTED", "FUNDS_LOCKED_IN_ESCROW", "WORK_IN_PROGRESS", "PROOF_SUBMITTED", "RELEASED_TO_WORKER"
     // Real-World Operational Safeguards
     //
@@ -517,26 +559,45 @@ data class GuarantorEntity(
 )
 data class UserProfileEntity(
     @PrimaryKey val id: String = "user_default_me",
-    var phoneNumber: String = "+256 772 198 420",
-    var fullName: String = "Sarah Namukasa",
-    var district: String = "Sunnyside",
+    var phoneNumber: String = "",
+    // F-3.1: a demo person's name and district were the defaults here, so an account that had not
+    // finished onboarding presented as a real-looking identity. Empty is the honest value; the UI
+    // already falls back to initials and prompts for the district.
+    var fullName: String = "",
+    var district: String = "",
     var initialRole: String = "CLIENT", // "CLIENT" or "WORKER"
     var currentActiveMode: String = "CLIENT", // "CLIENT" or "WORKER"
     var workerKycStatus: String = "NOT_APPLIED", // "NOT_APPLIED", "UNVERIFIED", "PENDING_REVIEW", "CHANGES_REQUIRED", "APPROVED", "REJECTED", "SUSPENDED"
     var isWorkerActivated: Boolean = false,
     var trainingCompleted: Boolean = false,
-    var nationalIdNumber: String = "UG-8829104-B",
-    var primarySkill: String? = "Electrical",
-    var additionalSkillsCsv: String = "Plumbing,Home Repair",
+    // N7 follow-up (F-3.1): these were demo-seed values ("UG-8829104-B", "Electrical",
+    // "Plumbing,Home Repair") sitting in the CONSTRUCTOR. Both paths that build a real profile --
+    // `resolveAuthenticatedProfile` and `FirebaseService.toUserProfileEntity` -- omit them, so every
+    // newly created or restored account silently inherited a stranger's national ID and a
+    // prefabricated skill list. Nothing uploads `nationalIdNumber`, which is why this was never a
+    // data breach; it is still wrong, and a pre-filled NIN is the kind of field a later feature
+    // would trust. Empty means "not provided", exactly as N7 established for `momoNumber`.
+    var nationalIdNumber: String = "",
+    var primarySkill: String? = null,
+    var additionalSkillsCsv: String = "",
     // REG-004: empty = no photo uploaded yet (UI falls back to initials).
     var avatarUrl: String = "",
     // REG-003: optional worker backup contact; empty strings = not set.
     var backupContactName: String = "",
     var backupContactPhone: String = "",
-    var momoNumber: String = "+256 772 198 420",
+    // N7: no default number. A real-looking constant here meant every row created without an
+    // explicit value carried the same stranger's MoMo number, and the payment sheet pre-fills from
+    // it. Empty means "not provided", which the UI can ask about; a constant means "wrong".
+    var momoNumber: String = "",
     var momoProvider: String = "MTN_MOMO",
-    /** Legacy REAL value, not proven synchronized with the ledger. Never authorize cashouts with it. */
-    var walletBalanceDisplay: Double = 185.0,
+    /**
+     * Legacy REAL value, not proven synchronized with the ledger. Never authorize cashouts with it.
+     *
+     * F-3.1: the default was `185.0`, a demo balance that every new account inherited. It reads as
+     * money and is not money, so it now starts at zero. The ledger (`getWallet`) is the only
+     * authority for a balance and was always the only thing the cashout path consulted.
+     */
+    var walletBalanceDisplay: Double = 0.0,
     var latitude: Double? = null,
     var longitude: Double? = null,
     var address: String? = null,

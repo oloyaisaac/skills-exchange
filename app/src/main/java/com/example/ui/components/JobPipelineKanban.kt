@@ -29,6 +29,7 @@ import com.example.data.db.JobPostEntity
 import com.example.data.db.JobStatus
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
+import com.example.util.JobStatusVocabulary
 
 @Composable
 fun JobPipelineKanban(
@@ -40,6 +41,9 @@ fun JobPipelineKanban(
     onOpenQuoteComparison: (JobPostEntity) -> Unit = {},
     onCancelTask: (JobPostEntity, String) -> Unit = { _, _ -> },
     onNavigateToSite: (JobPostEntity) -> Unit = { },
+    /** TASK-005: a rejected transition is surfaced here; null means nothing to report. */
+    transitionError: ErrorState? = null,
+    onDismissTransitionError: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -64,6 +68,24 @@ fun JobPipelineKanban(
             .fillMaxWidth()
             .background(Slate50)
     ) {
+        // TASK-005: previously a rejected status change was invisible — the boundary returned
+        // false, the ViewModel returned silently, and the pipeline looked like it ignored the tap.
+        if (transitionError != null) {
+            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                InlineErrorBanner(
+                    state = transitionError,
+                    modifier = Modifier.padding(end = 28.dp)
+                )
+                Text(
+                    text = "Dismiss",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .clickable { onDismissTransitionError() }
+                )
+            }
+        }
         // Pipeline Stage Tab Header
         ScrollableTabRow(
             selectedTabIndex = statuses.indexOf(selectedTabStatus).coerceAtLeast(0),
@@ -107,7 +129,16 @@ fun JobPipelineKanban(
         }
 
         // Job List for Selected Status Pipeline
-        val filteredJobs = jobs.filter { it.status.equals(selectedTabStatus, ignoreCase = true) }
+        // N4: group by the canonical status and compare LABELS, not raw stored strings.
+        //
+        // This used to be `it.status.equals(selectedTabStatus, ignoreCase = true)`, comparing a
+        // stored value against a display label. A row stored as "POSTED" therefore never appeared
+        // in the "Requested" column, and the canonical values ("ACCEPTED", "IN_PROGRESS",
+        // "COMPLETED") matched none of the five "In Progress" / "Review" columns either. Jobs were
+        // invisible even when they existed, on top of every transition being refused.
+        val filteredJobs = jobs.filter {
+            JobStatusVocabulary.displayLabel(it.status).equals(selectedTabStatus, ignoreCase = true)
+        }
 
         if (filteredJobs.isEmpty()) {
             Box(
@@ -204,7 +235,7 @@ fun JobPipelineCard(
                     ) {
                         Text(
                             text = job.category.uppercase(),
-                            fontSize = 9.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.5.sp,
                             color = Slate700,
@@ -220,7 +251,7 @@ fun JobPipelineCard(
                         ) {
                             Text(
                                 text = "🛠️ LABOR ONLY",
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFF1D4ED8),
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -245,7 +276,7 @@ fun JobPipelineCard(
                 ) {
                     Text(
                         text = escrowBadgeText,
-                        fontSize = 9.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = escrowBadgeFg,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -438,15 +469,34 @@ fun JobPipelineCard(
                     Text(text = "MoMo Escrow", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
 
-                val nextStatus = when (job.status) {
-                    "Requested" -> "Accepted"
-                    "Accepted" -> "In Progress"
-                    "In Progress" -> "Review"
-                    "Review" -> "Completed"
+                // N4: offer only a move the secured boundary will actually authorise.
+                //
+                // The previous mapping walked the five board labels (Requested -> Accepted ->
+                // In Progress -> Review -> Completed) and sent them to transitionJobStatus. Three
+                // things were wrong with that at once: the labels are not JobStatus values so
+                // fromValue() returned null; the state machine has no direct POSTED -> ACCEPTED or
+                // ACCEPTED -> IN_PROGRESS edge; and IN_PROGRESS -> COMPLETED is the assigned
+                // worker's action, which the resident can never perform (see
+                // JobStatusAuthorizationSecurityTest, TEST "authorization rejects a transition the
+                // state machine considers legal"). Every one of those taps failed.
+                //
+                // The resident's real, authorised move is acceptance while the job is still being
+                // set up. Work progress and completion belong to the worker and the escrow flow, so
+                // the button is simply not offered for them rather than failing when pressed.
+                // Each tap advances exactly ONE legal edge. The board's five columns collapse a
+                // twelve-state machine, so a single "Requested -> Accepted" jump is not an edge at
+                // all and is refused by the state machine. The owner's real path is
+                // POSTED -> QUOTING -> WORKER_SELECTED -> ACCEPTED, so the button walks it one step
+                // at a time and every step is one the owner is authorised to make.
+                val canonicalStatus = JobStatusVocabulary.canonical(job.status)
+                val nextStatus: String? = when (canonicalStatus) {
+                    JobStatus.DRAFT, JobStatus.POSTED -> JobStatus.QUOTING.value
+                    JobStatus.QUOTING -> JobStatus.WORKER_SELECTED.value
+                    JobStatus.WORKER_SELECTED -> JobStatus.ACCEPTED.value
                     else -> null
                 }
 
-                if (job.status == "Requested") {
+                if (canonicalStatus == JobStatus.POSTED || canonicalStatus == JobStatus.QUOTING) {
                     OutlinedButton(
                         onClick = onOpenQuoteComparison,
                         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -490,13 +540,13 @@ fun JobPipelineCard(
             // AUDIT-C-CANCEL: client self-service cancellation. The button is a visibility
             // affordance only — the repository's secured transitionJobStatus boundary still
             // decides authentication, ownership, cancellable-state legality, and audit.
-            val isCancellableStatus = job.status in setOf(
-                "DRAFT", "POSTED", "QUOTING", "WORKER_SELECTED", "ACCEPTED",
-                "Requested", "Accepted",
-                "WORKER_EN_ROUTE", "ARRIVED", "IN_PROGRESS", "DISPUTED"
-            )
-            val isTerminalStatus = job.status == "CANCELLED" || job.status == "Completed" ||
-                job.status == "PAYMENT_RELEASED" || job.status == "EXPIRED"
+            // N4: decide this from the canonical status. The old list mixed both vocabularies and
+            // still missed values, so a row stored as "POSTED" was not offered a Cancel button.
+            val isCancellableStatus = JobStatusVocabulary.canonical(job.status)?.let { status ->
+                status != JobStatus.CANCELLED && status != JobStatus.COMPLETED &&
+                    status != JobStatus.PAYMENT_RELEASED && status != JobStatus.EXPIRED
+            } ?: false
+            val isTerminalStatus = !isCancellableStatus
             if (isCancellableStatus && !isTerminalStatus) {
                 OutlinedButton(
                     onClick = { isCancelDialogOpen = true },
@@ -677,15 +727,15 @@ fun QuoteComparisonSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column {
-                                    Text("Rate", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
-                                    Text(if (usableAmount) "UGX ${java.math.BigDecimal.valueOf(displayedTerms.rate).stripTrailingZeros().toPlainString()}/hr" else "Needs review", fontSize = 12.sp, color = Slate800)
+                                    Text("Rate", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
+                                    Text(if (usableAmount) "UGX ${com.example.util.Money.legacyMajorUnitsText(displayedTerms.rate) ?: "—"}/hr" else "Needs review", fontSize = 12.sp, color = Slate800)
                                 }
                                 Column {
-                                    Text("Hours", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
+                                    Text("Hours", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
                                     Text(if (usableAmount) "${displayedTerms.hours}hrs" else "Needs review", fontSize = 12.sp, color = Slate800)
                                 }
                                 Column {
-                                    Text("Total", fontSize = 9.sp, color = Slate500, fontWeight = FontWeight.Bold)
+                                    Text("Total", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
                                     val totalLabel = if (!usableAmount)
                                         "Amount needs review — request a new quote"
                                     else com.example.util.Money.formatUgx(displayedTerms.totalMinor)

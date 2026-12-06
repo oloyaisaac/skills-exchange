@@ -108,6 +108,7 @@ import {
   authorizeWebhook,
   loadWebhookSecrets,
   evaluateWebhookRate,
+  webhookRejectionStatus,
 } from "./webhookAuth";
 import type { WebhookRateRecord } from "./webhookAuth";
 import {
@@ -122,8 +123,18 @@ import {
 import { loadSmsConfig, createSmsSender } from "./sms";
 import type { SmsTransport } from "./sms";
 import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
-import { hasAdminClaim } from "./admin";
+import { buildCollectionSettlementPush } from "./collectionStatusPush";
+import {
+  SOS_RATE_COLLECTION,
+  buildSosAuditEntry,
+  evaluateSosRate,
+  isDuplicateSos,
+  planAdminSosTransition,
+} from "./sosAbuse";
+import { hasAdminClaim, buildAdminAuditRecord, evaluateAdminAccess } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
+import { isTokenRevoked, REVOKED_MESSAGE } from "./sessionRevocation";
+import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
 import { decideEscrowRelease } from "./escrowRelease";
 import {
   earningEntry,
@@ -147,6 +158,7 @@ import {
   categoryById,
   planRetentionSweep,
   retentionReportLine,
+  groupCandidatesById,
   summariseRetention,
 } from "./retention";
 import {
@@ -157,6 +169,7 @@ import {
 } from "./pii";
 import {
   SUBMISSION_WINDOW_MS,
+  LEGACY_GUARANTOR_SCAN_LIMIT,
   describeRejections,
   normaliseName,
   phoneKey,
@@ -172,13 +185,19 @@ import {
   triageMessage,
 } from "./reports";
 import type { ReportRecord, ReportStatus } from "./reports";
-import { applyRating, ratingDocumentId, reviewRating } from "./ratingsCore";
+import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
 import { decideRefund, buildRefundPayload } from "./refund";
 import { decideRefundStatus, applyRefundToEscrow } from "./refundStatus";
 import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable } from "./runtime";
 import { withAppCheck } from "./appCheck";
 import { withProviderRetry } from "./providerRetry";
+import {
+  buildJobSmsMessage,
+  jobDistrict,
+  selectSmsRecipients,
+  type ProviderDirectoryRow,
+} from "./jobAlertDispatch";
 import {
   isValidPin,
   newSalt,
@@ -189,6 +208,7 @@ import {
   applyAttempt,
   refusalMessage,
 } from "./doorstepPin";
+import { redactDisputeForDeletion } from "./disputeRetention.js";
 import {
   FRESH_AUTH_WINDOW_SECONDS,
   ASSIGNED_JOB_FIELD,
@@ -216,6 +236,24 @@ import {
   normaliseSearchInput,
   parseGroundedPlaces,
 } from "./places";
+import {
+  AVAILABILITY_DEFAULTS,
+  availabilityBlocker,
+  buildAvailablePatch,
+  buildLocationPatch,
+  failureEffect,
+  validatePublish,
+  LOCATION_FIELD_NAMES,
+  type LocationFailure,
+} from "./matching/availability";
+import { MAX_CELLS } from "./matching/geohash";
+import { runDispatchTick, type DispatchPorts } from "./matching/dispatchRunner";
+import { attemptDocumentId, toEpochMs, type AttemptDocument } from "./matching/persistence";
+import { deserializeDispatchState } from "./matching/persistence";
+import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
+import { decideDecline } from "./matching/decline";
+import { buildOpportunityNotice, shouldNotifyWorker } from "./matching/opportunity";
+import { resolveConfig, type DispatchConfig, type DispatchOutcome } from "./matching/dispatch";
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -569,6 +607,33 @@ function buildConfirmationDeps(): ConfirmationDeps {
 }
 
 /**
+ * REM-061: push the payer when a collection settles.
+ *
+ * Never throws. The payment already succeeded and the escrow is already locked; a delivery failure is
+ * a notification the person did not get, not a payment that did not happen, and turning it into an
+ * error would make a caller retry a confirmation that already completed.
+ *
+ * `sendUserPush` is reused rather than a second FCM sender: it already deletes tokens FCM reports as
+ * unregistered, which is the cleanup every sender otherwise forgets.
+ */
+async function sendCollectionSettlementPush(input: {
+  status: string;
+  transactionRef: string;
+  payerUid: unknown;
+  jobId: unknown;
+}): Promise<void> {
+  const payerUid = typeof input.payerUid === "string" ? input.payerUid : "";
+  if (!payerUid) return;
+  const content = buildCollectionSettlementPush(input);
+  if (!content) return;
+  try {
+    await sendUserPush(payerUid, content.title, content.body, content.data);
+  } catch (error) {
+    console.error("Collection settlement push failed", scrubForLog((error as Error).message));
+  }
+}
+
+/**
  * PAY-002: trusted payment-status query.
  *
  * Callable-only (authenticated). The caller may pass just the transaction reference
@@ -620,6 +685,22 @@ export const getMoMoCollectionStatus = functions.runWith(callable()).https.onCal
     );
   }
 
+  // REM-061: the payer learns the payment settled without watching a spinner.
+  //
+  // Sent from both settling paths -- this callable and the MTN webhook -- through one helper, because
+  // a push wired into only one of them is a push that never arrives when the provider happens to call
+  // back first. Idempotency is left to the status itself: `sendCollectionSettlementPush` only fires on
+  // a terminal state, and the record is terminal exactly once.
+  await sendCollectionSettlementPush({
+    status: outcome.status,
+    transactionRef: outcome.transactionRef,
+    // `authorizeStatusQuery` has already refused a null record, but TypeScript cannot see through
+    // that; reading it defensively keeps the push from being the thing that throws after a payment
+    // succeeded.
+    payerUid: stored?.clientUid,
+    jobId: stored?.jobId,
+  });
+
   return {
     status: outcome.status,
     transactionRef: outcome.transactionRef,
@@ -644,6 +725,8 @@ export const getMoMoCollectionStatus = functions.runWith(callable()).https.onCal
 const WALLET_ENTRIES = "wallet_entries";
 const WALLETS = "wallets";
 const WITHDRAWALS = "wallet_withdrawals";
+/** AUDIT-R23: one document per account, holding when that account last revoked its sessions. */
+const REVOCATION_COLLECTION = "session_revocations";
 
 interface WalletDoc {
   uid?: string;
@@ -827,12 +910,20 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
  * R08-P2-01: the release DISBURSES. The provider is asked before the job is marked released, so a
  * provider failure leaves the escrow funded instead of reporting a payment that never happened.
  */
-async function performEscrowRelease(
+  async function performEscrowRelease(
   jobId: string,
   workerId: string,
   callerUid: string,
-  provider?: string
+  provider?: string,
+  callerAuthTime?: unknown
 ): Promise<{ success: true; payoutRef: string; message: string } | { success: true; alreadyReleased: true; payoutRef: string; message: string }> {
+  // AUDIT-R32: the revocation check belongs here, not in the caller.
+  //
+  // R23 put `assertSessionNotRevoked(context)` in `releaseEscrowToWorker`'s handler, but
+  // `createMoMoPayout` is a documented alias that calls THIS function directly -- so a revoked
+  // session could still move money through the alias. Enforcement on a shared money core has to live
+  // in the core, or every alias is a bypass that looks like a wrapper.
+  await assertUidSessionNotRevoked(callerUid, callerAuthTime);
   // SEC-004: Verify job ownership - only job owner can release escrow
   const jobDoc = await db.collection("jobs").doc(jobId).get();
   if (!jobDoc.exists) {
@@ -860,11 +951,9 @@ async function performEscrowRelease(
     );
   }
 
-  // REM-026: the amount and wallet are read server-side; the policy is shared with the tests.
+// REM-026: the amount and wallet are read server-side; the policy is shared with the tests.
   const workerDoc = await db.collection("users").doc(workerId).get();
-  const workerMomoNumber = String(
-    workerDoc.get("momoNumber") || workerDoc.get("phone") || ""
-  ).trim();
+  const workerMomoNumber = readWorkerMsisdn(workerDoc);
   const decision = decideEscrowRelease(jobData, workerId, workerMomoNumber);
   if (decision.kind === "ALREADY_RELEASED") {
     return {
@@ -967,6 +1056,9 @@ export const releaseEscrowToWorker = functions.runWith(providerCallable()).https
       "Authentication required to release escrow."
     );
   }
+  // AUDIT-R23/R32: money movement is exactly what a stolen, still-valid token would be used for.
+  // The check lives in `performEscrowRelease` (below), not here: it was in this handler, so the
+  // `createMoMoPayout` alias -- which calls the same core -- silently skipped it.
   // REM-026: the client supplies only identifiers; amount and wallet are server-derived.
   const { jobId, workerId, provider } = data || {};
   if (!jobId || !workerId) {
@@ -975,7 +1067,7 @@ export const releaseEscrowToWorker = functions.runWith(providerCallable()).https
       "Missing required parameters: jobId, workerId."
     );
   }
-  return performEscrowRelease(jobId, workerId, context.auth.uid, provider);
+  return performEscrowRelease(jobId, workerId, context.auth.uid, provider, callerAuthTime(context));
 });
 
 // =====================================================================================
@@ -1112,7 +1204,8 @@ export const getWallet = functions.runWith(callable()).https.onCall(async (data,
   const balanceUgx = wallet.balanceUgx;
 
   const userSnap = await db.collection("users").doc(uid).get();
-  const storedMsisdn = String(userSnap.get("momoNumber") || userSnap.get("phone") || "").trim();
+  // AUDIT-R19: the client writes `phoneNumber`; `momoNumber`/`phone` are legacy fallbacks only.
+  const storedMsisdn = readWorkerMsisdn(userSnap);
 
   return {
     balanceUgx,
@@ -1146,6 +1239,8 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Authentication required to withdraw.");
   }
+  // AUDIT-R23: a withdrawal is the highest-value action a stolen session could take.
+  await assertSessionNotRevoked(context);
   const uid = context.auth.uid;
   const { amountUgx, requestId } = data || {};
   if (typeof requestId !== "string" || requestId.trim().length < 8) {
@@ -1165,7 +1260,7 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
       ? changedAtRaw.toMillis()
       : null;
   const destination = decideCashoutDestination({
-    storedMsisdn: userSnap.get("momoNumber") || userSnap.get("phone"),
+    storedMsisdn: readWorkerMsisdn(userSnap),
     verified: userSnap.get("phoneVerified") === true || userSnap.get("momoNumberVerified") === true,
     lastChangedAt: changedAt,
     now: Date.now(),
@@ -1553,11 +1648,28 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
   if (!jobId) return;
   const refundedThisTime = Math.round(Number(refund.amount) || 0);
 
+  // R15c: this was `.limit(20)` with no `orderBy`, and the truncation is not cosmetic. `previouslyRefunded`
+  // is the sum of every OTHER settled refund on this job, and it is subtracted from the escrow to decide
+  // what remains payable. Stopping at 20 rows UNDER-counts the money already returned and therefore
+  // OVER-states the escrow: twenty-one refunds leaves 1500 payable where 1100 is right, and thirty
+  // leaves 3500 where 500 is right. Over-stated escrow is money a worker can be paid twice.
+  //
+  // A cap remains, because an unbounded read is its own hazard, but it is now high enough to be a
+  // backstop rather than an accounting limit, and exceeding it is a REFUSAL: refunding against an
+  // escrow whose history could not be fully read is exactly the case where guessing is worst.
+  const MAX_REFUND_HISTORY = 500;
   const previousSnap = await db.collection("refunds")
     .where("jobId", "==", jobId)
     .where("status", "==", "SUCCESS")
-    .limit(20)
+    .orderBy("createdAt", "asc")
+    .limit(MAX_REFUND_HISTORY)
     .get();
+  if (previousSnap.size >= MAX_REFUND_HISTORY) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "This job has too many refunds to reconcile automatically. Flag it for manual reconciliation.",
+    );
+  }
   const previouslyRefunded = previousSnap.docs
     .filter((doc) => doc.id !== refundRef)
     .reduce((total, doc) => total + (Math.round(Number(doc.get("amount")) || 0)), 0);
@@ -1716,20 +1828,24 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
         docs: candidates.map((candidate) => ({ id: candidate.id, data: candidate.data })),
         maxActions: RETENTION_BATCH_SIZE,
       });
-      const refs = new Map(candidates.map((candidate) => [candidate.id, candidate.ref]));
-
+      // AUDIT-R28: a plan carries bare Firestore document ids, which are only unique WITHIN a
+      // collection. `chat_messages` is swept as a collection group (`messages` under every job),
+      // where the map keyed by `doc.id` could resolve a planned id to a DIFFERENT document's ref --
+      // anonymising, or purging, a message that the plan never selected. Resolve by matching every
+      // candidate with that id instead of guessing, since each was individually decided as due.
+      const byId = groupCandidatesById(candidates);
       for (const id of plan.purgeIds) {
-        const ref = refs.get(id);
-        if (!ref) continue;
-        await ref.delete();
-        entry.purged += 1;
+        for (const ref of byId.get(id) ?? []) {
+          await ref.delete();
+          entry.purged += 1;
+        }
       }
       const patch = anonymisePatch(category.id);
       for (const id of plan.anonymiseIds) {
-        const ref = refs.get(id);
-        if (!ref) continue;
-        await ref.set(patch, { merge: true });
-        entry.anonymised += 1;
+        for (const ref of byId.get(id) ?? []) {
+          await ref.set(patch, { merge: true });
+          entry.anonymised += 1;
+        }
       }
       entry.retained = plan.retained;
       entry.undated = plan.undatedIds.length;
@@ -1823,8 +1939,8 @@ export const processMoMoWebhook = functions.https.onRequest(
       now: Date.now(),
     });
     if (!auth.ok) {
-      const status = auth.reason === "not_configured" ? 503 : auth.reason === "stale_timestamp" ? 408 : 401;
-      res.status(status).send({ error: "Unauthorized webhook.", code: auth.reason });
+      // SEC-002: the mapping is a tested function, not an inline ternary. See webhookAuth.ts.
+      res.status(webhookRejectionStatus(auth.reason)).send({ error: "Unauthorized webhook.", code: auth.reason });
       return;
     }
 
@@ -1870,6 +1986,18 @@ export const processMoMoWebhook = functions.https.onRequest(
       return;
     }
 
+    // REM-061: the other half of the settlement push. MTN calls back before the client's poll
+    // notices, and this is the path where a payer who closed the app would otherwise never be told.
+    // Sent before the response so a slow FCM call cannot outlive the provider's timeout window; the
+    // helper never throws, so a delivery problem cannot turn a settled payment into a 502 that makes
+    // MTN retry it.
+    await sendCollectionSettlementPush({
+      status: outcome.status,
+      transactionRef: outcome.transactionRef,
+      payerUid: stored?.clientUid,
+      jobId: stored?.jobId,
+    });
+
     res.status(200).send({
       status: outcome.status,
       transactionRef: outcome.transactionRef,
@@ -1893,41 +2021,77 @@ export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRIC
     const job = snapshot.data();
     if (!job) return;
 
-    const district = job.district || "Sunnyside";
-    const jobTitle = job.title || "Urgent Home Repair";
-    const budget = job.budget || 0;
+    // N10: the previous query filtered on `kycStatus == "APPROVED"`, a field that
+    // `syncProviderToFirestore` never writes, so it silently matched nothing on every job and this
+    // trigger had never once delivered an alert. It then read `momoNumber`, which is also never
+    // written, and rendered the amount in dollars for a UGX platform. See jobAlertDispatch.ts.
+    const district = jobDistrict(job);
 
-    // Query verified providers in same district with APPROVED KYC
-    const providersSnapshot = await db
-      .collection("providers")
+    // Query providers in the same district. Activation, not the unwritten kycStatus, is the gate.
+    //
+    // The `where` cannot carry the comparison any more: a provider's `neighborhood` comes from the
+    // Android geocoder ("Nakawa District") while a job's `district` comes from a picker list
+    // ("Nakawa"), so an exact-equality query matched no rows for ANY job. Both spellings are queried
+    // and `selectSmsRecipients` decides with `isSameDistrict`, which folds the case, padding and
+    // " District" suffix that actually vary. The equality form is kept first so the common case
+    // still uses the index; the second read is bounded and only buys the cases it exists for.
+    const providersRef = db.collection("providers");
+    const exactSnapshot = await providersRef
       .where("neighborhood", "==", district)
-      .where("kycStatus", "==", "APPROVED")
-      .limit(10)
+      .limit(50)
       .get();
+    const suffixedSnapshot = district.toLowerCase().endsWith("district")
+      ? { docs: [] as typeof exactSnapshot.docs }
+      : await providersRef.where("neighborhood", "==", `${district} District`).limit(50).get();
 
-    const recipientPhones: string[] = [];
-    providersSnapshot.forEach((doc) => {
-      const data = doc.data();
-      if (data.momoNumber) {
-        recipientPhones.push(data.momoNumber);
-      }
-    });
+    const seenIds = new Set<string>();
+    const directory: ProviderDirectoryRow[] = [];
+    for (const doc of [...exactSnapshot.docs, ...suffixedSnapshot.docs]) {
+      if (seenIds.has(doc.id)) continue;
+      seenIds.add(doc.id);
+      directory.push(doc.data() as ProviderDirectoryRow);
+    }
+    const { topics, phones } = selectSmsRecipients(job, directory);
 
-    // Send SMS alerts via Africa's Talking API abstraction
-    for (const phone of recipientPhones) {
-      await sendSmsAlert(
-        phone,
-        `[SkillsExchange Alert] New ${district} Job: '${jobTitle}' ($${budget}). Open app or reply YES to bid.`
-      );
+    const message = buildJobSmsMessage(job);
+    let delivered = 0;
+
+    // Per-provider numbers: only from an explicit opt-in field, never the payout number, so a MoMo
+    // account is not silently repurposed as an SMS marketing list.
+    for (const phone of phones) {
+      if (await sendSmsAlert(phone, message)) delivered += 1;
     }
 
-    console.log(`Dispatched SMS job alerts to ${recipientPhones.length} verified offline workers in ${district}.`);
+    // MATCH-009: the district FCM topic broadcast that used to live here is REMOVED.
+    //
+    // It sent "New job near you" to every subscriber in a district, with no radius, no ranking, no
+    // acceptance window and no record of who was contacted. MATCH-007 replaces it with a dispatch
+    // that contacts a ranked group of three inside a radius and records them. Keeping both would
+    // mean a worker receives two alerts for one job and cannot tell which one is the real
+    // opportunity -- "only one notification path exists per job" is an acceptance criterion, not a
+    // preference.
+    //
+    // SMS stays, deliberately, and is the reason `topics` is now unused for delivery: it reaches the
+    // cheap 2G handsets this market runs on, which FCM cannot. It is a different CHANNEL for the
+    // same one alert, not a second path -- and `selectJobPhoneRecipients` still bounds it by
+    // district and by explicit opt-in. A worker on both simply gets the message twice in two media,
+    // which is why the SMS body says nothing the push does not.
+    void topics;
+
+    if (delivered === 0) {
+      // N10: this used to log "dispatched to 0 workers", which read like success. Nobody was
+      // reached, so say that plainly instead of reporting a delivery that did not happen.
+      console.warn(`No worker could be alerted for the new job in ${district} (no opt-in phone).`);
+      return;
+    }
+
+    console.log(`Sent new-job SMS for ${district} to ${delivered} number(s). FCM opportunities are dispatched by the matching sweep.`);
   });
 
 /**
  * MODULE 4: AFRICA'S TALKING / TWILIO SMS INTEGRATION UTILITY
  */
-const smsTransport: SmsTransport = async (url, body, headers) => {
+const defaultSmsTransport: SmsTransport = async (url, body, headers) => {
   const response = await axios.post(url, body, {
     headers,
     timeout: 15000,
@@ -1935,6 +2099,25 @@ const smsTransport: SmsTransport = async (url, body, headers) => {
   });
   return { status: response.status, data: response.data };
 };
+
+/**
+ * REM-034: the seam between the SOS trigger and the SMS provider.
+ *
+ * `onSosIncidentCreated` decides whether to page a human and then must report what actually
+ * happened. That decision is untestable while the only transport is a module-level const that dials
+ * Africa's Talking: the Firestore emulator can run the trigger, but it cannot make a real provider
+ * fail on request, so the `FAILED` branch had no test and the story stayed pending on it.
+ *
+ * The seam is a single ASSIGNMENT rather than an injection through every caller, because the
+ * transport is read at send time and the trigger has no construction point of its own. Tests set it
+ * and restore it in `afterEach`; production never touches it, so the default is the real dialer.
+ */
+let smsTransport: SmsTransport = defaultSmsTransport;
+
+/** Test-only override for the SMS transport. Pass `null` to restore the real dialer. */
+export function setSmsTransportForTests(transport: SmsTransport | null): void {
+  smsTransport = transport ?? defaultSmsTransport;
+}
 
 /**
  * REM-034: deliver a real SMS. Returns false — and never claims delivery — when the provider is
@@ -1961,17 +2144,110 @@ async function sendSmsAlert(phoneNumber: string, message: string): Promise<boole
  * raised, and push to the dispatch topic. Delivery is attempted once per incident; the outcome is
  * recorded on the incident so the admin queue can see what actually happened.
  */
-export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRICA_TALKING_SECRETS }).firestore
-  .document("sosIncidents/{incidentId}")
-  .onCreate(async (snapshot) => {
+/**
+ * REM-034: the dispatch body, exported so the trigger and its tests share one implementation.
+ *
+ * A Firestore `onCreate` handler is not directly invocable in a unit test: it takes a
+ * DocumentSnapshot delivered by the runtime, and `firebase-functions-test`'s wrapper fails on a
+ * plain DocumentReference ("Cannot read properties of undefined (reading 'eventType')"). Rather
+ * than synthesise a snapshot shape the runtime does not use — which would test the fixture, not
+ * the trigger — the logic lives here behind a tiny interface, and the trigger below is a
+ * one-statement adapter. The test calls `dispatchSosIncident` with a real emulator document.
+ */
+export interface SosIncidentRef {
+  id: string;
+  data(): Record<string, unknown> | undefined;
+  set(value: Record<string, unknown>, options?: { merge?: boolean } | unknown): Promise<unknown>;
+}
+
+export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<void> {
     const data = (snapshot.data() || {}) as Record<string, unknown>;
     if (!planSosDispatch(data).shouldDispatch) return;
 
-    const ownerId = String(data.postedByUid);
-    const profile = await db.collection("users").doc(ownerId).get();
+    // REM-038: THROTTLE AND DEDUPLICATE BEFORE ANY DELIVERY.
+    //
+    // Every check below this line costs money and pages a human. The order matters: the rate check is
+    // a read and a write on one document, the duplicate check is a read, and only then does an SMS
+    // leave the platform. Doing it the other way round -- alert first, decide afterwards -- is how
+    // the desk learns to ignore the alerts.
+    const raiserUidForLimits = String(data.assignedProviderUid || data.postedByUid || "");
+    const now = Date.now();
+    if (raiserUidForLimits) {
+      const rateRef = db
+        .collection("users")
+        .doc(raiserUidForLimits)
+        .collection(SOS_RATE_COLLECTION)
+        .doc("sos");
+      const rateRecord = (await rateRef.get()).data() as { windowStart?: number; count?: number } | undefined;
+      const rate = evaluateSosRate(rateRecord, now);
+      if (!rate.allowed) {
+        // Recorded on the incident so the admin queue can tell a throttled raise from a quiet one,
+        // and so the person who pressed the button is not left believing help is coming.
+        await snapshot.set(
+          { dispatch: { suppressed: "THROTTLED", attemptedAt: now, status: "SUPPRESSED" } },
+          { merge: true }
+        );
+        return;
+      }
+      await rateRef.set(rate.next, { merge: true });
+    }
+
+    // The duplicate check reads the incident that this one would repeat. It is keyed by job, not by
+    // raiser, because the client's document id is `sos_<jobId>`: a retry from a second device lands
+    // on the same id and would otherwise re-page the desk.
+    const jobIdForDedup = String(data.jobId || "");
+    if (jobIdForDedup) {
+      const siblings = await db
+        .collection("sosIncidents")
+        .where("jobId", "==", jobIdForDedup)
+        .where("status", "==", "ACTIVE")
+        .limit(5)
+        .get();
+      const earlier = siblings.docs
+        .filter((doc) => doc.id !== snapshot.id)
+        .map((doc) => doc.data() as { jobId?: unknown; status?: unknown; raisedAt?: unknown })
+        .find((candidate) => isDuplicateSos(candidate, { jobId: jobIdForDedup, now }).duplicate);
+      if (earlier) {
+        await snapshot.set(
+          { dispatch: { suppressed: "DUPLICATE", attemptedAt: now, status: "SUPPRESSED" } },
+          { merge: true }
+        );
+        return;
+      }
+    }
+
+    // WHO RAISED THIS?
+    //
+    // `postedByUid` is the JOB OWNER. Either party may raise an SOS (see `isSosRaiseAuthorized`),
+    // so using it to pick whose emergency contact to alert meant a WORKER's alarm paged the
+    // resident's contact -- and the worker is the likeliest person to press the button.
+    //
+    // The raiser is not stored on the incident (a client-column change would need a Room migration
+    // and a hand-written schema), but it is derivable: `firestore.rules` only accepts a create from
+    // a participant of the job, and the incident carries both identities (`postedByUid` and
+    // `assignedProviderUid`). If the provider was dispatched, the alarm is most plausibly theirs;
+    // otherwise it is the owner's. Attribution is therefore explicit and logged rather than silently
+    // assumed, and it is only used to choose which EMERGENCY CONTACT to alert -- never an
+    // authorization decision, which stays with `getSosQueue` / `resolveSosIncident`.
+    const incidentOwnerUid = String(data.postedByUid || "");
+    const assignedProviderUid = String(data.assignedProviderUid || "");
+    const raiserUid = assignedProviderUid || incidentOwnerUid;
+    const profile = await db.collection("users").doc(raiserUid).get();
+    // REM-040: this read the WRONG FIELD, and the mistake was invisible because it produced the
+    // most plausible-looking result possible -- an empty string, which reads as "no contact on
+    // file". The app has collected a backup contact since REG-003/REG-004: ProfileSettingsSheet
+    // writes `backupContactPhone`, the ViewModel persists it, `saveUserIdentityToServer` mirrors it
+    // to `users/{uid}.backupContactPhone`, and `ProfileValidators.backupContactSaveBlocker` refuses
+    // to save one equal to the primary number. Nothing has ever written `emergencyContactPhone`.
+    // So the one leg of the runbook that reaches a human who already knows the raiser could not
+    // fire, and the incident faithfully recorded "no emergency contact on file" about a field that
+    // was filled in. Both names are read, backup first, so a manually provisioned contact keeps
+    // working.
+    const emergencyContactPhone =
+      profile.get("backupContactPhone") ?? profile.get("emergencyContactPhone");
     const recipients = selectSosRecipients(
       process.env.SOS_DISPATCH_NUMBERS,
-      profile.get("emergencyContactPhone")
+      emergencyContactPhone
     );
     const message = buildSosMessage(data);
     let delivered = 0;
@@ -1979,13 +2255,16 @@ export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secret
       if (await sendSmsAlert(phone, message)) delivered += 1;
     }
 
-    await snapshot.ref.set(
+    await snapshot.set(
       {
         dispatch: {
           attemptedAt: Date.now(),
+          raiserUid,
+          jobOwnerUid: incidentOwnerUid,
           status: recipients.length === 0 ? "NO_RECIPIENTS" : delivered > 0 ? "SENT" : "FAILED",
           recipients: recipients.length,
           delivered,
+          emergencyContactOnFile: typeof emergencyContactPhone === "string" && emergencyContactPhone.length > 0,
         },
       },
       { merge: true }
@@ -2000,6 +2279,16 @@ export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secret
     } catch (error) {
       console.error("SOS push failed", scrubForLog((error as Error).message));
     }
+}
+
+export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRICA_TALKING_SECRETS }).firestore
+  .document("sosIncidents/{incidentId}")
+  .onCreate(async (snapshot) => {
+    await dispatchSosIncident({
+      id: snapshot.id,
+      data: () => snapshot.data() as Record<string, unknown> | undefined,
+      set: (value, options) => snapshot.ref.set(value, (options ?? {}) as { merge?: boolean }),
+    });
   });
 
 /**
@@ -2126,15 +2415,22 @@ export const getPendingVerificationQueue = functions.runWith(callable()).https.o
     .limit(limit)
     .get();
 
-  // Guarantor work is queried in its own right, for the reason documented above.
-  // No `orderBy` here on purpose: `status in [...]` + `orderBy` would silently require a
-  // composite index that this repository does not declare (`firestore.indexes.json` is not
-  // part of the project), and the call would fail with FAILED_PRECONDITION on a fresh
-  // project. `buildQueueRows` sorts by the SLA clock and applies the limit anyway, so the
-  // only thing the missing server-side sort costs is a slightly larger read.
+  // R15c: this query used to be UNORDERED, and the comment above it justified that with a claim
+  // that the index file was "not part of the project". It IS part of the project, and it declares
+  // indexes -- including the `worker_kyc(status, submittedAt)` one the KYC query above relies on.
+  // Because of the stale claim, `limit` was applied to an arbitrary subset: with more outstanding
+  // guarantor submissions than `limit`, the ones the page returned were whichever Firestore
+  // happened to hand back. The most urgent submission could be absent from a queue whose entire
+  // purpose is to surface it, and `buildQueueRows` sorting afterwards cannot recover a row that was
+  // never read.
+  //
+  // The composite index is now declared alongside the KYC one, so the two feeds are ordered and
+  // limited on the same principle, and "oldest outstanding submission first" is true of the READ as
+  // well as of the sort.
   const submissionSnapshot = await db
     .collection("guarantor_submissions")
     .where("status", "in", GUARANTOR_REVIEWABLE_STATUSES)
+    .orderBy("submittedAt", "asc")
     .limit(limit)
     .get();
 
@@ -2167,15 +2463,30 @@ export const getPendingVerificationQueue = functions.runWith(callable()).https.o
   // REM-039: surface collusion signals for the workers in this queue. The records are read with
   // the Admin SDK (guarantors are not client-readable) and reduced in memory; no NIN or phone
   // number is copied into the response or into a new collection.
-  const workerIds = new Set(applications.map((row) => row.userId));
-  const riskSnapshot = await db.collection("guarantors").limit(500).get();
-  const riskRecords = riskSnapshot.docs
-    .map((doc) => ({
-      workerId: typeof doc.get("workerKycId") === "string" ? String(doc.get("workerKycId")) : "",
-      nationalIdNumber: doc.get("nationalIdNumber"),
-      phoneNumber: doc.get("phoneNumber"),
-    }))
-    .filter((record) => workerIds.has(record.workerId));
+  // R15c: this read `.collection("guarantors").limit(500)` and then filtered the result down to the
+  // workers in this queue. That is a collection scan wearing a limit, and the limit is not a
+  // performance bound -- it is a CORRECTNESS bound nobody intended: past 500 guarantor documents in
+  // the project, the queue's collusion flags are computed from an arbitrary subset, so a shared NIN
+  // between two guarantors could go unflagged purely because of how many guarantors exist. The
+  // `guarantors(workerKycId)` composite index is already declared for exactly this lookup, so the
+  // read is now scoped to the workers actually being returned.
+  const workerIds = Array.from(new Set(applications.map((row) => row.userId)));
+  const riskRecords: { workerId: string; nationalIdNumber: unknown; phoneNumber: unknown }[] = [];
+  // Firestore `in` accepts at most 30 values, so chunk rather than assume the queue is small.
+  for (let start = 0; start < workerIds.length; start += 30) {
+    const chunk = workerIds.slice(start, start + 30);
+    const riskSnapshot = await db
+      .collection("guarantors")
+      .where("workerKycId", "in", chunk)
+      .get();
+    for (const doc of riskSnapshot.docs) {
+      riskRecords.push({
+        workerId: String(doc.get("workerKycId") || ""),
+        nationalIdNumber: doc.get("nationalIdNumber"),
+        phoneNumber: doc.get("phoneNumber"),
+      });
+    }
+  }
   const riskByWorker = assessGuarantorRisk(riskRecords);
 
   return {
@@ -2224,10 +2535,25 @@ export const reviewWorkerApplication = functions.runWith(callable()).https.onCal
   const newStatus = statusMap[decision];
   const now = admin.firestore.FieldValue.serverTimestamp();
 
+  // AUDIT-R24: read the prior status so the audit line records what actually changed.
+  const priorKyc = await db.collection("worker_kyc").doc(userId).get();
+  const previousKycStatus = priorKyc.data()?.status ?? "NOT_STARTED";
   await db.collection("worker_kyc").doc(userId).update({
     status: newStatus,
     reviewFeedback: feedback || "",
-    reviewedAt: now
+    reviewedAt: now,
+    // AUDIT-R24: `reviewedAt` said WHEN; nothing said WHO. KYC approval is what unlocks bidding.
+    reviewedBy: context.auth?.uid ?? ""
+  });
+
+  await recordAdminDecision({
+    action:
+      decision === "APPROVE" ? "KYC_APPROVE" : decision === "REJECT" ? "KYC_REJECT" : "KYC_RESUBMIT",
+    targetUid: userId,
+    actor: context.auth?.uid,
+    reason: feedback,
+    before: { status: previousKycStatus },
+    after: { status: newStatus },
   });
 
   await db.collection("notifications").add({
@@ -2299,6 +2625,16 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
   await db.collection("providers").doc(userId).update({
     isActivated: activate,
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
+  });
+
+  // AUDIT-R24: this is the gate on job alerts, i.e. on the worker's income. Record who decided it.
+  await recordAdminDecision({
+    action: activate ? "WORKER_ACTIVATE" : "WORKER_SUSPEND",
+    targetUid: userId,
+    actor: context.auth?.uid,
+    reason: data?.reason,
+    before: { isActivated: !activate },
+    after: { isActivated: activate },
   });
 
   await db.collection("notifications").add({
@@ -2656,12 +2992,52 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
   }
 
   // If worker suspended
+  //
+  // AUDIT-R31: this branch revokes a worker's ability to be alerted about jobs -- their income --
+  // through a direct write that bypasses `setWorkerActivationStatus`. The audit trail recorded
+  // `DISPUTE_RESOLVE` against `reportedBy`, i.e. against the person who FILED the dispute, so the
+  // worker who was actually suspended was not named anywhere. `setWorkerActivationStatus` records
+  // this as WORKER_SUSPEND; doing it here without the matching record left the most consequential
+  // suspension a reviewer can trigger visible only as a side effect of a dispute.
   if (resolutionType === "WORKER_SUSPENDED") {
-    await db.collection("providers").doc(disputeData?.reportedUserId).update({
-      isActivated: false,
-      updatedAt: now
-    });
+    const suspendedUid = String(disputeData?.reportedUserId || "");
+    if (suspendedUid) {
+      const providerDoc = await db.collection("providers").doc(suspendedUid).get();
+      const wasActivated = providerDoc.exists && providerDoc.get("isActivated") === true;
+      await db.collection("providers").doc(suspendedUid).update({
+        isActivated: false,
+        updatedAt: now
+      });
+      // Recorded after the write, so the trail describes a suspension that happened rather than
+      // one that was about to be attempted -- the same contract `recordAdminDecision` documents.
+      await recordAdminDecision({
+        action: "WORKER_SUSPEND",
+        targetUid: suspendedUid,
+        actor: context.auth?.uid,
+        reason: adminNotes || `dispute ${disputeId} resolved as ${resolutionType}`,
+        before: { isActivated: wasActivated },
+        after: { isActivated: false },
+      });
+    }
   }
+
+  // AUDIT-R24/R31: the dispute decision itself, recorded AFTER the status and money mutations so it
+  // describes what happened rather than what was intended. `targetUid` is the decision's subject --
+  // the dispute -- and the worker-facing consequence is recorded separately above.
+  await recordAdminDecision({
+    action: "DISPUTE_RESOLVE",
+    targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
+    actor: context.auth?.uid,
+    reason: adminNotes || resolutionType || resolution,
+    before: { status: String(disputeData?.status || "") },
+    after: {
+      status: String(resolution || ""),
+      resolutionType: resolutionType || "",
+      suspendedWorker: resolutionType === "WORKER_SUSPENDED"
+        ? String(disputeData?.reportedUserId || "") || null
+        : null,
+    },
+  });
 
   // Notify parties
   await db.collection("notifications").add({
@@ -2757,6 +3133,62 @@ function piiSalt(): string {
  * uniqueness is enforced by the only actor that can see every submission. Refusals are specific
  * enough to act on and never echo an identity number.
  */
+/**
+ * R15c: prior guarantor records for the people in THIS submission, across every account.
+ *
+ * The reuse rule ("a guarantor may verify one worker only") is only as good as the set it is checked
+ * against, and the previous implementation capped that set at 500 arbitrary documents. These lookups
+ * answer the same question exactly:
+ *   - the stored fingerprint, via `in` over the submission's own fingerprints;
+ *   - LEGACY records written before the fingerprint column existed, hashed here and compared in
+ *     memory, so an old duplicate is caught rather than grandfathered in.
+ * Both are bounded by the submission's own size (three guarantors), not by how many guarantors the
+ * platform has accumulated.
+ */
+async function loadPriorGuarantors(fingerprints: string[], salt: string): Promise<ExistingGuarantor[]> {
+  const seen = new Set<string>();
+  const records: ExistingGuarantor[] = [];
+  const remember = (doc: FirebaseFirestore.QueryDocumentSnapshot): void => {
+    if (seen.has(doc.id)) return;
+    seen.add(doc.id);
+    records.push({
+      workerUid: String(doc.get("workerKycId") || ""),
+      ninFingerprint: String(doc.get("ninFingerprintHash") || ""),
+      phoneKey: String(doc.get("phoneKey") || ""),
+    });
+  };
+
+  // Firestore `in` accepts at most 30 values per query; a submission carries three guarantors, so
+  // this is one round trip in practice and stays correct if the cap ever moves.
+  for (let start = 0; start < fingerprints.length; start += 30) {
+    const chunk = fingerprints.slice(start, start + 30);
+    const snapshot = await db.collection("guarantors").where("ninFingerprintHash", "in", chunk).get();
+    snapshot.docs.forEach(remember);
+  }
+
+  const legacy = await db
+    .collection("guarantors")
+    .where("ninFingerprintHash", "==", "")
+    .limit(LEGACY_GUARANTOR_SCAN_LIMIT)
+    .get()
+    .catch(() => null);
+  if (legacy) {
+    if (legacy.size >= LEGACY_GUARANTOR_SCAN_LIMIT) {
+      // Refuse rather than answer from a partial set: this check IS the reuse rule.
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "Too many unfingerprinted guarantor records to check reuse. Flag for manual review."
+      );
+    }
+    for (const doc of legacy.docs) {
+      const derived = ninFingerprint(String(doc.get("nationalIdNumber") || ""), salt);
+      if (fingerprints.includes(derived)) remember(doc);
+    }
+  }
+
+  return records;
+}
+
 export const submitGuarantorVerification = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to file your guarantors.");
@@ -2775,6 +3207,16 @@ export const submitGuarantorVerification = functions.runWith(callable()).https.o
   const consentVersion = typeof data?.consentVersion === "string" ? data.consentVersion.trim() : "";
   if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(consentVersion)) {
     throw new functions.https.HttpsError("failed-precondition", "Record your guarantors' consent first.");
+  }
+  // A receipt from a SUPERSEDED policy is not consent to the current one. Checking only for a
+  // receipt's existence let a worker file against any version they had ever recorded, including one
+  // captured before the policy changed -- the version tag was reported to the client and never
+  // compared here.
+  if (consentVersion !== CONSENT_VERSION) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "The guarantor consent on file is for an older policy. Ask each guarantor again, then retry."
+    );
   }
   const receipt = await db
     .collection("users")
@@ -2837,8 +3279,23 @@ export const submitGuarantorVerification = functions.runWith(callable()).https.o
   const workerNin = String(workerDoc.get("nationalIdNumber") || "");
   const workerPhone = String(workerDoc.get("phoneNumber") || "");
 
+  // R15c: this was `.collection("guarantors").limit(500)` -- "everybody already on file (bounded)".
+  // The bind is not a performance guard, it is a silent hole in the reuse rule this callable exists
+  // to enforce. `existing` answers "has this person already guaranteed a DIFFERENT worker?", and
+  // stopping at the first 500 documents means that once the project holds more than 500 guarantors,
+  // a reused guarantor is invisible to the check and the submission is ACCEPTED. A collusion rule
+  // that stops working as the platform grows is worse than one that was never written, because
+  // nothing in the response says the answer was partial.
+  //
+  // The answer only depends on the candidates in THIS submission, so the read is now scoped to their
+  // fingerprints: a direct `in` lookup on the stored hash plus the same lookup across the plaintext
+  // NIN for records written before fingerprints existed. Reuse across accounts for this submission
+  // is then complete rather than sampled.
+  const candidateNinFingerprints = Array.from(
+    new Set(candidates.map((candidate) => candidate.ninFingerprint).filter((value) => !!value)),
+  );
   const [existingSnapshot, recentSubmissions] = await Promise.all([
-    db.collection("guarantors").limit(500).get(),
+    loadPriorGuarantors(candidateNinFingerprints, salt),
     db
       .collection("guarantors")
       .where("workerKycId", "==", workerUid)
@@ -2848,21 +3305,7 @@ export const submitGuarantorVerification = functions.runWith(callable()).https.o
       .catch(() => null),
   ]);
 
-  const existing: ExistingGuarantor[] = existingSnapshot.docs.map((doc) => ({
-    workerUid: String(doc.get("workerKycId") || ""),
-    ninFingerprint: String(doc.get("ninFingerprintHash") || ""),
-    phoneKey: String(doc.get("phoneKey") || ""),
-  }));
-
-  // The stored NIN is plaintext in the guarantor document today, so a fingerprint can be derived for
-  // records written before this round — otherwise older duplicates stay invisible.
-  for (let index = 0; index < existingSnapshot.docs.length; index += 1) {
-    const doc = existingSnapshot.docs[index];
-    if (existing[index].ninFingerprint) continue;
-    const storedNin = String(doc.get("nationalIdNumber") || "");
-    existing[index].ninFingerprint = ninFingerprint(storedNin, salt);
-    if (!existing[index].phoneKey) existing[index].phoneKey = phoneKey(String(doc.get("phoneNumber") || ""));
-  }
+  const existing: ExistingGuarantor[] = existingSnapshot;
 
   const submissionsInWindow = recentSubmissions ? new Set(recentSubmissions.docs.map((doc) => doc.id)).size : 0;
 
@@ -3099,32 +3542,41 @@ export const submitRating = functions.runWith(callable()).https.onCall(async (da
   } catch (error) {
     throw new functions.https.HttpsError("invalid-argument", (error as Error).message);
   }
-  const existing = await db.collection("ratings").doc(ratingId).get();
-
-  const decision = reviewRating(
-    { raterUid, subjectUid, stars: data?.stars, review: data?.review },
-    job,
-    existing.exists ? ratingId : null
-  );
-  if (!decision.ok) {
-    throw new functions.https.HttpsError(
-      decision.code === "JOB_NOT_FOUND" ? "not-found" : "failed-precondition",
-      decision.message || "That rating cannot be recorded.",
-      { code: decision.code }
-    );
-  }
+  const ratingRef = db.collection("ratings").doc(ratingId);
 
   const now = Date.now();
   const statsRef = db.collection("worker_stats").doc(subjectUid);
-  let average = 0;
-  await db.runTransaction(async (transaction) => {
-    const stats = await transaction.get(statsRef);
+
+  // AUDIT-R27: the duplicate check and the write must be one transaction.
+  //
+  // "One rating per job per direction, so a rater cannot stack stars" was enforced by a read *outside*
+  // the transaction, followed by a `set()` inside it. Two concurrent submissions both saw "no existing
+  // rating", and because `set()` overwrites, both wrote the same document id -- so the record count
+  // stayed at one and looked correct, while `worker_stats` was incremented twice and the visible
+  // average was folded on top of itself. The rating a worker is judged by could be inflated by a
+  // client that simply retried.
+  //
+  // `create()` makes the duplicate impossible at the storage layer; the in-transaction read keeps the
+  // friendly `ALREADY_RATED` code for the ordinary sequential retry.
+  const outcome = await db.runTransaction(async (transaction) => {
+    const [stats, existing] = await Promise.all([
+      transaction.get(statsRef),
+      transaction.get(ratingRef),
+    ]);
+
+    const decision = reviewRating(
+      { raterUid, subjectUid, stars: data?.stars, review: data?.review },
+      job,
+      existing.exists ? ratingId : null
+    );
+    if (!decision.ok) return { average: 0, refused: decision as (typeof decision & { ok: false }) };
+
     const aggregate = applyRating(
       stats.exists ? { count: stats.get("count"), sum: stats.get("sum") } : undefined,
       decision.stars,
       now
     );
-    transaction.set(db.collection("ratings").doc(ratingId), {
+    transaction.create(ratingRef, {
       jobId,
       fromUid: raterUid,
       toUid: subjectUid,
@@ -3137,10 +3589,44 @@ export const submitRating = functions.runWith(callable()).https.onCall(async (da
       { count: aggregate.count, sum: aggregate.sum, average: aggregate.average, updatedAt: now },
       { merge: true }
     );
-    average = aggregate.average;
+    // AUDIT-R39: mirror the aggregate onto the provider row every screen actually reads.
+    // `providers.rating` is what ProviderCard, ProviderDetailSheet and InteractiveMapView display,
+    // and until now the ONLY writer of it was `syncProviderToFirestore` running on the worker's own
+    // device -- so a worker could award themselves 5.0 stars, and this honest aggregate was written
+    // to `worker_stats` and read by nobody. The client no longer sends `rating` and the rules no
+    // longer accept it from a client; this is the path that sets it, from real ratings, server-side.
+    // `displayRating` (the rounding/validity helper already in ratingsCore) decides the shown number
+    // so the rule for "no ratings yet" lives in one place: null, not 0.0, which would read as a
+    // terrible score rather than an absent one.
+    const shown = displayRating({ count: aggregate.count, average: aggregate.average });
+    if (shown !== null) {
+      // `completedJobsCount` is written here as the number of ratings, which is NOT what its name
+      // says. That is deliberate and it is the lesser evil for now: ProviderCard renders the two
+      // fields as `4.9 (42)` -- the count immediately beside the stars, read as "from 42 reviews" --
+      // and `aggregate.count` is exactly that number. Writing the true completed-job count here
+      // instead would require a separate server-maintained counter, and leaving the field alone
+      // leaves the paired number frozen at whatever the worker last set locally. The rename to
+      // `ratingsCount` is the correct fix and is recorded as debt in docs/qa/RATINGS.md; a schema
+      // rename touches the Room entity and its migration chain, which is a change of its own.
+      transaction.set(
+        db.collection("providers").doc(subjectUid),
+        { rating: shown, completedJobsCount: aggregate.count },
+        { merge: true }
+      );
+    }
+    return { average: aggregate.average, refused: null };
   });
 
-  return { recorded: true, ratingId, average };
+  const refusal = outcome.refused;
+  if (refusal) {
+    throw new functions.https.HttpsError(
+      refusal.code === "JOB_NOT_FOUND" ? "not-found" : "failed-precondition",
+      refusal.message || "That rating cannot be recorded.",
+      { code: refusal.code }
+    );
+  }
+
+  return { recorded: true, ratingId, average: outcome.average };
 });
 
 /**
@@ -3182,16 +3668,41 @@ export const getSosDispatchStatus = functions.runWith(callable()).https.onCall(a
 /** R10-P2-07: the trust & safety numbers, computed from the records rather than asserted. */
 export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async (data, context) => {
   authorizeAdmin(context);
-  const windowDays = Number(data?.windowDays);
+  const requestedDays = Number(data?.windowDays);
+  const windowDays =
+    Number.isFinite(requestedDays) && requestedDays > 0 && requestedDays <= 365 ? Math.floor(requestedDays) : 30;
   const now = Date.now();
+  const from = now - windowDays * 24 * 60 * 60 * 1000;
+
+  // R15c: these two reads were `.limit(500)` with no lower bound on time -- the window was applied
+  // in memory AFTERWARDS, so the 500 newest documents had to cover the window from BELOW.
+  //
+  // The consequence is the opposite of safety reporting: with more than 500 incidents inside the
+  // window, the cap drops the OLDEST ones, so `sosRaised` reports a number SMALLER than the truth,
+  // and the reduction says `unacked`/`dispatchFailed` are lower too. A desk under an incident spike
+  // -- exactly when these numbers matter -- would read them as improving. A metric that degrades
+  // silently in the direction of reassurance is worse than no metric.
+  //
+  // So the window is now a server-side range, and the cap only bounds how many ROWS the window may
+  // contain. Exceeding it REFUSES: an incomplete safety picture must not be reported as a complete
+  // one. (The console renders the error instead of a reassuring zero -- the same principle as the
+  // comment below.)
+  const SAFETY_METRICS_ROW_CAP = 5000;
   const [incidents, reports] = await Promise.all([
-    db.collection("sosIncidents").orderBy("raisedAt", "desc").limit(500).get(),
-    db.collection("reports").orderBy("createdAt", "desc").limit(500).get(),
+    db.collection("sosIncidents").where("raisedAt", ">=", from).orderBy("raisedAt", "desc").limit(SAFETY_METRICS_ROW_CAP).get(),
+    db.collection("reports").where("createdAt", ">=", from).orderBy("createdAt", "desc").limit(SAFETY_METRICS_ROW_CAP).get(),
   ]);
+  if (incidents.size >= SAFETY_METRICS_ROW_CAP || reports.size >= SAFETY_METRICS_ROW_CAP) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      `More than ${SAFETY_METRICS_ROW_CAP} safety records in this window. Narrow the window; ` +
+        "refusing to report figures computed from a partial read."
+    );
+  }
 
   const metrics = safetyMetrics({
     now,
-    windowDays: Number.isFinite(windowDays) && windowDays > 0 && windowDays <= 365 ? Math.floor(windowDays) : 30,
+    windowDays,
     incidents: incidents.docs.map((doc) => ({
       id: doc.id,
       status: String(doc.get("status") || ""),
@@ -3244,6 +3755,53 @@ export const getSosQueue = functions.runWith(callable()).https.onCall(async (dat
   return { success: true, incidents };
 });
 
+/**
+ * REM-038: append one immutable line to `admin_audit` for an administrator's SOS action.
+ *
+ * `create()` rather than `set()`: the ids are deterministic, so a second write with the same id FAILS
+ * instead of replacing the first. That is the difference between a trail and a mutable field -- a
+ * `set()` here would let the second administrator's action erase the record of the first's.
+ *
+ * The sequence is the number of audit lines already on this incident plus one. Read-then-create is a
+ * race in principle; in practice two administrators acknowledging the same incident at the same
+ * millisecond is exactly the case `planAdminSosTransition` already refuses for the second one.
+ */
+async function writeSosAudit(input: {
+  action: "SOS_ACKNOWLEDGED" | "SOS_CLEARED";
+  sosIncidentId: string;
+  actorUid: string;
+  previousStatus: string;
+  newStatus: string;
+}): Promise<void> {
+  const prefix = `${input.action}_${input.sosIncidentId}_`;
+  const existing = await db
+    .collection("admin_audit")
+    .where("sosIncidentId", "==", input.sosIncidentId)
+    .where("action", "==", input.action)
+    .limit(20)
+    .get();
+  const entry = buildSosAuditEntry({
+    action: input.action,
+    sosIncidentId: input.sosIncidentId,
+    actorUid: input.actorUid,
+    now: Date.now(),
+    previousStatus: input.previousStatus,
+    newStatus: input.newStatus,
+    sequence: existing.size + 1,
+  });
+  try {
+    await db.collection("admin_audit").doc(entry.id).create(entry);
+  } catch (error) {
+    // A collision is not a reason to refuse the emergency action: the incident still moves, and the
+    // audit gap is logged loudly rather than swallowed.
+    console.error("SOS audit write failed", {
+      id: entry.id,
+      prefix,
+      error: scrubForLog((error as Error).message),
+    });
+  }
+}
+
 /** AUDIT-A-SOS: acknowledge an ACTIVE incident as reviewed. Admin-only — caller must hold the
  * verified `admin` claim from a verified ID token (never a client-supplied role). */
 export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (data, context) => {
@@ -3262,12 +3820,34 @@ export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (
     throw new functions.https.HttpsError("not-found", "SOS incident not found.");
   }
   const doc = snap.data() as Record<string, unknown>;
-  if (doc.status !== "ACTIVE") {
-    throw new functions.https.HttpsError("failed-precondition", "Only ACTIVE incidents can be acknowledged.");
+  // REM-038: the transition and its audit line are decided in one place, so the incident cannot move
+  // without a record of who moved it.
+  const plan = planAdminSosTransition({
+    action: "SOS_ACKNOWLEDGED",
+    incident: doc,
+    actorUid: caller.value,
+  });
+  if (!plan.ok) {
+    throw new functions.https.HttpsError(
+      plan.reason === "not_active" ? "failed-precondition" : plan.reason === "not_found" ? "not-found" : "permission-denied",
+      plan.reason === "not_active"
+        ? "Only ACTIVE incidents can be acknowledged."
+        : plan.reason === "not_found"
+          ? "SOS incident not found."
+          : "The acknowledging administrator could not be identified."
+    );
   }
 
+  await writeSosAudit({
+    action: "SOS_ACKNOWLEDGED",
+    sosIncidentId,
+    actorUid: caller.value,
+    previousStatus: plan.previousStatus,
+    newStatus: plan.newStatus,
+  });
+
   await db.collection("sosIncidents").doc(sosIncidentId).update({
-    status: "ACKNOWLEDGED",
+    status: plan.newStatus,
     acknowledgedAt: new Date(),
     acknowledgedBy: caller.value,
   });
@@ -3293,12 +3873,32 @@ export const resolveSosIncident = functions.runWith(callable()).https.onCall(asy
     throw new functions.https.HttpsError("not-found", "SOS incident not found.");
   }
   const doc = snap.data() as Record<string, unknown>;
-  if (doc.status !== "ACTIVE") {
-    throw new functions.https.HttpsError("failed-precondition", "Only ACTIVE incidents can be resolved.");
+  const plan = planAdminSosTransition({
+    action: "SOS_CLEARED",
+    incident: doc,
+    actorUid: caller.value,
+  });
+  if (!plan.ok) {
+    throw new functions.https.HttpsError(
+      plan.reason === "not_active" ? "failed-precondition" : plan.reason === "not_found" ? "not-found" : "permission-denied",
+      plan.reason === "not_active"
+        ? "Only ACTIVE incidents can be resolved."
+        : plan.reason === "not_found"
+          ? "SOS incident not found."
+          : "The resolving administrator could not be identified."
+    );
   }
 
+  await writeSosAudit({
+    action: "SOS_CLEARED",
+    sosIncidentId,
+    actorUid: caller.value,
+    previousStatus: plan.previousStatus,
+    newStatus: plan.newStatus,
+  });
+
   await db.collection("sosIncidents").doc(sosIncidentId).update({
-    status: "CLEARED",
+    status: plan.newStatus,
     clearedAt: new Date(),
     clearedBy: caller.value,
   });
@@ -3342,6 +3942,14 @@ function toPayoutRecord(data: Record<string, unknown>): PayoutRecord {
 
 // Fail-closed until outbound reservation, uncertainty and reconciliation are independently verified.
 // This is deliberately not an environment switch: enabling it requires a reviewed code change.
+//
+// AUDIT-R39: the missing "outbound reservation" is not a formality. `submitDisbursement` calls the
+// provider (step 4) before it writes any payout record (step 5), so the duplicate gate at step 2
+// reads a collection that two concurrent callers both find empty. Both then pay, and the
+// deterministic `PAYOUT-<jobId>` id means the second write overwrites the first -- one record, two
+// payments, undetectable from the ledger. Setting this to true without moving the reservation
+// ahead of `requestPayout` fails `scripts/check_payout_enablement.mjs` in CI; that is intentional,
+// because the alternative is discovering it from a provider statement.
 const OUTBOUND_PAYOUTS_ENABLED = false;
 // Refund submission has the same unresolved pre-provider reservation and timeout problems.
 const REFUNDS_ENABLED = false;
@@ -3524,7 +4132,7 @@ export const createMoMoPayout = functions.runWith(providerCallable()).https.onCa
     );
   }
 
-  const result = await performEscrowRelease(jobId, workerId, context.auth.uid, provider);
+  const result = await performEscrowRelease(jobId, workerId, context.auth.uid, provider, callerAuthTime(context));
   return {
     success: true,
     payoutRef: result.payoutRef,
@@ -3592,9 +4200,7 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
 
     // The payee is the worker on the job record, never a number supplied by the caller.
     const workerDoc = await db.collection("users").doc(decision.workerUid).get();
-    const workerMomoNumber = String(
-      workerDoc.get("momoNumber") || workerDoc.get("phone") || ""
-    ).trim();
+    const workerMomoNumber = readWorkerMsisdn(workerDoc);
     if (!workerMomoNumber) {
       throw new functions.https.HttpsError(
         "failed-precondition",
@@ -4139,6 +4745,21 @@ export const verifyOtp = functions.runWith(providerCallable({ secrets: AFRICA_TA
   const user = await findOrCreateUserByPhone(phone);
   const token = await admin.auth().createCustomToken(user.uid);
 
+  // AUDIT-R19: record the verified payout destination. `decideCashoutDestination` has always
+  // required `phoneVerified === true || momoNumberVerified === true` on `users/{uid}`, but NOTHING
+  // ever wrote either field -- so every withdrawal was refused with "Verify your phone number before
+  // withdrawing", however many times the user verified. The OTP this code just accepted is exactly
+  // that verification, so the flag is set here, and `momoNumberUpdatedAt` (read by the destination
+  // cool-off, also previously never written) is stamped with it.
+  //
+  // `merge` is deliberate: the account may not exist yet (findOrCreateUserByPhone creates the auth
+  // record, and the client writes the profile document), and this must not clobber it. `phoneNumber`
+  // is the field name the client uses, so writing it here keeps one shape for the payout resolver.
+  await db.collection("users").doc(user.uid).set(
+    verifyOtpDestinationFields(phone, Date.now()),
+    { merge: true }
+  );
+
   return { token, uid: user.uid, isNewUser: user.isNewUser };
 });
 
@@ -4465,16 +5086,97 @@ export const exportMyData = functions.runWith(callable()).https.onCall(async (_d
 // =====================================================================================
 
 export const getAdminAccess = functions.runWith(callable()).https.onCall(async (_data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError("unauthenticated", "Sign in to check operator access");
-  }
-  // Deliberately returns only the boolean: the client needs a gate, not a claims dump.
-  return { admin: hasAdminClaim(context.auth.token) };
+  const decision = evaluateAdminAccess(context);
+  if (!decision.ok) throw new functions.https.HttpsError(decision.code, decision.message);
+  return { admin: decision.admin };
 });
 
 // =====================================================================================
 // REM-024: session revocation.
 // =====================================================================================
+
+/**
+ * AUDIT-R24: write the operator's decision to `admin_audit` before the caller returns.
+ *
+ * `admin_audit` already existed and `firestore.rules` makes it admin-readable and never
+ * client-writable, but only `scripts/grant-admin.js` ever wrote to it -- so every console decision
+ * changed what an account could do with no record of who decided it. Suspending a worker removes the
+ * job alerts that are their income, and KYC approval unlocks bidding; both were unattributable.
+ *
+ * Called AFTER the mutation: a failed write to the target must not leave an audit line claiming a
+ * decision that did not happen. A failure to write the audit line is logged loudly rather than
+ * throwing, so it can never make a completed decision look failed to the operator.
+ */
+async function recordAdminDecision(input: {
+  action: Parameters<typeof buildAdminAuditRecord>[0]["action"];
+  targetUid: string;
+  actor: string | undefined;
+  reason?: unknown;
+  before?: unknown;
+  after?: unknown;
+}): Promise<void> {
+  try {
+    // An admin callable always has context.auth (isAdmin() checked it), so `actor` is the operator's
+    // uid; the fallback exists only so a mis-wired call throws inside buildAdminAuditRecord instead
+    // of silently writing "admin" as the actor.
+    const record = buildAdminAuditRecord(
+      {
+        action: input.action,
+        targetUid: input.targetUid,
+        actor: input.actor,
+        reason: input.reason,
+        before: input.before,
+        after: input.after,
+      },
+      Date.now()
+    );
+    await db.collection("admin_audit").add(record);
+  } catch (error) {
+    console.error("ADMIN AUDIT FAILED", {
+      action: input.action,
+      targetUid: input.targetUid,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
+ * AUDIT-R23: refuse a caller whose token predates their last logout.
+ *
+ * `revokeRefreshTokens` cannot invalidate an ID token that has already been issued, so for the
+ * endpoints where a stolen session does real damage we compare the token's `auth_time` against the
+ * persisted revocation record. Cheap (one document read) and fails open on an unreadable record.
+ */
+async function assertSessionNotRevoked(context: functions.https.CallableContext): Promise<void> {
+  if (!context.auth) return;
+  await assertUidSessionNotRevoked(context.auth.uid, (context.auth.token as { auth_time?: unknown }).auth_time);
+}
+
+/**
+ * AUDIT-R32: the same check, keyed on a uid, for shared money cores.
+ *
+ * A core called by two handlers cannot take a `CallableContext`, and R23's placement of the check in
+ * one handler meant the `createMoMoPayout` alias -- a documented wrapper around the same core --
+ * bypassed it entirely. The core now enforces, so a wrapper cannot forget.
+ */
+/** The `auth_time` claim, or undefined when a test context carries no token. */
+function callerAuthTime(context: functions.https.CallableContext): unknown {
+  return (context.auth?.token as { auth_time?: unknown } | undefined)?.auth_time;
+}
+
+async function assertUidSessionNotRevoked(uid: string, authTime: unknown): Promise<void> {
+  try {
+    const snap = await db.collection(REVOCATION_COLLECTION).doc(uid).get();
+    if (!snap.exists) return;
+    if (isTokenRevoked(snap.get("revokedAt"), authTime)) {
+      throw new functions.https.HttpsError("unauthenticated", REVOKED_MESSAGE);
+    }
+  } catch (error) {
+    if (error instanceof functions.https.HttpsError) throw error;
+    // A read failure must not break a legitimate request; the refresh token is still revoked.
+    console.warn("Session revocation check unavailable", { uid });
+  }
+}
 
 export const revokeMyTokens = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -4486,6 +5188,20 @@ export const revokeMyTokens = functions.runWith(callable()).https.onCall(async (
     Date.now()
   );
   await admin.auth().revokeRefreshTokens(record.uid);
+  // AUDIT-R23: `revokeRefreshTokens` only stops NEW tokens being minted from the refresh token. An
+  // already-issued ID token -- and therefore the Firestore/Storage SDK it authorises -- keeps working
+  // until it expires (up to an hour). The record this function already built was logged and thrown
+  // away, so nothing could ever compare a token against it. Persisting it makes the revocation
+  // observable, so the sensitive callables below can refuse a token older than the logout.
+  await db.collection(REVOCATION_COLLECTION).doc(record.uid).set(
+    {
+      uid: record.uid,
+      revokedAt: record.revokedAt,
+      reason: record.reason,
+      updatedAtTimestamp: record.revokedAt,
+    },
+    { merge: true }
+  );
   console.info("Refresh tokens revoked", { uid: record.uid, reason: record.reason });
   return { revoked: true, at: record.revokedAt };
 });
@@ -4637,6 +5353,42 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
   for (const rule of QUERY_DELETIONS) {
     await deleteMatches(rule.collection, rule.field);
   }
+
+  // REM-037: disputes are REDACTED, never deleted.
+  //
+  // They used to appear in QUERY_DELETIONS twice, so deleting an account destroyed every complaint filed
+  // against it -- a worker with complaints could close their account and take the complaints with them,
+  // and the arbitration history of a job vanished with whoever deleted first. The record now survives
+  // with every field that identifies the departing person replaced.
+  let disputesRedacted = 0;
+  let disputesRedactionPending = 0;
+  for (const field of ["reportedBy", "reportedUserId"] as const) {
+    try {
+      const snapshot = await db.collection("disputes").where(field, "==", uid).get();
+      for (const doc of snapshot.docs) {
+        const { redacted, changed } = redactDisputeForDeletion(
+          doc.data() as Record<string, unknown>,
+          uid
+        );
+        if (!changed) continue;
+        try {
+          await doc.ref.set(
+            {
+              ...redacted,
+              redactedAt: admin.firestore.FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          );
+          disputesRedacted += 1;
+        } catch {
+          disputesRedactionPending += 1;
+        }
+      }
+    } catch {
+      disputesRedactionPending += 1;
+    }
+  }
+
   for (const jobId of jobIds) {
     await deleteRef(db.collection("jobs").doc(jobId));
   }
@@ -4646,6 +5398,9 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
     firestoreDocsDeleted,
     storagePending,
     firestorePending,
+    // REM-037: redaction counts are part of the record, not a detail of the loop that produced them.
+    disputesRedacted,
+    disputesRedactionPending,
   };
   const complete = mayDeleteAuthUser(progress);
   const retained = retainedRecords();
@@ -4668,6 +5423,8 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
       firestoreDocsDeleted,
       storagePending,
       firestorePending,
+      disputesRedacted,
+      disputesRedactionPending,
       retainedCategories: retained.map((hold) => hold.category),
       steps: ERASURE_STEPS,
       notice,
@@ -4821,35 +5578,59 @@ export const verifyDoorstepPin = functions.runWith(callable()).https.onCall(asyn
   }
 
   const secretRef = db.collection("job_secrets").doc(jobId);
-  const secretDoc = await secretRef.get();
-  if (!secretDoc.exists) {
+  const now = Date.now();
+
+  // AUDIT-R26: the attempt counter is read-modify-written inside a transaction.
+  //
+  // It used to be a plain `get()` followed by a separate `set()`, which makes `MAX_ATTEMPTS` advisory
+  // rather than binding: two concurrent calls both read `attempts: 4`, both compute `5`, and the two
+  // writes collapse into one. That turns a 4-digit shared secret into one an attacker can grind, since
+  // the whole defence is a bounded number of guesses in bounded time.
+  //
+  // `applyAttempt` already models the "last wrong attempt starts a lockout" rule; running the same
+  // pure decision table under optimistic concurrency is what actually enforces it.
+  const decision = await db.runTransaction(async (transaction) => {
+    const secretDoc = await transaction.get(secretRef);
+    if (!secretDoc.exists) {
+      return { missing: true as const };
+    }
+    const secret = (secretDoc.data() || {}) as Record<string, unknown>;
+    const state = attemptStateOf(secret);
+
+    if (lockRemainingMs(state, now) > 0) {
+      return { missing: false as const, locked: true as const, outcome: applyAttempt(state, false, now) };
+    }
+
+    const success = isValidPin(pin) && pinMatches(pin, secret["salt"], secret["pinHash"]);
+    const outcome = applyAttempt(state, success, now);
+
+    // Every attempt -- right or wrong -- is persisted here, so a retry of the transaction recomputes
+    // from the committed counter instead of a stale read.
+    transaction.set(
+      secretRef,
+      success
+        ? { attempts: 0, lockedUntil: 0, verifiedAt: now, verifiedBy: uid, updatedAt: now }
+        : { attempts: outcome.attempts, lockedUntil: outcome.lockedUntil, updatedAt: now },
+      { merge: true }
+    );
+    return { missing: false as const, locked: false as const, success, outcome };
+  });
+
+  if (decision.missing) {
     throw new functions.https.HttpsError(
       "failed-precondition",
       "This job has no doorstep PIN on file yet.",
       { code: "PIN_NOT_REGISTERED" }
     );
   }
-  const secret = secretDoc.data() || {};
-  const now = Date.now();
-  const state = attemptStateOf(secret as Record<string, unknown>);
-
-  const lockedFor = lockRemainingMs(state, now);
-  if (lockedFor > 0) {
-    const outcome = applyAttempt(state, false, now);
-    throw new functions.https.HttpsError("resource-exhausted", refusalMessage(outcome), {
+  if (decision.locked) {
+    throw new functions.https.HttpsError("resource-exhausted", refusalMessage(decision.outcome), {
       code: "PIN_LOCKED",
-      retryAfterMs: outcome.retryAfterMs,
+      retryAfterMs: decision.outcome.retryAfterMs,
     });
   }
-
-  const success = isValidPin(pin) && pinMatches(pin, secret["salt"], secret["pinHash"]);
-  const outcome = applyAttempt(state, success, now);
-
-  if (!success) {
-    await secretRef.set(
-      { attempts: outcome.attempts, lockedUntil: outcome.lockedUntil, updatedAt: now },
-      { merge: true }
-    );
+  if (!decision.success) {
+    const outcome = decision.outcome;
     throw new functions.https.HttpsError(
       outcome.locked ? "resource-exhausted" : "permission-denied",
       refusalMessage(outcome),
@@ -4861,7 +5642,6 @@ export const verifyDoorstepPin = functions.runWith(callable()).https.onCall(asyn
     );
   }
 
-  await secretRef.set({ attempts: 0, lockedUntil: 0, verifiedAt: now, verifiedBy: uid, updatedAt: now }, { merge: true });
   // The success path is the only place a job may move to IN_PROGRESS on a PIN event.
   const updates: Record<string, unknown> = {
     isDoorstepVerified: true,
@@ -4874,4 +5654,766 @@ export const verifyDoorstepPin = functions.runWith(callable()).https.onCall(asyn
   }
   await jobRef.update(updates);
   return { ok: true };
+});
+
+// ============ MATCH-003: worker availability and location publication ============
+//
+// Two callables and no client write. `firestore.rules` only lets a provider edit the nine catalogue
+// keys `syncProviderToFirestore` writes, so `isAvailable`, `geohash` and `lastLocationAt` are
+// already server-only by construction -- these functions are the only writers, and the Admin SDK
+// bypasses the rules to make that possible.
+//
+// The reason for a callable rather than a client write is not style. A client write would let the
+// worker set `lastLocationAt` themselves, which is the whole freshness check, and would let them
+// publish a position while `isAvailable` is false. Both are consent failures, so both are decided
+// on the server.
+
+/** Read the caller's provider row, refusing uids that are not workers. */
+async function readWorkerRow(uid: string): Promise<FirebaseFirestore.DocumentData | null> {
+  const snap = await db.collection("providers").doc(uid).get();
+  return snap.exists ? (snap.data() ?? null) : null;
+}
+
+export const setWorkerAvailability = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError(
+      "unauthenticated",
+      "Authentication required to change availability."
+    );
+  }
+  const uid = context.auth.uid;
+  const { available } = data ?? {};
+  if (typeof available !== "boolean") {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "available must be a boolean: availability is a decision, not a default."
+    );
+  }
+
+  const row = await readWorkerRow(uid);
+  if (!row) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "No worker profile exists for this account."
+    );
+  }
+  // Going available is a promise to be dispatchable. A worker who cannot legally be dispatched to
+  // must not be able to make that promise; the activation gate is the same one that gates bidding.
+  if (available === true && row.isActivated !== true) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Your worker account is not active yet, so you cannot go available."
+    );
+  }
+
+  const now = Date.now();
+
+  if (available === false) {
+    // Opting out erases the fix. Leaving a position behind after consent is withdrawn would mean
+    // keeping location data we have no permission to keep, and "stale" is still stored data.
+    // The patch names the fields; the Admin SDK's sentinel is what actually removes them. Writing
+    // null instead would leave the key present, and a later reader could still see a position.
+    const update: Record<string, unknown> = { availabilityBlockedReason: null, isAvailable: false };
+    for (const field of LOCATION_FIELD_NAMES) {
+      update[field] = admin.firestore.FieldValue.delete();
+    }
+    update.availabilityChangedAt = now;
+    update.updatedAt = admin.firestore.FieldValue.serverTimestamp();
+    await db.collection("providers").doc(uid).update(update);
+    return { success: true, isAvailable: false, locationErased: true };
+  }
+
+  const patch = buildAvailablePatch({ now });
+  await db.collection("providers").doc(uid).update({
+    ...patch,
+    availabilityChangedAt: now,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { success: true, isAvailable: true, locationErased: false };
+});
+
+export const publishWorkerLocation = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError(
+      "unauthenticated",
+      "Authentication required to publish a location."
+    );
+  }
+  const uid = context.auth.uid;
+  const payload = data ?? {};
+
+  const row = await readWorkerRow(uid);
+  if (!row) {
+    throw new functions.https.HttpsError("failed-precondition", "No worker profile exists for this account.");
+  }
+
+  const now = Date.now();
+  const isAvailable = row.isAvailable === true;
+
+  const refused = validatePublish(
+    {
+      latitude: payload.latitude,
+      longitude: payload.longitude,
+      accuracyMeters: payload.accuracyMeters ?? null,
+      // Recorded for diagnostics only. It never decides freshness.
+      deviceReportedAt: payload.deviceReportedAt ?? null,
+    },
+    { now, isAvailable }
+  );
+
+  if (refused) {
+    // A refused publish while the worker believes they are available is a consent-relevant event,
+    // so the row records why. The position itself is not stored.
+    if (refused === "NOT_AVAILABLE") {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "Go available before publishing a location."
+      );
+    }
+    await db.collection("providers").doc(uid).update({
+      availabilityBlockedReason: "LOCATION_UNUSABLE",
+      availabilityBlockedAt: now,
+    });
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "That fix is not usable: send finite coordinates and an accuracy under 1000 m."
+    );
+  }
+
+  const fix = buildLocationPatch(
+    {
+      latitude: payload.latitude,
+      longitude: payload.longitude,
+      accuracyMeters: payload.accuracyMeters ?? null,
+      deviceReportedAt: payload.deviceReportedAt ?? null,
+    },
+    { now }
+  );
+
+  await db.collection("providers").doc(uid).update({
+    latitude: fix.latitude,
+    longitude: fix.longitude,
+    geohash: fix.geohash,
+    // The server's clock, not the phone's.
+    lastLocationAt: fix.lastLocationAt,
+    accuracyMeters: fix.accuracyMeters,
+    availabilityBlockedReason: null,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return {
+    success: true,
+    geohash: fix.geohash,
+    lastLocationAt: fix.lastLocationAt,
+    // The client is told when to publish next so the interval lives in one place (the backend)
+    // rather than being a second, drifting constant on the device.
+    nextPublishAfterMs: AVAILABILITY_DEFAULTS.publishIntervalMs,
+  };
+});
+
+/**
+ * The client reports that it can no longer produce a fix.
+ *
+ * Separate from `publishWorkerLocation` because failure is not a publish with a bad payload: the
+ * consequence (stop dispatching, erase the position) is different, and hiding it in an error path
+ * would make revocation look like a transient network problem.
+ */
+export const reportWorkerLocationFailure = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Authentication required.");
+  }
+  const uid = context.auth.uid;
+  const failure = String((data ?? {}).failure || "") as LocationFailure;
+  const allowed: LocationFailure[] = [
+    "PERMISSION_DENIED",
+    "PERMISSION_REVOKED",
+    "PROVIDER_DISABLED",
+    "SETTINGS_INSUFFICIENT",
+  ];
+  if (!allowed.includes(failure)) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      `failure must be one of ${allowed.join(", ")}.`
+    );
+  }
+
+  const row = await readWorkerRow(uid);
+  if (!row) {
+    throw new functions.https.HttpsError("failed-precondition", "No worker profile exists for this account.");
+  }
+
+  const effect = failureEffect(failure);
+  const now = Date.now();
+  const update: Record<string, unknown> = {
+    isAvailable: false,
+    availabilityBlockedReason: effect.reason,
+    availabilityBlockedAt: now,
+    availabilityChangedAt: now,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  };
+  if (effect.eraseLocation) {
+    for (const field of ["latitude", "longitude", "geohash", "lastLocationAt"]) {
+      update[field] = admin.firestore.FieldValue.delete();
+    }
+  }
+  await db.collection("providers").doc(uid).update(update);
+
+  return {
+    success: true,
+    isAvailable: false,
+    locationErased: effect.eraseLocation,
+    requiresUserAction: effect.requiresUserAction,
+    reason: effect.reason,
+  };
+});
+
+/**
+ * The worker's own view of whether they are dispatchable right now.
+ *
+ * Reads the same pure predicate dispatch uses, so "the app says I am available" and "the backend
+ * will dispatch to me" cannot disagree.
+ */
+export const getWorkerAvailability = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Authentication required.");
+  }
+  const row = await readWorkerRow(context.auth.uid);
+  if (!row) {
+    return { exists: false, isAvailable: false, blocker: "NOT_AVAILABLE", canGoAvailable: false };
+  }
+  const blocker = availabilityBlocker(
+    {
+      isAvailable: row.isAvailable === true,
+      latitude: row.latitude ?? null,
+      longitude: row.longitude ?? null,
+      lastLocationAt: row.lastLocationAt ?? null,
+      geohash: row.geohash ?? null,
+    },
+    { now: Date.now() }
+  );
+  return {
+    exists: true,
+    isAvailable: row.isAvailable === true,
+    blocker,
+    dispatchable: blocker === null,
+    blockedReason: row.availabilityBlockedReason ?? null,
+    canGoAvailable: row.isActivated === true,
+    lastLocationAt: row.lastLocationAt ?? null,
+  };
+});
+
+// ============ MATCH-007: automatic small-group dispatch ============
+//
+// The decision logic lives in `matching/dispatchRunner.ts` and is pure: every side effect arrives
+// through a port. This section is the only place those ports are bound to Firestore, so the tests
+// exercise the same orchestration the deployment runs rather than a parallel copy of it.
+//
+// Deliberately no separate "matching service": the runner writes `dispatch_attempts` and nothing
+// else. It never assigns a job -- assignment stays with the existing owner-hire path and with
+// MATCH-008's acceptance transaction.
+//
+// There is no admin "force a tick" callable. It would mutate dispatch state and therefore need an
+// audit action none of the existing ones describe, and nothing in MATCH-007 asks for it: the sweep
+// below is the only driver. Adding it back means adding the audit action with it.
+
+/** Build the Firestore-backed ports for one job. */
+function dispatchPorts(): DispatchPorts {
+  return {
+    loadJob: async (jobId: string) => {
+      const snapshot = await db.collection("jobs").doc(jobId).get();
+      if (!snapshot.exists) return null;
+      const data = snapshot.data() ?? {};
+      // Two field names for one fact, and the dispatcher was reading only the one nobody writes.
+      // `syncJobToFirestore` writes `createdTimestamp`; the server-side paths that stamp a job write
+      // `createdAt`. Reading only `createdAt` meant `createdAtMs` was null for every job created by
+      // the app, so the total-duration stop fell back to `Date.now()` and restarted on every tick --
+      // see `deserializeDispatchState` for the other half of that. Both are accepted because rows
+      // written before this fix still carry only the client's spelling.
+      const createdAt = toEpochMs(data.createdAt) ?? toEpochMs(data.createdTimestamp);
+      return {
+        jobId,
+        status: String(data.status ?? ""),
+        // D-2026-11-24-3: opt-in per job. Anything but a literal true is off.
+        dispatchEnabled: data.dispatchEnabled === true,
+        category: String(data.category ?? data.serviceCategory ?? ""),
+        skill: String(data.skill ?? data.service ?? data.category ?? data.serviceCategory ?? ""),
+        latitude: typeof data.latitude === "number" ? data.latitude : null,
+        longitude: typeof data.longitude === "number" ? data.longitude : null,
+        assignedProviderId: data.assignedProviderId ?? data.assignedProviderUid ?? null,
+        createdAtMs: createdAt,
+      };
+    },
+
+    loadAttempts: async (jobId: string) => {
+      // One equality query on an indexed field. No orderBy: ordering comes from attemptNumber, so
+      // this cannot depend on an index that may not exist yet.
+      const snapshot = await db
+        .collection("dispatch_attempts")
+        .where("jobId", "==", jobId)
+        .limit(25)
+        .get();
+      return snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    },
+
+    fetchByCells: async (cells: readonly string[]) => {
+      // The one place a worker's position is read. `in` is bounded at 30 values by the geohash
+      // module's MAX_CELLS, which `assertWithinCellBudget` enforces before the query is built.
+      if (cells.length === 0) return [];
+      // `isAvailable` is filtered in the query, not after the read: a dense area holds far more
+      // providers than the limit, and an unfiltered read would spend its budget on workers who
+      // opted out and could return none who opted in -- which reads exactly like "nobody nearby".
+      const snapshot = await db
+        .collection("providers")
+        .where("isAvailable", "==", true)
+        .where("geohash", "in", cells.slice(0, MAX_CELLS))
+        .limit(250)
+        .get();
+      return snapshot.docs.map((doc) => {
+        const data = doc.data();
+        return {
+          uid: doc.id,
+          category: String(data.category ?? ""),
+          skillsCsv: String(data.skillsCsv ?? ""),
+          isActivated: data.isActivated === true,
+          kycStatus: String(data.kycStatus ?? ""),
+          isAvailable: data.isAvailable === true,
+          suspended: data.suspended === true,
+          latitude: typeof data.latitude === "number" ? data.latitude : null,
+          longitude: typeof data.longitude === "number" ? data.longitude : null,
+          lastLocationAt: toEpochMs(data.lastLocationAt),
+          busy: data.busy === true,
+        };
+      });
+    },
+
+    loadStats: async (uids: readonly string[]) => {
+      if (uids.length === 0) return {};
+      // getAll is the batched read; a per-uid loop would be one round trip per candidate.
+      const refs = uids.map((uid) => db.collection("worker_stats").doc(uid));
+      const snapshots = await db.getAll(...refs);
+      const result: Record<string, Record<string, number>> = {};
+      for (const snapshot of snapshots) {
+        if (!snapshot.exists) continue;
+        const data = snapshot.data() ?? {};
+        result[snapshot.id] = {
+          completedJobs: Number(data.completedJobs ?? data.count ?? 0),
+          ratingSum: Number(data.ratingSum ?? data.sum ?? 0),
+          ratingCount: Number(data.ratingCount ?? data.count ?? 0),
+          acceptedCount: Number(data.acceptedCount ?? 0),
+          declinedCount: Number(data.declinedCount ?? 0),
+          recentJobs: Number(data.recentJobs ?? 0),
+        };
+      }
+      return result;
+    },
+
+    saveAttempt: async (document: AttemptDocument) => {
+      // Deterministic id, so a retried tick overwrites its own attempt instead of appending a
+      // duplicate group under a new attempt number.
+      const id = attemptDocumentId(document.jobId, document.attemptNumber);
+      await db.collection("dispatch_attempts").doc(id).set(
+        {
+          ...document,
+          deadline: admin.firestore.Timestamp.fromMillis(document.deadline),
+          createdAt: admin.firestore.Timestamp.fromMillis(document.createdAt),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    },
+
+    recordOutcome: async (jobId: string, outcome: DispatchOutcome, reason: string) => {
+      // Recorded on the job, not only in logs: "why was nobody contacted for my job" is a customer
+      // question, and a log line cannot answer it from the app.
+      await db.collection("jobs").doc(jobId).set(
+        {
+          dispatchOutcome: outcome,
+          dispatchOutcomeReason: reason,
+          dispatchOutcomeAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    },
+
+    notifyCandidates: async (input) => {
+      // MATCH-009: the one delivery path for an opportunity. `sendUserPush` is reused rather than
+      // reimplemented -- it already deletes tokens FCM reports as unregistered or invalid, which is
+      // this story's third acceptance criterion, and a second FCM sender would be a second place for
+      // that cleanup to be forgotten.
+      const windowSeconds = Math.max(0, Math.round((input.deadline - Date.now()) / 1000));
+      const content = buildOpportunityNotice({
+        jobId: input.jobId,
+        attemptNumber: input.attemptNumber,
+        serviceLabel: input.serviceLabel,
+        distanceKm: input.radiusKm,
+        windowSeconds,
+      });
+      for (const uid of input.candidateUids) {
+        // Consent is re-checked at the boundary. The dispatcher filtered already; "we filtered
+        // upstream" is exactly the assumption that pushes to somebody who opted out.
+        const row = await db.collection("providers").doc(uid).get();
+        const data = row.data() ?? {};
+        if (!shouldNotifyWorker({ isAvailable: data.isAvailable, isActivated: data.isActivated })) {
+          continue;
+        }
+        await sendUserPush(uid, content.title, content.body, content.data);
+      }
+    },
+  };
+}
+
+/**
+ * The configurable dispatch shape, read from the environment once.
+ *
+ * Configurable rather than hardcoded, as the brief requires, but *validated*: `resolveConfig` rejects
+ * a descending radius ladder or a zero group size, because those fail as "nobody found" rather than
+ * as an error.
+ */
+function dispatchConfigFromEnv(): DispatchConfig {
+  const overrides: Partial<DispatchConfig> = {};
+  const group = Number(process.env.DISPATCH_CANDIDATES_PER_GROUP);
+  if (Number.isFinite(group) && group > 0) overrides.candidatesPerGroup = Math.floor(group);
+  const windowMs = Number(process.env.DISPATCH_ACCEPTANCE_WINDOW_MS);
+  if (Number.isFinite(windowMs) && windowMs > 0) overrides.acceptanceWindowMs = windowMs;
+  const ladder = (process.env.DISPATCH_RADIUS_LADDER_KM || "")
+    .split(",")
+    .map((entry) => Number(entry.trim()))
+    .filter((entry) => Number.isFinite(entry) && entry > 0);
+  if (ladder.length > 0) overrides.radiusLadderKm = ladder;
+  const attempts = Number(process.env.DISPATCH_MAX_ATTEMPTS_PER_RADIUS);
+  if (Number.isFinite(attempts) && attempts > 0) overrides.maxAttemptsPerRadius = Math.floor(attempts);
+  const totalMs = Number(process.env.DISPATCH_MAX_TOTAL_DURATION_MS);
+  if (Number.isFinite(totalMs) && totalMs > 0) overrides.maxTotalDurationMs = totalMs;
+  // Validate here, once, rather than letting a descending ladder or a zero group size reach the
+  // dispatcher: those fail as "no workers found", which is indistinguishable from a quiet city and
+  // would be debugged for days.
+  return resolveConfig(overrides);
+}
+
+/**
+ * The scheduled sweep that drives dispatch.
+ *
+ * Two populations, deliberately:
+ *
+ *   1. **Jobs mid-dispatch** -- an ACTIVE attempt exists, so the job was already started and either
+ *      its window is still open or it has lapsed and must be closed before the next group.
+ *   2. **Jobs that opted in but have not started** -- this is the only way a job's *first* group is
+ *      ever contacted, because nothing else calls the runner. A join scheduled by pubsub also means
+ *      the sweep proceeds on its own; the alternative, a busy-wait inside a Cloud Function, cannot
+ *      survive a 25 s window.
+ *
+ * A sweep selecting every open job would be wrong: it would dispatch jobs created before the
+ * feature existed. `dispatchEnabled == true` is the opt-in (D-2026-11-24-3), and it is checked here
+ * and again inside the runner, so neither path can start an un-opted job alone.
+ *
+ * Both reads are bounded. A job whose tick fails does not stop the rest; the count is logged so a
+ * partial sweep is visible rather than looking like a quiet minute.
+ */
+export const sweepDispatchWindows = functions
+  .runWith(callable({ timeoutSeconds: 300 }))
+  .pubsub.schedule("every 1 minutes")
+  .onRun(async () => {
+    const now = Date.now();
+    const config = dispatchConfigFromEnv();
+
+    const jobIds = new Set<string>();
+
+    // (1) Mid-dispatch jobs: an ACTIVE attempt exists.
+    const activeAttempts = await db
+      .collection("dispatch_attempts")
+      .where("status", "==", "ACTIVE")
+      .limit(50)
+      .get();
+    for (const doc of activeAttempts.docs) {
+      const jobId = String(doc.data().jobId ?? "");
+      if (jobId) jobIds.add(jobId);
+    }
+
+    // (2) Opted-in jobs that have not started. `POSTED` is the job awaiting workers; the runner
+    // re-checks the status anyway, so a job that moved on between the read and the tick is skipped
+    // there rather than dispatched on stale data.
+    const newJobs = await db
+      .collection("jobs")
+      .where("dispatchEnabled", "==", true)
+      .where("status", "==", "POSTED")
+      .limit(50)
+      .get();
+    for (const doc of newJobs.docs) {
+      if (doc.get("assignedProviderId") || doc.get("assignedProviderUid")) continue;
+      jobIds.add(doc.id);
+    }
+
+    const ports = dispatchPorts();
+    let dispatched = 0;
+    let failed = 0;
+    for (const jobId of jobIds) {
+      try {
+        const result = await runDispatchTick(jobId, ports, { now, config });
+        if (result.action === "DISPATCHED") dispatched += 1;
+      } catch (error) {
+        failed += 1;
+        console.error("Dispatch sweep step failed", { jobId, error: scrubForLog(error) });
+      }
+    }
+    console.log(
+      `Dispatch sweep: ${jobIds.size} job(s) (${newJobs.size} new, ${activeAttempts.size} in flight), ${dispatched} dispatched, ${failed} failed.`
+    );
+    return null;
+  });
+
+// ============ MATCH-008: secure atomic job acceptance ============
+//
+// The decision is `decideAcceptance` (pure, unit-tested). This section is the transaction that makes
+// "exactly one winner" true: the job, the attempt and the acceptance record are read and written
+// together, so two workers accepting in the same millisecond cannot both see an unassigned job.
+//
+// The write is deliberately the same field set `Daos.assignProvider` uses. A second assignment
+// mechanism is the thing the brief forbids most explicitly, and every screen already reads these.
+
+export const acceptDispatch = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Authentication required to accept a job.");
+  }
+  // The worker identity comes from the auth context, never from the payload. A caller naming itself
+  // is the one thing a race must not allow.
+  const workerUid = context.auth.uid;
+  const jobId = String((data ?? {}).jobId || "").trim();
+  const attemptNumber = Number((data ?? {}).attemptNumber);
+
+  if (!jobId) throw new functions.https.HttpsError("invalid-argument", "jobId is required.");
+  if (!Number.isInteger(attemptNumber) || attemptNumber < 1) {
+    throw new functions.https.HttpsError("invalid-argument", "attemptNumber must be a positive integer.");
+  }
+
+  const jobRef = db.collection("jobs").doc(jobId);
+  const attemptRef = db.collection("dispatch_attempts").doc(attemptDocumentId(jobId, attemptNumber));
+
+  const result = await db.runTransaction(async (tx) => {
+    // Both reads happen INSIDE the transaction. Reading the job outside it and writing inside would
+    // reintroduce the race the transaction exists to close.
+    const [jobSnap, attemptSnap] = await Promise.all([tx.get(jobRef), tx.get(attemptRef)]);
+
+    if (!jobSnap.exists) {
+      return { kind: "REFUSED" as const, reason: "JOB_NOT_FOUND", detail: "this job no longer exists" };
+    }
+    const jobData = jobSnap.data() ?? {};
+
+    // The attempt list is rebuilt from the single attempt this acceptance names plus the ledger the
+    // job already carries. A full subcollection read inside a transaction is not possible, and the
+    // pure decision only needs the attempt being accepted -- which is the one the client named and
+    // the one whose id we just read in the same snapshot.
+    const attempts: Record<string, unknown>[] = [];
+    if (attemptSnap.exists) attempts.push({ id: attemptSnap.id, ...(attemptSnap.data() ?? {}) });
+
+    const state = deserializeDispatchState(jobId, attempts, {
+      fallbackStartedAt: toEpochMs(jobData.createdAt) ?? Date.now(),
+    });
+
+    const decision = decideAcceptance({
+      job: {
+        status: String(jobData.status ?? ""),
+        assignedProviderId: (jobData.assignedProviderId as string | null) ?? null,
+        assignedProviderUid: (jobData.assignedProviderUid as string | null) ?? null,
+      },
+      state,
+      workerUid,
+      attemptNumber,
+      now: Date.now(),
+    });
+
+    if (decision.kind === "REFUSED") {
+      return { kind: "REFUSED" as const, reason: decision.reason, detail: decision.detail };
+    }
+    if (decision.kind === "ALREADY_WON") {
+      // A retry that must converge on the same answer. No write: the state is already correct.
+      return { kind: "ALREADY_WON" as const, workerUid: decision.workerUid };
+    }
+
+    const winner = decision.assignment.assignedProviderUid;
+    const filled = filledAttempt(state, winner);
+
+    // Both writes are in the SAME transaction, so a job assigned without its attempt closed (or the
+    // reverse) cannot be observed by a later reader or by the sweep.
+    tx.update(jobRef, {
+      ...decision.assignment,
+      // The display name comes from the provider row the dispatcher already read, so the customer's
+      // job card shows a name without a second client round trip.
+      assignedAt: admin.firestore.FieldValue.serverTimestamp(),
+      dispatchOutcome: "ASSIGNED",
+      dispatchOutcomeAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    if (filled && attemptSnap.exists) {
+      tx.update(attemptRef, {
+        status: "FILLED",
+        winnerUid: winner,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    return {
+      kind: "ACCEPT" as const,
+      winnerUid: winner,
+      attemptNumber: filled?.attempt.attemptNumber ?? attemptNumber,
+      losers: filled ? losersToNotify(filled.attempt, winner) : [],
+      // Carried out of the transaction rather than re-read after it: the value must be the one the
+      // decision was made against, and a throw after a committed write would report failure for a
+      // worker who actually won.
+      serviceLabel: String(jobData.skill ?? jobData.category ?? "job"),
+    };
+  });
+
+  if (result.kind === "REFUSED") {
+    // `already-exists` maps to a race the worker lost, which the client renders as "someone else
+    // took it" rather than as a network error the user retries forever.
+    const code =
+      result.reason === "JOB_ALREADY_ASSIGNED" || result.reason === "ATTEMPT_CLOSED"
+        ? "already-exists"
+        : result.reason === "WINDOW_EXPIRED"
+          ? "deadline-exceeded"
+          : "failed-precondition";
+    throw new functions.https.HttpsError(code, result.detail);
+  }
+
+  if (result.kind === "ALREADY_WON") {
+    return { success: true, assigned: true, alreadyWon: true, workerUid: result.workerUid };
+  }
+
+  // MATCH-009: tell the losers the opportunity closed. Kept out of the transaction and out of its
+  // failure path: the assignment is durable, and a push that fails must not turn a won race into an
+  // error for the worker who won.
+  for (const uid of result.losers) {
+    // `sendUserPush` never throws: it logs and continues, precisely so a delivery problem cannot
+    // fail the operation that triggered it. No extra guard here, because a redundant one implies a
+    // throw that cannot happen.
+    await sendUserPush(uid, "Opportunity closed", `The ${result.serviceLabel} job was taken by another worker.`, {
+      type: "DISPATCH_CLOSED",
+      jobId,
+      attemptNumber: String(result.attemptNumber),
+      reason: "ASSIGNED",
+    });
+  }
+
+  return {
+    success: true,
+    assigned: true,
+    alreadyWon: false,
+    workerUid: result.winnerUid,
+    attemptNumber: result.attemptNumber,
+    losersToNotify: result.losers,
+  };
+});
+
+/**
+ * MATCH-011: a contacted worker says no.
+ *
+ * Until this existed the only way out of an opportunity was to wait for it to expire, and
+ * `classifyAttemptEnd`'s `ALL_DECLINED` branch was unreachable -- so a customer whose whole group said
+ * no was told "nobody answered" (`ALL_TIMED_OUT`). Those are different facts and lead to different
+ * follow-up, which is why the brief forbids collapsing them.
+ *
+ * Structurally identical to `acceptDispatch`: identity from the auth context, both reads inside the
+ * transaction, the decision pure, the writes together. The one asymmetry is deliberate -- a decline
+ * is NOT an error when repeated, because a double tap is a normal input and not a lost race.
+ */
+export const declineDispatch = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Authentication required to decline a job.");
+  }
+  const workerUid = context.auth.uid;
+  const jobId = String((data ?? {}).jobId || "").trim();
+  const attemptNumber = Number((data ?? {}).attemptNumber);
+
+  if (!jobId) throw new functions.https.HttpsError("invalid-argument", "jobId is required.");
+  if (!Number.isInteger(attemptNumber) || attemptNumber < 1) {
+    throw new functions.https.HttpsError("invalid-argument", "attemptNumber must be a positive integer.");
+  }
+
+  const jobRef = db.collection("jobs").doc(jobId);
+  const attemptRef = db.collection("dispatch_attempts").doc(attemptDocumentId(jobId, attemptNumber));
+
+  const result = await db.runTransaction(async (tx) => {
+    const [jobSnap, attemptSnap] = await Promise.all([tx.get(jobRef), tx.get(attemptRef)]);
+
+    if (!jobSnap.exists) {
+      return { kind: "REFUSED" as const, reason: "JOB_NOT_FOUND", detail: "this job no longer exists" };
+    }
+    const jobData = jobSnap.data() ?? {};
+    const attempts: Record<string, unknown>[] = [];
+    if (attemptSnap.exists) attempts.push({ id: attemptSnap.id, ...(attemptSnap.data() ?? {}) });
+
+    const state = deserializeDispatchState(jobId, attempts, {
+      fallbackStartedAt: toEpochMs(jobData.createdAt) ?? Date.now(),
+    });
+
+    const decision = decideDecline({
+      job: {
+        status: String(jobData.status ?? ""),
+        assignedProviderId: (jobData.assignedProviderId as string | null) ?? null,
+        assignedProviderUid: (jobData.assignedProviderUid as string | null) ?? null,
+      },
+      state,
+      workerUid,
+      attemptNumber,
+      now: Date.now(),
+    });
+
+    if (decision.kind === "REFUSED") {
+      return { kind: "REFUSED" as const, reason: decision.reason, detail: decision.detail };
+    }
+    if (decision.kind === "ALREADY_DECLINED") {
+      // Converges. No write, no error: the state is already what the caller asked for.
+      return { kind: "ALREADY_DECLINED" as const, workerUid: decision.workerUid };
+    }
+
+    // One write, whatever the outcome: the declined list, and the close if this was the last answer.
+    // `withDecline` is not called here -- the decision already computed the exact list and whether it
+    // closes, and re-deriving it in the transaction would be a second implementation that could
+    // disagree with the tested one.
+    tx.update(attemptRef, {
+      declinedUids: decision.declinedUids,
+      ...(decision.closesAttempt
+        ? {
+            status: "EXPIRED",
+            failureReason: decision.failureReason,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          }
+        : {}),
+    });
+
+    return {
+      kind: "DECLINE" as const,
+      declinedUids: decision.declinedUids,
+      closesAttempt: decision.closesAttempt,
+      serviceLabel: String(jobData.skill ?? jobData.category ?? "job"),
+      remainingCandidates: decision.attempt.candidateUids.filter(
+        (uid) => !decision.declinedUids.includes(uid)
+      ),
+    };
+  });
+
+  if (result.kind === "REFUSED") {
+    // `already-exists` for a closed group, `deadline-exceeded` for a lapsed one -- the same codes an
+    // acceptance would return, so the client can render one vocabulary for both buttons.
+    const code =
+      result.reason === "ATTEMPT_CLOSED" || result.reason === "JOB_ALREADY_ASSIGNED"
+        ? "already-exists"
+        : result.reason === "WINDOW_EXPIRED"
+          ? "deadline-exceeded"
+          : "failed-precondition";
+    throw new functions.https.HttpsError(code, result.detail);
+  }
+
+  if (result.kind === "ALREADY_DECLINED") {
+    return { success: true, declined: true, alreadyDeclined: true };
+  }
+
+  return {
+    success: true,
+    declined: true,
+    alreadyDeclined: false,
+    declinedUids: result.declinedUids,
+    closesAttempt: result.closesAttempt,
+    remainingCandidates: result.remainingCandidates,
+  };
 });

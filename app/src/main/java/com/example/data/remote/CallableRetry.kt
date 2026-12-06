@@ -54,6 +54,13 @@ object CallableRetry {
         for (attempt in 1..MAX_ATTEMPTS) {
             try {
                 return block(attempt)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                // F-25.1: cancellation is not a transient failure. `CancellationException` is a
+                // `RuntimeException`, so a caller-supplied `isRetryable` could answer "yes" and the
+                // loop would `delay()` -- which throws again, from inside the retry -- while the
+                // coroutine it belongs to is being torn down. Rethrowing first means the caller's
+                // predicate never gets the chance to be wrong about it.
+                throw cancelled
             } catch (error: Throwable) {
                 lastError = error
                 if (!isRetryable(error) || attempt == MAX_ATTEMPTS) throw error

@@ -6,7 +6,7 @@
       R12-P2-01: the copy a user cannot afford to misunderstand, externalised so it can be translated.
 
       This is a start, not the finish: the app still builds most of its copy inline (the guard
-      `scripts/check_hardcoded_copy.mjs` records how much, and refuses any increase). What is here is
+      `scripts/check_ui_copy.mjs` records how much, and refuses any increase). What is here is
       the safety and money path — the words a Luganda or Swahili speaker needs in their own language
       before they can trust a payment or an emergency button.
     -->
@@ -22,11 +22,158 @@
     <string name="escrow_releasing">Releasing with the server...</string>
     <string name="escrow_release_failed">Release failed: %1$s</string>
 
+    <!-- SEC-008 / AUDIT-C-PHOTO: ground proof. The sheet used to answer "no photo yet" with a
+         drawable bundled in the APK, and recorded the literal "img_after_repair" as an upload, so
+         the evidence a resident releases escrow against was a stock picture. Absence is now stated,
+         and the control that files proof says what it actually did. -->
+    <string name="proof_before_heading">Before</string>
+    <string name="proof_after_heading">After</string>
+    <string name="proof_before_missing">No "before" photo was filed for this job.</string>
+    <string name="proof_after_missing">No "after" photo was filed. Work proof is required before escrow can be released.</string>
+    <string name="proof_attach_before">Attach before photo</string>
+    <string name="proof_attach_after">Attach after photo</string>
+    <string name="proof_replacing">Replace photo</string>
+    <string name="proof_uploading">Uploading the photo. It is only filed once Storage confirms it.</string>
+    <string name="proof_upload_failed">The photo was not uploaded, so it was not filed as proof: %1$s</string>
+    <string name="proof_not_an_upload">Existing proof photos are read-only. Adding one does not replace what was already filed.</string>
+
     <string name="offline_banner">Offline — showing saved data. Changes queue automatically.</string>
     <string name="offline_banner_queued">%1$d change(s) waiting to reach the server. They are kept on this device until they do.</string>
+    <!-- N11: work that exhausted its retries and will never run by itself. This is a loss, so it is
+         stated plainly rather than folded into the "waiting" count, which would imply it still might. -->
+    <string name="offline_banner_failed">%1$d change(s) could not be sent and will not be retried. Please make them again when you are online.</string>
+
+    <!-- R04: the quote sheet must refuse a total it cannot store exactly, in the user's language. -->
+    <string name="quote_total_unrepresentable">This rate and hours give a total that cannot be stored exactly. Adjust either field before submitting.</string>
 
     <string name="onboarding_role_question">What describes you?</string>
     <string name="onboarding_profile_title">Complete Profile Information</string>
     <string name="onboarding_send_code">Send Verification Code</string>
     <string name="onboarding_verify_continue">Verify &amp; Continue</string>
+
+    <!-- R12-P2-01 / R09: the privacy policy a user accepts when they tap "I Understand & Agree".
+         The acceptance is recorded as a server receipt against `policyVersion`, which makes this
+         text the instrument of a legal agreement rather than ordinary UI copy. It was inlined in
+         `AccountComplianceDialog.kt` and therefore existed only in English: a Swahili speaker was
+         accepting terms they could not read. audit/REVIEWER_30.md §5d. -->
+    <string name="legal_title_data_collection">1. Data Collection &amp; National ID Verification</string>
+    <string name="legal_body_data_collection">Skills Exchange collects phone numbers and the National ID records needed to verify workers, strictly for fraud prevention, resident safety and verification badges. These records live in access-controlled account documents that only you and authorised verification reviewers can open on the server; they are not end-to-end encrypted, and they are never sold. Your National ID number is never shown to clients and is masked wherever it is displayed.</string>
+    <!-- R12-P2-03: the original copy claimed a "24/7 neighborhood arbitration protocol", which
+         described a service that does not exist. There is one safety/trust desk, it is not staffed
+         around the clock, and nobody is on call - docs/safety/SAFETY_DESK_RUNBOOK.md says so in
+         writing. Telling a low-literacy user that arbitration is always awake was the deception that
+         finding was about. Do not "improve" this sentence by putting the hours back. -->
+    <string name="legal_title_escrow_payments">2. Mobile Money Escrow &amp; Payments</string>
+    <string name="legal_body_escrow_payments">Payments held in Escrow via MTN MoMo are locked until resident approval or mutual release. A dispute freezes the funds while an operator reviews it. Review happens during desk hours and may take up to the response target for the category; there is no round-the-clock arbitration line. If money is at risk and someone is in danger, call the police or an ambulance yourself.</string>
+    <string name="legal_title_location_privacy">3. Hyperlocal Location Privacy</string>
+    <string name="legal_body_location_privacy">Unverified accounts cannot view precise GPS coordinates or street numbers. Coarse district locations are shown to preserve client privacy until a quote is accepted.</string>
+    <string name="legal_title_your_rights">4. Your Rights, Export &amp; Account Deletion</string>
+    <string name="legal_body_your_rights">You retain ownership of your data. You can download a JSON copy of everything we hold about you, and you can delete your account, from this screen at any time. Deletion removes your records, your photos and your messages. Payment, identity-verification, consent and complaint records are kept for as long as the law requires — up to seven years — and are then deleted. Complaint records are kept with your identity removed rather than with your name on them, because a complaint is about the job and the other person as much as about you. When your deletion completes we tell you exactly which categories were kept and why.</string>
+    <string name="legal_title_consent_here">5. Consent You Are Giving Here</string>
+    <string name="legal_body_consent_here">Accepting below records your agreement to the Terms, this Privacy Policy and the processing described above, on our servers, against policy version %1$s, with the time you accepted. A copy stays readable to you. You can withdraw it at any time; the record of what you agreed, and when you withdrew, is kept so the agreement stays demonstrable.</string>
+
+    <!-- R12-P2-01: the navigation drawer's 31 labels. Every one is a menu item a user reads to decide
+         whether to tap, including the ones that gate verification and account deletion, so they are the
+         wrong place to leave English-only. audit/REVIEWER_30.md §5d/§5e. -->
+
+    <string name="drawer_wallet_title">MoMo &amp; Escrow Wallet</string>
+    <string name="drawer_wallet_sub_auth">Amounts unavailable pending reconciliation</string>
+    <string name="drawer_wallet_sub_guest">Sign in for wallet information</string>
+    <string name="drawer_wallet_badge">Unavailable</string>
+    <string name="drawer_profile_title">Profile Photo &amp; Backup Contact</string>
+    <string name="drawer_profile_sub_auth">Update photo, backup number &amp; profile</string>
+    <string name="drawer_profile_sub_guest">Sign in to edit your profile</string>
+    <string name="drawer_history_title">Job History &amp; Material Receipts</string>
+    <string name="drawer_history_sub">View past contracts &amp; uploaded receipts</string>
+    <string name="drawer_kyc_title">National ID &amp; Verification</string>
+    <string name="drawer_kyc_sub_status">KYC status: %1$s</string>
+    <string name="drawer_kyc_sub_guest">Action required to unlock contact info</string>
+    <string name="drawer_kyc_badge_verified">Verified</string>
+    <string name="drawer_kyc_badge_pending">Pending</string>
+    <string name="drawer_kyc_badge_guest">Guest</string>
+    <string name="drawer_safety_title">Trust, Safety &amp; Emergency SOS</string>
+    <string name="drawer_safety_sub">Dispute arbitration &amp; job-scoped panic alerts</string>
+    <string name="drawer_admin_title">Admin Verification Queue</string>
+    <string name="drawer_admin_sub_count">%1$d application(s) awaiting review</string>
+    <string name="drawer_admin_sub_empty">Queue open — none awaiting review</string>
+    <string name="drawer_admin_sub_locked">Operator access locked</string>
+    <string name="drawer_admin_badge_open">Operator</string>
+    <string name="drawer_admin_badge_locked">Locked</string>
+    <!-- REM-040: the SOS desk. Kept separate from the verification queue because reviewing an
+         application can wait and an active emergency cannot. -->
+    <string name="drawer_sos_title">SOS Desk</string>
+    <string name="drawer_sos_sub_count">%1$d active emergency(ies)</string>
+    <string name="drawer_sos_sub_empty">No active emergency</string>
+    <string name="drawer_sos_badge_none">—</string>
+    <string name="drawer_sos_badge_count">%1$d</string>
+    <!-- REM-040: the SOS desk sheet. Resource-backed rather than inline, because the copy debt is
+         frozen at 607 and a new screen must not add to it. -->
+    <string name="sos_desk_locked_body">Operator access is locked. Incidents arrive only from the admin-gated queue, and acknowledging stays disabled until the server confirms this account.</string>
+    <string name="sos_desk_trust_body">Server-enforced queue. Acknowledging tells the raiser a human has seen the alarm; resolving closes it. Both run through the admin-gated callables.</string>
+    <string name="sos_desk_unlock">Unlock operator console on this device</string>
+    <string name="sos_desk_none_active">No active incidents</string>
+    <string name="sos_desk_active_count">%1$d active incident(s)</string>
+    <string name="sos_desk_refresh">Refresh</string>
+    <string name="sos_desk_refreshing">Refreshing…</string>
+    <string name="sos_desk_empty">No active SOS. Either nobody needs help, or this account lacks the admin claim.</string>
+    <string name="sos_desk_ack">Acknowledge</string>
+    <string name="sos_desk_resolve">Resolve</string>
+    <string name="sos_desk_working">Working…</string>
+    <string name="sos_desk_ack_ok">Acknowledged %1$s. The raiser now sees that a human responded.</string>
+    <string name="sos_desk_resolve_ok">Resolved %1$s.</string>
+    <string name="sos_desk_rejected">Backend rejected it (no admin claim, already cleared, or network).</string>
+    <string name="sos_desk_raised">Raised %1$s</string>
+    <string name="sos_desk_raised_in">Raised %1$s • %2$s</string>
+    <string name="sos_desk_acknowledged_at">Acknowledged %1$s</string>
+    <string name="sos_desk_raiser">Raiser %1$s</string>
+    <string name="sos_desk_unknown_raiser">unknown</string>
+    <string name="sos_desk_unknown_time">unknown time</string>
+    <string name="sos_desk_close">Close</string>
+    <string name="sos_desk_title">SAFETY DESK • ACTIVE SOS</string>
+    <string name="drawer_dispute_title">Dispute Arbitration</string>
+    <string name="drawer_dispute_sub">Review disputes, evidence, and issue resolutions</string>
+    <string name="drawer_desk_title">Safety Desk</string>
+    <string name="drawer_desk_sub">Triage safety, fraud and abuse reports against their SLA</string>
+    <string name="drawer_backup_title">Data Portability &amp; Backup</string>
+    <string name="drawer_backup_sub">Export database in open JSON format (GDPR)</string>
+    <string name="drawer_privacy_title">Privacy Policy &amp; Terms</string>
+    <string name="drawer_privacy_sub">Data handling, MoMo escrow &amp; safety guidelines</string>
+    <string name="drawer_google_title">Link Google Sign-In</string>
+    <string name="drawer_google_sub">Use Google to sign in to this same account</string>
+    <string name="drawer_delete_title">Delete Account &amp; Data</string>
+    <string name="drawer_delete_sub">Permanently purge records &amp; profile</string>
+    <string name="drawer_delete_badge">Permanent</string>
+    <string name="availability_blocked_denied">Location permission is off, so you cannot be matched with work. Allow location access to go back online.</string>
+    <string name="availability_blocked_revoked">Location access was turned off in settings, so you are no longer being matched with work.</string>
+    <string name="availability_blocked_services">Location services are off on this phone. Turn them on to be matched with work.</string>
+    <string name="availability_blocked_insufficient">We could not get a usable position, so you are not being matched with work right now.</string>
+    <string name="availability_toggle_failed">Could not change availability. Check your connection and try again.</string>
+    <string name="availability_switch_on_description">You are available for work. Tap to stop being matched.</string>
+    <string name="availability_switch_off_description">You are not available for work. Tap to start being matched.</string>
+    <string name="matching_searching">Looking for workers near you</string>
+    <string name="matching_searching_hint">We will let you know as soon as someone accepts. You can cancel while we are looking.</string>
+    <string name="matching_not_dispatched">This job is not being matched to workers</string>
+    <string name="matching_not_dispatched_hint">Turn on matching to have workers near you contacted.</string>
+    <string name="matching_assigned">A worker accepted your job</string>
+    <string name="matching_cancelled">You cancelled this job</string>
+    <string name="matching_expired">This job expired before anyone accepted</string>
+    <string name="matching_no_workers">Nobody was available near you</string>
+    <string name="matching_no_workers_hint">No available worker was found nearby. Try again later or widen the area.</string>
+    <string name="matching_all_declined">Everyone we asked said no</string>
+    <string name="matching_all_declined_hint">Workers saw your job and declined it. Adding more detail or adjusting the price may help.</string>
+    <string name="matching_all_timed_out">Nobody answered in time</string>
+    <string name="matching_all_timed_out_hint">Workers were contacted but did not respond in time. It is worth trying again.</string>
+    <string name="matching_radii_exhausted">No workers found in any nearby area</string>
+    <string name="matching_attempts_exhausted">We stopped looking after several rounds</string>
+    <string name="matching_no_location">We could not use your location</string>
+    <string name="matching_no_location_hint">Set your area on the job so we can find workers near it.</string>
+    <string name="matching_error">Matching stopped unexpectedly</string>
+    <string name="matching_error_hint">Something went wrong while looking for workers. Post the job again or contact support.</string>
+    <string name="safety_dial_emergency">Call the emergency line (999)</string>
+    <string name="opportunity_seconds_remaining">%1$d seconds left to respond</string>
+    <string name="opportunity_expired">This offer has expired</string>
+    <string name="opportunity_accepted">You accepted this job</string>
+    <string name="opportunity_declined">You declined this job</string>
+    <string name="opportunity_accept">Accept</string>
+    <string name="opportunity_decline">Decline</string>
 </resources>
