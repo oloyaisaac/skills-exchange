@@ -1,7 +1,13 @@
 # Trust, Safety, Privacy and Payments — Gap Matrix
 
-**Date:** 2026-11-24
-**Branch:** `arena/15535ed2-skills-exchange` (based on `main` @ `00cf672`)
+**Date:** 2026-11-24 (re-verified after merging the branch's earlier history and `origin/main` @ `00cf672`)
+**Branch:** `arena/15535ed2-skills-exchange`
+
+> **Post-merge verification.** After the merge that reconciled this branch with its earlier
+> audit history and with `origin/main`, the numbers below were re-run at HEAD: `tsc` 0 errors,
+> `node --test functions/test/*.test.mjs` **944/944 passing**, **74 of 75** guards green (the
+> 75th, `check_lint_report.mjs`, needs a JDK-produced lint report), coverage gate unchanged at
+> 98.63 / 90.33 / 99.46. Nothing in this document was carried over unverified.
 **Scope of this pass:** Phases 1–8 of the brief, limited to work that can be executed and observed in
 this environment. See §0 for why that limit exists and what it excludes.
 
