@@ -1,3 +1,57 @@
+## 2026-11-24 (B1) - TWELVE TRUST, SAFETY AND PRIVACY CORES, AND WHAT THEY DO NOT PROVE
+
+Scoped deliberately: the brief asks for implementation across nine phases, and this pass implements
+only what can be *executed and observed in this environment*. No `firestore.rules` edit was made and
+no Kotlin was written, because there is no Java runtime here and an unexecuted rules or UI change is a
+claim, not a feature. Those phases are recorded as blocked, with the exact reason, in
+`docs/TRUST_SAFETY_GAP_MATRIX.md`.
+
+- **Twelve modules, 263 new tests, zero regressions.** `node --test functions/test/*.test.mjs` reports
+  **944/944**: 681 pre-existing pure-core cases plus 263 new ones, counted per file rather than
+  estimated (`disputeWorkflow` 31, `enforcement` 26, `locationPrivacy` 26, `cancellation` 22, `adminRoles`
+  21, `jobAgreement` 21, `incidentReporting` 21, `commission` 20, `consentLedger` 19, `reviewModeration`
+  19, `sensitiveAccess` 19, `dataRights` 18). `tsc` is clean and the coverage gate still passes at
+  98.27 % lines / 90.35 % branches / 98.42 % functions (the coverage gate's own figures), so the new
+  code did not dilute the floor it is
+  measured against.
+
+- **Each module closes a behaviour the verification found absent**: a hardcoded 0.1 commission, one
+  flat `isAdmin()`, no appeal or suspension path, no consent ledger, no versioned agreement, no
+  location gate beyond the stored field, no dispute lifecycle, no cancellation policy, no incident
+  reporting, no review moderation, no audit for *reads* of private data (the existing guard exempts
+  read-only callables, which are the only ones that read KYC), and no per-category retention with a
+  legal hold.
+
+- **The suites caught four real defects in this pass**, which is the argument for writing them:
+  `withdraw()` refused only `RESOLVED`, so a **decided** dispute could be withdrawn to erase an
+  adverse outcome; `isFrozenForSafety` was written against an invented `EnforcementRecord` shape
+  instead of the real field names; `publicIncidentView` leaked an `outcome: undefined` key that
+  serialises as `"outcome": null`; and a moderation test passed for the wrong reason because the
+  chosen role never held `payment.read`.
+
+- **Two counts were stale because of this work and are now honest.** `ci.yml` pinned `# pass 700`;
+  the suite now prints **963** (944 pure-core + 19 callables) and the pin, `docs/qa/TEST_STRATEGY.md`
+  and the coverage-floor row were corrected to what the run actually emits. `check_suite_counts.mjs`
+  independently recomputes both numbers and passes.
+
+- **Every new story is `VERIFICATION_PENDING`, not `DONE`.** The behaviour is implemented and its
+  tests execute; no callable calls these modules, so nothing is reachable from the app. `prd.json`
+  gained 12 `SAFETY-0NN` stories and `docs/traceability.md` gained 12 requirement rows, each ending
+  in the words "implemented-not-wired". A story that claimed DONE here would be the exact error the
+  brief warns about: a module without a caller is not a feature.
+
+- **One commit carries newer `main` content that is not this pass's work.** `TASKS.md` in commit
+  `7497e17` is byte-identical to `origin/main` (`00cf672`) - it arrived in the working tree before this
+  session and was staged deliberately rather than discarded, because the branch base `3a40682` predates
+  it. Its content is main's; only its inclusion here is this commit's. Every other changed file was
+  authored in this pass. The commit message names the story files, and this note is the disclosure.
+
+- **Nothing was deployed, no real money moved, and no legal claim is made.** The cancellation module
+  contains no forfeiture percentage and its policy ships unapproved, so no fee can be charged until a
+  business decision and legal review set one. The retention catalogue's statutory day counts are
+  labelled placeholders; `docs/legal/UGANDA_COMPLIANCE_REGISTER.md` records what a Ugandan lawyer must
+  confirm before any of them is asserted as law.
+
 ## 2026-12-03 (R16) - THE GUARD COULD NOT SEE WHAT IT POLICED
 
 - The PR #176 review found the coverage *architecture* sound but the *guard* blind: `onDisk` was built
@@ -31,7 +85,7 @@
 - **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
   measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
   **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
-  is 5,379 of 13,175 compiled lines (**40.8 %**), so the gate's number is a statement about the pure
+  is 5,379 of 15,376 compiled lines (35.0 %), so the gate's number is a statement about the pure
   cores, never about the backend. The assignment brief transposed branch and function; the header is
   `line % | branch % | funcs %`.
 

@@ -63,6 +63,19 @@ a verification standpoint.
 | REQ-UI-03 | Text meets the WCAG AA contrast floor (§17) | `app/src/main/java/com/example/ui/theme/Color.kt` | `app/src/test/java/com/example/ui/theme/ContrastTest.kt` | Light palette measured and gated after two real defects were corrected; the dark scheme has no assertions yet |
 | REQ-UI-04 | Interactive targets are at least 48dp (§17) | `app/src/main/java/com/example/ui/components/EscrowAndProofSheet.kt`, `app/src/main/java/com/example/ui/components/AuthModal.kt` | `app/src/test/java/com/example/ui/AccessibilitySemanticsTest.kt` | The panic and dismiss controls are asserted at the floor; the 28-32dp icons elsewhere are decorative, not tappable |
 
+| REQ-TS-01 | Platform commission is a versioned, rule-based policy that refuses an incoherent rate rather than clamping it (§7) | `functions/src/commission.ts` | `functions/test/commission.test.mjs` | Implemented as a pure core with 20 executed tests; the callables still use the hardcoded 0.1 constant, so the policy is proven but not wired |
+| REQ-TS-02 | Administrative authority is a least-privilege matrix, and sensitive records require a purpose (§16) | `functions/src/adminRoles.ts` | `functions/test/adminRoles.test.mjs` | Implemented as a pure core with 21 executed tests; no callable consults it yet |
+| REQ-TS-03 | Enforcement is graduated, every action is recorded, and an appeal is always available (§18) | `functions/src/enforcement.ts` | `functions/test/enforcement.test.mjs` | Implemented as a pure core with 26 executed tests; not yet wired to a callable |
+| REQ-TS-04 | Consent is a versioned receipt and withdrawal is an event, never a delete (§8) | `functions/src/consentLedger.ts` | `functions/test/consentLedger.test.mjs` | Implemented as a pure core with 19 executed tests; the existing `compliance.ts` consent path is separate and unchanged |
+| REQ-TS-05 | The job agreement is versioned and content-addressed, and an amendment never overwrites its original (§9) | `functions/src/jobAgreement.ts` | `functions/test/jobAgreement.test.mjs` | Implemented as a pure core with 21 executed tests; no callable or screen uses it yet |
+| REQ-TS-06 | Exact location is default-deny and a public provider card is an allow-list (§8) | `functions/src/locationPrivacy.ts` | `functions/test/locationPrivacy.test.mjs` | Implemented as a pure core with 26 executed tests; the Android map still reads the stored location |
+| REQ-TS-07 | A dispute freezes settlement and its appeal goes to a different decider (§9) | `functions/src/disputeWorkflow.ts` | `functions/test/disputeWorkflow.test.mjs` | Implemented as a pure core with 31 executed tests; the existing dispute record has no lifecycle |
+| REQ-TS-08 | Cancellation follows the seven brief cases and never applies an unapproved penalty (§12) | `functions/src/cancellation.ts` | `functions/test/cancellation.test.mjs` | Implemented as a pure core with 22 executed tests; the policy ships unapproved, so no fee can be charged until a business decision sets one |
+| REQ-TS-09 | A safety incident is triaged against an SLA and HIGH/CRITICAL act immediately (§13) | `functions/src/incidentReporting.ts` | `functions/test/incidentReporting.test.mjs` | Implemented as a pure core with 21 executed tests; there is no callable and no console, so a report cannot be filed from the app |
+| REQ-TS-10 | An abusive review can be hidden, and the reputation aggregate is recomputed from visible reviews (§14) | `functions/src/reviewModeration.ts` | `functions/test/reviewModeration.test.mjs` | Implemented as a pure core with 19 executed tests; nothing calls it yet |
+| REQ-TS-11 | Reading another person's private data appends a tamper-evident audit entry, including refusals (§8) | `functions/src/sensitiveAccess.ts` | `functions/test/sensitiveAccess.test.mjs` | Implemented as a pure core with 19 executed tests; the chained ledger is not persisted to `admin_audit` yet |
+| REQ-TS-12 | Retention is decided per category and a legal hold outranks every expiry (§8) | `functions/src/dataRights.ts` | `functions/test/dataRights.test.mjs` | Implemented as a pure core with 18 executed tests; the statutory periods are placeholders awaiting legal review |
+
 ## Story coverage by area (R15-P2-02)
 
 The table above maps *requirements* to code and tests. The review's second finding was that it covered
@@ -104,6 +117,7 @@ or if a requirement id named here does not exist above. Counts are story counts,
 | `OFF` | 1 | `REQ-PERF-01` | The offline action queue |
 | `REL` | 1 | `REQ-REL-03` | Dependency and release-engineering tooling |
 | `MATCH` | 16 | `REQ-MATCH-01` | Intelligent worker matching and automatic dispatch (phase 20). The geohash, discovery, eligibility/ranking and dispatch seams are implemented as pure, unit-tested modules; the Android surfaces, callables, rules and FCM delivery are not built, which is the gap |
+| `SAFETY` | 12 | `REQ-TS-01`, `REQ-TS-02`, `REQ-TS-03`, `REQ-TS-04`, `REQ-TS-05`, `REQ-TS-06`, `REQ-TS-07`, `REQ-TS-08`, `REQ-TS-09`, `REQ-TS-10`, `REQ-TS-11`, `REQ-TS-12` | The Phase 1-8 trust, safety and privacy cores. Each is a pure module with executed tests and no caller: the behaviour is proven, the integration is not, which is why every row above says implemented-not-wired |
 
 ## Known gaps
 

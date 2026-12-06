@@ -1820,3 +1820,57 @@ tests. Any future nested suite is discovered automatically. The 98.47 % gate is 
 statement about the pure cores with the 67.06 % whole-codebase figure beside it, and thresholds stay at
 90/80/90 with no exclusions. Tests now refuse to run against a stale `lib/`, which closes a local trap
 CI never had.
+
+### D-2026-11-24-1 - A trust-and-safety core is not a feature until a callable, a rule and a screen reach it
+
+**Context.** The brief asks for implementation across nine phases. Two phases cannot be verified in
+this environment at all: `firestore.rules` needs the Firestore emulator (Java) and the Android surfaces
+need a JDK, neither of which is installed. Writing either anyway would produce a diff that no test in
+this repository can execute — the precise failure mode the independent verification report identified,
+where a feature is described in a document and absent from the running product.
+
+**Decision.** Implement only what executes here: pure TypeScript cores with `node:test` coverage, one
+module per brief capability. Every new story is `VERIFICATION_PENDING`, never `DONE`, even where the
+logic is thoroughly tested, because no callable invokes it. The word used in `docs/traceability.md` and
+the gap matrix is **implemented, unwired**, and it is used literally: 12 modules, 263 executing tests,
+zero callers.
+
+**Consequences.** The policy logic is reviewable and adopted by a callable with confidence in the
+logic, not in the integration. The repository gains a truthful gap list rather than a longer changelog.
+The cost is that no user-facing behaviour changed in this pass, which is stated plainly at the top of
+`AGENT_STATE.md` rather than buried.
+
+### D-2026-11-24-2 - Where a number is a business or legal decision, the code must not contain it
+
+**Context.** The brief's §12 says not to invent cancellation penalties or automatic forfeiture
+percentages, and §23 asks for retention periods. A hardcoded `0.1` commission already exists in the
+fee path — the exact error this rule prevents, inherited rather than introduced here.
+
+**Decision.** `cancellation.ts` contains no percentage: rates come from a `CancellationPolicy` that must
+be `approvedForProduction` before it can be applied, and it ships unapproved so no fee can be charged
+until a business decision records one. `dataRights.ts` carries statutory day counts but labels them
+placeholders, and `docs/legal/UGANDA_COMPLIANCE_REGISTER.md` states that none may be presented as law.
+`commission.ts` refuses an incoherent policy instead of clamping it, because clamping a 120 % rate to
+100 % silently charges a fee nobody approved.
+
+**Consequences.** The product cannot charge a late-cancellation fee today. That is the intended
+behaviour, not an omission: a fee is a decision with a legal dimension, and the safest default is that
+it does not exist until someone with authority creates it.
+
+### D-2026-11-24-3 - An audit trail that records only successes is not an audit trail
+
+**Context.** `scripts/check_admin_audit_written.mjs` requires admin-gated *mutating* callables to write
+to `admin_audit` and exempts read-only ones. The exempted calls are the only ones that read KYC
+documents, private messages, dispute evidence and payment records, so the most sensitive access in the
+product left no trace, and a pattern of failed attempts — the signal an insider-threat review needs —
+was invisible by construction.
+
+**Decision.** `sensitiveAccess.readSensitive` returns the grant and the appended entry together, so no
+API here grants access without producing a log line, and refusals are logged with the same weight.
+Entries are SHA-256 hash-chained so an edit or deletion in the middle is located at the first broken
+position, and an entry records the subject but never the record's contents.
+
+**Consequences.** Tampering is detectable, not impossible; true immutability needs an external
+append-only store, which is not configured and is recorded as a remaining task. Refusals now create
+noise, which is the correct trade: a denial without a reason is worth investigating, and a grant
+without a record is worth prosecuting.

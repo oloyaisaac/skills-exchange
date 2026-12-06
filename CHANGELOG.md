@@ -1,5 +1,23 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [B1] Twelve trust, safety and privacy cores; 944/944 tests; nothing wired yet
+
+- **Implemented as pure TypeScript cores with executed `node:test` coverage** (263 new cases):
+  commission policy, admin role matrix, enforcement and appeals, consent ledger, versioned job
+  agreement, location privacy, dispute lifecycle, cancellation cases A-G, incident reporting, review
+  moderation, hash-chained sensitive-access audit, and per-category retention with legal holds.
+- **What is proven:** `tsc` clean, `node --test functions/test/*.test.mjs` 944/944, coverage gate
+  98.27/90.35/98.42 against 90/80/90 floors, and 74 of 75 repository guards green (the 75th needs a
+  JDK to produce a lint report).
+- **What is not:** no callable calls these modules and no screen shows them, so all 12 stories are
+  `VERIFICATION_PENDING`. `firestore.rules` was deliberately not edited (no emulator here) and no
+  Kotlin was written (no JDK); both are recorded as blocked in `docs/TRUST_SAFETY_GAP_MATRIX.md`.
+- **Bugs the new suites caught in their own implementation:** `withdraw()` let a *decided* dispute be
+  withdrawn (erasing an adverse outcome); a freeze predicate was written against a guessed record
+  shape; a public view leaked a null key; one test passed for the wrong reason.
+- **Stale pins corrected:** CI's `# pass 700` is now `963`, and the test-strategy document and
+  coverage-floor row were corrected to the numbers the suites actually print.
+
 ### [2026-12-03] [R16] The test-registration guard could not see `test/callables/`
 
 - **The blind spot.** `onDisk` was built with a flat `readdirSync`, so the three callable test files

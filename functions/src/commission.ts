@@ -1,0 +1,168 @@
+// PHASE 5 / brief §13: "Do not hardcode a commission percentage without an approved business
+// decision." `pricing.ts` hardcodes `PLATFORM_FEE_RATE = 0.1`, which is a business decision baked
+// into a constant: changing it needs a code change, a review and a deploy, and nothing records which
+// rate was in force when a given job was priced.
+//
+// This module is the configurable, auditable replacement. It is pure (no Firestore, no clock) so the
+// policy can be executed and tested here; the caller supplies the effective date.
+//
+// Design rules, each chosen to prevent a specific failure:
+//
+//   1. A rate change takes effect on a date, never retroactively. A job priced on Monday cannot be
+//      re-priced by a rate announced on Tuesday. `effectiveFrom` is compared, not "latest wins".
+//   2. Every resolved rate carries the `policyVersion` that produced it, so a receipt can state the
+//      exact policy a customer agreed to rather than "the platform fee".
+//   3. An out-of-range rate is refused at construction, not clamped. Silently clamping a mistyped
+//      10 -> 100 would take 100% of a worker's labour; refusing throws at config time where a human
+//      sees it.
+//   4. An unknown/absent policy is an error, never a default. A missing fee schedule must not
+//      silently price at zero, which would under-collect, or at the old constant, which would lie.
+
+/** Whole-percent bounds a platform fee may take. A business decision sets the value *inside* these. */
+export const MIN_PLATFORM_FEE_BPS = 0;
+export const MAX_PLATFORM_FEE_BPS = 5_000;
+
+export interface FeePolicy {
+  /** Stable identifier recorded on every priced job and receipt. */
+  policyVersion: string;
+  /** Basis points (1 bps = 0.01%). 1000 bps = 10%. Integer, so no float drift. */
+  platformFeeBps: number;
+  /** ISO-8601 date (YYYY-MM-DD). The policy governs jobs priced on or after this day. */
+  effectiveFrom: string;
+}
+
+export interface ResolvedFeePolicy {
+  policyVersion: string;
+  platformFeeBps: number;
+  effectiveFrom: string;
+}
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A day is a string, not a Date: timezone-free and compares lexicographically. */
+function requireIsoDay(value: unknown, field: string): string {
+  if (typeof value !== "string" || !ISO_DAY.test(value)) {
+    throw new Error(`${field} must be an ISO date (YYYY-MM-DD)`);
+  }
+  // Reject 2026-02-31 style values that pass the shape but are not real days.
+  const [y, m, d] = value.split("-").map(Number);
+  const probe = new Date(Date.UTC(y, m - 1, d));
+  if (
+    probe.getUTCFullYear() !== y ||
+    probe.getUTCMonth() !== m - 1 ||
+    probe.getUTCDate() !== d
+  ) {
+    throw new Error(`${field} is not a real calendar day: ${value}`);
+  }
+  return value;
+}
+
+/** Refuse, never clamp. See design rule 3. */
+export function validateFeePolicy(policy: FeePolicy): FeePolicy {
+  if (typeof policy.policyVersion !== "string" || policy.policyVersion.trim() === "") {
+    throw new Error("policyVersion must be a non-empty string");
+  }
+  const bps = policy.platformFeeBps;
+  if (!Number.isInteger(bps)) {
+    throw new Error("platformFeeBps must be an integer number of basis points");
+  }
+  if (bps < MIN_PLATFORM_FEE_BPS || bps > MAX_PLATFORM_FEE_BPS) {
+    throw new Error(
+      `platformFeeBps ${bps} is outside the permitted range ` +
+        `${MIN_PLATFORM_FEE_BPS}..${MAX_PLATFORM_FEE_BPS}; a fee is a business decision and must be ` +
+        `approved, not clamped`,
+    );
+  }
+  requireIsoDay(policy.effectiveFrom, "effectiveFrom");
+  return policy;
+}
+
+/**
+ * The policy in force on `pricedOn`.
+ *
+ * The most recent policy whose `effectiveFrom` is on or before the pricing day wins. If two policies
+ * share a day, the later entry in the list wins, so a same-day correction is possible but explicit.
+ * An empty schedule, or a day before every policy, throws: see design rule 4.
+ */
+export function resolveFeePolicy(policies: readonly FeePolicy[], pricedOn: string): ResolvedFeePolicy {
+  const day = requireIsoDay(pricedOn, "pricedOn");
+  if (!Array.isArray(policies) || policies.length === 0) {
+    throw new Error("no fee policy is configured; refusing to price a job");
+  }
+
+  let best: FeePolicy | undefined;
+  for (const candidate of policies) {
+    const policy = validateFeePolicy(candidate);
+    if (policy.effectiveFrom > day) continue;
+    if (!best || policy.effectiveFrom >= best.effectiveFrom) best = policy;
+  }
+
+  if (!best) {
+    throw new Error(
+      `no fee policy was in force on ${day}; the earliest policy takes effect on ` +
+        `${policies.map((p) => p.effectiveFrom).sort()[0]}. Refusing to price, because pricing at a ` +
+        `guessed rate would charge a customer something no one approved`,
+    );
+  }
+
+  return {
+    policyVersion: best.policyVersion,
+    platformFeeBps: best.platformFeeBps,
+    effectiveFrom: best.effectiveFrom,
+  };
+}
+
+/**
+ * The fee in whole UGX for a given labour total, using the policy in force.
+ *
+ * Half-up rounding, matching `pricing.ts` (R05-P2-03) so the configured path and the legacy constant
+ * path cannot disagree by a shilling. Integer arithmetic throughout: `bps` and `labor` are integers,
+ * so the only rounding point is the single division.
+ */
+export function platformFeeUgx(laborTotal: number, bps: number): number {
+  if (!Number.isSafeInteger(laborTotal) || laborTotal < 0) {
+    throw new Error("laborTotal must be a non-negative whole number of UGX");
+  }
+  if (!Number.isInteger(bps) || bps < MIN_PLATFORM_FEE_BPS || bps > MAX_PLATFORM_FEE_BPS) {
+    throw new Error(`bps must be an integer in ${MIN_PLATFORM_FEE_BPS}..${MAX_PLATFORM_FEE_BPS}`);
+  }
+  const fee = (laborTotal * bps) / 10_000;
+  return Math.floor(fee + 0.5);
+}
+
+/** Everything a receipt needs to state which policy the customer was charged under. */
+export interface CommissionDisclosure {
+  policyVersion: string;
+  platformFeeBps: number;
+  effectiveFrom: string;
+  laborTotal: number;
+  platformFee: number;
+  workerReceives: number;
+}
+
+/**
+ * The disclosure printed on a receipt. `workerReceives` plus `platformFee` must reconstruct
+ * `laborTotal` exactly; a caller that cannot balance these is charging someone money that vanishes.
+ */
+export function commissionDisclosure(
+  laborTotal: number,
+  policies: readonly FeePolicy[],
+  pricedOn: string,
+): CommissionDisclosure {
+  const resolved = resolveFeePolicy(policies, pricedOn);
+  const platformFee = platformFeeUgx(laborTotal, resolved.platformFeeBps);
+  if (platformFee > laborTotal) {
+    throw new Error(
+      `platformFee ${platformFee} exceeds laborTotal ${laborTotal}; the policy ${resolved.policyVersion} ` +
+        `would take more than the worker earns`,
+    );
+  }
+  return {
+    policyVersion: resolved.policyVersion,
+    platformFeeBps: resolved.platformFeeBps,
+    effectiveFrom: resolved.effectiveFrom,
+    laborTotal,
+    platformFee,
+    workerReceives: laborTotal - platformFee,
+  };
+}

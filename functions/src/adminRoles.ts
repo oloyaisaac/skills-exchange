@@ -1,0 +1,251 @@
+// PHASE 8 / brief §21: "Role-based access. Use least-privilege access. A verification officer must
+// not automatically have payment administration permissions. A customer support officer must not
+// automatically access private KYC documents."
+//
+// Today the repository has a single flat boolean: `firestore.rules` calls `isAdmin()` and `admin.ts`
+// exports one `ADMIN_AUDIT_ACTIONS` list. Every administrator is therefore a super-administrator: the
+// person who approves a national ID can also move money and read private messages. The brief calls
+// this out as a major requirement, and it is the single largest gap between what exists and what a
+// real marketplace needs.
+//
+// This module is the pure authorisation core. It is deliberately *deny-by-default* and it separates
+// two questions that are easy to conflate:
+//
+//   - May this role *perform* this capability?   -> `can()` / `authorize()`
+//   - May this role *read* this sensitive record? -> `canAccessEvidence()`
+//
+// The second one exists because "dispute investigator" implies reading dispute evidence but not
+// reading arbitrary users' KYC documents, and "support" implies neither. Encoding both in one flat
+// "admin" flag cannot express that distinction at all.
+//
+// Pure: no Firestore, no clock, no I/O. The caller supplies the actor.
+
+/**
+ * The seven roles named in brief §21. `read_only_auditor` is intentionally last: it can read audit
+ * evidence and do nothing else.
+ */
+export const ADMIN_ROLES = [
+  "super_admin",
+  "verification_officer",
+  "dispute_investigator",
+  "payment_administrator",
+  "safety_officer",
+  "support_officer",
+  "read_only_auditor",
+] as const;
+
+export type AdminRole = (typeof ADMIN_ROLES)[number];
+
+/**
+ * Capabilities, one per administrative module in brief §21's list of twenty. Grouped by the data they
+ * touch rather than by screen, because a screen can hold two kinds of data.
+ */
+export const ADMIN_CAPABILITIES = [
+  "user.read",
+  "user.suspend",
+  "verification.review",
+  "verification.licence",
+  "kyc.document.read",
+  "job.monitor",
+  "dispute.read",
+  "dispute.decide",
+  "payment.read",
+  "payment.refund",
+  "commission.manage",
+  "incident.read",
+  "incident.investigate",
+  "evidence.read",
+  "message.read",
+  "review.moderate",
+  "appeal.decide",
+  "privacy.request.read",
+  "retention.manage",
+  "audit.read",
+  "role.assign",
+] as const;
+
+export type AdminCapability = (typeof ADMIN_CAPABILITIES)[number];
+
+/**
+ * The grant matrix. Read it as: "this role may do these things, and nothing else."
+ *
+ * Deliberate omissions worth stating, because each one is a decision the brief asked for:
+ *
+ *   - `verification_officer` has NO `payment.*`. They approve workers; they cannot move money.
+ *   - `support_officer` has NO `kyc.document.read` and NO `message.read` and NO `payment.*`. Support
+ *     can look at an account and resolve a complaint; they cannot open a national ID or a private
+ *     conversation. This is the exact example the brief gives.
+ *   - `payment_administrator` has NO `kyc.document.read`. Refunding a dispute needs the ledger, not
+ *     the customer's ID document.
+ *   - `dispute_investigator` has `message.read` and `evidence.read` but no money: investigating is
+ *     not settling, and a decision is reviewed by an actor with `payment.refund`.
+ *   - `safety_officer` has `user.suspend` (a safety hold is time-critical) but no refunds.
+ *   - `read_only_auditor` has only read capabilities and no `role.assign`.
+ *   - `super_admin` has everything. It is the only role that may assign roles, so role changes are
+ *     always attributable to the most privileged account.
+ */
+const GRANTS: Readonly<Record<AdminRole, readonly AdminCapability[]>> = {
+  super_admin: ADMIN_CAPABILITIES,
+  verification_officer: [
+    "user.read",
+    "verification.review",
+    "verification.licence",
+    "kyc.document.read",
+    "audit.read",
+  ],
+  dispute_investigator: [
+    "user.read",
+    "job.monitor",
+    "dispute.read",
+    "dispute.decide",
+    "evidence.read",
+    "message.read",
+    "appeal.decide",
+    "audit.read",
+  ],
+  payment_administrator: [
+    "user.read",
+    "payment.read",
+    "payment.refund",
+    "commission.manage",
+    "audit.read",
+  ],
+  safety_officer: [
+    "user.read",
+    "user.suspend",
+    "incident.read",
+    "incident.investigate",
+    "evidence.read",
+    "message.read",
+    "audit.read",
+  ],
+  support_officer: ["user.read", "privacy.request.read", "audit.read"],
+  read_only_auditor: ["user.read", "audit.read"],
+};
+
+export interface AdminActor {
+  uid: string;
+  roles: readonly string[];
+  /** An actor whose access was revoked keeps no capability, whatever roles it still lists. */
+  revoked?: boolean;
+}
+
+export type AuthRefusalReason = "NO_ROLE" | "REVOKED" | "UNKNOWN_ROLE" | "NOT_GRANTED";
+
+export type AuthorizationResult =
+  | { ok: true; capability: AdminCapability }
+  | { ok: false; reason: AuthRefusalReason };
+
+function isKnownRole(value: string): value is AdminRole {
+  return (ADMIN_ROLES as readonly string[]).includes(value);
+}
+
+/**
+ * Capabilities for a set of role names, unioned. Unknown role names contribute nothing: a typo in a
+ * hand-edited admin document must not grant anything, and must not silently grant everything either.
+ */
+export function capabilitiesFor(roles: readonly string[]): Set<AdminCapability> {
+  const out = new Set<AdminCapability>();
+  for (const role of roles) {
+    if (!isKnownRole(role)) continue;
+    for (const capability of GRANTS[role]) out.add(capability);
+  }
+  return out;
+}
+
+/** The single question most callers ask. */
+export function can(actor: AdminActor, capability: AdminCapability): boolean {
+  return authorize(actor, capability).ok;
+}
+
+/**
+ * The full check, with a reason so an administrator can be told *why* they were refused rather than
+ * just receiving `permission-denied`.
+ */
+export function authorize(actor: AdminActor, capability: AdminCapability): AuthorizationResult {
+  if (!actor || typeof actor.uid !== "string" || actor.uid.trim() === "") {
+    return { ok: false, reason: "NO_ROLE" };
+  }
+  if (actor.revoked === true) {
+    return { ok: false, reason: "REVOKED" };
+  }
+  const roles = Array.isArray(actor.roles) ? actor.roles : [];
+  if (roles.length === 0) return { ok: false, reason: "NO_ROLE" };
+  if (!roles.some(isKnownRole)) return { ok: false, reason: "UNKNOWN_ROLE" };
+  if (!capabilitiesFor(roles).has(capability)) return { ok: false, reason: "NOT_GRANTED" };
+  return { ok: true, capability };
+}
+
+/**
+ * Sensitive-record access, the second axis.
+ *
+ * `subjectUid` is the user whose record is being read and `purposeRef` is the dispute/incident/ticket
+ * that justifies reading it. A capability without a purpose is not enough for the four record types
+ * below: "an administrator may read KYC documents" must not mean "an administrator may browse".
+ *
+ * Returns the refusal reason so the caller can log a meaningful `DENIED` audit entry.
+ */
+export type SensitiveRecord = "kyc_document" | "private_message" | "dispute_evidence" | "payment_record";
+
+const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
+  kyc_document: "kyc.document.read",
+  private_message: "message.read",
+  dispute_evidence: "evidence.read",
+  payment_record: "payment.read",
+};
+
+export type EvidenceAccessResult =
+  | { ok: true; record: SensitiveRecord; purposeRef: string }
+  | { ok: false; reason: AuthRefusalReason | "NO_PURPOSE" | "SELF_ACCESS" };
+
+export function canAccessEvidence(
+  actor: AdminActor,
+  record: SensitiveRecord,
+  subjectUid: string,
+  purposeRef: string,
+): EvidenceAccessResult {
+  const capability = RECORD_CAPABILITY[record];
+  const auth = authorize(actor, capability);
+  if (!auth.ok) return auth;
+
+  // An administrator may not use an administrative capability to read their own record: that would
+  // let any administrator audit-proof their own account, and it produces no meaningful oversight.
+  if (typeof subjectUid === "string" && subjectUid !== "" && subjectUid === actor.uid) {
+    return { ok: false, reason: "SELF_ACCESS" };
+  }
+
+  // Purpose-based: a blank reference is how "just browsing" would present itself. Refuse it, and let
+  // the caller log a denial, so a pattern of attempts is visible in the audit trail.
+  if (typeof purposeRef !== "string" || purposeRef.trim() === "") {
+    return { ok: false, reason: "NO_PURPOSE" };
+  }
+
+  return { ok: true, record, purposeRef: purposeRef.trim() };
+}
+
+/**
+ * Whether `actor` may change `targetUid`'s roles.
+ *
+ * Two refusals beyond the capability check, both about accountability:
+ *   - nobody may edit their own roles (self-promotion and self-demotion are both unauditable);
+ *   - `super_admin` is the only role that may confer `super_admin`, so privilege cannot be escalated
+ *     by a lesser administrator editing a document by hand.
+ */
+export type RoleChangeResult =
+  | { ok: true }
+  | { ok: false; reason: AuthRefusalReason | "SELF_EDIT" | "CANNOT_CONFER" };
+
+export function canChangeRoles(
+  actor: AdminActor,
+  targetUid: string,
+  nextRoles: readonly string[],
+): RoleChangeResult {
+  const auth = authorize(actor, "role.assign");
+  if (!auth.ok) return auth;
+  if (targetUid === actor.uid) return { ok: false, reason: "SELF_EDIT" };
+  const actorIsSuper = Array.isArray(actor.roles) && actor.roles.includes("super_admin");
+  if (nextRoles.includes("super_admin") && !actorIsSuper) {
+    return { ok: false, reason: "CANNOT_CONFER" };
+  }
+  return { ok: true };
+}
