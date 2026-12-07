@@ -440,6 +440,9 @@ class FirebaseService(private val context: Context? = null) {
      */
     suspend fun resolveOpportunityLink(reference: String): ResolvedOpportunityLink? {
         return try {
+            // A local instance, matching every other callable here: `FirebaseService` is constructible
+            // without Firebase for tests, so there is no field to hold one.
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions.getHttpsCallable("resolveOpportunityLink")
                 .call(CallableContracts.payload("resolveOpportunityLink", "reference" to reference))
                 .await()
