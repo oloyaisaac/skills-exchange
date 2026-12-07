@@ -143,8 +143,13 @@ fun SafetyReportQueueSheet(
 
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color.White,
-                    border = BorderStroke(1.dp, if (breached) RedDanger else Slate200),
+                    // T48: was `Color.White` with `Slate900` text, so this row stayed a white card in
+                    // the dark theme. The SLA breach state is already carried by the border colour.
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (breached) RedDanger else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -155,7 +160,7 @@ fun SafetyReportQueueSheet(
                             text = priority + " · " + ReportCategories.label(category) + " · " + status,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (breached) RedDanger else Slate900
+                            color = if (breached) RedDanger else MaterialTheme.colorScheme.onSurface
                         )
                         if (subjectName.isNotBlank()) {
                             Text(text = "About: " + subjectName, fontSize = 10.sp, color = Slate500)

@@ -82,6 +82,28 @@ export function audit(files) {
       }
     }
 
+      // `Surface(color = Color.White)` -- the unscoped `color` parameter.
+      //
+      // This was a real gap, not a hypothetical one. SURFACE_PARAMS only matches *named* surface
+      // parameters, so a plain `Surface(color = Color.White, ...)` passed this guard while being
+      // exactly the defect it exists to catch: AdminSosDeskSheet's incident row stayed a white card
+      // in the dark theme. `color =` is also how every Text sets its colour, so the rule is scoped
+      // to a composable call named Surface(...) and does not flag white text on a dark fill.
+      // Three scoping rules, each of which was wrong on a first attempt:
+      //   1. One level of nesting is allowed, because sibling arguments legitimately contain calls
+      //      (`shape = RoundedCornerShape(10.dp)`). Forbidding all parens made the rule miss the very
+      //      bug it was written for.
+      //   2. `Color.White.copy(alpha = ...)` is excluded by the lookahead. A translucent white overlay
+      //      on a fixed brand-colour surface (`IndustrialEmeraldDark` / `SignalBlue`) is correct in
+      //      both themes; it is not an opaque white surface.
+      //   3. It still cannot reach across a nested `Text(...)`, so white text inside a `Surface { }`
+      //      block is not attributed to the Surface's own `color`.
+      const surfaceWhite = /\bSurface\s*\((?:[^()]|\([^()]*\))*?\bcolor\s*=\s*Color\.White(?!\.copy)/g;
+      const surfaceCount = (code.match(surfaceWhite) ?? []).length;
+      if (surfaceCount > 0) {
+        problems.push(`${file}: ${surfaceCount} x Surface(color = Color.White) (use MaterialTheme.colorScheme.surface)`);
+      }
+
     // A bare background() call with a hardcoded white, in either call or modifier form.
     const bgWhite = /background\(\s*Color\.White/g;
     const bgCount = (code.match(bgWhite) ?? []).length;
@@ -175,14 +197,78 @@ function selftest() {
     0
   );
 
+  // `Surface(color = Color.White)` -- the rule that was added after it found two real white cards
+  // that the named-parameter rule could not see. Each case below corresponds to a file in the tree.
+  eq(
+    "Surface(color = Color.White) with a sibling argument containing a call",
+    audit([
+      {
+        path: "app/src/main/java/com/example/ui/A.kt",
+        source:
+          "Surface(shape = RoundedCornerShape(10.dp), color = Color.White, " +
+          "border = BorderStroke(1.dp, RedDanger)) { }"
+      }
+    ]).length,
+    1
+  );
+
+  eq(
+    "Surface(color = Color.White) across several lines",
+    audit([
+      {
+        path: "app/src/main/java/com/example/ui/A.kt",
+        source:
+          "Surface(\n  shape = RoundedCornerShape(8.dp),\n  color = Color.White,\n" +
+          "  modifier = Modifier.fillMaxWidth()\n) { }"
+      }
+    ]).length,
+    1
+  );
+
+  eq(
+    "a translucent white overlay on a fixed brand fill is allowed",
+    audit([
+      {
+        path: "app/src/main/java/com/example/ui/A.kt",
+        source:
+          "Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.2f), " +
+          "modifier = Modifier.size(32.dp)) { }"
+      }
+    ]).length,
+    0
+  );
+
+  eq(
+    "white text inside a Surface block is not the Surface's colour",
+    audit([
+      {
+        path: "app/src/main/java/com/example/ui/A.kt",
+        source:
+          'Surface(color = MaterialTheme.colorScheme.surface) {\n  Text("hi", color = Color.White)\n}'
+      }
+    ]).length,
+    0
+  );
+
+  eq(
+    "contentColor = Color.White on a brand fill is allowed",
+    audit([
+      {
+        path: "app/src/main/java/com/example/ui/A.kt",
+        source: "Surface(color = IndustrialEmeraldDark, contentColor = Color.White) { }"
+      }
+    ]).length,
+    0
+  );
+
   if (fails.length) {
     for (const f of fails) console.error("  FAIL " + f);
     console.error(`check_hardcoded_surfaces --selftest: ${fails.length} failed`);
     process.exit(1);
   }
   console.log(
-    "check_hardcoded_surfaces --selftest: OK (white containers, Slate50 backgrounds, hex white, " +
-      "comment immunity, palette exemption)"
+    "check_hardcoded_surfaces --selftest: OK (white containers, Surface(color), Slate50 backgrounds, " +
+      "hex white, comment immunity, palette exemption, translucent overlay)"
   );
 }
 

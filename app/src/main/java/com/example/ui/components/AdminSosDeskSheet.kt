@@ -246,7 +246,10 @@ private fun SosIncidentRow(
     val acknowledged = incident.status == SosIncidentEntity.STATUS_ACKNOWLEDGED
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = Color.White,
+        // T48: was `Color.White` with `Slate900` text above it, so this row ignored the dark theme
+        // and stayed a white card. The border already carries the acknowledgement state; the fill
+        // should be the theme's surface.
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, if (acknowledged) IndustrialEmerald else RedDanger)
     ) {
         Column(
@@ -262,7 +265,7 @@ private fun SosIncidentRow(
                     text = incident.jobId,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Slate900
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Surface(
                     shape = RoundedCornerShape(6.dp),
