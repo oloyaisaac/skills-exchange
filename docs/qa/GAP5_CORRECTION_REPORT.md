@@ -229,3 +229,162 @@ Full backend suite **1026 pass / 0 fail / 0 skipped**; callables **77**; pure-co
 `tsc` 0 errors; guards **9/9**. CI pins updated to 1026 and 77 — not to force a pass, but because
 one test genuinely exists and a stale pin would be the wrong answer. The historical counts above are
 left as they were: 1025/76 describe the state at the time of that programme.
+
+## 12. Follow-up: emulator verification attempt (2026-11-24)
+
+Attempt to move GAP5 from fake-Firestore-only verification toward real emulator verification.
+**Outcome: blocked before any emulator test ran.** Nothing below should be read as emulator evidence.
+
+### 12.1 Environment, measured
+
+| Tool | Required (from CI) | Present here |
+|---|---|---|
+| JDK | 21, temurin — `ci.yml:158-161` | **absent**; no JVM anywhere on the filesystem |
+| `firebase-tools` | 13 — `ci.yml:164` | **absent** from all three `node_modules` |
+| Node / npm | 22 | v22.22.3 / 10.9.8 |
+| Firestore emulator JAR | fetched by the CLI on first run | not cached |
+
+Reachability, measured with `curl`:
+
+| Host | Needed for | Result |
+|---|---|---|
+| `registry.npmjs.org` | `firebase-tools` | **200** — installable |
+| `storage.googleapis.com` | **the emulator JAR** | **000** (SSL blocked) |
+| `api.adoptium.net` / `download.oracle.com` | the JDK | **000** |
+| apt repositories | the JDK | `E: Unable to locate package openjdk-17-jre-headless` |
+
+Installing `firebase-tools` from npm would succeed and **still not unblock anything**, because the
+CLI cannot download the emulator JAR. Both a JDK and network access to the JAR host are required.
+`--only firestore` is the CI invocation; nothing here touches a real project or credential
+(`--project demo-skills-exchange`, and the emulator ignores ADC).
+
+### 12.2 Harness changes made (preparation, executed by nobody)
+
+`functions/test/handlers.emulator.mjs`:
+
+1. **Imported the three callables that were missing** — `reviewWorkerApplication`,
+   `setWorkerActivationStatus`, `completeAuditReconciliation` — and added `ft.wrap` entries
+   (`reviewApplication`, `setActivation`, `completeReconciliation`).
+2. **Added `worker_kyc` and `admin_audit_reconciliation` to `RESET_COLLECTIONS`.** Both are written
+   by the callables above and neither was reset. Without them a leftover KYC row silently changes
+   the next test's activation gate, and a leftover marker makes "no marker was written"
+   unassertable — the same class of leak the file's own AUDIT-R31 comment describes for
+   `admin_audit`.
+
+Verified without an emulator: the file parses (`node --check`); all three names resolve as
+functions in `lib/index.js`; `ft.wrap` accepts all three and leaves the module's exports at 63/63,
+so no function registry is mutated; the harness loads and fails only with
+`14 UNAVAILABLE: connect ECONNREFUSED 127.0.0.1:8080`, i.e. at the emulator, not in the wiring.
+
+**These changes add no coverage.** Zero tests call the new wrappers. `reset()` runs once per test
+(89 calls, 89 tests), so the two new collections are cleared the moment a test does use them. The
+pinned count is unchanged at 89 and will stay that way until tests are written and executed.
+
+### 12.3 What an emulator would add, and what it would not
+
+Genuinely addable: real `Timestamp` values from `serverTimestamp()`, real `FieldValue.delete()`
+marshalling, real `lastUpdateTime` compare-and-swap, and real transaction contention for the
+`create`-or-get marker.
+
+**Not addable without a production seam:** the audit-failure compensation paths (activation,
+suspension, and marker-failure). The fake injects failure by overriding `collection("admin_audit")`.
+Under the emulator the write simply succeeds, and:
+
+- Firestore **rules** cannot help — the Admin SDK bypasses rules;
+- the compiled ESM exports are read-only, so the helper cannot be stubbed;
+- the Firestore emulator has no fault injection.
+
+So those paths remain fake-Firestore-only unless a test-only seam is added to production code,
+which is out of scope here. Stated as a limit, not worked around.
+
+### 12.4 Mutation results, re-run against the current suite
+
+Five mutants on a `/tmp` copy (repository `lib/index.js` md5 was identical before and after; the
+copy was restored from `ORIG.js` between each run).
+
+| Mutant | Result | Killed by |
+|---|---|---|
+| M1 activation timestamp restore removed | **KILLED** (53 pass / 5 fail) | `S3e`, `S3f`, `R2`, `S1`, `S1d` |
+| M2 suspension timestamp restore removed | **KILLED** (57 / 1) | **`S3h`** — the `S3h` gap is closed |
+| M3 D2 nonexistent-worker guard removed | **KILLED** (57 / 1) | `S4` |
+| M4 marker failure reported as written | **KILLED** (56 / 2) | `E7`, `D3c` |
+| M5 admin gate always true | **KILLED** (56 / 2) | `D1`, `D2` (auth) |
+
+5/5 killed, each by a test whose assertion names the intended defect. M2 is the important one: it
+previously survived all 57 focused tests.
+
+### 12.5 Regression after these changes
+
+| Check | Result |
+|---|---|
+| Full backend suite | **1026 pass / 0 fail / 0 skipped** |
+| `reconciliationAndVersion` | 35 / 35 |
+| `adminAuditFailSafe` | 23 / 23 |
+| `tsc --noEmit` | 0 errors |
+| Documentation guards (13) | 13 / 13 |
+| `handlers.emulator.mjs` syntax | OK |
+
+### 12.6 Not executed
+
+Every emulator test in `docs/qa/GAP5_EMULATOR_TEST_PLAN.md`. No callable was exercised under the
+emulator. No Firestore server of any kind was contacted. GAP-005 remains **`VERIFICATION_PENDING`**.
+
+## 13. Follow-up: Windows execution package (2026-11-24)
+
+The cloud agent cannot reach `storage.googleapis.com` (emulator JAR) or any JDK host, so emulator
+execution was handed to the project owner's Windows machine. This round **prepared** that run.
+
+### 13.1 What was added
+
+| File | Purpose |
+|---|---|
+| `scripts/windows/Check-EmulatorPrerequisites.ps1` | Reports PASS / FAIL / MISSING for Java 21, Node 22, npm, firebase-tools 13, the Firestore port, the build, the harness, and `.firebaserc` project isolation. Installs nothing, writes nothing, authenticates to nothing. |
+| `docs/qa/GAP5_WINDOWS_EMULATOR_SETUP.md` | Copy-and-paste PowerShell: check tools, install the pinned CLI locally, start `--only firestore`, run the harness, stop it, confirm no production project was touched. |
+| `functions/test/handlers.emulator.mjs` | **9 new tests** calling `reviewWorkerApplication`, `setWorkerActivationStatus` and `completeAuditReconciliation` through their real handlers; `worker_training` added to `RESET_COLLECTIONS`. |
+
+### 13.2 Safety finding: the repository defaults to a production project
+
+`.firebaserc` is **tracked in git** and sets `projects.default = "skills-exchange-f9189"`. Any
+Firebase command without `--project` resolves to it. Every instruction and the checker itself now
+treat this as a hard gate: `--project demo-skills-exchange` is mandatory on every command, and the
+checker fails if the default is not a `demo-*` id.
+
+### 13.3 Defect found while writing the tests
+
+`worker_training` was also missing from `RESET_COLLECTIONS`. `setWorkerActivationStatus` refuses to
+activate a worker whose training is not `COMPLETED`, so a training row left by one test would change
+the next test's outcome. This is the third instance of the same leak class in that list (after
+`admin_audit`, and after `worker_kyc` / `admin_audit_reconciliation` found in the previous round).
+
+### 13.4 A bug in my own first draft, caught before execution
+
+The first version of the reconciliation test asserted that replaying a completion with the same note
+adds no audit row, by comparing collection sizes before and after. Reading `completeAuditReconciliation`
+showed the replay returns **before** any transaction, so the assertion was right about the outcome but
+was written against the wrong mechanism — and the first-call count assumption (one row per completion)
+was unverified. Rewritten to assert `alreadyComplete: true`, no new audit row, and an unchanged
+`completedAt`.
+
+### 13.5 Pinned counts raised on a STATIC count only
+
+The harness went from 89 to 98 tests, so `check_suite_counts` correctly refused the stale pin. The pin
+in `.github/workflows/ci.yml` and the three figures in `docs/qa/TEST_STRATEGY.md` were raised to 98 **on
+the static `test(` count, not on an executed run**. CI will confirm or refute that number on its first
+emulator run. If it differs, the pin is wrong and must be corrected from the observed output — never
+the reverse.
+
+### 13.6 Regression in this environment
+
+| Check | Result |
+|---|---|
+| Full backend suite | **1026 pass / 0 fail / 0 skipped** |
+| `tsc --noEmit` | 0 errors |
+| `handlers.emulator.mjs` syntax | OK |
+| Guards (14, incl. `check_test_registration`) | **14 / 14 pass** |
+
+### 13.7 Not executed — stated plainly
+
+**No emulator test has been run.** Not one of the nine new tests, and not one of the 89 existing
+ones, has been executed against a Firestore emulator by this programme. The PowerShell script has not
+been run on Windows; only its version-parsing regexes were unit-checked against real
+`java` / `node` / `npm` / `firebase` output formats. GAP-005 remains **`VERIFICATION_PENDING`**.
