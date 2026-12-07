@@ -1966,12 +1966,21 @@ test("GAP5: completing a reconciliation record is idempotent and cannot be rewri
   await reset();
   // A marker exactly as `recordAuditReconciliation` writes it, including the 32-hex id shape the
   // callable validates.
+  //
+  // `targetUid` is part of that shape and is NOT optional: the real writer stores it, and completing a
+  // record writes an `admin_audit` row for that user through `buildAdminAuditRecord`, which rejects a
+  // target that is not a Firebase uid. Without it here the fixture was not "exactly as the callable
+  // writes it" -- it was a marker the production writer never produces, and the completion failed with
+  // targetUid is not a valid Firebase uid. The assertion below now also checks the audit row names the
+  // worker, so an unattributed completion cannot pass by producing an empty target.
   const id = "a".repeat(32);
+  const WORKER_UID = "worker_1";
   await db.collection("admin_audit_reconciliation").doc(id).set({
     operation: "WORKER_ACTIVATE",
     entityType: "providers",
-    entityId: "worker_1",
+    entityId: WORKER_UID,
     actor: "admin_1",
+    targetUid: WORKER_UID,
     auditStatus: "MISSING",
     reconciliationStatus: "PENDING",
     requiresManualReconciliation: true,
@@ -1994,8 +2003,12 @@ test("GAP5: completing a reconciliation record is idempotent and cannot be rewri
     "completedAt is a real Timestamp"
   );
 
-  const auditAfterFirst = (await db.collection("admin_audit").get()).size;
-  assert.equal(auditAfterFirst, 1, "a real completion records one audit row");
+  const auditAfterFirst = await db.collection("admin_audit").get();
+  assert.equal(auditAfterFirst.size, 1, "a real completion records one audit row");
+  const auditRow = auditAfterFirst.docs[0].data();
+  assert.equal(auditRow.action, "RECONCILIATION_COMPLETE");
+  assert.equal(auditRow.targetUid, WORKER_UID, "the audit row names the worker, not an empty string");
+  assert.equal(auditRow.actor, "admin_1", "the audit row names the operator who completed it");
 
   // Replaying the same note is idempotent for the RECORD: the completion is not redone, and
   // `completedAt` does not move. The callable returns before touching the record, so the replay adds
@@ -2008,7 +2021,7 @@ test("GAP5: completing a reconciliation record is idempotent and cannot be rewri
   assert.equal(second.alreadyComplete, true, "a replay is reported as already complete");
   assert.equal(
     (await db.collection("admin_audit").get()).size,
-    auditAfterFirst,
+    auditAfterFirst.size,
     "a replay returns early, so it adds no audit row"
   );
   assert.equal(
@@ -2052,11 +2065,14 @@ test("GAP5: completing a reconciliation record validates its input and its calle
 
   // A non-admin cannot complete a record even when it exists.
   const id = "d".repeat(32);
+  // Same shape as the real marker, `targetUid` included, so the refusal below is proven to be about
+  // AUTHORISATION rather than about a malformed record that would fail later for an unrelated reason.
   await db.collection("admin_audit_reconciliation").doc(id).set({
     operation: "WORKER_ACTIVATE",
     entityType: "providers",
     entityId: "worker_1",
     actor: "admin_1",
+    targetUid: "worker_1",
     auditStatus: "MISSING",
     reconciliationStatus: "PENDING",
     failedAt: new Date(),

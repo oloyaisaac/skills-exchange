@@ -56,6 +56,12 @@ device**, because no device or emulator is reachable from this environment.
   names at all; pickers are hardcoded 8-item lists duplicated in `TopBar` and `AccountComplianceDialog`).
 - **Fix:** T5 (canonical hierarchy + a single formatter), and a regression test that no rendered place
   name contains a repeated suffix.
+- **Resolution: FIXED (unseen on a device).** `util/DistrictVocabulary.kt` now normalises before it
+  formats: it collapses a repeated trailing classifier, so a stored "Nakawa District" and a stored
+  "Nakawa" both render as "Nakawa" and the double suffix cannot be produced by the formatter at all.
+  The comment at `DistrictVocabulary.kt:73` states the collapse rule and the equivalence it enforces.
+  **Not re-photographed** — the fix is proven at the formatter and in tests, not on a screen. The
+  original screenshot remains the evidence for what was wrong.
 
 ### OBS-002 — Every settings row label ends in a dangling ampersand
 - **Evidence:** `01` and `02` — "National ID &", "Job History & Material Receipts" (renders as
@@ -64,17 +70,48 @@ device**, because no device or emulator is reachable from this environment.
 - **Cause:** strings appear to have been cut at a fixed length when authored, leaving the conjunctions
   behind. These are shipped user-facing strings.
 - **Fix:** T47 — repair the string resources at source, not the layout.
+- **Resolution: FIXED — and the original cause was wrong (unseen on a device).** This observation said
+  the strings "appear to have been cut at a fixed length when authored" and located the fix at the
+  string resources. That was incorrect, and the correction matters because it changes where the bug
+  could recur. The strings in `strings.xml` were **complete all along** — "National ID &
+  Verification", "Delete Account & Data". What the screenshots caught was Compose clipping the painted
+  text: those rows set `maxLines = 1` with no `overflow` argument, and Compose's default is
+  `TextOverflow.Clip`, which slices the last visible glyph at the container edge. A clipped string is
+  indistinguishable from a broken one, so complete data rendered as a dangling conjunction. There were
+  five such declarations across three files, two of them in the composable that draws every drawer row,
+  which is why it looked like a global string defect.
+  The fix is therefore at the layout: every `Text` that constrains `maxLines` must also state its
+  overflow, so a label that does not fit is **elided ("…"), not silently amputated**. The shipped `&`
+  labels are complete phrases in both `values/strings.xml` and `values-sw/strings.xml`, and a grep for
+  a string ending in a bare conjunction returns 0 — consistent with the strings never having been the
+  problem.
+  Recurrence is policed by `scripts/check_text_overflow.mjs` in CI. **Not re-photographed.**
 
 ### OBS-003 — Subtitles clipped mid-sentence
 - **Evidence:** `02` — "Update photo, backup number &", "Dispute arbitration & job-scoped",
   "Use Google to sign in to this same", "Triage safety, fraud and abuse" (last reads complete but the
   others do not).
 - **Fix:** T47, plus the text-scale sweep in T20's accessibility pass (up to 1.3×).
+- **Resolution: FIXED at the layout layer, GUARDED against recurrence (unseen on a device).** Same root
+  cause as OBS-002: the subtitles are complete strings, clipped by `maxLines` without `overflow`. They
+  are repaired by the same change and covered by the same guard, `scripts/check_text_overflow.mjs`,
+  which fails on any `Text` that constrains `maxLines` without stating its overflow. See OBS-002 for
+  why the original "clipped mid-sentence" reading pointed at the wrong layer.
+  **The text-scale sweep is NOT re-shot**: whether a subtitle still fits at 1.3× is a rendering
+  property, and no device has run this build. This annotation claims the source-level repair and the
+  guard, nothing about pixels.
 
 ### OBS-004 — Content scrolls underneath the status bar
 - **Evidence:** `01`, `02` — the clock, battery and signal icons overlap the list rows; the first visible
   row is partly occluded in `02`.
 - **Fix:** T10 — enforce window insets on every screen, not just the fixed target.
+- **Resolution: NOT FIXED — still open.** Annotated rather than quietly left in the list, because the
+  observation is still true. Inset handling exists in exactly four UI files (`AppIntro`,
+  `QuickRequestDrawer`, `TopHeaderBar`, `OnboardingScreen`) across 44 UI source files, and
+  **`NavigationDrawer.kt` — the screen in the evidence, where the clock overlapped the list — contains
+  no inset call of any kind**. There is no guard policing this, so nothing stops the next screen from
+  being built without it. Left open deliberately: the correct fix is one insets-aware container that
+  every screen uses, and doing it per-screen is how the coverage became uneven to begin with.
 
 ### OBS-005 — Version mismatch between UI and build metadata
 - **Evidence:** `02` footer reads `Skills Exchange App v2.4.0 • Hyperlocal Network`; the repository's
@@ -82,16 +119,34 @@ device**, because no device or emulator is reachable from this environment.
 - **Why it matters:** a support conversation or a bug report is anchored to a version string that the
   build system does not produce. Provenance of any future screenshot becomes ambiguous.
 - **Fix:** T47 — reconcile and make the displayed version read from the build config.
+- **Resolution: FIXED (unseen on a device).** The footer no longer holds a literal. `version.properties`
+  is the single source (`VERSION_CODE` / `VERSION_NAME`), the build exposes it as `BuildConfig`, and the
+  displayed string is derived from it, so the number a user reads in a support conversation is the
+  number the build system produced. `scripts/check_version_display.mjs` runs in CI and fails if a
+  hardcoded version string reappears in the UI. That makes the original failure — a footer claiming
+  v2.4.0 against a repository declaring 1.0.0 — structurally impossible rather than merely corrected.
 
 ### OBS-006 — Contradictory verification state on one screen
 - **Evidence:** `01` — the header pill reads **"Signed in • ID not verified"** while the National ID row
   below reads **"KYC status: Not verified"** with a **"Pending"** chip. Three representations of one
   fact, one of which ("Pending") implies an application is in flight while the others say not verified.
 - **Fix:** T21 — one state machine, one vocabulary, one rendered label per state.
+- **Resolution: NOT FIXED — still open.** The three contradictory representations in `01` are resolved
+  only insofar as the screen was rebuilt for later tasks; there is no single KYC state machine and no
+  shared vocabulary in the source (no `kycState`-style type exists), so the same fact can still render
+  three ways depending on which surface asks. Left open rather than claimed.
 
 ### OBS-007 — Operator-only rows shown to every user as "Locked"
 - **Evidence:** `02` — "Admin Verification — Operator access locked", "Dispute Arbitration",
   "Safety Desk" all appear in a normal user's settings.
+- **Resolution: NOT FIXED as written — the design was chosen deliberately instead (unseen on a
+  device).** The rows are still shown to every user, but they are now rendered with an explicit
+  "locked" treatment: `NavigationDrawer.kt:513` carries an `AUDIT-A-CONSOLE` comment explaining that the
+  entry is locked by default and that the sheet behind it enforces the same lock on actions. That is a
+  defensible product decision — it advertises the capability honestly rather than hiding a queue a user
+  cannot reach — but it is **not** what this observation asked for, which was to stop showing the rows.
+  Recording it as open-and-decided rather than fixed, so the choice is visible instead of being
+  misread as an oversight.
 - **Why it matters:** it advertises internal capability to end users, invites support requests, and
   hints at how the system is administered. Capability that the viewer does not have should be absent.
 - **Fix:** T47 / Section 22.
