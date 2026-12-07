@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.SpecialistSearch
 import com.example.data.db.JobPostEntity
 import com.example.data.db.NotificationEntity
 import com.example.data.db.ServiceProviderEntity
@@ -414,6 +415,19 @@ fun MainScreen(
                 onDenyGps = { viewModel.denyGpsPermission() },
                 onDismissBanner = { viewModel.dismissGpsBanner() },
                 onManualDistrictSelect = { viewModel.switchToManualDistrict(it) }
+            )
+
+            // T11 / OBS-008: the dashboard offered seven category chips and no way to type a need.
+            // Search is the first of the nine dashboard elements in the brief, and the matching rules
+            // it drives live in `SpecialistSearch` (tested) rather than in an inline substring test.
+            SpecialistSearchBar(
+                query = filterState.searchQuery,
+                onQueryChange = { viewModel.setSearchQuery(it) },
+                onClear = { viewModel.setSearchQuery("") },
+                isSearching = SpecialistSearch.isActive(filterState.searchQuery),
+                // Only report a count once a query is actually being applied; a permanent "6 results"
+                // label under an empty box is noise.
+                resultCount = if (SpecialistSearch.isActive(filterState.searchQuery)) providers.size else null
             )
 
             // Filter Bar

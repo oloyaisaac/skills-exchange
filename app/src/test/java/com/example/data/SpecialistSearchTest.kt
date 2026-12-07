@@ -128,6 +128,29 @@ class SpecialistSearchTest {
     }
 
     @Test
+    fun `matches agrees with search for every provider and query`() {
+        // `search` delegates to `matches`, and the ViewModel filters one row at a time with
+        // `matches` as it iterates. If the two ever disagree, the dashboard and the tests would be
+        // exercising different rules, which is the failure this pins shut.
+        val queries = listOf("", "a", "pl", "Plumbing", "Construction", "lawn", "Pipe Leak",
+            "solar", "ayo", "zzzzqqq", "Kampala")
+        for (query in queries) {
+            val viaSearch = SpecialistSearch.search(all, query)
+            val viaMatches = all.filter { SpecialistSearch.matches(it, query) }
+            assertEquals("search and matches disagree on '$query'", viaSearch, viaMatches)
+        }
+    }
+
+    @Test
+    fun `an inactive query matches every provider`() {
+        // The ViewModel calls `matches` for every row even when the box is empty; returning false
+        // there would empty the dashboard the moment it loads.
+        assertTrue(SpecialistSearch.matches(plumber, ""))
+        assertTrue(SpecialistSearch.matches(plumber, "a"))
+        assertTrue(SpecialistSearch.matches(mechanic, "  "))
+    }
+
+    @Test
     fun `a neighbourhood is searchable`() {
         val inNakawa = provider("p7", "Someone", "Cleaning", neighborhood = "Nakawa Division")
         assertTrue(SpecialistSearch.search(listOf(inNakawa), "Nakawa").contains(inNakawa))

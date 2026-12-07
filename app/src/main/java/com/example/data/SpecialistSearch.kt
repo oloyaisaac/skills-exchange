@@ -43,6 +43,21 @@ object SpecialistSearch {
     fun search(providers: List<ServiceProviderEntity>, query: String): List<ServiceProviderEntity> {
         val q = query.trim()
         if (q.length < MIN_QUERY_LENGTH) return providers
+        return providers.filter { matches(it, q) }
+    }
+
+    /**
+     * True when [provider] is a result for [query].
+     *
+     * [search] delegates here so the feed and the tests cannot diverge: the ViewModel filters its
+     * provider list one row at a time as it is already iterating, and both callers must apply the
+     * same rules.
+     */
+    fun matches(provider: ServiceProviderEntity, query: String): Boolean {
+        val q = query.trim()
+        // An inactive query matches everything. Callers that have already checked `isActive` pay
+        // only for this comparison.
+        if (q.length < MIN_QUERY_LENGTH) return true
 
         // Expand the query through the catalogue first: "leak" -> Pipe Leak & Burst Repair ->
         // family Plumbing -> category Construction.
@@ -65,35 +80,33 @@ object SpecialistSearch {
         val exactFamily = ServiceTaxonomyCatalog.families
             .firstOrNull { it.equals(q, ignoreCase = true) }
 
-        return providers.filter { provider ->
-            val haystack = listOfNotNull(
-                provider.name,
-                provider.tagline,
-                provider.bio,
-                provider.category,
-                provider.neighborhood
-            ).joinToString(" ")
-            if (haystack.contains(q, ignoreCase = true)) return@filter true
+        val haystack = listOfNotNull(
+            provider.name,
+            provider.tagline,
+            provider.bio,
+            provider.category,
+            provider.neighborhood
+        ).joinToString(" ")
+        if (haystack.contains(q, ignoreCase = true)) return true
 
-            val providerCategory = ServiceTaxonomyCatalog.resolveCategory(provider.category)
-            val providerFamily = ServiceTaxonomyCatalog.resolveFamily(provider.category)
+        val providerCategory = ServiceTaxonomyCatalog.resolveCategory(provider.category)
+        val providerFamily = ServiceTaxonomyCatalog.resolveFamily(provider.category)
 
-            when {
-                // 1. The query is exactly a category: match on category, nothing else.
-                exactCategory != null -> providerCategory == exactCategory
-                // 2. The query is exactly a family: match on family, nothing else.
-                exactFamily != null -> providerFamily == exactFamily
-                // 3. Otherwise the query reached the catalogue through a service name or a partial
-                //    family name, so match the families it resolves to.
-                //
-                //    There is deliberately no "fall back to the category" branch here. Every
-                //    catalogue service has a family, so whenever this set is non-empty the family is
-                //    already the finer answer, and widening it to the category reintroduces the
-                //    over-match this code exists to avoid: "lawn" reaches the Gardening family,
-                //    Gardening sits under Cleaning, and the category fallback made a house cleaner
-                //    a result for a lawn-mowing search.
-                else -> impliedFamilies.contains(providerFamily)
-            }
+        return when {
+            // 1. The query is exactly a category: match on category, nothing else.
+            exactCategory != null -> providerCategory == exactCategory
+            // 2. The query is exactly a family: match on family, nothing else.
+            exactFamily != null -> providerFamily == exactFamily
+            // 3. Otherwise the query reached the catalogue through a service name or a partial
+            //    family name, so match the families it resolves to.
+            //
+            //    There is deliberately no "fall back to the category" branch here. Every
+            //    catalogue service has a family, so whenever this set is non-empty the family is
+            //    already the finer answer, and widening it to the category reintroduces the
+            //    over-match this code exists to avoid: "lawn" reaches the Gardening family,
+            //    Gardening sits under Cleaning, and the category fallback made a house cleaner
+            //    a result for a lawn-mowing search.
+            else -> impliedFamilies.contains(providerFamily)
         }
     }
 

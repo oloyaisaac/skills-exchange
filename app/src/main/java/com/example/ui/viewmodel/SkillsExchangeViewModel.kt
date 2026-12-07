@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.SpecialistSearch
 import com.example.data.db.AppDatabase
 import com.example.data.db.ChatMessageEntity
 import com.example.data.db.DisputeEntity
@@ -735,6 +736,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 )
             }
             .filter { provider ->
+                // T11: the search box routes through `SpecialistSearch`, the only place the matching
+                // rules are defined and the only one with tests. Before this, the feed did its own
+                // three-field substring test, so typing "Plumbing" or "leak" found nothing that the
+                // catalogue could have reached -- the tested expander was never called.
+                val matchQuery = SpecialistSearch.matches(provider, filter.searchQuery)
                 val matchCategory = filter.category == null || provider.category.equals(filter.category, ignoreCase = true)
                 val matchDistance = provider.distanceMiles <= filter.radiusMiles
                 val matchRate = provider.hourlyRate >= filter.minRate && provider.hourlyRate <= filter.maxRate
@@ -745,10 +751,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 // concept the product actually maintains, so it must not gate discovery. KYC
                 // approval is the real, enforced trust signal and it is kept.
                 val matchActivated = provider.kycStatus == "APPROVED"
-                val matchQuery = filter.searchQuery.isBlank() ||
-                        provider.name.contains(filter.searchQuery, ignoreCase = true) ||
-                        provider.tagline.contains(filter.searchQuery, ignoreCase = true) ||
-                        provider.skillsCsv.contains(filter.searchQuery, ignoreCase = true)
 
                 matchCategory && matchDistance && matchRate && matchVerified && matchActivated && matchQuery
             }
