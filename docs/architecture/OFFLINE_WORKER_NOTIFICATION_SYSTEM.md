@@ -231,6 +231,8 @@ Only two items remain, and neither is a design gap:
 | --- | --- | --- |
 | No live end-to-end delivery has been observed | Acceptance ≠ delivery has never been proven against a real handset | An authorised sandbox send, then one authorised live send to an internal number |
 | `lastAppOpenAt` is approximated | Reachability is honest but coarse | Add an explicit app-open beacon. Note this only *refines* the model: `unknown` already triggers the correct fallback |
+| **The SMS link is not handled by the app yet** | Every job alert carries `/j/{reference}`, and the server resolves it — but nothing in the Android app registers that route. Tapping the link opens a browser, not the job. The link is not broken at the server end; the client end does not exist | Add the intent filter and the resolution flow. This needs a Gradle build to verify, which cannot run in this environment, so it is recorded as the next client task rather than attempted blind |
+| Link behaviour when the app is absent | Not deployed, so the "not installed" case does not arise yet | There is deliberately **no** Play Store fallback URL: the app is not published, and a link that sends a worker to a store listing that does not exist is worse than one that does nothing |
 
 ## 14. The pending queue
 

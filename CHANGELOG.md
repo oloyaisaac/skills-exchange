@@ -1,6 +1,24 @@
 # CHANGELOG.md — Skills Exchange Development History
 
 
+### [2026-11-24] [MSG-006] Recording the client gap instead of guessing at it
+
+Three things this round, none of them a feature:
+
+- **`buildClosedSms` stays with no caller, and now says so.** It is a tested template for telling a
+  worker a job they were alerted about has died. I removed it, broke its test, and put it back: the
+  honest position is a tested template with a comment explaining that no delivery path exists for it,
+  because wiring it would cost one SMS per contacted worker per dead job and that is a product decision
+  nobody has made. Deleting a tested capability to make a list shorter is not an improvement.
+- **The SMS link problem moved to where it belongs.** Every job alert carries `/j/{reference}` and the
+  server resolves it; **nothing in the app registers the route**, so tapping it opens a browser instead
+  of the job. That is a client gap, it needs a Gradle build to verify, and Java is not available in this
+  environment — so it is recorded as the next client task rather than attempted blind and claimed done.
+- **No Play Store fallback.** The "app not installed" case is explicitly *not* given a store URL: the app
+  is not published, and a link to a listing that does not exist is worse than a link that does nothing.
+
+No test counts changed beyond the restored suite. The A-gate is unchanged at 96.98 / 90.35 / 97.24.
+
 ### [2026-11-24] [MSG-005] The delivery monitor was structurally blind
 
 `getSmsMessagingOverview` reports `todayDelivered` and `todayFailed`. Both are read from
