@@ -1,3 +1,21 @@
+### D-2026-11-24-32 - A delivery ledger folds transitions, not statuses
+
+The day ledger had two counters, `delivered` and `failed`, and nothing ever incremented them. The
+obvious fix — "when a message is delivered, add one" — is wrong, because a webhook handler runs once per
+*receipt*, and providers send more than one per message. The message status is already protected from
+this by `advanceStatus`, which makes `delivered` and `failed` terminal and sticky.
+
+So the ledger applies the same rule one level up: it increments on a **transition**
+(`next.status === "delivered" && previous.status !== "delivered"`), which is true exactly once per
+message no matter how many receipts arrive, and false for a redelivery of the same event. The handler's
+existing `create`-based event key makes the whole thing exactly-once; this makes it correct a second
+time over, which matters because the two guards fail differently — one is about the event, the other
+about the message.
+
+Cost is folded the same way: as a **delta**, not a total. A provider may revise the segment count after
+the fact, and re-applying the full figure would inflate the month's spend — the number the budget refusals
+are computed from.
+
 ### D-2026-11-24-30 - A challenge records the provider that issued it, not the one that is configured
 
 An OTP flag that can be flipped at any time creates a window: a code is sent through provider A, the flag

@@ -306,7 +306,7 @@ import {
   jobStopReason,
 } from "./messaging/notificationPolicy";
 import { costLimitsFromEnv } from "./messaging/deliveryTracking";
-import { canContact, incrementMonthSpend, sendOne } from "./messaging/service";
+import { canContact, incrementMonthSpend, readDeliveryFunnel, sendOne } from "./messaging/service";
 import { buildPending, decideDispatch, pendingId, type PendingSms } from "./messaging/queue";
 import {
   buildReference,
@@ -6056,6 +6056,13 @@ export const getSmsMessagingOverview = functions.runWith(providerCallable({ secr
 
     const today = (await store.get(`sms_cost_daily/${dayKey(now)}`)) as Record<string, unknown> | null;
 
+    // The ledger's counters answer "what did today's sends cost"; the funnel answers "what actually
+    // reached a handset". Reported side by side rather than reconciled into one number, because the
+    // difference between them IS the thing an operator needs to see: a message the provider accepted
+    // and never confirmed is neither delivered nor failed, and a view that forces it into one of those
+    // buckets is the view that reports a healthy platform during an outage.
+    const funnel = await readDeliveryFunnel({ store, limit: 200 });
+
     return {
       configured: Boolean(provider),
       wallet,
@@ -6064,9 +6071,10 @@ export const getSmsMessagingOverview = functions.runWith(providerCallable({ secr
       todayDelivered: Number(today?.delivered ?? 0),
       todayFailed: Number(today?.failed ?? 0),
       todaySegments: Number(today?.segments ?? 0),
-      // The honest funnel: `queued` is reported separately from `delivered` so a quiet dashboard
-      // cannot be mistaken for a working one.
       todaySandbox: Number(today?.sandboxMessages ?? 0),
+      // The honest funnel over the most recent messages. `examined` is returned so the caller can tell
+      // a sample from a total -- a funnel over 200 messages is not a claim about all of them.
+      funnel,
     };
   });
 

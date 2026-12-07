@@ -1,6 +1,34 @@
 # CHANGELOG.md — Skills Exchange Development History
 
 
+### [2026-11-24] [MSG-005] The delivery monitor was structurally blind
+
+`getSmsMessagingOverview` reports `todayDelivered` and `todayFailed`. Both are read from
+`sms_cost_daily/{day}`, and **nothing ever wrote them after send time**: `applyDeliveryObservation`
+advanced `sms_messages/{id}` on a webhook and never touched the ledger. So a message could be delivered,
+recorded as delivered on its own document, and the dashboard would still say **zero delivered** — forever.
+
+That is the brief's "queued ≠ delivered" failure arriving from the opposite direction. The code never
+equated them; it just never counted either, and a calm-looking zero is indistinguishable from a quiet
+day.
+
+- **`addObservationToDay`** folds a *transition* into the day, not a status. Counting "this record is
+  delivered" would add one per receipt, and providers send `sent`, then `delivered`, then sometimes a
+  duplicate. `advanceStatus` makes terminal states sticky, so `delivered && !wasDelivered` is true
+  exactly once per message.
+- **Cost corrections apply the difference.** A provider can revise the segment count once it knows the
+  real one; applying the whole figure again would double the day's spend.
+- **`readDeliveryFunnel`** reports `reached` / `failed` / `pending` / `unknown` / `examined` beside the
+  ledger rather than reconciled into one number, because the difference between "cost" and "reached"
+  is the thing an operator needs. An accepted-but-unconfirmed message is counted as **neither**.
+- **`service.ts` finally has tests** — it was the only module without them, which is precisely why a
+  write that never happened went unnoticed. Fifteen, over an in-memory store, including two that
+  **fail if the ledger fix is removed**.
+
+**15 more tests.** Pure-core **1173**, callables **85**. A-gate **96.98 / 90.35 / 97.24** — the drop from
+98.24 is real and expected: `index.ts` gained ~110 lines of OTP and funnel code that pure tests do not
+reach, and it still clears the 90 floor.
+
 ### [2026-11-24] [MSG-004] Two features that existed only as modules nothing imported
 
 Continuing the same audit — "what does the documentation claim that no code path does?" — found two more,

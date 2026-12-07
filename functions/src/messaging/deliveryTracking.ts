@@ -214,6 +214,62 @@ export function addToDay(current: DailyCost | undefined, record: SmsMessageRecor
   };
 }
 
+/**
+ * Fold a *status transition* into a day's funnel, without double-counting the message itself.
+ *
+ * `addToDay` runs once when the message is created — that is the `messages` count and the cost. This
+ * runs on every delivery observation, and must only ever move `delivered`/`failed`, never touch
+ * `messages` or add cost a second time.
+ *
+ * ## Why the transition, not the status
+ *
+ * Counting "this record is delivered" would add one on every receipt for the same message — providers
+ * send `sent`, then `delivered`, then sometimes a duplicate. `advanceStatus` makes the terminal states
+ * sticky, so `isDelivered(next) && !isDelivered(previous)` is true for exactly one observation per
+ * message. That is the increment, and it cannot drift.
+ *
+ * ## Why this function exists at all
+ *
+ * A delivery ledger that records the message but never its outcome is the specific failure this
+ * project already had: `sms_cost_daily` was written once at send time and never updated, so the admin
+ * overview's `todayDelivered` and `todayFailed` were **permanently zero**. The dashboard looked calm
+ * and correct, and reported that nothing had ever been delivered — the shape of failure the brief's
+ * "queued is not delivered" rule exists to prevent, arrived at from the opposite direction.
+ */
+export function addObservationToDay(
+  current: DailyCost | undefined,
+  previous: SmsMessageRecord,
+  next: SmsMessageRecord
+): DailyCost | null {
+  const becameDelivered = next.status === "delivered" && previous.status !== "delivered";
+  const becameFailed = next.status === "failed" && previous.status !== "failed";
+
+  // A provider can also revise what a message cost once it knows the real segment count. Apply the
+  // difference rather than the whole figure, so the day total stays a sum of independent facts.
+  const costDelta = (next.sandbox ? 0 : next.cost) - (previous.sandbox ? 0 : previous.cost);
+  const segmentDelta = next.segments - previous.segments;
+
+  if (!becameDelivered && !becameFailed && costDelta === 0 && segmentDelta === 0) return null;
+
+  const base: DailyCost = current ?? {
+    day: dayKey(previous.createdAt),
+    messages: 0,
+    delivered: 0,
+    failed: 0,
+    segments: 0,
+    costUgx: 0,
+    sandboxMessages: 0,
+  };
+
+  return {
+    ...base,
+    delivered: base.delivered + (becameDelivered ? 1 : 0),
+    failed: base.failed + (becameFailed ? 1 : 0),
+    segments: Math.max(0, base.segments + segmentDelta),
+    costUgx: Math.max(0, base.costUgx + costDelta),
+  };
+}
+
 /** Spend limits, all configurable. */
 export interface CostLimits {
   /** Hard ceiling on a calendar month's UGX spend. */

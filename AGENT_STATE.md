@@ -1,3 +1,22 @@
+## 2026-11-24 (MSG-005) - the delivery monitor was structurally blind
+
+`getSmsMessagingOverview` reports `todayDelivered` / `todayFailed` from `sms_cost_daily/{day}`, and
+nothing ever wrote those fields after send time. `applyDeliveryObservation` advanced `sms_messages/{id}`
+and never touched the ledger — so a message could be delivered and the dashboard would say **zero
+delivered**, permanently.
+
+`service.ts` was the only module without tests, which is exactly why a write that never happened went
+unnoticed. It now has 15, and two of them fail if the ledger fix is removed (verified by reverting it).
+
+**Evidence:** pure-core **1173/1173**, callables **85/85**, A-gate **96.98 / 90.35 / 97.24**. The gate
+drop from 98.24 is real: `index.ts` gained ~110 lines of OTP and funnel code that pure tests do not
+reach. It clears the 90 floor and is now reported honestly rather than left at the stale higher number.
+
+**The pattern has a fifth face.** MSG-002→004 were "implemented, documented, never called". This one is
+"called, and the effect never written". Both are invisible to a diff and to a passing test suite, and
+both are found by asking a different question: not "does this work?" but **"what is the observable
+evidence that it worked, and is anything actually producing it?"**
+
 ## 2026-11-24 (MSG-004) - two features that existed as modules nothing imported
 
 Auditing "what does the documentation claim that no code path does?" found the largest remaining item
@@ -13,7 +32,7 @@ secret helper whose fallback made it read `process.env` by accident — a workin
 a hardcoded empty string. Fixed, with a constructibility test.
 
 **Evidence:** pure-core **1158/1158**, callables **85/85**, guards 84/85 (Gradle only), A-gate
-**98.24 / 90.27 / 98.51**, compiled tree 7,064 of 19,472 (36.3 %).
+**98.24 / 90.27 / 98.51**, compiled tree 7,071 of 19,581 (36.1 %).
 
 **Pattern across MSG-002 → MSG-004:** all four defects were *the same defect* — a feature whose
 implementation exists, whose documentation describes it as done, and whose call site was never connected.
@@ -63,7 +82,7 @@ which is the only place the 10 new rules tests actually execute (132 declared / 
 
 **One CI-only failure was found and fixed (`ea4e6ee`).** `report_coverage_transparency --check-docs`
 compares quoted coverage figures against a live count, so the +540 lines added to `lib/index.js`
-invalidated five documents at once (6,038 → 7,064 of 16,036 → 19,472; 37.7 % → 36.3 %). The guard passed
+invalidated five documents at once (6,038 → 7,071 of 16,036 → 19,581; 37.7 % → 36.1 %). The guard passed
 locally because it only fails with the built artifact present — reproduced with `--check-docs` in
 `functions/`. Lesson: a guard passing in the sweep is not evidence when its CI invocation passes an
 extra flag.
@@ -318,7 +337,7 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
 - **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
   measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
   **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
-  is 7,064 of 19,472 compiled lines (36.3 %), so the gate's number is a statement about the pure
+  is 7,071 of 19,581 compiled lines (36.1 %), so the gate's number is a statement about the pure
   cores, never about the backend. The assignment brief transposed branch and function; the header is
   `line % | branch % | funcs %`.
 
