@@ -10,8 +10,21 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # `main` for landed work, `arena/**` for the branches this repository is actually developed on.
+    #
+    # The `arena/**` arm was missing, and its absence was invisible: while a pull request is open the
+    # `pull_request` trigger runs every job, so the branch looks fully verified. The moment the PR is
+    # merged, the next push runs NOTHING here -- no backend build, no handler suite, no rules suite --
+    # and commits land unverified with no red mark to notice. That is how a 279-line handler block sat
+    # in the tree having never executed a test.
+    branches: [main, "arena/**"]
   pull_request:
+
+# One run per ref: superseded commits on a working branch are cancelled rather than queued, so a
+# fast-moving branch does not burn runner time proving states that no longer exist.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 # Workflow default is read-only. The handler and rules jobs need `contents: write` to publish their
 # logs to the `ci-logs` branch on failure (this sandbox cannot read GitHub's log blobs), so those two
@@ -73,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1034" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1180" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -250,8 +263,8 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 122" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 112" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 132" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 122" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
@@ -614,6 +627,11 @@ jobs:
       # `overflow`, so "National ID & Verification" rendered as "National ID &".
       - run: node scripts/check_text_overflow.mjs --selftest
       - run: node scripts/check_text_overflow.mjs
+      # OBS-009: the FAB floats over screen content, so a scrolling screen with no bottom clearance
+      # puts its last action underneath it. The check spans files, because the FAB and the content it
+      # covers are declared in different ones -- which is how the overlap survived three audit rounds.
+      - run: node scripts/check_fab_clearance.mjs --selftest
+      - run: node scripts/check_fab_clearance.mjs
       # T47 / OBS-005: the drawer footer said "v2.4.0" while version.properties said 1.0.0.
       - run: node scripts/check_version_display.mjs --selftest
       - run: node scripts/check_version_display.mjs
@@ -669,6 +687,11 @@ jobs:
       # writes. Both half-fixes are wrong, so the split is pinned rather than quietly renamed.
       - run: node scripts/check_kyc_vocabulary.mjs --selftest
       - run: node scripts/check_kyc_vocabulary.mjs
+      # The job document's `status` and `escrowStatus` are different vocabularies, and a rule compared
+      # one against the other -- a predicate that could never be true, which the rules test could not
+      # see because its fixture seeded the impossible state.
+      - run: node scripts/check_rules_status_vocabulary.mjs --selftest
+      - run: node scripts/check_rules_status_vocabulary.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:

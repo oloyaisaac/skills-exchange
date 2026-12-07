@@ -222,6 +222,18 @@ fun QuoteSubmissionSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = if (isSuccess) IndustrialEmeraldDark else MaterialTheme.colorScheme.error,
                 )
+                // AUDIT-W-QUOTE-REACH: a quote is written to this device's database and to nothing
+                // else -- no code path writes `job_quotes` in Firestore -- so the customer's phone
+                // never receives it. "Quote submitted successfully" on its own would be read as
+                // "the customer has it". Saying so is not a substitute for the missing sync; it is
+                // the difference between a limitation and a false claim.
+                if (isSuccess) {
+                    Text(
+                        stringResource(R.string.quote_reach_local_only),
+                        fontSize = 12.sp,
+                        color = Slate600,
+                    )
+                }
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

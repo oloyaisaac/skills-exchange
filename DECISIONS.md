@@ -1,3 +1,83 @@
+### D-2026-11-24-17 - One messaging seam with a shared error vocabulary, not a second framework
+
+`functions/src/sms.ts` was already testable: `createSmsSender(config, transport, now)` takes the
+transport as a parameter, so nothing in the existing tests needed the network. Adding an interface purely
+to "abstract the provider" would have been ceremony over a seam that already existed.
+
+What was missing was vocabulary. `parseSmsResponse` returned `ok: false` for every failure, so a caller
+could not tell a revoked credential from a wrong number from a throttle, and each of those needs a
+different action: stop everything and page someone; skip one recipient; wait the advertised delay. Two
+types carry that distinction — `SmsErrorKind` and `SmsDeliveryStatus` — and `TRANSIENT_ERRORS` is
+asserted literally in a test, so adding a retryable kind requires editing a test that states why.
+
+Consequence: `smsProvider.ts` has no behaviour of its own. It exists to name things.
+
+### D-2026-11-24-18 - `queued` is not `delivered`, and status only advances
+
+The provider's documentation is explicit that a `200` on `POST /sms/send` means "accepted and queued, not
+yet delivered". Africa's Talking's `Success` meant the same thing. Neither is evidence that the worker's
+handset showed anything, so the platform must not report them as reach.
+
+Statuses therefore advance monotonically through `queued → sent → delivered`, with `delivered` and
+`failed` terminal, and `unknown` as a fifth honest state. Monotonicity is not tidiness: webhooks and
+status polls arrive **out of order as the normal case**, not as an edge case — a `delivered` webhook
+routinely lands before the `sent` poll returns. Taking the later-arriving value walks a delivered message
+backwards, and a stale `queued` overwrites `failed` and erases the reason.
+
+`isDelivered()` is the only function that answers "did it arrive", and the admin view reports delivered
+and failed separately from sent so traffic cannot be mistaken for reach.
+
+### D-2026-11-24-19 - An FCM token is not a liveness signal
+
+A token survives reinstall, persists while the phone is switched off, and is never revoked when a worker
+ignores push for a month. Treating "a token exists" as "this worker is online" convinces the platform it
+reached people it never reached, which is the one failure this whole feature exists to avoid.
+
+So reachability is one of four values and `unknown` is a real answer. It is not read as "offline" (which
+would justify a blanket SMS to everybody) nor as "online" (which would justify none). `unknown` and
+`push_uncertain` trigger the SMS fallback; `push_reliable` does not. The thresholds (2 h / 72 h) are
+policy and are configurable, because they depend on the audience's handsets rather than on the code.
+
+### D-2026-11-24-20 - UgaText OTP ships disabled, and `null` means "do not switch"
+
+The brief is explicit: do not disable working authentication until the replacement has passed, and if
+OTP cannot migrate safely, isolate it and report a blocker rather than breaking sign-in.
+
+`loadOtpConfig` returns `null` unless `UGATEXT_OTP_ENABLED` is literally `"true"` **and** both credential
+parts are present. `selectOtpProvider` returns `null` rather than throwing, and the call site reads
+`null` as **"stay on the current path"** — never as an error. A test asserts each of those cases
+individually, because the difference between "not configured" and "misconfigured" is the difference
+between a dormant feature and an outage at the login screen.
+
+The migration itself is small because the hard parts were already provider-neutral: per-phone cooldown,
+hourly caps, per-IP throttle, attempt counting before the provider call, and a hashed challenge keyed by
+phone all live in `otp.ts` and stay untouched. Only the two provider calls move.
+
+### D-2026-11-24-21 - Bulk SMS is deliberately not used
+
+UgaText accepts 5,000 recipients in one `POST /sms/bulk`. Using it would be the obvious choice and is
+the wrong one: a bulk request carries a single `Idempotency-Key`, so a retry after a partial failure can
+duplicate messages to an unknown subset of recipients, and the platform can no longer say which worker
+was told what.
+
+"Bulk" here is a bounded loop of single sends, each with its own key derived from job + worker + stage.
+The chunking that remains exists only to keep a function inside its deadline, not to batch the provider
+call.
+
+### D-2026-11-24-22 - Africa's Talking stays in the tree until UgaText has run a full cycle
+
+Deleting the old sender while the replacement is unproven removes the only working path at exactly the
+moment a rollback might be needed. The old code is unmodified and unused behind the config gate; removing
+it is a separate, later decision with its own evidence.
+
+### D-2026-11-24-23 - Sender ID is required and never defaulted
+
+The provider's examples use `UGATEXT` as a sender, and copying that default would send this platform's
+messages under another organisation's registered brand — wrong, and non-compliant under UCC rules. So
+`loadUgaTextConfig` refuses to construct a provider without an approved `UGATEXT_SENDER_ID` of 1–11
+characters. Until the real ID is approved, SMS is **configured off** rather than half-working, and the
+dispatch path logs once and continues with push.
+
 ### D-2026-11-24-16 - Audit after mutation, and compensate; never claim atomicity we do not have
 
 GAP-005 asked for the audit record to be written *before* the protected side effect "where possible".

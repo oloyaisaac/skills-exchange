@@ -77,6 +77,29 @@ reader can see what is actually done versus described.
 
 ## Repository health
 
+As of `64e0c63`, with every workflow green on that commit:
+
+| Measure | Value |
+|---|---|
+| Guards | **80 pass / 1 fail** — the failure is `check_lint_report`, which needs a Gradle lint artefact and cannot run here |
+| Guard scripts | **85** (67 with a `--selftest`) |
+| Backend unit suite | **1034 / 1034** |
+| Android unit tests | **104 files / 856 `@Test`**, compiled and run green in CI |
+| Firestore rules suite | **112** tests, green against the emulator |
+| Backend handler suite | **98** tests, green against the Firestore emulator |
+| `ci.yml` on a branch push | **runs** — it did not before `cfa1ac3` |
+
+Guards added this round, each proven by mutation against the defect it exists for rather
+than by assertion:
+
+| Guard | Refuses |
+|---|---|
+| `check_rules_status_vocabulary` | a `jobs.status` compared against an escrow value (`QUOTE_PENDING`), which made the quote-create rule deny every quote |
+| `check_fab_clearance` | a scrolling screen rendered in the FAB's content slot that reserves no bottom space (OBS-009) |
+| `check_workflow_structure` (extended) | a workflow that runs a gate but cannot fire on a push |
+
+
+
 | Check | Result |
 |---|---|
 | Guards (`scripts/check_*.mjs` as wired in CI) | **76 / 77 pass** (80 guards before this round; `check_kotlin_file_shape.mjs`, `check_text_overflow.mjs` and `check_version_display.mjs` added, so the count is 83 by `check_audit_numbers`'s own rule) |
@@ -98,8 +121,17 @@ Recorded so that no later report over-claims:
    not from a phone. T49 owns real measurement.
 4. **The 20 reference photographs are uninterpreted.**
 5. **Commits and pushes.** The owner granted commit/push permission for this round; everything is on
-   `arena/15535ed2-skills-exchange` and PR #187. `main` has been merged *into* the branch (`aa5369c`);
-   the branch itself is still to be merged into `main`.
+   `arena/15535ed2-skills-exchange`. `main` was merged *into* the branch (`aa5369c`) and the branch was
+   then merged into `main` as PR #187 (`fd5f93b`). Work after that point is on the branch only.
+6. **A quote never reaches the customer.** `submitQuote` writes to Room and calls `insertQuote`; no
+   code path writes `job_quotes` in Firestore. The rule that would have refused such a write has been
+   fixed (`fe71db7`), so the barrier is gone, but the write path does not exist. Until it does, the
+   marketplace cannot match a worker's price to a customer, and the quote sheet now says so instead of
+   claiming the quote was delivered.
+7. **`ci.yml` did not run on this branch.** It triggered on `push: [main]` and `pull_request` only, so
+   after PR #187 merged there was no backend verification for branch commits at all — the checks were
+   absent rather than red. Fixed in `cfa1ac3` (`push: [main, "arena/**"]` plus a concurrency group),
+   and `check_workflow_structure` now refuses any workflow that runs a gate but cannot fire on a push.
 
 ## Kotlin compilation — first real compiler evidence
 
@@ -125,7 +157,7 @@ against the exact corruption that shipped.
 | `dcfd57e` | pass, 4m55s | pass, 5m11s |
 | `6b4e5fd` | pass, 5m51s | pass, 3m42s |
 
-The suite is **104 test files / 854 `@Test` methods**, all green. That is the first green Android job
+The suite is **104 test files / 856 `@Test` methods**, all green. That is the first green Android job
 in this programme, and it means the Kotlin compiles and the tests pass. It does **not** mean the app
 runs: no device or emulator has executed it, and nothing in this environment can produce that
 evidence.
@@ -150,7 +182,20 @@ journey directories (`docs-ui-ux-audit/01-launch-and-auth` … `08-errors-and-ed
 as they were, and four genuinely empty placeholders were deleted.
 
 After `aa5369c`: 691 of the 732 shared paths are byte-identical, `main` is an ancestor of this branch,
-and the PR is `MERGEABLE`. The guard suite read 78 pass / 1 fail on the merged tree, the same as before
+and the PR is `MERGEABLE`.
+
+**PR #187 was merged into `main` on 2026-12-07** as merge commit `fd5f93b`, after CI went 11 of 11
+green on `08fbe94`. `main`'s tree is byte-identical to this branch, so nothing on the branch is now
+unmerged. Two defects had to be fixed to get there, and both were found by the handler suite running
+against a real Firestore emulator for the first time:
+
+1. `completeAuditReconciliation` compared the reconciliation evidence with `!==`. `failedAt` is a
+   Firestore Timestamp, and two reads of one document yield two distinct objects holding the same
+   instant, so every completion failed with `failed-precondition` -- including the first legitimate one.
+   `sameEvidenceValue` now compares by value, and `reconciliationEvidence.test.mjs` drives it directly.
+2. The handler test's marker fixture omitted `targetUid`, which the real writer stores, so the audit
+   row could not be attributed and the write was rejected. The fixture was wrong, not the handler; it
+   now carries `targetUid`, and the test asserts the audit row names the operator and the worker. The guard suite read 78 pass / 1 fail on the merged tree, the same as before
 the merge, so the merge cost nothing that was passing.
 
 One trap worth recording: `git checkout --ours` does **not** leave a clean file on an add/add conflict --

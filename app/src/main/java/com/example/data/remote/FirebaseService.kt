@@ -1287,7 +1287,21 @@ class FirebaseService(private val context: Context? = null) {
                 // so defaulting to zero would send workers to the Gulf of Guinea instead of
                 // reporting that no location is known.
                 "latitude" to (job.latitude ?: null),
-                "longitude" to (job.longitude ?: null)
+                "longitude" to (job.longitude ?: null),
+                // D-2026-11-24-3: the customer's opt-in to automatic matching, and the LAST field of this
+                // pair that nothing wrote.
+                //
+                // The dispatcher only matches a job whose document says `dispatchEnabled === true`, and
+                // `CustomerMatchingStateReader` shows "This job is not being matched to workers / Turn on
+                // matching to have workers near you contacted" whenever it is not set. No code path ever
+                // set it, so EVERY job this app created was excluded from dispatch and its own status card
+                // told the customer to switch on a control that does not exist anywhere in the app. The
+                // job looked like it was waiting for workers while nothing was ever looking for one.
+                //
+                // Written here rather than as a per-job toggle because the product has one behaviour: a
+                // customer posts a job and workers are contacted. An opt-out is a separate feature with
+                // its own copy, and it must not be faked by starting from `false`.
+                "dispatchEnabled" to true
             )
             // R07-P2-03: withhold the fields the server owns (terminal escrow outcomes, priced
             // amounts after funding). A merge keeps the server's values instead of deleting them —

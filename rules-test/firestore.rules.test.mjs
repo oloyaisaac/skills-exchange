@@ -1435,6 +1435,126 @@ test("no client can extend their own acceptance deadline", async () => {
   );
 });
 
+// ---- SMS messaging: server-only collections -----------------------------------------------
+//
+// Every one of these is written by a Cloud Function through the Admin SDK, which bypasses rules
+// entirely. So the rule's job is not to permit the writer — it is to prove that no *client* has any
+// access at all. A readable `sms_messages` would expose other workers' alerts and a masked phone
+// number; a writable `sms_suppressions` would let a device silence a worker's alerts or re-subscribe
+// one who had opted out.
+
+/** A message record, as `sendOne` writes it. */
+const smsMessageDoc = (overrides = {}) => ({
+  notificationId: "jobalert_job_1_worker_uid_1",
+  provider: "ugatext",
+  providerMessageId: "msg_1",
+  recipientMasked: "+2567•••3456",
+  purpose: "job_alert",
+  status: "queued",
+  segments: 1,
+  cost: 25,
+  currency: "UGX",
+  sandbox: false,
+  idempotencyKey: "jobalert_job_1_worker_uid_1",
+  attempts: 1,
+  createdAt: Date.now(),
+  updatedAt: Date.now(),
+  ...overrides,
+});
+
+/** Seed a server-owned document with rules disabled, mirroring the Admin SDK. */
+async function seed(path, collection, id, data) {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), path, id), data);
+  });
+}
+
+test("no client can read a sent message, not even its own worker", async () => {
+  // The worker was told about `job_1`, but the record also names the cost, the provider id and every
+  // status transition. Reading it would leak the platform's spend and other workers' alert keys.
+  await seed("sms_messages", "sms_messages", "jobalert_job_1_worker_uid_1", smsMessageDoc());
+  await assertFails(getDoc(doc(as(WORKER, {}), "sms_messages", "jobalert_job_1_worker_uid_1")));
+  await assertFails(getDoc(doc(as(OWNER, {}), "sms_messages", "jobalert_job_1_worker_uid_1")));
+});
+
+test("an admin cannot read messages from the client SDK either", async () => {
+  // The admin view is a callable (`getSmsMessagingOverview`), not a direct read. Allowing an admin
+  // token here would be a second, unaudited path to the same data.
+  await seed("sms_messages", "sms_messages", "jobalert_job_1_worker_uid_1", smsMessageDoc());
+  await assertFails(getDoc(doc(as(ADMIN, adminAuth()), "sms_messages", "jobalert_job_1_worker_uid_1")));
+});
+
+test("no client can create or overwrite a message record", async () => {
+  await assertFails(setDoc(doc(as(WORKER, {}), "sms_messages", "forged_1"), smsMessageDoc()));
+  await seed("sms_messages", "sms_messages", "jobalert_job_1_worker_uid_1", smsMessageDoc());
+  await assertFails(
+    updateDoc(doc(as(WORKER, {}), "sms_messages", "jobalert_job_1_worker_uid_1"), { status: "delivered" })
+  );
+});
+
+test("the provider id index is not client-readable", async () => {
+  await seed("sms_provider_index", "sms_provider_index", "msg_1", { messageId: "jobalert_1", indexedAt: Date.now() });
+  await assertFails(getDoc(doc(as(WORKER, {}), "sms_provider_index", "msg_1")));
+  await assertFails(setDoc(doc(as(WORKER, {}), "sms_provider_index", "msg_2"), { messageId: "x" }));
+});
+
+test("webhook event records are write-only to the server", async () => {
+  // A client that could write here could suppress a genuine delivery receipt by pre-claiming its id.
+  await assertFails(setDoc(doc(as(STRANGER, {}), "sms_webhook_events", "evt_1"), { status: "delivered" }));
+  await seed("sms_webhook_events", "sms_webhook_events", "evt_1", { status: "delivered", receivedAt: Date.now() });
+  await assertFails(getDoc(doc(as(STRANGER, {}), "sms_webhook_events", "evt_1")));
+});
+
+test("daily and monthly cost rows are not client-readable", async () => {
+  // These hold the platform's entire spend. Reading them is an admin-callable operation only.
+  await seed("sms_cost_daily", "sms_cost_daily", "2026-11-24", { messages: 10, costUgx: 250 });
+  await seed("sms_cost_month", "sms_cost_month", "2026-11", { costUgx: 5_000 });
+  await assertFails(getDoc(doc(as(WORKER, {}), "sms_cost_daily", "2026-11-24")));
+  await assertFails(getDoc(doc(as(OWNER, {}), "sms_cost_month", "2026-11")));
+  await assertFails(setDoc(doc(as(WORKER, {}), "sms_cost_month", "2026-11"), { costUgx: 0 }));
+});
+
+test("a client cannot opt a worker out, or opt one back in", async () => {
+  // Both directions matter: silence is a denial of the platform's core service, and a forced
+  // re-subscription overrides an explicit STOP.
+  await assertFails(
+    setDoc(doc(as(STRANGER, {}), "sms_suppressions", "256772123456"), { active: true, reason: "stop" })
+  );
+  await seed("sms_suppressions", "sms_suppressions", "256772123456", { active: true, reason: "stop" });
+  await assertFails(getDoc(doc(as(STRANGER, {}), "sms_suppressions", "256772123456")));
+  await assertFails(deleteDoc(doc(as(STRANGER, {}), "sms_suppressions", "256772123456")));
+});
+
+test("a worker can read their own notification preferences", async () => {
+  await seed(
+    "users/" + WORKER + "/notification_prefs",
+    "notification_prefs",
+    "current",
+    { jobAlerts: true, smsEnabled: true, pushEnabled: true, categories: [] }
+  );
+  await assertSucceeds(
+    getDoc(doc(as(WORKER, {}), "users", WORKER, "notification_prefs", "current"))
+  );
+});
+
+test("another worker cannot read someone else's preferences", async () => {
+  await seed(
+    "users/" + WORKER + "/notification_prefs",
+    "notification_prefs",
+    "current",
+    { jobAlerts: true }
+  );
+  await assertFails(getDoc(doc(as(STRANGER, {}), "users", WORKER, "notification_prefs", "current")));
+});
+
+test("a worker cannot write their own preferences from the device", async () => {
+  // Consent is recorded by the callable that also writes the audit trail. A device-side write would
+  // leave no record of when or how a worker agreed to receive marketing or SMS.
+  await assertFails(
+    setDoc(doc(as(WORKER, {}), "users", WORKER, "notification_prefs", "current"), { jobAlerts: false })
+  );
+});
+
 test("no client can mark themselves the dispatch winner", async () => {
   await env.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), "dispatch_attempts", "dispatch_job_completed_1"), attemptDoc());
@@ -1663,7 +1783,10 @@ test("a worker the admin review approved can quote, because the rule reads the f
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await setDoc(doc(db, "jobs", openJob), baseJob({
-      status: "QUOTE_PENDING",
+      // `REQUESTED`, because that is what the app writes. The fixture used `QUOTE_PENDING`, which is an
+      // ESCROW state and never a job status -- seeding it made a rule that could never pass in
+      // production look like a working gate. A fixture must use a state a real writer produces.
+      status: "REQUESTED",
       escrowStatus: "QUOTE_PENDING",
       postedByUid: OWNER,
       assignedProviderUid: null,

@@ -1,3 +1,56 @@
+## 2026-11-24 (MSG-001) - UgaText migration and offline-worker alerts: READY FOR SANDBOX TESTING
+
+Africa's Talking is replaced behind a provider seam and job alerts gain an SMS fallback for workers not
+using the app. **Committed and pushed as `9a01524` + `ea4e6ee`; both workflows green.** Not deployed, no
+live SMS sent, no real OTP delivered.
+
+**CI verified:** run `47872808404` — all 8 jobs success, including `Firestore rules tests (emulator)`,
+which is the only place the 10 new rules tests actually execute (132 declared / 122 executed), and
+`Auth emulator (OTP -> real UID)`. Android run `47872808372` success.
+
+**One CI-only failure was found and fixed (`ea4e6ee`).** `report_coverage_transparency --check-docs`
+compares quoted coverage figures against a live count, so the +540 lines added to `lib/index.js`
+invalidated five documents at once (6,038 → 6,507 of 16,036 → 18,450; 37.7 % → 35.3 %). The guard passed
+locally because it only fails with the built artifact present — reproduced with `--check-docs` in
+`functions/`. Lesson: a guard passing in the sweep is not evidence when its CI invocation passes an
+extra flag.
+
+**Verified from the live provider, not from examples.** `GET /api/v1/openapi.json` (OpenAPI 3.0.3),
+`/api/v1/health`, and `docs.ugatext.com` were read on 2026-11-24. Auth is `Client-ID`/`Client-Secret`
+headers; `Idempotency-Key` is cached 24 h; `200` means queued, not delivered; sandbox number
+`+256700000000` costs nothing; rate limit 600 req/min; OTP exists (`/verify/start` + `/verify/check`) with
+its own limits (60 s cooldown, 5/hr/phone, 30/min/IP). `curl` cannot reach the host from this sandbox
+(HTTP 000) — `fetch_page` is the only route.
+
+**Built** (all pure except `service.ts`): `smsProvider.ts` (error taxonomy + monotonic status),
+`ugatextProvider.ts`, `webhookSignature.ts`, `deliveryTracking.ts`, `notificationPolicy.ts`,
+`batching.ts`, `otpProvider.ts`, `service.ts`; wired into `index.ts` as `ugatextWebhook`,
+`sweepSmsStatus`, `getSmsMessagingOverview`, and `sendJobAlertFallbackSms` inside the existing
+`notifyCandidates` seam.
+
+**A real cost defect found:** truncation used `…` (U+2026), which is not in GSM 03.38 — one ellipsis
+flips the message to UCS-2, cutting the budget from 160 to 70 characters and **doubling the price**.
+Now ASCII `...`, with a regression test asserting GSM-7 and one segment.
+
+**Evidence:** tsc 0; pure-core **1095/1095** (was 1034); callables **85/85**; rules **132 declared / 122
+executed** (was 122/112, 10 new); guards **84/85** (`check_lint_report` needs a Gradle artifact — the one
+pre-existing environmental failure); 146 new backend tests, all executed. Pinned CI counts and
+`docs/qa/TEST_STRATEGY.md` updated; one composite index added and verified by
+`check_firestore_indexes.mjs`.
+
+**Security:** `grep -rni ugatext app/` → nothing; `client_secret|sk_live|sk_test|whsec_` under
+`app/src/main/` → nothing; 3 secrets in Secret Manager only; 7 new collections `allow read, write: if
+false`, each proven by an executed emulator rules test; no unrestricted SMS callable exists.
+
+**Deliberately not done:** Africa's Talking code left in place and unmodified (rollback path); UgaText
+OTP ships behind `UGATEXT_OTP_ENABLED` returning `null` → stay on the current path, never "fail
+registration"; `POST /sms/bulk` not used (one idempotency key cannot cover 5,000 recipients).
+
+**Classification: READY FOR SANDBOX TESTING — NOT READY FOR PRODUCTION.** Blockers are all account-level:
+no issued credential, unfunded wallet, unapproved sender ID, unconfirmed OTP permission, and no send
+observed end to end. Also outstanding: the 90-second SMS fallback delay is implemented and tested but not
+yet scheduled as a Cloud Task; the provider's STOP webhook is not yet ingested into `sms_suppressions`.
+
 ## 2026-11-24 (GAP-005, fourth correction round) - REVIEW FINDINGS FIXED
 
 The independent review rejected the third round and named three defects plus a flaky test. All four are
@@ -212,7 +265,7 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
 - **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
   measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
   **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
-  is 6,038 of 16,036 compiled lines (37.7 %), so the gate's number is a statement about the pure
+  is 6,507 of 18,450 compiled lines (35.3 %), so the gate's number is a statement about the pure
   cores, never about the backend. The assignment brief transposed branch and function; the header is
   `line % | branch % | funcs %`.
 

@@ -44,6 +44,7 @@
     <string name="offline_banner_failed">%1$d change(s) could not be sent and will not be retried. Please make them again when you are online.</string>
 
     <!-- R04: the quote sheet must refuse a total it cannot store exactly, in the user's language. -->
+    <string name="quote_reach_local_only">Saved on this device only. The customer will not receive this quote until quote sync is available.</string>
     <string name="quote_total_unrepresentable">This rate and hours give a total that cannot be stored exactly. Adjust either field before submitting.</string>
 
     <string name="onboarding_role_question">What describes you?</string>

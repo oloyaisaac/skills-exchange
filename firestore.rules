@@ -261,7 +261,13 @@ service cloud.firestore {
         && request.resource.data.workerId == request.auth.uid
         && request.resource.data.jobId is string
         && exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId))
-        && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.status == 'QUOTE_PENDING'
+        // The job must still be open to quotes. This asked for `status == 'QUOTE_PENDING'`, which is an
+        // ESCROW state, not a job status: `JobStatusVocabulary` maps every local status onto
+        // `REQUESTED`/`QUOTED`/`ACCEPTED_FUNDED`, and `QUOTE_PENDING` is only ever written to
+        // `escrowStatus`. So the comparison could never be true for a job the app created, and it made
+        // this rule deny every legitimate quote -- a permanent deny dressed as a gate. The rest of the
+        // file already treats `REQUESTED` and `QUOTED` as the quotable pair (line 95).
+        && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.status in ['REQUESTED', 'QUOTED']
         && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.postedByUid != request.auth.uid
         && request.resource.data.proposedRate is number
         && request.resource.data.proposedRate > 0
@@ -830,6 +836,42 @@ service cloud.firestore {
       allow read: if isAdmin() || (isAuthenticated() &&
         request.auth.uid in resource.data.candidateUids);
       allow create, update, delete: if false;
+    }
+
+    // UGATEXT MESSAGING (migration programme).
+    //
+    // Every collection below is server-only: the app never reads or writes a message, a cost row, a
+    // suppression entry or a webhook record. `allow read, write: if false` is the whole rule, because
+    // the Admin SDK bypasses rules entirely and the only legitimate writer is a Cloud Function.
+    //
+    // `sms_messages` in particular must never be client-readable: it holds a masked phone number, the
+    // job a worker was told about, and the cost of every message. A worker reading it could enumerate
+    // other workers' alerts, and `sms_cost_daily` would expose the platform's whole spend.
+    match /sms_messages/{messageId} {
+      allow read, write: if false;
+    }
+    match /sms_provider_index/{providerMessageId} {
+      allow read, write: if false;
+    }
+    match /sms_webhook_events/{eventKey} {
+      allow read, write: if false;
+    }
+    match /sms_cost_daily/{day} {
+      allow read, write: if false;
+    }
+    match /sms_cost_month/{month} {
+      allow read, write: if false;
+    }
+    // The suppression list is server-owned. A client that could write here could opt a worker out of
+    // every alert, or re-subscribe one who had asked to stop; neither may be possible from a device.
+    match /sms_suppressions/{msisdn} {
+      allow read, write: if false;
+    }
+    // A worker may read their own notification preferences (the settings screen does), but only the
+    // server writes them, so consent is recorded by the path that has the audit trail.
+    match /users/{uid}/notification_prefs/{docId} {
+      allow read: if isDocOwner(uid) || isAdmin();
+      allow write: if false;
     }
 
     // AUDIT-A-SOS: emergency SOS incident rules.

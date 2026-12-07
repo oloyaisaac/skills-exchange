@@ -1,3 +1,55 @@
+## MSG-001 — Africa's Talking → UgaText migration, offline-worker notifications (2026-11-24)
+
+**READY FOR SANDBOX TESTING — NOT READY FOR PRODUCTION.** Implemented and locally tested; nothing
+committed, pushed or deployed. No live SMS sent, no real OTP delivered.
+
+Provider facts were read from the live spec (`/api/v1/openapi.json`, `/health`, `docs.ugatext.com`) on
+2026-11-24 rather than from examples, because the brief requires it and because `curl` is blocked from
+this sandbox (HTTP 000) — `fetch_page` is the only route.
+
+**Done**
+
+- Provider seam (`messaging/smsProvider.ts`): `SmsErrorKind` with 10 kinds and `TRANSIENT_ERRORS`
+  asserted literally in a test; `SmsDeliveryStatus` where `queued` ≠ success; **monotonic**
+  `advanceStatus`; one E.164 normaliser.
+- UgaText provider (only file holding a vendor URL) with an injected transport.
+- Webhook verification: HMAC-SHA256 over `<t>.<raw_body>`, constant-time, 5-min window, fails closed;
+  signature checked **before** the clock so the clock is not an oracle; bounded replay cache.
+- Delivery tracking: exactly-once via create-if-absent on `event_id`; per-message cost; cost gate ordered
+  budget → wallet → platform/day → worker/day → client/day → job, with **zero meaning unlimited**.
+- Notification policy: honest 4-state reachability (an FCM token alone is `unknown`), 9 channel
+  behaviours, job+worker+stage duplicate suppression, Kampala-time quiet hours, wording/PII guards.
+- Batching: validated group sizes and ladder; expansion stops on the worker ceiling **before** the radius.
+- OTP: UgaText Verify behind `UGATEXT_OTP_ENABLED`; `selectOtpProvider` returns `null` = stay on the
+  current path, never "fail registration".
+- `index.ts`: `ugatextWebhook` (raw body preserved), `sweepSmsStatus` (marks unresolved `unknown` after
+  24 h), `getSmsMessagingOverview` (admin-gated), and `sendJobAlertFallbackSms` inside the existing
+  `notifyCandidates` seam so push is untouched and SMS is additive.
+- Firestore: 7 server-only collections, 10 executed rules tests, 1 new composite index.
+
+**Found and fixed:** truncation used `…` (U+2026), absent from GSM 03.38 — one ellipsis flips the message
+to UCS-2 and **doubles the price**. Now ASCII `...` with a regression test.
+
+**Evidence:** tsc 0; pure-core **1095/1095**; callables **85/85**; rules **132 declared / 122 executed**;
+guards **84/85** (`check_lint_report` needs a Gradle artifact); 146 new tests, all executed.
+
+**Not done, deliberately**
+
+- Africa's Talking code left in place and unmodified — rollback path.
+- `POST /sms/bulk` not used: one idempotency key cannot cover 5,000 recipients.
+- Sender ID required, never defaulted: an unapproved ID is refused rather than borrowed from the docs.
+
+**Outstanding before production**
+
+1. Issue Client-ID/Secret into Secret Manager.
+2. Fund the wallet.
+3. Register the sender ID (UCC/telecom).
+4. Confirm OTP permission on the account.
+5. Register the webhook and capture the signing secret.
+6. Schedule the 90-second SMS fallback as a Cloud Task (logic tested; not yet scheduled).
+7. Ingest the provider's STOP webhook into `sms_suppressions`.
+8. One authorised live send to an internal number — no delivery has been observed end to end.
+
 ## GAP-005 — Administrative audit logging fails safely (2026-11-24)
 
 **VERIFICATION_PENDING.** Implemented and locally tested, then reviewed and corrected; not approved,
