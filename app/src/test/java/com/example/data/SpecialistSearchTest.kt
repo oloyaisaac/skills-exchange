@@ -107,6 +107,27 @@ class SpecialistSearchTest {
     }
 
     @Test
+    fun `a family query does not widen to every trade in its category`() {
+        // "lawn" resolves to the Gardening family. Gardening sits under the Cleaning *category*, so a
+        // category-wide fallback pulled in a house cleaner for a lawn-mowing search. The family is the
+        // finer answer and the only one the resident asked for.
+        val result = SpecialistSearch.search(all, "lawn")
+        assertEquals(listOf(gardener), result)
+        assertFalse("a house cleaner does not mow lawns", result.contains(cleaner))
+    }
+
+    @Test
+    fun `a category query does not sweep in an unrelated family that shares the word`() {
+        // "Construction" is a category. The catalogue also contains a service called
+        // "Post-Construction Cleanup", so a substring expansion through service names made the
+        // category query match the Cleaning family too. An exact category word matches its category.
+        val result = SpecialistSearch.search(all, "Construction")
+        assertEquals(listOf(plumber, electrician), result)
+        assertFalse("Construction is not Cleaning", result.contains(cleaner))
+        assertFalse("Construction is not Gardening", result.contains(gardener))
+    }
+
+    @Test
     fun `a neighbourhood is searchable`() {
         val inNakawa = provider("p7", "Someone", "Cleaning", neighborhood = "Nakawa Division")
         assertTrue(SpecialistSearch.search(listOf(inNakawa), "Nakawa").contains(inNakawa))

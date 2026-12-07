@@ -51,10 +51,19 @@ object SpecialistSearch {
                 it.skillFamily.contains(q, ignoreCase = true)
         }
         val impliedFamilies = matchedServices.map { it.skillFamily }.toSet()
-        val impliedCategories = matchedServices.map { it.category }.toSet()
 
-        val queryCategory = ServiceTaxonomyCatalog.resolveCategory(q)
-        val queryFamily = ServiceTaxonomyCatalog.resolveFamily(q)
+        // An exact catalogue word is intent, not a hint. "Construction" names a category, so the
+        // resident wants construction providers -- not the cleaning company whose catalogue entry
+        // happens to be called "Post-Construction Cleanup". Likewise "Plumbing" names a family, so
+        // the resident wants plumbers, not every trade in Construction.
+        //
+        // Before this, a family query was promoted to its category (`resolveCategory("Plumbing")`
+        // is "Construction"), so searching "Plumbing" returned electricians and carpenters too --
+        // the search box answered a different question than the one typed.
+        val exactCategory = ServiceTaxonomyCatalog.categories
+            .firstOrNull { it.equals(q, ignoreCase = true) }
+        val exactFamily = ServiceTaxonomyCatalog.families
+            .firstOrNull { it.equals(q, ignoreCase = true) }
 
         return providers.filter { provider ->
             val haystack = listOfNotNull(
@@ -70,11 +79,20 @@ object SpecialistSearch {
             val providerFamily = ServiceTaxonomyCatalog.resolveFamily(provider.category)
 
             when {
-                queryCategory != null && providerCategory == queryCategory -> true
-                queryFamily != null && (providerFamily == queryFamily || impliedFamilies.contains(providerFamily)) -> true
-                impliedFamilies.isNotEmpty() && providerFamily in impliedFamilies -> true
-                impliedCategories.isNotEmpty() && providerCategory in impliedCategories -> true
-                else -> false
+                // 1. The query is exactly a category: match on category, nothing else.
+                exactCategory != null -> providerCategory == exactCategory
+                // 2. The query is exactly a family: match on family, nothing else.
+                exactFamily != null -> providerFamily == exactFamily
+                // 3. Otherwise the query reached the catalogue through a service name or a partial
+                //    family name, so match the families it resolves to.
+                //
+                //    There is deliberately no "fall back to the category" branch here. Every
+                //    catalogue service has a family, so whenever this set is non-empty the family is
+                //    already the finer answer, and widening it to the category reintroduces the
+                //    over-match this code exists to avoid: "lawn" reaches the Gardening family,
+                //    Gardening sits under Cleaning, and the category fallback made a house cleaner
+                //    a result for a lawn-mowing search.
+                else -> impliedFamilies.contains(providerFamily)
             }
         }
     }

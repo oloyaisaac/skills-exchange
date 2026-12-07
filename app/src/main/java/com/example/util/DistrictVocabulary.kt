@@ -46,14 +46,27 @@ object DistrictVocabulary {
      * "$name District" anywhere else.
      */
     fun displayName(district: String?): String {
-        val name = district?.trim().orEmpty()
+        // `canonical` strips every trailing "district" (any case, any number of them), so re-adding
+        // one classifier cannot produce "Wakiso District District" or "Wakiso district" -- the two
+        // ways this used to render wrong. It also collapses the whitespace in "Wakiso  District".
+        val name = canonical(district)
         if (name.isEmpty()) return ""
-        return if (name.contains("district", ignoreCase = true)) {
-            name
-        } else {
-            "$name District"
-        }
+        // Ten of the register's 146 district-tier names already carry their own classifier -- the
+        // cities: "Arua City", "Gulu City", "Mbarara City" and seven more. Appending "District" to
+        // those yields "Arua City District", which names nothing. The classifier is a type word, and
+        // a name that already ends in one is complete.
+        return if (endsWithPlaceType(name)) name else "$name District"
     }
+
+    /** Place-type words that terminate a register name, so no classifier should be appended. */
+    private val PLACE_TYPE_TAILS =
+        listOf("District", "City", "Division", "Municipality", "County", "Town", "Subcounty")
+
+    private fun endsWithPlaceType(name: String): Boolean =
+        PLACE_TYPE_TAILS.any { tail ->
+            name.endsWith(tail, ignoreCase = true) &&
+                (name.length == tail.length || name[name.length - tail.length - 1].isWhitespace())
+        }
 
     /**
      * Normalises a stored district value so that legacy rows written before the fix ("Kampala

@@ -79,10 +79,30 @@ class DistrictVocabularyTest {
     }
 
     @Test
-    fun `blank input renders as an empty string rather than a bare classifier`() {
-        assertEquals("", DistrictVocabulary.displayName(null))
+    fun `blank input renders as an empty string rather than a bare classifier`() {        assertEquals("", DistrictVocabulary.displayName(null))
         assertEquals("", DistrictVocabulary.displayName(""))
         assertEquals("", DistrictVocabulary.displayName("   "))
+    }
+
+    @Test
+    fun `a city district keeps its own classifier and gains no second one`() {
+        // Ten of the register's 146 district-tier names are cities ("Arua City", "Gulu City", ...).
+        // "Arua City District" names nothing: the classifier is already present, so it is left alone.
+        assertEquals("Arua City", DistrictVocabulary.displayName("Arua City"))
+        assertEquals("Gulu City", DistrictVocabulary.displayName("Gulu City"))
+        assertEquals("Mbarara City", DistrictVocabulary.displayName("  Mbarara City  "))
+        // Guard the boundary: a name merely *containing* the word is not a classifier.
+        assertEquals(
+            "City Road District",
+            DistrictVocabulary.displayName("City Road")
+        )
+    }
+
+    @Test
+    fun `a subdivision name keeps its own classifier`() {
+        // Division-tier names appear in job addresses; "Nakawa Division District" names nothing.
+        assertEquals("Nakawa Division", DistrictVocabulary.displayName("Nakawa Division"))
+        assertEquals("Njeru Municipality", DistrictVocabulary.displayName("Njeru Municipality"))
     }
 
     @Test
