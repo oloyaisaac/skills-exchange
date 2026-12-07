@@ -66,3 +66,10 @@ _device_test/*.sqlite
 # R15-P2-06: the supply-chain script's output is a build artefact, not a source file.
 dependency-report.json
 lint-summary.txt
+
+# Repository hygiene: the ROOT google-services.json was a duplicate with an impossible
+# mobilesdk_app_id (contains g-k, which are not hex) and no api_key. It was tracked, was
+# never used by the build (the real one lives at app/google-services.json), and failed
+# scripts/check_repo_hygiene.mjs on every branch. gradle_output.txt is build scratch.
+/google-services.json
+/gradle_output.txt

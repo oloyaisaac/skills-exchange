@@ -19,6 +19,7 @@ import {
   anonymisePatch,
   summariseRetention,
   retentionReportLine,
+  groupCandidatesById,
 } from "../lib/retention.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -137,4 +138,29 @@ test("retention: the report counts actions and the log line leaks nothing", () =
   assert.match(line, /purged=12/);
   assert.match(line, /anonymised=4/);
   assert.doesNotMatch(line, /doc-|senderId|nationalId/i);
+});
+
+// AUDIT-R28: a plan carries bare document ids, unique only within a collection. The chat category is
+// swept as a collection group across every job, so two jobs can hold the same auto-id. Resolving an
+// id to a single ref there is a guess that can anonymise or purge a document the plan never selected.
+test("collection-group candidates sharing an id all resolve, none is guessed away", () => {
+  const candidates = [
+    { id: "abc", ref: "jobs/job_1/messages/abc" },
+    { id: "abc", ref: "jobs/job_2/messages/abc" },
+    { id: "xyz", ref: "jobs/job_3/messages/xyz" },
+  ];
+  const byId = groupCandidatesById(candidates);
+  assert.deepEqual(byId.get("abc"), [
+    "jobs/job_1/messages/abc",
+    "jobs/job_2/messages/abc",
+  ]);
+  assert.deepEqual(byId.get("xyz"), ["jobs/job_3/messages/xyz"]);
+  assert.equal(byId.size, 2, "ids are grouped, not collapsed");
+});
+
+test("every grouped ref is distinct so no document can be lost", () => {
+  const refs = ["jobs/a/messages/1", "jobs/b/messages/1"];
+  const byId = groupCandidatesById(refs.map((ref) => ({ id: "1", ref })));
+  assert.equal(byId.get("1").length, 2);
+  assert.equal(new Set(byId.get("1")).size, 2, "the two jobs' messages stay separate");
 });

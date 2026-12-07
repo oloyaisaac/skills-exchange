@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.BuildConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -147,8 +148,15 @@ fun NotificationDrawer(
                 }
             }
 
-            // Test System Notification Button
-            if (hasSystemPermission) {
+            // R15-P2-02: a developer affordance that shipped to users.
+            //
+            // This button posts a hardcoded "Plumbing repair request in Sunnyside with UGX 150,000
+            // budget in Escrow" as a system notification. For a resident in, say, Mbale it is a
+            // fabricated job alert about a place they are not in, and there is nothing to
+            // distinguish it from a real alert -- which is the failure mode this audit keeps
+            // finding. It is genuinely useful for checking that channels and the badge work, so it
+            // is kept where that is useful: debug builds only.
+            if (hasSystemPermission && BuildConfig.DEBUG) {
                 OutlinedButton(
                     onClick = {
                         SystemNotificationHelper.sendLocalNotification(

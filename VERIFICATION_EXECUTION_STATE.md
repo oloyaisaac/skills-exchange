@@ -1,7 +1,7 @@
 # VERIFICATION EXECUTION STATE
 
 **Programme:** Prompt-5 strict sequential independent verification · **Order:** original reviewer
-numbering R01 → R15 · **Updated:** 2026-11-20
+numbering R01 → R15 · **Updated:** 2026-11-24 (R04 re-verified at `4afb8f2`)
 **Source of truth for this phase:** this file. It is written after each reviewer, never in advance.
 
 ## 1. Position
@@ -9,7 +9,7 @@ numbering R01 → R15 · **Updated:** 2026-11-20
 | Field | Value |
 |---|---|
 | Original reviewer count | **15** (R01–R15, per `REVIEWER_REGISTER.md`, which is authoritative) |
-| Current reviewer number | **R04** (re-verification required — R04 FAILED its gate on one condition) |
+| Current reviewer number | **R04** (re-verified 2026-11-24 at `4afb8f2` — still FAILED its gate on condition 6) |
 | Current reviewer name | R04 — Data & Persistence Integrity Engineer (blocked at its own gate; R05 not opened) |
 | Verified reviewers | **R01, R02, R03** |
 | Failed reviewers | **R04 — PARTIALLY VERIFIED** (1 of 6 conditions unmet) |
@@ -46,9 +46,9 @@ These are records the verifier will not edit (a verifier that fixes what it veri
 | VC-01 | Implementation agent | `prd.json` REM-001 is `VERIFICATION_PENDING` although CI compiles and tests every push — cite the run id and move to `DONE`. REM-004 is `NOT_STARTED` although the duplicate manifest and dead `ActiveJobScreen.kt` are gone and guarded. | R01, caveat B |
 | VC-02 | Implementation agent | The god-class roadmap (D-2026-11-20-1) has no slice started; `SkillsExchangeRepository.kt` and `SkillsExchangeViewModel.kt` grew to 3,357 and 3,429 lines. REM-003 is correctly `NOT_STARTED`; the roadmap must not be cited as decomposition. | R01, caveat A |
 | VC-04 | Implementation agent | `functions/src/index.ts:2215` still says `firestore.indexes.json` "is not part of the project"; four indexes are declared and wired. Stale comment. | R03, §7 |
-| **VC-05** | Implementation agent | **Blocks R04.** `Money.kt` documents one money representation; the v29 schema has **18 REAL money columns + 2 REAL balances** against 2 INTEGER minor-unit tables. Complete the conversion (migration 30) or narrow the claim honestly (rename display mirrors, document legacy REAL fields), and add the missing `DECISIONS.md` record. | R04 §3, §6 |
-| **VC-06** | Implementation agent | **Blocks R04.** No guard stops the next REAL money column; add `scripts/check_money_representation.mjs` (with `--selftest`) reading the newest exported schema, wired into CI. | R04 §6 |
-| VC-07 | Implementation agent | `DatabaseMigrationChainTest` docstring says 11→28 while the chain covers 11→29; `app/schemas` starts at 27 with no note explaining why earlier versions cannot be exported. | R04 §6 |
+| **VC-05** | Implementation agent | **COMPLETE AS WORDED 2026-11-24 — remaining route is a conversion the owner must choose.** The task offered two routes: convert, or narrow the claim honestly. The narrow route is done and verified: both mirrors renamed `walletBalanceDisplay`, all **16** money-shaped REAL columns documented in `Money.kt`/`DECISIONS.md` (mechanically cross-checked, zero undocumented), `D-2026-11-20-15` present. What remains is not an implementation gap but a decision: accept the documented dual representation, or fund the ~500-site conversion. See `verification/reports/VERIFICATION_04.md` §10.4, including the contradiction between VC-05's wording and condition 6. | R04 §3, §6 |
+| **VC-06** | Implementation agent | **Partly closed 2026-11-24.** The guard exists, `--selftest` passes, and it is CI-wired. VERIFICATION_04 §8's specific criticism — that an unclassified TEXT money field went undetected — is **fixed and regression-tested** (`check_money_representation.mjs:272`). It remains a **lexical heuristic**: nested/raw/dynamic SQL, indirect flows and `JobMoney.splitProbe` provenance are unenforced, so a green run is still not evidence for condition 6. | R04 §6 |
+| VC-07 | Implementation agent | **CLOSED 2026-11-24 — verified already fixed in code.** The chain test asserts `(11 until 34)` and `app/schemas/com.example.data.db.AppDatabase/README.md` explains that `exportSchema` was off for v11–26 and that those versions are covered by execution. The stale "11→28" wording existed only in verification documents, which this entry corrects. | R04 §6 |
 | VC-03 | Implementation agent | `EscrowAndProofSheet.kt:1430` says "Payout Dispatched" / "Funds sent to … via Mobile Money" while the server has only an accepted `PAYOUT_PENDING` request. Reachable only after server confirmation, so the gate holds; the wording overstates settlement. | R02, §7 |
 
 ## 4. Instruction-file deletion policy (decided)
@@ -611,3 +611,220 @@ terms in the conditional update, displays exact minor-unit totals and reports ch
 repository, DAO and Compose tests need Android CI. This is not a server-side revision/consent protocol
 and does not implement remaining REAL conversion or authorized wallet recovery. Independent R04
 review remains required; R05 remains closed.
+
+R04 continuation closes four display/identifier precision defects on the quote and export paths: the
+quote sheet preview converted with `toLong()` truncation and disagreed with the stored minor-unit
+total (1.125 × 1 h previewed UGX 1, stored UGX 1.13); the quote, chat and notification ids on quote
+submission were millisecond timestamps that a same-millisecond second submission overwrote (the chat id
+keeps its millisecond prefix and only gains a UUID suffix, because chat is read `ORDER BY id ASC`);
+provider
+rate, recurring-proposal, share-text and review-step amounts each used a different ad-hoc rendering
+(including a dollar sign and a raw Double); and the local catalogue export called two tables the
+user's "full on-device database (GDPR Art. 20)" while omitting chat, wallet, withdrawals, quotes,
+disputes and all recovery records. The preview now uses the storage rounding rule and refuses an
+unrepresentable total instead of displaying one, quote-path ids are unique (UUID-based for quotes and
+notifications, millisecond-prefixed for chat so the transcript keeps its order), every legacy-rate
+surface renders through `Money.legacyMajorUnitsText`/`CurrencyRegion.format`, and the export declares
+its real scope with `budgetLegacyReal`/`hourlyRateLegacyReal` string fields. Added tests: preview vs
+stored conversion across 42 combinations, two-submission id uniqueness, legacy text formatting, and
+the export's scope and field names. Android compile/tests require CI (no JDK or SDK locally).
+VC-05, VC-06, VC-07 and VC-08 remain open, no REAL column was converted, and R04 remains unapproved;
+R05 remains closed.
+
+R04 continuation (same session, correcting the previous entry). CI run 45359330566 on `28ff355`
+compiled the Kotlin for the first time and failed with one error: `submitRecurringProposal` had gained
+`return false` guards but no `return true`, so the Boolean-returning function fell through
+(`Missing return statement`). The previous entry's claim that quote-path ids were unique was also
+incomplete. While fixing the compile error, the same identifier defect was found outside the quote path:
+`chat_messages`, `pending_actions`, `job_status_audit`, `ratings`, `skill_endorsements`, `reports`,
+`disputes` and `notifications` are all inserted with `OnConflictStrategy.REPLACE`, and their ids were
+`<kind>_<millis>` — the same string for any two rows written in one millisecond. That does not fail
+loudly; the second write replaces the first, so a status-audit entry, a rating, an endorsement, a report,
+a queued action, a notification or a chat line is lost with no error. `jobs` had the same shape and the id
+is also the Firestore document id (`jobs/<id>`), so a second post in one tick overwrote the first document.
+Every local id now comes from `util/LocalIds` (`<prefix>_<13-digit millis>_<uuid>`): the stamp keeps
+`ORDER BY id ASC` chat ordering, the suffix satisfies REPLACE. Nothing in `main` parses these ids, so the
+shape change is internal. Added `LocalIdsTest` (2,000 same-millisecond ids unique, 13-digit stamp, sort
+order across a tick, prefixes preserved) and a repository-level `appendSystemChatMessage` test that two
+messages in one tick both survive. All 17 local `check_*.mjs` guards pass except `check_lint_report`,
+which requires a Gradle lint artifact and only CI can produce it. The compile fix is unverified until a
+new CI run; no REAL column was converted, VC-05/06/07/08 remain open, R04 remains unapproved and R05
+remains closed.
+
+CI run 45360349528 on `a606f87` compiled `main` successfully (and the release/R8 job succeeded), so the
+`Missing return statement` fix is confirmed. It then failed compiling the *test* source set on my own new
+test: `"expected prefix $prefix_"` parses as the identifier `prefix_`, so `LocalIdsTest` did not compile
+(`Unresolved reference 'prefix_'`). Fixed by quoting the interpolation. No production code changed, so the
+`main` compile result and the id change above stand; the test evidence is still outstanding until a CI run
+executes `testDebugUnitTest` rather than failing at `compileDebugUnitTestKotlin`.
+
+CI run 45361239625 on `cdf8532` is the first run that executed the test suite. Both source sets
+compiled, the release/R8 job passed, and **582 tests ran in 72 suites with 6 failures, all six in tests
+added by this R04 work and none in pre-existing code**:
+
+  - `LocalIdsTest` — 4/4 passed, so the id format is real evidence now, not a claim.
+  - `DataBackupHelperTest` — 3/3 failed with `NullPointerException` in `JSONObject.toString`. My fault in
+    the harness, not the export: `org.json` is a stub on the plain-JVM classpath and every method throws
+    "not mocked", so the suite needed `@RunWith(RobolectricTestRunner::class)` (as
+    `DatabaseMigrationChainTest` already does).
+  - `CriticalFlowComposeTest` — 2 failures, both "expected exactly 1 node, found 2" for `Submit Quote`.
+    The sheet's header text is also "Submit Quote", so `onNodeWithText` was ambiguous; the matcher is now
+    `hasText(...) and hasClickAction()`.
+  - `QuoteAuthorizationSecurityTest` — the quote-id test called `submitQuoteInternal("job_1", ...)`
+    without inserting a `job_1` row (only `job_2`), so it got `JobNotFound`. Test-setup bug.
+
+These are test-only fixes. They do not weaken any assertion: the uniqueness, refusal and export-scope
+checks are unchanged, and the paper trail is left in place deliberately — every one of these defects was
+found by CI, not locally, because this sandbox cannot compile Kotlin. The corrected tests are unverified
+until a new run executes them; R04 stays unapproved and R05 stays closed.
+
+CI run 45366623697 on `81a7d62`: 582 tests, 72 suites, **1 failure** (down from 6). Now passing:
+`LocalIdsTest` 4/4, `DataBackupHelperTest` 3/3, and the quote-id uniqueness test. The last failure was
+`CriticalFlowComposeTest` "previews the stored amount": the preview assertion (`UGX 1.13` shown,
+`UGX 1` absent) and `assertIsEnabled` both passed, but `onSubmit` was never called. Cause is geometry,
+not logic — the button sits near the bottom of a `verticalScroll` column inside a `ModalBottomSheet`, so
+touch injection landed outside the visible window and the tap was dropped. Fixed with
+`performScrollTo()` before the click (a real tap, not a semantics shortcut). One test-only line; the
+assertions are unchanged. Unverified until the next run.
+
+Worth recording plainly: every defect in this stretch — one compile error, one test-source compile error
+and seven test failures — was found by CI, and none by inspection. The sandbox cannot compile Kotlin, so
+"the tests I wrote pass" was an assumption each time until the runner said otherwise.
+
+PR #54 opened from this branch so the `ci.yml` workflow (which only runs on `main` pushes and pull
+requests) would provide guard, backend, handler-emulator and rules evidence. Android runs do not need the
+PR — `android.yml` also runs on `arena/**` pushes.
+
+Green evidence on `c4dc11f` (same commit, same tree):
+
+  - Android build **45367828530** (push): compile, 582 JVM tests, lint, lint gate, JaCoCo gate, release/R8
+    — all green.
+  - CI **45368959912** (PR): backend build, 29 handler tests on the Firestore emulator, rules emulator,
+    documentation checks, secret scan, supply chain — all green.
+  - Android build **45368960182** (PR): **failed first**, then passed on retry (job 138361167659, 5m36s).
+
+That first PR Android failure is recorded rather than waved away, because it was *not* a code defect and
+it *did* look like one. 8 of 72 Robolectric suites reported a single failing "testcase" each, named
+`classMethod`, with `AssertionError: Failed to fetch maven artifact
+org.robolectric:android-all-instrumented:14-robolectric-10818077-i7` and `IOException` underneath. The
+same commit had run 582/582 green on the push a few minutes earlier, which is what made it diagnosable:
+a real defect cannot pass one run and fail 8 unrelated suites in another. The suites that failed are
+exactly the ones that instantiate a Robolectric sandbox (all Compose/UI tests, plus the new
+`DataBackupHelperTest`); `QuoteAuthorizationSecurityTest` and `LocalIdsTest` were unaffected. The retry
+downloaded the artifact and passed.
+
+`robolectric.properties` pins `sdk=34` because Robolectric 4.16 has no `android-all` jar for
+`compileSdk 37` (documented by R01-P2-01), so every sandboxed suite needs that same remote artifact and
+the whole JVM suite is coupled to Maven Central for it. Nothing in this round can fix that; it is a
+pre-existing property of the test harness worth noting for anyone reading a future red-and-green pair.
+
+Also note for anyone reading the PR: the PR run reports head `c4dc11f` but the checked-out commit is
+`34972de`, which is `refs/pull/54/merge` — GitHub's synthetic merge of this branch onto `main`, already
+mergeable at base `3a40682`. That is not another agent's work.
+
+Tip `a83ecc3` (documentation only) re-ran the full suite and is green everywhere on the first attempt:
+Android build **45370969856** / **45370957040** and CI **45370969962** — compile, 582 JVM tests, lint,
+lint gate, JaCoCo gate, release/R8, backend, 29 handler tests, rules emulator, documentation checks,
+secret scan, supply chain. PR #54 is `MERGEABLE` / `CLEAN` at 6 commits over base `3a40682`.
+
+The evidence base for R04's corrections is therefore: one green push run on the product-code commit
+(`45367828530`), one green PR Android job after a download-only retry, and one green run on the final
+tip. R04 itself is still **PARTIALLY VERIFIED — NOT APPROVED**: green CI shows the corrections compile and
+that 582 tests pass, and it cannot show that the money representation is now single, because VC-05 is
+unimplemented. Independent re-verification of R04 remains the next step, and R05 stays closed.
+
+### R04 re-verification against the merged corrections — 2026-11-24 — NOT APPROVED
+
+PR #54 was merged to `main` as `4afb8f2`, carrying all eight R04 correction commits. That is an
+implementation fact, not an approval: merging corrections and verifying them are separate acts. This entry
+records an independent re-verification performed against `4afb8f2`; the full evidence is in
+`verification/reports/VERIFICATION_04.md` §10.
+
+**All six conditions were re-derived mechanically, not read off the previous report.** Result: 5 PASS, 1 FAIL.
+
+  - Conditions 1–5 pass and were re-tested: `exportSchema = true` with eight contiguous schemas (v27–v34);
+    23 migration hops expected and 23 defined with none missing, plus a real v11-file upgrade through the
+    production `AppDatabase`; all 11 `DROP TABLE` sites are rebuild-and-copy except `neighborhood_posts`,
+    a removed feature; cashout runs inside `db.withTransaction` with idempotency branching and 51 tests;
+    `doorstepPin` defaults to `""` and the literal `"4829"` survives only in the migration that blanks it.
+  - **Condition 6 fails, but the nature of the failure has changed.** The documentation half is now genuinely
+    corrected: `Money.kt` no longer claims one representation, and `D-2026-11-20-15` records the dual
+    representation, the guard's limits and the outstanding conversion. The storage half is unchanged —
+    14 REAL money columns and 2 REAL `walletBalanceDisplay` balances against 4 INTEGER minor-unit columns.
+    Those REAL values are not inert either: `FirebaseService.kt:905` sends `job.grandTotal` to Firestore and
+    `functions/src/momoCollection.ts` uses it for payment validation, which the decision record now states
+    instead of denying.
+  - R04-P2-04 **remains open**.
+
+**A correction the round understates:** `SkillsExchangeRepository.kt:1359` computes the INTEGER
+`totalQuoteMinor` from `proposedRate * proposedHours`, then stores both `proposedRate` REAL NOT NULL and
+`proposedHours` REAL NOT NULL beside it. The rounding is applied once to the product while its inputs stay
+binary floating point.
+
+**A weak point in the evidence chain, recorded rather than smoothed over:** Android run 45376523713 on
+`4afb8f2` failed on the merge commit and passed only on rerun. The failure was 8 Robolectric suites unable to
+fetch `android-all-instrumented:14-…`, the same artifact-download flake seen earlier; the parallel `CI`
+workflow passed first time and `main` is green after the rerun. The JVM suite's green therefore depends on
+Maven Central at run time.
+
+**Also corrected this round:** `HANDOFF_ANTIGRAVITY.md` asserted "`Money.kt` documents one representation",
+which is no longer true after the correction it was written alongside. Fixed so the handoff does not
+propagate a stale claim into the next session.
+
+`reviewers/DATA_REVIEWER.md` is **retained** (Phase 5). R04 stays at the front of the sequence; **R05 remains
+closed**. VC-05 and VC-08 block; VC-07 does not.
+
+### R04 follow-up — VC-06/VC-07 resolved, VC-05/VC-08 need the owner — 2026-11-24
+
+Two of R04's four correction items are now settled, and in both cases the **record** was wrong rather than the
+code:
+
+  - **VC-07 CLOSED.** Already fixed in code: the chain test asserts `(11 until 34)` and the schema README
+    explains why the directory starts at 27. The stale "11→28" text existed only in verification documents.
+  - **VC-06 partly closed.** VERIFICATION_04 §8's specific criticism — an unclassified TEXT money field going
+    undetected — now has a passing regression test (`check_money_representation.mjs:272`). The guard is still
+    lexical and has no `JobMoney.splitProbe` provenance check.
+
+**VC-05 and VC-08 are unchanged and are not closable by a verifier.** Measured scope of a real VC-05
+conversion on `4afb8f2`: roughly **500 reference sites** (e.g. `budget` 78 Kotlin + 19 backend, `proposedRate`
+52, `grandTotal` 35 + 20, `materialsSubtotal` 32 + 26), plus a migration over live money data and a Firestore
+contract change that `momoCollection.ts` consumes for payment validation. Detail in
+`verification/reports/VERIFICATION_04.md` §10.2.
+
+**VC-08 is now characterised concretely.** There is **no unquarantine path** anywhere in `app/src/main` — no
+`unquarantine`, `reconcileWallet` or `clearRecovery` call exists. A worker whose v27 wallet amount was
+quarantined is blocked from cashout permanently, with no supported way to clear it. Keep-forever (fail closed)
+versus an authorised reconciliation path is an owner policy decision; the standing rule in this file already
+says to await the user's decision before changing financial outcomes.
+
+**Position unchanged:** R04 remains the current reviewer and stays **PARTIALLY VERIFIED — NOT APPROVED**.
+Condition 6 still fails. R05 remains closed. Two decisions are waiting on the owner, not on the engineering
+agent.
+
+### R04 status audit — VC-05 complete as worded, one contradiction needs the owner — 2026-11-24
+
+**VC-05 is complete under its own wording.** The task offered two acceptable routes — convert, or narrow the
+claim honestly — and the narrow route was finished by PR #54 and is verified: both mirrors are
+`walletBalanceDisplay`, all 16 money-shaped REAL columns are documented (cross-checked mechanically; zero
+undocumented), and `D-2026-11-20-15` exists. The only remaining route is the full conversion.
+
+**A contradiction in the programme's instructions must be resolved by the owner, not by an agent.** VC-05
+accepts "narrow the claim honestly"; condition 6 requires "a documented **single** representation". Narrowing
+the claim is what makes the representation not single, so an implementer obeying VC-05 cannot pass condition 6,
+and a verifier applying condition 6 cannot accept VC-05 as complete. Full analysis in
+`verification/reports/VERIFICATION_04.md` §10.4. The owner must choose:
+
+  - **A — enforce singularity:** condition 6 stands, the ~500-site conversion (§10.2) is required, R04 stays
+    open until it lands.
+  - **B — accept a documented dual representation:** amend condition 6 to "documented and accurate, with every
+    deviation enumerated and guarded". VC-05 is then complete as of `4afb8f2` and R04 proceeds to
+    re-verification on the amended wording.
+
+**VC-08 re-characterised.** `hasUnresolvedWalletRecovery` gates cashout request, cashout cancel and the local
+mirror of server withdrawals; no clearing path exists anywhere in `app/src/main`. The block is **fail-closed and
+safe** — the one read-path that skips work when quarantined skips only a local *mirror* write, with the server
+authoritative, so no user is shown a wrong balance. What is undecided is policy: keep quarantined workers
+blocked forever, or add an authorised reconciliation path.
+
+**Position unchanged:** R04 remains the current reviewer at **PARTIALLY VERIFIED — NOT APPROVED**. Condition 6
+is unmet pending the owner's choice between A and B. R05 remains closed.

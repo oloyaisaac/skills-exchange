@@ -153,3 +153,35 @@ test("erasure notice states what was deleted and what the law keeps", () => {
   const clean = buildErasureNotice({ deletedRecords: 1, deletedFiles: 0, retained: [], complete: true });
   assert.doesNotMatch(clean, /Kept because/);
 });
+
+// ---- the policy version must be the CURRENT one, not merely date-shaped ----------------
+
+test("a receipt for a superseded policy version is refused (general consent)", () => {
+  const grants = { terms: true, privacy: true, dataProcessing: true };
+  // This is the defect this guard exists for: any date-shaped version used to be accepted, so
+  // consenting once satisfied every future policy change.
+  assert.throws(
+    () => buildConsentRecord({ version: "2020-01-01", grants }, NOW),
+    /current policy version/
+  );
+  assert.throws(
+    () => buildConsentRecord({ version: "1999-12-31", grants }, NOW),
+    /current policy version/
+  );
+});
+
+test("a receipt for a superseded policy version is refused (guarantor consent)", () => {
+  assert.throws(
+    () => buildGuarantorConsentRecord({ version: "2020-01-01", guarantorCount: 2, confirmed: true }, NOW),
+    /current policy version/
+  );
+});
+
+test("the current version is still accepted", () => {
+  const grants = { terms: true, privacy: true, dataProcessing: true };
+  assert.equal(buildConsentRecord({ version: CONSENT_VERSION, grants }, NOW).version, CONSENT_VERSION);
+  assert.equal(
+    buildGuarantorConsentRecord({ version: CONSENT_VERSION, guarantorCount: 2, confirmed: true }, NOW).version,
+    CONSENT_VERSION
+  );
+});

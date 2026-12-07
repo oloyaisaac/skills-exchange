@@ -83,7 +83,7 @@ fun ProviderCard(
                                     )
                                     Text(
                                         text = "VERIFIED RESIDENT",
-                                        fontSize = 8.5.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = IndustrialEmeraldDark
                                     )
@@ -120,7 +120,7 @@ fun ProviderCard(
                     )
                     Text(
                         text = "per hour",
-                        fontSize = 9.sp,
+                        fontSize = 10.sp,
                         color = Slate500,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -167,7 +167,7 @@ fun ProviderCard(
                         )
                         Text(
                             text = "(${provider.completedJobsCount})",
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             color = Slate500
                         )
                     }
@@ -241,7 +241,7 @@ fun ProviderCard(
                     ) {
                         Text(
                             text = skill.trim(),
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),

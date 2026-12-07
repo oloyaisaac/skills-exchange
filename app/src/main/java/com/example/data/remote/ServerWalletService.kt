@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.util.CrashSafeReporting
 import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.functions.FirebaseFunctionsException
 import kotlinx.coroutines.tasks.await
@@ -64,10 +65,12 @@ class ServerWalletService(
             val result = (functions ?: FirebaseFunctions.getInstance()).getHttpsCallable(name).call(request).await()
             Result.success(parse(result.data))
         } catch (error: FirebaseFunctionsException) {
-            Log.w("ServerWalletService", "$name refused: ${error.code} ${error.message}")
+            Log.w("ServerWalletService", "$name refused: ${error.code} ${CrashSafeReporting.message(error)}")
             Result.failure(ServerWalletException(error.message ?: "The request was refused.", error.code.name))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
-            Log.e("ServerWalletService", "$name failed: ${error.message}")
+            Log.e("ServerWalletService", "$name failed: ${CrashSafeReporting.message(error)}")
             Result.failure(ServerWalletException(error.message ?: "The request failed.", "UNAVAILABLE"))
         }
     }

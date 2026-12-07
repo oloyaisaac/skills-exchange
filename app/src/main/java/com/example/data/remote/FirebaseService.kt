@@ -12,6 +12,8 @@ import com.example.data.db.ServiceProviderEntity
 import com.example.data.db.SosIncidentEntity
 import com.example.data.db.UserProfileEntity
 import com.example.util.GuarantorValidators
+import com.example.util.CrashSafeReporting
+import com.example.util.JobStatusVocabulary
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseException
 import com.google.firebase.FirebaseNetworkException
@@ -53,6 +55,49 @@ private const val WITHDRAWAL_FAILURE =
 /** R13-P2-03: bound on the live chat tail. Documented in docs/ops/RELIABILITY_AND_PERFORMANCE.md. */
 private const val CHAT_STREAM_LIMIT = 200L
 
+/**
+ * MATCH-011: the attempt document as the opportunity screen needs it.
+ *
+ * Read-only and deliberately narrow: the deadline and this worker's own response. The candidate list
+ * is not read -- who else was contacted is not information a worker needs, and returning it would
+ * mean the rules granting the whole document.
+ */
+/**
+ * MATCH-010: the job fields that decide what the customer is shown, and nothing else.
+ *
+ * Deliberately not the whole job document: the fewer fields the matching screen reads, the fewer can
+ * be stale, and every field here is one the backend writes.
+ */
+data class JobMatchingSnapshot(
+    val jobId: String,
+    val status: String?,
+    val assignedProviderUid: String?,
+    val assignedProviderName: String?,
+    val dispatchEnabled: Boolean,
+    val dispatchOutcome: String?
+)
+
+data class DispatchAttemptView(
+    val jobId: String,
+    val attemptNumber: Int,
+    val deadlineMs: Long?,
+    val myResponse: String?
+)
+
+/**
+ * MATCH-011: what the server said about a decline.
+ *
+ * The screen needs three facts it must not guess: did it record, was it a repeat, and is the group
+ * now closed. `remainingCandidates` is the server's own count -- a client that subtracted locally
+ * would show a number that disagrees with the next dispatch decision.
+ */
+data class DeclineOutcome(
+    val declined: Boolean,
+    val alreadyDeclined: Boolean,
+    val closesAttempt: Boolean,
+    val remainingCandidates: List<String>
+)
+
 class FirebaseService(private val context: Context? = null) {
 
     companion object {
@@ -70,6 +115,12 @@ class FirebaseService(private val context: Context? = null) {
         /** R07-P2-04: App Check is installed once per process. */
         @Volatile
         private var appCheckInstalled = false
+
+        /**
+         * F-14.1: the 10 MB ceiling `storage.rules` enforces on `avatars/{userId}` and `jobs/{jobId}`.
+         * Kept in one place so the client check and the rule cannot disagree silently.
+         */
+        private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
         /** Firebase SMS code lifetime (Google's default is 60s). */
         private const val PHONE_VERIFICATION_TIMEOUT_SECONDS = 60L
@@ -207,8 +258,10 @@ class FirebaseService(private val context: Context? = null) {
             }
             if (ready) installAppCheck()
             ready
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "FirebaseApp initialization skipped: ${e.message}")
+            Log.d("FirebaseService", "FirebaseApp initialization skipped: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -233,6 +286,8 @@ class FirebaseService(private val context: Context? = null) {
             com.google.firebase.appcheck.FirebaseAppCheck.getInstance()
                 .installAppCheckProviderFactory(factory)
             appCheckInstalled = true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.w("FirebaseService", "App Check setup skipped: ${e.javaClass.simpleName}")
         }
@@ -241,8 +296,10 @@ class FirebaseService(private val context: Context? = null) {
     private val auth: FirebaseAuth? by lazy {
         try {
             if (initializeFirebase()) FirebaseAuth.getInstance() else null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "FirebaseAuth unavailable: ${e.message}")
+            Log.d("FirebaseService", "FirebaseAuth unavailable: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -250,8 +307,10 @@ class FirebaseService(private val context: Context? = null) {
     private val firestore: FirebaseFirestore? by lazy {
         try {
             if (initializeFirebase()) FirebaseFirestore.getInstance() else null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "FirebaseFirestore unavailable: ${e.message}")
+            Log.d("FirebaseService", "FirebaseFirestore unavailable: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -259,10 +318,20 @@ class FirebaseService(private val context: Context? = null) {
     private val storage: FirebaseStorage? by lazy {
         try {
             if (initializeFirebase()) FirebaseStorage.getInstance() else null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "FirebaseStorage unavailable: ${e.message}")
+            Log.d("FirebaseService", "FirebaseStorage unavailable: ${CrashSafeReporting.message(e)}")
             null
         }
+    }
+
+    /**
+     * SEC-008: the proof-photo uploader, wired to this instance's Firebase handles so it shares the
+     * one initialised app rather than building its own.
+     */
+    private val proofPhotoUploader: JobProofPhotoUploader by lazy {
+        JobProofPhotoUploader(storage, firestore, auth, context?.contentResolver, MAX_IMAGE_BYTES)
     }
 
     private val _currentUserState = MutableStateFlow<FirebaseUser?>(null)
@@ -273,14 +342,18 @@ class FirebaseService(private val context: Context? = null) {
             auth?.addAuthStateListener { firebaseAuth ->
                 _currentUserState.value = firebaseAuth.currentUser
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firebase Auth listener init: ${e.message}")
+            Log.d("FirebaseService", "Firebase Auth listener init: ${CrashSafeReporting.message(e)}")
         }
     }
 
     fun getCurrentUser(): FirebaseUser? {
         return try {
             auth?.currentUser
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             null
         }
@@ -304,8 +377,10 @@ class FirebaseService(private val context: Context? = null) {
             val result = authInstance.signInAnonymously().await()
             _currentUserState.value = result.user
             result.user
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Anonymous sign-in: ${e.message}")
+            Log.d("FirebaseService", "Anonymous sign-in: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -316,8 +391,10 @@ class FirebaseService(private val context: Context? = null) {
             clearPendingPhoneVerification()
             auth?.signOut()
             _currentUserState.value = null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Sign out error: ${e.message}")
+            Log.d("FirebaseService", "Sign out error: ${CrashSafeReporting.message(e)}")
         }
     }
 
@@ -332,7 +409,16 @@ class FirebaseService(private val context: Context? = null) {
     suspend fun releaseEscrowToWorker(jobId: String, workerId: String): Pair<Boolean, String> =
         Pair(false, "Payouts are unavailable pending payment safety review.")
 
-    /** REM-024: revoke refresh tokens server-side so a copied session cannot outlive logout. */
+    /**
+     * REM-024: revoke the account's refresh tokens server-side, and record when.
+     *
+     * AUDIT-R23: the previous wording here -- "so a copied session cannot outlive logout" -- claimed
+     * more than the mechanism delivers. `revokeRefreshTokens` stops NEW tokens being minted; an ID
+     * token already issued stays valid until it expires (up to an hour), and the Firestore/Storage
+     * access it authorises keeps working. The server now also persists the revocation time and the
+     * money-moving callables refuse a token older than it. Direct-SDK access cannot be withdrawn
+     * before expiry on the client -- closing the app and clearing local data is what limits it.
+     */
     suspend fun revokeMyTokens(reason: String = "LOGOUT"): Boolean {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
@@ -340,8 +426,10 @@ class FirebaseService(private val context: Context? = null) {
                 .call(CallableContracts.payload("revokeMyTokens", "reason" to reason))
                 .await()
             true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "revokeMyTokens failed: ${e.message}")
+            Log.e("FirebaseService", "revokeMyTokens failed: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -359,8 +447,10 @@ class FirebaseService(private val context: Context? = null) {
             user?.delete()?.await()
             _currentUserState.value = null
             true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Delete user error: ${e.message}")
+            Log.d("FirebaseService", "Delete user error: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -383,8 +473,229 @@ class FirebaseService(private val context: Context? = null) {
                 .call(CallableContracts.payload("setDoorstepPin", "jobId" to jobId, "pin" to pin))
                 .await()
             Result.success(Unit)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.w("FirebaseService", "setDoorstepPin failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * MATCH-003: the worker's availability decision, made on the server.
+     *
+     * Availability is consent, so the device does not write it. Going unavailable also erases the
+     * stored position server-side; the client cannot promise that on its own.
+     */
+    suspend fun setMyAvailability(available: Boolean): Result<Boolean> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable("setWorkerAvailability")
+                .call(CallableContracts.payload("setWorkerAvailability", "available" to available))
+                .await()
+            val data = result.data as? Map<*, *>
+            Result.success(data?.get("isAvailable") as? Boolean ?: available)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "setWorkerAvailability failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * MATCH-003: publish a fix while available.
+     *
+     * The device sends its coordinates and accuracy; it never sends a timestamp the server would
+     * use. `deviceReportedAt` is diagnostics only, and the server stamps freshness itself.
+     * A refused fix is a `Result.failure`, not a silent success: appearing available with a
+     * position nobody can dispatch to is worse than an error the worker can act on.
+     */
+    suspend fun publishMyLocation(
+        latitude: Double,
+        longitude: Double,
+        accuracyMeters: Float?,
+        deviceReportedAt: Long
+    ): Result<Boolean> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions.getHttpsCallable("publishWorkerLocation")
+                .call(
+                    CallableContracts.payload(
+                        "publishWorkerLocation",
+                        "latitude" to latitude,
+                        "longitude" to longitude,
+                        "accuracyMeters" to accuracyMeters,
+                        "deviceReportedAt" to deviceReportedAt
+                    )
+                )
+                .await()
+            Result.success(true)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "publishWorkerLocation failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * MATCH-011: the attempt document a push named, as the screen needs it.
+     *
+     * Read-only and deliberately narrow: the deadline and this worker's own response. The candidate
+     * list is not read here -- knowing who else was contacted is not something a worker needs, and
+     * the rules would have to grant it to the whole document to return it.
+     */
+    /**
+     * MATCH-010: read the matching-relevant fields of one job.
+     *
+     * One document read. Returns null when the job is gone or Firestore is unavailable, which the
+     * caller treats as "nothing to show" rather than inventing a state.
+     */
+    suspend fun loadJobMatchingSnapshot(jobId: String): JobMatchingSnapshot? {
+        return try {
+            val store = firestore ?: return null
+            val doc = store.collection("jobs").document(jobId).get().await()
+            if (!doc.exists()) return null
+            JobMatchingSnapshot(
+                jobId = jobId,
+                status = doc.getString("status"),
+                assignedProviderUid = doc.getString("assignedProviderUid"),
+                assignedProviderName = doc.getString("assignedProviderName"),
+                // Only an explicit `true` counts: a missing field means dispatch was never enabled,
+                // and treating that as enabled is how a spinner appears on a job nobody is chasing.
+                dispatchEnabled = doc.getBoolean("dispatchEnabled") == true,
+                dispatchOutcome = doc.getString("dispatchOutcome")
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "loadJobMatchingSnapshot failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    suspend fun loadDispatchAttempt(jobId: String, attemptNumber: Int): DispatchAttemptView? {
+        return try {
+            // `firestore` is nullable here (the service is constructible without Firebase for tests),
+            // so an absent instance is "no attempt to show", not a crash on a background dispatcher.
+            val store = firestore ?: return null
+            val doc = store.collection("dispatch_attempts")
+                .document("dispatch_${jobId}_$attemptNumber")
+                .get()
+                .await()
+            if (!doc.exists()) return null
+            val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+            val deadlineMs = (doc.get("deadline") as? com.google.firebase.Timestamp)?.toDate()?.time
+            // `declinedUids` is the only response the attempt records; an acceptance closes the
+            // attempt as FILLED and names the winner, which this worker can read as its own answer.
+            val declined = (doc.get("declinedUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            val winnerUid = doc.get("winnerUid") as? String
+            val myResponse = when {
+                uid == null -> null
+                declined.contains(uid) -> "DECLINED"
+                winnerUid == uid -> "ACCEPTED"
+                else -> null
+            }
+            DispatchAttemptView(
+                jobId = jobId,
+                attemptNumber = attemptNumber,
+                deadlineMs = deadlineMs,
+                myResponse = myResponse
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "loadDispatchAttempt failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * MATCH-008/011: accept an opportunity.
+     *
+     * The client sends jobId and attemptNumber only. There is no workerUid in the payload: the server
+     * takes the caller from the auth context, so a compromised client cannot name itself the winner.
+     */
+    suspend fun acceptDispatch(jobId: String, attemptNumber: Int): Result<Boolean> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions.getHttpsCallable("acceptDispatch")
+                .call(
+                    CallableContracts.payload(
+                        "acceptDispatch",
+                        "jobId" to jobId,
+                        "attemptNumber" to attemptNumber
+                    )
+                )
+                .await()
+            Result.success(true)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "acceptDispatch failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * MATCH-011: decline an opportunity.
+     *
+     * Deliberately NOT wrapped in a retry. A decline that fails is better left to the window expiring
+     * than surfaced as an error the worker retries -- and the server converges on a repeat anyway, so
+     * the cost of a lost decline is one 25-second window, while the cost of a bad retry loop is a
+     * worker fiddling with a button instead of looking for other work.
+     *
+     * Returns the server's view: whether this was the last outstanding answer, and who is left.
+     * The screen must not guess either.
+     */
+    suspend fun declineDispatch(jobId: String, attemptNumber: Int): Result<DeclineOutcome> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable("declineDispatch")
+                .call(
+                    CallableContracts.payload(
+                        "declineDispatch",
+                        "jobId" to jobId,
+                        "attemptNumber" to attemptNumber
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            Result.success(
+                DeclineOutcome(
+                    declined = data?.get("declined") as? Boolean ?: false,
+                    alreadyDeclined = data?.get("alreadyDeclined") as? Boolean ?: false,
+                    closesAttempt = data?.get("closesAttempt") as? Boolean ?: false,
+                    remainingCandidates = (data?.get("remainingCandidates") as? List<*>)
+                        ?.mapNotNull { it as? String } ?: emptyList()
+                )
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "declineDispatch failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * MATCH-003: tell the server the device can no longer produce a fix.
+     *
+     * Permission denial, revocation and GPS-off are not transient network errors: the server must
+     * stop dispatching to this worker and erase the position it no longer has consent to hold.
+     */
+    suspend fun reportLocationFailure(failure: String): Result<Unit> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions.getHttpsCallable("reportWorkerLocationFailure")
+                .call(CallableContracts.payload("reportWorkerLocationFailure", "failure" to failure))
+                .await()
+            Result.success(Unit)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "reportWorkerLocationFailure failed: ${e.javaClass.simpleName}")
             Result.failure(e)
         }
     }
@@ -409,6 +720,8 @@ class FirebaseService(private val context: Context? = null) {
                 ?.associate { (key, value) -> key.toString() to value }
                 ?: emptyMap()
             DoorstepPinRules.outcomeOf(errorCode = e.code.name, message = e.message, details = details)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.w("FirebaseService", "verifyDoorstepPin failed: ${e.javaClass.simpleName}")
             DoorstepPinResult.Failed("We could not reach the server. Check your connection and try again.")
@@ -471,6 +784,8 @@ class FirebaseService(private val context: Context? = null) {
             GuarantorSubmissionOutcome.Rejected(
                 serverMessage ?: "We could not file your guarantors. Check the details and try again."
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
             GuarantorSubmissionOutcome.Rejected(
@@ -519,6 +834,8 @@ class FirebaseService(private val context: Context? = null) {
                 e.message?.takeIf { it.isNotBlank() }
                     ?: "We could not file that report. Check the details and try again."
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
             ReportSubmissionOutcome.Rejected(
@@ -554,6 +871,8 @@ class FirebaseService(private val context: Context? = null) {
             RatingSubmissionOutcome.Rejected(
                 e.message?.takeIf { it.isNotBlank() } ?: "That rating could not be recorded."
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
             RatingSubmissionOutcome.Rejected("We could not reach the server, so your rating was not recorded.")
@@ -584,6 +903,8 @@ class FirebaseService(private val context: Context? = null) {
             if (e.code == FirebaseFunctionsException.Code.NOT_FOUND) return null
             Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
             null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
             null
@@ -635,6 +956,8 @@ class FirebaseService(private val context: Context? = null) {
                 message = e.message,
                 details = details
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e("FirebaseService", "deleteMyAccount failed: ${e.javaClass.simpleName}")
             AccountDeletionOutcome.Failed(
@@ -656,6 +979,8 @@ class FirebaseService(private val context: Context? = null) {
                 .call(CallableContracts.payload("clearMyPushTokens", "token" to token))
                 .await()
             true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.w("FirebaseService", "clearMyPushTokens failed: ${e.javaClass.simpleName}")
             false
@@ -677,6 +1002,8 @@ class FirebaseService(private val context: Context? = null) {
             val credential = com.google.firebase.auth.GoogleAuthProvider.getCredential(idToken, null)
             user.reauthenticate(credential).await()
             Result.success(Unit)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.d("FirebaseService", "Google re-authentication failed: ${e.javaClass.simpleName}")
             Result.failure(Exception(reauthFailureMessage(e)))
@@ -706,6 +1033,8 @@ class FirebaseService(private val context: Context? = null) {
             user.reauthenticate(credential).await()
             clearPendingPhoneVerification()
             Result.success(Unit)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.d("FirebaseService", "Phone re-authentication failed: ${e.javaClass.simpleName}")
             Result.failure(Exception(reauthFailureMessage(e)))
@@ -732,6 +1061,8 @@ class FirebaseService(private val context: Context? = null) {
         } catch (e: FirebaseAuthUserCollisionException) {
             Log.d("FirebaseService", "Google link collision: credential already in use")
             IdentityLinkResult.Collision(e.message)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.d("FirebaseService", "Google link failed: ${e.javaClass.simpleName}")
             IdentityLinkResult.Failed(identityLinkFailureMessage(e))
@@ -751,8 +1082,10 @@ class FirebaseService(private val context: Context? = null) {
             } else {
                 Result.failure(Exception("Google sign-in returned null user"))
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Google sign-in error: ${e.message}")
+            Log.d("FirebaseService", "Google sign-in error: ${CrashSafeReporting.message(e)}")
             Result.failure(e)
         }
     }
@@ -813,14 +1146,18 @@ class FirebaseService(private val context: Context? = null) {
                     .build()
                 try {
                     PhoneAuthProvider.verifyPhoneNumber(options)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
                     if (continuation.isActive) continuation.resumeWithException(e)
                 }
             }
             pendingVerificationPhoneNumber = e164PhoneNumber
             Result.success(verificationId.orEmpty())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Send phone verification error: ${e.message}")
+            Log.d("FirebaseService", "Send phone verification error: ${CrashSafeReporting.message(e)}")
             clearPendingPhoneVerification()
             Result.failure(Exception(phoneAuthFailureMessage(e)))
         }
@@ -865,18 +1202,36 @@ class FirebaseService(private val context: Context? = null) {
                 _currentUserState.value = user
                 Result.success(user)
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             // A rejected code must never leave a previously signed-in identity looking verified.
             clearPendingPhoneVerification()
-            Log.d("FirebaseService", "Verify phone code error: ${e.message}")
+            Log.d("FirebaseService", "Verify phone code error: ${CrashSafeReporting.message(e)}")
             Result.failure(Exception(phoneAuthFailureMessage(e)))
         }
     }
 
     // --- Firestore Data Operations ---
 
-    suspend fun syncJobToFirestore(job: JobPostEntity) {
-        val db = firestore ?: return
+    /**
+     * Mirrors a job into Firestore.
+     *
+     * AUDIT-R20: returns whether the server ACCEPTED the write. It used to return `Unit` and swallow
+     * every failure at debug level, so a rules denial (a transition the server does not permit, or a
+     * stale row) left the local job in a state the server had refused with nothing to reconcile them.
+     * The SOS path already had this shape -- record the outcome, queue a retry -- and jobs did not.
+     *
+     * Returning `false` is NOT an error the caller must abort on: the Room row stays the source of
+     * truth for the UI, exactly as before. It exists so a caller can surface or retry the divergence
+     * instead of losing it.
+     *
+     * NOTE: do not name the sibling mirrors in KDoc here. `JobSyncPolicyTest` slices the source
+     * between `syncJobToFirestore` and the next mirror's declaration, and a doc link would match
+     * that marker first, inverting the slice.
+     */
+    suspend fun syncJobToFirestore(job: JobPostEntity): Boolean {
+        val db = firestore ?: return false
         try {
             val jobData = mapOf(
                 "id" to job.id,
@@ -896,10 +1251,25 @@ class FirebaseService(private val context: Context? = null) {
                 "landmarkDirections" to job.landmarkDirections,
                 "scheduledAt" to job.scheduledAt,
                 "photos" to job.photos,
+                // SEC-008: the ground-proof URLs, which `firestore.rules` now lets a participant
+                // write on a job that is underway. They were never mirrored, so the release path
+                // judged a proof field the server could not see.
+                "beforePhotoUrl" to (job.beforePhotoUrl ?: ""),
+                "afterPhotoUrl" to (job.afterPhotoUrl ?: ""),
                 "budget" to job.budget,
                 "urgency" to job.urgency,
-                "status" to job.status,
+                // N4: firestore.rules authorises job updates against the REQUESTED / QUOTED /
+                // ACCEPTED_FUNDED vocabulary, so the local value is translated here instead of
+                // syncing a display label ("Requested") that the rules cannot match.
+                "status" to JobStatusVocabulary.firestoreValue(job.status),
                 "assignedProviderId" to (job.assignedProviderId ?: ""),
+                // AUDIT-R17/R18: `assignedProviderUid` is the CANONICAL worker identity and the field
+                // `firestore.rules` (`isJobParticipant`) and `decideEscrowRelease` authorise against --
+                // but it was never mirrored, so the server could only ever match the catalogue id
+                // stored in `assignedProviderId`. A catalogue id (`prov_1`) is seed data with no
+                // `users/{id}` document behind it, so the payee lookup found nothing and the release
+                // would fail for every real worker. Sending the uid lets the server resolve the payee.
+                "assignedProviderUid" to (job.assignedProviderUid ?: ""),
                 "assignedProviderName" to (job.assignedProviderName ?: ""),
                 "createdTimestamp" to job.createdTimestamp,
                 "grandTotal" to job.grandTotal,
@@ -908,7 +1278,16 @@ class FirebaseService(private val context: Context? = null) {
                 "momoPhoneNumber" to job.momoPhoneNumber,
                 "jobType" to job.jobType,
                 "recurringSchedule" to job.recurringSchedule,
-                "recurringStartDate" to job.recurringStartDate
+                "recurringStartDate" to job.recurringStartDate,
+                // D-2026-11-24-2: the dispatcher reads exactly these two fields off the job document
+                // and finds the point this job is matched around. They were never written, so every
+                // job this app created resolved to NO_LOCATION and automatic dispatch never ran.
+                //
+                // `?: null` rather than a number: (0, 0) is a real coordinate the dispatcher accepts,
+                // so defaulting to zero would send workers to the Gulf of Guinea instead of
+                // reporting that no location is known.
+                "latitude" to (job.latitude ?: null),
+                "longitude" to (job.longitude ?: null)
             )
             // R07-P2-03: withhold the fields the server owns (terminal escrow outcomes, priced
             // amounts after funding). A merge keeps the server's values instead of deleting them —
@@ -919,13 +1298,20 @@ class FirebaseService(private val context: Context? = null) {
                 .set(writable, com.google.firebase.firestore.SetOptions.merge())
                 .await()
             Log.d("FirebaseService", "Successfully synced job ${job.id} to Firestore")
+            return true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firestore sync job notice: ${e.message}")
+            // Deliberately not silent: a DENIED write means the server state and the local row have
+            // diverged, which is the one thing an offline-first sync must not hide.
+            Log.w("FirebaseService", "Firestore sync job REJECTED ${job.id}: ${CrashSafeReporting.message(e)}")
+            return false
         }
     }
 
-    suspend fun syncProviderToFirestore(provider: ServiceProviderEntity) {
-        val db = firestore ?: return
+    /** AUDIT-R20: returns whether the server accepted the mirror; see [syncJobToFirestore]. */
+    suspend fun syncProviderToFirestore(provider: ServiceProviderEntity): Boolean {
+        val db = firestore ?: return false
         try {
             val providerData = mapOf(
                 "id" to provider.id,
@@ -934,18 +1320,33 @@ class FirebaseService(private val context: Context? = null) {
                 "category" to provider.category,
                 "neighborhood" to provider.neighborhood,
                 "hourlyRate" to provider.hourlyRate,
-                "rating" to provider.rating,
-                "completedJobsCount" to provider.completedJobsCount,
+                // AUDIT-R39: `rating` and `completedJobsCount` are deliberately NOT mirrored. The
+                // worker's own device was the only writer of both, so a modified client could set
+                // its own reputation, and every screen that shows a provider reads this field.
+                // firestore.rules now refuses them from a client; withholding them here means the
+                // merged write stays accepted instead of being rejected wholesale. Reputation is
+                // maintained server-side (`worker_stats` from `submitRating`).
                 "isVerifiedResident" to provider.isVerifiedResident,
                 "bio" to provider.bio,
                 "skillsCsv" to provider.skillsCsv
             )
+            // MERGE, not replace. A full `set` deletes every field this map omits -- including
+            // `isActivated`, `kycStatus` and `dispatchTopic`, which are server-owned. A worker
+            // simply re-syncing their own profile would therefore have silently un-suspended
+            // themselves and erased their own KYC decision, whatever the rules said. It also means
+            // the owner-write allowlist in `firestore.rules` sees only these catalogue fields as
+            // affected, which is exactly the set it permits.
             db.collection("providers")
                 .document(provider.id)
-                .set(providerData)
+                .set(providerData, com.google.firebase.firestore.SetOptions.merge())
                 .await()
+            return true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firestore sync provider notice: ${e.message}")
+            // AUDIT-R20: not silent -- a denied provider write diverges the account's presence.
+            Log.w("FirebaseService", "Firestore sync provider REJECTED ${provider.id}: ${CrashSafeReporting.message(e)}")
+            return false
         }
     }
 
@@ -961,10 +1362,13 @@ class FirebaseService(private val context: Context? = null) {
      * `reportedBy` must equal the caller's uid); the server-side `resolveDispute` callable
      * gated by `isAdmin()` remains the only writer of any resolution outcome.
      */
-    suspend fun syncDisputeToFirestore(dispute: DisputeEntity) {
-        // A quarantined legacy amount must never be sent as a fabricated zero.
-        val amountUgx = com.example.util.DisputeMoney.toFirestoreUgx(dispute.resolutionAmountMinor) ?: return
-        val db = firestore ?: return
+    /** AUDIT-R20: returns whether the server accepted the mirror; see [syncJobToFirestore]. */
+    suspend fun syncDisputeToFirestore(dispute: DisputeEntity): Boolean {
+        // A quarantined legacy amount must never be sent as a fabricated zero. Reporting `false`
+        // keeps that a visible refusal rather than a silent success.
+        val amountUgx = com.example.util.DisputeMoney.toFirestoreUgx(dispute.resolutionAmountMinor)
+            ?: return false
+        val db = firestore ?: return false
         try {
             val disputeData = mapOf(
                 "id" to dispute.id,
@@ -988,8 +1392,13 @@ class FirebaseService(private val context: Context? = null) {
                 .set(disputeData)
                 .await()
             Log.d("FirebaseService", "Successfully synced dispute ${dispute.id} to Firestore")
+            return true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firestore sync dispute notice: ${e.message}")
+            // AUDIT-R20: not silent -- a denied dispute write is a divergence a desk must see.
+            Log.w("FirebaseService", "Firestore sync dispute REJECTED ${dispute.id}: ${CrashSafeReporting.message(e)}")
+            return false
         }
     }
 
@@ -1005,12 +1414,23 @@ class FirebaseService(private val context: Context? = null) {
     suspend fun syncSosIncidentToFirestore(incident: SosIncidentEntity): Boolean {
         val db = firestore ?: return false
         try {
+            // AUDIT-A-SOS: `postedByUid` here is the JOB OWNER, not the raiser (see raiseSos). The
+            // create rule used to require `postedByUid == request.auth.uid`, so the mirror was
+            // denied -- and retried forever -- whenever the WORKER raised the alarm, which is the
+            // likeliest case. `jobOwnerUid` is now sent explicitly and the rule binds the raiser
+            // through `isJobParticipant`, so both parties' alarms mirror correctly.
             val incidentData = mapOf(
                 "id" to incident.id,
                 "jobId" to incident.jobId,
                 "postedByUid" to incident.postedByUid,
-                "assignedProviderId" to incident.assignedProviderId,
-                "assignedProviderUid" to incident.assignedProviderUid,
+                "jobOwnerUid" to incident.postedByUid,
+                // REM-012: `?: ""` for the same reason the job mirror does it -- a Kotlin null in
+                // this map used to reach Firestore as a null FIELD, and a rule that compares a null
+                // does not get `false`, it gets an EVALUATION ERROR, which denies the whole write.
+                // An unassigned job has no provider uid, which is the commonest moment to press
+                // panic, so the owner's alarm was the one most likely to be refused.
+                "assignedProviderId" to (incident.assignedProviderId ?: ""),
+                "assignedProviderUid" to (incident.assignedProviderUid ?: ""),
                 "status" to incident.status,
                 "latitude" to incident.latitude,
                 "longitude" to incident.longitude,
@@ -1027,32 +1447,56 @@ class FirebaseService(private val context: Context? = null) {
                 .await()
             Log.d("FirebaseService", "Successfully synced sos incident ${incident.id} to Firestore")
             return true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firestore sync sos incident notice: ${e.message}")
+            Log.d("FirebaseService", "Firestore sync sos incident notice: ${CrashSafeReporting.message(e)}")
             return false
         }
     }
 
     suspend fun uploadKycDocument(userId: String, docType: String, fileBytes: ByteArray): String? {
+        // AUDIT-R39: this was the last upload in the class with no authentication check at all --
+        // no uid test, no size bound, no content-type test. `storage.rules` still refuses a write
+        // to another user's prefix, so nothing could be exfiltrated; the defect is that an
+        // unauthenticated or cross-account call reached Storage and came back as a generic
+        // exception instead of the `null` every caller is written to handle. Matches its four
+        // siblings now: the uid must be present and must be the user whose prefix is written.
+        val uid = auth?.currentUser?.uid
+        if (uid == null || uid.isBlank() || uid != userId) return null
+        if (docType.isBlank()) return null
         val storageInstance = storage ?: return null
         return try {
             val fileName = "${docType}_${System.currentTimeMillis()}.jpg"
             val storageRef = storageInstance.reference.child("users/$userId/kyc/$fileName")
             storageRef.putBytes(fileBytes).await()
             storageRef.path
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "KYC document upload failed: ${e.message}")
+            Log.e("FirebaseService", "KYC document upload failed: ${CrashSafeReporting.message(e)}")
             null
         }
     }
 
     suspend fun uploadQualificationEvidence(userId: String, evidenceType: String, fileBytes: ByteArray? = null, videoUrl: String? = null): String? {
+        // AUDIT-R39: like `uploadKycDocument`, this trusted its caller for identity. The ViewModel
+        // does resolve the uid from FirebaseAuth, so no rule was bypassed -- but an upload helper
+        // must not depend on every future caller being as careful, which is precisely the bug the
+        // guarantor upload had. All five uploads in this class now check the same thing.
+        val uid = auth?.currentUser?.uid
+        if (uid == null || uid.isBlank() || uid != userId) return null
         val storageInstance = storage ?: return null
         return try {
             val path = when (evidenceType) {
                 "VIDEO" -> {
+                    // AUDIT-R39: this branch returned a GENERATED storage path without uploading
+                    // anything, so the caller persisted a path pointing at no object --
+                    // qualification evidence that looks submitted and can never be opened. The
+                    // video is a link the worker hosts elsewhere; nothing belongs in Storage.
+                    // Returning null stops the caller rather than handing it a path that lies.
                     if (videoUrl.isNullOrBlank()) return null
-                    "users/$userId/certificates/video_${System.currentTimeMillis()}"
+                    return null
                 }
                 else -> {
                     if (fileBytes == null) return null
@@ -1063,8 +1507,10 @@ class FirebaseService(private val context: Context? = null) {
                 }
             }
             path
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "Qualification evidence upload failed: ${e.message}")
+            Log.e("FirebaseService", "Qualification evidence upload failed: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -1087,12 +1533,14 @@ class FirebaseService(private val context: Context? = null) {
     val contentType = context?.contentResolver?.getType(photoUri) ?: ""
     if (!contentType.startsWith("image/")) return null
 
-    // Read image bytes and validate size (max 10MB) using readBytes(), NOT available()
-    val inputStream = context?.contentResolver?.openInputStream(photoUri)
-    val bytes = inputStream?.use { it?.readBytes() } ?: return null
-    inputStream?.close()
-    if (bytes.isEmpty()) return null
-    if (bytes.size > 10 * 1024 * 1024) return null // 10MB limit
+    // F-14.1: the size limit used to be checked AFTER `readBytes()` had already materialised the
+    // whole file in a ByteArray. The check then only decided whether to upload -- it never bounded
+    // the memory the app spent deciding. A picked "image" is a URI the user chose, so its size is
+    // attacker-controlled to the extent that a hostile or merely unusual content provider can hand
+    // over gigabytes; the guard has to run while reading, not after. (`available()` was already and
+    // correctly rejected here -- it returns a hint, not a length -- so the fix is a bounded read,
+    // not a metadata read.)
+    val bytes = BoundedImageRead.atMost(context?.contentResolver, photoUri, MAX_IMAGE_BYTES) ?: return null
 
     // Generate unique filename with timestamp
     val photoId = java.util.UUID.randomUUID().toString()
@@ -1105,6 +1553,8 @@ class FirebaseService(private val context: Context? = null) {
         val uploadTask = storageRef.putBytes(bytes).await()
         val downloadUrl = storageRef.downloadUrl.await()
         return downloadUrl.toString()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
     } catch (e: Exception) {
         // Avoid logging sensitive info - use generic error
         Log.d("FirebaseService", "uploadProfilePhoto failed: upload error")
@@ -1112,37 +1562,19 @@ class FirebaseService(private val context: Context? = null) {
     }
 }
     /**
-     * AUDIT-C-PHOTO: Uploads a job photo to Firebase Storage at
-     * `jobs/{jobId}/initial_photos/{photoId}` and returns its download URL.
+     * SEC-008 / AUDIT-C-PHOTO: uploads a job photo under `jobs/{jobId}/<slot>/…` and returns its
+     * download URL, or null when nothing was filed.
      *
-     * Fails closed (returns null) when unauthenticated, when the job id is blank, when the
-     * content type is not an image, when the file exceeds 10 MB, or when Storage is unavailable.
+     * The work lives in [JobProofPhotoUploader]; this is the stable entry point the repository calls.
+     * It returned a URL only after the object was written before this change too — what it did NOT
+     * have was any participation check, so the caller learned about a refusal as an opaque Storage
+     * error after the bytes had already been handed over. See the uploader for the full contract.
      */
-    suspend fun uploadJobPostPhoto(jobId: String, photoUri: Uri): String? {
-        if (auth?.currentUser == null) return null
-        if (jobId.isBlank()) return null
-
-        val resolver = context?.contentResolver ?: return null
-        val contentType = resolver.getType(photoUri) ?: ""
-        if (!contentType.startsWith("image/")) return null
-
-        val bytes = try {
-            resolver.openInputStream(photoUri)?.use { it.readBytes() }
-        } catch (e: Exception) {
-            null
-        } ?: return null
-        if (bytes.size > 10 * 1024 * 1024) return null
-
-        val photoId = java.util.UUID.randomUUID().toString()
-        return try {
-            val storageRef = storage?.reference?.child("jobs/$jobId/initial_photos/$photoId") ?: return null
-            storageRef.putBytes(bytes).await()
-            storageRef.downloadUrl.await().toString()
-        } catch (e: Exception) {
-            Log.d("FirebaseService", "uploadJobPostPhoto failed: upload error")
-            null
-        }
-    }
+    suspend fun uploadJobPostPhoto(
+        jobId: String,
+        photoUri: Uri,
+        slot: String = ProofPhotoPaths.INITIAL_PHOTOS
+    ): String? = proofPhotoUploader.upload(jobId, photoUri, slot)
 
     /**
      * REG-002: Reads back the caller's own guarantor submission so the app can show the
@@ -1155,6 +1587,8 @@ class FirebaseService(private val context: Context? = null) {
         return try {
             val doc = db.collection("guarantor_submissions").document(workerId).get().await()
             if (doc.exists()) doc.data else null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             null
         }
@@ -1214,14 +1648,23 @@ class FirebaseService(private val context: Context? = null) {
     suspend fun uploadGuarantorPhoto(workerId: String, slot: String, photoUri: Uri): String? {
         if (workerId.isBlank() || photoUri.toString().isBlank()) return null
         if (slot !in GuarantorValidators.PHOTO_SLOTS) return null
+        // AUDIT-R39: every sibling upload in this class checks who is doing the uploading;
+        // this one did not. `storage.rules` already refuses a write to another user's prefix,
+        // so nothing could be stolen with it -- the failure mode was a generic exception from
+        // the storage layer instead of the fail-closed `null` the caller expects. Same shape as
+        // `uploadProfilePhoto`: a uid must be present AND be this worker's.
+        val uid = auth?.currentUser?.uid
+        if (uid == null || uid.isBlank() || uid != workerId) return null
         val storageInstance = storage ?: return null
         return try {
             val storageRef = storageInstance.reference
                 .child("users/$workerId/guarantors/${slot}_${System.currentTimeMillis()}.jpg")
             storageRef.putFile(photoUri).await()
             storageRef.path
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Guarantor photo upload failed: ${GuarantorValidators.scrubIdentifiers(e.message ?: "unknown")}")
+            Log.d("FirebaseService", "Guarantor photo upload failed: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -1301,8 +1744,10 @@ class FirebaseService(private val context: Context? = null) {
                 consentRecordedAt
             )
             true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Guarantor submission failed: ${GuarantorValidators.scrubIdentifiers(e.message ?: "unknown")}")
+            Log.d("FirebaseService", "Guarantor submission failed: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -1325,7 +1770,7 @@ class FirebaseService(private val context: Context? = null) {
                 .limitToLast(CHAT_STREAM_LIMIT)
                 .addSnapshotListener { snapshot, error ->
                     if (error != null) {
-                        Log.d("FirebaseService", "Firestore chat snapshot: ${error.message}")
+                        Log.d("FirebaseService", "Firestore chat snapshot: ${CrashSafeReporting.message(error)}")
                         return@addSnapshotListener
                     }
                     if (snapshot != null) {
@@ -1336,20 +1781,30 @@ class FirebaseService(private val context: Context? = null) {
                     }
                 }
             awaitClose { listener.remove() }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firestore chat stream listener: ${e.message}")
+            Log.d("FirebaseService", "Firestore chat stream listener: ${CrashSafeReporting.message(e)}")
             awaitClose { }
         }
     }
 
-    suspend fun sendChatMessage(jobId: String, senderId: String, senderName: String, text: String, isFromUser: Boolean) {
+    suspend fun sendChatMessage(jobId: String, senderId: String, text: String) {
         val db = firestore ?: return
         try {
+            // AUDIT-R39: `senderName` and `isFromUser` used to be written here from the SENDER's
+            // point of view and then rendered verbatim on the RECEIVER's screen. The name sent was
+            // the literal string "You (<district>)", and every message was written with
+            // `isFromUser = true`, so the other party opened a thread in which every bubble -- both
+            // sides -- was labelled "You" and aligned to their own right edge. A message cannot
+            // carry a perspective; it carries an author. The author is `senderId`, the UI decides
+            // which side a bubble sits on by comparing that against the reader, and the display name
+            // is resolved from the sender's profile at render time rather than trusted from the
+            // payload. Neither field is written any more.
+            require(senderId.isNotBlank()) { "a message needs an authoritative author" }
             val messageData = mapOf(
                 "senderId" to senderId,
-                "senderName" to senderName,
                 "text" to maskPhoneNumbers(text),
-                "isFromUser" to isFromUser,
                 "timestamp" to System.currentTimeMillis(),
                 "jobId" to jobId
             )
@@ -1359,8 +1814,10 @@ class FirebaseService(private val context: Context? = null) {
                 .add(messageData)
                 .await()
             Log.d("FirebaseService", "Chat message sent for job $jobId")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "Failed to send chat message: ${e.message}")
+            Log.e("FirebaseService", "Failed to send chat message: ${CrashSafeReporting.message(e)}")
         }
     }
 
@@ -1396,6 +1853,8 @@ class FirebaseService(private val context: Context? = null) {
                 recordedAtMillis = recorded?.toLong() ?: System.currentTimeMillis(),
                 currentVersion = data["currentVersion"] as? String ?: version
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e("FirebaseService", "recordConsent failed: ${e.javaClass.simpleName}")
             ConsentOutcome.Failed(CONSENT_FAILURE)
@@ -1425,6 +1884,8 @@ class FirebaseService(private val context: Context? = null) {
                 .await()
             val data = result.data as? Map<*, *> ?: return null
             (data["recordedAt"] as? Number)?.toLong()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e("FirebaseService", "recordGuarantorConsent failed: ${e.javaClass.simpleName}")
             null
@@ -1453,6 +1914,8 @@ class FirebaseService(private val context: Context? = null) {
                 recordedAtMillis = (data["revokedAt"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                 currentVersion = version
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e("FirebaseService", "withdrawConsent failed: ${e.javaClass.simpleName}")
             ConsentOutcome.Failed(WITHDRAWAL_FAILURE)
@@ -1475,6 +1938,8 @@ class FirebaseService(private val context: Context? = null) {
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any?> ?: return null
             org.json.JSONObject(data).toString(2)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             // The message can carry a project id or a URL; the class name cannot.
             Log.e("FirebaseService", "exportMyData failed: ${e.javaClass.simpleName}")
@@ -1496,8 +1961,10 @@ class FirebaseService(private val context: Context? = null) {
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any?> ?: return false
             data["admin"] == true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "checkAdminAccess failed: ${e.message}")
+            Log.e("FirebaseService", "checkAdminAccess failed: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -1513,6 +1980,8 @@ class FirebaseService(private val context: Context? = null) {
             val data = result.data as? Map<String, Any> ?: emptyMap()
             @Suppress("UNCHECKED_CAST")
             data["applications"] as? List<Map<String, Any>> ?: emptyList()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             emptyList()
         }
@@ -1535,6 +2004,8 @@ class FirebaseService(private val context: Context? = null) {
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any> ?: emptyMap()
             data["success"] as? Boolean ?: false
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             false
         }
@@ -1556,6 +2027,8 @@ class FirebaseService(private val context: Context? = null) {
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any> ?: emptyMap()
             data["success"] as? Boolean ?: false
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             false
         }
@@ -1579,8 +2052,10 @@ class FirebaseService(private val context: Context? = null) {
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any> ?: emptyMap()
             data["reports"] as? List<Map<String, Any>> ?: emptyList()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "getReportsQueue failed: ${e.message}")
+            Log.e("FirebaseService", "getReportsQueue failed: ${CrashSafeReporting.message(e)}")
             emptyList()
         }
     }
@@ -1627,8 +2102,10 @@ class FirebaseService(private val context: Context? = null) {
                 data["message"] as? String
                     ?: ("Report is now " + ((data["status"] as? String) ?: status) + ".")
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "resolveReport failed: ${e.message}")
+            Log.e("FirebaseService", "resolveReport failed: ${CrashSafeReporting.message(e)}")
             ReportResolutionOutcome.Rejected(
                 e.message ?: "The report could not be updated."
             )
@@ -1651,8 +2128,10 @@ class FirebaseService(private val context: Context? = null) {
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any> ?: return null
             data["summary"] as? String
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "getSafetyMetrics failed: ${e.message}")
+            Log.e("FirebaseService", "getSafetyMetrics failed: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -1674,8 +2153,10 @@ class FirebaseService(private val context: Context? = null) {
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any> ?: emptyMap()
             data["disputes"] as? List<Map<String, Any>> ?: emptyList()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "getDisputesQueue failed: ${e.message}")
+            Log.e("FirebaseService", "getDisputesQueue failed: ${CrashSafeReporting.message(e)}")
             emptyList()
         }
     }
@@ -1714,8 +2195,10 @@ class FirebaseService(private val context: Context? = null) {
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any> ?: emptyMap()
             data["success"] as? Boolean ?: false
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "resolveDispute failed: ${e.message}")
+            Log.e("FirebaseService", "resolveDispute failed: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -1774,8 +2257,10 @@ class FirebaseService(private val context: Context? = null) {
                 )
             ).await()
             true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Save user identity error: ${e.message}")
+            Log.d("FirebaseService", "Save user identity error: ${CrashSafeReporting.message(e)}")
             false
         }
     }
@@ -1789,8 +2274,10 @@ class FirebaseService(private val context: Context? = null) {
         return try {
             val doc = db.collection("users").document(userId).get().await()
             if (doc.exists()) doc.toUserProfileEntity() else null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Fetch user identity error: ${e.message}")
+            Log.d("FirebaseService", "Fetch user identity error: ${CrashSafeReporting.message(e)}")
             null
         }
     }
@@ -1818,9 +2305,73 @@ class FirebaseService(private val context: Context? = null) {
                 .get()
                 .await()
             snapshot.documents.firstOrNull()?.toUserProfileEntity()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Fetch user identity by phone error: ${e.message}")
+            Log.d("FirebaseService", "Fetch user identity by phone error: ${CrashSafeReporting.message(e)}")
             null
+        }
+    }
+
+    /**
+     * N6: the two admin-controlled privileges the worker dashboard requires, read from the server.
+     *
+     * `isWorkerAuthorized` requires `workerKycStatus == "APPROVED"` and `isWorkerActivated == true`,
+     * and NEITHER had a writer anywhere in the app: `workerKycStatus` is only ever set to
+     * `UNVERIFIED`/`NOT_APPLIED`/`SUBMITTED`, and no code set `isWorkerActivated` to true at all.
+     * The two server-side sources already existed and were already being written by admin
+     * callables -- `worker_kyc/{uid}.status` (by `reviewWorkerApplication`) and
+     * `providers/{uid}.isActivated` (by `setWorkerActivationStatus`) -- but no client code ever
+     * read them, so an approved, activated worker still failed two of the six dashboard gates.
+     *
+     * This READS the server's decision; it never invents one. Both fields default to the
+     * fail-closed value, and a missing document, a missing field, a network error or an unexpected
+     * type all leave the privilege NOT granted. `firestore.rules` permits the owner to read the
+     * `worker_kyc` document (`isDocOwner`) and any authenticated user to read `providers`, so this
+     * needs no rule change and cannot read anyone else's KYC.
+     */
+    suspend fun fetchWorkerPrivileges(userId: String): WorkerPrivileges {
+        // Fail closed when unauthenticated or offline: absence of evidence is not approval.
+        val db = firestore ?: return WorkerPrivileges.NONE
+        if (userId.isBlank()) return WorkerPrivileges.NONE
+
+        val kycStatus = try {
+            val doc = db.collection("worker_kyc").document(userId).get().await()
+            if (doc.exists()) doc.getString("status")?.trim().orEmpty() else ""
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.d("FirebaseService", "Fetch worker KYC status error: ${CrashSafeReporting.message(e)}")
+            ""
+        }
+
+        val activated = try {
+            val doc = db.collection("providers").document(userId).get().await()
+            if (doc.exists()) doc.getBoolean("isActivated") == true else false
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.d("FirebaseService", "Fetch worker activation error: ${CrashSafeReporting.message(e)}")
+            false
+        }
+
+        return WorkerPrivileges(
+            // Only the exact server-approved value unlocks the gate; anything else stays unverified.
+            kycStatus = if (kycStatus == "APPROVED") "APPROVED" else "UNVERIFIED",
+            isActivated = activated
+        )
+    }
+
+    /**
+     * The server's answer to "may this worker use the worker dashboard?".
+     *
+     * Deliberately a pair of raw facts rather than a boolean: the caller decides how to merge them
+     * into the local row, and a test can assert each half independently.
+     */
+    data class WorkerPrivileges(val kycStatus: String, val isActivated: Boolean) {
+        companion object {
+            /** Nothing granted. The default for every unauthenticated, offline or unknown case. */
+            val NONE = WorkerPrivileges(kycStatus = "UNVERIFIED", isActivated = false)
         }
     }
 

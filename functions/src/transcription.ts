@@ -30,14 +30,33 @@ export const MAX_AUDIO_BASE64_LENGTH = 8_000_000;
 export function buildTranscriptionPrompt(): string {
   return [
     "Listen to this voice recording carefully and transcribe the spoken audio.",
+    "",
+    "The speaker is in Uganda and is describing a household repair or service job. Speech may be",
+    "Ugandan English, or Luganda or another local language mixed with English words.",
+    "For the transcript:",
+    "  - Transcribe verbatim, keeping the speaker's own words and language.",
+    "  - Write numbers, money and quantities as digits (\"200 thousand\" -> \"200,000\").",
+    "  - Do not translate, summarise or correct the speaker.",
+    "  - Never invent words for unclear audio. If a phrase is inaudible, write [inaudible].",
+    "",
     "Then return ONLY a JSON object with exactly these keys:",
     '  "fullTranscript" (string, verbatim transcription),',
-    '  "suggestedTitle" (string, max 60 characters),',
+    '  "suggestedTitle" (string, max 60 characters, taken from what the speaker actually said),',
     '  "suggestedCategory" (one of: ' + TRANSCRIPTION_CATEGORIES.join(", ") + "),",
     // R05-P2-03: the app stores money in whole Uganda shillings everywhere; asking the model for
     // "USD" is what produced budgets that were later read as shillings.
     '  "suggestedBudget" (number, whole Uganda shillings (UGX), between 0 and 10000000),',
     '  "suggestedDescription" (string).',
+    "",
+    "Rules for the suggestions, so the form is accurate rather than merely plausible:",
+    "  - Only use details the speaker actually said. Do not add a budget, a location or a fault",
+    "    that was not mentioned.",
+    '  - If the speaker gave no amount, set "suggestedBudget" to 0 rather than guessing. The app',
+    "    treats 0 as 'the speaker did not say', and the user will be asked to enter it.",
+    "  - Typical Kampala rates for context only, never to be stated as the user's own words:",
+    "    plumbing and electrical call-outs are commonly 50,000-200,000 UGX; tutoring is commonly",
+    "    20,000-60,000 UGX per session. Use these only to sanity-check a spoken amount.",
+    "  - If several categories fit, choose the one covering the stated fault, not the room it is in.",
     "Do not wrap the JSON in prose or markdown.",
   ].join("\n");
 }
@@ -83,6 +102,8 @@ export function validateTranscribedJob(value: Record<string, unknown>): Transcri
   }
 
   const budget = typeof value.suggestedBudget === "number" ? value.suggestedBudget : Number.NaN;
+  // 0 is a valid answer: it means the speaker did not state an amount, and the app leaves the
+  // budget field empty rather than pre-filling a number the user never said.
   if (!Number.isFinite(budget) || budget < 0 || budget > 10_000_000) {
     throw new Error("suggestedBudget is out of range");
   }

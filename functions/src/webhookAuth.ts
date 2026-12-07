@@ -100,6 +100,31 @@ export function authorizeWebhook(input: {
   return { ok: true };
 }
 
+/**
+ * SEC-002: the HTTP status a failed webhook attempt is answered with.
+ *
+ * This lived inline in the handler as a nested ternary, so the one thing the story actually
+ * promises -- "a request without a valid secret returns 401" -- was the one line nothing executed.
+ * The distinction it encodes matters: `not_configured` is OUR misconfiguration and must not look
+ * like the caller's fault (503 tells the provider to retry later), while every credential failure
+ * is 401. `stale_timestamp` is 408 because the request was well-formed and authentic but arrived
+ * outside the replay window.
+ */
+export function webhookRejectionStatus(reason: WebhookAuthFailure): number {
+  switch (reason) {
+    case "not_configured":
+      return 503;
+    case "stale_timestamp":
+      return 408;
+    case "missing_secret":
+    case "bad_secret":
+    case "missing_timestamp":
+      return 401;
+    default:
+      return 401;
+  }
+}
+
 export function evaluateWebhookRate(record: WebhookRateRecord | undefined, now: number): WebhookRateDecision {
   const current = record ?? {};
   const inWindow = now - (current.windowStart ?? 0) < WEBHOOK_WINDOW_MS;

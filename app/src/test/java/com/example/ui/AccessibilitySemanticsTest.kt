@@ -8,6 +8,9 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -66,7 +69,6 @@ class AccessibilitySemanticsTest {
             EscrowAndProofSheet(
                 job = job,
                 onUpdateEscrowStatus = {},
-                onUpdatePhotos = { _, _ -> },
                 onRequestEmergencyAddon = { _, _ -> },
                 onRespondEmergencyAddon = {},
                 onUpdatePaymentChannel = { _, _ -> },
@@ -114,6 +116,52 @@ class AccessibilitySemanticsTest {
         compose.onNodeWithText("SOS PANIC").assertExists().assertHeightIsAtLeast(48.dp)
     }
 
+    /**
+     * F-26.1: the rating stars are held to the same 48dp floor as the panic button.
+     *
+     * They were 36dp, and padded themselves *inside* the clickable, so the target was the glyph
+     * rather than the box. `Accessibility.kt` states 48dp as this app's floor and the a11y suite
+     * already enforced it for one control; the stars were the one the suite did not look at.
+     *
+     * The dialog is opened by the button inside the sheet, so the test walks the same path a user
+     * does rather than rendering the dialog in isolation -- otherwise it would pass even if nothing
+     * could ever reach it.
+     */
+    @Test
+    fun `every rating star is at least 48dp tall`() {
+        // `job()` already assigns prov_1 / Elena Rostova, but it leaves escrow at PROOF_SUBMITTED and
+        // the "Rate <name>" button only renders inside the RELEASED_TO_WORKER branch. Rendering the
+        // proof-submitted state therefore produced no rating entry point at all and the click failed
+        // with "could not find any node" -- the state a client rates from is the one after release.
+        val job = job().apply { escrowStatus = "RELEASED_TO_WORKER" }
+        compose.setContent {
+            EscrowAndProofSheet(
+                job = job,
+                onUpdateEscrowStatus = {},
+                onRequestEmergencyAddon = { _, _ -> },
+                onRespondEmergencyAddon = {},
+                onUpdatePaymentChannel = { _, _ -> },
+                onInitiateMobileMoneyPayment = {},
+                onReleaseFunds = {},
+                onSubmitRating = { _, _ -> },
+                onDismiss = {}
+            )
+        }
+        // The sheet is a vertical scroll container. The rating button lives below the proof and
+        // payment sections, so on a Pixel-sized surface it is composed but off-screen, and
+        // `performClick` on an off-screen node does not open the dialog -- the click reported no
+        // error and the assertion then failed on the missing "1 star". Scroll it into view first.
+        compose.onNodeWithText("Rate ${job.assignedProviderName ?: "Worker"}")
+            .performScrollTo()
+            .performClick()
+        // The stars are labelled 1..5 by contentDescription.
+        for (star in 1..5) {
+            compose.onNodeWithContentDescription("$star star")
+                .assertExists()
+                .assertHeightIsAtLeast(48.dp)
+        }
+    }
+
     /** A disabled control that says nothing is a dead end; this one says what it is doing. */
     @Test
     fun `the panic button describes the alert state`() {
@@ -134,8 +182,7 @@ class AccessibilitySemanticsTest {
                 EscrowAndProofSheet(
                     job = job,
                     onUpdateEscrowStatus = {},
-                    onUpdatePhotos = { _, _ -> },
-                    onRequestEmergencyAddon = { _, _ -> },
+                        onRequestEmergencyAddon = { _, _ -> },
                     onRespondEmergencyAddon = {},
                     onUpdatePaymentChannel = { _, _ -> },
                     onInitiateMobileMoneyPayment = {},

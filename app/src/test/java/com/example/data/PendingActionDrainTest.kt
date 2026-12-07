@@ -103,7 +103,7 @@ class PendingActionDrainTest {
         incident("sos_1")
         queue("sync_sos_sos_1", "SYNC_SOS_INCIDENT", "sos_1")
 
-        val report = repository.drainPendingActionQueue { true }
+        val report = repository.drainPendingActionQueue(syncIncident = { true })
 
         assertEquals(1, report.attempted)
         assertEquals(1, report.succeeded)
@@ -118,14 +118,14 @@ class PendingActionDrainTest {
         incident("sos_2")
         queue("sync_sos_sos_2", "SYNC_SOS_INCIDENT", "sos_2")
 
-        var report = repository.drainPendingActionQueue { false }
+        var report = repository.drainPendingActionQueue(syncIncident = { false })
         assertEquals(1, report.retryScheduled)
         assertEquals(1, db.pendingActionDao().getActionById("sync_sos_sos_2")?.retryCount)
 
         // maxRetries defaults to 3: the third attempt exhausts it and the row stops being pending.
-        report = repository.drainPendingActionQueue { false }
+        report = repository.drainPendingActionQueue(syncIncident = { false })
         assertEquals(2, db.pendingActionDao().getActionById("sync_sos_sos_2")?.retryCount)
-        report = repository.drainPendingActionQueue { false }
+        report = repository.drainPendingActionQueue(syncIncident = { false })
         assertEquals(1, report.abandoned)
         assertEquals("FAILED", db.pendingActionDao().getActionById("sync_sos_sos_2")?.status)
         assertEquals(0, db.pendingActionDao().countPendingActions())
@@ -139,13 +139,13 @@ class PendingActionDrainTest {
     fun `an unknown action type is retired at the cap and its payload survives`() = runBlocking {
         queue("a1", "CREATE_JOB", "{\"title\":\"leaking tap\"}")
 
-        var report = repository.drainPendingActionQueue { true }
+        var report = repository.drainPendingActionQueue(syncIncident = { true })
         assertEquals(1, report.unsupported)
         assertEquals(0, report.succeeded)
         assertNotNull(db.pendingActionDao().getActionById("a1"))
 
-        repository.drainPendingActionQueue { true }
-        report = repository.drainPendingActionQueue { true }
+        repository.drainPendingActionQueue(syncIncident = { true })
+        report = repository.drainPendingActionQueue(syncIncident = { true })
 
         assertEquals(1, report.abandoned)
         val row = db.pendingActionDao().getActionById("a1")
@@ -160,7 +160,7 @@ class PendingActionDrainTest {
         queue("sync_sos_sos_3", "SYNC_SOS_INCIDENT", "sos_3")
         queue("a2", "SEND_MESSAGE", "{\"text\":\"hello\"}")
 
-        val report = repository.drainPendingActionQueue { true }
+        val report = repository.drainPendingActionQueue(syncIncident = { true })
 
         assertEquals(1, report.succeeded)
         assertEquals(1, report.unsupported)
@@ -169,10 +169,143 @@ class PendingActionDrainTest {
         assertNotNull(db.pendingActionDao().getActionById("a2"))
     }
 
+    // ---- F-24.1: the queue now executes job and dispute re-mirrors -------------------------
+
+    /**
+     * A job the server refused is re-mirrored and leaves the queue.
+     *
+     * This is the half that made two user-facing messages false: they promised a retry and the
+     * queue's only executable type was the SOS mirror, so the row would have been dead-lettered
+     * without ever being attempted.
+     */
+    @Test
+    fun `a queued job mirror is attempted and leaves the queue on success`() = runBlocking {
+        db.jobPostDao().insertJob(
+            com.example.data.db.JobPostEntity(
+                id = "job_m1",
+                title = "Job job_m1",
+                category = "PLUMBING",
+                description = "d",
+                postedByUid = "resident_1",
+                postedByResident = "Resident",
+                district = "Kampala",
+                budget = 10.0,
+                urgency = "NORMAL",
+                estimatedHours = 2.0,
+                materialsCost = 0.0,
+                safetyFee = 0.0,
+                status = "Requested",
+                // Both nullable columns have no default, deliberately: a job row must state who it
+                // is assigned to rather than inherit silence. Nothing is assigned at creation.
+                assignedProviderId = null,
+                assignedProviderName = null,
+                createdTimestamp = 1L
+            )
+        )
+        queue("sync_job_job_m1", "SYNC_JOB_POST", "job_m1")
+
+        var mirrored = 0
+        val report = repository.drainPendingActionQueue(
+            syncIncident = { true },
+            syncJob = { mirrored++; true }
+        )
+
+        assertEquals(1, mirrored)
+        assertEquals(1, report.attempted)
+        assertEquals(1, report.succeeded)
+        assertEquals(0, report.remaining)
+        assertEquals(0, report.unsupported)
+        assertNull(db.pendingActionDao().getActionById("sync_job_job_m1"))
+    }
+
+    /** A job mirror that keeps failing is retried to its cap and then dead-lettered, never lost early. */
+    @Test
+    fun `a failing job mirror is retried to the cap and then dead-lettered`() = runBlocking {
+        db.jobPostDao().insertJob(
+            com.example.data.db.JobPostEntity(
+                id = "job_m2",
+                title = "Job job_m2",
+                category = "PLUMBING",
+                description = "d",
+                postedByUid = "resident_1",
+                postedByResident = "Resident",
+                district = "Kampala",
+                budget = 10.0,
+                urgency = "NORMAL",
+                estimatedHours = 2.0,
+                materialsCost = 0.0,
+                safetyFee = 0.0,
+                status = "Requested",
+                // Both nullable columns have no default, deliberately: a job row must state who it
+                // is assigned to rather than inherit silence. Nothing is assigned at creation.
+                assignedProviderId = null,
+                assignedProviderName = null,
+                createdTimestamp = 1L
+            )
+        )
+        queue("sync_job_job_m2", "SYNC_JOB_POST", "job_m2")
+        val cap = db.pendingActionDao().getPendingActionsList().first { it.id == "sync_job_job_m2" }.maxRetries
+
+        repeat(cap) {
+            repository.drainPendingActionQueue(syncIncident = { true }, syncJob = { false })
+        }
+
+        assertEquals("FAILED", db.pendingActionDao().getActionById("sync_job_job_m2")?.status)
+    }
+
+    /** A dispute the desk never received is re-mirrored and leaves the queue on success. */
+    @Test
+    fun `a queued dispute mirror is attempted and leaves the queue on success`() = runBlocking {
+        // A dispute is foreign-keyed to a job, so the parent has to exist. `incident` creates one --
+        // and it also leaves an unmirrored SOS row behind, which the ADOPT step of the drain picks up
+        // and re-mirrors, so `succeeded` counted the incident as well as the dispute (2, not 1).
+        // The dispute path is what this test is about, so the parent is marked mirrored before the
+        // drain runs. The job row it created stays; only the unrelated queue work goes away.
+        incident("sos_for_dispute").also { db.sosIncidentDao().setFirestoreMirrored(it.id, true) }
+        db.disputeDao().insertDispute(
+            com.example.data.db.DisputeEntity(
+                id = "dispute_m1",
+                jobId = "job_sos_for_dispute",
+                reportedBy = "resident_1",
+                reportedUserId = "worker_1",
+                disputeReason = "NO_SHOW",
+                description = "did not arrive",
+                createdAt = 1L
+            )
+        )
+        queue("sync_dispute_dispute_m1", "SYNC_DISPUTE", "dispute_m1")
+
+        var delivered = 0
+        val report = repository.drainPendingActionQueue(
+            syncIncident = { true },
+            syncDispute = { delivered++; true }
+        )
+
+        assertEquals(1, delivered)
+        assertEquals(1, report.succeeded)
+        assertEquals(0, report.remaining)
+        assertNull(db.pendingActionDao().getActionById("sync_dispute_dispute_m1"))
+    }
+
+    /**
+     * A job mirror whose row is gone is dead-lettered rather than deleted: the work was never
+     * executed, and a missing row is not the same as a delivered one.
+     */
+    @Test
+    fun `a job mirror for a missing row is not deleted silently`() = runBlocking {
+        queue("sync_job_gone", "SYNC_JOB_POST", "job_does_not_exist")
+
+        val report = repository.drainPendingActionQueue(syncIncident = { true }, syncJob = { true })
+
+        assertEquals(1, report.attempted)
+        assertEquals(0, report.succeeded)
+        assertNotNull(db.pendingActionDao().getActionById("sync_job_gone"))
+    }
+
     /** An empty queue is a no-op, not a spin: nothing is attempted and nothing is left. */
     @Test
     fun `an empty queue drains to nothing`() = runBlocking {
-        val report = repository.drainPendingActionQueue { true }
+        val report = repository.drainPendingActionQueue(syncIncident = { true })
         assertEquals(0, report.attempted)
         assertEquals(0, report.unsupported)
         assertEquals(0, report.remaining)

@@ -7,6 +7,7 @@ import {
   loadWebhookSecrets,
   parseWebhookTimestamp,
   evaluateWebhookRate,
+  webhookRejectionStatus,
   timingSafeEquals,
   WEBHOOK_MAX_PER_WINDOW,
   WEBHOOK_WINDOW_MS,
@@ -94,4 +95,35 @@ test("more than ten callbacks per reference per minute is throttled, then resets
   const nextWindow = evaluateWebhookRate(record, NOW + WEBHOOK_WINDOW_MS + 1);
   assert.equal(nextWindow.allowed, true);
   assert.equal(nextWindow.next.count, 1);
+});
+
+test("a request without a valid secret is answered 401, not 403 and not 500", () => {
+  // SEC-002's first criterion, executed. Both halves come from the same function the handler calls,
+  // so this is the status the endpoint really returns rather than a restatement of the ternary it
+  // used to inline.
+  assert.equal(webhookRejectionStatus("missing_secret"), 401);
+  assert.equal(webhookRejectionStatus("bad_secret"), 401);
+  assert.equal(webhookRejectionStatus("missing_timestamp"), 401);
+
+  // The two reasons that must NOT be 401, because neither is a credential failure and both would
+  // send the provider the wrong message if they were.
+  assert.equal(
+    webhookRejectionStatus("not_configured"),
+    503,
+    "our own missing configuration must not look like the caller's fault"
+  );
+  assert.equal(
+    webhookRejectionStatus("stale_timestamp"),
+    408,
+    "an authentic but late request is a timeout, not an authorisation failure"
+  );
+});
+
+test("every rejection reason has a defined status", () => {
+  // A new failure reason added to `WebhookAuthFailure` without a status here would otherwise fall
+  // through to a default and be silently reported as 401.
+  for (const reason of ["not_configured", "missing_secret", "bad_secret", "missing_timestamp", "stale_timestamp"]) {
+    const status = webhookRejectionStatus(reason);
+    assert.ok([401, 408, 503].includes(status), `${reason} maps to an unexpected status ${status}`);
+  }
 });

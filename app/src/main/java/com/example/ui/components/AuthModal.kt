@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,13 +62,23 @@ fun AuthModal(
     onRetry: (() -> Unit)? = null,
     onGoogleSignIn: ((idToken: String, onComplete: (Boolean) -> Unit) -> Unit)? = null
 ) {
-    var fullName by remember { mutableStateOf("") }
-    var phoneNumber by remember { mutableStateOf("") }
-    var otpCode by remember { mutableStateOf("") }
-    var selectedDistrict by remember { mutableStateOf(initialDistrict) }
-    var currentStep by remember { mutableStateOf(AuthStep.PHONE_ENTRY) }
-    var resendCooldown by remember { mutableStateOf(0) }
-    var isGoogleSigningIn by remember { mutableStateOf(false) }
+    // REM-054: the sign-in flow is a *sequence*, and its state is the whole point of the screen. Held
+    // in plain `remember`, a rotation during phone entry emptied the number, and a rotation after the
+    // OTP was sent dropped the user back to phone entry — the code they were waiting for would arrive
+    // for a screen that was no longer asking for it.
+    //
+    // The step is stored as its name rather than the enum: `rememberSaveable` can round-trip a String
+    // into a bundle without a custom Saver, and `valueOf` is guarded below so a value written by a
+    // previous version of this enum cannot crash the app on open.
+    var fullName by rememberSaveable { mutableStateOf("") }
+    var phoneNumber by rememberSaveable { mutableStateOf("") }
+    var otpCode by rememberSaveable { mutableStateOf("") }
+    var selectedDistrict by rememberSaveable { mutableStateOf(initialDistrict) }
+    var stepName by rememberSaveable { mutableStateOf(AuthStep.PHONE_ENTRY.name) }
+    val currentStep = AuthStep.entries.firstOrNull { it.name == stepName } ?: AuthStep.PHONE_ENTRY
+    val setCurrentStep: (AuthStep) -> Unit = { stepName = it.name }
+    var resendCooldown by rememberSaveable { mutableStateOf(0) }
+    var isGoogleSigningIn by rememberSaveable { mutableStateOf(false) }
     // R06-P2-06: reason Google sign-in cannot start in this build (unset client id), if any.
     var googleConfigMessage by remember { mutableStateOf<String?>(null) }
 
@@ -81,10 +92,14 @@ fun AuthModal(
             LocationHelper.getCurrentLocation(
                 context = context,
                 onLocationReceived = { locResult ->
-                    selectedDistrict = locResult.neighborhoodName
+                    // R13-P2-01: only a resolved name may replace the user's choice.
+                    locResult.neighborhoodName?.let { selectedDistrict = it }
                 },
                 onError = {
-                    selectedDistrict = "Sunnyside"
+                    // R13-P2-01: a failed GPS read is not a place. This used to write the literal
+                    // "Sunnyside" into the district field, which the user then submitted as their
+                    // real district -- an account created in a neighbourhood nobody chose, silently.
+                    // Keep whatever the user had already picked and let them correct it.
                 }
             )
         }
@@ -106,7 +121,7 @@ fun AuthModal(
                         onGoogleSignIn?.invoke(token) { needsOnboarding ->
                             isGoogleSigningIn = false
                             if (needsOnboarding) {
-                                currentStep = AuthStep.PROFILE_SETUP
+                                setCurrentStep(AuthStep.PROFILE_SETUP)
                             }
                             // AUTH-006: needsOnboarding == false means the account was already
                             // recognised; the ViewModel closes this modal via closeAuthModal().
@@ -132,10 +147,14 @@ fun AuthModal(
             LocationHelper.getCurrentLocation(
                 context = context,
                 onLocationReceived = { locResult ->
-                    selectedDistrict = locResult.neighborhoodName
+                    // R13-P2-01: only a resolved name may replace the user's choice.
+                    locResult.neighborhoodName?.let { selectedDistrict = it }
                 },
                 onError = {
-                    selectedDistrict = "Sunnyside"
+                    // R13-P2-01: a failed GPS read is not a place. This used to write the literal
+                    // "Sunnyside" into the district field, which the user then submitted as their
+                    // real district -- an account created in a neighbourhood nobody chose, silently.
+                    // Keep whatever the user had already picked and let them correct it.
                 }
             )
         } else {
@@ -275,7 +294,7 @@ fun AuthModal(
                                     AuthStep.OTP_VERIFICATION -> "Verify"
                                     AuthStep.PROFILE_SETUP -> "Profile"
                                 },
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 color = if (isCurrent) SignalBlue else Slate500
                             )
                         }
@@ -453,7 +472,7 @@ fun AuthModal(
                             if (phoneNumber.isNotBlank() && phoneNumber.length >= 10) {
                                 onSendOtp?.invoke(phoneNumber) { success, _ ->
                                     if (success) {
-                                        currentStep = AuthStep.OTP_VERIFICATION
+                                        setCurrentStep(AuthStep.OTP_VERIFICATION)
                                         resendCooldown = 60
                                     }
                                 }
@@ -492,7 +511,7 @@ fun AuthModal(
                         onClick = {
                             if (otpCode.length == 6) {
                                 onVerifyOtp?.invoke(otpCode) { success, _ ->
-                                    if (success) currentStep = AuthStep.PROFILE_SETUP
+                                    if (success) setCurrentStep(AuthStep.PROFILE_SETUP)
                                 }
                             }
                         },
@@ -525,7 +544,7 @@ fun AuthModal(
                         )
                     }
 
-                    TextButton(onClick = { currentStep = AuthStep.PHONE_ENTRY; otpCode = "" }) {
+                    TextButton(onClick = { setCurrentStep(AuthStep.PHONE_ENTRY); otpCode = "" }) {
                         Text(text = "Change phone number", fontSize = 11.sp, color = Slate500)
                     }
                 }

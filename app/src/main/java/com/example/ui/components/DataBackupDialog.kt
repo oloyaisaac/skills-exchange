@@ -56,7 +56,7 @@ fun DataBackupDialog(
             ) {
                 Icon(imageVector = Icons.Default.FileDownload, contentDescription = null, tint = SignalBlue)
                 Text(
-                    text = "DATA PORTABILITY & BACKUP (JSON)",
+                    text = "LOCAL CATALOGUE BACKUP (JSON)",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 0.5.sp,
@@ -64,8 +64,15 @@ fun DataBackupDialog(
                 )
             }
 
+            // R04: this sheet used to describe itself as the user's full on-device database and cite
+            // GDPR Art. 20. It exports two tables (providers and jobs) and no chat, wallet,
+            // withdrawal, quote or recovery data, so it cannot be the subject-access right. The
+            // server-built export in the privacy sheet is that; this is a local catalogue copy.
             Text(
-                text = "Export your full on-device database in open standard JSON format (GDPR Art. 20 compliant):",
+                text = "Device catalogue copy (JSON) of your local job and provider listings. " +
+                    "This is not the subject-access export: it does not include chats, wallet, " +
+                    "withdrawals, quotes or reconciliation records. Use \"Export my data\" in the " +
+                    "privacy sheet for that.",
                 fontSize = 12.5.sp,
                 color = Slate600
             )
@@ -129,7 +136,7 @@ fun DataBackupDialog(
             ) {
                 Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Export & Share Backup JSON", fontWeight = FontWeight.Bold)
+                Text("Export & Share Local Backup", fontWeight = FontWeight.Bold)
             }
         }
     }

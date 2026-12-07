@@ -38,7 +38,11 @@ import com.example.util.LocationHelper
 import com.example.util.NetworkConnectivityObserver
 import com.example.util.NotificationRouting
 import com.example.util.NotificationTarget
+import com.example.util.MobileTab
 import com.example.util.SystemNotificationHelper
+
+/** MAP-001: the destinations that own the map pane, so the answer cannot drift from the `when`s. */
+private val MAP_TABS = setOf(MobileTab.Providers, MobileTab.Map)
 
 @Composable
 fun MainScreen(
@@ -48,6 +52,20 @@ fun MainScreen(
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val providers by viewModel.providers.collectAsStateWithLifecycle()
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
+
+    // MATCH-011: the offer, and a tick that re-derives its countdown.
+    //
+    // The tick is one second and it only runs while an offer is on screen. `refreshOpportunity` reads
+    // the clock; this composable does not, so the deadline comparison exists in exactly one place.
+    val liveOpportunity by viewModel.opportunity.collectAsStateWithLifecycle()
+    val opportunityResponsePending by viewModel.opportunityResponsePending.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(liveOpportunity) {
+        if (liveOpportunity == null) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(1_000)
+            viewModel.refreshOpportunity()
+        }
+    }
 
     val selectedProvider by viewModel.selectedProvider.collectAsStateWithLifecycle()
     val selectedJob by viewModel.selectedJob.collectAsStateWithLifecycle()
@@ -64,6 +82,9 @@ fun MainScreen(
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val isNavigationDrawerOpen by viewModel.isNavigationDrawerOpen.collectAsStateWithLifecycle()
     val isWorkerOnline by viewModel.isWorkerOnline.collectAsStateWithLifecycle()
+    // MATCH-003: a blocked location means the backend has cleared availability even though the local
+    // toggle may still read online. Surfaced next to the toggle so the two cannot disagree silently.
+    val availabilityBlockedReason by viewModel.availabilityBlockedReason.collectAsStateWithLifecycle()
 
     // AUDIT FIX (H3/H7/M1): data backing the Account & Services drawer destinations.
     val myDisputes by viewModel.myDisputes.collectAsStateWithLifecycle()
@@ -77,6 +98,8 @@ fun MainScreen(
     val isMapsSearching by viewModel.isMapsSearching.collectAsStateWithLifecycle()
 
     val audioTranscribedJob by viewModel.audioTranscribedJob.collectAsStateWithLifecycle()
+    val audioTranscriptionError by viewModel.audioTranscriptionError.collectAsStateWithLifecycle()
+    val quickRequestError by viewModel.quickRequestError.collectAsStateWithLifecycle()
     val isAudioRecording by viewModel.isAudioRecording.collectAsStateWithLifecycle()
     val isAudioTranscribing by viewModel.isAudioTranscribing.collectAsStateWithLifecycle()
 
@@ -221,10 +244,17 @@ fun MainScreen(
     var isAdminQueueOpen by remember { mutableStateOf(false) }
     // R10-P2-02: safety-desk (report triage) entry.
     var isSafetyDeskOpen by remember { mutableStateOf(false) }
+    // REM-040: the admin SOS desk. Before this, the ViewModel's acknowledge/resolve functions had
+    // zero call sites and no composable referenced an incident at all — the server could page an
+    // operator who then had no screen on which to act.
+    var isAdminSosDeskOpen by remember { mutableStateOf(false) }
     // REM-023: no local unlock; the server decides whether this account is an operator.
     val isAdminUnlocked by viewModel.isAdminVerified.collectAsStateWithLifecycle()
     val adminQueue by viewModel.adminVerificationQueue.collectAsStateWithLifecycle()
     val isAdminQueueLoading by viewModel.isAdminQueueLoading.collectAsStateWithLifecycle()
+    val adminSosQueue by viewModel.adminSosQueue.collectAsStateWithLifecycle()
+    val adminSosLoading by viewModel.adminSosLoading.collectAsStateWithLifecycle()
+    val adminSosError by viewModel.adminSosError.collectAsStateWithLifecycle()
     // R10-P2-02: the reporter's own outcome, and the safety desk's rows / metrics / last decision.
     val reportState by viewModel.reportState.collectAsStateWithLifecycle()
     val adminReportsQueue by viewModel.adminReportsQueue.collectAsStateWithLifecycle()
@@ -283,7 +313,8 @@ fun MainScreen(
                 onLogout = { viewModel.logoutUser() },
                 onOpenNavigationDrawer = { viewModel.setNavigationDrawerOpen(true) },
                 isWorkerOnline = isWorkerOnline,
-                onToggleWorkerOnline = { viewModel.toggleWorkerOnline() }
+                onToggleWorkerOnline = { viewModel.toggleWorkerOnline() },
+                availabilityBlockedReason = availabilityBlockedReason
             )
         },
         floatingActionButton = {
@@ -327,28 +358,25 @@ fun MainScreen(
                     horizontalArrangement = Arrangement.SpaceAround,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val mobileTabs = listOf(
-                        Triple("List", Icons.Outlined.ListAlt, "Providers"),
-                        Triple("Map", Icons.Outlined.Map, "Map View"),
-                        Triple("Jobs", Icons.Outlined.WorkOutline, "Job Status")
-                    )
-
-                    mobileTabs.forEach { (tabId, icon, label) ->
-                        val isSelected = activeMobileTab == tabId
+                    // REM-003: from the typed set, so the bar cannot offer a destination the
+                    // rendering `when` does not handle, or the reverse.
+                    MobileTab.entries.forEach { tab ->
+                        val label = tab.label
+                        val isSelected = activeMobileTab == tab
                         IconButton(
-                            onClick = { viewModel.setMobileTab(tabId) },
+                            onClick = { viewModel.setMobileTab(tab) },
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(
-                                    imageVector = icon,
+                                    imageVector = tab.icon,
                                     contentDescription = label,
                                     tint = if (isSelected) SignalBlue else Slate400,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = label,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isSelected) Color.White else Slate400,
                                     modifier = Modifier.padding(top = 1.dp)
@@ -368,7 +396,14 @@ fun MainScreen(
         ) {
             // Real-Time Offline Network Indicator
             val queuedActions by viewModel.pendingActionCount.collectAsStateWithLifecycle()
-            OfflineStatusBar(isOnline = isOnline, queuedActions = queuedActions)
+            // N11: work that exhausted its retries. Shown separately from the queued count so the
+            // banner can say it will not happen on its own instead of implying it is still waiting.
+            val failedActions by viewModel.failedActionCount.collectAsStateWithLifecycle()
+            OfflineStatusBar(
+                isOnline = isOnline,
+                queuedActions = queuedActions,
+                failedActions = failedActions
+            )
 
             // Automatic GPS Geolocation Soft Banner / Pre-Prompt
             GpsLocationBanner(
@@ -402,6 +437,11 @@ fun MainScreen(
                             jobs = jobs,
                             isOnline = isWorkerOnline,
                             onToggleOnline = { viewModel.toggleWorkerOnline() },
+                            // MATCH-011: the offer, if the server has one for this worker.
+                            opportunity = liveOpportunity,
+                            opportunityResponsePending = opportunityResponsePending,
+                            onAcceptOpportunity = { viewModel.acceptOpportunity() },
+                            onDeclineOpportunity = { viewModel.declineOpportunity() },
                             // AUDIT-W-QUOTE-UI: Submit Quote opens the quote proposal
                             // sheet, NOT the escrow sheet. Escrow stays reachable
                             // from the Jobs pipeline (onOpenEscrowSheet below).
@@ -456,11 +496,14 @@ fun MainScreen(
                                 .background(Slate50)
                         ) {
                             when (activeMobileTab) {
-                                "Jobs" -> {
+                                MobileTab.Jobs -> {
+                            val jobTransitionError by viewModel.jobTransitionError.collectAsStateWithLifecycle()
                             JobPipelineKanban(
                                 jobs = jobs,
                                 onSelectJob = { viewModel.selectJob(it) },
                                 onAdvanceStatus = { jobId, newStatus -> viewModel.updateJobStatus(jobId, newStatus) },
+                                transitionError = jobTransitionError,
+                                onDismissTransitionError = { viewModel.dismissJobTransitionError() },
                                 onOpenChat = {
                                     viewModel.selectJob(it)
                                     isChatOpen = true
@@ -476,7 +519,7 @@ fun MainScreen(
                                 onCancelTask = { job, reason -> viewModel.cancelJob(job.id, reason) }
                             )
                                 }
-                                else -> {
+                                MobileTab.Providers, MobileTab.Map -> {
                                     ProviderListContent(
                                         providers = providers,
                                         onViewProfile = { viewModel.selectProvider(it) },
@@ -490,9 +533,8 @@ fun MainScreen(
 
                         VerticalDivider(thickness = 1.dp, color = Slate300)
 
-                        // MAP-001: Lazy Load Google Maps — Only load map for provider discovery ("List" or "Map" tab)
-                        // Do not load map for "Jobs" (job pipeline) views
-                        if (activeMobileTab == "List" || activeMobileTab == "Map") {
+                        // MAP-001/REM-003: typed set, not `== "List" || == "Map"`.
+                        if (activeMobileTab in MAP_TABS) {
                             InteractiveMapView(
                                 providers = providers,
                                 selectedProvider = selectedProvider,
@@ -515,7 +557,7 @@ fun MainScreen(
                 } else {
                     // Mobile View: Displays content based on activeMobileTab
                     when (activeMobileTab) {
-                        "Map" -> {
+                        MobileTab.Map -> {
                             InteractiveMapView(
                                 providers = providers,
                                 selectedProvider = selectedProvider,
@@ -524,11 +566,14 @@ fun MainScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        "Jobs" -> {
+                        MobileTab.Jobs -> {
+                            val mobileJobTransitionError by viewModel.jobTransitionError.collectAsStateWithLifecycle()
                             JobPipelineKanban(
                                 jobs = jobs,
                                 onSelectJob = { viewModel.selectJob(it) },
                                 onAdvanceStatus = { jobId, newStatus -> viewModel.updateJobStatus(jobId, newStatus) },
+                                transitionError = mobileJobTransitionError,
+                                onDismissTransitionError = { viewModel.dismissJobTransitionError() },
                                 onOpenChat = {
                                     viewModel.selectJob(it)
                                     isChatOpen = true
@@ -541,7 +586,7 @@ fun MainScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        else -> {
+                        MobileTab.Providers -> {
                             ProviderListContent(
                                 providers = providers,
                                 onViewProfile = { viewModel.selectProvider(it) },
@@ -589,7 +634,7 @@ fun MainScreen(
 
     if (isQuickRequestOpen) {
         QuickRequestDrawer(
-            onPostJob = { title, category, description, budget, urgency, materialsProvidedBy, laborHours, laborRate, jobType, recurringSchedule, streetAddress, apartmentSuite, landmarkDirections, scheduledAt, photos ->
+            onPostJob = { title, category, description, budget, urgency, materialsProvidedBy, laborHours, laborRate, jobType, recurringSchedule, streetAddress, apartmentSuite, landmarkDirections, scheduledAt, photoUris ->
                 viewModel.postQuickJob(
                     title = title,
                     category = category,
@@ -605,39 +650,61 @@ fun MainScreen(
                     apartmentSuite = apartmentSuite,
                     landmarkDirections = landmarkDirections,
                     scheduledAt = scheduledAt,
-                    photos = photos
+                    photoUris = photoUris
                 )
             },
             onStartVoiceRecord = { viewModel.startVoiceRecording() },
             onStopVoiceRecordAndTranscribe = { viewModel.stopVoiceRecordingAndTranscribe() },
             transcribedVoiceJob = audioTranscribedJob,
+            audioTranscriptionError = audioTranscriptionError,
+            postError = quickRequestError,
             isAudioRecording = isAudioRecording,
             isAudioTranscribing = isAudioTranscribing,
             onDismiss = { viewModel.setQuickRequestOpen(false) }
         )
     }
 
+    val proofCapture = rememberProofPhotoCapture(viewModel, escrowJobTarget?.id) // SEC-008
     if (isEscrowSheetOpen && escrowJobTarget != null) {
         // Find latest updated job state from repository
         val liveJob = jobs.find { it.id == escrowJobTarget!!.id } ?: escrowJobTarget!!
+        // MATCH-010: one refresh per open sheet, so the state is the backend's rather than a remembered
+        // one. It is keyed by job id and re-read on open, which is what makes it survive a restart.
+        val matchingStates by viewModel.matchingStates.collectAsStateWithLifecycle()
+        androidx.compose.runtime.LaunchedEffect(liveJob.id) {
+            viewModel.refreshMatchingState(liveJob.id)
+        }
         val disputeState by viewModel.disputeSubmissionState.collectAsStateWithLifecycle()
         val ratingState by viewModel.ratingSubmissionState.collectAsStateWithLifecycle()
         val sosClearState by viewModel.sosClearState.collectAsStateWithLifecycle()
         val sosDispatchInfo by viewModel.sosDispatch.collectAsStateWithLifecycle()
         // PAY-002: provider-verified payment state published by the trusted backend.
         val momoPaymentState by viewModel.momoPaymentState.collectAsStateWithLifecycle()
+        // REM-061: a settlement that arrived by push while this sheet is open is folded into the
+        // state the sheet renders. Keyed on the state itself so an unchanged value does not re-run,
+        // and on the payment flow so a settlement for another transaction is not adopted.
+        androidx.compose.runtime.LaunchedEffect(momoPaymentState) {
+            viewModel.adoptPushedSettlement()
+        }
         val escrowReleaseState by viewModel.escrowReleaseState.collectAsStateWithLifecycle()
         LaunchedEffect(isEscrowSheetOpen) {
             if (isEscrowSheetOpen) viewModel.resetEscrowReleaseState()
         }
         EscrowAndProofSheet(
             job = liveJob,
+            // AUDIT-R39: the evidence and progress states belong to the assigned worker. The sheet
+            // renders from the job's status, so without this the resident was shown the worker's
+            // own buttons. Identity is the authenticated profile's id, matching the comparison the
+            // repository now enforces.
+            canClaimWorkProgress = currentUserProfile?.id?.let { viewer ->
+                viewer.isNotBlank() &&
+                    (viewer == liveJob.assignedProviderUid || viewer == liveJob.assignedProviderId)
+            } ?: false,
             onUpdateEscrowStatus = { newEscrowStatus ->
                 viewModel.updateEscrowStatus(liveJob.id, newEscrowStatus)
             },
-            onUpdatePhotos = { beforeUrl, afterUrl ->
-                viewModel.updateJobPhotos(liveJob.id, beforeUrl, afterUrl)
-            },
+            onAttachProofPhoto = proofCapture::pick, isUploadingProofPhoto = proofCapture.isUploading,
+            proofUploadError = proofCapture.error,
             onRequestEmergencyAddon = { amount, reason ->
                 viewModel.requestEmergencyAddon(liveJob.id, amount, reason)
             },
@@ -722,6 +789,9 @@ fun MainScreen(
             isSubmittingRating = ratingState is SkillsExchangeViewModel.RatingSubmissionState.Submitting,
             ratingSubmissionSuccess = ratingState is SkillsExchangeViewModel.RatingSubmissionState.Success,
             ratingSubmissionError = (ratingState as? SkillsExchangeViewModel.RatingSubmissionState.Error)?.message,
+            // MATCH-010: read from the job document, never invented. The map is keyed by job id so two
+            // open jobs cannot render each other's state.
+            matchingState = matchingStates[liveJob.id],
             isClearingSos = sosClearState is SkillsExchangeViewModel.SosClearState.Clearing,
             sosClearError = (sosClearState as? SkillsExchangeViewModel.SosClearState.Error)?.message,
             // R10-P2-03: the dispatch outcome, in the server's words.
@@ -829,7 +899,9 @@ fun MainScreen(
     // refers to (resolved from its type + jobId) instead of only marking
     // everything read. Unresolvable targets fall back to mark-read-only.
     fun handleNotificationClick(notification: NotificationEntity) {
-        viewModel.markAllNotificationsRead()
+        // R15-P2-01: opening one notification clears one badge. This used to mark ALL of them read,
+        // so a tap on a single message silently cleared the unread state of every other one.
+        viewModel.markNotificationRead(notification.id)
         viewModel.setNotificationDrawerOpen(false)
         val job = jobs.firstOrNull { it.id == notification.jobId }
         when (NotificationRouting.targetFor(notification.type)) {
@@ -896,6 +968,9 @@ fun MainScreen(
         isAdminUnlocked = isAdminUnlocked,
         adminPendingCount = adminQueue.size,
         onOpenAdminQueue = { isAdminQueueOpen = true },
+        // REM-040: SOS desk entry, action count included so a page is visible from the drawer.
+        onOpenAdminSosDesk = { isAdminSosDeskOpen = true },
+        adminActiveSosCount = adminSosQueue.size,
         // AUDIT-A-ARBITRATE: dispute arbitration console entry.
         onOpenAdminArbitration = { isAdminArbitrationOpen = true },
         // R10-P2-02: the safety desk.
@@ -929,6 +1004,25 @@ fun MainScreen(
             viewModel.submitAdminDecision(userId, decision, feedback, onResult)
         },
         onDismiss = { isAdminQueueOpen = false }
+    )
+
+    // REM-040: the first surface on which an operator can ACKNOWLEDGE an emergency. Authorization
+    // stays in the callables; this sheet only makes an authorized response possible.
+    AdminSosDeskSheet(
+        isOpen = isAdminSosDeskOpen,
+        queue = adminSosQueue,
+        isLoading = adminSosLoading,
+        isAdminUnlocked = isAdminUnlocked,
+        error = adminSosError,
+        onUnlockOperator = { viewModel.verifyAdminAccess() },
+        onRefresh = { viewModel.loadAdminSosQueue() },
+        onAcknowledge = { incidentId, onResult ->
+            viewModel.acknowledgeSosIncident(incidentId, onResult)
+        },
+        onResolve = { incidentId, onResult ->
+            viewModel.resolveSosIncident(incidentId, onResult)
+        },
+        onDismiss = { isAdminSosDeskOpen = false }
     )
 
     // AUDIT-A-ARBITRATE: admin dispute arbitration console.

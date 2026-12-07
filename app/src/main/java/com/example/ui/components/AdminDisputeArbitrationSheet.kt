@@ -319,7 +319,7 @@ private fun AdminArbQueueRow(dispute: Map<String, Any>, onClick: () -> Unit) {
                 ) {
                     Text(
                         text = status.replace('_', ' '),
-                        fontSize = 9.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = if (status == "OPEN") SignalBlue else Slate600,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)

@@ -12,6 +12,9 @@
  *     UNVERIFIED — no legacy spelling survives;
  *   - DONE requires a `verification_note` that starts with `evidence:` and is long enough to be a record
  *     rather than a tick;
+ *   - IN_PROGRESS requires a `verification_note` recording what is done and what is NOT;
+ *   - a DONE note may not contain a disqualifying phrase (PARTIAL, "does not exist", ...), because a
+ *     paragraph saying a thing is partial and a status saying it is done cannot both be true;
  *   - UNVERIFIED requires a `verification_note` saying why it is not claimed;
  *   - story ids are unique;
  *   - TASKS.md's status column agrees with prd.json for every REM row. It did not: 41 of 73 rows
@@ -21,6 +24,22 @@
  * `--selftest` proves every refusal with fixtures.
  */
 import fs from "node:fs";
+
+// Phrases that contradict a DONE. Deliberately narrow: these are words an honest PARTIAL note uses,
+// not words a real evidence note uses. "does not meet threshold" would be a false positive, so the
+// patterns are anchored on the absence claims rather than on the noun.
+// R15c: phrases that contradict a DONE. Tuned against the real corpus after a first attempt produced
+// false positives on a quoted TEST NAME ("an SOS cannot be mirrored against a job that does not exist")
+// and on a description of copy that was correctly REMOVED ("promised a service that does not exist").
+// Those are evidence ABOUT absence; the phrases below describe the story's own deliverable as absent.
+// R15c: phrases that contradict a DONE. Tuned against the real corpus twice.
+// Attempt 1 fired on a quoted TEST NAME ("an SOS cannot be mirrored against a job that does not exist")
+// and on copy that was correctly REMOVED ("promised a service that does not exist").
+// Attempt 2 fired on "a partial COUNTER" and "a partial FAILURE" -- ordinary English inside real evidence.
+// So PARTIAL only disqualifies where it OPENS the note (the way a PARTIAL verdict is written), and the
+// remaining patterns are anchored on the story's own deliverable being declared absent.
+export const DISQUALIFYING =
+  /^\s*(?:evidence:\s*)?PARTIAL\b|\bNOT IMPLEMENTED\b|no implementation|deliverable is ABSENT|the (?:entity|feature|screen|module|spec) is absent|is not implemented|no such (?:screen|module|entity)/i;
 
 export const STATUSES = ["DONE", "IN_PROGRESS", "VERIFICATION_PENDING", "NOT_STARTED", "UNVERIFIED"];
 const MIN_EVIDENCE = 40;
@@ -47,7 +66,33 @@ export function auditStories(stories) {
         problems.push(`${id}: DONE without a verification_note starting 'evidence:'`);
       } else if (note.length < MIN_EVIDENCE) {
         problems.push(`${id}: DONE evidence is ${note.length} characters — a pointer, not a record`);
+      } else if (DISQUALIFYING.test(note)) {
+        // R15c, learned by making the mistake twice in one session: a note that says PARTIAL, or says the
+        // thing is absent, is NOT evidence for DONE. Writing a long paragraph and then promoting the story
+        // anyway is how "PARTIAL" ends up as a completion. The words and the status have to agree.
+        problems.push(
+          `${id}: DONE evidence contains a disqualifying phrase (${note.match(DISQUALIFYING)[0]}) — a story whose own note says it is partial or absent belongs in UNVERIFIED`,
+        );
       }
+    }
+
+    // R15: a story that is neither done nor never-started is *being worked on*, and the next agent
+    // inherits it cold. Without a note, "IN_PROGRESS" means only that somebody once opened the file --
+    // 25 of 26 IN_PROGRESS stories were in exactly that state, their real state recoverable only by
+    // re-deriving it from the code. The note is not ceremony: it is the difference between a handoff
+    // and a rumour.
+    if (story.status === "IN_PROGRESS" && note.length === 0) {
+      problems.push(`${id}: IN_PROGRESS without a verification_note recording what is done and what is not`);
+    }
+
+    // R15c: the inverse of the DISQUALIFYING rule. A note that OPENS with "evidence:" is asserting a
+    // finding; a story that says UNVERIFIED is asserting the opposite. Both can be honest on their own
+    // and cannot both be true, so the phrase and the status have to agree in this direction too --
+    // otherwise a reader skimming notes sees "evidence:" and concludes the row is settled.
+    if (story.status === "UNVERIFIED" && /^\s*evidence:/i.test(note)) {
+      problems.push(
+        `${id}: UNVERIFIED but the note opens with 'evidence:' — a story that is not claimed cannot present evidence as if it were`,
+      );
     }
 
     if (story.status === "UNVERIFIED" && note.length === 0) {
@@ -88,7 +133,7 @@ function selftest() {
   const ok = [
     { id: "A-1", status: "DONE", verification_note: "evidence: CI run 44807529394, backend 318/318 green on 5247699" },
     { id: "A-2", status: "UNVERIFIED", verification_note: "marked complete by an earlier agent; not re-verified" },
-    { id: "A-3", status: "IN_PROGRESS" },
+    { id: "A-3", status: "IN_PROGRESS", verification_note: "half: the module is extracted and tested; the UI half is not started" },
     { id: "A-4", status: "NOT_STARTED" },
   ];
   if (auditStories(ok).length !== 0) throw new Error(`selftest: a valid set was rejected: ${auditStories(ok)}`);
@@ -99,6 +144,18 @@ function selftest() {
     [{ id: "B-3", status: "DONE" }, "without a verification_note"],
     [{ id: "B-4", status: "DONE", verification_note: "evidence: done" }, "not a record"],
     [{ id: "B-5", status: "UNVERIFIED" }, "without a verification_note"],
+    [{ id: "B-8", status: "IN_PROGRESS" }, "IN_PROGRESS without a verification_note"],
+    [
+      { id: "B-10", status: "UNVERIFIED", verification_note: "evidence: " + "x".repeat(60) },
+      "UNVERIFIED but the note opens with 'evidence:'",
+    ],
+    [
+      // PARTIAL only disqualifies where it OPENS the note -- anchored that way because bare PARTIAL
+      // matched real evidence about "a partial counter" and "a partial failure". So the fixture puts it
+      // where a verdict is actually written.
+      { id: "B-9", status: "DONE", verification_note: "evidence: PARTIAL -- the table exists, the screen does not, and here is a long paragraph about it" },
+      "disqualifying phrase",
+    ],
     [{ id: "B-6", status: "NOT_STARTED" }, null],
     [{ id: "B-7", status: "DONE", verification_note: "looks fine to me, I read the code carefully" }, "starting 'evidence:'"],
   ];

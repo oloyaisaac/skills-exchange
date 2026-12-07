@@ -29,13 +29,21 @@ import {
   buildRequestToPayPayload,
   isProviderAccepted,
   mapProviderTransactionStatus,
-  initiateCollection
-} from "../src/momoCollection.ts";
+  initiateCollection,
+  RETIRED_PLACEHOLDER_MOMO_NUMBER
+} from "../lib/momoCollection.js";
+
+/** The placeholder in its normalised MSISDN form, for asserting it is never the payer. */
+const placeholderMsisdnForTest = normalizeMsisdn(RETIRED_PLACEHOLDER_MOMO_NUMBER);
 
 const JOB_ID = "job-1";
 const OWNER_UID = "client-uid-1";
 const OTHER_UID = "client-uid-2";
-const UG_PHONE = "+256 772 198 420"; // 256772198420
+// N7: this fixture used to be "+256 772 198 420" -- the very number the Android client hard-coded
+// into every job before N7. Production now deliberately treats that number as "no number on file"
+// (RETIRED_PLACEHOLDER_MOMO_NUMBER), so a fixture carrying it silently tested the fallback path
+// instead of the stored-number path. Use an ordinary number that is not the retired placeholder.
+const UG_PHONE = "+256 700 123 456"; // 256700123456
 
 const SANDBOX_ENV = {
   MOMO_ENVIRONMENT: "sandbox",
@@ -144,6 +152,43 @@ test("REM-029: a job whose stored fee or total was tampered with is refused", ()
     validateCollectionInput({ job: consistent, callerUid: OWNER_UID, requestedAmountUgx: 65000 }).ok,
     true
   );
+});
+
+test("N7: the retired hard-coded placeholder number is never used as the payer", () => {
+  // Before N7 the Android client wrote "+256 772 198 420" into every job. Jobs created back then
+  // still carry it in Firestore. Charging it would debit an uninvolved stranger for a service they
+  // never bought, so it must be treated exactly like "no number on file".
+  const legacy = eligibleJob({ momoPhoneNumber: RETIRED_PLACEHOLDER_MOMO_NUMBER });
+
+  // With no other number available there is no valid payer: refuse rather than charge the stranger.
+  const noFallback = validateCollectionInput({ job: legacy, callerUid: OWNER_UID });
+  assert.equal(noFallback.ok, false);
+  assert.equal(noFallback.error.code, "invalid_argument");
+
+  // A number the resident actually typed is used instead of the placeholder.
+  const withTyped = validateCollectionInput({
+    job: legacy,
+    callerUid: OWNER_UID,
+    clientPhone: "+256700123456",
+  });
+  assert.equal(withTyped.ok, true);
+  assert.notEqual(withTyped.payerMsisdn, placeholderMsisdnForTest);
+  assert.equal(withTyped.payerMsisdn, "256700123456");
+
+  // The same holds in the "0712 345 678" local form, which normalises to the same MSISDN.
+  const localForm = validateCollectionInput({
+    job: legacy,
+    callerUid: OWNER_UID,
+    clientPhone: "0700123456",
+  });
+  assert.equal(localForm.ok, true);
+  assert.equal(localForm.payerMsisdn, "256700123456");
+
+  // A job carrying a real stored number still uses the stored number (fallback not taken).
+  const real = eligibleJob({ momoPhoneNumber: "+256700999888" });
+  const stored = validateCollectionInput({ job: real, callerUid: OWNER_UID });
+  assert.equal(stored.ok, true);
+  assert.equal(stored.payerMsisdn, "256700999888");
 });
 
 test("canonical client quote is validated against whole UGX components", () => {

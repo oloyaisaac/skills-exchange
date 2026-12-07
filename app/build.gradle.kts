@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import org.gradle.api.tasks.PathSensitivity
 
 plugins {
   alias(libs.plugins.android.application)
@@ -148,6 +149,26 @@ tasks.withType<Test>().configureEach {
     // Without this the agent is never attached and every report would claim 0%.
     isEnabled = true
   }
+
+  // AUDIT-R20: several JVM tests are STATIC assertions that read repository files at runtime
+  // (`firestore.rules`, `functions/src/*`, other Kotlin sources, `.env.example`, gradle files) and
+  // assert on their text -- e.g. FirestoreUsersReadPrivacyTest, JobSyncPolicyTest,
+  // DoorstepPinContractTest, IntegrationHygieneTest. Those files live OUTSIDE the `app` project and
+  // are therefore not part of this task's declared inputs by default, so a build cache (CI uses
+  // gradle/actions/setup-gradle@v4, remote cache on) can replay a previous test result even though
+  // the rules changed. That is a false green for exactly the rules invariants these tests exist to
+  // protect.
+  //
+  // Declaring them as inputs makes a change to any of them invalidate the cached test task.
+  inputs.files(
+    rootProject.file("firestore.rules"),
+    rootProject.file("storage.rules"),
+    rootProject.file(".env.example"),
+    rootProject.file("firebase.json")
+  ).withPropertyName("repoFilesReadByStaticTests").withPathSensitivity(PathSensitivity.RELATIVE)
+  inputs.dir(rootProject.file("functions/src"))
+    .withPropertyName("backendSourcesReadByStaticTests")
+    .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 fun jacocoClasses(): FileCollection {
@@ -239,18 +260,13 @@ dependencies {
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
-  implementation(libs.converter.moshi)
-  implementation(libs.firebase.ai)
   // Firebase Firestore & Auth:
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
   implementation(libs.firebase.storage)
   implementation(libs.firebase.messaging)
   implementation(libs.firebase.functions)
-  implementation(libs.androidx.credentials)
-  implementation(libs.androidx.credentials.play.services)
   implementation("com.google.android.gms:play-services-auth:20.5.0")
-  implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
   // R07-P2-04: App Check providers. Both artifacts ship in every variant: the debug provider is only
   // *installed* when BuildConfig.DEBUG, so release code never attests with it.
@@ -258,12 +274,8 @@ dependencies {
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
-  implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   implementation(libs.play.services.maps)
-  implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
@@ -281,7 +293,6 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
-  "ksp"(libs.moshi.kotlin.codegen)
   implementation(libs.gson)
 }
 

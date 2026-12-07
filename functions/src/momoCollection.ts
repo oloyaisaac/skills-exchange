@@ -30,6 +30,17 @@ export const MOMO_CURRENCY = "UGX";
 /** The ONLY host this component will ever talk to. Fail-closed guard. */
 export const MOMO_SANDBOX_HOST = "sandbox.momodeveloper.mtn.com";
 
+/**
+ * N7: the number the Android client used to write into EVERY new job ("momoPhoneNumber" was a
+ * hard-coded constant before the client read the resident's own profile instead). Jobs created
+ * before that fix still carry it, and it belongs to nobody.
+ *
+ * It must never be used as a payer. Charging it would debit an uninvolved stranger's wallet for a
+ * service they never bought. Legacy jobs are treated as "no number on file", which makes the
+ * caller fall back to the number the resident types in the payment sheet.
+ */
+export const RETIRED_PLACEHOLDER_MOMO_NUMBER = "+256 772 198 420";
+
 /** Collection status vocabulary (matches existing `momo_transactions.status`). */
 export type CollectionStatus = "PENDING" | "SUCCESSFUL" | "FAILED";
 
@@ -288,7 +299,13 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
     };
   }
 
-  const payerMsisdn = normalizeMsisdn(job.momoPhoneNumber) || normalizeMsisdn(input.clientPhone);
+  // N7: a legacy job's stored number may be the retired placeholder. Ignore it exactly like a
+  // missing number so the resident's own input is used instead.
+  const storedMsisdn = normalizeMsisdn(job.momoPhoneNumber);
+  const placeholderMsisdn = normalizeMsisdn(RETIRED_PLACEHOLDER_MOMO_NUMBER);
+  const payerMsisdn =
+    (storedMsisdn && storedMsisdn !== placeholderMsisdn ? storedMsisdn : null) ||
+    normalizeMsisdn(input.clientPhone);
   if (!payerMsisdn) {
     return { ok: false, error: { code: "invalid_argument", message: "No valid payer mobile money number is available." } };
   }
@@ -306,6 +323,16 @@ export interface RequestToPayPayload {
   payeeNote: string;
 }
 
+/**
+ * REM-004: the server-side RequestToPay payload, and the only implementation of it.
+ *
+ * The client used to carry its own `MoMoRequestToPayRequest`/`Response`/`MoMoPayer`/`MoMoAmount` data
+ * classes, in a file named for this gateway. Nothing constructed them: all collection traffic went
+ * through the `createMoMoCollection` callable, which builds the payload here with the backend as the
+ * authority. They were deleted in REM-004 rather than kept "for reference", because a second copy of a
+ * money payload shape is a copy that will silently disagree with this one the first time MTN changes a
+ * field. Git history has them; the code does not.
+ */
 export function buildRequestToPayPayload(input: {
   amountUgx: number;
   externalId: string;

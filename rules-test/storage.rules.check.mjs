@@ -1,10 +1,15 @@
 /**
  * R07: structural check of `storage.rules`.
  *
- * Storage rules cannot be executed by the JavaScript rules-unit-testing library, and the Storage
- * emulator is not part of this job, so this is deliberately described as a *structural* check rather
- * than a test: it fails when the shape of the policy changes in a dangerous way (a new world-readable
- * prefix, a private prefix losing its owner check, an unlimited upload).
+ * This is a STRUCTURAL check and stays one. The JavaScript rules-unit-testing library has no Storage
+ * support, so `storage.rules.test.mjs` drives the Storage emulator through `@firebase/storage`
+ * instead -- and that is where the policy is actually executed (REM-014: a stranger cannot write into
+ * a job, submitted evidence cannot be overwritten, a participant cannot delete it).
+ *
+ * This file is not made redundant by those tests. It still fails when the shape of the policy changes
+ * in a dangerous way OUTSIDE the paths the behavioural tests exercise: a new world-readable prefix, a
+ * private prefix losing its owner check, an unlimited upload, a block count that silently changes. A
+ * behavioural suite only proves what it happens to touch.
  *
  * The Firestore rules — where the money, escrow and erasure decisions live — are executed for real in
  * `firestore.rules.test.mjs`.
@@ -20,6 +25,44 @@ const failures = [];
 const check = (condition, message) => {
   if (!condition) failures.push(message);
 };
+
+// 0. The admin helper must read the claim with `.get()`.
+//
+// `request.auth.token.admin` RAISES on a token with no `admin` claim, and an erroring subexpression
+// denies the whole rule. Most call sites here evaluate `isAdmin()` first (`isAdmin() || (...)`), so
+// the erroring form denies ordinary owners their own uploads instead of falling through to the
+// owner branch. `firestore.rules` had the identical defect and it was caught by the emulator; this
+// file has no executable suite, so the shape is pinned here instead.
+check(
+  source.includes("request.auth.token.get('admin', false) == true"),
+  "isAdmin() must read the admin claim with .get('admin', false); dot access raises on an absent claim"
+);
+// Strip comments first: the file *documents* the forbidden form, and a naive match would flag the
+// explanation rather than a real call site.
+const sourceWithoutComments = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+check(
+  !/\.token\.admin\b/.test(sourceWithoutComments),
+  "request.auth.token.admin must not be used: it raises on an absent claim and denies the rule"
+);
+
+// F-6.6: verification evidence must be append-only.
+//
+// A blanket `allow write` on `certificates` let an owner replace an approved certificate with
+// different bytes after review, so the approval described a file that no longer exists. The client
+// always uploads to a fresh timestamped path, so denying update costs nothing legitimate.
+const certStart = source.indexOf("match /users/{userId}/certificates");
+// Slice to the next `match /` header rather than the first `}`: this block contains no nested
+// braces, so searching for one ran to the end of the file and picked up unrelated rules.
+const certNext = source.indexOf("\n    match /", certStart + 10);
+const certBody = source.slice(certStart, certNext === -1 ? undefined : certNext);
+check(
+  !/allow write:/.test(certBody),
+  "certificates must not be blanket-writable: an approved certificate could be replaced after review"
+);
+check(
+  /allow update: if isAdmin\(\)/.test(certBody),
+  "certificates must deny update except to an admin"
+);
 
 // 1. Split the file into match blocks by their header lines.
 const headerLines = source
@@ -69,6 +112,30 @@ for (const prefix of ["kyc", "guarantors", "certificates", "verification"]) {
   }
 }
 
+// 3b. AUDIT-R36: `private_docs/` is the other owner-writable private prefix, and it was the only one
+// this structural check did not pin.
+//
+// Nothing writes to it today, which is exactly why it is easy to leave ungated: the rule is the only
+// thing standing between a future writer and a public bucket. `accountDeletion` already treats it as
+// personal data (it is in `storagePurgePrefixes`), and DSAR/RETENTION both list it, so an owner-or-
+// admin rule is the documented contract -- but nothing asserted it.
+for (const header of ["match /private_docs/{userId}/{allPaths=**}"]) {
+  const block = blocks.find((entry) => entry.header.includes(header));
+  check(Boolean(block), `missing private prefix rule: ${header}`);
+  if (block) {
+    check(
+      /allow read: if isOwner\(userId\) \|\| isAdmin\(\)/.test(block.body),
+      "private_docs read must be owner-or-admin"
+    );
+    check(
+      /allow write: if isOwner\(userId\) \|\| isAdmin\(\)/.test(block.body),
+      "private_docs write must be owner-or-admin"
+    );
+    check(!block.body.includes("allow read: if true"), "private_docs must not be public");
+    check(!/allow write: if isAuthenticated\(\)/.test(block.body), "private_docs write must not be any session");
+  }
+}
+
 // 4. Job evidence is participant-scoped, immutable and size/content-type bounded.
 const jobs = blocks.find((entry) => entry.header.includes("match /jobs/{jobId}/"));
 check(Boolean(jobs), "missing job evidence rule");
@@ -87,6 +154,28 @@ for (const header of ["match /avatars/{userId}/{allPaths=**}", "match /users/{us
     check(!block.body.includes("allow read: if true"), `${header} must not be world-readable`);
     check(block.body.includes("allow read: if isAuthenticated()"), `${header} read must require a session`);
     check(/request\.resource\.contentType\.matches\('image\/\.\*'\)/.test(block.body), `${header} uploads must be images`);
+  }
+}
+
+// 5b. SEC-003: every private prefix the behavioural suite claims to protect must actually be
+// EXERCISED by it.
+//
+// This is the gap that let SEC-003 sit unverified: the six Storage tests were all about job photos,
+// and `users/{userId}/kyc` -- the prefix holding National ID images -- was asserted only here, by a
+// structural read. A structural check can prove the rule's TEXT is owner-or-admin; it cannot tell
+// you the rule RESOLVES, or that the string matches the path a client actually writes. The suite now
+// has explicit KYC tests, and this guard keeps the two files honest about each other: a prefix
+// covered structurally but never executed fails here rather than passing as "covered".
+{
+  const behavioural = readFileSync(join(here, "storage.rules.test.mjs"), "utf8");
+  for (const prefix of ["kyc", "guarantors", "certificates"]) {
+    // A test path must NAME the prefix: `users/{uid}/kyc/...` built at run time, so match the
+    // literal `/${prefix}/` segment inside a test's path expression.
+    const namesPrefix = new RegExp(`\\$\\{[^}]+\\}/${prefix}/|/users/[^/\n]+/${prefix}/`).test(behavioural);
+    check(
+      namesPrefix,
+      `${prefix} is pinned structurally but no behavioural Storage test touches a ${prefix} path`
+    );
   }
 }
 

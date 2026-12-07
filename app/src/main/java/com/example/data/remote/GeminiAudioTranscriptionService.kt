@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import android.util.Base64
 import android.util.Log
+import com.example.util.CrashSafeReporting
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.tasks.await
 
@@ -62,8 +63,10 @@ class GeminiAudioTranscriptionService(
                 suggestedBudget = budget,
                 suggestedDescription = data["suggestedDescription"] as? String ?: transcript
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.w("GeminiAudioService", "Voice transcription unavailable: ${e.message}")
+            Log.w("GeminiAudioService", "Voice transcription unavailable: ${CrashSafeReporting.message(e)}")
             null
         }
     }

@@ -2,7 +2,9 @@ package com.example.ui
 
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -15,6 +17,7 @@ import com.example.data.db.JobQuoteEntity
 import com.example.ui.components.JobPipelineKanban
 import com.example.ui.components.QuickRequestDrawer
 import com.example.ui.components.QuoteComparisonSheet
+import com.example.ui.components.QuoteSubmissionSheet
 import com.example.ui.components.TrustSafetySheet
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -77,6 +80,13 @@ class CriticalFlowComposeTest {
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("Fix leaking tap")
         compose.onAllNodes(hasSetTextAction())[1].performTextInput("Kitchen tap drips all night")
 
+        // ACCURACY: the budget used to be pre-filled with "120" (120 UGX), so a title and
+        // description alone were enough to continue and post a job at a price nobody chose. The
+        // field now starts empty, so the user must state an amount before this is enableable.
+        compose.onNodeWithText("Continue").assertIsNotEnabled()
+
+        compose.onAllNodes(hasSetTextAction())[2].performTextInput("50000")
+
         compose.onNodeWithText("Continue").assertIsEnabled()
     }
 
@@ -88,6 +98,9 @@ class CriticalFlowComposeTest {
         }
         compose.onAllNodes(hasSetTextAction())[0].performTextInput("Fix tap")
         compose.onAllNodes(hasSetTextAction())[1].performTextInput("Leaking")
+        // Index 2 is the budget field. It starts empty now, so it is replaced rather than read from.
+        compose.onAllNodes(hasSetTextAction())[2].performTextReplacement("50000")
+        // 0 hours cannot be priced, so the request must be refused rather than posted at a guess.
         compose.onAllNodes(hasSetTextAction())[3].performTextReplacement("0")
         compose.onNodeWithText("Continue").performScrollTo().performClick()
         compose.onNodeWithText("Continue").performScrollTo().performClick()
@@ -155,6 +168,62 @@ class CriticalFlowComposeTest {
             status = "OPEN", resolutionType = "", resolutionAmountMinor = null)
         compose.setContent { TrustSafetySheet(isOpen = true, jobs = emptyList(), disputes = listOf(dispute), onDismiss = {}) }
         compose.onNodeWithText("Resolution • Amount needs review").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `quote submit sheet previews the stored amount once both fields are entered`() {
+        // R04: the preview was `total.toLong()` (truncation). 1.125 x 1 h previewed as "UGX 1"
+        // while the repository stored 113 minor units. The sheet now previews the stored amount.
+        var submitted: Triple<Double, Double, String>? = null
+        compose.setContent {
+            QuoteSubmissionSheet(
+                isOpen = true,
+                job = job(),
+                isSubmitting = false,
+                submissionResult = null,
+                submissionError = null,
+                onSubmit = { rate, hours, notes -> submitted = Triple(rate, hours, notes) },
+                onDismiss = {},
+            )
+        }
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("1.125")
+        compose.onAllNodes(hasSetTextAction())[1].performTextInput("1")
+        compose.onNodeWithText("UGX 1.13").assertExists()
+        compose.onNodeWithText("UGX 1").assertDoesNotExist()
+        // The sheet's header is also "Submit Quote", so match the actionable node, not just the text.
+        val submit = compose.onNode(hasText("Submit Quote") and hasClickAction())
+        submit.assertIsEnabled()
+        // The sheet is a vertically scrolling column inside a bottom sheet, and the button sits near
+        // the bottom of it. Without scrolling it into view, touch injection lands outside the visible
+        // window and the tap is dropped even though the node exists and is enabled.
+        submit.performScrollTo()
+        submit.performClick()
+        assertEquals(Triple(1.125, 1.0, ""), submitted)
+    }
+
+    @Test
+    fun `quote submit sheet refuses a total it cannot store instead of showing one`() {
+        var submitted = false
+        compose.setContent {
+            QuoteSubmissionSheet(
+                isOpen = true,
+                job = job(),
+                isSubmitting = false,
+                submissionResult = null,
+                submissionError = null,
+                onSubmit = { _, _, _ -> submitted = true },
+                onDismiss = {},
+            )
+        }
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("1e300")
+        compose.onAllNodes(hasSetTextAction())[1].performTextInput("2")
+        compose.onNodeWithText("UGX —").assertExists()
+        compose.onNodeWithText(
+            "This rate and hours give a total that cannot be stored exactly. " +
+                "Adjust either field before submitting."
+        ).assertExists()
+        compose.onNode(hasText("Submit Quote") and hasClickAction()).assertIsNotEnabled()
+        assertEquals(false, submitted)
     }
 
     @Test

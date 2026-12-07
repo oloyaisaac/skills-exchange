@@ -1,3 +1,122 @@
+## GAP-005 — Administrative audit logging fails safely (2026-11-24)
+
+**VERIFICATION_PENDING.** Implemented and locally tested, then reviewed and corrected; not approved,
+not CI-, staging- or production-tested, nothing deployed. The first pass was rejected for five
+defects, all now fixed and covered by tests (see the correction-round list below).
+
+- `recordAdminDecision` no longer swallows a failed `admin_audit` write. It throws a client-safe
+  `HttpsError("internal")` and logs the detail server-side only.
+- All four call sites were already `await`ed; none catches-and-suppresses. Verified by a test that
+  walks the source, so a new call site that swallows fails the suite.
+- Partial success is compensated, not hidden: KYC status and `isActivated` are restored when the audit
+  write fails. `resolveDispute`'s final record cannot be undone (a refund may be in flight), so it
+  fails with an explicit "the decision stands" message instead.
+- Regression tests: `functions/test/callables/adminAuditFailSafe.test.mjs` (21 cases) plus
+  `functions/test/fakeFirestoreConcurrency.test.mjs` (5), driving the real compiled callables,
+  including Test D, which proves authorization and the unrelated refusal paths are unchanged.
+  Suite 989/989; guards 74/75.
+- **Still open (out of scope):** GAP-004 — `refundEscrow`, `openReconciliationCase`,
+  `recordReconciliationEvidenceFingerprint`, `reviewGuarantorSubmission`, `resolveReport`,
+  `acknowledgeSos`, `resolveSosIncident` write no audit record at all. GAP-005 makes an *attempted*
+  audit fail loudly; it does not add the missing attempts.
+- **Correction round (post-review).** Five defects, each reproduced before fixing:
+  1. Compensation overwrote a newer administrative change (lost update). Fixed at the forward write:
+     `writeIfUnchanged` applies only if the document is still at the version that was read, so a losing
+     decision never applies at all.
+  2. Value comparison is not a version: a test proved two admins writing the same value cannot be told
+     apart by comparing fields. The code now compares `DocumentSnapshot.updateTime`.
+  3. KYC compensation blanked prior `reviewFeedback`/`reviewedAt`/`reviewedBy`. The whole prior review
+     state is captured and restored, preserving absent-versus-null.
+  4. `resolveDispute` said "Nothing has changed; please retry" while the dispute was already `RESOLVED`.
+     Every dispute failure path now distinguishes the four real states and never invites a retry of a
+     possibly-completed refund.
+  5. Failures were log-only. `admin_audit_reconciliation` now holds a durable marker (operation, entity,
+     timestamp, audit status, compensation status, manual-reconciliation flag, completion status),
+     admin-read and client-unwritable in `firestore.rules`. A marker that fails to persist is reported
+     as such rather than presented as tracked.
+- **Independent verification (third pass) found three remaining defects.** Recorded here because the
+  previous round's evidence did not cover them; none are fixed yet.
+  1. **The token backing compensation is captured by a separate read AFTER the forward write**
+     (`index.ts:2565`, `2683`, `3100`), not inside the transaction that wrote. A conflicting write that
+     lands in that gap becomes the token compensation compares against, so compensation overwrites it
+     and reports `succeeded`. Reproduced on the KYC path: an admin change made in that window was erased
+     and the operator was told "Nothing was changed". The atomic fix is to have `writeIfUnchanged` read
+     `snap.updateTime` inside its transaction and return it (or write via
+     `Transaction.update(ref, field, value, precondition)` with `Precondition.lastUpdateTime`), so the
+     token provably belongs to this operation's own write.
+  2. **No reconciliation completion path exists.** `reconciliationStatus` is only ever written as
+     `"PENDING"`; `firestore.rules` makes the collection unwritable by every client including admins. The
+     only writer is the Admin SDK. So no administrator can mark a record reconciled, and no immutable
+     audit record of a reconciliation decision is created.
+  3. **`before`/`after` are accepted by `recordAuditReconciliation` but never persisted** — all three call
+     sites pass them and the marker drops them, so the record does not say what the failed action
+     intended. Also, when compensation is `superseded` (a newer change correctly left alone) a marker is
+     still written with `compensationStatus: "succeeded"`, overstating what happened.
+  4. Minor: an absent review field is restored as `""`/`null` rather than removed, contrary to the comment
+     at `index.ts:2543`. The resulting record is indistinguishable from "reviewed, no feedback", though
+     the previous reviewer's metadata is no longer destroyed.
+- **FOURTH CORRECTION ROUND (this pass): the three independent-review findings are fixed.**
+  1. *Reconciliation dedup was millisecond-scoped.* `reconciliationIdFor` seeded on `Date.now()`, so the
+     same failure retried a second later produced a second record. Measured: 46/300 (15.3%) duplicates on
+     an immediate retry, ~100% across any realistic operator retry, and comment claimed the opposite.
+     Identity is now the LOGICAL OPERATION -- operation + entity + actor + the intended transition
+     (`intendedBefore` -> `intendedAfter`, canonically serialised). A retry of the same decision is one
+     record; an activation and a suspension are two. Creation is now a `runTransaction` create-or-get, so
+     concurrent retries cannot race into two rows, and a retry can no longer overwrite the stored evidence
+     (the old `set(..., {merge: true})` did). Re-measured after the fix: **0/300**.
+  2. *A failed completion could erase another administrator's completion.* The revert was an
+     unconditional `ref.update()`. The status transition and its `RECONCILIATION_COMPLETE` audit row are now
+     committed in ONE transaction -- `recordAdminDecision` accepts a caller-owned `transaction`, so the
+     literal audited call the guard requires is preserved while the two writes become a single commit.
+     There is no revert left to be wrong. This also exposed a real defect in the test double: the fake's
+     transaction applied staged writes one at a time, so a failing write left earlier ones committed --
+     which is exactly the partial-write window this finding is about, and it made "committed together"
+     untestable. The fake now snapshots and rolls back.
+  3. *A document created by a failed operation was left as a phantom.* `writeIfUnchanged` has a `create()`
+     branch, but compensation only ever `update()`d, so a failed operation on a missing document left the
+     document behind and still reported "Nothing was changed". `ConditionalWrite` now reports whether the
+     write created the document, and compensation `delete({ lastUpdateTime })`s it -- the same server-side
+     compare-and-swap, so a document another actor has touched is preserved and reported `superseded`.
+     The fake now reports `updateTime === undefined` for a missing document (as the real SDK does), which
+     is what made the create branch unreachable from every test before.
+  - **Mutation-tested, not assumed.** Restoring the `Date.now()` identity fails S1 + S1d; writing the audit
+    outside the completion transaction fails S2c; ignoring the created flag fails S3. Each new test was
+    shown to fail when its protection is removed.
+  - **Test reliability:** R2 no longer depends on a millisecond boundary. Full suite re-run 12x with 0
+    failures; R2 alone 40x with 0 failures. `check_build_freshness` confirms tests run current `lib/`.
+- **THIRD CORRECTION ROUND: the version-race defect is fixed.** The independent review found
+  that the token compensation trusted was captured by a separate read AFTER the forward write committed,
+  so a competing write landing in that gap became the expected token and was overwritten.
+  1. `writeIfUnchanged` now writes with `DocumentReference.update(data, { lastUpdateTime })` -- a genuine
+     server-side compare-and-swap -- and returns `WriteResult.writeTime` as the version its own write
+     produced. Verified against the installed SDK (firebase-admin 13.10.0 / @google-cloud/firestore
+     7.11.6): `Precondition.toProto` marshals the precondition into the write's `updateTime`, and
+     `build/src/write-batch.js:443` builds `writeTime` from the commit response's per-write `updateTime`.
+     No post-transaction read remains (`grep writtenKyc|writtenProvider|writtenSuspended` is empty).
+  2. `restoreIfUnchanged` is itself a `lastUpdateTime` compare-and-swap on that exact version, so a
+     competing write -- including one storing identical field values -- yields `superseded` instead of being
+     overwritten. `superseded` is stored as its own `compensationStatus` and never reported as success.
+  3. KYC fields: an absent field is restored ABSENT via `FieldValue.delete()`, a null stays null, and a
+     populated value is restored exactly (three tests, one per state).
+  4. Reconciliation records now persist `intendedBefore`/`intendedAfter`, and the id is a deterministic
+     digest of the failure, so re-reporting one failure updates its own row instead of duplicating it.
+  5. New admin-only `completeAuditReconciliation` callable: validates id (`[0-9a-f]{32}`) and a substantive
+     resolution note, closes the marker in a transaction that re-checks it is still PENDING and that the
+     original failure fields are unchanged, writes a `RECONCILIATION_COMPLETE` row to `admin_audit`, and
+     compensates if that audit write fails. Idempotent for the same resolution; a different resolution for
+     a completed record is refused. `admin_audit_reconciliation` stays client-unwritable (`allow write: if
+     false`), so the callable is the only path.
+- **Guard widened, and it found a real blind spot.** `check_admin_audit_written` recognised only
+  `isAdmin(context)`, so every callable gated through `authorizeAdmin(context)` was invisible -- it reported
+  a brand-new admin callable as fine. It now sees both spellings and went from 7 to 15 admin-gated
+  callables. That exposed five GAP-004 mutators with no audit record
+  (`reviewGuarantorSubmission`, `resolveReport`, `applyRetentionPolicy`,
+  `recordReconciliationEvidenceFingerprint`, plus the read-only three now classified). They are listed in a
+  new `KNOWN_UNAUDITED` block as an explicit backlog; **they are not fixed here** and remain GAP-004 work.
+- **Test harness.** `FakeFirestore.runTransaction` now models read set, conflict, retry and bounded
+  attempts instead of applying buffered writes blindly. **Limitation:** it is still a double; it cannot
+  establish that the deployed system is concurrency-safe, and no emulator or staging run was performed.
+
 ## Prompt-4 remediation (one reviewer at a time)
 
 **R01 — COMPLETE.** Android build green (355/355) after fixing 186 compile errors; single Firebase
@@ -251,8 +370,8 @@ Independent review programme defined after a repository assessment found the com
 
 | ID | Priority | Title | Status | Notes |
 |---|---|---|---|---|
-| STAB-001 | P0 | Fix Robolectric unit test assertion mismatch | âœ… Completed | Code verified correct â€” asserts "Skills Exchange" |
-| STAB-002 | P0 | Fix GreetingScreenshotTest theme and composable imports | âœ… Completed | Code verified correct â€” uses SkillsExchangeTheme |
+| STAB-001 | P0 | Fix Robolectric unit test assertion mismatch | âœ… Completed | Executed: 1 test, 0 failures (CI XML) |
+| STAB-002 | P0 | Fix GreetingScreenshotTest theme and composable imports | âœ… Completed | Executed: 1 test, 0 failures (CI XML) |
 | STAB-003 | P3 | Establish automated test verification script | âœ… Completed | `./gradlew test` passed with BUILD SUCCESSFUL using D:-hosted Gradle/Robolectric temp directories |
 
 ---
@@ -261,9 +380,9 @@ Independent review programme defined after a repository assessment found the com
 
 | ID | Priority | Title | Status | Notes |
 |---|---|---|---|---|
-| SEC-001 | P0 | Harden Firestore security rules for provider and KYC collections | âœ… Completed | Verified â€” owner UID enforced in firestore.rules |
-| SEC-002 | P0 | Add HMAC signature verification to MoMo webhook Cloud Function | âœ… Completed | Implemented in functions/src/index.ts |
-| SEC-003 | P0 | Configure Firebase Storage security rules for private KYC documents | âœ… Completed | Implemented in storage.rules |
+| SEC-001 | P0 | Harden Firestore security rules for provider and KYC collections | âœ… Completed | Executed: non-owner writes denied, own-catalogue writes allowed |
+| SEC-002 | P0 | Add HMAC signature verification to MoMo webhook Cloud Function | âœ… Completed | Executed: 401 on bad secret (mutated), escrow lock on valid |
+| SEC-003 | P0 | Configure Firebase Storage security rules for private KYC documents | âš ï¸ Verification pending | Rule correct + 4 new gated tests; 403 status unobservable here |
 
 ---
 
@@ -273,7 +392,7 @@ Independent review programme defined after a repository assessment found the com
 |---|---|---|---|---|
 | ROLE-001 | P1 | Define Unified Account Data Model with Client/Worker role flags | âœ… Completed | UserProfileEntity, UserProfileDao, AppDatabase v5 |
 | ROLE-002 | P1 | Implement Client and Worker mode switching logic | âœ… Completed | Persistent switchActiveMode in ViewModel & Repository |
-| ROLE-003 | P1 | Implement Worker Verification & Activation access gate | âœ… Completed | WorkerVerificationStatusView + MainScreen gating |
+| ROLE-003 | P1 | Implement Worker Verification & Activation access gate | âœ… Completed | WorkerVerificationStatusView gated on isWorkerActivated, mounted from MainScreen (verified R15) |
 
 ---
 
@@ -281,7 +400,7 @@ Independent review programme defined after a repository assessment found the com
 
 | ID | Priority | Title | Status | Notes |
 |---|---|---|---|---|
-| SKILL-001 | P1 | Define Service Taxonomy Data Schema with 125 Skills | âœ… Completed | ServiceTaxonomyCatalog with 125 services across 5 hubs |
+| SKILL-001 | P1 | Define Service Taxonomy Data Schema with 125 Skills | âœ… Completed | 125 entries + queryable by category/family, asserted in CI (verified R15) |
 | SKILL-002 | P2 | Implement Related Skill Validation engine | âœ… Completed | validateWorkerSkills trade family cross-compatibility |
 | SKILL-003 | P2 | Implement Service Catalog UI selector for Worker onboarding | âœ… Completed | ServiceCatalogPickerModal multi-step Composable sheet |
 
@@ -348,7 +467,7 @@ Independent review programme defined after a repository assessment found the com
 | JOB-002 | P2 | Implement Recurring Schedule Configuration UI | âœ… Completed | JobTypeSelector with Daily/Weekly/Bi-Weekly/Monthly/Custom |
 | JOB-003 | P2 | Implement Recurring Contract Pricing Negotiation Workflow | âœ… Completed | Recurring proposal submit/accept/respond |
 | MARKET-001 | P1 | Implement Nearby Verified Worker Discovery | âœ… Completed | isActivated + kycStatus APPROVED filter in providers flow |
-| MARKET-002 | P1 | Implement Open Job Posting & Multi-Quote Bidding | âœ… Completed | JobQuoteEntity, submit/respond to quotes |
+| MARKET-002 | P1 | Implement Open Job Posting & Multi-Quote Bidding | DONE | JobQuoteEntity, submit/respond to quotes |
 | MARKET-003 | P1 | Implement Resident Quote Review & Worker Selection | âœ… Completed | QuoteComparisonSheet with accept/decline |
 
 ---
@@ -406,10 +525,10 @@ Independent review programme defined after a repository assessment found the com
 
 | ID | Priority | Title | Status | Notes |
 |---|---|---|---|---|
-| SEC-004 | P0 | Fix releaseEscrowToWorker Authorization Vulnerability | âœ… Completed | Added job ownership verification |
-| SEC-005 | P0 | Fix Firestore Rules KYC Path Mismatch | âœ… Completed | Updated isWorkerKycApproved helper |
+| SEC-004 | P0 | Fix releaseEscrowToWorker Authorization Vulnerability | âœ… Completed | Executed: owner-only + policy refusals + non-owner denied |
+| SEC-005 | P0 | Fix Firestore Rules KYC Path Mismatch | âœ… Completed | Gate was unreachable; now reads both fields, tested (#136) |
 | SEC-006 | P1 | Add Missing Firestore Rules for Collections | âœ… Completed | Rules for all collections |
-| SEC-007 | P0 | Remove Hardcoded Webhook Secret Fallback | âœ… Completed | Fail loudly if secret not set |
+| SEC-007 | P0 | Remove Hardcoded Webhook Secret Fallback | âœ… Completed | Executed: fails closed 503, no fallback, 8 tests |
 | SEC-008 | P1 | Add Storage Rules for Job Photos | âœ… Completed | Restrictive storage rules for job photos |
 | JOB-004 | P0 | Implement Job State Machine | âœ… Completed | JobStatus enum with transitions |
 | JOB-005 | P1 | Add Job Status Audit Trail | âœ… Completed | Audited transitions |
@@ -426,16 +545,16 @@ Independent review programme defined after a repository assessment found the com
 | RATE-001 | P1 | Implement Rating Entity and Persistence | âœ… Completed | RatingEntity, DAO |
 | RATE-002 | P1 | Implement Rating Submission UI | âœ… Completed | ViewModel methods, validation |
 | RATE-003 | P1 | Implement Rating Aggregation | âœ… Completed | Average calculation |
-| AUTH-001 | P0 | Implement Phone Authentication with OTP | âœ… Completed | Multi-step auth flow |
+| AUTH-001 | P0 | Implement Phone Authentication with OTP | âœ… DONE (verified) | OTP->real UID + session restore, both executed in CI (rem022.auth.mjs; RestoreSessionIdentitySecurityTest) |
 | AUTH-002 | P0 | Implement Session Persistence | âœ… Completed | DataStore session persistence |
 | AUTH-003 | P0 | Implement Logout Flow | âœ… Completed | Clears Firebase auth, Room data, DataStore |
 | AUTH-004 | P1 | Implement Account Deletion | âœ… Completed | Firebase user deletion, Firestore purge, Room wipe |
-| AUTH-005 | P1 | Implement Authentication Error Handling | âœ… Completed | Inline phone/OTP validation errors, retry button |
+| AUTH-005 | P1 | Implement Authentication Error Handling | DONE | Inline phone/OTP validation errors, retry button |
 | AUTH-006 | P1 | Implement Duplicate Account Handling | âœ… Completed | Phone uniqueness, existing account reuse |
 | AUTH-007 | P1 | Implement Role/Permission Enforcement | âœ… Completed | Worker mode gating, quote submission gating |
 | AUTH-008 | P1 | Implement Session/Device Security | âœ… Completed | Session timeout, device validation |
 | AUTH-009 | P1 | Implement Auth State Restoration | âœ… Completed | User profile, role mode, FCM token restoration |
-| AUTH-010 | P1 | Implement Authentication Tests | âœ… Completed | Auth flow unit tests |
+| AUTH-010 | P1 | Implement Authentication Tests | DONE | Auth flow unit tests |
 | AUTH-011 | P0 | Implement Google Sign-In Authentication | âœ… Completed | Google Sign-In via GoogleSignInHelper + Firebase Auth; completed 2026-09-09 in prd â€” row added during 2026-09-23 records sync (was missing from TASKS.md) |
 | DB-001 | P1 | Add Proper Room Migrations | âœ… Completed | Migration 11â†’12 |
 
@@ -622,10 +741,10 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 
 | Task | Priority | Reviewer | Task title | Depends on | Status |
 |---|---|---|---|---|---|
-| REM-001 | CRITICAL | R01 | Restore Android compilation | - | VERIFICATION_PENDING |
+| REM-001 | CRITICAL | R01 | Restore Android compilation | - | DONE — CI compiles the app and runs 779 declared tests on every push; five consecutive green android.yml runs at the time of writing |
 | REM-002 | CRITICAL | R03 | Restore the backend build | - | DONE |
 | REM-010 | CRITICAL | R07 | Close public Firestore reads | - | DONE |
-| REM-022 | CRITICAL | R06 | Make OTP produce a Firebase identity | REM-011; REM-002 | VERIFICATION_PENDING |
+| REM-022 | CRITICAL | R06 | Make OTP produce a Firebase identity | REM-011; REM-002 | DONE |
 | REM-026 | CRITICAL | R08 | Wire escrow release end-to-end | REM-002; REM-022 | IN_PROGRESS |
 | REM-027 | CRITICAL | R08 | Implement refunds | REM-002; REM-026 | IN_PROGRESS |
 | REM-028 | CRITICAL | R08 | Delete the fabricated payout stub | REM-026 | IN_PROGRESS |
@@ -633,60 +752,60 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-035 | CRITICAL | R10 | Add server push and escalation | REM-034; REM-023 | VERIFICATION_PENDING |
 | REM-041 | CRITICAL | R09 | Rewrite account erasure server-side | REM-022; REM-024 | DONE |
 | REM-064 | CRITICAL | R11 | Make the Android test suite executable | REM-001 | DONE |
-| REM-003 | HIGH | R01 | Split god classes and establish module boundaries | REM-001 | NOT_STARTED |
+| REM-003 | HIGH | R01 | Split god classes and establish module boundaries | REM-001 | IN_PROGRESS — criterion NOT met and now measured: 11 files over 800 lines (largest 4131), tracked in a debt register that fails on growth. Import-graph guard pins db → util → remote → repository → viewmodel → ui. No Gradle split (no JDK); navigation typing not assessed |
 | REM-005 | HIGH | R14 | Create a CI pipeline | REM-001; REM-002 | IN_PROGRESS |
-| REM-006 | HIGH | R14 | Make the build portable | - | VERIFICATION_PENDING |
+| REM-006 | HIGH | R14 | Make the build portable | - | DONE |
 | REM-007 | HIGH | R14 | Restore release signing and hardening | REM-001; REM-006 | IN_PROGRESS |
 | REM-011 | HIGH | R07 | Remove and rotate the committed SMS/OTP key | - | IN_PROGRESS |
-| REM-012 | HIGH | R07 | Remove duplicate SOS rules | REM-010 | VERIFICATION_PENDING |
+| REM-012 | HIGH | R07 | Remove duplicate SOS rules | REM-010 | DONE |
 | REM-013 | HIGH | R07 | Make notifications and transactions server-only | REM-010 | DONE |
 | REM-014 | HIGH | R07 | Bind Storage writes to stored job ownership | REM-010 | VERIFICATION_PENDING |
-| REM-015 | HIGH | R07 | Scope quote reads | REM-010 | VERIFICATION_PENDING |
-| REM-016 | HIGH | R07 | Fix app backup configuration | - | VERIFICATION_PENDING |
+| REM-015 | HIGH | R07 | Scope quote reads | REM-010 | DONE |
+| REM-016 | HIGH | R07 | Fix app backup configuration | - | DONE |
 | REM-017 | HIGH | R07 | Enforce App Check and rate limits | REM-011; REM-022 | IN_PROGRESS |
-| REM-023 | HIGH | R06 | Provision admin claims and gate the admin UI | REM-022 | IN_PROGRESS |
+| REM-023 | HIGH | R06 | Provision admin claims and gate the admin UI | REM-022 | DONE |
 | REM-024 | HIGH | R06 | Add re-authentication and token revocation | REM-022 | DONE |
 | REM-029 | HIGH | R08 | Make fees and totals server-authoritative | REM-002 | IN_PROGRESS |
 | REM-030 | HIGH | R08 | Enforce escrow state transitions server-side | REM-029 | IN_PROGRESS |
 | REM-031 | HIGH | R08 | Create a server-side ledger and settlement record | REM-026 | IN_PROGRESS |
 | REM-036 | HIGH | R10 | Harden the doorstep PIN | REM-022 | DONE |
-| REM-037 | HIGH | R09 | Preserve complaints when deleting an account | REM-041 | NOT_STARTED |
+| REM-037 | HIGH | R09 | Preserve complaints when deleting an account | REM-041 | DONE — disputes are redacted rather than purged, the purge list no longer deletes complaints against the departing account, and the legal copy says so; CI run 46923512933 green |
 | REM-042 | HIGH | R09 | Correct the privacy notice | REM-041; REM-044 | DONE |
 | REM-043 | HIGH | R09 | Implement retention and purge | REM-041 | DONE |
 | REM-046 | HIGH | R04 | Export the Room schema and test migrations | REM-001 | DONE |
-| REM-047 | HIGH | R04 | Move money to integer minor units | REM-046 | DONE |
+| REM-047 | HIGH | R04 | Move money to integer minor units | REM-046 | VERIFICATION_PENDING (31 Double money fields remain; UGX whole-shilling rounding holds) |
 | REM-051 | HIGH | R05 | Remove fabricated transcription fallback | - | DONE |
-| REM-054 | HIGH | R02 | Add saveable state and back handling | REM-001 | NOT_STARTED |
+| REM-054 | HIGH | R02 | Add saveable state and back handling | REM-001 | DONE — guarantor form and sign-in flow moved to rememberSaveable with a pure codec; sheets already dismissed on Back (verified, not changed); CI run 46917328190 compiled it and passed the 13 tests |
 | REM-055 | HIGH | R12 | Label all interactive controls | REM-001 | IN_PROGRESS |
 | REM-056 | HIGH | R12 | Fix typography and add localisation | REM-001 | IN_PROGRESS |
 | REM-059 | HIGH | R13 | Add crash, ANR and performance telemetry | REM-001; REM-007 | IN_PROGRESS |
 | REM-060 | HIGH | R13 | Implement offline replay | REM-001; REM-031 | IN_PROGRESS |
-| REM-065 | HIGH | R11 | Add coverage and critical-path E2E | REM-064 | IN_PROGRESS |
+| REM-065 | HIGH | R11 | Add coverage and critical-path E2E | REM-064 | IN_PROGRESS — backend coverage gate repaired (R15c-5); guards hardened + coverage quantified (R16, `TEST_GUARD_HARDENING_REPORT.md`): 98.47/90.49/98.12, floors 90/80/90 unchanged, 700/700, callable suite separate and pinned. Remaining: critical-path E2E and `lib/index.js` coverage. See `COVERAGE_ARCHITECTURE_REPORT.md`. |
 | REM-067 | HIGH | R15 | Replace unverifiable build claims | REM-001; REM-002 | DONE |
 | REM-068 | HIGH | R15 | Reconcile PRD status with evidence | REM-067 | DONE |
-| REM-004 | MEDIUM | R01 | Remove dead code and duplicate configuration | REM-001 | NOT_STARTED |
+| REM-004 | MEDIUM | R01 | Remove dead code and duplicate configuration | REM-001 | DONE — dead MoMo classes deleted, UI surfaces wired, one manifest; TEN unused dependencies pruned in three bisect steps (firebase-ai, credentials trio, retrofit cluster) and guarded by check_unused_dependencies.mjs (75 guards, selftest both directions) |
 | REM-008 | MEDIUM | R14 | Remediate vulnerable and mismatched dependencies | REM-002 | IN_PROGRESS |
 | REM-009 | MEDIUM | R03 | Add predeploy, staging and rollback | REM-002; REM-005 | IN_PROGRESS |
 | REM-018 | MEDIUM | R07 | Persist abuse reports for moderators | REM-010; REM-023 | DONE |
 | REM-019 | MEDIUM | R07 | Add Firestore and Storage rules tests | REM-010; REM-012; REM-013; REM-014; REM-015; REM-018 | DONE |
 | REM-020 | MEDIUM | R07 | Harden the release APK | REM-001 | DONE |
-| REM-021 | MEDIUM | R03 | Authenticate and throttle the MoMo webhook | REM-002; REM-011 | VERIFICATION_PENDING |
+| REM-021 | MEDIUM | R03 | Authenticate and throttle the MoMo webhook | REM-002; REM-011 | DONE |
 | REM-025 | MEDIUM | R06 | Link phone and Google identities | REM-022 | IN_PROGRESS |
 | REM-032 | MEDIUM | R08 | Add reconciliation and stuck-escrow alerting | REM-031 | IN_PROGRESS |
 | REM-033 | MEDIUM | R05 | Remove or implement non-functional payment channels | REM-026 | DONE |
-| REM-038 | MEDIUM | R10 | Add SOS throttling, dedup and admin audit | REM-034; REM-023 | NOT_STARTED |
+| REM-038 | MEDIUM | R10 | Add SOS throttling, dedup and admin audit | REM-034; REM-023 | VERIFICATION_PENDING — 3/hr throttle + 10-min dedup + append-only `admin_audit` per admin action; 7/7 mutants killed, 642 backend tests, 97 rules tests; rules test written but not executed (no emulator here), nothing deployed |
 | REM-039 | MEDIUM | R10 | Strengthen guarantor and identity checks | - | DONE |
-| REM-040 | MEDIUM | R10 | Make admin escalation reachable | REM-023; REM-035 | NOT_STARTED |
+| REM-040 | MEDIUM | R10 | Make admin escalation reachable | REM-023; REM-035 | VERIFICATION_PENDING |
 | REM-044 | MEDIUM | R09 | Add consent records, processor disclosure and DSAR workflow | - | DONE |
 | REM-045 | MEDIUM | R09 | Minimise and mask NIN data | REM-041 | DONE |
 | REM-048 | MEDIUM | R04 | Remove destructive fallback and define dual-write conflict rules | REM-046 | DONE |
-| REM-049 | MEDIUM | R04 | Bound and index list reads | - | DONE |
+| REM-049 | MEDIUM | R04 | Bound and index list reads | - | VERIFICATION_PENDING (all reads bounded + guarded; p95 never measured) |
 | REM-050 | MEDIUM | R04 | Fix chat dual-store ordering | REM-046 | DONE |
 | REM-052 | MEDIUM | R05 | Scope integration coroutines | REM-001 | DONE |
 | REM-053 | MEDIUM | R05 | Add provider contract tests and a real Maps key | REM-005 | IN_PROGRESS |
 | REM-057 | MEDIUM | R12 | Standardise money and error presentation | REM-056 | IN_PROGRESS |
 | REM-058 | MEDIUM | R12 | Add UI test hooks and screenshot tests | REM-001; REM-005 | IN_PROGRESS |
-| REM-061 | MEDIUM | R13 | Replace polling with push where possible | REM-035 | NOT_STARTED |
+| REM-061 | MEDIUM | R13 | Replace polling with push where possible | REM-035 | VERIFICATION_PENDING — settlement push from both the callable and the MTN webhook; poll stays as a bounded fallback (8×5s, clamped) and stops on a push; 5/5 mutants killed, 652 backend tests; the Kotlin is uncompiled (no JDK) and latency/battery is unmeasured |
 | REM-062 | MEDIUM | R13 | Reduce APK and asset size | REM-020 | IN_PROGRESS |
 | REM-063 | MEDIUM | R13 | Add retries, circuit breaking and SLOs | REM-059 | IN_PROGRESS |
 | REM-066 | MEDIUM | R11 | Make verification evidence reproducible | REM-005 | IN_PROGRESS |
@@ -694,7 +813,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-070 | MEDIUM | R15 | Assign requirement IDs and build a trace matrix | - | DONE |
 | REM-071 | MEDIUM | R15 | Correct README capability claims | REM-033; REM-023 | DONE |
 | REM-072 | MEDIUM | R15 | Define document precedence | - | DONE |
-| REM-073 | LOW | R02 | Remove unnecessary CALL_PHONE permission | REM-001 | NOT_STARTED |
+| REM-073 | LOW | R02 | Remove unnecessary CALL_PHONE permission | REM-001 | DONE — permission and its now-moot telephony feature removed, dialling added through ACTION_DIAL with a pure validator; CI run 46913900755 compiled it and passed the 13 tests |
 
 **Counts:** 73 tasks — 11 CRITICAL, 31 HIGH, 30 MEDIUM, 1 LOW. Source finding `MR-0NN` maps 1:1 to `REM-0NN`.
 

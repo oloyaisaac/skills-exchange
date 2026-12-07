@@ -47,7 +47,11 @@ class MapsGroundingContractTest {
         )
     )
 
-    /** Drops `//`, `/* ... */` and KDoc lines so documentation may still mention the old key. */
+    /**
+     * Drops line comments, block comments and KDoc lines so documentation may still mention the
+     * old key. Spelled without the delimiters on purpose: Kotlin nests block comments, so writing
+     * them out here would open one inside this KDoc and swallow the rest of it.
+     */
     private fun codeOnly(source: String): String = source.lines()
         .filterNot { line ->
             val trimmed = line.trim()

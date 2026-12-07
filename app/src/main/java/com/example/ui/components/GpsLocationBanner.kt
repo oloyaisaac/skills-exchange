@@ -158,7 +158,7 @@ fun GpsLocationBanner(
                             gpsState.errorMessage != null -> "Select district or retry"
                             else -> "Auto-match specialists near your street"
                         },
-                        fontSize = 9.sp,
+                        fontSize = 10.sp,
                         color = Slate600,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis

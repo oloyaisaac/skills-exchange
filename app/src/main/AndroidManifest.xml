@@ -9,16 +9,29 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!--
+      REM-073: `CALL_PHONE` is deliberately absent.
+
+      It is a dangerous permission that grants the ability to place a call without the user seeing
+      the dialler, and nothing in this app needs that: the SOS flow raises an alert to the safety desk
+      (`triggerSosAlert` -> `raiseSos`) and never dials anyone. The permission was declared anyway,
+      which on a marketplace app is a store-review question with no good answer ("what do you place
+      calls for?") and an unnecessary grant on every install.
+
+      R14-P2-02 had already stopped it from implying telephony hardware, which fixed the *listing*
+      consequence without touching the *permission*. This removes the permission itself.
+
+      The `<uses-feature android.hardware.telephony required="false"/>` line went with it, because it
+      existed only to counteract the feature that `CALL_PHONE` implies. With no declaration there is
+      nothing to counteract, and a `required="false"` feature changes nothing on its own, but leaving
+      it would suggest this app uses telephony, which is the impression REM-073 exists to remove.
+
+      If an in-app "Call" affordance is added later, it must use `Intent.ACTION_DIAL`, which needs no
+      permission at all: it opens the dialler pre-filled and leaves the call button to the user.
+    -->
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
-    <!--
-      R14-P2-02: `CALL_PHONE` implies telephony hardware, which would have excluded ChromeOS and any
-      tablet without a radio from the store listing. Dialling is one affordance among the safety
-      actions, not a requirement to run the app.
-    -->
-    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -48,7 +61,14 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.MyApplication">
+            <!--
+              MATCH-011: singleTop so a notification tapped while the app is open reuses this Activity
+              and arrives at onNewIntent. With the default launch mode a second Activity is stacked on
+              top, onCreate runs again and the offer Intent is handled twice, which for an offer with a
+              25 second window means the countdown restarts from a stale read.
+            -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

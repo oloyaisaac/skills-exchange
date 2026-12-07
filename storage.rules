@@ -12,7 +12,12 @@ service firebase.storage {
     }
 
     function isAdmin() {
-      return isAuthenticated() && request.auth.token.admin == true;
+      // `.get()` with a default, NOT `request.auth.token.admin`. Dot access on a token that has no
+      // `admin` claim raises "Property admin is undefined on object", and an erroring subexpression
+      // denies the whole rule. Most call sites here evaluate `isAdmin()` FIRST (`isAdmin() || (...)`),
+      // so the erroring form would deny ordinary owners their own uploads rather than falling
+      // through to the owner branch. Same defect and same fix as `firestore.rules`.
+      return isAuthenticated() && request.auth.token.get('admin', false) == true;
     }
 
     // REM-014: job-photo authorization is derived from the Firestore job document, never from
@@ -50,9 +55,20 @@ service firebase.storage {
       );
     }
 
+    // F-6.6: qualification certificates are VERIFICATION EVIDENCE once submitted, so an existing
+    // object may not be replaced. A blanket `allow write` let an owner overwrite an approved
+    // certificate with different bytes after review, which makes the approval describe a file that
+    // no longer exists -- the same reason `jobs/{jobId}` evidence below denies `update`.
+    //
+    // Creating a new object stays open to the owner: the client names every upload
+    // `certificate_<millis>.jpg` / `video_<millis>`, so re-submitting after "changes required" is a
+    // CREATE of a fresh path, not an overwrite. Paths are therefore append-only; only an admin, who
+    // is correcting a review, may replace or remove one.
     match /users/{userId}/certificates/{allPaths=**} {
       allow read: if isOwner(userId) || isAdmin();
-      allow write: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) || isAdmin();
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
     }
 
     match /users/{userId}/verification/{allPaths=**} {
