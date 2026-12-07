@@ -614,6 +614,9 @@ jobs:
       # `overflow`, so "National ID & Verification" rendered as "National ID &".
       - run: node scripts/check_text_overflow.mjs --selftest
       - run: node scripts/check_text_overflow.mjs
+      # T47 / OBS-005: the drawer footer said "v2.4.0" while version.properties said 1.0.0.
+      - run: node scripts/check_version_display.mjs --selftest
+      - run: node scripts/check_version_display.mjs
       # T48: a dark theme cannot apply to a screen that hardcodes a white surface. 92 such
       # declarations were found across 16 UI files, including every ModalBottomSheet in the app.
       - run: node scripts/check_hardcoded_surfaces.mjs --selftest

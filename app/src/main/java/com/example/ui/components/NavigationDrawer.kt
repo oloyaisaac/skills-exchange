@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.util.DistrictVocabulary
 import coil.compose.rememberAsyncImagePainter
 import com.example.R
@@ -663,7 +664,12 @@ fun AppNavigationDrawer(
                     }
 
                     Text(
-                        text = "Skills Exchange App v2.4.0 • Hyperlocal Network",
+                        // T47 / OBS-005: this footer read "v2.4.0" while `version.properties` --
+                        // the repository's single source of truth for the shipped version -- said
+                        // 1.0.0. A bug report anchored to a version the build never produced is
+                        // untraceable, and the owner's screenshot is now evidence of a version that
+                        // does not exist. Read the version the build actually stamped in.
+                        text = "Skills Exchange App v${BuildConfig.VERSION_NAME} • Hyperlocal Network",
                         fontSize = 10.sp,
                         color = Slate500,
                         modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
