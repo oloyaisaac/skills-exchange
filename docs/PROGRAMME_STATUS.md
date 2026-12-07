@@ -150,7 +150,20 @@ journey directories (`docs-ui-ux-audit/01-launch-and-auth` … `08-errors-and-ed
 as they were, and four genuinely empty placeholders were deleted.
 
 After `aa5369c`: 691 of the 732 shared paths are byte-identical, `main` is an ancestor of this branch,
-and the PR is `MERGEABLE`. The guard suite read 78 pass / 1 fail on the merged tree, the same as before
+and the PR is `MERGEABLE`.
+
+**PR #187 was merged into `main` on 2026-12-07** as merge commit `fd5f93b`, after CI went 11 of 11
+green on `08fbe94`. `main`'s tree is byte-identical to this branch, so nothing on the branch is now
+unmerged. Two defects had to be fixed to get there, and both were found by the handler suite running
+against a real Firestore emulator for the first time:
+
+1. `completeAuditReconciliation` compared the reconciliation evidence with `!==`. `failedAt` is a
+   Firestore Timestamp, and two reads of one document yield two distinct objects holding the same
+   instant, so every completion failed with `failed-precondition` -- including the first legitimate one.
+   `sameEvidenceValue` now compares by value, and `reconciliationEvidence.test.mjs` drives it directly.
+2. The handler test's marker fixture omitted `targetUid`, which the real writer stores, so the audit
+   row could not be attributed and the write was rejected. The fixture was wrong, not the handler; it
+   now carries `targetUid`, and the test asserts the audit row names the operator and the worker. The guard suite read 78 pass / 1 fail on the merged tree, the same as before
 the merge, so the merge cost nothing that was passing.
 
 One trap worth recording: `git checkout --ours` does **not** leave a clean file on an add/add conflict --
