@@ -1,4 +1,3 @@
-import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import androidx.compose.foundation.background
@@ -33,6 +32,7 @@ import com.example.util.LocationHelper
 import com.example.util.GoogleSignInHelper
 import com.example.util.ProfileValidators
 import com.example.ui.theme.*
+import androidx.compose.material3.MaterialTheme
 
 /**
  * AUTH-001: Phone Authentication with OTP

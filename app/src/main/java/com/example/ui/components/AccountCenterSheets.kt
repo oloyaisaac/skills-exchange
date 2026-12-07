@@ -1,4 +1,3 @@
-import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
@@ -40,6 +39,7 @@ import com.example.data.db.WorkerKycEntity
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.util.CurrencyRegion
+import androidx.compose.material3.MaterialTheme
 
 /**
  * AUDIT FIXES (H3/H4/H7/M1): Real destinations for the "Account & Services" drawer items.

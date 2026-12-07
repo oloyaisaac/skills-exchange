@@ -1,4 +1,3 @@
-import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
@@ -43,6 +42,7 @@ import com.example.util.CurrencyRegion
 import com.example.util.DialIntent
 import com.example.util.ProfileValidators
 import com.example.util.SecureScreen
+import androidx.compose.material3.MaterialTheme
 
 // Brand colors
 val MtnYellow = Color(0xFFFFCC00)

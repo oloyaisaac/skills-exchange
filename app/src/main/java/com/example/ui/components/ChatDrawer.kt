@@ -1,4 +1,3 @@
-import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import androidx.compose.foundation.background
@@ -22,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.db.ChatMessageEntity
 import com.example.data.db.JobPostEntity
 import com.example.ui.theme.*
+import androidx.compose.material3.MaterialTheme
 
 // Phone number masking helper
 fun maskPhoneNumbersInChat(text: String): String {

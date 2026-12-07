@@ -614,6 +614,10 @@ jobs:
       # declarations were found across 16 UI files, including every ModalBottomSheet in the app.
       - run: node scripts/check_hardcoded_surfaces.mjs --selftest
       - run: node scripts/check_hardcoded_surfaces.mjs
+      # 16 Kotlin files once began with an `import` above `package`, so an entire app failed to
+      # compile while 75 guards passed. Compiler errors surface in CI only; this makes them local.
+      - run: node scripts/check_kotlin_file_shape.mjs --selftest
+      - run: node scripts/check_kotlin_file_shape.mjs
       # AUDIT-R30: the deploy runbook must describe the deploy that exists, credential included.
       - run: node scripts/check_deploy_runbook.mjs --selftest
       - run: node scripts/check_deploy_runbook.mjs

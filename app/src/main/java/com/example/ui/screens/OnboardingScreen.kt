@@ -1,4 +1,3 @@
-import androidx.compose.material3.MaterialTheme
 package com.example.ui.screens
 
 import android.util.Log
@@ -47,6 +46,7 @@ import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.util.CrashSafeReporting
 import com.example.util.GoogleSignInHelper
 import com.example.util.LocationHelper
+import androidx.compose.material3.MaterialTheme
 
 /**
  * Device-debug log tag for the onboarding authentication hand-off.

@@ -1,4 +1,3 @@
-import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import android.net.Uri
@@ -46,6 +45,7 @@ import com.example.ui.viewmodel.PrivacyConsentState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.util.GuarantorDraft
 import com.example.util.SecureScreen
+import androidx.compose.material3.MaterialTheme
 
 /**
  * R06-P2-01 / R06-P2-02 / R06-P2-05: the account-deletion dialog.

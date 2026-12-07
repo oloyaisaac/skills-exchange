@@ -1,4 +1,3 @@
-import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import androidx.compose.foundation.background
@@ -29,6 +28,7 @@ import com.example.data.remote.MapsGroundingResult
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
 import com.example.util.ExternalLinks
+import androidx.compose.material3.MaterialTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -1,4 +1,3 @@
-import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import androidx.compose.foundation.background
@@ -25,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.db.ServiceTaxonomyCatalog
 import com.example.data.db.ServiceTaxonomyItem
 import com.example.ui.theme.*
+import androidx.compose.material3.MaterialTheme
 
 /**
  * SKILL-003: 125-Service Catalog UI Selector for Worker Onboarding & Profile Editing

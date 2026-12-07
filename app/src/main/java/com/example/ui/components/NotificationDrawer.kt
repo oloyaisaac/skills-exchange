@@ -1,4 +1,3 @@
-import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import com.example.BuildConfig
@@ -28,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.db.NotificationEntity
 import com.example.ui.theme.*
 import com.example.util.SystemNotificationHelper
+import androidx.compose.material3.MaterialTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

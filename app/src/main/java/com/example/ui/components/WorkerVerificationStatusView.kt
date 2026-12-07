@@ -1,4 +1,3 @@
-import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import androidx.compose.foundation.background
@@ -23,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.db.UserProfileEntity
 import com.example.ui.theme.*
+import androidx.compose.material3.MaterialTheme
 
 /**
  * ROLE-003, KYC-006 & TRAIN-003: Worker Verification & Activation Gate Screen
