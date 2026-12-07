@@ -307,7 +307,7 @@ import {
 } from "./messaging/notificationPolicy";
 import { costLimitsFromEnv } from "./messaging/deliveryTracking";
 import { canContact, incrementMonthSpend, readDeliveryFunnel, sendOne } from "./messaging/service";
-import { buildPending, decideDispatch, pendingId, type PendingSms } from "./messaging/queue";
+import { buildPending, decideDispatch, isStillPending, pendingId, type PendingSms } from "./messaging/queue";
 import {
   REFERENCE_INDEX_COLLECTION,
   buildIssuedReference,
@@ -5814,6 +5814,14 @@ export const sendPendingSms = functions
 
     for (const doc of due.docs) {
       const pending = { id: doc.id, ...doc.data() } as PendingSms;
+
+      // Two sweeps can overlap (a slow run plus the next minute's tick), and the query result is a
+      // snapshot taken before either wrote. So a row that another sweep already decided is skipped here
+      // rather than re-decided -- otherwise the same worker could get the same SMS twice from one queue
+      // row, which is the duplicate the queue exists to prevent.
+      if (!isStillPending(pending)) {
+        continue;
+      }
 
       const jobSnapshot = await db.collection("jobs").doc(pending.jobId).get();
       if (!jobSnapshot.exists) {
