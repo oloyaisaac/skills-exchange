@@ -983,6 +983,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * widens its search after a decline), so "the newest attempt" is the only sensible reading of a
      * link that does not name one — and an older attempt would show a deadline that has already passed.
      */
+    /** Clear a deep-link refusal once the worker has acknowledged it. */
+    fun dismissOpportunityLinkMessage() {
+        opportunityLinkMessage.value = null
+    }
+
     fun loadLatestOpportunityForJob(jobId: String, serviceLabel: String) {
         viewModelScope.launch {
             val latest = firebaseService.latestAttemptNumberForJob(jobId)

@@ -153,4 +153,8 @@
     <string name="opportunity_declined">Umekataa kazi hii</string>
     <string name="opportunity_accept">Kubali</string>
     <string name="opportunity_decline">Kataa</string>
+    <string name="opportunity_link_not_eligible">Tangazo hili la kazi halikutumwa kwa akaunti yako. Tafuta kazi karibu nawe kwenye orodha.</string>
+    <string name="opportunity_link_job_closed">Kazi hiyo haipatikani tena. Hizi ni nyingine karibu nawe.</string>
+    <string name="opportunity_link_invalid">Kiungo hiki kimekwisha muda au si sahihi. Fungua programu kuona kazi karibu nawe.</string>
+    <string name="opportunity_link_dismiss">Ondoa</string>
 </resources>
