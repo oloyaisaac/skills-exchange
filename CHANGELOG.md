@@ -1,5 +1,24 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-009] PR #188 was merged; the nine follow-up commits get their own PR, and the live-send approval sheet is written
+
+`#188` was merged into `main` at `91e68ad`. Nine commits already on the branch were therefore **not** in
+`main`, so they are now **PR #189**. Worth recording plainly: the PR head had been stale for six commits
+and nothing in the workflow noticed — a branch can be green, pushed, and invisible.
+
+- **`docs/qa/PRODUCTION_SMS_TEST_PLAN.md`** — the approval sheet for the one live send, so the test is one
+  word away instead of one round of design away. Every figure is measured from the code, not estimated:
+  the message is **123 characters, GSM-7, 1 segment, UGX 25**, passes `smsWordingViolations`, and contains
+  no client name, address, landmark, phone or ID. It also states what the test does *not* prove — a green
+  result is the first evidence, not the last.
+- **`TASKS.md` and `prd.json` corrected.** `prd.json` still said "nothing committed, pushed or deployed" and
+  quoted 1095 tests; it now records the real evidence and the seven defects. The outstanding list is
+  reordered into the sequence that actually unblocks each other, with the four account actions named as
+  the blockers they are.
+- **`DOCUMENT_MAP.md`** registers the new sheet (86 documents).
+
+No code changed. Pure-core **1188**, callables **85**, rules **134**, guards **84/85**.
+
 
 ### [2026-11-24] [MSG-007] The SMS deep link could not be opened, by construction
 
