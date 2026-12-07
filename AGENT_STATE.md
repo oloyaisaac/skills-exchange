@@ -1,3 +1,24 @@
+## 2026-11-24 (MSG-007) - the SMS deep link could not be opened, by construction
+
+Following a job alert end to end found that **no SMS link could ever have resolved**. The reference is a
+truncated one-way HMAC, and `resolveOpportunityLink` required a `jobId` the link never carries — so the
+endpoint could only answer "not found", for real links as well as forged ones. Nothing in the app
+registered `/j/` either.
+
+Fixed without putting a job id in the URL: the sender writes `opportunity_refs/{reference}` when it
+issues a link, the resolver reads it and re-derives the HMAC, and the client gained an `ACTION_VIEW`
+intent filter plus a parser. Three distinct refusals replace one "not found". The index also makes
+revocation possible on job close.
+
+**Evidence:** pure-core **1188/1188**, callables **85/85**, rules **134** declared, guards 84/85 (Gradle
+only). The Kotlin half is **unverified locally** — no JDK — so CI's `Compile and unit tests` is its first
+real evidence; do not treat it as done until that is green.
+
+**Sixth face of the same defect.** MSG-002→004: *documented, never called*. MSG-005: *called, effect
+never written*. MSG-007: *called, and the input it needs is not the input it is given*. All three are
+invisible to a diff and to a green suite, and all three surface the moment somebody follows the feature
+from the user's side instead of the code's.
+
 ## 2026-11-24 (MSG-005) - the delivery monitor was structurally blind
 
 `getSmsMessagingOverview` reports `todayDelivered` / `todayFailed` from `sms_cost_daily/{day}`, and
@@ -32,7 +53,7 @@ secret helper whose fallback made it read `process.env` by accident — a workin
 a hardcoded empty string. Fixed, with a constructibility test.
 
 **Evidence:** pure-core **1158/1158**, callables **85/85**, guards 84/85 (Gradle only), A-gate
-**98.24 / 90.27 / 98.51**, compiled tree 7,071 of 19,581 (36.1 %).
+**98.24 / 90.27 / 98.51**, compiled tree 7,121 of 19,705 (36.1 %).
 
 **Pattern across MSG-002 → MSG-004:** all four defects were *the same defect* — a feature whose
 implementation exists, whose documentation describes it as done, and whose call site was never connected.
@@ -82,7 +103,7 @@ which is the only place the 10 new rules tests actually execute (132 declared / 
 
 **One CI-only failure was found and fixed (`ea4e6ee`).** `report_coverage_transparency --check-docs`
 compares quoted coverage figures against a live count, so the +540 lines added to `lib/index.js`
-invalidated five documents at once (6,038 → 7,071 of 16,036 → 19,581; 37.7 % → 36.1 %). The guard passed
+invalidated five documents at once (6,038 → 7,121 of 16,036 → 19,705; 37.7 % → 36.1 %). The guard passed
 locally because it only fails with the built artifact present — reproduced with `--check-docs` in
 `functions/`. Lesson: a guard passing in the sweep is not evidence when its CI invocation passes an
 extra flag.
@@ -337,7 +358,7 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
 - **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
   measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
   **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
-  is 7,071 of 19,581 compiled lines (36.1 %), so the gate's number is a statement about the pure
+  is 7,121 of 19,705 compiled lines (36.1 %), so the gate's number is a statement about the pure
   cores, never about the backend. The assignment brief transposed branch and function; the header is
   `line % | branch % | funcs %`.
 

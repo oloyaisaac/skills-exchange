@@ -293,9 +293,17 @@ does not invalidate every link already in an inbox.
 | Property | Why |
 | --- | --- |
 | Opaque | Reveals neither the job nor the worker; a forwarded SMS is not a job leak |
-| Verifiable | Two HMACs to check — today and yesterday, so a 23:59 message works at 00:01 |
-| Day-scoped | A 48-hour window. An SMS link is not a permanent bearer credential |
-| Not sufficient alone | `resolveOpportunityLink` requires authentication **and** checks the worker was in a contacted group |
+| **Resolvable** | `opportunity_refs/{reference}` records the `(jobId, uid, day)` the link was issued for. Without it the URL is checkable but unopenable — see below |
+| Verifiable | The stored row is re-derived and compared, so a hand-written row cannot mint access |
+| Day-scoped | The row carries the issue day. An SMS link is not a permanent bearer credential |
+| Revocable | Deleting the row when a job closes ends the link before its window would have |
+| Not sufficient alone | `resolveOpportunityLink` requires authentication **and** that the caller is the worker the row names |
+
+**This section described an unopenable link for a round.** The reference is a truncated HMAC, so nothing
+can be recovered from it; the resolver originally demanded a `jobId` the SMS never carried, and no app
+route existed for `/j/` either. Found by following the link rather than by reading the code that built
+it. The index is what makes the URL both opaque and usable, and it is written by
+`issueOpportunityLink` — a link cannot be obtained without its row.
 
 The resolver's refusals are distinct on purpose: `not-found` for a forged or expired reference (never
 `permission-denied`, which would confirm the job exists), `job_closed` for a job that died, and

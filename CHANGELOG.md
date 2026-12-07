@@ -1,6 +1,36 @@
 # CHANGELOG.md — Skills Exchange Development History
 
 
+### [2026-11-24] [MSG-007] The SMS deep link could not be opened, by construction
+
+Every job alert carries `https://skills-exchange.app/j/{reference}`. Following it end to end found that
+**no such link could ever have resolved**:
+
+- The reference is `base64url(HMAC(secret, jobId:uid:day))[:16]` — one-way, by design, so the URL leaks
+  neither the job nor the worker.
+- `resolveOpportunityLink` required **both** `reference` and `jobId` from the caller.
+- The SMS carries only the reference, and nothing in the app registered `/j/` at all.
+
+So the resolver demanded a value the link never contained, and even a worker who typed the job id in by
+hand would have had to guess it. This is the fifth instance of the same class of defect — a feature that
+looks complete from every angle except the one where it is used.
+
+**Fixed, without putting a job id in the URL.** The sender now writes `opportunity_refs/{reference} ->
+{jobId, uid, day}` when it issues a link, and the resolver looks the row up and re-derives the HMAC from
+it. The HMAC stops being the lookup mechanism and becomes what it should have been — proof that *we*
+issued this reference for this pair — so a tampered or hand-written index row cannot mint access. The
+index also makes revocation possible: delete the row when a job closes.
+
+**Client side, now real.** An `ACTION_VIEW` intent filter for `https://skills-exchange.app/j/`, a parser
+(`OpportunityLink`) that reads the reference out of the link, the callable registered in
+`CallableContracts` (the app's own bidirectional callable test enforces this), and three distinct
+refusals — `not_eligible`, `job_closed`, `invalid` — because they mean different things to a worker and
+"not found" is true and useless.
+
+**18 backend tests + 9 Kotlin tests.** Pure-core **1188**, rules **134**, callables **85**. Note that the
+Kotlin half could not be compiled here — no JDK in this environment — so CI's `Compile and unit tests`
+is the first real evidence for it.
+
 ### [2026-11-24] [MSG-006] Recording the client gap instead of guessing at it
 
 Three things this round, none of them a feature:

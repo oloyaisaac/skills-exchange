@@ -873,6 +873,13 @@ service cloud.firestore {
     match /sms_pending/{pendingId} {
       allow read, write: if false;
     }
+    // Issued deep-link references. Server-only, and not merely for tidiness: a client that could read
+    // this collection could enumerate every live link and every job they name, which is exactly what
+    // making the URL opaque was meant to prevent. `resolveOpportunityLink` is the only reader, and it
+    // is a callable, so it runs with admin rights and bypasses this rule legitimately.
+    match /opportunity_refs/{reference} {
+      allow read, write: if false;
+    }
     // A worker may read their own notification preferences (the settings screen does), but only the
     // server writes them, so consent is recorded by the path that has the audit trail.
     match /users/{uid}/notification_prefs/{docId} {

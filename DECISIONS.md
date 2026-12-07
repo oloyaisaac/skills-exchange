@@ -1,3 +1,23 @@
+### D-2026-11-24-33 - An opaque reference needs an index, or it is not a link
+
+The first design made the SMS URL `.../j/{HMAC(jobId:uid:day)[:16]}` and called it done, because the
+reference is verifiable and reveals nothing. Both true, and both beside the point: **it cannot be
+resolved.** Verification needs the inputs, the inputs are not in the URL, and a truncated HMAC cannot be
+inverted. The endpoint could only ever answer "not found" — for real links, not just forged ones.
+
+The corrected design keeps the URL exactly as opaque and adds `opportunity_refs/{reference}` with the
+`(jobId, uid, day)` it was issued for. Resolution is a read plus a re-derivation; the HMAC moves from
+being the lookup key to being the **proof that the index row is ours**. That second gate is not
+decoration: without it, anything able to write an index row — a compromised rule, a bad migration —
+could mint a working link for any job.
+
+The index also fixes revocation. A day-scoped reference was supposed to bound a link's life, but a job
+that dies in ten minutes leaves the link alive for the rest of its window. Deleting the row when the job
+closes ends it immediately, which is the behaviour "stop when jobs die" actually implies.
+
+The lesson worth keeping: **a checkable value is not a resolvable one**, and the difference is invisible
+until somebody opens the link.
+
 ### D-2026-11-24-32 - A delivery ledger folds transitions, not statuses
 
 The day ledger had two counters, `delivered` and `failed`, and nothing ever incremented them. The

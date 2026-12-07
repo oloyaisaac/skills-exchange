@@ -1548,6 +1548,29 @@ test("the pending-SMS queue is not client-readable or writable", async () => {
   await assertFails(deleteDoc(doc(as(WORKER, {}), "sms_pending", "pending_jobalert_job_1_worker_uid_1")));
 });
 
+test("issued deep-link references are closed to every client, including an admin", async () => {
+  // The reference index is the map from an opaque link back to its job and worker. If a client could
+  // read it, the opacity of the URL would be decorative: enumerate this collection and you have every
+  // live link plus the posting it names. Admin included -- the admin view is a callable that projects
+  // what it wants, so there is no legitimate read of the raw row from a device.
+  await seed("opportunity_refs", "opportunity_refs", "Er5JcMinPDsR5lY2", {
+    reference: "Er5JcMinPDsR5lY2",
+    jobId: "job_1",
+    uid: WORKER,
+    day: "2026-11-24",
+    createdAt: Date.now(),
+  });
+  await assertFails(getDoc(doc(as(WORKER, {}), "opportunity_refs", "Er5JcMinPDsR5lY2")));
+  await assertFails(getDoc(doc(as(ADMIN, adminAuth()), "opportunity_refs", "Er5JcMinPDsR5lY2")));
+  await assertFails(
+    setDoc(doc(as(WORKER, {}), "opportunity_refs", "AAAAAAAAAAAAAAAA"), {
+      jobId: "job_someone_else",
+      uid: WORKER,
+    })
+  );
+  await assertFails(deleteDoc(doc(as(WORKER, {}), "opportunity_refs", "Er5JcMinPDsR5lY2")));
+});
+
 test("a worker can read their own notification preferences", async () => {
   await seed(
     "users/" + WORKER + "/notification_prefs",

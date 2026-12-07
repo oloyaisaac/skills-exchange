@@ -309,7 +309,11 @@ import { costLimitsFromEnv } from "./messaging/deliveryTracking";
 import { canContact, incrementMonthSpend, readDeliveryFunnel, sendOne } from "./messaging/service";
 import { buildPending, decideDispatch, pendingId, type PendingSms } from "./messaging/queue";
 import {
+  REFERENCE_INDEX_COLLECTION,
+  buildIssuedReference,
   buildReference,
+  checkIssuedReference,
+  isWellFormedReference,
   checkReference,
   referenceDay,
   REFERENCE_SECRET_ENV,
@@ -5961,17 +5965,19 @@ export const resolveOpportunityLink = functions.runWith(providerCallable({ secre
     }
 
     const reference = (data ?? {}).reference;
-    const jobId = String((data ?? {}).jobId ?? "").trim();
-    if (jobId.length === 0 || !/^[A-Za-z0-9_-]{1,128}$/.test(jobId)) {
-      throw new functions.https.HttpsError("invalid-argument", "Missing job reference.");
-    }
 
-    const check = checkReference({
+    // The reference is the ONLY input. An earlier version also required a `jobId`, which the link
+    // never carries -- a truncated HMAC cannot be inverted -- so every real link failed. The job is now
+    // read from the index that was written when the link was issued, and the HMAC is checked against
+    // that row rather than against a value the caller supplied.
+    const issued = isWellFormedReference(reference)
+      ? ((await db.collection(REFERENCE_INDEX_COLLECTION).doc(String(reference)).get()).data() ?? null)
+      : null;
+
+    const check = checkIssuedReference({
       secret: process.env[REFERENCE_SECRET_ENV] || secretOrEnv(ugatextWebhookSecret, "UGATEXT_WEBHOOK_SECRET"),
       reference,
-      jobId,
-      uid: context.auth.uid,
-      now: Date.now(),
+      issued: issued as any,
     });
 
     if (!check.ok) {
@@ -5979,6 +5985,14 @@ export const resolveOpportunityLink = functions.runWith(providerCallable({ secre
       // attacker probe the HMAC. Both are `not-found`, not `permission-denied`: a forged link should
       // not confirm that the job exists.
       throw new functions.https.HttpsError("not-found", "That link is no longer valid.");
+    }
+
+    const jobId = String((issued as any).jobId);
+    // The reference was issued FOR one worker. Checking it against the *authenticated* uid and not the
+    // stored one is what makes a forwarded SMS harmless: possession of the link is not entitlement to
+    // the job, and this is the line where that is enforced rather than assumed.
+    if (String((issued as any).uid) !== context.auth.uid) {
+      return { status: "not_eligible" as const };
     }
 
     const jobSnapshot = await db.collection("jobs").doc(jobId).get();
@@ -7966,7 +7980,9 @@ async function sendJobAlertFallbackSms(input: {
       continue;
     }
 
-    const link = buildOpportunityLink(input.jobId, uid);
+    // Indexed before the link is embedded in a body. A reference with no row would still look like a
+    // working link to the worker and fail only when tapped -- one round trip, one browser, one dead end.
+    const link = await issueOpportunityLink(input.jobId, uid);
     const body = buildOpportunitySms({
       serviceLabel: input.serviceLabel,
       areaLabel: String(providerRow.neighborhood ?? "your area"),
@@ -8084,10 +8100,53 @@ function readNotificationPrefs(user: Record<string, unknown>): NotificationPrefs
  * app exchanges for the job after authenticating. The reference is HMAC'd with a server secret so it
  * cannot be forged by editing the URL.
  */
-function buildOpportunityLink(jobId: string, uid: string): string {
+/**
+ * Build a link AND record that it was issued.
+ *
+ * The two steps are one function on purpose: a link that was not indexed is indistinguishable from a
+ * working one until it is tapped, so there must be no way to obtain the URL without the row.
+ */
+async function issueOpportunityLink(jobId: string, uid: string): Promise<string> {
+  const now = Date.now();
   const base = (process.env.PUBLIC_APP_URL || "https://skills-exchange.app").replace(/\/+$/, "");
-  const reference = opportunityReference(jobId, uid, Date.now());
+  const reference = opportunityReference(jobId, uid, now);
+  await recordIssuedReference(jobId, uid, reference, now);
   return `${base}/j/${reference}`;
+}
+
+/**
+ * Record that a reference was issued, so it can be resolved later.
+ *
+ * **This exists because the link was unresolvable without it.** A reference is a truncated HMAC over
+ * `(jobId, uid, day)`; nothing can be recovered from it, and the SMS carries no job id by design. The
+ * resolver therefore had no way to answer "which job is this" — it could only check a reference against
+ * a job id it had been told, and it was never told one.
+ *
+ * Written with `set` + merge rather than `create`, because re-issuing a link for the same (job, worker,
+ * day) legitimately produces the *same* reference — it is deterministic — and the second caller must not
+ * fail. The row is idempotent by construction for that reason.
+ */
+async function recordIssuedReference(jobId: string, uid: string, reference: string, now: number): Promise<void> {
+  try {
+    await db
+      .collection(REFERENCE_INDEX_COLLECTION)
+      .doc(reference)
+      .set(
+        buildIssuedReference({
+          reference,
+          jobId,
+          uid,
+          day: referenceDay(now),
+          now,
+        }),
+        { merge: true }
+      );
+  } catch (error: any) {
+    // A link that cannot be indexed must not be sent: it would be a dead end for the worker, and the
+    // failure would be invisible until somebody tapped it. Callers treat a throw as "no link".
+    console.error("Could not record opportunity reference", { jobId, message: error?.message });
+    throw error;
+  }
 }
 
 /**

@@ -46,6 +46,13 @@ class CallableContractException(message: String) : IllegalArgumentException(mess
 object CallableContracts {
 
     val ALL: List<CallableContract> = listOf(
+        // The SMS deep link the backend sends carries only an opaque reference, never a job id or
+        // anything about the worker. This exchanges it for the job after authentication, which is what
+        // makes a forwarded SMS harmless: possession of the link is not access to the posting.
+        CallableContract(
+            name = "resolveOpportunityLink",
+            required = mapOf("reference" to CallableValueType.STRING)
+        ),
         CallableContract(
             name = "sendOtp",
             required = mapOf("phoneNumber" to CallableValueType.STRING)

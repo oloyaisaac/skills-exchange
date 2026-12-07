@@ -52,17 +52,33 @@ class MainActivity : ComponentActivity() {
       // load, and a second notification while the app is open must.
       val launchIntent = this.intent
       androidx.compose.runtime.LaunchedEffect(launchIntent) {
-        val attemptNumber = launchIntent?.getIntExtra("attemptNumber", 0)?.takeIf { it > 0 }
-        val jobId = launchIntent?.getStringExtra("jobId").orEmpty()
-        if (attemptNumber != null && jobId.isNotBlank()) {
-          viewModel.loadOpportunity(
-            jobId = jobId,
-            attemptNumber = attemptNumber,
-            // The push does not carry a friendly service label and inventing one would put words in
-            // the customer's job description; the offer card shows the job id until a job load fills
-            // in the real title.
-            serviceLabel = jobId
-          )
+        // An SMS link arrives as an ACTION_VIEW intent; a push arrives as extras. Both land here, and
+        // they are handled in that order of specificity: a VIEW intent is the user having tapped a link
+        // they were sent, which is a stronger signal of intent than a notification body.
+        //
+        // The reference is exchanged server-side rather than parsed into a job id here. The SMS
+        // deliberately does not carry a job id, so there is nothing to parse -- and treating the
+        // reference as if it were one would send a HMAC to a lookup that expects an id.
+        val linkReference = if (launchIntent?.action == android.content.Intent.ACTION_VIEW) {
+          com.example.util.OpportunityLink.referenceFrom(launchIntent.dataString)
+        } else {
+          null
+        }
+        if (linkReference != null) {
+          viewModel.openOpportunityLink(linkReference)
+        } else {
+          val attemptNumber = launchIntent?.getIntExtra("attemptNumber", 0)?.takeIf { it > 0 }
+          val jobId = launchIntent?.getStringExtra("jobId").orEmpty()
+          if (attemptNumber != null && jobId.isNotBlank()) {
+            viewModel.loadOpportunity(
+              jobId = jobId,
+              attemptNumber = attemptNumber,
+              // The push does not carry a friendly service label and inventing one would put words in
+              // the customer's job description; the offer card shows the job id until a job load fills
+              // in the real title.
+              serviceLabel = jobId
+            )
+          }
         }
       }
       val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()

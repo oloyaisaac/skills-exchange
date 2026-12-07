@@ -30,6 +30,26 @@
  * Checking *yesterday* as well as today is not sloppiness. A message sent at 23:59 and opened at 00:01
  * must still work, and the alternative — stamping the exact timestamp into the link — would make the
  * reference longer for no security gain, because the day boundary already bounds the window.
+ *
+ * ## Why the HMAC alone is not enough, and what the index is for
+ *
+ * A verifiable-but-opaque reference cannot be *resolved*. Checking one requires the `(jobId, uid)` that
+ * produced it, and the SMS deliberately carries neither — so a link carrying only the reference was
+ * unusable: the resolver had nothing to verify against and the endpoint could only ever answer "not
+ * found". That was a real defect, found by trying to open the link rather than by reading the code that
+ * built it.
+ *
+ * The fix keeps the URL opaque and adds a server-side index:
+ *
+ *     opportunity_refs/{reference} -> { jobId, uid, day, createdAt }
+ *
+ * written at the moment the link is issued. Resolution becomes one read, then a **second, independent**
+ * verification that the stored `(jobId, uid, day)` really does reproduce the reference — so a tampered
+ * or hand-written index row cannot mint access. The HMAC stops being the lookup mechanism and becomes
+ * what it should have been: proof that *we* issued this reference for this pair.
+ *
+ * The index is also what makes revocation possible. A reference is honoured only while its row exists,
+ * so deleting the row when a job closes ends the link before its 48-hour window would have.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -45,6 +65,69 @@ export const REFERENCE_LENGTH = 16;
  * worker's inbox, and vice versa.
  */
 export const REFERENCE_SECRET_ENV = "OPPORTUNITY_REF_SECRET";
+
+/** The collection holding issued references. */
+export const REFERENCE_INDEX_COLLECTION = "opportunity_refs";
+
+/** A row in the reference index: what a reference was issued for. */
+export interface IssuedReference {
+  readonly reference: string;
+  readonly jobId: string;
+  readonly uid: string;
+  readonly day: string;
+  readonly createdAt: number;
+}
+
+/**
+ * The index row for a reference that was just issued.
+ *
+ * `day` is stored rather than recomputed from `createdAt` so verification does not depend on the row's
+ * timestamp surviving a migration, and so a row written at 23:59 is checked against the day it was
+ * actually issued under.
+ */
+export function buildIssuedReference(input: {
+  readonly reference: string;
+  readonly jobId: string;
+  readonly uid: string;
+  readonly day: string;
+  readonly now: number;
+}): IssuedReference {
+  return {
+    reference: input.reference,
+    jobId: input.jobId,
+    uid: input.uid,
+    day: input.day,
+    createdAt: input.now,
+  };
+}
+
+/**
+ * Check an index row against the HMAC.
+ *
+ * This is the second, independent gate. The index says what the reference was issued for; this proves
+ * the index itself is ours. Without it, anyone who could write a row — a compromised rule, a bad admin
+ * migration, a mis-scoped service account — could mint a working link for any job.
+ *
+ * Returns the same `ReferenceCheck` shape as `checkReference` so callers have one branch, and
+ * deliberately does **not** distinguish "no row" from "row that does not verify": both are `invalid`,
+ * because telling them apart would confirm which references exist.
+ */
+export function checkIssuedReference(input: {
+  readonly secret: string | undefined;
+  readonly reference: unknown;
+  readonly issued: IssuedReference | null | undefined;
+}): ReferenceCheck {
+  if (!isWellFormedReference(input.reference)) return { ok: false, reason: "malformed" };
+  if (!input.issued) return { ok: false, reason: "invalid" };
+  if (input.issued.reference !== input.reference) return { ok: false, reason: "invalid" };
+  if (!input.secret || input.secret.length === 0) return { ok: false, reason: "invalid" };
+
+  // Recomputed from the STORED pair and the STORED day -- not from today's date. An index row is
+  // written once, so checking it against a moving day boundary would expire every link a second time,
+  // and a row issued at 23:59 would be unusable at 00:01 even though the index proves we minted it.
+  const expected = buildReference(input.secret, input.issued.jobId, input.issued.uid, input.issued.day);
+  return equals(expected, input.reference) ? { ok: true } : { ok: false, reason: "invalid" };
+}
 
 /** The day bucket a reference belongs to. UTC, so the boundary does not move with the host. */
 export function referenceDay(at: number): string {

@@ -74,6 +74,29 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!--
+              The SMS deep link. `https://skills-exchange.app/j/<reference>` is what a job alert
+              carries, and without this filter tapping it opens a browser and the worker never reaches
+              the offer — the SMS would be a notification that cannot be acted on.
+
+              Only the `/j/` prefix is claimed. A broader filter would let any URL on the domain launch
+              into the offer screen and be resolved as a reference, which turns a link parser into an
+              input surface for no benefit.
+
+              Browsable but NOT default: the app must not hijack ordinary https links to the domain,
+              only the ones the platform itself issued.
+            -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="https" />
+                <data android:host="skills-exchange.app" />
+                <data android:pathPrefix="/j/" />
+            </intent-filter>
         </activity>
 
         <!-- NOTIF-002: Firebase Messaging Service -->
