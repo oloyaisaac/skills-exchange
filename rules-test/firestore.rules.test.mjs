@@ -1525,6 +1525,29 @@ test("a client cannot opt a worker out, or opt one back in", async () => {
   await assertFails(deleteDoc(doc(as(STRANGER, {}), "sms_suppressions", "256772123456")));
 });
 
+test("the pending-SMS queue is not client-readable or writable", async () => {
+  // A client that could write here could schedule an SMS to any worker, or withdraw one it disliked.
+  // The row deliberately carries a masked number, so even the server-side record is not a contact list.
+  await seed("sms_pending", "sms_pending", "pending_jobalert_job_1_worker_uid_1", {
+    messageId: "jobalert_job_1_worker_uid_1",
+    notificationId: "jobalert_job_1_worker_uid_1",
+    jobId: "job_1",
+    workerUid: WORKER,
+    attemptNumber: 1,
+    recipientMasked: "+2567•••3456",
+    body: "Skills Exchange: new Plumbing job near Kawempe.",
+    dueAt: Date.now() + 90_000,
+    createdAt: Date.now(),
+    status: "pending",
+  });
+  await assertFails(getDoc(doc(as(WORKER, {}), "sms_pending", "pending_jobalert_job_1_worker_uid_1")));
+  await assertFails(getDoc(doc(as(ADMIN, adminAuth()), "sms_pending", "pending_jobalert_job_1_worker_uid_1")));
+  await assertFails(
+    setDoc(doc(as(WORKER, {}), "sms_pending", "pending_forged"), { status: "pending", jobId: "job_1" })
+  );
+  await assertFails(deleteDoc(doc(as(WORKER, {}), "sms_pending", "pending_jobalert_job_1_worker_uid_1")));
+});
+
 test("a worker can read their own notification preferences", async () => {
   await seed(
     "users/" + WORKER + "/notification_prefs",

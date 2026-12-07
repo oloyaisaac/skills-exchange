@@ -1,3 +1,61 @@
+### D-2026-11-24-24 - A queued SMS is a stored decision, not a timer
+
+`setTimeout` does not survive a function invocation, and a Cloud Task whose row can be cancelled still
+needs somewhere to record that it *was* cancelled. So the pending fallback is a document:
+`sms_pending/{pending_{messageId}}`, written when the channel decision is `push_then_sms`, discharged by
+a one-minute sweep that re-decides.
+
+The re-decision is the requirement, not an implementation detail. The brief says stopping rules apply to
+already-queued SMS, and a rule evaluated once at enqueue is a rule a cancellation can race. So the sweep
+re-reads acknowledgement, opt-out and job state immediately before sending, in that order —
+**acknowledgement first**, because a worker who just declined must never receive a follow-up about the
+job they declined.
+
+Expiry is a distinct outcome from cancellation. "Nobody answered within the window" and "the job was
+cancelled" produce the same silence and mean different things to whoever is debugging a low delivery
+rate, so they are stored as different reasons.
+
+### D-2026-11-24-25 - Acknowledgement is a recorded decline, not a delivered push
+
+The fallback exists for workers who did not act on the push. If a delivered push counted as
+acknowledgement, the SMS would be withheld from precisely the people it is for — and the failure would be
+invisible, because every dashboard would show successful deliveries.
+
+So acknowledgement is read from `declinedUids` on the attempt document, which the decline path writes: a
+definite "I saw this and said no". A registered token, a delivered push and an opened app are all weaker
+signals and none of them proves the worker saw *this* opportunity. The cost of this choice is a small
+number of SMS sent to workers who read the push and did nothing, which is the correct side to err on.
+
+### D-2026-11-24-26 - A suppression list with no writer is worse than no suppression list
+
+`canContact` read `sms_suppressions` for a whole round while nothing wrote to it. In review that looks
+like a compliance control; in production it is an empty table and every worker's STOP does nothing.
+
+`ugatextInbound` is now the writer, and it is a **separate endpoint** from the delivery webhook. The
+directions are different — receipts are our own state returning, an inbound message is untrusted text
+from a stranger — and separating them lets the opt-out path be reviewed and rate-limited on its own
+terms rather than inheriting the receipts' assumptions.
+
+Two rules are encoded in `optOutBlocks`: a STOP is honoured unconditionally for job alerts, and it never
+blocks a code the worker themselves requested. The brief requires marketing consent to be separate from
+security messages; conflating them would let an opt-out from marketing lock a worker out of their own
+account.
+
+### D-2026-11-24-27 - The SMS reference is a verifiable pair, not a bearer token
+
+A link that grants access on its own is a token in an SMS, which the brief forbids — and on a recycled
+SIM it grants access to whoever now holds the number. A link that carries the job id in clear leaks the
+posting to anyone who guesses a sequential id.
+
+`base64url(HMAC(secret, jobId:uid:day))[:16]` resolves both: the server can check cheaply that it issued
+a reference for this pair, and the reference reveals neither party. Authentication is still required, so
+possession of the SMS is not access; the reference answers only "is this link yours?".
+
+Day-scoping bounds it to 48 hours — verifying today and yesterday, so a 23:59 message works at 00:01.
+Stamping an exact timestamp instead would lengthen the reference for no security gain, because the day
+boundary already bounds the window. The secret is **separate** from the webhook signing secret: rotating
+the webhook must not invalidate every link already sitting in an inbox.
+
 ### D-2026-11-24-17 - One messaging seam with a shared error vocabulary, not a second framework
 
 `functions/src/sms.ts` was already testable: `createSmsSender(config, transport, now)` takes the

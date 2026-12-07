@@ -225,14 +225,91 @@ not as zero — a fabricated zero would fire a critical alert on every transient
 
 ## 13. What is still missing
 
+Only two items remain, and neither is a design gap:
+
+| Gap | Why it matters | Next step |
+| --- | --- | --- |
+| No live end-to-end delivery has been observed | Acceptance ≠ delivery has never been proven against a real handset | An authorised sandbox send, then one authorised live send to an internal number |
+| `lastAppOpenAt` is approximated | Reachability is honest but coarse | Add an explicit app-open beacon. Note this only *refines* the model: `unknown` already triggers the correct fallback |
+
+## 14. The pending queue
+
+`sms_pending/{pending_{messageId}}`, written when the channel decision is `push_then_sms`.
+
+A queued SMS is **never** sent in the same pass as the push. The row records the decision, and
+`sendPendingSms` — every minute — re-decides it. That re-decision is the whole point: between the push
+and the fallback the worker may have declined, the job may have been cancelled, or they may have texted
+STOP, and a message that only ever existed in a local variable could not be cancelled.
+
+| Outcome | Cause |
+| --- | --- |
+| `send` | Due, unacknowledged, job open, not opted out |
+| `defer` | Not yet due |
+| `drop: acknowledged` | The worker declined the opportunity |
+| `drop: job_*` | Cancelled, expired, assigned or closed |
+| `drop: opted_out` | A STOP arrived after the row was written |
+| `expire` | The window elapsed unused — distinct from `drop` so a low delivery rate can be diagnosed |
+
+**Acknowledgement is read, not assumed.** It comes from `declinedUids` on the attempt document, which
+the decline path writes. A delivered push, an opened app, or a registered token are all weaker signals;
+treating any of them as acknowledgement would silently withhold the fallback from exactly the workers
+the feature exists for.
+
+Ordering is deliberate: acknowledgement is checked **before** the job state. A worker who just declined
+must never receive a follow-up SMS about the job they declined.
+
+## 15. Inbound opt-out
+
+`ugatextInbound` is a separate endpoint from the delivery webhook, because it is a different trust
+direction: receipts are our own state coming back, while an inbound message is untrusted text from a
+stranger claiming to be a number. Keeping them apart lets the opt-out path be reviewed on its own terms.
+
+| Step | Detail |
+| --- | --- |
+| Verify | The same HMAC check, non-negotiable. Without it, anyone who learned the URL could opt out every worker on the platform one request at a time — a denial of service delivered as a compliance action |
+| Classify | First token, case-insensitive: STOP / STOPALL / UNSUBSCRIBE / CANCEL → out; START / UNSTOP / SUBSCRIBE / YES → in |
+| Record | `sms_suppressions/{msisdn}` with `source`, `triggerText` and an `adjustments` count |
+| Audit | A `consent_ledger` entry, so opt-outs appear wherever other consent changes are reviewed |
+| Reply | **Nothing.** The provider's own `sendAutoReply` handles the confirmation; a second reply would double-charge and read as spam |
+
+**A marketing opt-out does not block a requested code.** `optOutBlocks` exempts `otp`, `verification`,
+`password_reset`, `security_alert` and `account_recovery`. A worker who texted STOP to job alerts must
+still be able to sign in, and the brief requires marketing consent to be separate from security
+messages.
+
+## 16. Deep links
+
+The SMS carries `/j/{reference}`, where
+
+```
+reference = base64url(HMAC-SHA256(secret, jobId:uid:day))[:16]
+```
+
+The `OPPORTUNITY_REF_SECRET` is **separate from the webhook signing secret**, so rotating the webhook
+does not invalidate every link already in an inbox.
+
+| Property | Why |
+| --- | --- |
+| Opaque | Reveals neither the job nor the worker; a forwarded SMS is not a job leak |
+| Verifiable | Two HMACs to check — today and yesterday, so a 23:59 message works at 00:01 |
+| Day-scoped | A 48-hour window. An SMS link is not a permanent bearer credential |
+| Not sufficient alone | `resolveOpportunityLink` requires authentication **and** checks the worker was in a contacted group |
+
+The resolver's refusals are distinct on purpose: `not-found` for a forged or expired reference (never
+`permission-denied`, which would confirm the job exists), `job_closed` for a job that died, and
+`not_eligible` for a worker who was never told. The projection returns service, district-level area and
+budget — and deliberately omits `address`, `landmark`, coordinates and `clientPhone`, because the brief
+forbids client PII at this stage.
+
 | Gap | Why it matters | Next step |
 | --- | --- | --- |
 | No live end-to-end delivery has been observed | Acceptance ≠ delivery has never been proven against a real handset | Authorised sandbox send, then one authorised live send to an internal number |
 | `lastAppOpenAt` is approximated | Reachability is honest but coarse | Add an explicit app-open beacon |
 | Stale-location UI | Backend distinguishes `stale`; the opportunity screen still shows a distance | Render district-only when `locationState !== "fresh"` |
 | Quiet hours default | Absent by default, so an alert at 02:00 is allowed | Decide a default window (e.g. 22–06) and document it |
-| Fallback scheduling | `shouldSendFallback` is implemented and tested, but the 90-second delay is currently *not* scheduled as a Cloud Task in the live dispatch path — the tick decides and sends in the same pass | Add a Cloud Task (or a short pubsub schedule) per queued fallback, keyed on the message id |
-| Inbound STOP handling | `sms_suppressions` is honoured at send time, and `/opt-outs/inbound` exists provider-side, but no handler consumes the provider's STOP webhook yet | Add a handler that writes `sms_suppressions` |
+| ~~Fallback scheduling~~ | **Closed.** `sendJobAlertFallbackSms` now writes `sms_pending/{messageId}` for any `push_then_sms` decision instead of sending immediately, and `sendPendingSms` (every minute) re-decides and discharges it. Read §14 |
+| ~~Inbound STOP handling~~ | **Closed.** `ugatextInbound` verifies the signature, classifies the keyword, writes `sms_suppressions` and appends to the consent ledger. Read §15 |
+| ~~Deep link without a resolver~~ | **Closed.** `resolveOpportunityLink` exchanges a reference for the job, after authentication. Read §16 |
 
 The last two are the honest gap between "the decision logic is proven" and "the production loop is
 wired". They are listed here rather than described as done.

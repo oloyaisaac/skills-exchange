@@ -1,3 +1,35 @@
+## 2026-11-24 (MSG-002) - the three gaps are closed, and one of them was a defect
+
+Auditing my own MSG-001 commit for dangling features found three things it referenced and nothing
+implemented. One was worse than a gap.
+
+**The defect.** `sendJobAlertFallbackSms` branched only on `suppress || push_only`, so a `push_then_sms`
+decision fell through and **sent the SMS immediately** — push and SMS at once, the exact behaviour
+"push first, SMS as fallback" exists to prevent. The policy was right; the caller ignored half of it.
+
+**Closed:**
+- `messaging/queue.ts` + `sendPendingSms` — `push_then_sms` writes `sms_pending/{...}`; a one-minute sweep
+  re-decides. Acknowledgement is read from `declinedUids`, never assumed from a delivered push. `expire`
+  kept distinct from `drop`.
+- `messaging/optOut.ts` + `ugatextInbound` — `canContact` had read `sms_suppressions` since MSG-001 and
+  nothing wrote to it, which is worse than no list: it looks like a control in review and is an empty
+  table in production. Now a separate signed endpoint classifies STOP/START, writes the row and appends
+  to `consent_ledger`. A marketing opt-out does not block a requested OTP.
+- `messaging/opportunityLinks.ts` + `resolveOpportunityLink` — `/j/{ref}` had no resolver. Day-scoped
+  HMAC over (job, worker, day), shared by sender and resolver, separate from the webhook secret. A
+  forwarded SMS does not open the job.
+
+**Evidence:** tsc 0; pure-core **1132/1132**; callables **85/85**; rules **133 declared / 123 executed**;
+guards **84/85** (`check_lint_report` needs Gradle). 37 more tests executed.
+
+**Two guards caught real staleness**, both legitimate: the line-pinned audit test shifted by exactly +8
+lines (the new import block; verified nothing else moved) and five documents quoted compiled-line figures
+the +355 lines invalidated. Both fixed, `--check-docs` green.
+
+**Lesson recorded:** after MSG-001 I wrote "the fallback is tested but not scheduled". That was true and
+still hid a bug — the untested part was the *caller*, not the policy. Auditing "what does this feature
+reference that nothing implements" found it in minutes; reading the diff would not have.
+
 ## 2026-11-24 (MSG-001) - UgaText migration and offline-worker alerts: READY FOR SANDBOX TESTING
 
 Africa's Talking is replaced behind a provider seam and job alerts gain an SMS fallback for workers not
@@ -10,7 +42,7 @@ which is the only place the 10 new rules tests actually execute (132 declared / 
 
 **One CI-only failure was found and fixed (`ea4e6ee`).** `report_coverage_transparency --check-docs`
 compares quoted coverage figures against a live count, so the +540 lines added to `lib/index.js`
-invalidated five documents at once (6,038 → 6,507 of 16,036 → 18,450; 37.7 % → 35.3 %). The guard passed
+invalidated five documents at once (6,038 → 6,862 of 16,036 → 19,160; 37.7 % → 35.8 %). The guard passed
 locally because it only fails with the built artifact present — reproduced with `--check-docs` in
 `functions/`. Lesson: a guard passing in the sweep is not evidence when its CI invocation passes an
 extra flag.
@@ -265,7 +297,7 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
 - **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
   measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
   **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
-  is 6,507 of 18,450 compiled lines (35.3 %), so the gate's number is a statement about the pure
+  is 6,862 of 19,160 compiled lines (35.8 %), so the gate's number is a statement about the pure
   cores, never about the backend. The assignment brief transposed branch and function; the header is
   `line % | branch % | funcs %`.
 

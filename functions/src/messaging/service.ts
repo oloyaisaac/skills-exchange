@@ -41,6 +41,7 @@ import {
 // Re-exported so the HTTP handler imports one module, not two, for the helpers it needs.
 export { webhookDedupeKey, dayKey };
 import type { DeliveryObservation, SmsProvider, SmsReceipt } from "./smsProvider.js";
+import { optOutBlocks } from "./optOut.js";
 
 /** The minimum Firestore surface this module needs, so it can be exercised without the Admin SDK. */
 export interface MessagingStore {
@@ -298,13 +299,19 @@ export async function incrementMonthSpend(
  */
 export async function canContact(
   store: MessagingStore,
-  msisdn: string
+  msisdn: string,
+  purpose = "job_alert"
 ): Promise<{ allowed: boolean; reason?: string }> {
   const normalised = normaliseUgandanMsisdn(msisdn);
   if (!normalised) return { allowed: false, reason: "invalid_number" };
   const row = await store.get(`sms_suppressions/${normalised.replace(/^\+/, "")}`);
   if (row && row.active === true) {
-    return { allowed: false, reason: String(row.reason ?? "opted_out") };
+    // A marketing/job-alert opt-out must not block a code the worker themselves requested. The brief
+    // separates marketing consent from security messages, and a worker who texted STOP to job alerts
+    // must still be able to sign in.
+    if (optOutBlocks({ purpose, suppressionActive: true })) {
+      return { allowed: false, reason: String(row.reason ?? "opted_out") };
+    }
   }
   return { allowed: true };
 }

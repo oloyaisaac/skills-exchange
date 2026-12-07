@@ -867,6 +867,12 @@ service cloud.firestore {
     match /sms_suppressions/{msisdn} {
       allow read, write: if false;
     }
+    // The pending-SMS queue. Server-only for the same reason as `sms_messages`, and one more: a client
+    // that could write here could schedule an SMS to any worker, or cancel one it did not like. The row
+    // holds a *masked* number by design, so a support export of this collection is not a contact list.
+    match /sms_pending/{pendingId} {
+      allow read, write: if false;
+    }
     // A worker may read their own notification preferences (the settings screen does), but only the
     // server writes them, so consent is recorded by the path that has the audit trail.
     match /users/{uid}/notification_prefs/{docId} {

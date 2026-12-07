@@ -347,13 +347,15 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     .map((line, index) => ({ line: line.trim(), number: index + 1 }))
     .filter((entry) => entry.line.startsWith("await recordAdminDecision("));
 
-  // Re-verified after the UgaText messaging block was added above `transcribeVoiceJob`: every one of
-  // these five shifted by exactly +50 lines, which is that block's own length, so no call site was
-  // added, removed or reordered. Each was then walked with `enclosingTry` and returned null, which is
-  // the property this test exists to prove -- the numbers are only how it finds them.
+  // Re-verified after the pending-queue / opt-out / deep-link work added three import statements (+8
+  // lines total) above the first call site: every one of these five shifted by exactly +8, so no call
+  // site was added, removed or reordered. The two new endpoints were inserted *below* the last of them,
+  // which is why the delta is the import block and nothing else. Each was then walked with
+  // `enclosingTry` and returned null, which is the property this test exists to prove -- the numbers
+  // are only how it finds them.
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2605, 2812, 2954, 3383, 3441],
+    [2613, 2820, 2962, 3391, 3449],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 

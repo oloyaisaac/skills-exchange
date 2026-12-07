@@ -1,6 +1,37 @@
 # CHANGELOG.md — Skills Exchange Development History
 
 
+### [2026-11-24] [MSG-002] Close the three gaps MSG-001 left: the fallback is actually deferred, the opt-out list has a writer, the SMS link resolves
+
+MSG-001 shipped a message that said "the 90-second fallback is implemented but not scheduled". Auditing
+that claim found something worse than a gap: `sendJobAlertFallbackSms` branched only on
+`suppress || push_only`, so a **`push_then_sms` decision sent the SMS immediately** — push *and* SMS at
+once, which is the exact behaviour "push first, SMS as fallback" exists to prevent. The decision logic
+was right and the caller ignored half of it.
+
+- **`messaging/queue.ts`** — `sms_pending/{pending_{messageId}}`. A `push_then_sms` decision now writes a
+  row instead of sending, and `sendPendingSms` (every minute) re-decides it. Re-decision is the point:
+  between push and fallback the worker may have declined, the job may have died, or a STOP may have
+  arrived. Acknowledgement is read from `declinedUids`, not assumed from a delivered push — treating a
+  delivery as an acknowledgement would withhold the fallback from the workers it exists for.
+  `expire` is kept distinct from `drop` so a low delivery rate can be diagnosed.
+- **`messaging/optOut.ts` + `ugatextInbound`** — `canContact` had consulted `sms_suppressions` since
+  MSG-001 and **nothing wrote to it**. That is worse than no list: it looks like a compliance control in
+  review and behaves like an empty table in production. Inbound STOP/START is now signature-verified,
+  classified by first token, written to `sms_suppressions` with `source`/`triggerText`/`adjustments`, and
+  appended to `consent_ledger`. A marketing opt-out explicitly does **not** block a requested OTP.
+- **`messaging/opportunityLinks.ts` + `resolveOpportunityLink`** — the SMS carried `/j/{ref}` and no
+  function resolved it. The reference is now a day-scoped HMAC over (job, worker, day), shared by sender
+  and resolver so one implementation cannot drift from the other, and separate from the webhook secret so
+  rotating one does not invalidate links in inboxes. A forwarded SMS does not open the job: the resolver
+  requires authentication *and* that the worker was in a contacted group.
+- **Tests** — 37 more, all executed. Pure-core **1132**, callables **85**, rules **133 declared / 123
+  executed**. Guard sweep **84/85** (`check_lint_report` needs a Gradle artifact).
+- **Two guard failures caught in the process**, both legitimate: the line-pinned audit test shifted by
+  exactly +8 lines (the new import block — verified nothing else moved), and five documents quoted
+  compiled-line figures the +355 lines invalidated.
+
+
 ### [2026-11-24] [MSG-001] Messaging migration to UgaText; provider-independent SMS layer; offline-worker alerts
 
 Africa's Talking is replaced behind a provider seam, and job alerts gain an SMS fallback for workers who
