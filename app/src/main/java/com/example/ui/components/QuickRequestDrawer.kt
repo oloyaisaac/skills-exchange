@@ -931,7 +931,6 @@ fun QuickRequestDrawer(
         }
     }
     }
-}
 
 @Composable
 private fun VoiceCaptureBanner(
