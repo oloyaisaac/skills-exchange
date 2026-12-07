@@ -71,6 +71,31 @@ export function problems(treeRoot) {
     }
     const jobs = Object.keys(parsed.jobs);
     if (jobs.length === 0) found.push(`${file} declares no jobs — a workflow that does nothing is not a check`);
+
+    // R16-7: a workflow that gates this code must run where this code is written.
+    //
+    // `ci.yml` triggered on `push: [main]` and on `pull_request`, and nothing else. That is enough while
+    // a pull request is open and stops being enough the moment it is merged: the next push to a working
+    // branch then produces no backend build, no handler suite and no rules suite, and the branch can
+    // drift away from green with nothing saying so. It is invisible precisely because it is the normal
+    // state of a branch after its PR lands -- the checks are simply absent rather than red.
+    //
+    // The rule is narrow on purpose: it constrains workflows that run a gate (`node scripts/`,
+    // `npm test`, `gradlew`, `firebase emulators:exec`), not every workflow in the repository.
+    const runsAGate = jobs.some((id) =>
+      (parsed.jobs[id].steps ?? []).some((step) => typeof step.run === "string" &&
+        /node\s+(\.\.\/)?scripts\/|npm\s+(run\s+)?test|gradlew|firebase\s+emulators:exec|npx\s+firebase\s+emulators/.test(step.run)),
+    );
+    if (runsAGate) {
+      const { kinds, pushBranches } = parsed.triggers ?? { kinds: [], pushBranches: [] };
+      const triggersPush = kinds.includes("push");
+      const coversWorkingBranch = pushBranches.some((pattern) => pattern.includes("*") || pattern === "main");
+      if (!triggersPush && !kinds.includes("workflow_dispatch")) {
+        found.push(`${file} runs a gate but has no \`push:\` and no \`workflow_dispatch:\` trigger — it can only run on a pull request, so work landing directly on a branch is never verified`);
+      } else if (triggersPush && !coversWorkingBranch) {
+        found.push(`${file} runs a gate but \`push:\` is limited to ${JSON.stringify(pushBranches)} — pushes to a working branch run no gate, so a green pull request can be followed by unverified commits with nothing going red`);
+      }
+    }
     for (const [id, job] of Object.entries(parsed.jobs)) {
       const hasSteps = job.steps.length > 0;
       if (!hasSteps && !job.uses) {

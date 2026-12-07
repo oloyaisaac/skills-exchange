@@ -10,8 +10,21 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # `main` for landed work, `arena/**` for the branches this repository is actually developed on.
+    #
+    # The `arena/**` arm was missing, and its absence was invisible: while a pull request is open the
+    # `pull_request` trigger runs every job, so the branch looks fully verified. The moment the PR is
+    # merged, the next push runs NOTHING here -- no backend build, no handler suite, no rules suite --
+    # and commits land unverified with no red mark to notice. That is how a 279-line handler block sat
+    # in the tree having never executed a test.
+    branches: [main, "arena/**"]
   pull_request:
+
+# One run per ref: superseded commits on a working branch are cancelled rather than queued, so a
+# fast-moving branch does not burn runner time proving states that no longer exist.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 # Workflow default is read-only. The handler and rules jobs need `contents: write` to publish their
 # logs to the `ci-logs` branch on failure (this sandbox cannot read GitHub's log blobs), so those two

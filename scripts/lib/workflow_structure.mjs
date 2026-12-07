@@ -456,7 +456,60 @@ export function parseWorkflow(text, source = "<workflow>") {
     };
   }
 
-  return { source, jobs };
+  // The `on:` triggers, exposed so a guard can ask "would this workflow run on the branch this
+  // repository is actually developed on?". Parsed as text, because the guard only needs to compare
+  // branch patterns and presence of a trigger kind; it is not trying to evaluate filters.
+  const triggers = describeTriggers(contents?.items?.find((item) => item.key?.value === "on")?.value);
+
+  return { source, jobs, triggers };
+}
+
+/**
+ * Reduce an `on:` node to `{ kinds: string[], pushBranches: string[] }`.
+ *
+ * Three spellings are accepted, because GitHub accepts three:
+ *   on: push                      -> a bare string
+ *   on: [push, pull_request]      -> a flow sequence of strings
+ *   on:\n  push:\n    branches: [...]  -> a mapping, with an optional branch filter
+ *
+ * Anything it cannot read yields an empty `kinds`, and the caller reports that rather than assuming.
+ */
+function describeTriggers(node) {
+  const kinds = [];
+  const pushBranches = [];
+  if (node === undefined || node === null) return { kinds, pushBranches };
+
+  const addKind = (value) => {
+    const text = asText(value);
+    if (text && !kinds.includes(text)) kinds.push(text);
+  };
+
+  if (typeof node === "string") {
+    addKind(node);
+    return { kinds, pushBranches };
+  }
+
+  if (Array.isArray(node)) {
+    for (const item of node) addKind(typeof item === "object" && item !== null ? item.value : item);
+    return { kinds, pushBranches };
+  }
+
+  // A map: each key is a trigger kind.
+  const items = node?.items ?? [];
+  for (const item of items) {
+    const kind = item?.key?.value;
+    if (typeof kind !== "string") continue;
+    addKind(kind);
+    if (kind === "push") {
+      const branches = item.value?.items?.find?.((entry) => entry.key?.value === "branches")?.value;
+      const list = branches?.items ?? [];
+      for (const entry of list) {
+        const text = typeof entry === "object" && entry !== null ? entry.value ?? entry.source : entry;
+        if (typeof text === "string") pushBranches.push(text);
+      }
+    }
+  }
+  return { kinds, pushBranches };
 }
 
 export function evaluatesToAlways(value) {
