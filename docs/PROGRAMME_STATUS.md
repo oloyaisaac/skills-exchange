@@ -70,7 +70,7 @@ reader can see what is actually done versus described.
 | §20 | Additional improvements sweep | **NOT STARTED** |
 | §21 | Second pre-release audit | **NOT STARTED** |
 | §22 | Admin dashboard review | **NOT STARTED** |
-| §23 | Testing | **PARTIAL** — **44 new tests written**; `functions/` suite green at 1026/1026; Android unit tests and instrumentation not run (no SDK) |
+| §23 | Testing | **PARTIAL** — **44 new tests written**; `functions/` suite green at 1034/1034; Android unit tests and instrumentation not run (no SDK) |
 | §24 | Documentation set | **PARTIAL** — geography pair written and registered; `UI_UX_IMPLEMENTATION_REPORT.md` and `SECOND_PRE_RELEASE_AUDIT.md` not yet applicable |
 
 ---
@@ -81,7 +81,7 @@ reader can see what is actually done versus described.
 |---|---|
 | Guards (`scripts/check_*.mjs` as wired in CI) | **76 / 77 pass** (80 guards before this round; `check_kotlin_file_shape.mjs`, `check_text_overflow.mjs` and `check_version_display.mjs` added, so the count is 83 by `check_audit_numbers`'s own rule) |
 | Failing guard | `check_lint_report.mjs` — needs `./gradlew :app:lintDebug`, and this environment has no Android SDK (`ANDROID_HOME` unset, `adb` absent, no JDK). Not a content failure; **unexecutable here**. |
-| `functions/` unit suite | `npm test` → **1026 tests, 1026 pass, 0 fail** |
+| `functions/` unit suite | `npm test` → **1034 tests, 1034 pass, 0 fail** |
 | Document map | 79 documents, guard passes |
 | Doc links | 114 relative links resolve |
 | Geography assets | Byte-stable; index sha256 `228fb7b2…d9799e`, register sha256 `05ccdc15…2cd688` |
@@ -124,7 +124,7 @@ against the exact corruption that shipped.
 | `dcfd57e` | pass, 4m55s | pass, 5m11s |
 | `6b4e5fd` | pass, 5m51s | pass, 3m42s |
 
-The suite is **103 test files / 853 `@Test` methods**, all green. That is the first green Android job
+The suite is **104 test files / 854 `@Test` methods**, all green. That is the first green Android job
 in this programme, and it means the Kotlin compiles and the tests pass. It does **not** mean the app
 runs: no device or emulator has executed it, and nothing in this environment can produce that
 evidence.

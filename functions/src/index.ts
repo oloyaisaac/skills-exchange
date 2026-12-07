@@ -2433,7 +2433,7 @@ export const recordReconciliationEvidenceFingerprint = functions.runWith(callabl
  * This exists because `!==` on a Timestamp compares object identity, and two reads of the same document
  * produce distinct objects. See the evidence check in `completeAuditReconciliation`.
  */
-function sameEvidenceValue(a: unknown, b: unknown): boolean {
+export function sameEvidenceValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (a === undefined || b === undefined) return false;
   const isTimestamp = (v: unknown): v is FirebaseFirestore.Timestamp =>
