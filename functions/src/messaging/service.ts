@@ -23,11 +23,18 @@
  * and updated after it, keyed by the stable internal notification id the brief requires.
  */
 
-import { SmsProviderError, maskMsisdn, normaliseUgandanMsisdn } from "./smsProvider.js";
+import {
+  SmsProviderError,
+  isPending,
+  maskMsisdn,
+  normaliseUgandanMsisdn,
+} from "./smsProvider.js";
 import {
   recordAccepted,
   recordFailed,
   applyObservation,
+  addObservationToDay,
+  countsAsReached,
   dayKey,
   addToDay,
   costRefusal,
@@ -41,6 +48,7 @@ import {
 // Re-exported so the HTTP handler imports one module, not two, for the helpers it needs.
 export { webhookDedupeKey, dayKey };
 import type { DeliveryObservation, SmsProvider, SmsReceipt } from "./smsProvider.js";
+import { optOutBlocks } from "./optOut.js";
 
 /** The minimum Firestore surface this module needs, so it can be exercised without the Admin SDK. */
 export interface MessagingStore {
@@ -50,6 +58,11 @@ export interface MessagingStore {
   increment(path: string, field: string, by: number): Promise<void>;
   /** Returns false when the document already existed, which is how de-duplication works. */
   create(path: string, data: object): Promise<boolean>;
+  /**
+   * Bounded id list for a collection. Bounded because every caller is a request-scoped function, and an
+   * unbounded scan is a latency bug that only shows up once the platform is busy.
+   */
+  list(collection: string, limit: number): Promise<string[]>;
 }
 
 /** Counters needed to decide whether one more message is allowed. */
@@ -224,7 +237,55 @@ export async function applyDeliveryObservation(input: {
   if (!next) return { applied: false, duplicate: false };
 
   await input.store.set(`sms_messages/${messageId}`, next as unknown as Record<string, unknown>, false);
+
+  // The ledger. Doing this here, and only after the message write, means a retried handler updates the
+  // message idempotently and the day total is derived from a transition that can only happen once.
+  const dayPath = `sms_cost_daily/${dayKey(next.createdAt)}`;
+  const currentDay = (await input.store.get(dayPath)) as ReturnType<typeof addObservationToDay> | null;
+  const updatedDay = addObservationToDay(currentDay ?? undefined, record, next);
+  if (updatedDay) {
+    await input.store.set(dayPath, updatedDay as unknown as Record<string, unknown>, false);
+  }
+
   return { applied: true, duplicate: false };
+}
+
+/**
+ * The honest delivery funnel for the admin overview.
+ *
+ * Reads the messages themselves rather than trusting the day ledger's counters, because the two answer
+ * different questions: the ledger answers "what did we spend", this answers "what actually reached a
+ * handset". A message the provider accepted but never confirmed stays `queued`/`sent` here and is
+ * counted as **neither** delivered nor failed — which is the whole point. Collapsing "no confirmation"
+ * into either bucket is how a dashboard starts lying.
+ *
+ * `countsAsReached` is deliberately the only definition of "reached": it requires a handset
+ * confirmation, not an acceptance, and it is shared with the tests that assert that distinction.
+ */
+export async function readDeliveryFunnel(
+  input: { readonly store: MessagingStore; readonly limit?: number }
+): Promise<{ reached: number; failed: number; pending: number; unknown: number; examined: number }> {
+  const limit = input.limit ?? 200;
+  const funnel = { reached: 0, failed: 0, pending: 0, unknown: 0, examined: 0 };
+
+  // Firestore-side filtering is not available through this store, so the caller passes a bounded read
+  // and the classification happens here. Bounded on purpose: an unbounded scan in a callable is a
+  // latency bug that only appears once the platform is busy.
+  const ids = await input.store.list("sms_messages", limit);
+  for (const id of ids) {
+    const record = (await input.store.get(`sms_messages/${id}`)) as SmsMessageRecord | null;
+    if (!record) continue;
+    funnel.examined += 1;
+    // `countsAsReached` is the single definition of "reached" -- a handset confirmation, never an
+    // acceptance. Everything else is classified explicitly rather than by exclusion, so a future status
+    // that nobody handles shows up as a gap instead of being silently counted as pending.
+    if (countsAsReached(record)) funnel.reached += 1;
+    else if (record.status === "failed") funnel.failed += 1;
+    else if (isPending(record.status)) funnel.pending += 1;
+    else funnel.unknown += 1;
+  }
+
+  return funnel;
 }
 
 /** Index a provider message id so a webhook can find the internal record in one read. */
@@ -298,13 +359,19 @@ export async function incrementMonthSpend(
  */
 export async function canContact(
   store: MessagingStore,
-  msisdn: string
+  msisdn: string,
+  purpose = "job_alert"
 ): Promise<{ allowed: boolean; reason?: string }> {
   const normalised = normaliseUgandanMsisdn(msisdn);
   if (!normalised) return { allowed: false, reason: "invalid_number" };
   const row = await store.get(`sms_suppressions/${normalised.replace(/^\+/, "")}`);
   if (row && row.active === true) {
-    return { allowed: false, reason: String(row.reason ?? "opted_out") };
+    // A marketing/job-alert opt-out must not block a code the worker themselves requested. The brief
+    // separates marketing consent from security messages, and a worker who texted STOP to job alerts
+    // must still be able to sign in.
+    if (optOutBlocks({ purpose, suppressionActive: true })) {
+      return { allowed: false, reason: String(row.reason ?? "opted_out") };
+    }
   }
   return { allowed: true };
 }
@@ -326,6 +393,9 @@ export function firestoreStore(firestore: {
     get(ref: unknown): Promise<{ exists: boolean; data(): Record<string, unknown> | undefined }>;
     set(ref: unknown, data: object, options?: { merge?: boolean }): unknown;
   }) => Promise<T>): Promise<T>;
+  collection(name: string): {
+    limit(n: number): { get(): Promise<{ docs: Array<{ id: string }> }> };
+  };
 }): MessagingStore {
   return {
     async get(path) {
@@ -344,6 +414,12 @@ export function firestoreStore(firestore: {
         const current = Number((snapshot.data() ?? {})[field] ?? 0);
         transaction.set(ref, { [field]: current + by }, { merge: true });
       });
+    },
+    async list(collection, limit) {
+      // `limit` is applied by Firestore, not after the fact: a bounded read that fetches everything and
+      // then slices is still an unbounded read.
+      const snapshot = await firestore.collection(collection).limit(limit).get();
+      return snapshot.docs.map((doc) => doc.id);
     },
     async create(path, data) {
       try {

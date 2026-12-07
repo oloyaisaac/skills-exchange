@@ -27,6 +27,19 @@ matches**, of which 3 files were executable code.
 | `functions/src/sms.ts` | 117 | Bulk SMS sender. `SMS_ENDPOINT`, `loadSmsConfig`, `normalisePhoneList`, `buildSmsBody`, `parseSmsResponse`, `createSmsSender(config, transport, now)` |
 | `functions/src/index.ts` | — | `AFRICA_TALKING_SECRETS` (2 secrets), `onJobCreated` (job alert), `onSosIncidentCreated`, the OTP block (`ATT_OTP_URL`, `callAfricaTalkingOtp`, `sendOtp`, `verifyOtp`) |
 
+**Status after the second round.** `sendSmsAlert` — the function both executable callers go through —
+no longer dials Africa's Talking directly. It tries UgaText first and reaches the legacy path only when
+that attempt *failed*, decided by `fallbackPermitted` in `messaging/alertRouting.ts` rather than by an
+inline boolean. That is the one place where "no duplicate sends via both providers" is enforced, and
+it is enforced as a pure function so the unsafe combination is asserted impossible in
+`test/messaging.alertRouting.test.mjs` — including the case where a refactor inverts a `sentAlready`
+flag, which is how this rule normally breaks.
+
+The legacy path therefore remains **reachable but demoted**, which is deliberate: SOS dispatch is a
+safety feature and must not stop working because a migration is half-finished. Deleting it is a
+one-way-door step for after a live delivery has been observed, and `LEGACY_SMS_FALLBACK_ENABLED=false`
+is the switch that makes the code stop using it before the secrets are removed.
+
 ### 2.2 Android (executable)
 
 | File | What it does |
@@ -109,16 +122,40 @@ credit*, *bad number*, *throttled* and *timed out* — because those need five d
 `selectOtpProvider` returns `null` unless `UGATEXT_OTP_ENABLED === "true"` and the credentials are
 complete. **`null` means "stay on the existing path", never "fail registration".**
 
-This is the brief's blocker rule made structural. Until the live account's OTP permission is confirmed,
-sign-in is untouched. Switching is one environment variable, and reverting is unsetting it.
+**Correction (MSG-004).** The paragraph above described the design from the day it was written, but
+`sendOtp` and `verifyOtp` in `index.ts` still called Africa's Talking directly and never consulted
+`selectOtpProvider`. The isolation existed as a module nobody imported — so the claim "sign-in is
+untouched until OTP permission is confirmed" was true, and the claim "switching is one environment
+variable" was not: there was no code path that would have read the variable.
+
+Both callables now branch. The decision, and the reason the first version of this section was wrong, is
+worth recording:
+
+| Concern | How it is handled |
+| --- | --- |
+| Who issues a challenge | Recorded on `otp_challenges/{phone}.otpProvider`, because a flag flipped between send and check would otherwise check a code against a provider that never issued it — and tell the user their correct code is wrong |
+| Missing provider for an existing challenge | `failed-precondition`, not a silent pass and not a fall through to the other provider |
+| Account-level failure during start (`COOLDOWN`, `PHONE_RATE_LIMITED`, `IP_RATE_LIMITED`, `AUTH`, `BALANCE`) | Translated to the user-facing error and thrown — **never** retried through Africa's Talking, which would double-bill and hide the misconfiguration |
+| `null` from `selectOtpProvider` | "Stay on the existing provider". Every environment today, because `UGATEXT_OTP_ENABLED` is unset |
+
+Until the live account's OTP permission is confirmed, sign-in is untouched — now because of code that
+reads a variable, not because of code that could not.
 
 ### 5.4 Sender ID is required, never defaulted
 
 The provider's docs show `UGATEXT` as a default sender. This platform does **not** default to it:
 `loadUgaTextConfig` returns `null` without an approved `UGATEXT_SENDER_ID` (1–11 chars). Sending from
 another brand's registered sender ID would be both wrong and non-compliant, and assuming approval is
-exactly what the brief forbids. Until `SKILLSX` (or similar) is approved, SMS is configured off rather
-than half-working.
+exactly what the brief forbids.
+
+**Correction (MSG-004).** This was verified to be actively true, which was not the intent. The caller,
+`ugatextProviderFromSecrets`, built the config with `UGATEXT_SENDER_ID: secretOrEnv({ value: () => "" },
+...)` — and that helper's third parameter is a fallback that the second (a no-op secret) ignores, so it
+read `process.env` by accident. Setting the variable would have worked; the code *looked* like it
+hardcoded an empty string. Worse, the sender id is not a secret at all — it is public in every message a
+worker receives — so wrapping it in a secrets helper was the original mistake. It is now read plainly
+from the environment, and a test asserts the config is constructible so "SMS is configured off" can only
+ever be caused by a missing variable, never by a bug that makes the variable impossible to use.
 
 ## 6. Account readiness — what is verified and what is not
 
@@ -197,9 +234,11 @@ Each piece reverts independently:
 | Change | Rollback |
 | --- | --- |
 | OTP | Unset `UGATEXT_OTP_ENABLED` → `selectOtpProvider` returns `null` → existing path |
-| Job-alert SMS | Unset `UGATEXT_SENDER_ID` → `loadUgaTextConfig` returns `null` → push only |
+| Alert SMS (job alert, SOS) | Unset the UgaText secrets → `ugatextProviderFromSecrets()` returns `null` → the legacy provider is used, unchanged. To disable the legacy path **without** UgaText working first would leave no SMS at all, so `LEGACY_SMS_FALLBACK_ENABLED=false` is only correct once a UgaText send has been observed |
+| District job alert only | `SMS_DISTRICT_ALERT_ENABLED=false` — stops the district-wide alert while leaving SOS and the scored dispatch untouched |
 | Webhook | Delete the UgaText webhook registration; `sweepSmsStatus` continues polling |
-| Everything | The three new secrets can be deleted; no existing secret was modified |
+| Inbound opt-out | Delete the webhook registration. **This re-opens a compliance gap** — nothing else writes `sms_suppressions`, so a STOP would stop being honoured. Roll this one back last, or not at all |
+| Everything | The new secrets can be deleted; no existing secret was modified |
 
 Africa's Talking code is **left in place and unmodified**. Removing it is a separate decision, to be
 taken only after a full production cycle on UgaText — deleting the fallback before the replacement is

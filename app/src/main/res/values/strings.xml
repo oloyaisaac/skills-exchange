@@ -177,4 +177,11 @@
     <string name="opportunity_declined">You declined this job</string>
     <string name="opportunity_accept">Accept</string>
     <string name="opportunity_decline">Decline</string>
+    <!-- Deep-link refusals. Three distinct messages because they call for different actions: this
+         link was not for you, the job is gone, or the link is old. "Not found" would be true and
+         useless. -->
+    <string name="opportunity_link_not_eligible">This job alert was not sent to your account. Look for jobs near you in the feed.</string>
+    <string name="opportunity_link_job_closed">That job is no longer available. Here are others near you.</string>
+    <string name="opportunity_link_invalid">That link has expired or is not valid. Open the app to see jobs near you.</string>
+    <string name="opportunity_link_dismiss">Dismiss</string>
 </resources>

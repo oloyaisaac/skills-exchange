@@ -375,7 +375,15 @@ export function buildOpportunitySms(input: {
   return `Skills Exchange: new ${service} job near ${area}. You may be considered. Open: ${input.link}`;
 }
 
-/** An SMS for a job that is closing, so a worker who saw the first message is not left guessing. */
+/**
+ * An SMS for a job that is closing, so a worker who saw the first message is not left guessing.
+ *
+ * Kept, and deliberately **not** wired to a sender yet. The stopping rules guarantee a cancelled job
+ * produces no further alert; they say nothing about telling a worker who already received one that the
+ * opportunity is gone. Sending that is a product decision with a real cost (one SMS per contacted
+ * worker per dead job) and no delivery path exists for it, so it is a template with tests and no caller
+ * rather than a feature the documentation would then have to overstate.
+ */
 export function buildClosedSms(input: { readonly serviceLabel: string; readonly link: string }): string {
   return `Skills Exchange: the ${truncate(input.serviceLabel, 28)} job is no longer available. See others: ${input.link}`;
 }

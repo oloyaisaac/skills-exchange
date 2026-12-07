@@ -14,6 +14,7 @@ import com.example.data.db.UserProfileEntity
 import com.example.util.GuarantorValidators
 import com.example.util.CrashSafeReporting
 import com.example.util.JobStatusVocabulary
+import com.example.util.ResolvedOpportunityLink
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseException
 import com.google.firebase.FirebaseNetworkException
@@ -111,6 +112,12 @@ class FirebaseService(private val context: Context? = null) {
          * Activity alive. When no Activity is attached the phone flow fails closed.
          */
         private var phoneAuthActivityRef: WeakReference<Activity>? = null
+
+        /**
+         * Dispatch rounds scanned when resolving a deep link. Three is the platform's own ceiling — the
+         * dispatch config does not widen past it — so a larger number only costs reads.
+         */
+        private const val MAX_ATTEMPTS_SCANNED = 3
 
         /** R07-P2-04: App Check is installed once per process. */
         @Volatile
@@ -419,6 +426,45 @@ class FirebaseService(private val context: Context? = null) {
      * money-moving callables refuse a token older than it. Direct-SDK access cannot be withdrawn
      * before expiry on the client -- closing the app and clearing local data is what limits it.
      */
+
+    /**
+     * Exchange an SMS deep-link reference for the opportunity it names.
+     *
+     * Returns null on a refusal the server expresses as an error, and a [ResolvedOpportunityLink] with
+     * a non-`ok` status otherwise — the distinction matters because the two have different meanings.
+     * An exception is "we could not ask" (offline, unauthenticated); a `not_eligible` answer is "we
+     * asked, and this link is not yours".
+     *
+     * Nothing about the link is logged: the reference is a bearer-ish string while it is live, and a
+     * log line is the easiest place for one to outlive its 48-hour window.
+     */
+    suspend fun resolveOpportunityLink(reference: String): ResolvedOpportunityLink? {
+        return try {
+            // A local instance, matching every other callable here: `FirebaseService` is constructible
+            // without Firebase for tests, so there is no field to hold one.
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable("resolveOpportunityLink")
+                .call(CallableContracts.payload("resolveOpportunityLink", "reference" to reference))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: return null
+            ResolvedOpportunityLink(
+                status = (data["status"] as? String).orEmpty(),
+                jobId = (data["jobId"] as? String).orEmpty(),
+                serviceLabel = (data["serviceLabel"] as? String).orEmpty(),
+                areaLabel = (data["areaLabel"] as? String).orEmpty(),
+                // Firestore/JSON numbers arrive as Long or Double depending on the platform; accept both
+                // rather than assuming, because the wrong assumption here silently loses the budget.
+                budgetUgx = (data["budgetUgx"] as? Number)?.toLong()
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "resolveOpportunityLink failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
     suspend fun revokeMyTokens(reason: String = "LOGOUT"): Boolean {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
@@ -573,6 +619,40 @@ class FirebaseService(private val context: Context? = null) {
             Log.w("FirebaseService", "loadJobMatchingSnapshot failed: ${e.javaClass.simpleName}")
             null
         }
+    }
+
+    /**
+     * The highest-numbered dispatch attempt for a job, or null when there is none.
+     *
+     * Attempt ids are `dispatch_{jobId}_{n}` and `n` counts up per dispatch round, so "newest" is "highest
+     * n". A bounded loop rather than a query: the ids are deterministic, so there is no index to depend
+     * on, and a query on a collection the rules do not let a worker list would fail anyway.
+     *
+     * Bounded at [MAX_ATTEMPTS_SCANNED] because an unbounded scan keyed on the client is exactly the
+     * shape that turns a deep link into a read amplifier.
+     */
+    suspend fun latestAttemptNumberForJob(jobId: String): Int? {
+        val store = firestore ?: return null
+        var best: Int? = null
+        for (n in 1..MAX_ATTEMPTS_SCANNED) {
+            val exists = try {
+                store.collection("dispatch_attempts")
+                    .document("dispatch_${jobId}_$n")
+                    .get()
+                    .await()
+                    .exists()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                // A permission denial here means this worker was not a candidate; stop rather than
+                // hammering the same failing read.
+                Log.w("FirebaseService", "attempt scan stopped: ${e.javaClass.simpleName}")
+                break
+            }
+            if (!exists) continue
+            best = n
+        }
+        return best
     }
 
     suspend fun loadDispatchAttempt(jobId: String, attemptNumber: Int): DispatchAttemptView? {

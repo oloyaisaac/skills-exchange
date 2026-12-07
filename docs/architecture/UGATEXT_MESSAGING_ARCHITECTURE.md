@@ -373,6 +373,7 @@ An empty ring at the current radius still allows a wider one (`no_candidates_at_
 | `sms_cost_month/{YYYY-MM}` | `incrementMonthSpend` | budget check | **none** |
 | `sms_suppressions/{msisdn}` | opt-out handler, admin | `canContact` | **none** |
 | `users/{uid}/notification_prefs/**` | server only | settings screen | owner **read** |
+| `sms_pending/{pending_{id}}` | `sendJobAlertFallbackSms` | `sendPendingSms` | **none** |
 
 Every one of these is `allow read, write: if false` (except the preferences read) and each is proven by
 an executed emulator test, not asserted in prose. `check_rules_test_coverage.mjs` enforces that
@@ -442,10 +443,11 @@ reason, so "why was this worker not told" is answerable from data.
 | Provider sender ID `SKILLSX` | **Not registered.** `loadUgaTextConfig` refuses to build without an approved ID rather than defaulting to a plausible brand string |
 | Live sender-ID approval | Pending UCC/telecom process; see the migration report |
 | Real delivery receipt | Not yet observed end-to-end — no live send has been authorised |
+| Deep-link reference secret | `OPPORTUNITY_REF_SECRET` must be provisioned; the code falls back to the webhook secret so a missing value degrades rather than breaking, but the dedicated secret is what production should use |
 | `POST /sms/dlr` | Provider's carrier ingestion endpoint; unused. We consume outbound webhooks instead |
 | Scheduled sends | Provider documents no endpoint listing scheduled messages; we do not use `/sms/schedule` |
-| Stale-location UI | Backend distinguishes `stale`; the counter-offer screen still needs the district-only rendering |
-| Push `lastAppOpenAt` | Written today by `lastPushTokenAt` heuristics; an explicit app-open beacon would be more honest |
+| Push `lastAppOpenAt` | Written today by `lastPushTokenAt` heuristics; an explicit app-open beacon would be more honest. It only refines the model — `unknown` already triggers the right fallback |
+| Stale-location UI | Backend distinguishes `stale`; the opportunity screen still shows a distance rather than a district when location is stale |
 
 ## 17. Evidence
 

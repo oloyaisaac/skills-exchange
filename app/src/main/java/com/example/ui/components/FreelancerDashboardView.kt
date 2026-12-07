@@ -21,6 +21,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.util.OpportunityLinkMessage
 import com.example.util.OpportunityState
 import androidx.compose.ui.unit.sp
 import com.example.data.db.JobPostEntity
@@ -47,7 +49,17 @@ fun FreelancerDashboardView(
     opportunity: OpportunityState? = null,
     opportunityResponsePending: Boolean = false,
     onAcceptOpportunity: () -> Unit = {},
-    onDeclineOpportunity: () -> Unit = {}
+    onDeclineOpportunity: () -> Unit = {},
+    /**
+     * Why an SMS deep link produced no offer, or null.
+     *
+     * Defaulted like the offer itself so every existing call site keeps compiling. This is the point
+     * where a tapped link becomes something the worker can read: the ViewModel decides *which* refusal
+     * it is, and this turns it into a sentence. Without it the state was set and never shown, so a
+     * worker whose link was refused saw an ordinary feed and no explanation.
+     */
+    opportunityLinkMessage: OpportunityLinkMessage? = null,
+    onDismissOpportunityLinkMessage: () -> Unit = {}
 ) {
     // SEC-009 / G3 / H1 / H8: Authoritative access-control boundary.
     // Fail closed: never display worker dashboard controls, job lists, or toggle
@@ -250,6 +262,17 @@ fun FreelancerDashboardView(
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 88.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // A refused deep link, above the offer because it is a response to something the
+                // worker just did. The three cases read differently on purpose -- see the strings.
+                if (opportunityLinkMessage != null) {
+                    item(key = "opportunity_link_message") {
+                        OpportunityLinkNotice(
+                            message = opportunityLinkMessage,
+                            onDismiss = onDismissOpportunityLinkMessage
+                        )
+                    }
+                }
+
                 // MATCH-011: the live offer first. It is the only thing on this screen with a deadline.
                 if (opportunity != null) {
                     item(key = "opportunity") {
@@ -479,6 +502,48 @@ private fun WorkerJobFeedCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * One sentence explaining why a job link did not open.
+ *
+ * Deliberately not a dialog: a dialog blocks the feed behind it for something the worker did not ask
+ * for in this session, and the feed is the useful next step in all three cases. It is a dismissible card
+ * at the top of the list, so "here are other jobs" is literally the next thing on screen.
+ */
+@androidx.compose.runtime.Composable
+private fun OpportunityLinkNotice(
+    message: OpportunityLinkMessage,
+    onDismiss: () -> Unit
+) {
+    val text = when (message) {
+        OpportunityLinkMessage.NOT_ELIGIBLE -> R.string.opportunity_link_not_eligible
+        OpportunityLinkMessage.JOB_CLOSED -> R.string.opportunity_link_job_closed
+        OpportunityLinkMessage.INVALID -> R.string.opportunity_link_invalid
+    }
+    androidx.compose.material3.Surface(
+        modifier = androidx.compose.ui.Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        color = androidx.compose.material3.MaterialTheme.colorScheme.secondaryContainer,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    ) {
+        androidx.compose.foundation.layout.Row(
+            modifier = androidx.compose.ui.Modifier.padding(12.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            androidx.compose.material3.Text(
+                text = androidx.compose.ui.res.stringResource(text),
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                modifier = androidx.compose.ui.Modifier.weight(1f)
+            )
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                androidx.compose.material3.Text(
+                    text = androidx.compose.ui.res.stringResource(R.string.opportunity_link_dismiss)
+                )
             }
         }
     }

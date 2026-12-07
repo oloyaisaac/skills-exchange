@@ -60,6 +60,7 @@ fun MainScreen(
     // The tick is one second and it only runs while an offer is on screen. `refreshOpportunity` reads
     // the clock; this composable does not, so the deadline comparison exists in exactly one place.
     val liveOpportunity by viewModel.opportunity.collectAsStateWithLifecycle()
+    val opportunityLinkMessage by viewModel.opportunityLinkMessage.collectAsStateWithLifecycle()
     val opportunityResponsePending by viewModel.opportunityResponsePending.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(liveOpportunity) {
         if (liveOpportunity == null) return@LaunchedEffect
@@ -455,6 +456,9 @@ fun MainScreen(
                             // MATCH-011: the offer, if the server has one for this worker.
                             opportunity = liveOpportunity,
                             opportunityResponsePending = opportunityResponsePending,
+                            // The SMS-link refusal, if the worker arrived by a link that did not open.
+                            opportunityLinkMessage = opportunityLinkMessage,
+                            onDismissOpportunityLinkMessage = { viewModel.dismissOpportunityLinkMessage() },
                             onAcceptOpportunity = { viewModel.acceptOpportunity() },
                             onDeclineOpportunity = { viewModel.declineOpportunity() },
                             // AUDIT-W-QUOTE-UI: Submit Quote opens the quote proposal

@@ -1,3 +1,96 @@
+## 2026-11-24 (MSG-007) - the SMS deep link could not be opened, by construction
+
+Following a job alert end to end found that **no SMS link could ever have resolved**. The reference is a
+truncated one-way HMAC, and `resolveOpportunityLink` required a `jobId` the link never carries — so the
+endpoint could only answer "not found", for real links as well as forged ones. Nothing in the app
+registered `/j/` either.
+
+Fixed without putting a job id in the URL: the sender writes `opportunity_refs/{reference}` when it
+issues a link, the resolver reads it and re-derives the HMAC, and the client gained an `ACTION_VIEW`
+intent filter plus a parser. Three distinct refusals replace one "not found". The index also makes
+revocation possible on job close.
+
+**Evidence:** pure-core **1188/1188**, callables **85/85**, rules **134** declared, guards 84/85 (Gradle
+only). The Kotlin half is **unverified locally** — no JDK — so CI's `Compile and unit tests` is its first
+real evidence; do not treat it as done until that is green.
+
+**Sixth face of the same defect.** MSG-002→004: *documented, never called*. MSG-005: *called, effect
+never written*. MSG-007: *called, and the input it needs is not the input it is given*. All three are
+invisible to a diff and to a green suite, and all three surface the moment somebody follows the feature
+from the user's side instead of the code's.
+
+## 2026-11-24 (MSG-005) - the delivery monitor was structurally blind
+
+`getSmsMessagingOverview` reports `todayDelivered` / `todayFailed` from `sms_cost_daily/{day}`, and
+nothing ever wrote those fields after send time. `applyDeliveryObservation` advanced `sms_messages/{id}`
+and never touched the ledger — so a message could be delivered and the dashboard would say **zero
+delivered**, permanently.
+
+`service.ts` was the only module without tests, which is exactly why a write that never happened went
+unnoticed. It now has 15, and two of them fail if the ledger fix is removed (verified by reverting it).
+
+**Evidence:** pure-core **1173/1173**, callables **85/85**, A-gate **96.98 / 90.35 / 97.24**. The gate
+drop from 98.24 is real: `index.ts` gained ~110 lines of OTP and funnel code that pure tests do not
+reach. It clears the 90 floor and is now reported honestly rather than left at the stale higher number.
+
+**The pattern has a fifth face.** MSG-002→004 were "implemented, documented, never called". This one is
+"called, and the effect never written". Both are invisible to a diff and to a passing test suite, and
+both are found by asking a different question: not "does this work?" but **"what is the observable
+evidence that it worked, and is anything actually producing it?"**
+
+## 2026-11-24 (MSG-004) - two features that existed as modules nothing imported
+
+Auditing "what does the documentation claim that no code path does?" found the largest remaining item
+of the whole migration, and it is the one the brief was written to prevent.
+
+**UgaText OTP was never wired in.** `messaging/otpProvider.ts` implemented the entire Verify flow and the
+migration report said "switching is one environment variable". `sendOtp`/`verifyOtp` had never imported
+the module. Both now branch, and the challenge records which provider issued it so a mid-flight flag
+change cannot invalidate a code the user is holding.
+
+**The SMS provider could not be constructed.** `ugatextProviderFromSecrets` read the sender id through a
+secret helper whose fallback made it read `process.env` by accident — a working expression that reads as
+a hardcoded empty string. Fixed, with a constructibility test.
+
+**Evidence:** pure-core **1158/1158**, callables **85/85**, guards 84/85 (Gradle only), A-gate
+**98.24 / 90.27 / 98.51**, compiled tree 7,128 of 19,712 (36.2 %).
+
+**Pattern across MSG-002 → MSG-004:** all four defects were *the same defect* — a feature whose
+implementation exists, whose documentation describes it as done, and whose call site was never connected.
+Reading diffs does not find these. Grepping for "what exports does nothing import" does.
+
+## 2026-11-24 (MSG-002) - the three gaps are closed, and one of them was a defect
+
+Auditing my own MSG-001 commit for dangling features found three things it referenced and nothing
+implemented. One was worse than a gap.
+
+**The defect.** `sendJobAlertFallbackSms` branched only on `suppress || push_only`, so a `push_then_sms`
+decision fell through and **sent the SMS immediately** — push and SMS at once, the exact behaviour
+"push first, SMS as fallback" exists to prevent. The policy was right; the caller ignored half of it.
+
+**Closed:**
+- `messaging/queue.ts` + `sendPendingSms` — `push_then_sms` writes `sms_pending/{...}`; a one-minute sweep
+  re-decides. Acknowledgement is read from `declinedUids`, never assumed from a delivered push. `expire`
+  kept distinct from `drop`.
+- `messaging/optOut.ts` + `ugatextInbound` — `canContact` had read `sms_suppressions` since MSG-001 and
+  nothing wrote to it, which is worse than no list: it looks like a control in review and is an empty
+  table in production. Now a separate signed endpoint classifies STOP/START, writes the row and appends
+  to `consent_ledger`. A marketing opt-out does not block a requested OTP.
+- `messaging/opportunityLinks.ts` + `resolveOpportunityLink` — `/j/{ref}` had no resolver. Day-scoped
+  HMAC over (job, worker, day), shared by sender and resolver, separate from the webhook secret. A
+  forwarded SMS does not open the job.
+
+**Evidence:** tsc 0; pure-core **1132/1132**; callables **85/85**; rules **133 declared / 123 executed**;
+guards **84/85** (`check_lint_report` needs Gradle). 37 more tests executed.
+
+**Two guards caught real staleness**, both legitimate: the line-pinned audit test shifted by exactly +8
+lines (the new import block; verified nothing else moved) and five documents quoted compiled-line figures
+the +355 lines invalidated. Both fixed, `--check-docs` green.
+
+**Lesson recorded:** after MSG-001 I wrote "the fallback is tested but not scheduled". That was true and
+still hid a bug — the untested part was the *caller*, not the policy. Auditing "what does this feature
+reference that nothing implements" found it in minutes; reading the diff would not have.
+
 ## 2026-11-24 (MSG-001) - UgaText migration and offline-worker alerts: READY FOR SANDBOX TESTING
 
 Africa's Talking is replaced behind a provider seam and job alerts gain an SMS fallback for workers not
@@ -10,7 +103,7 @@ which is the only place the 10 new rules tests actually execute (132 declared / 
 
 **One CI-only failure was found and fixed (`ea4e6ee`).** `report_coverage_transparency --check-docs`
 compares quoted coverage figures against a live count, so the +540 lines added to `lib/index.js`
-invalidated five documents at once (6,038 → 6,507 of 16,036 → 18,450; 37.7 % → 35.3 %). The guard passed
+invalidated five documents at once (6,038 → 7,128 of 16,036 → 19,712; 37.7 % → 36.2 %). The guard passed
 locally because it only fails with the built artifact present — reproduced with `--check-docs` in
 `functions/`. Lesson: a guard passing in the sweep is not evidence when its CI invocation passes an
 extra flag.
@@ -265,7 +358,7 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
 - **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
   measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
   **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
-  is 6,507 of 18,450 compiled lines (35.3 %), so the gate's number is a statement about the pure
+  is 7,128 of 19,712 compiled lines (36.2 %), so the gate's number is a statement about the pure
   cores, never about the backend. The assignment brief transposed branch and function; the header is
   `line % | branch % | funcs %`.
 

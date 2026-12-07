@@ -45,6 +45,7 @@ import com.example.data.remote.safeMoMoStatusMessage
 import com.example.data.remote.SkillsExchangeMessagingService
 import com.example.data.remote.TranscribedVoiceJob
 import com.example.data.repository.SkillsExchangeRepository
+import com.example.util.OpportunityLinkMessage
 import com.example.util.AdminDisputeDecisions
 import com.example.util.AudioRecorderHelper
 import com.example.util.AvailabilityBlockReason
@@ -920,12 +921,85 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** True while a response is in flight, so the button cannot be double-tapped into two calls. */
     val opportunityResponsePending = MutableStateFlow(false)
 
+    /** Why an SMS deep link produced no offer. Null when the last link resolved. */
+    val opportunityLinkMessage = MutableStateFlow<OpportunityLinkMessage?>(null)
+
     /**
      * Load the opportunity for a job, from the attempt document the push named.
      *
      * Returns quietly when there is no offer: an absent opportunity is a normal state (the worker has
      * not been contacted, or already answered), not an error to show.
      */
+    /**
+     * Resolve an SMS deep link into an opportunity.
+     *
+     * The SMS carries an opaque reference, not a job id, so this cannot reuse [loadOpportunity]: the
+     * job and the attempt number are the *server's* answer to "is this link yours", and asking the
+     * client to guess them would defeat the point of making the link opaque.
+     *
+     * A refusal is surfaced as [opportunityLinkMessage] rather than a cleared screen, because the three
+     * refusals mean different things to the worker: `not_eligible` means this message was not for you,
+     * `job_closed` means the job died, and an invalid reference means the link is old or mangled. Showing
+     * one generic "not found" would be technically true and useless.
+     */
+    fun openOpportunityLink(reference: String) {
+        viewModelScope.launch {
+            val resolved = firebaseService.resolveOpportunityLink(reference)
+            when {
+                resolved == null -> {
+                    opportunity.value = null
+                    opportunityLinkMessage.value = OpportunityLinkMessage.INVALID
+                }
+                resolved.status == "open" -> {
+                    // The server does not return an attempt number with a link, because the link is not
+                    // tied to a dispatch attempt -- it names a job and a worker. `loadOpportunity`
+                    // reads the attempt document itself, so the newest attempt for this worker is used.
+                    opportunityLinkMessage.value = null
+                    loadLatestOpportunityForJob(
+                        jobId = resolved.jobId,
+                        serviceLabel = resolved.serviceLabel.ifBlank { resolved.jobId }
+                    )
+                }
+                resolved.status == "job_closed" -> {
+                    opportunity.value = null
+                    opportunityLinkMessage.value = OpportunityLinkMessage.JOB_CLOSED
+                }
+                resolved.status == "not_eligible" -> {
+                    opportunity.value = null
+                    opportunityLinkMessage.value = OpportunityLinkMessage.NOT_ELIGIBLE
+                }
+                else -> {
+                    opportunity.value = null
+                    opportunityLinkMessage.value = OpportunityLinkMessage.INVALID
+                }
+            }
+        }
+    }
+
+    /**
+     * Open the newest offer this worker has for a job, when the attempt number is not known.
+     *
+     * A deep link names a job, not an attempt. A job can be dispatched more than once (the platform
+     * widens its search after a decline), so "the newest attempt" is the only sensible reading of a
+     * link that does not name one — and an older attempt would show a deadline that has already passed.
+     */
+    /** Clear a deep-link refusal once the worker has acknowledged it. */
+    fun dismissOpportunityLinkMessage() {
+        opportunityLinkMessage.value = null
+    }
+
+    fun loadLatestOpportunityForJob(jobId: String, serviceLabel: String) {
+        viewModelScope.launch {
+            val latest = firebaseService.latestAttemptNumberForJob(jobId)
+            if (latest == null) {
+                opportunity.value = null
+                opportunityLinkMessage.value = OpportunityLinkMessage.INVALID
+                return@launch
+            }
+            loadOpportunity(jobId = jobId, attemptNumber = latest, serviceLabel = serviceLabel)
+        }
+    }
+
     fun loadOpportunity(jobId: String, attemptNumber: Int, serviceLabel: String) {
         viewModelScope.launch {
             val attempt = firebaseService.loadDispatchAttempt(jobId, attemptNumber)

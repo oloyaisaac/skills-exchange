@@ -1,3 +1,160 @@
+### D-2026-11-24-33 - An opaque reference needs an index, or it is not a link
+
+The first design made the SMS URL `.../j/{HMAC(jobId:uid:day)[:16]}` and called it done, because the
+reference is verifiable and reveals nothing. Both true, and both beside the point: **it cannot be
+resolved.** Verification needs the inputs, the inputs are not in the URL, and a truncated HMAC cannot be
+inverted. The endpoint could only ever answer "not found" — for real links, not just forged ones.
+
+The corrected design keeps the URL exactly as opaque and adds `opportunity_refs/{reference}` with the
+`(jobId, uid, day)` it was issued for. Resolution is a read plus a re-derivation; the HMAC moves from
+being the lookup key to being the **proof that the index row is ours**. That second gate is not
+decoration: without it, anything able to write an index row — a compromised rule, a bad migration —
+could mint a working link for any job.
+
+The index also fixes revocation. A day-scoped reference was supposed to bound a link's life, but a job
+that dies in ten minutes leaves the link alive for the rest of its window. Deleting the row when the job
+closes ends it immediately, which is the behaviour "stop when jobs die" actually implies.
+
+The lesson worth keeping: **a checkable value is not a resolvable one**, and the difference is invisible
+until somebody opens the link.
+
+### D-2026-11-24-32 - A delivery ledger folds transitions, not statuses
+
+The day ledger had two counters, `delivered` and `failed`, and nothing ever incremented them. The
+obvious fix — "when a message is delivered, add one" — is wrong, because a webhook handler runs once per
+*receipt*, and providers send more than one per message. The message status is already protected from
+this by `advanceStatus`, which makes `delivered` and `failed` terminal and sticky.
+
+So the ledger applies the same rule one level up: it increments on a **transition**
+(`next.status === "delivered" && previous.status !== "delivered"`), which is true exactly once per
+message no matter how many receipts arrive, and false for a redelivery of the same event. The handler's
+existing `create`-based event key makes the whole thing exactly-once; this makes it correct a second
+time over, which matters because the two guards fail differently — one is about the event, the other
+about the message.
+
+Cost is folded the same way: as a **delta**, not a total. A provider may revise the segment count after
+the fact, and re-applying the full figure would inflate the month's spend — the number the budget refusals
+are computed from.
+
+### D-2026-11-24-30 - A challenge records the provider that issued it, not the one that is configured
+
+An OTP flag that can be flipped at any time creates a window: a code is sent through provider A, the flag
+changes, and the user submits a code that provider B cannot possibly validate. The user is then told their
+correct code is wrong, which is the worst possible failure for a sign-in flow — it looks like they typed
+it wrong, and retrying produces the same result.
+
+So `otp_challenges/{phone}` carries `otpProvider`, and `verifyOtp` verifies against that rather than
+against the current configuration. Three consequences follow, and all are deliberate:
+
+- A challenge issued by a provider that is no longer configured is refused with `failed-precondition`
+  ("request a new code"). Accepting it would mean accepting a code nothing can check.
+- An account-level failure during `start` is thrown, **not** retried through the legacy provider. Retrying
+  would bill a second account and, worse, hide the misconfiguration behind a working login — the
+  operator would never learn that OTP is broken.
+- `not_found` from the provider (session pruned) is presented as *expired*, not *invalid*, for the same
+  retryability reason: "request a new code" is actionable, "that code is not valid" is not.
+
+### D-2026-11-24-31 - Public configuration does not belong in a secret helper
+
+`UGATEXT_SENDER_ID` was read through `secretOrEnv`, which exists to prefer Secret Manager and fall back to
+the environment. The sender id is not a secret: it is displayed to the recipient in every message. Reading
+it through that helper achieved nothing and produced an expression,
+`secretOrEnv({ value: () => "" }, "UGATEXT_SENDER_ID")`, which reads as a hardcoded empty string and only
+worked because the helper's unused third parameter happens to fall through to `process.env`.
+
+The rule this leaves behind: a helper that means "secret, else environment" must not be used for values
+that are neither, because the resulting code is not merely redundant — it is misleading, and the next
+person to simplify it will break the deployment in a way that looks like a configuration problem.
+
+### D-2026-11-24-28 - The legacy provider is demoted, not deleted, and the demotion is a pure function
+
+Migrating `sendSmsAlert` to UgaText was not a rename. It is called by the new-job district alert *and*
+by SOS dispatch, and SOS is a safety feature: it must not stop working because a migration is
+half-finished. So the legacy path stays reachable — but only after a *failed* modern attempt.
+
+That rule lives in `messaging/alertRouting.ts` as a pure function rather than as a `sentAlready`
+boolean inside the `async` function, for a specific reason: the way "no duplicate sends" fails in real
+code is that a later refactor inverts a flag or turns `||` into `&&`, and a boolean inside a closure is
+invisible to review. As a function it can be asserted against **every** flag combination, which the
+tests now do.
+
+Deletion is a separate, later, one-way-door decision, and `LEGACY_SMS_FALLBACK_ENABLED=false` is how the
+code stops using AT before the secrets are removed — so the removal can be observed to be safe first.
+
+### D-2026-11-24-29 - A failure that a second provider cannot fix must not move to the second provider
+
+The obvious version of "try the other provider if this one fails" retries everything, and it is wrong
+in three distinct ways:
+
+- **`AUTH`/`BALANCE`/`INVALID_SENDER`** are account-level. Switching providers silently bills a
+  different account and hides the operator problem that actually needs fixing.
+- **`INVALID_NUMBER`/`REJECTED`** describe the message, not the pipe. A provider that validates less
+  strictly may accept a malformed number and charge for a message nobody receives — the migration
+  would convert a visible failure into a silent charge.
+- **`NOT_CONFIGURED`** is a deployment state the operator chose. Falling through would route traffic
+  down a path they did not configure deliberately, and keep an AT secret alive invisibly.
+
+So the retryable set is exactly the transient network/server/throttle kinds, and the exclusion set is
+named explicitly so a new error kind is a deliberate decision rather than a default.
+
+### D-2026-11-24-24 - A queued SMS is a stored decision, not a timer
+
+`setTimeout` does not survive a function invocation, and a Cloud Task whose row can be cancelled still
+needs somewhere to record that it *was* cancelled. So the pending fallback is a document:
+`sms_pending/{pending_{messageId}}`, written when the channel decision is `push_then_sms`, discharged by
+a one-minute sweep that re-decides.
+
+The re-decision is the requirement, not an implementation detail. The brief says stopping rules apply to
+already-queued SMS, and a rule evaluated once at enqueue is a rule a cancellation can race. So the sweep
+re-reads acknowledgement, opt-out and job state immediately before sending, in that order —
+**acknowledgement first**, because a worker who just declined must never receive a follow-up about the
+job they declined.
+
+Expiry is a distinct outcome from cancellation. "Nobody answered within the window" and "the job was
+cancelled" produce the same silence and mean different things to whoever is debugging a low delivery
+rate, so they are stored as different reasons.
+
+### D-2026-11-24-25 - Acknowledgement is a recorded decline, not a delivered push
+
+The fallback exists for workers who did not act on the push. If a delivered push counted as
+acknowledgement, the SMS would be withheld from precisely the people it is for — and the failure would be
+invisible, because every dashboard would show successful deliveries.
+
+So acknowledgement is read from `declinedUids` on the attempt document, which the decline path writes: a
+definite "I saw this and said no". A registered token, a delivered push and an opened app are all weaker
+signals and none of them proves the worker saw *this* opportunity. The cost of this choice is a small
+number of SMS sent to workers who read the push and did nothing, which is the correct side to err on.
+
+### D-2026-11-24-26 - A suppression list with no writer is worse than no suppression list
+
+`canContact` read `sms_suppressions` for a whole round while nothing wrote to it. In review that looks
+like a compliance control; in production it is an empty table and every worker's STOP does nothing.
+
+`ugatextInbound` is now the writer, and it is a **separate endpoint** from the delivery webhook. The
+directions are different — receipts are our own state returning, an inbound message is untrusted text
+from a stranger — and separating them lets the opt-out path be reviewed and rate-limited on its own
+terms rather than inheriting the receipts' assumptions.
+
+Two rules are encoded in `optOutBlocks`: a STOP is honoured unconditionally for job alerts, and it never
+blocks a code the worker themselves requested. The brief requires marketing consent to be separate from
+security messages; conflating them would let an opt-out from marketing lock a worker out of their own
+account.
+
+### D-2026-11-24-27 - The SMS reference is a verifiable pair, not a bearer token
+
+A link that grants access on its own is a token in an SMS, which the brief forbids — and on a recycled
+SIM it grants access to whoever now holds the number. A link that carries the job id in clear leaks the
+posting to anyone who guesses a sequential id.
+
+`base64url(HMAC(secret, jobId:uid:day))[:16]` resolves both: the server can check cheaply that it issued
+a reference for this pair, and the reference reveals neither party. Authentication is still required, so
+possession of the SMS is not access; the reference answers only "is this link yours?".
+
+Day-scoping bounds it to 48 hours — verifying today and yesterday, so a 23:59 message works at 00:01.
+Stamping an exact timestamp instead would lengthen the reference for no security gain, because the day
+boundary already bounds the window. The secret is **separate** from the webhook signing secret: rotating
+the webhook must not invalidate every link already sitting in an inbox.
+
 ### D-2026-11-24-17 - One messaging seam with a shared error vocabulary, not a second framework
 
 `functions/src/sms.ts` was already testable: `createSmsSender(config, transport, now)` takes the

@@ -55,6 +55,8 @@ function secretOrEnv(secret: { value: () => string }, envName: string, fallback 
 const AFRICA_TALKING_SECRETS = [africaTalkingApiKey, africaTalkingUsername];
 const GEMINI_SECRETS = [geminiApiKey];
 const UGATEXT_SECRETS = [ugatextClientId, ugatextClientSecret];
+/** The same credentials, plus nothing else: the OTP service id is not a secret. */
+const UGATEXT_OTP_SECRETS = [ugatextClientId, ugatextClientSecret];
 const UGATEXT_WEBHOOK_SECRETS = [ugatextWebhookSecret];
 
 import {
@@ -138,7 +140,11 @@ import {
   CONSENT_VERSION,
 } from "./compliance";
 import { loadSmsConfig, createSmsSender } from "./sms";
-import type { SmsTransport } from "./sms";
+// Two transports exist and they are NOT the same shape: the legacy one is (url, body, headers), the
+// UgaText one takes a single request object. Aliased rather than unified, because the legacy one is
+// only kept alive for the pre-migration path and reshaping it would churn tests that prove nothing new.
+import type { SmsTransport as LegacySmsTransport } from "./sms";
+import type { SmsTransport as ProviderSmsTransport } from "./messaging/ugatextProvider";
 import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
 import { buildCollectionSettlementPush } from "./collectionStatusPush";
 import {
@@ -274,8 +280,22 @@ import {
 } from "./messaging/ugatextProvider";
 import {
   type DeliveryObservation,
+  type SmsErrorKind,
+  SmsProviderError,
   normaliseUgandanMsisdn,
 } from "./messaging/smsProvider";
+import {
+  type ModernOutcome,
+  alertIdempotencyKey,
+  districtAlertAllowed,
+  fallbackPermitted,
+} from "./messaging/alertRouting";
+import {
+  type OtpService,
+  OtpProviderError,
+  otpUserMessage,
+  selectOtpProvider,
+} from "./messaging/otpProvider";
 import {
   type JobLifecycle,
   type NotificationPrefs,
@@ -286,7 +306,19 @@ import {
   jobStopReason,
 } from "./messaging/notificationPolicy";
 import { costLimitsFromEnv } from "./messaging/deliveryTracking";
-import { canContact, incrementMonthSpend, sendOne } from "./messaging/service";
+import { canContact, incrementMonthSpend, readDeliveryFunnel, sendOne } from "./messaging/service";
+import { buildPending, decideDispatch, isStillPending, pendingId, type PendingSms } from "./messaging/queue";
+import {
+  REFERENCE_INDEX_COLLECTION,
+  buildIssuedReference,
+  buildReference,
+  checkIssuedReference,
+  isWellFormedReference,
+  checkReference,
+  referenceDay,
+  REFERENCE_SECRET_ENV,
+} from "./messaging/opportunityLinks";
+import { buildSuppression, suppressionId, type SuppressionRow } from "./messaging/optOut";
 import { verifyWebhook } from "./messaging/webhookSignature";
 import { createHmac } from "node:crypto";
 import {
@@ -2108,8 +2140,15 @@ export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRIC
 
     // Per-provider numbers: only from an explicit opt-in field, never the payout number, so a MoMo
     // account is not silently repurposed as an SMS marketing list.
-    for (const phone of phones) {
-      if (await sendSmsAlert(phone, message)) delivered += 1;
+    //
+    // Gated because the scored dispatch path also sends job SMS, and an environment that has switched
+    // to it must be able to stop this district-wide one without a code change. See `sendSmsAlert`.
+    if (districtAlertAllowed(process.env as Record<string, string | undefined>)) {
+      for (const phone of phones) {
+        if (await sendSmsAlert(phone, message, "job_district_alert")) delivered += 1;
+      }
+    } else {
+      console.info("District job alert suppressed by SMS_DISTRICT_ALERT_ENABLED=false", { district });
     }
 
     // MATCH-009: the district FCM topic broadcast that used to live here is REMOVED.
@@ -2141,7 +2180,7 @@ export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRIC
 /**
  * MODULE 4: AFRICA'S TALKING / TWILIO SMS INTEGRATION UTILITY
  */
-const defaultSmsTransport: SmsTransport = async (url, body, headers) => {
+const defaultSmsTransport: LegacySmsTransport = async (url, body, headers) => {
   const response = await axios.post(url, body, {
     headers,
     timeout: 15000,
@@ -2162,18 +2201,133 @@ const defaultSmsTransport: SmsTransport = async (url, body, headers) => {
  * transport is read at send time and the trigger has no construction point of its own. Tests set it
  * and restore it in `afterEach`; production never touches it, so the default is the real dialer.
  */
-let smsTransport: SmsTransport = defaultSmsTransport;
+let smsTransport: LegacySmsTransport = defaultSmsTransport;
 
 /** Test-only override for the SMS transport. Pass `null` to restore the real dialer. */
-export function setSmsTransportForTests(transport: SmsTransport | null): void {
+export function setSmsTransportForTests(transport: LegacySmsTransport | null): void {
   smsTransport = transport ?? defaultSmsTransport;
+}
+
+/**
+ * The UgaText Verify service, or `null` to stay on the existing provider.
+ *
+ * `null` is the answer in every environment today and that is the intended behaviour, not a gap:
+ * `selectOtpProvider` returns it unless `UGATEXT_OTP_ENABLED` is the literal string `"true"` **and**
+ * the credentials are present **and** a transport exists. Registration and login therefore keep
+ * working on Africa's Talking until somebody deliberately turns the new path on, which is the
+ * isolation the brief requires ("do not disable working auth until the replacement passes").
+ *
+ * The transport is passed in rather than created here so a test can drive the whole callable without
+ * dialling anything — the OTP flow has no injection point of its own.
+ */
+function ugatextOtpFromSecrets(
+  transport: ProviderSmsTransport | undefined = createFetchTransport()
+): OtpService | null {
+  if (!transport) return null;
+  return selectOtpProvider(
+    {
+      UGATEXT_OTP_ENABLED: process.env.UGATEXT_OTP_ENABLED,
+      UGATEXT_OTP_SERVICE_ID: process.env.UGATEXT_OTP_SERVICE_ID,
+      UGATEXT_OTP_TEST_MODE: process.env.UGATEXT_OTP_TEST_MODE,
+      UGATEXT_CLIENT_ID: secretOrEnv(ugatextClientId, "UGATEXT_CLIENT_ID"),
+      UGATEXT_CLIENT_SECRET: secretOrEnv(ugatextClientSecret, "UGATEXT_CLIENT_SECRET"),
+    },
+    transport
+  );
 }
 
 /**
  * REM-034: deliver a real SMS. Returns false — and never claims delivery — when the provider is
  * unconfigured, rejects the message or cannot be reached. Phone numbers are masked in logs.
+ *
+ * ## Why this is not simply "use UgaText now"
+ *
+ * Two callers use this: the new-job district alert and SOS dispatch. Both are *existing, working*
+ * paths, and the SOS one is a safety feature — it must not stop working because a migration is
+ * half-finished. So UgaText is tried first (it is the platform of record and has a typed error
+ * vocabulary), and Africa's Talking remains as a fallback **only while it is still configured**.
+ *
+ * The brief forbids sending one logical message through both providers, and this does not: the
+ * fallback is reached only when the first attempt *failed*, never after it succeeded. The two are
+ * mutually exclusive by construction rather than by a check that could race.
+ *
+ * There is deliberately **no idempotency key shared across the two**: UgaText's key is the internal
+ * message id, and Africa's Talking has no equivalent. That asymmetry is why the fallback is a
+ * last resort for a send that never happened, not a retry strategy.
+ *
+ * ## The duplicate-send hazard this resolves
+ *
+ * The district alert here and `sendJobAlertFallbackSms` in the dispatch path can both reach the same
+ * worker for the same job. They are guarded differently and that is intentional: the district path
+ * is an opt-in phone list bounded by district, the dispatch path is eligibility-scored and keyed on
+ * job+worker+stage. A worker who opted in explicitly to phone alerts getting the district message
+ * *and* a scored opportunity is two different offers of information, not a duplicate of one — but it
+ * is still two SMS, so `SMS_DISTRICT_ALERT_ENABLED` exists to turn the district path off entirely
+ * once the scored dispatch is live in an environment. Default is ON, because turning off a working
+ * alert path for a feature that has never sent a live message would be the wrong risk.
  */
-async function sendSmsAlert(phoneNumber: string, message: string): Promise<boolean> {
+async function sendSmsAlert(
+  phoneNumber: string,
+  message: string,
+  purpose = "security_alert"
+): Promise<boolean> {
+  const env = process.env as Record<string, string | undefined>;
+  const modern = ugatextProviderFromSecrets();
+  let outcome: ModernOutcome = { attempted: false, reason: "not_configured" };
+
+  if (modern) {
+    const msisdn = normaliseUgandanMsisdn(phoneNumber);
+    if (!msisdn) {
+      console.error("SMS not sent: not a Ugandan mobile number", { phone: maskPhone(phoneNumber) });
+      return false;
+    }
+    const key = alertIdempotencyKey(msisdn, purpose, Date.now());
+    try {
+      const receipt = await modern.send({
+        to: msisdn,
+        message,
+        idempotencyKey: key,
+        notificationId: key,
+      });
+      // Acceptance is not delivery: `queued` is recorded as queued by the status sweep, which is the
+      // only thing allowed to move it to `delivered`.
+      if (receipt.status !== "failed") {
+        outcome = { attempted: true, status: "accepted" };
+      } else {
+        outcome = { attempted: true, status: "failed", kind: "SERVER" };
+      }
+    } catch (error: any) {
+      const kind: SmsErrorKind = error instanceof SmsProviderError ? error.kind : "SERVER";
+      console.error("UgaText alert failed", {
+        phone: maskPhone(phoneNumber),
+        kind,
+        message: error?.message,
+      });
+      outcome = { attempted: true, status: "failed", kind };
+    }
+  }
+
+  if (outcome.attempted && outcome.status === "accepted") return true;
+
+  if (!fallbackPermitted(outcome, env)) {
+    if (outcome.attempted === false) {
+      console.error("SMS not configured (UGATEXT_* or AFRICASTALKING_*); alert not sent", {
+        phone: maskPhone(phoneNumber),
+      });
+    }
+    return false;
+  }
+
+  // Deliberately not `warn` for the unmigrated case: on an environment that has not switched to UgaText
+  // yet this is the normal path, and logging it as a warning every send would train operators to ignore
+  // the line that matters -- the one where a modern attempt actually failed.
+  if (outcome.attempted) {
+    console.warn("Falling back to the legacy SMS provider after a failed attempt", {
+      phone: maskPhone(phoneNumber),
+      kind: outcome.status === "failed" ? outcome.kind : undefined,
+    });
+  }
+
   const config = loadSmsConfig(process.env as Record<string, string | undefined>);
   if (!config) {
     console.error("SMS not configured (AFRICASTALKING_API_KEY/USERNAME); alert not sent", {
@@ -2302,7 +2456,7 @@ export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<voi
     const message = buildSosMessage(data);
     let delivered = 0;
     for (const phone of recipients) {
-      if (await sendSmsAlert(phone, message)) delivered += 1;
+      if (await sendSmsAlert(phone, message, "security_alert")) delivered += 1;
     }
 
     await snapshot.set(
@@ -5081,7 +5235,10 @@ export const registerPushToken = functions.runWith(callable()).https.onCall(asyn
 const OTP_IP_WINDOW_MS = 60 * 60 * 1000;
 const OTP_IP_MAX_SENDS = 20;
 
-export const sendOtp = functions.runWith(providerCallable({ secrets: AFRICA_TALKING_SECRETS })).https.onCall(async (data, context) => {
+// Both secret sets are bound: the deployment may be on either provider, and reading a secret that is
+// not mounted throws. Binding them is cheap; a callable that cannot see its credentials mid-migration
+// is a login outage.
+export const sendOtp = functions.runWith(providerCallable({ secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_OTP_SECRETS] })).https.onCall(async (data, context) => {
   let phone: string;
   try {
     phone = normalizeUgandanPhone((data ?? {}).phoneNumber);
@@ -5137,6 +5294,45 @@ export const sendOtp = functions.runWith(providerCallable({ secrets: AFRICA_TALK
     }
   }
 
+  // The UgaText path, taken only when the deployment has deliberately enabled it. `null` here means
+  // "stay on the existing provider", never "fail": registration and login must keep working while
+  // OTP approval is pending.
+  const modernOtp = ugatextOtpFromSecrets();
+  if (modernOtp) {
+    try {
+      const challenge = await modernOtp.start({ phone, externalReference: otpDocId(phone) });
+      await challengeRef.set(
+        {
+          requestId: challenge.verificationId,
+          // Recorded so `verifyOtp` knows which provider issued this challenge. Without it, flipping
+          // the flag between a send and a check would send the code to the wrong provider — and the
+          // user would be told their correct code is wrong.
+          otpProvider: "ugatext",
+          sentAt: now,
+          attempts: 0,
+          verified: false,
+        },
+        { merge: true }
+      );
+      return {
+        requestId: challenge.verificationId,
+        expiresIn: Math.max(0, Math.floor((challenge.expiresAt - Date.now()) / 1000)),
+      };
+    } catch (error: any) {
+      const translated = error instanceof OtpProviderError ? otpUserMessage(error) : null;
+      console.error("UgaText OTP start failed", {
+        phone: maskPhone(phone),
+        kind: error instanceof OtpProviderError ? error.kind : "SERVER",
+      });
+      // An account-level problem is not something the legacy provider can fix, and silently sending
+      // through it would double-bill and hide the misconfiguration. Fail loudly instead.
+      if (translated) {
+        throw new functions.https.HttpsError(translated.code as any, translated.message);
+      }
+      throw new functions.https.HttpsError("unavailable", "Could not send the verification code");
+    }
+  }
+
   const provider = await callAfricaTalkingOtp("", {
     phoneNumber: phone,
     message: OTP_MESSAGE_PREFIX,
@@ -5148,7 +5344,13 @@ export const sendOtp = functions.runWith(providerCallable({ secrets: AFRICA_TALK
   }
 
   await challengeRef.set(
-    { requestId: parsed.requestId, sentAt: now, attempts: 0, verified: false },
+    {
+      requestId: parsed.requestId,
+      otpProvider: "africastalking",
+      sentAt: now,
+      attempts: 0,
+      verified: false,
+    },
     { merge: true }
   );
 
@@ -5158,7 +5360,7 @@ export const sendOtp = functions.runWith(providerCallable({ secrets: AFRICA_TALK
   };
 });
 
-export const verifyOtp = functions.runWith(providerCallable({ secrets: AFRICA_TALKING_SECRETS })).https.onCall(async (data) => {
+export const verifyOtp = functions.runWith(providerCallable({ secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_OTP_SECRETS] })).https.onCall(async (data) => {
   const code = (data ?? {}).code;
   if (typeof code !== "string" || !/^\d{4,8}$/.test(code)) {
     throw new functions.https.HttpsError("invalid-argument", "Enter the code from the SMS");
@@ -5188,14 +5390,51 @@ export const verifyOtp = functions.runWith(providerCallable({ secrets: AFRICA_TA
   // Count the attempt before calling the provider so a hung request cannot be retried freely.
   await challengeRef.set({ attempts: decision.next.attempts, updatedAt: now }, { merge: true });
 
-  const provider = await callAfricaTalkingOtp("/verify", {
-    phoneNumber: phone,
-    code,
-    requestId: challenge?.requestId,
-  });
-  const parsed = parseVerifyOtpResponse(provider.status, provider.body);
-  if (!parsed.valid) {
-    throw new functions.https.HttpsError("invalid-argument", "That code is not valid");
+  // Verify against the provider that ISSUED the challenge, not the one currently configured. Flipping
+  // the flag between send and check must not invalidate a code the user is holding, and must not send
+  // a verification id the other provider has never heard of.
+  const issuedByModern = (challenge as any)?.otpProvider === "ugatext";
+  if (issuedByModern) {
+    const modernOtp = ugatextOtpFromSecrets();
+    if (!modernOtp) {
+      // The challenge exists but the provider that issued it is gone. Refusing is honest; accepting
+      // would be accepting a code against a provider that cannot check it.
+      console.error("OTP challenge exists but UgaText Verify is not configured", {
+        phone: maskPhone(phone),
+      });
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "Verification is temporarily unavailable. Request a new code."
+      );
+    }
+    const outcome = await modernOtp.check({
+      verificationId: String(challenge?.requestId ?? ""),
+      code,
+    });
+    if (outcome.status === "invalid") {
+      throw new functions.https.HttpsError("invalid-argument", "That code is not valid");
+    }
+    if (outcome.status === "expired") {
+      throw new functions.https.HttpsError("failed-precondition", "That code has expired. Request a new one.");
+    }
+    if (outcome.status === "too_many_attempts") {
+      throw new functions.https.HttpsError("failed-precondition", "Too many attempts. Request a new code.");
+    }
+    if (outcome.status === "not_found") {
+      // The provider pruned the session. Treated as expired rather than invalid so the user is told to
+      // request a new code instead of retyping one that can never work.
+      throw new functions.https.HttpsError("failed-precondition", "That code has expired. Request a new one.");
+    }
+  } else {
+    const provider = await callAfricaTalkingOtp("/verify", {
+      phoneNumber: phone,
+      code,
+      requestId: challenge?.requestId,
+    });
+    const parsed = parseVerifyOtpResponse(provider.status, provider.body);
+    if (!parsed.valid) {
+      throw new functions.https.HttpsError("invalid-argument", "That code is not valid");
+    }
   }
 
   await challengeRef.set({ verified: true, verifiedAt: now }, { merge: true });
@@ -5235,7 +5474,13 @@ function ugatextProviderFromSecrets(): SmsProvider | null {
   const config = loadUgaTextConfig({
     UGATEXT_CLIENT_ID: secretOrEnv(ugatextClientId, "UGATEXT_CLIENT_ID"),
     UGATEXT_CLIENT_SECRET: secretOrEnv(ugatextClientSecret, "UGATEXT_CLIENT_SECRET"),
-    UGATEXT_SENDER_ID: secretOrEnv({ value: () => "" }, "UGATEXT_SENDER_ID"),
+    // The sender id has no Secret Manager entry -- it is not a credential, it is public in every SMS
+    // a worker receives -- so it is read straight from the environment. An earlier version passed
+    // `secretOrEnv({ value: () => "" }, ...)`, whose fallback is `process.env`, which meant the
+    // function silently depended on an accidental behaviour of `fallback`; a stricter reading of that
+    // helper would have returned "" and this provider would have been impossible to construct at all.
+    // Written plainly because the reasoning is not worth preserving.
+    UGATEXT_SENDER_ID: process.env.UGATEXT_SENDER_ID ?? "",
   });
   if (!config) return null;
   return createUgaTextProvider(config, createFetchTransport());
@@ -5342,6 +5587,108 @@ export const ugatextWebhook = functions.runWith({ secrets: UGATEXT_WEBHOOK_SECRE
 );
 
 /**
+ * Inbound messages: the STOP path.
+ *
+ * Registered as its own endpoint rather than folded into `ugatextWebhook`, because it is a different
+ * trust direction: delivery receipts are *our* outbound state coming back, while an inbound message is
+ * untrusted text from a stranger claiming to be a phone number. Keeping them apart means the opt-out
+ * path can be reviewed and rate-limited on its own terms.
+ *
+ * The signature check is identical and non-negotiable. Without it, anybody who learned the URL could
+ * opt out every worker on the platform one request at a time — a denial of service against the core
+ * feature, delivered as a compliance action.
+ */
+export const ugatextInbound = functions.runWith({ secrets: UGATEXT_WEBHOOK_SECRETS }).https.onRequest(
+  async (req: functions.https.Request, res) => {
+    if (req.method !== "POST") {
+      res.status(405).json({ error: "Method not allowed" });
+      return;
+    }
+
+    const rawBody = (req as any).rawBody
+      ? (req as any).rawBody.toString("utf8")
+      : typeof req.body === "string"
+        ? req.body
+        : "";
+
+    const verification = verifyWebhook({
+      signatureHeader: (req.headers["x-ugatext-signature"] as string | undefined) ?? undefined,
+      rawBody,
+      secret: secretOrEnv(ugatextWebhookSecret, "UGATEXT_WEBHOOK_SECRET"),
+      nowSeconds: Math.floor(Date.now() / 1000),
+    });
+    if (!verification.ok) {
+      console.warn("UgaText inbound rejected", { reason: verification.reason });
+      res.status(401).json({ error: "Invalid signature" });
+      return;
+    }
+
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(rawBody) as Record<string, unknown>;
+    } catch {
+      res.status(400).json({ error: "Malformed payload" });
+      return;
+    }
+
+    const data = (payload.data ?? payload) as Record<string, unknown>;
+    const from = data.from ?? data.phone ?? data.sender ?? data.msisdn;
+    const text = data.text ?? data.message ?? data.body;
+
+    const store = firestoreStore(db as any);
+    const now = Date.now();
+    const id = normaliseUgandanMsisdn(from);
+    if (!id) {
+      // Not a Ugandan mobile number: acknowledged so the provider stops retrying, and recorded as
+      // ignored rather than written to the suppression list under an id nobody would ever match.
+      res.status(200).json({ received: true, ignored: "unrecognised_sender" });
+      return;
+    }
+
+    const path = `sms_suppressions/${suppressionId(id)}`;
+    const existing = (await store.get(path)) as SuppressionRow | null;
+    const row = buildSuppression({ phone: id, body: text, now, ...(existing ? { existing } : {}) });
+
+    if (!row) {
+      res.status(200).json({ received: true, ignored: "unrecognised_keyword" });
+      return;
+    }
+
+    if (existing && existing.active === row.active) {
+      // A repeat STOP from someone already suppressed is a no-op on state, but it is recorded: it means
+      // the person still believes they are receiving messages, which is worth a support look.
+      await store.set(path, { ...row, adjustments: existing.adjustments }, true);
+      res.status(200).json({ received: true, action: row.active ? "already_opted_out" : "already_opted_in" });
+      return;
+    }
+
+    await store.set(path, row, false);
+
+    // Consent is a ledger entry, not just a flag: `consentLedger` already owns the audit shape, so the
+    // opt-out is recorded there too and shows up wherever other consent changes are reviewed.
+    try {
+      await db.collection("consent_ledger").add({
+        kind: row.active ? "sms_opt_out" : "sms_opt_in",
+        subject: "msisdn",
+        phone: id,
+        mechanism: "inbound_sms",
+        triggerText: row.triggerText ?? null,
+        recordedAt: now,
+        createdAt: now,
+      });
+    } catch (error: any) {
+      // The suppression row is the control that matters; the ledger entry is evidence. A failure here
+      // must not silently reverse an opt-out, so it is logged and the request still succeeds.
+      console.error("Consent ledger write failed for inbound opt-out", { message: error?.message });
+    }
+
+    console.info("Inbound opt-out recorded", { active: row.active, msisdn: maskPhone(id) });
+    res.status(200).json({ received: true, action: row.active ? "opted_out" : "opted_in" });
+  }
+);
+
+/**
+ * Sweep unresolved messages./**
  * Sweep unresolved messages.
  *
  * Webhooks are the primary source of truth, but the provider documents that a webhook can be missed
@@ -5422,6 +5769,295 @@ export const sweepSmsStatus = functions.runWith(callable({ timeoutSeconds: 120, 
 const SMS_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * Discharge the pending-SMS queue.
+ *
+ * Every one of these decisions was already made once, in `sendJobAlertFallbackSms`, when the push went
+ * out. This runs a minute or more later, which is exactly why it re-decides rather than trusting the
+ * queue row: between the two, the worker may have declined, the job may have been cancelled, or they may
+ * have texted STOP. This is the brief's "stopping rules apply to already-queued SMS" made operational.
+ *
+ * Runs every minute so the 90-second fallback delay is honoured within a minute of its due time. A
+ * Cloud Task per message would be tighter, but one bounded sweep is easier to reason about, survives a
+ * missed schedule, and cannot leave an orphaned task if a message is dropped.
+ *
+ * Acknowledgement is read from the attempt document, not invented: `declinedUids` is written by the
+ * decline path and is a definite "I saw this and said no". A push that was merely *delivered* is not an
+ * acknowledgement, and treating it as one would silently never send the fallback to the exact workers
+ * the feature exists for.
+ */
+export const sendPendingSms = functions
+  .runWith(callable({ timeoutSeconds: 120, secrets: UGATEXT_SECRETS }))
+  .pubsub.schedule("every 1 minutes")
+  .onRun(async () => {
+    const provider = ugatextProviderFromSecrets();
+    if (!provider) {
+      console.info("Pending SMS sweep skipped: UgaText not configured");
+      return null;
+    }
+
+    const store = firestoreStore(db as any);
+    const limits = costLimitsFromEnv(process.env as Record<string, string | undefined>);
+    const now = Date.now();
+
+    // Bounded: one minute's worth of due messages, and anything not reached is picked up next minute.
+    const due = await db
+      .collection("sms_pending")
+      .where("status", "==", "pending")
+      .where("dueAt", "<=", now)
+      .limit(60)
+      .get();
+
+    let sent = 0;
+    let dropped = 0;
+    let deferred = 0;
+    let expired = 0;
+
+    for (const doc of due.docs) {
+      const pending = { id: doc.id, ...doc.data() } as PendingSms;
+
+      // Two sweeps can overlap (a slow run plus the next minute's tick), and the query result is a
+      // snapshot taken before either wrote. So a row that another sweep already decided is skipped here
+      // rather than re-decided -- otherwise the same worker could get the same SMS twice from one queue
+      // row, which is the duplicate the queue exists to prevent.
+      if (!isStillPending(pending)) {
+        continue;
+      }
+
+      const jobSnapshot = await db.collection("jobs").doc(pending.jobId).get();
+      if (!jobSnapshot.exists) {
+        await doc.ref.set({ status: "dropped", droppedReason: "job_closed", updatedAt: now }, { merge: true });
+        dropped += 1;
+        continue;
+      }
+      const jobData = jobSnapshot.data() ?? {};
+      const lifecycle: JobLifecycle = {
+        status: String(jobData.status ?? ""),
+        assigned: Boolean(jobData.assignedProviderId || jobData.assignedProviderUid),
+        ...(typeof jobData.expiresAt === "number" ? { expiresAt: jobData.expiresAt } : {}),
+      };
+
+      const decided = decideDispatch({
+        pending,
+        acknowledged: await workerAcknowledged(pending.jobId, pending.attemptNumber, pending.workerUid),
+        optedOut: false, // resolved below, where the phone is read
+        job: lifecycle,
+        now,
+      });
+
+      if (decided.action === "defer") {
+        deferred += 1;
+        continue;
+      }
+      if (decided.action === "expire") {
+        await doc.ref.set({ status: "dropped", droppedReason: "window_elapsed", updatedAt: now }, { merge: true });
+        expired += 1;
+        continue;
+      }
+      if (decided.action === "drop") {
+        await doc.ref.set({ status: "dropped", droppedReason: decided.reason, updatedAt: now }, { merge: true });
+        dropped += 1;
+        continue;
+      }
+
+      // Only now is the phone number read. A queue row holds a masked number precisely so an admin
+      // export of `sms_pending` is not a contact list.
+      const userSnapshot = await db.collection("users").doc(pending.workerUid).get();
+      const phone = String((userSnapshot.data() ?? {}).phoneNumber ?? "");
+      const contactable = await canContact(store, phone);
+      if (!contactable.allowed) {
+        await doc.ref.set({ status: "dropped", droppedReason: "opted_out", updatedAt: now }, { merge: true });
+        dropped += 1;
+        continue;
+      }
+
+      const spend = await readSpend(store, now);
+      const outcome = await sendOne({
+        store,
+        provider,
+        limits,
+        counters: {
+          monthSpendUgx: spend.monthSpendUgx,
+          walletBalanceUgx: undefined,
+          todayCount: spend.todayCount + sent,
+          workerTodayCount: 0,
+          clientTodayCount: 0,
+          jobCount: 0,
+        },
+        message: {
+          id: pending.messageId,
+          notificationId: pending.notificationId,
+          purpose: "job_alert",
+          to: phone,
+          body: pending.body,
+          workerUid: pending.workerUid,
+          jobId: pending.jobId,
+        },
+        now: Date.now(),
+      });
+
+      await doc.ref.set(
+        {
+          status: outcome.ok ? "sent" : "dropped",
+          ...(outcome.ok ? {} : { droppedReason: "invalid_number" as const }),
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+      if (outcome.ok) {
+        sent += 1;
+        await incrementMonthSpend(store, Date.now(), outcome.record.cost);
+        if (outcome.record.providerMessageId) {
+          await indexProviderMessage(store, outcome.record.providerMessageId, pending.messageId);
+        }
+      } else {
+        dropped += 1;
+        if (outcome.errorKind === "AUTH" || outcome.errorKind === "BALANCE") {
+          // Every remaining send would fail identically; stop rather than spending the deadline.
+          console.error("Pending SMS halted on a batch-fatal error", { kind: outcome.errorKind });
+          break;
+        }
+      }
+    }
+
+    if (sent + dropped + deferred + expired > 0) {
+      console.info("Pending SMS sweep", { due: due.size, sent, dropped, deferred, expired });
+    }
+    return null;
+  });
+
+/**
+ * Did this worker already answer the push for this attempt?
+ *
+ * Read from the attempt document, which the decline path writes. Deliberately narrow: only a recorded
+ * decline counts. A delivered push, an opened app, or a registered token are all weaker signals and
+ * none of them proves the worker saw *this* opportunity.
+ */
+async function workerAcknowledged(jobId: string, attemptNumber: number, uid: string): Promise<boolean> {
+  const snapshot = await db
+    .collection("dispatch_attempts")
+    .doc(`dispatch_${jobId}_${attemptNumber}`)
+    .get();
+  if (!snapshot.exists) return false;
+  const declined = snapshot.get("declinedUids");
+  return Array.isArray(declined) && declined.includes(uid);
+}
+
+/**
+ * Resolve an opportunity deep link.
+ *
+ * The link in the SMS is `/j/{reference}`, and the reference on its own names nothing: it is an HMAC
+ * over (job, worker, day) and reveals neither. This callable is the other half — the worker
+ * authenticates, states the reference, and gets back the job *if* the reference names a pair that
+ * includes them and the job is still open.
+ *
+ * ## Why authentication is required even though the link came by SMS
+ *
+ * The brief requires that no token or PII appear in an SMS URL, and a bearer reference that granted
+ * access on its own would be exactly that: whoever held the phone could open the job, including a new
+ * owner of a recycled SIM. Requiring auth means possession of the SMS is not access. The reference then
+ * answers only "is this link for you?", which is a much smaller question.
+ *
+ * ## The refusals are distinct on purpose
+ *
+ * `not_eligible` and `job_closed` must not be collapsed into one "invalid link". A worker who was told
+ * about a job and finds it gone needs different words from one who used a link that was never theirs,
+ * and a support agent needs to tell them apart from the response alone.
+ */
+export const resolveOpportunityLink = functions.runWith(providerCallable({ secrets: UGATEXT_SECRETS }))
+  .https.onCall(async (data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError(
+        "unauthenticated",
+        "Sign in to open the job you were told about."
+      );
+    }
+
+    const reference = (data ?? {}).reference;
+
+    // The reference is the ONLY input. An earlier version also required a `jobId`, which the link
+    // never carries -- a truncated HMAC cannot be inverted -- so every real link failed. The job is now
+    // read from the index that was written when the link was issued, and the HMAC is checked against
+    // that row rather than against a value the caller supplied.
+    const issued = isWellFormedReference(reference)
+      ? ((await db.collection(REFERENCE_INDEX_COLLECTION).doc(String(reference)).get()).data() ?? null)
+      : null;
+
+    const check = checkIssuedReference({
+      secret: process.env[REFERENCE_SECRET_ENV] || secretOrEnv(ugatextWebhookSecret, "UGATEXT_WEBHOOK_SECRET"),
+      reference,
+      issued: issued as any,
+    });
+
+    if (!check.ok) {
+      // `malformed` and `invalid` read the same to a user, because telling them apart would help an
+      // attacker probe the HMAC. Both are `not-found`, not `permission-denied`: a forged link should
+      // not confirm that the job exists.
+      throw new functions.https.HttpsError("not-found", "That link is no longer valid.");
+    }
+
+    const jobId = String((issued as any).jobId);
+    // The reference was issued FOR one worker. Checking it against the *authenticated* uid and not the
+    // stored one is what makes a forwarded SMS harmless: possession of the link is not entitlement to
+    // the job, and this is the line where that is enforced rather than assumed.
+    if (String((issued as any).uid) !== context.auth.uid) {
+      return { status: "not_eligible" as const };
+    }
+
+    const jobSnapshot = await db.collection("jobs").doc(jobId).get();
+    if (!jobSnapshot.exists) {
+      throw new functions.https.HttpsError("not-found", "That job is no longer available.");
+    }
+    const job = jobSnapshot.data() ?? {};
+
+    const lifecycle: JobLifecycle = {
+      status: String(job.status ?? ""),
+      assigned: Boolean(job.assignedProviderId || job.assignedProviderUid),
+      ...(typeof job.expiresAt === "number" ? { expiresAt: job.expiresAt } : {}),
+    };
+    if (jobStopReason(lifecycle, Date.now())) {
+      return { status: "job_closed" as const, serviceLabel: String(job.category ?? job.service ?? "") };
+    }
+
+    // Was this worker actually told about this job? A valid HMAC proves we issued the link; it does
+    // not prove they are in the contacted group, and a worker forwarded the SMS is exactly the case
+    // that distinction exists for.
+    const attempts = await db
+      .collection("dispatch_attempts")
+      .where("jobId", "==", jobId)
+      .limit(25)
+      .get();
+    const contacted = attempts.docs.some((doc) => {
+      const candidates = doc.get("candidateUids");
+      return Array.isArray(candidates) && candidates.includes(context.auth!.uid);
+    });
+    if (!contacted) {
+      return { status: "not_eligible" as const };
+    }
+
+    const attempt = attempts.docs
+      .map((doc) => ({ attemptNumber: Number(doc.get("attemptNumber") ?? 0), deadline: toEpochMs(doc.get("deadline")) }))
+      .sort((a, b) => a.attemptNumber - b.attemptNumber)
+      .pop();
+
+    // What the worker may see before quoting. The brief requires no client PII at this stage, so this
+    // is the same narrowing the opportunity screen already shows: service, general area, money, window.
+    return {
+      status: "open" as const,
+      jobId,
+      serviceLabel: String(job.category ?? job.service ?? job.serviceCategory ?? ""),
+      // District-level only. `address`, `landmark`, `latitude`, `longitude` and `clientPhone` are
+      // deliberately absent from this projection, not merely hidden by the caller.
+      areaLabel: String(job.district ?? job.neighborhood ?? "Nearby"),
+      budgetUgx: typeof job.budget === "number" ? job.budget : null,
+      currency: "UGX",
+      deadline: attempt?.deadline ?? null,
+      description: typeof job.description === "string" ? job.description.slice(0, 600) : "",
+      quoteEligible: true,
+    };
+  });
+
+/**
+ * Admin monitoring view./**
  * Admin monitoring view.
  *
  * Restricted to admins by `checkAdminCaller`, which every other privileged callable uses — the brief
@@ -5442,6 +6078,13 @@ export const getSmsMessagingOverview = functions.runWith(providerCallable({ secr
 
     const today = (await store.get(`sms_cost_daily/${dayKey(now)}`)) as Record<string, unknown> | null;
 
+    // The ledger's counters answer "what did today's sends cost"; the funnel answers "what actually
+    // reached a handset". Reported side by side rather than reconciled into one number, because the
+    // difference between them IS the thing an operator needs to see: a message the provider accepted
+    // and never confirmed is neither delivered nor failed, and a view that forces it into one of those
+    // buckets is the view that reports a healthy platform during an outage.
+    const funnel = await readDeliveryFunnel({ store, limit: 200 });
+
     return {
       configured: Boolean(provider),
       wallet,
@@ -5450,9 +6093,10 @@ export const getSmsMessagingOverview = functions.runWith(providerCallable({ secr
       todayDelivered: Number(today?.delivered ?? 0),
       todayFailed: Number(today?.failed ?? 0),
       todaySegments: Number(today?.segments ?? 0),
-      // The honest funnel: `queued` is reported separately from `delivered` so a quiet dashboard
-      // cannot be mistaken for a working one.
       todaySandbox: Number(today?.sandboxMessages ?? 0),
+      // The honest funnel over the most recent messages. `examined` is returned so the caller can tell
+      // a sample from a total -- a funnel over 200 messages is not a claim about all of them.
+      funnel,
     };
   });
 
@@ -7280,6 +7924,7 @@ async function sendJobAlertFallbackSms(input: {
   let sent = 0;
   let suppressed = 0;
   let refused = 0;
+  let queued = 0;
 
   for (const uid of input.candidateUids) {
     const messageId = `jobalert_${input.jobId}_${uid}_${input.attemptNumber}`;
@@ -7343,12 +7988,37 @@ async function sendJobAlertFallbackSms(input: {
       continue;
     }
 
-    const link = buildOpportunityLink(input.jobId, uid);
+    // Indexed before the link is embedded in a body. A reference with no row would still look like a
+    // working link to the worker and fail only when tapped -- one round trip, one browser, one dead end.
+    const link = await issueOpportunityLink(input.jobId, uid);
     const body = buildOpportunitySms({
       serviceLabel: input.serviceLabel,
       areaLabel: String(providerRow.neighborhood ?? "your area"),
       link,
     });
+
+    // Push was already delivered for this worker, so an SMS now would be a second message for one
+    // opportunity -- which is the opposite of what "push first, SMS as fallback" means. The decision is
+    // recorded and re-decided later, by `sendPendingSms`, once the acknowledgement question has an
+    // answer. `sendOne` is reached only for `sms_immediate`.
+    if (decision.action === "push_then_sms") {
+      await store.set(
+        `sms_pending/${pendingId(messageId)}`,
+        buildPending({
+          messageId,
+          notificationId: messageId,
+          jobId: input.jobId,
+          workerUid: uid,
+          attemptNumber: input.attemptNumber,
+          recipientMasked: maskPhone(phone),
+          body,
+          now: Date.now(),
+        }),
+        true
+      );
+      queued += 1;
+      continue;
+    }
 
     const outcome = await sendOne({
       store,
@@ -7400,6 +8070,7 @@ async function sendJobAlertFallbackSms(input: {
     attempt: input.attemptNumber,
     candidates: input.candidateUids.length,
     sent,
+    queued,
     suppressed,
     refused,
   });
@@ -7437,10 +8108,53 @@ function readNotificationPrefs(user: Record<string, unknown>): NotificationPrefs
  * app exchanges for the job after authenticating. The reference is HMAC'd with a server secret so it
  * cannot be forged by editing the URL.
  */
-function buildOpportunityLink(jobId: string, uid: string): string {
+/**
+ * Build a link AND record that it was issued.
+ *
+ * The two steps are one function on purpose: a link that was not indexed is indistinguishable from a
+ * working one until it is tapped, so there must be no way to obtain the URL without the row.
+ */
+async function issueOpportunityLink(jobId: string, uid: string): Promise<string> {
+  const now = Date.now();
   const base = (process.env.PUBLIC_APP_URL || "https://skills-exchange.app").replace(/\/+$/, "");
-  const reference = opportunityReference(jobId, uid, Date.now());
+  const reference = opportunityReference(jobId, uid, now);
+  await recordIssuedReference(jobId, uid, reference, now);
   return `${base}/j/${reference}`;
+}
+
+/**
+ * Record that a reference was issued, so it can be resolved later.
+ *
+ * **This exists because the link was unresolvable without it.** A reference is a truncated HMAC over
+ * `(jobId, uid, day)`; nothing can be recovered from it, and the SMS carries no job id by design. The
+ * resolver therefore had no way to answer "which job is this" — it could only check a reference against
+ * a job id it had been told, and it was never told one.
+ *
+ * Written with `set` + merge rather than `create`, because re-issuing a link for the same (job, worker,
+ * day) legitimately produces the *same* reference — it is deterministic — and the second caller must not
+ * fail. The row is idempotent by construction for that reason.
+ */
+async function recordIssuedReference(jobId: string, uid: string, reference: string, now: number): Promise<void> {
+  try {
+    await db
+      .collection(REFERENCE_INDEX_COLLECTION)
+      .doc(reference)
+      .set(
+        buildIssuedReference({
+          reference,
+          jobId,
+          uid,
+          day: referenceDay(now),
+          now,
+        }),
+        { merge: true }
+      );
+  } catch (error: any) {
+    // A link that cannot be indexed must not be sent: it would be a dead end for the worker, and the
+    // failure would be invisible until somebody tapped it. Callers treat a throw as "no link".
+    console.error("Could not record opportunity reference", { jobId, message: error?.message });
+    throw error;
+  }
 }
 
 /**
@@ -7450,12 +8164,11 @@ function buildOpportunityLink(jobId: string, uid: string): string {
  * enough that it cannot push the message into a second segment.
  */
 function opportunityReference(jobId: string, uid: string, now: number): string {
-  const day = new Date(now).toISOString().slice(0, 10);
-  const secret = secretOrEnv(ugatextWebhookSecret, "UGATEXT_WEBHOOK_SECRET", "dev-reference-secret");
-  return createHmac("sha256", secret)
-    .update(`${jobId}:${uid}:${day}`)
-    .digest("base64url")
-    .slice(0, 16);
+  // Shared with the resolver, deliberately. Two implementations of one HMAC is how a link starts
+  // being generated with one and rejected by the other.
+  const secret =
+    process.env[REFERENCE_SECRET_ENV] || secretOrEnv(ugatextWebhookSecret, "UGATEXT_WEBHOOK_SECRET");
+  return buildReference(secret, jobId, uid, referenceDay(now));
 }
 
 /**

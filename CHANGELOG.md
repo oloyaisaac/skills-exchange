@@ -1,5 +1,204 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-009] PR #188 was merged; the nine follow-up commits get their own PR, and the live-send approval sheet is written
+
+`#188` was merged into `main` at `91e68ad`. Nine commits already on the branch were therefore **not** in
+`main`, so they are now **PR #189**. Worth recording plainly: the PR head had been stale for six commits
+and nothing in the workflow noticed — a branch can be green, pushed, and invisible.
+
+- **`docs/qa/PRODUCTION_SMS_TEST_PLAN.md`** — the approval sheet for the one live send, so the test is one
+  word away instead of one round of design away. Every figure is measured from the code, not estimated:
+  the message is **123 characters, GSM-7, 1 segment, UGX 25**, passes `smsWordingViolations`, and contains
+  no client name, address, landmark, phone or ID. It also states what the test does *not* prove — a green
+  result is the first evidence, not the last.
+- **`TASKS.md` and `prd.json` corrected.** `prd.json` still said "nothing committed, pushed or deployed" and
+  quoted 1095 tests; it now records the real evidence and the seven defects. The outstanding list is
+  reordered into the sequence that actually unblocks each other, with the four account actions named as
+  the blockers they are.
+- **`DOCUMENT_MAP.md`** registers the new sheet (86 documents).
+
+No code changed. Pure-core **1188**, callables **85**, rules **134**, guards **84/85**.
+
+
+### [2026-11-24] [MSG-007] The SMS deep link could not be opened, by construction
+
+Every job alert carries `https://skills-exchange.app/j/{reference}`. Following it end to end found that
+**no such link could ever have resolved**:
+
+- The reference is `base64url(HMAC(secret, jobId:uid:day))[:16]` — one-way, by design, so the URL leaks
+  neither the job nor the worker.
+- `resolveOpportunityLink` required **both** `reference` and `jobId` from the caller.
+- The SMS carries only the reference, and nothing in the app registered `/j/` at all.
+
+So the resolver demanded a value the link never contained, and even a worker who typed the job id in by
+hand would have had to guess it. This is the fifth instance of the same class of defect — a feature that
+looks complete from every angle except the one where it is used.
+
+**Fixed, without putting a job id in the URL.** The sender now writes `opportunity_refs/{reference} ->
+{jobId, uid, day}` when it issues a link, and the resolver looks the row up and re-derives the HMAC from
+it. The HMAC stops being the lookup mechanism and becomes what it should have been — proof that *we*
+issued this reference for this pair — so a tampered or hand-written index row cannot mint access. The
+index also makes revocation possible: delete the row when a job closes.
+
+**Client side, now real.** An `ACTION_VIEW` intent filter for `https://skills-exchange.app/j/`, a parser
+(`OpportunityLink`) that reads the reference out of the link, the callable registered in
+`CallableContracts` (the app's own bidirectional callable test enforces this), and three distinct
+refusals — `not_eligible`, `job_closed`, `invalid` — because they mean different things to a worker and
+"not found" is true and useless.
+
+**18 backend tests + 9 Kotlin tests.** Pure-core **1188**, rules **134**, callables **85**. Note that the
+Kotlin half could not be compiled here — no JDK in this environment — so CI's `Compile and unit tests`
+is the first real evidence for it.
+
+### [2026-11-24] [MSG-006] Recording the client gap instead of guessing at it
+
+Three things this round, none of them a feature:
+
+- **`buildClosedSms` stays with no caller, and now says so.** It is a tested template for telling a
+  worker a job they were alerted about has died. I removed it, broke its test, and put it back: the
+  honest position is a tested template with a comment explaining that no delivery path exists for it,
+  because wiring it would cost one SMS per contacted worker per dead job and that is a product decision
+  nobody has made. Deleting a tested capability to make a list shorter is not an improvement.
+- **The SMS link problem moved to where it belongs.** Every job alert carries `/j/{reference}` and the
+  server resolves it; **nothing in the app registers the route**, so tapping it opens a browser instead
+  of the job. That is a client gap, it needs a Gradle build to verify, and Java is not available in this
+  environment — so it is recorded as the next client task rather than attempted blind and claimed done.
+- **No Play Store fallback.** The "app not installed" case is explicitly *not* given a store URL: the app
+  is not published, and a link to a listing that does not exist is worse than a link that does nothing.
+
+No test counts changed beyond the restored suite. The A-gate is unchanged at 96.98 / 90.35 / 97.24.
+
+### [2026-11-24] [MSG-005] The delivery monitor was structurally blind
+
+`getSmsMessagingOverview` reports `todayDelivered` and `todayFailed`. Both are read from
+`sms_cost_daily/{day}`, and **nothing ever wrote them after send time**: `applyDeliveryObservation`
+advanced `sms_messages/{id}` on a webhook and never touched the ledger. So a message could be delivered,
+recorded as delivered on its own document, and the dashboard would still say **zero delivered** — forever.
+
+That is the brief's "queued ≠ delivered" failure arriving from the opposite direction. The code never
+equated them; it just never counted either, and a calm-looking zero is indistinguishable from a quiet
+day.
+
+- **`addObservationToDay`** folds a *transition* into the day, not a status. Counting "this record is
+  delivered" would add one per receipt, and providers send `sent`, then `delivered`, then sometimes a
+  duplicate. `advanceStatus` makes terminal states sticky, so `delivered && !wasDelivered` is true
+  exactly once per message.
+- **Cost corrections apply the difference.** A provider can revise the segment count once it knows the
+  real one; applying the whole figure again would double the day's spend.
+- **`readDeliveryFunnel`** reports `reached` / `failed` / `pending` / `unknown` / `examined` beside the
+  ledger rather than reconciled into one number, because the difference between "cost" and "reached"
+  is the thing an operator needs. An accepted-but-unconfirmed message is counted as **neither**.
+- **`service.ts` finally has tests** — it was the only module without them, which is precisely why a
+  write that never happened went unnoticed. Fifteen, over an in-memory store, including two that
+  **fail if the ledger fix is removed**.
+
+**15 more tests.** Pure-core **1173**, callables **85**. A-gate **96.98 / 90.35 / 97.24** — the drop from
+98.24 is real and expected: `index.ts` gained ~110 lines of OTP and funnel code that pure tests do not
+reach, and it still clears the 90 floor.
+
+### [2026-11-24] [MSG-004] Two features that existed only as modules nothing imported
+
+Continuing the same audit — "what does the documentation claim that no code path does?" — found two more,
+and the first is the one this brief was written to prevent.
+
+**UgaText OTP was never wired in.** `messaging/otpProvider.ts` implements the whole Verify flow,
+`selectOtpProvider` and all, and the migration report said "switching is one environment variable".
+`sendOtp` and `verifyOtp` called `callAfricaTalkingOtp` directly and had never imported the module. The
+claim that sign-in is untouched was true; the claim that it *could* be switched was not.
+
+Now branched, with the subtlety that matters: the challenge records **which provider issued it**, so
+flipping the flag between send and check cannot check a code against a provider that never issued it.
+Account-level failures (`COOLDOWN`, rate limits, `AUTH`, `BALANCE`) are translated and thrown — never
+retried through the other provider, which would double-bill and hide the misconfiguration.
+
+**The SMS provider could not be constructed at all.** `ugatextProviderFromSecrets` read the sender id
+through `secretOrEnv({ value: () => "" }, "UGATEXT_SENDER_ID")`, whose third parameter is a fallback
+that a no-op secret ignores. It therefore read `process.env` **by accident**. That worked, and that is
+the problem: the expression reads as a hardcoded empty string, and since `loadUgaTextConfig` returns
+`null` for an empty sender, a documentation-led cleanup would have made every deployment report "UgaText
+not configured". `UGATEXT_SENDER_ID` is not a secret — it is public in every message a worker receives —
+so it is now read plainly, with a test that asserts the config is constructible.
+
+**12 more tests.** Pure-core **1158**, callables **85**, A-gate **98.24 / 90.27 / 98.51**. Compiled tree
+**7,064 of 19,472** (36.3 %); five documents re-synced.
+
+### [2026-11-24] [MSG-003a] CI caught a regression I introduced: an unmigrated deployment sent no SMS
+
+MSG-003's `fallbackPermitted` returned **false** when `attempted: false` — my reasoning being that
+"not configured" is a deployment state, not a failure. That reasoning is right about a provider that
+*exists* and reports `NOT_CONFIGURED`, and wrong about the state every deployment is actually in
+today: no UgaText secrets at all. Since no environment has them yet, "no modern provider" is the
+normal path, and returning false meant **the SOS safety alert and the job alert silently sent
+nothing.**
+
+The SOS emulator suite failed on the first CI run, which is the only reason this was found — there is
+no local Java, so that suite cannot run here, and the pure tests passed because they asserted the
+behaviour I had reasoned my way into.
+
+- **Three cases, now separated:** no provider → the legacy provider *is* the provider; succeeded → the
+  duplicate the brief forbids; failed → retry only for transient kinds.
+- **`NOT_CONFIGURED` at call time stays excluded** — the provider exists, so the operator intended to
+  migrate and misconfigured it, and falling through would hide that.
+- **The warning was downgraded for the normal path.** Logging "falling back" on every send in an
+  un-migrated environment would train operators to ignore the line that matters.
+- **2 more tests**, including the exact regression: `{attempted: false}` with the legacy path enabled
+  must return `true`. Pure-core **1148**.
+
+This is the second time this round that the thing I asserted from reasoning was wrong and a test caught
+it. The pattern is worth naming: reasoning about a code path is not evidence about it.
+
+### [2026-11-24] [MSG-003] The primary job-alert path was still dialling Africa's Talking
+
+Auditing the *other* half of the migration found the biggest remaining item: `sendSmsAlert` — which
+both `onJobCreated` and SOS dispatch call — went straight to Africa's Talking. So the platform's
+primary job alert, the thing this whole brief is about, had never touched UgaText at all. The new
+scored dispatch path did; the alert that had actually been running did not.
+
+- **Migrated behind a decision, not an `if`.** `messaging/alertRouting.ts` holds three pure functions:
+  `fallbackPermitted`, `legacyFallbackAllowed`, `districtAlertAllowed`. "No duplicate sends via both
+  providers" is now an asserted property rather than a convention — the test enumerates every flag
+  combination against an accepted outcome and proves none of them falls through.
+- **Failure kinds that must not migrate.** `AUTH`, `BALANCE`, `INVALID_SENDER`, `INVALID_NUMBER`,
+  `REJECTED`, `NOT_CONFIGURED` do **not** retry on the second provider. An unfunded wallet is not a
+  reason to quietly bill a different account, and a provider that validates less strictly may accept
+  a malformed number and charge for a message nobody receives.
+- **A duplicate-send hazard named and made switchable.** The district alert and the scored dispatch
+  can both SMS the same worker about the same job. They are not the same offer, but they are two
+  messages, so `SMS_DISTRICT_ALERT_ENABLED` turns the older one off per environment — default **on**,
+  because suppressing a working path for one that has never sent a live message is the worse risk.
+- **14 new tests.** Pure-core **1146**, callables **85**, A-gate **98.24 / 90.25 / 98.51** (re-measured,
+  not assumed). Compiled tree **6,947 of 19,343** lines (35.9 %).
+
+### [2026-11-24] [MSG-002] Close the three gaps MSG-001 left: the fallback is actually deferred, the opt-out list has a writer, the SMS link resolves
+
+MSG-001 shipped a message that said "the 90-second fallback is implemented but not scheduled". Auditing
+that claim found something worse than a gap: `sendJobAlertFallbackSms` branched only on
+`suppress || push_only`, so a **`push_then_sms` decision sent the SMS immediately** — push *and* SMS at
+once, which is the exact behaviour "push first, SMS as fallback" exists to prevent. The decision logic
+was right and the caller ignored half of it.
+
+- **`messaging/queue.ts`** — `sms_pending/{pending_{messageId}}`. A `push_then_sms` decision now writes a
+  row instead of sending, and `sendPendingSms` (every minute) re-decides it. Re-decision is the point:
+  between push and fallback the worker may have declined, the job may have died, or a STOP may have
+  arrived. Acknowledgement is read from `declinedUids`, not assumed from a delivered push — treating a
+  delivery as an acknowledgement would withhold the fallback from the workers it exists for.
+  `expire` is kept distinct from `drop` so a low delivery rate can be diagnosed.
+- **`messaging/optOut.ts` + `ugatextInbound`** — `canContact` had consulted `sms_suppressions` since
+  MSG-001 and **nothing wrote to it**. That is worse than no list: it looks like a compliance control in
+  review and behaves like an empty table in production. Inbound STOP/START is now signature-verified,
+  classified by first token, written to `sms_suppressions` with `source`/`triggerText`/`adjustments`, and
+  appended to `consent_ledger`. A marketing opt-out explicitly does **not** block a requested OTP.
+- **`messaging/opportunityLinks.ts` + `resolveOpportunityLink`** — the SMS carried `/j/{ref}` and no
+  function resolved it. The reference is now a day-scoped HMAC over (job, worker, day), shared by sender
+  and resolver so one implementation cannot drift from the other, and separate from the webhook secret so
+  rotating one does not invalidate links in inboxes. A forwarded SMS does not open the job: the resolver
+  requires authentication *and* that the worker was in a contacted group.
+- **Tests** — 37 more, all executed. Pure-core **1132**, callables **85**, rules **133 declared / 123
+  executed**. Guard sweep **84/85** (`check_lint_report` needs a Gradle artifact).
+- **Two guard failures caught in the process**, both legitimate: the line-pinned audit test shifted by
+  exactly +8 lines (the new import block — verified nothing else moved), and five documents quoted
+  compiled-line figures the +355 lines invalidated.
+
 
 ### [2026-11-24] [MSG-001] Messaging migration to UgaText; provider-independent SMS layer; offline-worker alerts
 
