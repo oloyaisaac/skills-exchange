@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -42,6 +43,7 @@ import com.example.util.CurrencyRegion
 import com.example.util.DialIntent
 import com.example.util.ProfileValidators
 import com.example.util.SecureScreen
+import androidx.compose.material3.MaterialTheme
 
 // Brand colors
 val MtnYellow = Color(0xFFFFCC00)
@@ -173,7 +175,7 @@ fun EscrowAndProofSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f)
     ) {
         Column(
@@ -202,7 +204,8 @@ fun EscrowAndProofSheet(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         color = Slate900,
-                        maxLines = 2
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -324,7 +327,7 @@ fun EscrowAndProofSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 6.dp)
-                    .background(Slate50, RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
                     .border(1.dp, Slate200, RoundedCornerShape(8.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)

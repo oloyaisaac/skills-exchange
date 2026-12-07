@@ -14,11 +14,11 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **949** | local + CI; the `npm test` suite pins 1026 including the 77 callables | yes |
 | Backend coverage floor | same 949 pure-core files | `npm run test:coverage` | **949** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (guarantor reuse, review queue, safety metrics) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **19** | local + CI; count pinned to 19 | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **89** | CI (`Backend handler tests`), count pinned to 89 in CI | yes |
+| Callable handlers | `functions/test/handlers.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **98** | CI (`Backend handler tests`), count pinned to 98 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **122** (112 executed, 10 gated) | CI (`Firestore rules tests`), count pinned to 122 in CI | yes |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
-| Android JVM + Robolectric + Compose | `app/src/test` (100 files) | `./gradlew :app:testDebugUnitTest` | measured per run (no pinned count) | CI (`Compile and unit tests`) | yes |
+| Android JVM + Robolectric + Compose | `app/src/test` (103 files) | `./gradlew :app:testDebugUnitTest` | measured per run (no pinned count) | CI (`Compile and unit tests`) | yes |
 | Android coverage | `:app:jacocoTestReport` / `:app:jacocoTestCoverageVerification` | `./gradlew :app:jacocoTestReport :app:jacocoTestCoverageVerification` | measured per run | CI, uploaded as `android-coverage` | yes (floor) |
 | Accessibility semantics | `app/src/test/java/com/example/ui/AccessibilitySemanticsTest.kt` | part of the Android unit suite | **8** | CI (`Compile and unit tests`) | yes |
 | Colour contrast (WCAG maths, no rendering) | `app/src/test/java/com/example/ui/theme/ContrastTest.kt` | part of the Android unit suite | **4** | CI, same job | yes |
@@ -31,7 +31,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Story status and coverage | `scripts/check_story_status.mjs`, `scripts/check_story_coverage.mjs` | part of the documentation job | 185 stories, one vocabulary, 27 areas | CI (`Documentation checks`) | yes |
 | Money representation | `scripts/check_money_representation.mjs` | part of the documentation job | newest exported Room schema | CI (`Documentation checks`) | yes |
 | Onboarding docs | `scripts/check_onboarding_docs.mjs` | part of the documentation job | 3 documents | CI | yes |
-| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 79 guards (61 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
+| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 83 guards (65 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
 | Instrumented (device) tests | `app/src/androidTest` | — | 1 template | nowhere | **no** — see §7 |
 
 The supply-chain count reads **238** from a clean `functions/` install (MIT 177, Apache-2.0 35,
@@ -86,11 +86,11 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-12-03 (No
 |---|---|---|---|---|---|---|
 | **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 949 | **98.27 %** | 90.35 % | 98.42 % | **yes, 90/80/90** |
 | **B** | **Callable suite** — `test/callables/*.test.mjs` | 19 | n/a as a suite; `index.js` alone is 23.37 % | 60.40 % | 18.80 % | count-pinned, not coverage-gated |
-| **C** | **Emulator integration** — `test/*.emulator.mjs` | 89 + 5 | **not collected** | — | — | count-pinned |
+| **C** | **Emulator integration** — `test/*.emulator.mjs` | 98 + 5 | **not collected** | — | — | count-pinned |
 | **D** | **Whole codebase** — all suites over `lib/**/*.js` | 963 | **71.43 %** | 89.58 % | 81.37 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. It measures 51 of the 55 compiled
-modules. `lib/index.js` is **not** among them: it is 6,003 of 16,001 compiled lines (**37.5 %** of the
+modules. `lib/index.js` is **not** among them: it is 6,038 of 16,036 compiled lines (**37.7 %** of the
 artifact), it is loaded only by the callable and emulator suites, and on its own it sits at
 **23.37 % lines**. (A line here is a run of characters ended by `\n` plus any final unterminated run —
 `tsc` writes every compiled file without a trailing newline, so `wc -l` undercounts each module by
@@ -167,8 +167,8 @@ follow-up, and it should be raised only against a measured number.
 
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
-2. **`lib/index.js` is the largest unmeasured surface.** It is 6,003 of 16,001 compiled lines (37.5 %) and sits at 23.37 % lines, which is why the whole-codebase figure is 71.43 % against a
-   98.27 % pure-core gate. The 89 handler tests exercise the safety and money callables; the rest of
+2. **`lib/index.js` is the largest unmeasured surface.** It is 6,038 of 16,036 compiled lines (37.7 %) and sits at 23.37 % lines, which is why the whole-codebase figure is 71.43 % against a
+   98.27 % pure-core gate. The 98 handler tests exercise the safety and money callables; the rest of
    the entrypoint (≈30 callables) is not executed by any automated test. The pure decisions behind
    them are, which is why this is second rather than first.
 3. **No flake evidence for Android or rules suites.** The backend is run three times per PR; the other

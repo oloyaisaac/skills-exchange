@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -35,7 +36,6 @@ import com.example.ui.a11y.announcementLiveRegion
 import com.example.ui.a11y.sectionHeading
 import com.example.ui.theme.RedDanger
 import com.example.ui.theme.Slate200
-import com.example.ui.theme.Slate50
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate600
 import com.example.ui.theme.Slate900
@@ -73,7 +73,7 @@ fun SafetyReportQueueSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f)
     ) {
         Column(
@@ -105,7 +105,7 @@ fun SafetyReportQueueSheet(
             if (decisionMessage != null) {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = Slate50,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, Slate200),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -143,8 +143,13 @@ fun SafetyReportQueueSheet(
 
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color.White,
-                    border = BorderStroke(1.dp, if (breached) RedDanger else Slate200),
+                    // T48: was `Color.White` with `Slate900` text, so this row stayed a white card in
+                    // the dark theme. The SLA breach state is already carried by the border colour.
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (breached) RedDanger else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -155,7 +160,7 @@ fun SafetyReportQueueSheet(
                             text = priority + " · " + ReportCategories.label(category) + " · " + status,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (breached) RedDanger else Slate900
+                            color = if (breached) RedDanger else MaterialTheme.colorScheme.onSurface
                         )
                         if (subjectName.isNotBlank()) {
                             Text(text = "About: " + subjectName, fontSize = 10.sp, color = Slate500)

@@ -2423,6 +2423,33 @@ export const recordReconciliationEvidenceFingerprint = functions.runWith(callabl
  *    A *different* resolution for an already-completed record is refused, because it would rewrite
  *    history.
  */
+/**
+ * Whether two values read from the same document are the same evidence.
+ *
+ * Structural comparison for the shapes a reconciliation marker holds: a Firestore Timestamp (compared by
+ * instant), plain scalars, and the shallow maps in `intendedBefore`/`intendedAfter`. A field absent on
+ * both sides counts as equal, so a marker written before a field existed can still complete.
+ *
+ * This exists because `!==` on a Timestamp compares object identity, and two reads of the same document
+ * produce distinct objects. See the evidence check in `completeAuditReconciliation`.
+ */
+export function sameEvidenceValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  const isTimestamp = (v: unknown): v is FirebaseFirestore.Timestamp =>
+    typeof v === "object" && v !== null && typeof (v as { isEqual?: unknown }).isEqual === "function";
+  if (isTimestamp(a) && isTimestamp(b)) return a.isEqual(b);
+  if (typeof a === "object" && typeof b === "object" && a !== null && b !== null) {
+    const ak = Object.keys(a as object);
+    const bk = Object.keys(b as object);
+    if (ak.length !== bk.length) return false;
+    return ak.every((k) =>
+      sameEvidenceValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])
+    );
+  }
+  return false;
+}
+
 export const completeAuditReconciliation = functions.runWith(callable()).https.onCall(async (data, context) => {
   // Administrator only. `authorizeAdmin` distinguishes unauthenticated from unauthorised and returns the
   // operator's uid, which is what the completion and its audit row are attributed to.
@@ -2500,8 +2527,15 @@ export const completeAuditReconciliation = functions.runWith(callable()).https.o
       }
       // The original failure evidence must be exactly what this completion was based on. If it changed,
       // the evidence has been tampered with and the completion must not proceed.
+      //
+      // Compared by VALUE, not by identity. `failedAt` is a Firestore Timestamp, and the record read
+      // outside the transaction and the one re-read inside it are two distinct objects holding the same
+      // instant. `!==` compared references, so it was true for any timestamp and EVERY completion failed
+      // with failed-precondition -- the first legitimate one and every idempotent replay alike. The
+      // handler test `completing a reconciliation record is idempotent and cannot be rewritten` caught
+      // it on the first run that could reach an emulator.
       for (const field of ["operation", "entityType", "entityId", "failedAt", "compensationStatus", "auditStatus"]) {
-        if (current[field] !== record[field]) {
+        if (!sameEvidenceValue(current[field], record[field])) {
           throw new functions.https.HttpsError(
             "failed-precondition",
             "The reconciliation record changed while this request was in progress; nothing was completed."

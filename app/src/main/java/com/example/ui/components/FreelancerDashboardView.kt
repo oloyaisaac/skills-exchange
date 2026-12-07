@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.util.OpportunityState
 import androidx.compose.ui.unit.sp
@@ -310,7 +311,8 @@ private fun MetricCard(
                     fontSize = 10.sp,
                     color = Slate500,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -319,14 +321,16 @@ private fun MetricCard(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
 
             Text(
                 text = subtitle,
                 fontSize = 10.sp,
                 color = Slate500,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -413,7 +417,8 @@ private fun WorkerJobFeedCard(
                 text = job.description,
                 fontSize = 11.5.sp,
                 color = Slate600,
-                maxLines = 2
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
 
             Divider(color = Slate200, thickness = 0.8.dp)

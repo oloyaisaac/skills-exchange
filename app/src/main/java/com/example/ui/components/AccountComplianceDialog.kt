@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.example.util.UgandaAdminUnits
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +45,7 @@ import com.example.ui.viewmodel.PrivacyConsentState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.util.GuarantorDraft
 import com.example.util.SecureScreen
+import androidx.compose.material3.MaterialTheme
 
 /**
  * R06-P2-01 / R06-P2-02 / R06-P2-05: the account-deletion dialog.
@@ -149,7 +151,7 @@ fun AccountDeletionDialog(
 
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = Slate50,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                         border = androidx.compose.foundation.BorderStroke(1.dp, Slate200)
                     ) {
                         Column(
@@ -507,6 +509,11 @@ fun GuarantorFormSheet(
     onSubmit: (List<GuarantorEntity>) -> Unit,
     viewModel: SkillsExchangeViewModel
 ) {
+    // T5 / OBS-001: the district picker used to be a list of eight hardcoded names, duplicated from
+    // three other pickers that each had a slightly different list. One source of truth now, and it
+    // covers the whole country. `context` is read here because `allDistricts` parses an asset.
+    val context = LocalContext.current
+
     // REM-054: this form used plain `remember` for six typed fields and four ID photos across two
     // steps, so a rotation emptied it -- and photographing an ID is the one workflow that makes people
     // rotate the phone. The state is now one saveable string; `GuarantorDraft` is the pure codec.
@@ -549,11 +556,11 @@ fun GuarantorFormSheet(
             if (currentStep == 1) draft.copy(first = next) else draft.copy(second = next)
         )
     }
-    val districts = listOf("Kampala Central", "Nakawa", "Makindye", "Kawempe", "Rubaga", "Wakiso", "Entebbe", "Mukono")
+    val districts = remember { UgandaAdminUnits.allDistricts(context) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.65f)
     ) {
         Column(
@@ -697,7 +704,7 @@ private fun RowScope.PhotoPickerButton(label: String, hasPhoto: Boolean, onClick
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(8.dp),
-        color = if (hasPhoto) IndustrialEmeraldLight else Slate50,
+        color = if (hasPhoto) IndustrialEmeraldLight else MaterialTheme.colorScheme.surfaceVariant,
         border = androidx.compose.foundation.BorderStroke(1.dp, if (hasPhoto) IndustrialEmerald else Slate300),
         modifier = Modifier.weight(1f)
     ) {
@@ -745,7 +752,7 @@ fun QualificationEvidenceSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.65f)
     ) {
         Column(
@@ -802,7 +809,7 @@ fun QualificationEvidenceSheet(
                 Surface(
                     onClick = { photoPicker.launch("image/*") },
                     shape = RoundedCornerShape(8.dp),
-                    color = if (selectedImageUri != null) IndustrialEmeraldLight else Slate50,
+                    color = if (selectedImageUri != null) IndustrialEmeraldLight else MaterialTheme.colorScheme.surfaceVariant,
                     border = androidx.compose.foundation.BorderStroke(1.dp, if (selectedImageUri != null) IndustrialEmerald else Slate300),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -923,7 +930,7 @@ fun ChangesRequiredView(
 
         Surface(
             shape = RoundedCornerShape(8.dp),
-            color = Slate50,
+            color = MaterialTheme.colorScheme.surfaceVariant,
             border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1055,7 +1062,7 @@ fun WorkerTrainingScreen(
 
         Surface(
             shape = RoundedCornerShape(8.dp),
-            color = Slate50,
+            color = MaterialTheme.colorScheme.surfaceVariant,
             border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1109,7 +1116,7 @@ fun WorkerTrainingScreen(
                     val isCompleted = completedModules.contains(module.id)
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (isCompleted) Color(0xFFE8F5E9) else Slate50,
+                        color = if (isCompleted) Color(0xFFE8F5E9) else MaterialTheme.colorScheme.surfaceVariant,
                         border = androidx.compose.foundation.BorderStroke(1.dp, if (isCompleted) Color(0xFF4CAF50) else Slate200),
                         modifier = Modifier.fillMaxWidth()
                     ) {

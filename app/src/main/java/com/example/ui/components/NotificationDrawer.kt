@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.db.NotificationEntity
 import com.example.ui.theme.*
 import com.example.util.SystemNotificationHelper
+import androidx.compose.material3.MaterialTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -150,7 +151,7 @@ fun NotificationDrawer(
 
             // R15-P2-02: a developer affordance that shipped to users.
             //
-            // This button posts a hardcoded "Plumbing repair request in Sunnyside with UGX 150,000
+            // This button posts a hardcoded "Plumbing repair request in Nakawa Division with UGX 150,000
             // budget in Escrow" as a system notification. For a resident in, say, Mbale it is a
             // fabricated job alert about a place they are not in, and there is nothing to
             // distinguish it from a real alert -- which is the failure mode this audit keeps
@@ -164,7 +165,7 @@ fun NotificationDrawer(
                             channelId = SystemNotificationHelper.CHANNEL_ID_JOBS,
                             notificationId = 101,
                             title = "🛠️ New Job Posted Nearby",
-                            body = "Plumbing repair request in Sunnyside with UGX 150,000 budget in Escrow.",
+                            body = "Plumbing repair request in Nakawa Division with UGX 150,000 budget in Escrow.",
                             actionLabel = "View Job"
                         )
                     },
@@ -199,7 +200,7 @@ fun NotificationDrawer(
                     }
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (!item.isRead) SignalBlueLight else Slate50,
+                        color = if (!item.isRead) SignalBlueLight else MaterialTheme.colorScheme.surfaceVariant,
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
                             if (!item.isRead) SignalBlue else Slate200

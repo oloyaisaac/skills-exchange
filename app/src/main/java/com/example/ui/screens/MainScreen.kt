@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.SpecialistSearch
 import com.example.data.db.JobPostEntity
 import com.example.data.db.NotificationEntity
 import com.example.data.db.ServiceProviderEntity
@@ -40,6 +41,7 @@ import com.example.util.NotificationRouting
 import com.example.util.NotificationTarget
 import com.example.util.MobileTab
 import com.example.util.SystemNotificationHelper
+import androidx.compose.material3.MaterialTheme
 
 /** MAP-001: the destinations that own the map pane, so the answer cannot drift from the `when`s. */
 private val MAP_TABS = setOf(MobileTab.Providers, MobileTab.Map)
@@ -392,7 +394,7 @@ fun MainScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(Slate50)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             // Real-Time Offline Network Indicator
             val queuedActions by viewModel.pendingActionCount.collectAsStateWithLifecycle()
@@ -413,6 +415,19 @@ fun MainScreen(
                 onDenyGps = { viewModel.denyGpsPermission() },
                 onDismissBanner = { viewModel.dismissGpsBanner() },
                 onManualDistrictSelect = { viewModel.switchToManualDistrict(it) }
+            )
+
+            // T11 / OBS-008: the dashboard offered seven category chips and no way to type a need.
+            // Search is the first of the nine dashboard elements in the brief, and the matching rules
+            // it drives live in `SpecialistSearch` (tested) rather than in an inline substring test.
+            SpecialistSearchBar(
+                query = filterState.searchQuery,
+                onQueryChange = { viewModel.setSearchQuery(it) },
+                onClear = { viewModel.setSearchQuery("") },
+                isSearching = SpecialistSearch.isActive(filterState.searchQuery),
+                // Only report a count once a query is actually being applied; a permanent "6 results"
+                // label under an empty box is noise.
+                resultCount = if (SpecialistSearch.isActive(filterState.searchQuery)) providers.size else null
             )
 
             // Filter Bar
@@ -493,7 +508,7 @@ fun MainScreen(
                             modifier = Modifier
                                 .weight(1.1f)
                                 .fillMaxHeight()
-                                .background(Slate50)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                         ) {
                             when (activeMobileTab) {
                                 MobileTab.Jobs -> {
@@ -550,7 +565,7 @@ fun MainScreen(
                                 modifier = Modifier
                                     .weight(1.2f)
                                     .fillMaxHeight()
-                                    .background(Slate50)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
                             )
                         }
                     }

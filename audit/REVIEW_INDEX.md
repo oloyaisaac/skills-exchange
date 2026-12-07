@@ -119,7 +119,7 @@ Recorded here so the current reviewer is never abandoned to chase them.
 
 > **This table is a snapshot taken at the start of the audit and is kept as a record.** The two counts
 > have both moved a long way since: as of `ea94a35` the backend suite is **405 tests, 405 pass** and
-> there are **79 guards** (R16-5 added `check_ci_integrity.mjs` to the 78 recorded at `ea94a35`).
+> there are **83 guards** (R16-5 added `check_ci_integrity.mjs` to the 78 recorded at `ea94a35`; T48 added `check_hardcoded_surfaces.mjs`; the compile-red round added `check_kotlin_file_shape.mjs`; T47 added `check_text_overflow.mjs` and `check_version_display.mjs`).
 > Re-read them from the tree, not from here — `node scripts/check_guard_wiring.mjs`
 > prints the live guard count. The environment limits below are still true and are why every Android
 > claim in this audit is static analysis plus a cited CI run id.

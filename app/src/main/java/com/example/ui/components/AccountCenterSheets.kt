@@ -39,6 +39,7 @@ import com.example.data.db.WorkerKycEntity
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.util.CurrencyRegion
+import androidx.compose.material3.MaterialTheme
 
 /**
  * AUDIT FIXES (H3/H4/H7/M1): Real destinations for the "Account & Services" drawer items.
@@ -78,7 +79,7 @@ private fun SheetFooterButton(onDismiss: () -> Unit) {
 private fun SheetInfoBox(message: String) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = Slate50,
+        color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, Slate200)
     ) {
         Text(
@@ -95,7 +96,7 @@ private fun SheetInfoBox(message: String) {
 private fun SheetMoneyRow(title: String, subtitle: String, amount: String) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = Slate50,
+        color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, Slate200)
     ) {
         Row(
@@ -260,7 +261,7 @@ fun TrustSafetySheet(
                 disputes.forEach { dispute ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Slate50,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(1.dp, Slate200)
                     ) {
                         Column(
@@ -505,7 +506,7 @@ fun ProfileSettingsSheet(
             viewModel.clearProfileSettingsMessages()
             onDismiss()
         },
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f)
     ) {
         Column(

@@ -18,12 +18,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.db.ServiceTaxonomyCatalog
 import com.example.ui.theme.*
 
 @Composable
 fun FilterBar(
     selectedCategory: String?,
     onCategorySelect: (String?) -> Unit,
+    selectedFamily: String? = null,
+    onFamilySelect: (String?) -> Unit = {},
     selectedRadius: Double,
     onRadiusSelect: (Double) -> Unit,
     onlyVerified: Boolean,
@@ -31,7 +34,12 @@ fun FilterBar(
     onOpenFilterDrawer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val categories = listOf("Plumbing", "Electrical", "Mechanic", "Tutoring", "Cleaning", "Carpentry", "Gardening")
+    // T12: these seven chips were hardcoded and did not correspond to anything coherent --
+    // "Cleaning" was a catalogue category, five were skill families, and "Mechanic" was not a
+    // catalogue word at all. No chip could reach the Technology, Automotive or Personal categories,
+    // so 72 of the 125 services were unreachable from the dashboard. The chips are the catalogue's
+    // own five categories now, and selecting one reveals its families (see below).
+    val categories = ServiceTaxonomyCatalog.categories
     val radiusOptions = listOf(0.5, 2.0, 5.0, 10.0)
 
     Surface(
@@ -77,7 +85,7 @@ fun FilterBar(
                     selected = selectedCategory == null,
                     onClick = { onCategorySelect(null) },
                     label = { Text("All Skills", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
-                    modifier = Modifier.height(24.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).height(34.dp),
                     shape = RoundedCornerShape(6.dp),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.onSurface,
@@ -100,7 +108,7 @@ fun FilterBar(
                         selected = isSelected,
                         onClick = { onCategorySelect(if (isSelected) null else category) },
                         label = { Text(category, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) },
-                        modifier = Modifier.height(24.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).height(34.dp),
                         shape = RoundedCornerShape(6.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = SignalBlue,
@@ -116,12 +124,58 @@ fun FilterBar(
                         )
                     )
                 }
+
+                // T12 / OBS-010: the selected category's skill families, so a resident reaches a
+                // service rather than a broad bucket. The previous rail also clipped its final chip
+                // at the right edge with no way to tell a list continued; the trailing spacer plus
+                // the scrollable row keeps the last chip fully clear of the edge.
+                val selectedFamilies = selectedCategory
+                    ?.let { ServiceTaxonomyCatalog.familiesIn(it) }
+                    .orEmpty()
+                if (selectedFamilies.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = 10.dp, end = 16.dp, top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        selectedFamilies.forEach { family ->
+                            val isSelected = selectedFamily?.equals(family, ignoreCase = true) == true
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onFamilySelect(if (isSelected) null else family) },
+                                label = {
+                                    Text(family, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).height(34.dp),
+                                shape = RoundedCornerShape(6.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = SignalBlueDark,
+                                    selectedLabelColor = Color.White,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = MaterialTheme.colorScheme.outline,
+                                    selectedBorderColor = SignalBlueDark
+                                )
+                            )
+                        }
+                        // trailing breathing room so the final chip is never flush to the edge
+                        Spacer(Modifier.width(8.dp))
+                    }
+                }
             }
 
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 3.dp),
                 thickness = 1.dp,
-                color = Slate100
+                // T48: was Slate100 (#F1F5F9), a near-white tint that is wrong in dark mode.
+                color = MaterialTheme.colorScheme.outlineVariant
             )
 
             // Radius & Verification Quick Bar

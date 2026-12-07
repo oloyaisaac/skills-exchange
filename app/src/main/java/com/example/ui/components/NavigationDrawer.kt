@@ -24,8 +24,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
+import com.example.util.DistrictVocabulary
 import coil.compose.rememberAsyncImagePainter
 import com.example.R
 import com.example.data.db.UserProfileEntity
@@ -316,7 +319,7 @@ fun AppNavigationDrawer(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "$currentDistrict District",
+                                    text = DistrictVocabulary.displayName(currentDistrict),
                                     fontSize = 11.sp,
                                     color = Slate300
                                 )
@@ -661,7 +664,12 @@ fun AppNavigationDrawer(
                     }
 
                     Text(
-                        text = "Skills Exchange App v2.4.0 • Hyperlocal Network",
+                        // T47 / OBS-005: this footer read "v2.4.0" while `version.properties` --
+                        // the repository's single source of truth for the shipped version -- said
+                        // 1.0.0. A bug report anchored to a version the build never produced is
+                        // untraceable, and the owner's screenshot is now evidence of a version that
+                        // does not exist. Read the version the build actually stamped in.
+                        text = "Skills Exchange App v${BuildConfig.VERSION_NAME} • Hyperlocal Network",
                         fontSize = 10.sp,
                         color = Slate500,
                         modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
@@ -718,7 +726,12 @@ private fun DrawerMenuItem(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f, fill = false),
-                        maxLines = 1
+                        // T47 / OBS-002: `maxLines = 1` with no overflow strategy hard-clipped the
+                        // label at the column edge, so "National ID & Verification" rendered as
+                        // "National ID &". The strings were never truncated at source -- the sixth
+                        // of them was simply cut off. Titles get two lines; subtitles get overflow.
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
 
                     if (badgeText != null) {
@@ -746,7 +759,11 @@ private fun DrawerMenuItem(
                     text = subtitle,
                     fontSize = 10.5.sp,
                     color = Slate500,
-                    maxLines = 1
+                    // T47 / OBS-003: same defect on the subtitle -- "Update photo, backup number &"
+                    // is a sentence that continues past the clip. Two lines, and an ellipsis if it
+                    // still does not fit, so a reader can tell text was omitted.
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 

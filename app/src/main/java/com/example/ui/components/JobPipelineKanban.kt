@@ -23,6 +23,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.db.JobPostEntity
@@ -30,6 +31,7 @@ import com.example.data.db.JobStatus
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
 import com.example.util.JobStatusVocabulary
+import androidx.compose.material3.MaterialTheme
 
 @Composable
 fun JobPipelineKanban(
@@ -66,7 +68,7 @@ fun JobPipelineKanban(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Slate50)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
         // TASK-005: previously a rejected status change was invisible — the boundary returned
         // false, the ViewModel returned silently, and the pipeline looked like it ignored the tap.
@@ -90,7 +92,7 @@ fun JobPipelineKanban(
         ScrollableTabRow(
             selectedTabIndex = statuses.indexOf(selectedTabStatus).coerceAtLeast(0),
             edgePadding = 14.dp,
-            containerColor = Color.White,
+            containerColor = MaterialTheme.colorScheme.surface,
             contentColor = SignalBlue,
             divider = { HorizontalDivider(thickness = 1.dp, color = Slate200) }
         ) {
@@ -298,6 +300,7 @@ fun JobPipelineCard(
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 4.dp)
             )
 
@@ -614,7 +617,7 @@ fun QuoteComparisonSheet(
     val context = LocalContext.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f)
     ) {
         Column(
@@ -666,7 +669,7 @@ fun QuoteComparisonSheet(
                         color = when {
                             isAccepted -> Color(0xFFE8F5E9)
                             isRejected -> Color(0xFFFBE9E7)
-                            else -> Slate50
+                            else -> MaterialTheme.colorScheme.surfaceVariant
                         },
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,

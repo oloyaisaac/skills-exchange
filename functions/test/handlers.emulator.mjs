@@ -34,6 +34,12 @@ const {
   refundEscrow,
   getRefundStatus,
   resolveDispute,
+  // GAP-005: the three admin callables the compensation and reconciliation work lives in. They were
+  // never imported here, so the emulator suite exercised `resolveDispute`'s suspension branch but not
+  // its sibling paths -- `setWorkerActivationStatus` and `reviewWorkerApplication` were fake-only.
+  reviewWorkerApplication,
+  setWorkerActivationStatus,
+  completeAuditReconciliation,
   fileReport,
   getReportsQueue,
   resolveReport,
@@ -90,6 +96,10 @@ const callable = {
   dispatchSweep: ft.wrap(sweepDispatchWindows),
   accept: ft.wrap(acceptDispatch),
   decline: ft.wrap(declineDispatch),
+  // GAP-005: the admin decision path, through its real handlers.
+  reviewApplication: ft.wrap(reviewWorkerApplication),
+  setActivation: ft.wrap(setWorkerActivationStatus),
+  completeReconciliation: ft.wrap(completeAuditReconciliation),
 };
 
 /** An ACTIVE attempt that contacted exactly `uids`, with a deadline `windowMs` from now. */
@@ -235,6 +245,16 @@ const RESET_COLLECTIONS = [
   // leftover attempt both inflates candidate lists and makes "no attempt was written" unassertable.
   // This was missing on the first run and four tests failed for exactly that reason.
   "dispatch_attempts",
+  // GAP-005: written by the admin callables added to this harness in the same change. A `worker_kyc`
+  // row left behind silently changes the next test's activation gate, and a leftover reconciliation
+  // marker makes "no marker was written" unassertable -- the AUDIT-R31 leak again, in two collections
+  // the list predates.
+  "worker_kyc",
+  "admin_audit_reconciliation",
+  // GAP-005: `setWorkerActivationStatus` refuses to activate a worker whose training is not
+  // COMPLETED, so a training row left behind by one test changes the next test's outcome. Same leak
+  // class as `worker_kyc` above -- found while writing the first tests that actually seed it.
+  "worker_training",
 ];
 
 async function reset() {
@@ -1793,4 +1813,279 @@ test("a decline cannot beat an acceptance, and does not reopen a filled attempt"
   const attempt = (await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).data();
   assert.equal(attempt.status, "FILLED", "the winner's attempt is untouched");
   assert.equal(attempt.winnerUid, "w1");
+});
+
+// ===========================================================================
+// GAP-005: the admin decision path, executed against the real Firestore emulator.
+//
+// These are the first tests that call `reviewWorkerApplication`, `setWorkerActivationStatus` and
+// `completeAuditReconciliation` through their exported handlers. Until now all three were verified
+// only against the fake Firestore, which cannot represent a resolved `serverTimestamp()` or prove
+// that `FieldValue.delete()` marshals.
+//
+// NOT YET EXECUTED. They were written on a machine with no JDK and no network route to the emulator
+// JAR. They must not be described as passing until they have been run.
+// ===========================================================================
+
+test("GAP5: reviewing an existing worker records the decision against that worker", async () => {
+  await reset();
+  await db.collection("users").doc("worker_1").set({ role: "worker" });
+  await db.collection("worker_kyc").doc("worker_1").set({ workerId: "worker_1", status: "PENDING_REVIEW" });
+
+  await callable.reviewApplication(
+    { userId: "worker_1", decision: "APPROVE", feedback: "documents verified" },
+    ADMIN
+  );
+
+  const kyc = await db.collection("worker_kyc").doc("worker_1").get();
+  assert.equal(kyc.get("status"), "APPROVED", "the decision must actually be written");
+  assert.equal(kyc.get("reviewedBy"), "admin_1", "attributed to the admin who made it");
+  // The real emulator resolves `serverTimestamp()`. The fake stores an unresolved sentinel `{}`,
+  // so this assertion is only possible here.
+  const reviewedAt = kyc.get("reviewedAt");
+  assert.ok(reviewedAt && typeof reviewedAt.toMillis === "function", "reviewedAt is a real Timestamp");
+
+  const audit = await db.collection("admin_audit").get();
+  assert.equal(audit.size, 1, "exactly one audit row for one decision");
+  assert.equal(audit.docs[0].get("targetUid"), "worker_1", "the audit names the worker, not the caller");
+});
+
+test("GAP5: a KYC decision about a nonexistent worker is refused and writes nothing", async () => {
+  await reset();
+  // No `users/ghost` document. Before D2 this created an APPROVED `worker_kyc` row from nothing.
+  await assert.rejects(
+    callable.reviewApplication(
+      { userId: "ghost_worker", decision: "APPROVE", feedback: "ok" },
+      ADMIN
+    ),
+    (error) => {
+      assert.equal(error.code, "not-found");
+      return true;
+    }
+  );
+
+  assert.equal((await db.collection("worker_kyc").doc("ghost_worker").get()).exists, false, "no phantom KYC row");
+  assert.equal((await db.collection("admin_audit").get()).size, 0, "no audit row about a user that does not exist");
+  assert.equal((await db.collection("admin_audit_reconciliation").get()).size, 0, "and nothing to reconcile");
+});
+
+test("GAP5: a non-admin cannot review a worker", async () => {
+  await reset();
+  await db.collection("users").doc("worker_1").set({ role: "worker" });
+  await db.collection("worker_kyc").doc("worker_1").set({ workerId: "worker_1", status: "PENDING_REVIEW" });
+
+  await assert.rejects(
+    callable.reviewApplication({ userId: "worker_1", decision: "APPROVE", feedback: "ok" }, WORKER),
+    (error) => {
+      assert.equal(error.code, "permission-denied");
+      return true;
+    }
+  );
+
+  const kyc = await db.collection("worker_kyc").doc("worker_1").get();
+  assert.equal(kyc.get("status"), "PENDING_REVIEW", "the refused decision changed nothing");
+  assert.equal((await db.collection("admin_audit").get()).size, 0, "and recorded nothing");
+});
+
+test("GAP5: activation is refused until KYC is approved and training is complete", async () => {
+  await reset();
+  await db.collection("worker_kyc").doc("worker_1").set({ status: "PENDING_REVIEW" });
+  await db.collection("worker_training").doc("worker_1").set({ status: "COMPLETED" });
+  await db.collection("providers").doc("worker_1").set({ isActivated: false });
+
+  await assert.rejects(
+    callable.setActivation({ userId: "worker_1", activate: true }, ADMIN),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      assert.match(error.message, /KYC/i);
+      return true;
+    }
+  );
+
+  assert.equal((await db.collection("providers").doc("worker_1").get()).get("isActivated"), false, "nothing changed");
+  assert.equal((await db.collection("worker_kyc").doc("worker_1").get()).get("status"), "PENDING_REVIEW");
+});
+
+test("GAP5: activation requires completed training even when KYC is approved", async () => {
+  await reset();
+  await db.collection("worker_kyc").doc("worker_1").set({ status: "APPROVED" });
+  await db.collection("worker_training").doc("worker_1").set({ status: "IN_PROGRESS" });
+  await db.collection("providers").doc("worker_1").set({ isActivated: false });
+
+  await assert.rejects(
+    callable.setActivation({ userId: "worker_1", activate: true }, ADMIN),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      assert.match(error.message, /training/i);
+      return true;
+    }
+  );
+  assert.equal((await db.collection("providers").doc("worker_1").get()).get("isActivated"), false);
+});
+
+test("GAP5: an eligible worker is activated and the audit names the worker", async () => {
+  await reset();
+  await db.collection("worker_kyc").doc("worker_1").set({ status: "APPROVED" });
+  await db.collection("worker_training").doc("worker_1").set({ status: "COMPLETED" });
+  await db.collection("providers").doc("worker_1").set({ isActivated: false, userId: "worker_1" });
+
+  await callable.setActivation({ userId: "worker_1", activate: true }, ADMIN);
+
+  const provider = await db.collection("providers").doc("worker_1").get();
+  assert.equal(provider.get("isActivated"), true, "the activation must actually apply");
+  // Real emulator timestamp: proves the decision's stamp was written as a Timestamp, which no
+  // fake-Firestore test can show.
+  assert.ok(
+    provider.get("updatedAt") && typeof provider.get("updatedAt").toMillis === "function",
+    "updatedAt is a real Timestamp written by the decision"
+  );
+
+  const audit = await db.collection("admin_audit").get();
+  assert.equal(audit.size, 1);
+  assert.equal(audit.docs[0].get("targetUid"), "worker_1");
+  assert.equal((await db.collection("admin_audit_reconciliation").get()).size, 0, "a successful audit needs no marker");
+});
+
+test("GAP5: a non-admin cannot change a worker's activation", async () => {
+  await reset();
+  await db.collection("worker_kyc").doc("worker_1").set({ status: "APPROVED" });
+  await db.collection("worker_training").doc("worker_1").set({ status: "COMPLETED" });
+  await db.collection("providers").doc("worker_1").set({ isActivated: false });
+
+  await assert.rejects(
+    callable.setActivation({ userId: "worker_1", activate: true }, WORKER),
+    (error) => {
+      assert.equal(error.code, "permission-denied");
+      return true;
+    }
+  );
+  assert.equal((await db.collection("providers").doc("worker_1").get()).get("isActivated"), false);
+});
+
+test("GAP5: completing a reconciliation record is idempotent and cannot be rewritten", async () => {
+  await reset();
+  // A marker exactly as `recordAuditReconciliation` writes it, including the 32-hex id shape the
+  // callable validates.
+  //
+  // `targetUid` is part of that shape and is NOT optional: the real writer stores it, and completing a
+  // record writes an `admin_audit` row for that user through `buildAdminAuditRecord`, which rejects a
+  // target that is not a Firebase uid. Without it here the fixture was not "exactly as the callable
+  // writes it" -- it was a marker the production writer never produces, and the completion failed with
+  // targetUid is not a valid Firebase uid. The assertion below now also checks the audit row names the
+  // worker, so an unattributed completion cannot pass by producing an empty target.
+  const id = "a".repeat(32);
+  const WORKER_UID = "worker_1";
+  await db.collection("admin_audit_reconciliation").doc(id).set({
+    operation: "WORKER_ACTIVATE",
+    entityType: "providers",
+    entityId: WORKER_UID,
+    actor: "admin_1",
+    targetUid: WORKER_UID,
+    auditStatus: "MISSING",
+    reconciliationStatus: "PENDING",
+    requiresManualReconciliation: true,
+    intendedBefore: { isActivated: false, updatedAt: "absent" },
+    intendedAfter: { isActivated: true, updatedAt: "serverTimestamp" },
+    failedAt: new Date(),
+  });
+
+  const first = await callable.completeReconciliation(
+    { reconciliationId: id, resolutionNote: "confirmed with the operator on shift" },
+    ADMIN
+  );
+  assert.equal(first.success, true);
+  assert.notEqual(first.alreadyComplete, true, "the first completion is a real completion");
+
+  const record = await db.collection("admin_audit_reconciliation").doc(id).get();
+  assert.equal(record.get("reconciliationStatus"), "COMPLETE");
+  assert.ok(
+    record.get("completedAt") && typeof record.get("completedAt").toMillis === "function",
+    "completedAt is a real Timestamp"
+  );
+
+  const auditAfterFirst = await db.collection("admin_audit").get();
+  assert.equal(auditAfterFirst.size, 1, "a real completion records one audit row");
+  const auditRow = auditAfterFirst.docs[0].data();
+  assert.equal(auditRow.action, "RECONCILIATION_COMPLETE");
+  assert.equal(auditRow.targetUid, WORKER_UID, "the audit row names the worker, not an empty string");
+  assert.equal(auditRow.actor, "admin_1", "the audit row names the operator who completed it");
+
+  // Replaying the same note is idempotent for the RECORD: the completion is not redone, and
+  // `completedAt` does not move. The callable returns before touching the record, so the replay adds
+  // no audit row either.
+  const completedAtFirst = (await db.collection("admin_audit_reconciliation").doc(id).get()).get("completedAt");
+  const second = await callable.completeReconciliation(
+    { reconciliationId: id, resolutionNote: "confirmed with the operator on shift" },
+    ADMIN
+  );
+  assert.equal(second.alreadyComplete, true, "a replay is reported as already complete");
+  assert.equal(
+    (await db.collection("admin_audit").get()).size,
+    auditAfterFirst.size,
+    "a replay returns early, so it adds no audit row"
+  );
+  assert.equal(
+    (await db.collection("admin_audit_reconciliation").doc(id).get()).get("completedAt").toMillis(),
+    completedAtFirst.toMillis(),
+    "the completion time is not moved by a replay"
+  );
+
+  // A different note must not be able to rewrite the evidence.
+  await assert.rejects(
+    callable.completeReconciliation(
+      { reconciliationId: id, resolutionNote: "a different account of what happened" },
+      ADMIN
+    ),
+    () => true
+  );
+  assert.equal(
+    (await db.collection("admin_audit_reconciliation").doc(id).get()).get("resolutionNote"),
+    "confirmed with the operator on shift",
+    "the original note survives"
+  );
+});
+
+test("GAP5: completing a reconciliation record validates its input and its caller", async () => {
+  await reset();
+  const validNote = "reconciled against the provider report";
+
+  // Malformed id, short note, unknown id -- each refused without writing.
+  await assert.rejects(
+    callable.completeReconciliation({ reconciliationId: "not-a-hex-id", resolutionNote: validNote }, ADMIN),
+    (e) => e.code === "invalid-argument"
+  );
+  await assert.rejects(
+    callable.completeReconciliation({ reconciliationId: "b".repeat(32), resolutionNote: "too short" }, ADMIN),
+    (e) => e.code === "invalid-argument"
+  );
+  await assert.rejects(
+    callable.completeReconciliation({ reconciliationId: "c".repeat(32), resolutionNote: validNote }, ADMIN),
+    (e) => e.code === "not-found"
+  );
+
+  // A non-admin cannot complete a record even when it exists.
+  const id = "d".repeat(32);
+  // Same shape as the real marker, `targetUid` included, so the refusal below is proven to be about
+  // AUTHORISATION rather than about a malformed record that would fail later for an unrelated reason.
+  await db.collection("admin_audit_reconciliation").doc(id).set({
+    operation: "WORKER_ACTIVATE",
+    entityType: "providers",
+    entityId: "worker_1",
+    actor: "admin_1",
+    targetUid: "worker_1",
+    auditStatus: "MISSING",
+    reconciliationStatus: "PENDING",
+    failedAt: new Date(),
+  });
+  await assert.rejects(
+    callable.completeReconciliation({ reconciliationId: id, resolutionNote: validNote }, WORKER),
+    (e) => e.code === "permission-denied"
+  );
+  assert.equal(
+    (await db.collection("admin_audit_reconciliation").doc(id).get()).get("reconciliationStatus"),
+    "PENDING",
+    "the refused completion changed nothing"
+  );
+
+  assert.equal((await db.collection("admin_audit").get()).size, 0, "no audit rows were written by any refusal");
 });

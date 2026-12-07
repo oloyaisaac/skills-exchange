@@ -16,6 +16,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.example.util.UgandaAdminUnits
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -27,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.GpsLocationState
+import androidx.compose.material3.MaterialTheme
 
 @Composable
 fun GpsLocationBanner(
@@ -253,12 +256,13 @@ fun EditLocationDialog(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     
-    val allDistricts = listOf(
-        "Kampala Central", "Nakawa", "Makindye", "Kawempe", "Rubaga", 
-        "Wakiso District", "Entebbe", "Mukono District", "Kira", "Nansana",
-        "Jinja", "Mbarara", "Gulu", "Mbale", "Masaka", "Fort Portal",
-        "Sunnyside District"
-    )
+    // T5 / OBS-001: this list mixed real places ("Wakiso District") with invented ones
+    // ("Sunnyside District") and with sub-county names ("Kira", "Nansana") that are not districts
+    // at all, then offered the whole mixture to a resident choosing where they live. It is now the
+    // register's 146 real districts and cities, with the stored value canonicalised so a legacy
+    // "Wakiso District" still selects "Wakiso".
+    val context = LocalContext.current
+    val allDistricts = remember { UgandaAdminUnits.allDistricts(context) }
 
     val filteredDistricts = allDistricts.filter {
         it.contains(searchQuery, ignoreCase = true)
@@ -266,7 +270,7 @@ fun EditLocationDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text("Edit Location", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Slate900)
         },

@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -40,7 +41,6 @@ import com.example.ui.theme.IndustrialEmeraldDark
 import com.example.ui.theme.RedDanger
 import com.example.ui.theme.SignalBlue
 import com.example.ui.theme.Slate200
-import com.example.ui.theme.Slate50
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate600
 import com.example.ui.theme.Slate700
@@ -105,7 +105,7 @@ fun AdminSosDeskSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f)
     ) {
         Column(
@@ -224,7 +224,7 @@ private fun SosDeskTitle() {
 
 @Composable
 private fun SosDeskBox(message: String) {
-    Surface(shape = RoundedCornerShape(10.dp), color = Slate50, border = BorderStroke(1.dp, Slate200)) {
+    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, Slate200)) {
         Text(
             text = message,
             fontSize = 11.sp,
@@ -246,7 +246,10 @@ private fun SosIncidentRow(
     val acknowledged = incident.status == SosIncidentEntity.STATUS_ACKNOWLEDGED
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = Color.White,
+        // T48: was `Color.White` with `Slate900` text above it, so this row ignored the dark theme
+        // and stayed a white card. The border already carries the acknowledgement state; the fill
+        // should be the theme's surface.
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, if (acknowledged) IndustrialEmerald else RedDanger)
     ) {
         Column(
@@ -262,7 +265,7 @@ private fun SosIncidentRow(
                     text = incident.jobId,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Slate900
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Surface(
                     shape = RoundedCornerShape(6.dp),

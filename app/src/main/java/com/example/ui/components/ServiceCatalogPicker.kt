@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.db.ServiceTaxonomyCatalog
 import com.example.data.db.ServiceTaxonomyItem
 import com.example.ui.theme.*
+import androidx.compose.material3.MaterialTheme
 
 /**
  * SKILL-003: 125-Service Catalog UI Selector for Worker Onboarding & Profile Editing
@@ -51,7 +52,7 @@ fun ServiceCatalogPickerModal(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
@@ -110,7 +111,7 @@ fun ServiceCatalogPickerModal(
 
             // Current Selection Preview Summary
             Surface(
-                color = Slate50,
+                color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {

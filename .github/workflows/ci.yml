@@ -73,7 +73,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1026" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1034" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -107,7 +107,7 @@ jobs:
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 77" "/tmp/callables.log"
+          grep -qx "# pass 85" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)
@@ -170,7 +170,7 @@ jobs:
           grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/handlers.log"
           # The step only passes when exactly the handler tests ran and none failed: an exact count
           # makes a suite that silently runs nothing a failure rather than a green check.
-          grep -qx "# pass 89" "$RUNNER_TEMP/handlers.log"
+          grep -qx "# pass 98" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
@@ -610,6 +610,21 @@ jobs:
       # AUDIT-R30: no text below the app's own 10sp floor (theme labelSmall is 11sp).
       - run: node scripts/check_text_scale_floor.mjs --selftest
       - run: node scripts/check_text_scale_floor.mjs
+      # T47 / OBS-002: a clipped string reads as a typo. Five rows shipped with `maxLines` and no
+      # `overflow`, so "National ID & Verification" rendered as "National ID &".
+      - run: node scripts/check_text_overflow.mjs --selftest
+      - run: node scripts/check_text_overflow.mjs
+      # T47 / OBS-005: the drawer footer said "v2.4.0" while version.properties said 1.0.0.
+      - run: node scripts/check_version_display.mjs --selftest
+      - run: node scripts/check_version_display.mjs
+      # T48: a dark theme cannot apply to a screen that hardcodes a white surface. 92 such
+      # declarations were found across 16 UI files, including every ModalBottomSheet in the app.
+      - run: node scripts/check_hardcoded_surfaces.mjs --selftest
+      - run: node scripts/check_hardcoded_surfaces.mjs
+      # 16 Kotlin files once began with an `import` above `package`, so an entire app failed to
+      # compile while 75 guards passed. Compiler errors surface in CI only; this makes them local.
+      - run: node scripts/check_kotlin_file_shape.mjs --selftest
+      - run: node scripts/check_kotlin_file_shape.mjs
       # AUDIT-R30: the deploy runbook must describe the deploy that exists, credential included.
       - run: node scripts/check_deploy_runbook.mjs --selftest
       - run: node scripts/check_deploy_runbook.mjs
