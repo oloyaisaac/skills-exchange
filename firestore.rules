@@ -838,6 +838,42 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // UGATEXT MESSAGING (migration programme).
+    //
+    // Every collection below is server-only: the app never reads or writes a message, a cost row, a
+    // suppression entry or a webhook record. `allow read, write: if false` is the whole rule, because
+    // the Admin SDK bypasses rules entirely and the only legitimate writer is a Cloud Function.
+    //
+    // `sms_messages` in particular must never be client-readable: it holds a masked phone number, the
+    // job a worker was told about, and the cost of every message. A worker reading it could enumerate
+    // other workers' alerts, and `sms_cost_daily` would expose the platform's whole spend.
+    match /sms_messages/{messageId} {
+      allow read, write: if false;
+    }
+    match /sms_provider_index/{providerMessageId} {
+      allow read, write: if false;
+    }
+    match /sms_webhook_events/{eventKey} {
+      allow read, write: if false;
+    }
+    match /sms_cost_daily/{day} {
+      allow read, write: if false;
+    }
+    match /sms_cost_month/{month} {
+      allow read, write: if false;
+    }
+    // The suppression list is server-owned. A client that could write here could opt a worker out of
+    // every alert, or re-subscribe one who had asked to stop; neither may be possible from a device.
+    match /sms_suppressions/{msisdn} {
+      allow read, write: if false;
+    }
+    // A worker may read their own notification preferences (the settings screen does), but only the
+    // server writes them, so consent is recorded by the path that has the audit trail.
+    match /users/{uid}/notification_prefs/{docId} {
+      allow read: if isDocOwner(uid) || isAdmin();
+      allow write: if false;
+    }
+
     // AUDIT-A-SOS: emergency SOS incident rules.
     //
     // At the TOP LEVEL, matching what the client writes: `syncSosIncidentToFirestore` uses

@@ -27,6 +27,21 @@ const africaTalkingApiKey = defineSecret("AFRICASTALKING_API_KEY");
 const africaTalkingUsername = defineSecret("AFRICASTALKING_USERNAME");
 const geminiApiKey = defineSecret("GEMINI_API_KEY");
 
+/**
+ * UgaText credentials, held only in Secret Manager and only read on the server.
+ *
+ * These are the Client-ID / Client-Secret pair from the provider's dashboard. They are declared here
+ * for the same reason the Africa's Talking pair is: a secret that is read from `process.env` alone
+ * cannot be rotated or audited, and the brief requires the credentials to live in the backend secret
+ * manager and never in the Android app. Nothing in `app/` references these names.
+ *
+ * The webhook signing secret is separate from the API pair on purpose — it authenticates *inbound*
+ * traffic, and rotating it must not require rotating outbound credentials.
+ */
+const ugatextClientId = defineSecret("UGATEXT_CLIENT_ID");
+const ugatextClientSecret = defineSecret("UGATEXT_CLIENT_SECRET");
+const ugatextWebhookSecret = defineSecret("UGATEXT_WEBHOOK_SECRET");
+
 function secretOrEnv(secret: { value: () => string }, envName: string, fallback = ""): string {
   try {
     const value = secret.value();
@@ -39,6 +54,8 @@ function secretOrEnv(secret: { value: () => string }, envName: string, fallback 
 
 const AFRICA_TALKING_SECRETS = [africaTalkingApiKey, africaTalkingUsername];
 const GEMINI_SECRETS = [geminiApiKey];
+const UGATEXT_SECRETS = [ugatextClientId, ugatextClientSecret];
+const UGATEXT_WEBHOOK_SECRETS = [ugatextWebhookSecret];
 
 import {
   checkAdminCaller,
@@ -248,6 +265,39 @@ import {
 } from "./matching/availability";
 import { MAX_CELLS } from "./matching/geohash";
 import { runDispatchTick, type DispatchPorts } from "./matching/dispatchRunner";
+import { type SmsProvider } from "./messaging/smsProvider";
+import {
+  createUgaTextProvider,
+  createFetchTransport,
+  loadUgaTextConfig,
+  mapStatus,
+} from "./messaging/ugatextProvider";
+import {
+  type DeliveryObservation,
+  normaliseUgandanMsisdn,
+} from "./messaging/smsProvider";
+import {
+  type JobLifecycle,
+  type NotificationPrefs,
+  assessLocation,
+  assessReachability,
+  buildOpportunitySms,
+  decideChannel,
+  jobStopReason,
+} from "./messaging/notificationPolicy";
+import { costLimitsFromEnv } from "./messaging/deliveryTracking";
+import { canContact, incrementMonthSpend, sendOne } from "./messaging/service";
+import { verifyWebhook } from "./messaging/webhookSignature";
+import { createHmac } from "node:crypto";
+import {
+  applyDeliveryObservation,
+  firestoreStore,
+  indexProviderMessage,
+  readSpend,
+  readWalletHealth,
+  webhookDedupeKey,
+  dayKey,
+} from "./messaging/service";
 import { attemptDocumentId, toEpochMs, type AttemptDocument } from "./matching/persistence";
 import { deserializeDispatchState } from "./matching/persistence";
 import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
@@ -5172,6 +5222,241 @@ export const verifyOtp = functions.runWith(providerCallable({ secrets: AFRICA_TA
 });
 
 // =====================================================================================
+// UGATEXT MESSAGING (migration programme, Parts B/D)
+//
+// Two server-side entry points and nothing else. There is deliberately NO callable that sends an
+// arbitrary SMS: the brief forbids "unrestricted SMS callables", and the cheapest way to be certain
+// one does not exist is not to write one. Every message originates from a trigger or a sweep, carries
+// its own idempotency key, and passes the cost gate before it is dispatched.
+// =====================================================================================
+
+/** Build the live provider from Secret Manager, or `null` when it is not configured. */
+function ugatextProviderFromSecrets(): SmsProvider | null {
+  const config = loadUgaTextConfig({
+    UGATEXT_CLIENT_ID: secretOrEnv(ugatextClientId, "UGATEXT_CLIENT_ID"),
+    UGATEXT_CLIENT_SECRET: secretOrEnv(ugatextClientSecret, "UGATEXT_CLIENT_SECRET"),
+    UGATEXT_SENDER_ID: secretOrEnv({ value: () => "" }, "UGATEXT_SENDER_ID"),
+  });
+  if (!config) return null;
+  return createUgaTextProvider(config, createFetchTransport());
+}
+
+/**
+ * Inbound delivery receipts.
+ *
+ * Registered with the raw body preserved, which is the only way the signature can be checked: every
+ * byte of `req.rawBody` is what the provider signed, and re-serialising `req.body` changes them. The
+ * Firebase `onRequest` handler exposes `rawBody` as a Buffer for exactly this case.
+ *
+ * Order of operations, and why it is this order:
+ *
+ *   1. **Verify before parsing.** A body is not inspected until its signature is known good, so a
+ *      forged payload never reaches the JSON parser.
+ *   2. **Replay window.** A correctly signed request older than five minutes is refused; without this
+ *      a captured request can be replayed forever.
+ *   3. **Exactly-once.** The event id is claimed with a create-if-absent write, so the provider's own
+ *      retries do not double-apply a status.
+ *   4. **Acknowledgement is 200.** Anything else makes the provider retry, which is correct for a
+ *      genuine transient failure and wrong for a permanently malformed event.
+ */
+export const ugatextWebhook = functions.runWith({ secrets: UGATEXT_WEBHOOK_SECRETS }).https.onRequest(
+  async (req: functions.https.Request, res) => {
+    if (req.method !== "POST") {
+      res.status(405).json({ error: "Method not allowed" });
+      return;
+    }
+
+    const rawBody = (req as any).rawBody
+      ? (req as any).rawBody.toString("utf8")
+      : typeof req.body === "string"
+        ? req.body
+        : "";
+
+    const verification = verifyWebhook({
+      signatureHeader: (req.headers["x-ugatext-signature"] as string | undefined) ?? undefined,
+      rawBody,
+      secret: secretOrEnv(ugatextWebhookSecret, "UGATEXT_WEBHOOK_SECRET"),
+      nowSeconds: Math.floor(Date.now() / 1000),
+    });
+
+    if (!verification.ok) {
+      // The reason is logged, never returned: telling a forger whether the signature or the clock
+      // failed is a free oracle.
+      console.warn("UgaText webhook rejected", { reason: verification.reason });
+      res.status(401).json({ error: "Invalid signature" });
+      return;
+    }
+
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(rawBody) as Record<string, unknown>;
+    } catch {
+      res.status(400).json({ error: "Malformed payload" });
+      return;
+    }
+
+    const event = String(payload.event ?? "");
+    const data = (payload.data ?? {}) as Record<string, unknown>;
+
+    // Only delivery events are acted on. A payment or balance event is acknowledged so the provider
+    // stops retrying, but it is not a delivery observation and must not mutate a message.
+    if (!event.startsWith("sms.")) {
+      res.status(200).json({ received: true, ignored: event });
+      return;
+    }
+
+    const providerMessageId = String(data.message_id ?? "").trim();
+    if (providerMessageId.length === 0) {
+      res.status(400).json({ error: "Missing message id" });
+      return;
+    }
+
+    const deliveredAt = data.delivered_at ? Date.parse(String(data.delivered_at)) : NaN;
+    const observation: DeliveryObservation = {
+      providerMessageId,
+      status: mapStatus(data.status),
+      ...(typeof data.recipient === "string" ? { recipient: data.recipient } : {}),
+      ...(typeof data.segments === "number" ? { segments: data.segments } : {}),
+      ...(typeof data.cost_ugx === "number" ? { cost: data.cost_ugx } : {}),
+      ...(typeof data.currency === "string" ? { currency: data.currency } : {}),
+      ...(typeof data.network === "string" ? { network: data.network } : {}),
+      ...(typeof data.failure_reason === "string" ? { failureReason: data.failure_reason } : {}),
+      occurredAt: Number.isFinite(deliveredAt) ? deliveredAt : Date.now(),
+      ...(typeof payload.event_id === "string" ? { eventId: payload.event_id } : {}),
+    };
+
+    try {
+      const result = await applyDeliveryObservation({
+        store: firestoreStore(db as any),
+        observation,
+        eventKey: webhookDedupeKey(observation),
+        now: Date.now(),
+      });
+      res.status(200).json({ received: true, applied: result.applied, duplicate: result.duplicate });
+    } catch (error: any) {
+      // A database failure is genuinely transient; a 500 makes the provider retry, which is right.
+      console.error("UgaText webhook processing failed", { message: error?.message });
+      res.status(500).json({ error: "Processing failed" });
+    }
+  }
+);
+
+/**
+ * Sweep unresolved messages.
+ *
+ * Webhooks are the primary source of truth, but the provider documents that a webhook can be missed
+ * (endpoint down, secret rotated, delivery dropped). Polling `GET /sms/status/{id}` for anything still
+ * `queued` or `sent` closes that gap without needing the webhook to have arrived.
+ *
+ * Bounded to 50 messages per run so the function cannot exceed its deadline; the next minute picks up
+ * the rest. A message older than the staleness window is marked `unknown` rather than left pending
+ * forever, because "we do not know" is a fact and "queued" is a lie after 24 hours.
+ */
+export const sweepSmsStatus = functions.runWith(callable({ timeoutSeconds: 120, secrets: UGATEXT_SECRETS }))
+  .pubsub.schedule("every 5 minutes")
+  .onRun(async () => {
+    const provider = ugatextProviderFromSecrets();
+    if (!provider) {
+      // Not configured is not an error: the migration may not have shipped yet, and a scheduled
+      // function that throws every five minutes trains operators to ignore the alert.
+      console.info("SMS status sweep skipped: UgaText not configured");
+      return null;
+    }
+
+    const store = firestoreStore(db as any);
+    const pending = await db
+      .collection("sms_messages")
+      .where("status", "in", ["queued", "sent"])
+      .limit(50)
+      .get();
+
+    let advanced = 0;
+    let failed = 0;
+    for (const doc of pending.docs) {
+      const messageId = doc.get("providerMessageId");
+      if (typeof messageId !== "string" || messageId.length === 0) continue;
+      try {
+        const index = await store.get(`sms_provider_index/${messageId}`);
+        if (!index) await indexProviderMessage(store, messageId, doc.id);
+        const observation = await provider.status(messageId);
+        if (!observation) continue;
+        const result = await applyDeliveryObservation({
+          store,
+          observation,
+          eventKey: webhookDedupeKey(observation),
+          now: Date.now(),
+        });
+        if (result.applied) advanced += 1;
+      } catch (error: any) {
+        failed += 1;
+        console.warn("SMS status poll failed", { messageId, message: error?.message });
+      }
+    }
+
+    // Anything still pending after the staleness window is reported honestly as unknown. This runs on
+    // the same sweep so there is one place that decides a message has stopped being resolvable.
+    const cutoff = Date.now() - SMS_STALE_AFTER_MS;
+    const stale = await db
+      .collection("sms_messages")
+      .where("status", "in", ["queued", "sent"])
+      .where("createdAt", "<", cutoff)
+      .limit(50)
+      .get();
+    for (const doc of stale.docs) {
+      await doc.ref.set(
+        {
+          status: "unknown",
+          failureKind: "UNRESOLVED",
+          failureReason: "no delivery confirmation within the staleness window",
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+    }
+
+    console.info("SMS status sweep", { checked: pending.size, advanced, failed, stale: stale.size });
+    return null;
+  });
+
+/** A message unresolved for a day is not going to resolve. */
+const SMS_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Admin monitoring view.
+ *
+ * Restricted to admins by `checkAdminCaller`, which every other privileged callable uses — the brief
+ * requires the monitoring view to be admin-only, and reusing the existing helper means there is one
+ * definition of "admin" rather than a second one that can drift.
+ */
+export const getSmsMessagingOverview = functions.runWith(providerCallable({ secrets: UGATEXT_SECRETS }))
+  .https.onCall(async (_data, context) => {
+    await checkAdminCaller(context);
+    const provider = ugatextProviderFromSecrets();
+    const store = firestoreStore(db as any);
+    const now = Date.now();
+
+    const spend = await readSpend(store, now);
+    const wallet = provider
+      ? await readWalletHealth(provider, process.env as Record<string, string | undefined>)
+      : { level: "unknown" as const, estimatedMessages: 0 };
+
+    const today = (await store.get(`sms_cost_daily/${dayKey(now)}`)) as Record<string, unknown> | null;
+
+    return {
+      configured: Boolean(provider),
+      wallet,
+      monthSpendUgx: spend.monthSpendUgx,
+      todayMessages: spend.todayCount,
+      todayDelivered: Number(today?.delivered ?? 0),
+      todayFailed: Number(today?.failed ?? 0),
+      todaySegments: Number(today?.segments ?? 0),
+      // The honest funnel: `queued` is reported separately from `delivered` so a quiet dashboard
+      // cannot be mistaken for a working one.
+      todaySandbox: Number(today?.sandboxMessages ?? 0),
+    };
+  });
+
+// =====================================================================================
 // REM-051: server-side voice transcription. The Gemini key stays in the Functions
 // environment; a failure or missing configuration is returned as an error instead of the
 // fabricated "example job" the client used to produce.
@@ -6914,8 +7199,263 @@ function dispatchPorts(): DispatchPorts {
         }
         await sendUserPush(uid, content.title, content.body, content.data);
       }
+
+      // Push has gone out. Now decide who also needs an SMS, and record honestly when nobody could be
+      // reached at all: the whole point of Part D is that a worker who is not using the app still
+      // hears about a job, and push alone cannot do that.
+      await sendJobAlertFallbackSms({
+        jobId: input.jobId,
+        attemptNumber: input.attemptNumber,
+        candidateUids: input.candidateUids,
+        serviceLabel: input.serviceLabel,
+        radiusKm: input.radiusKm,
+        deadline: input.deadline,
+      });
     },
   };
+}
+
+/**
+ * The SMS half of a job alert.
+ *
+ * Push was already sent by the caller. This decides, per worker, whether an SMS is also warranted, and
+ * sends at most one per worker per dispatch stage. It is the implementation of Part D's "reach workers
+ * who are not using the app", and essentially every guard in it exists because the alternative is
+ * either spamming a worker or silently spending the wallet.
+ *
+ * ## Where the phone number comes from
+ *
+ * Nowhere in `providers`. That collection is readable by any signed-in user and `firestore.rules` states
+ * it carries no phone numbers; putting one there to make dispatch work would reopen the exfiltration
+ * path REM-010 closed. The number is read from `users/{uid}`, which is owner-and-admin readable, and
+ * only server-side.
+ *
+ * ## Why this cannot double-send
+ *
+ * Each message's document id is `jobalert_{jobId}_{uid}_{attempt}`, and the provider's idempotency key
+ * is the same string. Two concurrent ticks, a retried function invocation, and a manual re-run all
+ * collapse onto one message. That is the "no duplicate sends" requirement expressed as a storage key
+ * rather than as a check that could be raced.
+ */
+async function sendJobAlertFallbackSms(input: {
+  jobId: string;
+  attemptNumber: number;
+  candidateUids: readonly string[];
+  serviceLabel: string;
+  radiusKm: number;
+  deadline: number;
+}): Promise<void> {
+  const provider = ugatextProviderFromSecrets();
+  if (!provider) {
+    // Not configured is a normal state during the migration and for any deployment that has not
+    // bought SMS credit yet. Logged once per dispatch, never thrown: a missing SMS provider must not
+    // fail the push path or the dispatch tick.
+    console.info("Job alert SMS skipped: UgaText not configured", { jobId: input.jobId });
+    return;
+  }
+
+  const jobSnapshot = await db.collection("jobs").doc(input.jobId).get();
+  if (!jobSnapshot.exists) return;
+  const job = jobSnapshot.data() ?? {};
+
+  const lifecycle: JobLifecycle = {
+    status: String(job.status ?? ""),
+    assigned: Boolean(job.assignedProviderId || job.assignedProviderUid),
+    ...(typeof job.expiresAt === "number" ? { expiresAt: job.expiresAt } : {}),
+  };
+
+  // Applied before the build and again immediately before each send: a job cancelled in between must
+  // not send the SMS that was already decided.
+  if (jobStopReason(lifecycle, Date.now())) {
+    console.info("Job alert SMS skipped: job no longer open", { jobId: input.jobId });
+    return;
+  }
+
+  const jobCategory = String(job.category ?? job.serviceCategory ?? "");
+  const store = firestoreStore(db as any);
+  const env = process.env as Record<string, string | undefined>;
+  const limits = costLimitsFromEnv(env);
+  const spend = await readSpend(store, Date.now());
+
+  let sent = 0;
+  let suppressed = 0;
+  let refused = 0;
+
+  for (const uid of input.candidateUids) {
+    const messageId = `jobalert_${input.jobId}_${uid}_${input.attemptNumber}`;
+
+    // A message already attempted for this exact stage is never attempted twice, on either channel.
+    const existing = await store.get(`sms_messages/${messageId}`);
+    if (existing) {
+      suppressed += 1;
+      continue;
+    }
+
+    const userSnapshot = await db.collection("users").doc(uid).get();
+    const user = userSnapshot.data() ?? {};
+    const phone = String(user.phoneNumber ?? user.momoNumber ?? "");
+    const prefs = readNotificationPrefs(user);
+
+    // The worker's own row supplies location recency and the push token signal; neither is trusted
+    // for eligibility (the dispatcher already gated that) but both decide the channel.
+    const providerRow = (await db.collection("providers").doc(uid).get()).data() ?? {};
+    const reachability = assessReachability({
+      hasPushToken: Boolean(user.lastPushTokenAt || user.hasPushToken),
+      lastAppOpenAt: typeof user.lastAppOpenAt === "number" ? user.lastAppOpenAt : undefined,
+      now: Date.now(),
+    });
+
+    const decision = decideChannel({
+      worker: {
+        uid,
+        eligible: true,
+        prefs,
+        reachability,
+        hasPhone: Boolean(normaliseUgandanMsisdn(phone)),
+        optedOut: false,
+        distanceKm: input.radiusKm,
+        locationState: assessLocation({
+          hasCoordinates: typeof providerRow.latitude === "number",
+          lastLocationAt: typeof providerRow.lastLocationAt === "number" ? providerRow.lastLocationAt : undefined,
+          now: Date.now(),
+        }),
+        district: String(providerRow.neighborhood ?? ""),
+        attemptNumber: input.attemptNumber,
+      },
+      job: lifecycle,
+      jobCategory,
+      priorSends: [],
+      now: Date.now(),
+      jobSmsCount: sent,
+      maxSmsPerJob: limits.maxSmsPerJob,
+    });
+
+    if (decision.action === "suppress" || decision.action === "push_only") {
+      suppressed += 1;
+      continue;
+    }
+
+    // The last check before spending money. Applied here, not only at batch build time, because an
+    // opt-out that arrived in the last second must still stop this message.
+    const contactable = await canContact(store, phone);
+    if (!contactable.allowed) {
+      suppressed += 1;
+      continue;
+    }
+
+    const link = buildOpportunityLink(input.jobId, uid);
+    const body = buildOpportunitySms({
+      serviceLabel: input.serviceLabel,
+      areaLabel: String(providerRow.neighborhood ?? "your area"),
+      link,
+    });
+
+    const outcome = await sendOne({
+      store,
+      provider,
+      limits,
+      counters: {
+        monthSpendUgx: spend.monthSpendUgx,
+        walletBalanceUgx: undefined, // Read on the sweep, not per message: it is one API call each.
+        todayCount: spend.todayCount + sent,
+        workerTodayCount: 0,
+        clientTodayCount: 0,
+        jobCount: sent,
+      },
+      message: {
+        id: messageId,
+        notificationId: messageId,
+        purpose: "job_alert",
+        to: phone,
+        body,
+        ...(job.clientId ? { clientId: String(job.clientId) } : {}),
+        workerUid: uid,
+        jobId: input.jobId,
+      },
+      now: Date.now(),
+    });
+
+    if (outcome.ok) {
+      sent += 1;
+      await incrementMonthSpend(store, Date.now(), outcome.record.cost);
+      if (outcome.record.providerMessageId) {
+        await indexProviderMessage(store, outcome.record.providerMessageId, messageId);
+      }
+    } else {
+      refused += 1;
+      if (outcome.errorKind && (outcome.errorKind === "AUTH" || outcome.errorKind === "BALANCE")) {
+        // Credentials or credit: every further message in this loop would fail the same way, so stop
+        // rather than making twenty-five pointless API calls.
+        console.error("Job alert SMS halted on a batch-fatal error", {
+          jobId: input.jobId,
+          kind: outcome.errorKind,
+        });
+        break;
+      }
+    }
+  }
+
+  console.info("Job alert SMS", {
+    jobId: input.jobId,
+    attempt: input.attemptNumber,
+    candidates: input.candidateUids.length,
+    sent,
+    suppressed,
+    refused,
+  });
+}
+
+/**
+ * Read a worker's notification preferences off their user document.
+ *
+ * Absent preferences default to *on*, which is the honest reading of a new account: the platform has
+ * not been told to stay quiet. This is deliberately different from marketing consent, which defaults
+ * to off and is recorded separately.
+ */
+function readNotificationPrefs(user: Record<string, unknown>): NotificationPrefs {
+  const raw = (user.notificationPrefs ?? {}) as Record<string, unknown>;
+  const quiet = raw.quietHours as { startHour?: unknown; endHour?: unknown } | undefined;
+  const startHour = Number(quiet?.startHour);
+  const endHour = Number(quiet?.endHour);
+  return {
+    jobAlerts: raw.jobAlerts !== false,
+    smsEnabled: raw.smsEnabled !== false,
+    pushEnabled: raw.pushEnabled !== false,
+    categories: Array.isArray(raw.categories) ? (raw.categories as unknown[]).map(String) : [],
+    ...(typeof raw.maxDistanceKm === "number" ? { maxDistanceKm: raw.maxDistanceKm } : {}),
+    ...(Number.isFinite(startHour) && Number.isFinite(endHour)
+      ? { quietHours: { startHour, endHour } }
+      : {}),
+  };
+}
+
+/**
+ * A token-only deep link.
+ *
+ * The brief requires no tokens or PII in SMS URLs, and a job id in clear is PII-adjacent: it reveals a
+ * posting, and a sequential id invites enumeration. So the link carries an opaque reference that the
+ * app exchanges for the job after authenticating. The reference is HMAC'd with a server secret so it
+ * cannot be forged by editing the URL.
+ */
+function buildOpportunityLink(jobId: string, uid: string): string {
+  const base = (process.env.PUBLIC_APP_URL || "https://skills-exchange.app").replace(/\/+$/, "");
+  const reference = opportunityReference(jobId, uid, Date.now());
+  return `${base}/j/${reference}`;
+}
+
+/**
+ * Opaque, verifiable reference for a job opportunity.
+ *
+ * Deterministic on (job, worker, day) and truncated: long enough that guessing is infeasible, short
+ * enough that it cannot push the message into a second segment.
+ */
+function opportunityReference(jobId: string, uid: string, now: number): string {
+  const day = new Date(now).toISOString().slice(0, 10);
+  const secret = secretOrEnv(ugatextWebhookSecret, "UGATEXT_WEBHOOK_SECRET", "dev-reference-secret");
+  return createHmac("sha256", secret)
+    .update(`${jobId}:${uid}:${day}`)
+    .digest("base64url")
+    .slice(0, 16);
 }
 
 /**

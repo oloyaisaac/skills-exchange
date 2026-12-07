@@ -109,9 +109,38 @@
       "id": 20,
       "name": "Intelligent Worker Matching & Automatic Job Dispatch",
       "goal": "Find the nearest eligible workers for a posted job, rank them, dispatch small groups progressively, and assign the job to exactly one worker through a server-authoritative transaction. Replaces the district-topic broadcast in onJobCreated, which contacts a whole district with no radius, ranking, acceptance window or record of who was contacted. The dispatch winner writes the same assignedProviderId/assignedProviderUid/status fields the existing owner-hire path writes, so there is one assignment mechanism, not two."
+    },
+    {
+      "id": 24,
+      "name": "UgaText Messaging & Offline Worker Notifications",
+      "goal": "Replace Africa's Talking behind a provider-independent seam and build backend-controlled notifications that reach workers who are not using the app: push first, SMS fallback chosen from an honest reachability model, duplicate suppression keyed on job+worker+stage, stopping rules that apply to already-queued SMS, HMAC-verified delivery webhooks, and per-message cost control. OTP migrates to UgaText Verify but ships disabled behind a flag so a pending account approval cannot break registration or login."
     }
   ],
   "stories": [
+    {
+      "id": "MSG-001",
+      "phase": "24",
+      "priority": "P0",
+      "status": "VERIFICATION_PENDING",
+      "title": "Migrate SMS and OTP to UgaText with a provider-independent layer and offline-worker alerts",
+      "verification_note": "Implemented and locally tested; nothing committed, pushed or deployed. Provider contract read from the live OpenAPI 3.0.3 spec, /health and docs.ugatext.com on 2026-11-24 (curl is blocked from this sandbox; fetch_page is the only route). 146 new backend tests plus 10 rules tests, all executed. Pure-core 1095/1095, callables 85/85, rules 132 declared / 122 executed, guards 84/85 (check_lint_report needs a Gradle artifact). No live SMS sent and no real OTP delivered. Africa's Talking code left in place and unmodified as the rollback path.",
+      "completed_at": null,
+      "verified_by": null,
+      "depends_on": "[]",
+      "description": "Build messaging/smsProvider.ts (SmsErrorKind with 10 kinds, TRANSIENT_ERRORS asserted literally, five-member SmsDeliveryStatus where queued is not delivered, monotonic advanceStatus, one E.164 normaliser), ugatextProvider.ts (the only file holding a vendor URL; injected transport), webhookSignature.ts (HMAC-SHA256 over <t>.<raw_body>, constant-time, 5-minute window, fails closed, signature checked before the clock), deliveryTracking.ts (exactly-once on event_id, per-message cost, cost gate ordered budget/wallet/platform/worker/client/job with zero meaning unlimited), notificationPolicy.ts (honest 4-state reachability where an FCM token alone is unknown, 9 channel behaviours, job+worker+stage duplicate suppression, Kampala-time quiet hours, wording and PII guards), batching.ts (validated groups and ladder; expansion stops on the worker ceiling before the radius), otpProvider.ts (Verify behind UGATEXT_OTP_ENABLED; null means stay on the current path, never fail registration) and service.ts (Firestore-bound; message document written before the provider call so a timeout leaves a record). Wire into index.ts as ugatextWebhook, sweepSmsStatus, getSmsMessagingOverview and sendJobAlertFallbackSms inside the existing notifyCandidates seam. Add 7 server-only collections with executed rules tests and 1 composite index. Fix the U+2026 ellipsis cost defect.",
+      "open_items": [
+        "Issue Client-ID/Secret into Secret Manager",
+        "Fund the wallet",
+        "Register the sender ID (UCC/telecom)",
+        "Confirm OTP permission on the account",
+        "Register the webhook and capture the signing secret",
+        "Schedule the 90-second SMS fallback as a Cloud Task (logic tested, not yet scheduled)",
+        "Ingest the provider's STOP webhook into sms_suppressions",
+        "One authorised live send to an internal number (no delivery observed end to end)"
+      ],
+      "classification": "READY FOR SANDBOX TESTING",
+      "production_status": "NOT READY FOR PRODUCTION"
+    },
     {
       "id": "STAB-001",
       "phase": 1,
@@ -8737,7 +8766,7 @@
       "notes": "Created because GAP list had no commission integration story."
     }
   ],
-  "current_story": "R07 (application security) - complete",
+  "current_story": "MSG-001",
   "review_cycle_status": "all_15_reviews_complete_0_pass_15_fail",
   "review_cycle_completed_at": "2026-11-19T18:00:00+03:00",
   "completed_stories": [

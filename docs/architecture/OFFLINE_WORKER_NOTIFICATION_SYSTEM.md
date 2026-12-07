@@ -1,0 +1,238 @@
+# Offline Worker Notification System
+
+Status: implemented (backend), not production-deployed.
+Related: [`UGATEXT_MESSAGING_ARCHITECTURE.md`](./UGATEXT_MESSAGING_ARCHITECTURE.md)
+
+---
+
+## 1. The problem this solves
+
+A job is posted. The workers nearest it are the right people, and most of them are not looking at the
+app. They have Android phones, intermittent data, and a habit of closing apps to save battery. A
+notification that only exists inside the app reaches the workers who need it least.
+
+So the system has one goal: **reach the nearest eligible worker on the channel that will actually reach
+them, without spamming them and without promising them the job.**
+
+That decomposes into five hard parts:
+
+1. **Who** — eligibility, decided by verified skills and real proximity, not keywords.
+2. **How** — push first, SMS as a fallback, chosen per worker from an honest model of reachability.
+3. **When not to** — stopping rules that outlive the notification (cancelled, filled, expired, opted out).
+4. **What it says** — a general area, a secure link, no promise of selection, no client PII.
+5. **What it costs** — every message has a price, so every decision has a budget.
+
+## 2. What already existed, and what was added
+
+This is a **completion**, not a new system. The matching engine was already strong:
+
+| Module | Existed | Role |
+| --- | --- | --- |
+| `matching/geohash.ts` | ✅ | Cell encoding, `coveringCells`, `haversineKm` |
+| `matching/discovery.ts` | ✅ | Candidates in range, with a cell budget |
+| `matching/eligibility.ts` | ✅ | Hard gate: verified skill, availability, not suspended, fresh location, distance |
+| `matching/dispatch.ts` | ✅ | Sequential attempts, one ACTIVE at a time, radius ladder |
+| `matching/dispatchRunner.ts` | ✅ | The tick, with `DispatchPorts` as its I/O seam |
+| `matching/opportunity.ts` | ✅ | Notice wording, closing plan |
+| **SMS fallback** | ❌ | **Added: `messaging/notificationPolicy.ts` + `sendJobAlertFallbackSms`** |
+| **Cost control** | ❌ | **Added: `messaging/deliveryTracking.ts`** |
+| **Delivery tracking** | ❌ | **Added: webhook + sweep + monotonic status** |
+| **Webhook security** | ❌ | **Added: `messaging/webhookSignature.ts`** |
+
+The important consequence: eligibility was **not** re-implemented. `decideChannel` consumes the
+dispatcher's already-decided candidate list and answers only the adjacent questions the dispatcher does
+not ask — duplicate suppression, channel selection, suppression reasons. Two answers to "may this
+worker be contacted" is exactly the bug class that made the original `onJobCreated` dispatch silently
+empty: it filtered `providers` on a field `syncProviderToFirestore` never wrote, and a missing-field
+equality in Firestore returns zero documents without failing.
+
+## 3. Eligibility
+
+Decided entirely by `matching/eligibility.ts`, which is already executed by its own suite. The gate is
+a gate, not a score term: a worker who fails any hard check never reaches ranking.
+
+| Check | Rule |
+| --- | --- |
+| Exists and activated | `isActivated` |
+| Verified skill | Match against the **verified skill record**, never free text or `skillsCsv` substring |
+| Availability | `isAvailable` — filtered in the Firestore query, not after the read (a dense area spends its whole budget on opted-out workers otherwise) |
+| Not suspended | `suspended !== true` |
+| Location fresh | `lastLocationAt` inside 24 h, else district-only matching |
+| Distance | `haversineKm` on every candidate returned by a cell query — a geohash cell is not a radius |
+| Valid phone | Normalises to `+2567XXXXXXXX` |
+| Job open | `status === "POSTED"`, not assigned, not past expiry |
+
+The nine fixture cases the brief lists are covered where they live, in the eligibility suite. What the
+messaging layer adds is the proof that an *ineligible* worker cannot reach a send: `decideChannel`
+returns `suppress` for every stopping condition, and the loop skips anyone suppressed.
+
+## 4. The online model, stated honestly
+
+Three separate signals, never conflated:
+
+| Signal | Means | Does **not** mean |
+| --- | --- | --- |
+| An FCM token exists | We may be able to reach this device | The worker is online |
+| The app was opened recently | The token is probably still live | The worker is looking at it |
+| A push was acknowledged | The worker has seen this opportunity | The worker is available now |
+
+```ts
+assessReachability({ hasPushToken, lastAppOpenAt, now })
+  → "push_reliable"   (opened < 2 h ago)
+  | "push_uncertain"  (2 h – 72 h)
+  | "push_stale"      (> 72 h)
+  | "unknown"         (no token, no timestamp, or clock skew)
+```
+
+`unknown` is a first-class answer and it triggers SMS. It is never read as "offline" (which would
+justify a blanket SMS) and never as "online" (which would justify none).
+
+Thresholds live in `DEFAULT_FRESHNESS` and are configurable. They are policy, not constants: they
+depend on the audience's handsets and data habits.
+
+## 5. The channel decision
+
+Full table in the architecture doc §7. The three properties that matter:
+
+1. **Push is free per message; SMS is UGX 25.** So push always goes first where it can work, and SMS is
+   the fallback rather than the default.
+2. **`push_then_sms` queues the SMS, it does not send it.** The fallback waits `DEFAULT_FALLBACK_DELAY_MS`
+   (90 s) and is cancelled by an acknowledgement.
+3. **The per-job SMS cap refuses the fallback, not the notification.** A capped job still gets push.
+
+```ts
+shouldSendFallback({ acknowledged, job, decidedAt, delayMs, now })
+```
+
+Returns false if acknowledged, if the delay has not elapsed, or if the job died in between. That last
+clause is the "stopping rules for already-queued SMS" requirement, and it is why this is called at
+build time *and* immediately before the send.
+
+## 6. Duplicate suppression
+
+Keyed on **job + worker + stage**:
+
+```ts
+notificationKey(jobId, uid, attemptNumber) // "job1:uid1:2"
+```
+
+- Two workers on the same job → two keys.
+- One worker, two attempts (wider radius) → two keys: a genuinely new opportunity.
+- One worker, same attempt, ticked twice → **one** key, and the second tick is suppressed.
+
+And underneath it, a storage-level guarantee that does not depend on the check: the message document id
+is `jobalert_{jobId}_{uid}_{attempt}`, and that same string is the provider's `Idempotency-Key`. Two
+concurrent ticks, a retried invocation and a manual re-run all collapse onto one message.
+
+## 7. Stopping rules
+
+| Rule | Where applied |
+| --- | --- |
+| Job cancelled | `jobStopReason` at build **and** at send |
+| Job expired (status or `expiresAt`) | same |
+| Job closed / completed / filled | same |
+| Job assigned | same |
+| Worker opted out | `canContact` at send time (not only at preference-save time) |
+| Worker suspended / inactive | eligibility gate |
+| Daily or monthly SMS limit | `costRefusal` |
+| Per-job SMS cap | `decideChannel` |
+
+"Applied even to already-queued SMS" is the clause that makes this a two-place check rather than one.
+An opt-out that arrives thirty seconds after the batch was built still stops the message.
+
+## 8. Preferences and consent
+
+```ts
+interface NotificationPrefs {
+  jobAlerts: boolean;      // master switch
+  smsEnabled: boolean;     // separate from jobAlerts: one is volume, one is channel
+  pushEnabled: boolean;
+  categories: string[];    // empty = all categories, NOT none
+  maxDistanceKm?: number;
+  quietHours?: { startHour: number; endHour: number };
+}
+```
+
+- **Job alerts default ON.** A new account has not been told to stay quiet.
+- **Marketing consent is separate and defaults OFF.** It is recorded on its own path with its own audit
+  trail; registration is not consent (`docs` and the compliance section below).
+- **Quiet hours are evaluated in Africa/Kampala (UTC+3)**, not UTC, and a window may wrap midnight
+  (22 → 06 works). A test asserts 22:00 UTC — 01:00 Kampala — is inside a 22–06 window.
+- **OTP is exempt** from all of the above: a worker cannot opt out of a code they requested.
+
+## 9. Message content rules
+
+The SMS is one GSM-7 segment (160 characters) and contains:
+
+| Contains | Never contains |
+| --- | --- |
+| Service category ("Plumbing") | The client's address |
+| General area ("Kawempe") | The client's phone number |
+| "You may be considered" | Any promise of selection |
+| A token-only deep link | The worker's NIN or any national ID |
+| The platform name | A raw job id in clear |
+
+`smsWordingViolations()` enforces the "never" column as an executed test. The deep link carries an
+opaque 16-character HMAC reference (`/j/{ref}`), not a job id: a sequential id invites enumeration, and
+an id alone leaks the existence of a posting to anyone who guesses it.
+
+## 10. Cost model
+
+At UGX 25/segment (Starter), one SMS group of 10 = UGX 250. Per job, capped at 60 messages = UGX 1,500
+worst case; 20 such jobs/day = UGX 30,000/day. Hence `SMS_MAX_PER_DAY` and `SMS_MONTHLY_BUDGET_UGX`.
+
+The full limit table and its ordering are in the architecture doc §10. The two rules that are easy to
+get wrong and are therefore tested:
+
+- **A zero limit means unlimited.** A zero that silently disabled alerts would be a silent outage.
+- **An unknown wallet balance does not block.** The balance endpoint is read on the sweep, not per
+  message; a transient failure there must not stop job alerts.
+
+Sandbox sends are free and are counted **separately**, so a test run can never be mistaken for spend or
+drift the monthly budget.
+
+## 11. Lifecycle states
+
+```
+queued ──► sent ──► delivered        (terminal)
+   │         │
+   └─────────┴────► failed           (terminal, with the provider's reason)
+   │
+   └──► unknown                      (resolvable no further: honest, not a failure)
+```
+
+`unknown` is used for two different situations, both honest:
+
+1. The send threw (timeout, network) — we do not know whether the provider received it.
+2. The message sat in `queued`/`sent` past the 24-hour staleness window with no confirmation.
+
+Status advances **monotonically**. A late `queued` poll cannot overwrite `failed`, and a `sent` poll
+cannot un-deliver a `delivered` message. Out-of-order arrivals are the normal case, not an edge case.
+
+## 12. Monitoring
+
+`getSmsMessagingOverview` is an admin-gated callable (reuses `checkAdminCaller`, so there is one
+definition of "admin"). It reports:
+
+- whether the provider is configured
+- wallet health: `ok` / `low` / `critical` / `unknown`, with an estimated message count
+- month spend against budget
+- today's messages, delivered, failed, segments, and sandbox count
+
+**Delivered and failed are reported separately from messages sent**, so a dashboard showing traffic
+cannot be mistaken for a dashboard showing reach. `unknown` for wallet health is displayed as unknown,
+not as zero — a fabricated zero would fire a critical alert on every transient outage.
+
+## 13. What is still missing
+
+| Gap | Why it matters | Next step |
+| --- | --- | --- |
+| No live end-to-end delivery has been observed | Acceptance ≠ delivery has never been proven against a real handset | Authorised sandbox send, then one authorised live send to an internal number |
+| `lastAppOpenAt` is approximated | Reachability is honest but coarse | Add an explicit app-open beacon |
+| Stale-location UI | Backend distinguishes `stale`; the opportunity screen still shows a distance | Render district-only when `locationState !== "fresh"` |
+| Quiet hours default | Absent by default, so an alert at 02:00 is allowed | Decide a default window (e.g. 22–06) and document it |
+| Fallback scheduling | `shouldSendFallback` is implemented and tested, but the 90-second delay is currently *not* scheduled as a Cloud Task in the live dispatch path — the tick decides and sends in the same pass | Add a Cloud Task (or a short pubsub schedule) per queued fallback, keyed on the message id |
+| Inbound STOP handling | `sms_suppressions` is honoured at send time, and `/opt-outs/inbound` exists provider-side, but no handler consumes the provider's STOP webhook yet | Add a handler that writes `sms_suppressions` |
+
+The last two are the honest gap between "the decision logic is proven" and "the production loop is
+wired". They are listed here rather than described as done.

@@ -1,5 +1,63 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+
+### [2026-11-24] [MSG-001] Messaging migration to UgaText; provider-independent SMS layer; offline-worker alerts
+
+Africa's Talking is replaced behind a provider seam, and job alerts gain an SMS fallback for workers who
+are not using the app. Nothing was deleted: the Africa's Talking code is left in place and unmodified so
+the old path remains available until the new one has run a full production cycle.
+
+**Provider contract, taken from the live spec rather than an example.** `GET /api/v1/openapi.json`
+(OpenAPI 3.0.3), `/health`, and `docs.ugatext.com` were read on 2026-11-24. Auth is `Client-ID` /
+`Client-Secret` headers; idempotency is an `Idempotency-Key` header cached 24 h per account; `200` means
+**queued, not delivered**; and the sandbox numbers (`+256700000000`) cost nothing.
+
+- **`messaging/smsProvider.ts`** — the seam. Adds `SmsErrorKind` (AUTH, BALANCE, INVALID_NUMBER,
+  INVALID_SENDER, RATE_LIMIT, TIMEOUT, NETWORK, SERVER, REJECTED, NOT_CONFIGURED), a five-member
+  `SmsDeliveryStatus` where `queued` is not success, a **monotonic** `advanceStatus` so an out-of-order
+  webhook cannot walk a delivered message backwards, and one E.164 normaliser (`+2567XXXXXXXX`).
+  The point of the error types is that they need different reactions; `ok: false` did not.
+- **`messaging/ugatextProvider.ts`** — the only file that knows a vendor URL. Injected transport, so
+  every error path is exercised with no network and no credits.
+- **`messaging/webhookSignature.ts`** — HMAC-SHA256 over `<timestamp>.<raw_body>`, constant-time compare,
+  5-minute replay window, fails closed when the secret is missing. A test asserts that a wrong signature
+  with an old timestamp reports `invalid_signature`: checking the clock first would be a free oracle.
+- **`messaging/deliveryTracking.ts`** — exactly-once webhook handling keyed on `event_id`, per-message
+  cost from the provider's own `cost_ugx`, and a cost gate ordered budget → wallet → platform/day →
+  worker/day → client/day → job.
+- **`messaging/notificationPolicy.ts`** — the honest online model (`push_reliable` / `push_uncertain` /
+  `push_stale` / `unknown`), where an FCM token alone is `unknown` and `unknown` triggers the SMS
+  fallback. Nine channel behaviours, duplicate suppression on job + worker + stage, quiet hours in
+  Africa/Kampala, and the wording guards.
+- **`messaging/batching.ts`** — validated group sizes and radius ladder; expansion stops on
+  `max_workers_reached` **before** the radius, so the ceiling is what actually caps spend.
+- **`messaging/otpProvider.ts`** — UgaText Verify, behind `UGATEXT_OTP_ENABLED`. `selectOtpProvider`
+  returns `null` to stay on the existing path; **`null` is never "fail registration"**. This is the
+  brief's blocker rule made structural.
+- **`messaging/service.ts`** — the Firestore-bound half. A message document is written *before* the
+  provider call, so a timeout leaves a record with status `unknown` rather than no record.
+- **`index.ts`** — `ugatextWebhook` (raw body preserved, verify then parse, exactly-once),
+  `sweepSmsStatus` (polls anything unresolved, marks it `unknown` after 24 h),
+  `getSmsMessagingOverview` (admin-gated), and `sendJobAlertFallbackSms` wired into the existing
+  `notifyCandidates` seam so push is unchanged and SMS is additive.
+
+**A cost defect found by counting segments.** Truncation used `…` (U+2026), which is not in GSM 03.38:
+one ellipsis anywhere in the body flips the message to UCS-2, cutting the budget from 160 to 70
+characters and **doubling the price** (UGX 25 → 50). It looked correct in every test that did not count
+segments. Fixed with ASCII `...`, and locked with a regression test asserting no `U+2026`, GSM-7, and
+one segment.
+
+**Security.** The Android app has no path to any provider: `grep -rni "ugatext" app/` returns nothing and
+a scan for `client_secret|sk_live|sk_test|whsec_` under `app/src/main/` returns nothing. Three secrets
+declared (`UGATEXT_CLIENT_ID`, `UGATEXT_CLIENT_SECRET`, `UGATEXT_WEBHOOK_SECRET`). Seven new collections
+are `allow read, write: if false`, each proven by an executed emulator test rather than asserted.
+
+**Evidence.** 146 new backend tests (31 provider + 45 delivery/cost/batching + 47 policy + 23 OTP), all
+executed: pure-core **1095/1095** (was 1034), callables **85/85**, rules **132 declared / 122 executed**
+(was 122/112), guard sweep **84/85** (the remaining failure is `check_lint_report`, which needs a Gradle
+artifact this environment cannot produce). `firestore.indexes.json` gained the one composite index the
+status sweep needs. Classification: **READY FOR SANDBOX TESTING — NOT READY FOR PRODUCTION**, for account
+reasons only (no issued credential, unfunded wallet, unapproved sender ID, unconfirmed OTP permission).
 ### [2026-11-24] [GAP-005] Correction round: compensation made concurrency-safe, and audit failures recorded durably
 
 The first fix (below) was reviewed and **not approved**. Five defects were found and reproduced; this
