@@ -79,7 +79,7 @@ reader can see what is actually done versus described.
 
 | Check | Result |
 |---|---|
-| Guards (`scripts/check_*.mjs` as wired in CI) | **76 / 77 pass** |
+| Guards (`scripts/check_*.mjs` as wired in CI) | **76 / 77 pass** (80 guards before this round; `check_kotlin_file_shape.mjs` added) |
 | Failing guard | `check_lint_report.mjs` — needs `./gradlew :app:lintDebug`, and this environment has no Android SDK (`ANDROID_HOME` unset, `adb` absent, no JDK). Not a content failure; **unexecutable here**. |
 | `functions/` unit suite | `npm test` → **1026 tests, 1026 pass, 0 fail** |
 | Document map | 79 documents, guard passes |
@@ -97,5 +97,46 @@ Recorded so that no later report over-claims:
 3. **Timings are off-device.** The 13 ms / 610 ms decode figures come from a JVM-equivalent harness,
    not from a phone. T49 owns real measurement.
 4. **The 20 reference photographs are uninterpreted.**
-5. **Nothing has been committed or pushed.** Commits and pushes require explicit permission under the
-   master brief's operating rules.
+5. **Commits and pushes.** The owner granted commit/push permission for this round; everything is on
+   `arena/15535ed2-skills-exchange` and PR #187. Nothing is merged.
+
+## Kotlin compilation — first real compiler evidence
+
+Everything Kotlin in this programme was written without a compiler. On 2026-11-24 the first CI run
+that could reach `./gradlew :app:compileDebugKotlin` reported what reading had missed, and each round
+of it is listed here because "reviewed by reading" had a 100% miss rate on the first pass:
+
+| Round | What the compiler caught | Files |
+|---|---|---|
+| 1 | `import` above `package` — 6 syntax errors per file, then every symbol in the file vanished | **16** |
+| 2 | local functions inside an `inline fun`; unbound `context` resolving to `context(...)` | 2 |
+| 3 | compiles and assembles; unit suite green | — |
+
+Round 1 is the important one. 75 guards passed while the app could not compile, because no guard
+looked at file *shape*. `scripts/check_kotlin_file_shape.mjs` now does, and it is mutation-proven
+against the exact corruption that shipped.
+
+**Verified in CI, not here:** `Compile and unit tests` **pass** (4m55s) and
+`Release build (R8 + shrink)` **pass** (5m11s) on `dcfd57e`. That is the first green Android job in
+this programme. It does not mean the app runs — no device has executed it.
+
+## Blocker: PR #187 cannot merge, and the reason is repository topology
+
+`main` is a **single orphan commit** (`20279a4`, "docs: add UI/UX audit documentation…") with **no
+merge base** against this branch. It is a snapshot that predates this branch's content by 268
+commits: 751 files against 757, and it does not contain any of the 25 files this branch adds.
+
+So the PR shows `CONFLICTING`, and `ci.yml` -- which triggers on `pull_request` -- has **not run** on
+any of the five commits since `8c2dc7d`. Only `android.yml` runs, because it also triggers on
+`push: branches: [arena/**]`.
+
+This is not something to paper over by force-pushing `main`. The three honest routes are:
+
+1. Merge the branches as unrelated histories (`git merge --allow-unrelated-histories`), resolving 751
+   paths by hand. Destructive and slow.
+2. Re-point the PR at a fresh branch cut from `main` and replay the branch's content as one commit.
+   History on this branch is lost.
+3. **Owner decision on what `main` is supposed to be.** The branch is the real history; `main` looks
+   like a placeholder that was never updated.
+
+Recorded, not actioned: this needs the owner, and no option is obviously safe.
