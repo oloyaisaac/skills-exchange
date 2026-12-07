@@ -116,9 +116,18 @@ Round 1 is the important one. 75 guards passed while the app could not compile, 
 looked at file *shape*. `scripts/check_kotlin_file_shape.mjs` now does, and it is mutation-proven
 against the exact corruption that shipped.
 
-**Verified in CI, not here:** `Compile and unit tests` **pass** (4m55s) and
-`Release build (R8 + shrink)` **pass** (5m11s) on `dcfd57e`. That is the first green Android job in
-this programme. It does not mean the app runs — no device has executed it.
+**Verified in CI, not here.** Two consecutive green runs, the second with the search bar wired into
+`MainScreen`:
+
+| Run | `Compile and unit tests` | `Release build (R8 + shrink)` |
+|---|---|---|
+| `dcfd57e` | pass, 4m55s | pass, 5m11s |
+| `6b4e5fd` | pass, 5m51s | pass, 3m42s |
+
+The suite is **103 test files / 853 `@Test` methods**, all green. That is the first green Android job
+in this programme, and it means the Kotlin compiles and the tests pass. It does **not** mean the app
+runs: no device or emulator has executed it, and nothing in this environment can produce that
+evidence.
 
 ## Blocker: PR #187 cannot merge, and the reason is repository topology
 
