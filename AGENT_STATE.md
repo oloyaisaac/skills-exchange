@@ -1,3 +1,24 @@
+## 2026-11-24 (MSG-004) - two features that existed as modules nothing imported
+
+Auditing "what does the documentation claim that no code path does?" found the largest remaining item
+of the whole migration, and it is the one the brief was written to prevent.
+
+**UgaText OTP was never wired in.** `messaging/otpProvider.ts` implemented the entire Verify flow and the
+migration report said "switching is one environment variable". `sendOtp`/`verifyOtp` had never imported
+the module. Both now branch, and the challenge records which provider issued it so a mid-flight flag
+change cannot invalidate a code the user is holding.
+
+**The SMS provider could not be constructed.** `ugatextProviderFromSecrets` read the sender id through a
+secret helper whose fallback made it read `process.env` by accident — a working expression that reads as
+a hardcoded empty string. Fixed, with a constructibility test.
+
+**Evidence:** pure-core **1158/1158**, callables **85/85**, guards 84/85 (Gradle only), A-gate
+**98.24 / 90.27 / 98.51**, compiled tree 7,064 of 19,472 (36.3 %).
+
+**Pattern across MSG-002 → MSG-004:** all four defects were *the same defect* — a feature whose
+implementation exists, whose documentation describes it as done, and whose call site was never connected.
+Reading diffs does not find these. Grepping for "what exports does nothing import" does.
+
 ## 2026-11-24 (MSG-002) - the three gaps are closed, and one of them was a defect
 
 Auditing my own MSG-001 commit for dangling features found three things it referenced and nothing
@@ -42,7 +63,7 @@ which is the only place the 10 new rules tests actually execute (132 declared / 
 
 **One CI-only failure was found and fixed (`ea4e6ee`).** `report_coverage_transparency --check-docs`
 compares quoted coverage figures against a live count, so the +540 lines added to `lib/index.js`
-invalidated five documents at once (6,038 → 6,952 of 16,036 → 19,360; 37.7 % → 35.9 %). The guard passed
+invalidated five documents at once (6,038 → 7,064 of 16,036 → 19,472; 37.7 % → 36.3 %). The guard passed
 locally because it only fails with the built artifact present — reproduced with `--check-docs` in
 `functions/`. Lesson: a guard passing in the sweep is not evidence when its CI invocation passes an
 extra flag.
@@ -297,7 +318,7 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
 - **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
   measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
   **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
-  is 6,952 of 19,360 compiled lines (35.9 %), so the gate's number is a statement about the pure
+  is 7,064 of 19,472 compiled lines (36.3 %), so the gate's number is a statement about the pure
   cores, never about the backend. The assignment brief transposed branch and function; the header is
   `line % | branch % | funcs %`.
 

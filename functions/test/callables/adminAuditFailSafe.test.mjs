@@ -347,7 +347,8 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     .map((line, index) => ({ line: line.trim(), number: index + 1 }))
     .filter((entry) => entry.line.startsWith("await recordAdminDecision("));
 
-  // Re-verified twice more. First after `sendSmsAlert` moved onto the provider seam (+95, all inside
+  // Re-verified after the UgaText Verify branch was added to `sendOtp` and `verifyOtp` (+40, again a
+  // uniform shift). Earlier: twice more. First after `sendSmsAlert` moved onto the provider seam (+95, all inside
   // that function, above the first call site), then after the routing decisions were extracted into
   // `messaging/alertRouting.ts` (+2 net: the import block grew and the two inline switches it replaced
   // went with it). In both rounds **every one of the five shifted by the same amount**, which is the
@@ -356,7 +357,7 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // null, which is what the test exists to prove.
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2715, 2922, 3064, 3493, 3551],
+    [2755, 2962, 3104, 3533, 3591],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 

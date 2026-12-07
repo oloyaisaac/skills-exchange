@@ -1,3 +1,33 @@
+### D-2026-11-24-30 - A challenge records the provider that issued it, not the one that is configured
+
+An OTP flag that can be flipped at any time creates a window: a code is sent through provider A, the flag
+changes, and the user submits a code that provider B cannot possibly validate. The user is then told their
+correct code is wrong, which is the worst possible failure for a sign-in flow — it looks like they typed
+it wrong, and retrying produces the same result.
+
+So `otp_challenges/{phone}` carries `otpProvider`, and `verifyOtp` verifies against that rather than
+against the current configuration. Three consequences follow, and all are deliberate:
+
+- A challenge issued by a provider that is no longer configured is refused with `failed-precondition`
+  ("request a new code"). Accepting it would mean accepting a code nothing can check.
+- An account-level failure during `start` is thrown, **not** retried through the legacy provider. Retrying
+  would bill a second account and, worse, hide the misconfiguration behind a working login — the
+  operator would never learn that OTP is broken.
+- `not_found` from the provider (session pruned) is presented as *expired*, not *invalid*, for the same
+  retryability reason: "request a new code" is actionable, "that code is not valid" is not.
+
+### D-2026-11-24-31 - Public configuration does not belong in a secret helper
+
+`UGATEXT_SENDER_ID` was read through `secretOrEnv`, which exists to prefer Secret Manager and fall back to
+the environment. The sender id is not a secret: it is displayed to the recipient in every message. Reading
+it through that helper achieved nothing and produced an expression,
+`secretOrEnv({ value: () => "" }, "UGATEXT_SENDER_ID")`, which reads as a hardcoded empty string and only
+worked because the helper's unused third parameter happens to fall through to `process.env`.
+
+The rule this leaves behind: a helper that means "secret, else environment" must not be used for values
+that are neither, because the resulting code is not merely redundant — it is misleading, and the next
+person to simplify it will break the deployment in a way that looks like a configuration problem.
+
 ### D-2026-11-24-28 - The legacy provider is demoted, not deleted, and the demotion is a pure function
 
 Migrating `sendSmsAlert` to UgaText was not a rename. It is called by the new-job district alert *and*

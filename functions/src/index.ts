@@ -55,6 +55,8 @@ function secretOrEnv(secret: { value: () => string }, envName: string, fallback 
 const AFRICA_TALKING_SECRETS = [africaTalkingApiKey, africaTalkingUsername];
 const GEMINI_SECRETS = [geminiApiKey];
 const UGATEXT_SECRETS = [ugatextClientId, ugatextClientSecret];
+/** The same credentials, plus nothing else: the OTP service id is not a secret. */
+const UGATEXT_OTP_SECRETS = [ugatextClientId, ugatextClientSecret];
 const UGATEXT_WEBHOOK_SECRETS = [ugatextWebhookSecret];
 
 import {
@@ -138,7 +140,11 @@ import {
   CONSENT_VERSION,
 } from "./compliance";
 import { loadSmsConfig, createSmsSender } from "./sms";
-import type { SmsTransport } from "./sms";
+// Two transports exist and they are NOT the same shape: the legacy one is (url, body, headers), the
+// UgaText one takes a single request object. Aliased rather than unified, because the legacy one is
+// only kept alive for the pre-migration path and reshaping it would churn tests that prove nothing new.
+import type { SmsTransport as LegacySmsTransport } from "./sms";
+import type { SmsTransport as ProviderSmsTransport } from "./messaging/ugatextProvider";
 import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
 import { buildCollectionSettlementPush } from "./collectionStatusPush";
 import {
@@ -284,6 +290,12 @@ import {
   districtAlertAllowed,
   fallbackPermitted,
 } from "./messaging/alertRouting";
+import {
+  type OtpService,
+  OtpProviderError,
+  otpUserMessage,
+  selectOtpProvider,
+} from "./messaging/otpProvider";
 import {
   type JobLifecycle,
   type NotificationPrefs,
@@ -2164,7 +2176,7 @@ export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRIC
 /**
  * MODULE 4: AFRICA'S TALKING / TWILIO SMS INTEGRATION UTILITY
  */
-const defaultSmsTransport: SmsTransport = async (url, body, headers) => {
+const defaultSmsTransport: LegacySmsTransport = async (url, body, headers) => {
   const response = await axios.post(url, body, {
     headers,
     timeout: 15000,
@@ -2185,11 +2197,39 @@ const defaultSmsTransport: SmsTransport = async (url, body, headers) => {
  * transport is read at send time and the trigger has no construction point of its own. Tests set it
  * and restore it in `afterEach`; production never touches it, so the default is the real dialer.
  */
-let smsTransport: SmsTransport = defaultSmsTransport;
+let smsTransport: LegacySmsTransport = defaultSmsTransport;
 
 /** Test-only override for the SMS transport. Pass `null` to restore the real dialer. */
-export function setSmsTransportForTests(transport: SmsTransport | null): void {
+export function setSmsTransportForTests(transport: LegacySmsTransport | null): void {
   smsTransport = transport ?? defaultSmsTransport;
+}
+
+/**
+ * The UgaText Verify service, or `null` to stay on the existing provider.
+ *
+ * `null` is the answer in every environment today and that is the intended behaviour, not a gap:
+ * `selectOtpProvider` returns it unless `UGATEXT_OTP_ENABLED` is the literal string `"true"` **and**
+ * the credentials are present **and** a transport exists. Registration and login therefore keep
+ * working on Africa's Talking until somebody deliberately turns the new path on, which is the
+ * isolation the brief requires ("do not disable working auth until the replacement passes").
+ *
+ * The transport is passed in rather than created here so a test can drive the whole callable without
+ * dialling anything — the OTP flow has no injection point of its own.
+ */
+function ugatextOtpFromSecrets(
+  transport: ProviderSmsTransport | undefined = createFetchTransport()
+): OtpService | null {
+  if (!transport) return null;
+  return selectOtpProvider(
+    {
+      UGATEXT_OTP_ENABLED: process.env.UGATEXT_OTP_ENABLED,
+      UGATEXT_OTP_SERVICE_ID: process.env.UGATEXT_OTP_SERVICE_ID,
+      UGATEXT_OTP_TEST_MODE: process.env.UGATEXT_OTP_TEST_MODE,
+      UGATEXT_CLIENT_ID: secretOrEnv(ugatextClientId, "UGATEXT_CLIENT_ID"),
+      UGATEXT_CLIENT_SECRET: secretOrEnv(ugatextClientSecret, "UGATEXT_CLIENT_SECRET"),
+    },
+    transport
+  );
 }
 
 /**
@@ -5191,7 +5231,10 @@ export const registerPushToken = functions.runWith(callable()).https.onCall(asyn
 const OTP_IP_WINDOW_MS = 60 * 60 * 1000;
 const OTP_IP_MAX_SENDS = 20;
 
-export const sendOtp = functions.runWith(providerCallable({ secrets: AFRICA_TALKING_SECRETS })).https.onCall(async (data, context) => {
+// Both secret sets are bound: the deployment may be on either provider, and reading a secret that is
+// not mounted throws. Binding them is cheap; a callable that cannot see its credentials mid-migration
+// is a login outage.
+export const sendOtp = functions.runWith(providerCallable({ secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_OTP_SECRETS] })).https.onCall(async (data, context) => {
   let phone: string;
   try {
     phone = normalizeUgandanPhone((data ?? {}).phoneNumber);
@@ -5247,6 +5290,45 @@ export const sendOtp = functions.runWith(providerCallable({ secrets: AFRICA_TALK
     }
   }
 
+  // The UgaText path, taken only when the deployment has deliberately enabled it. `null` here means
+  // "stay on the existing provider", never "fail": registration and login must keep working while
+  // OTP approval is pending.
+  const modernOtp = ugatextOtpFromSecrets();
+  if (modernOtp) {
+    try {
+      const challenge = await modernOtp.start({ phone, externalReference: otpDocId(phone) });
+      await challengeRef.set(
+        {
+          requestId: challenge.verificationId,
+          // Recorded so `verifyOtp` knows which provider issued this challenge. Without it, flipping
+          // the flag between a send and a check would send the code to the wrong provider — and the
+          // user would be told their correct code is wrong.
+          otpProvider: "ugatext",
+          sentAt: now,
+          attempts: 0,
+          verified: false,
+        },
+        { merge: true }
+      );
+      return {
+        requestId: challenge.verificationId,
+        expiresIn: Math.max(0, Math.floor((challenge.expiresAt - Date.now()) / 1000)),
+      };
+    } catch (error: any) {
+      const translated = error instanceof OtpProviderError ? otpUserMessage(error) : null;
+      console.error("UgaText OTP start failed", {
+        phone: maskPhone(phone),
+        kind: error instanceof OtpProviderError ? error.kind : "SERVER",
+      });
+      // An account-level problem is not something the legacy provider can fix, and silently sending
+      // through it would double-bill and hide the misconfiguration. Fail loudly instead.
+      if (translated) {
+        throw new functions.https.HttpsError(translated.code as any, translated.message);
+      }
+      throw new functions.https.HttpsError("unavailable", "Could not send the verification code");
+    }
+  }
+
   const provider = await callAfricaTalkingOtp("", {
     phoneNumber: phone,
     message: OTP_MESSAGE_PREFIX,
@@ -5258,7 +5340,13 @@ export const sendOtp = functions.runWith(providerCallable({ secrets: AFRICA_TALK
   }
 
   await challengeRef.set(
-    { requestId: parsed.requestId, sentAt: now, attempts: 0, verified: false },
+    {
+      requestId: parsed.requestId,
+      otpProvider: "africastalking",
+      sentAt: now,
+      attempts: 0,
+      verified: false,
+    },
     { merge: true }
   );
 
@@ -5268,7 +5356,7 @@ export const sendOtp = functions.runWith(providerCallable({ secrets: AFRICA_TALK
   };
 });
 
-export const verifyOtp = functions.runWith(providerCallable({ secrets: AFRICA_TALKING_SECRETS })).https.onCall(async (data) => {
+export const verifyOtp = functions.runWith(providerCallable({ secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_OTP_SECRETS] })).https.onCall(async (data) => {
   const code = (data ?? {}).code;
   if (typeof code !== "string" || !/^\d{4,8}$/.test(code)) {
     throw new functions.https.HttpsError("invalid-argument", "Enter the code from the SMS");
@@ -5298,14 +5386,51 @@ export const verifyOtp = functions.runWith(providerCallable({ secrets: AFRICA_TA
   // Count the attempt before calling the provider so a hung request cannot be retried freely.
   await challengeRef.set({ attempts: decision.next.attempts, updatedAt: now }, { merge: true });
 
-  const provider = await callAfricaTalkingOtp("/verify", {
-    phoneNumber: phone,
-    code,
-    requestId: challenge?.requestId,
-  });
-  const parsed = parseVerifyOtpResponse(provider.status, provider.body);
-  if (!parsed.valid) {
-    throw new functions.https.HttpsError("invalid-argument", "That code is not valid");
+  // Verify against the provider that ISSUED the challenge, not the one currently configured. Flipping
+  // the flag between send and check must not invalidate a code the user is holding, and must not send
+  // a verification id the other provider has never heard of.
+  const issuedByModern = (challenge as any)?.otpProvider === "ugatext";
+  if (issuedByModern) {
+    const modernOtp = ugatextOtpFromSecrets();
+    if (!modernOtp) {
+      // The challenge exists but the provider that issued it is gone. Refusing is honest; accepting
+      // would be accepting a code against a provider that cannot check it.
+      console.error("OTP challenge exists but UgaText Verify is not configured", {
+        phone: maskPhone(phone),
+      });
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "Verification is temporarily unavailable. Request a new code."
+      );
+    }
+    const outcome = await modernOtp.check({
+      verificationId: String(challenge?.requestId ?? ""),
+      code,
+    });
+    if (outcome.status === "invalid") {
+      throw new functions.https.HttpsError("invalid-argument", "That code is not valid");
+    }
+    if (outcome.status === "expired") {
+      throw new functions.https.HttpsError("failed-precondition", "That code has expired. Request a new one.");
+    }
+    if (outcome.status === "too_many_attempts") {
+      throw new functions.https.HttpsError("failed-precondition", "Too many attempts. Request a new code.");
+    }
+    if (outcome.status === "not_found") {
+      // The provider pruned the session. Treated as expired rather than invalid so the user is told to
+      // request a new code instead of retyping one that can never work.
+      throw new functions.https.HttpsError("failed-precondition", "That code has expired. Request a new one.");
+    }
+  } else {
+    const provider = await callAfricaTalkingOtp("/verify", {
+      phoneNumber: phone,
+      code,
+      requestId: challenge?.requestId,
+    });
+    const parsed = parseVerifyOtpResponse(provider.status, provider.body);
+    if (!parsed.valid) {
+      throw new functions.https.HttpsError("invalid-argument", "That code is not valid");
+    }
   }
 
   await challengeRef.set({ verified: true, verifiedAt: now }, { merge: true });
@@ -5345,7 +5470,13 @@ function ugatextProviderFromSecrets(): SmsProvider | null {
   const config = loadUgaTextConfig({
     UGATEXT_CLIENT_ID: secretOrEnv(ugatextClientId, "UGATEXT_CLIENT_ID"),
     UGATEXT_CLIENT_SECRET: secretOrEnv(ugatextClientSecret, "UGATEXT_CLIENT_SECRET"),
-    UGATEXT_SENDER_ID: secretOrEnv({ value: () => "" }, "UGATEXT_SENDER_ID"),
+    // The sender id has no Secret Manager entry -- it is not a credential, it is public in every SMS
+    // a worker receives -- so it is read straight from the environment. An earlier version passed
+    // `secretOrEnv({ value: () => "" }, ...)`, whose fallback is `process.env`, which meant the
+    // function silently depended on an accidental behaviour of `fallback`; a stricter reading of that
+    // helper would have returned "" and this provider would have been impossible to construct at all.
+    // Written plainly because the reasoning is not worth preserving.
+    UGATEXT_SENDER_ID: process.env.UGATEXT_SENDER_ID ?? "",
   });
   if (!config) return null;
   return createUgaTextProvider(config, createFetchTransport());

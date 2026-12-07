@@ -122,16 +122,40 @@ credit*, *bad number*, *throttled* and *timed out* — because those need five d
 `selectOtpProvider` returns `null` unless `UGATEXT_OTP_ENABLED === "true"` and the credentials are
 complete. **`null` means "stay on the existing path", never "fail registration".**
 
-This is the brief's blocker rule made structural. Until the live account's OTP permission is confirmed,
-sign-in is untouched. Switching is one environment variable, and reverting is unsetting it.
+**Correction (MSG-004).** The paragraph above described the design from the day it was written, but
+`sendOtp` and `verifyOtp` in `index.ts` still called Africa's Talking directly and never consulted
+`selectOtpProvider`. The isolation existed as a module nobody imported — so the claim "sign-in is
+untouched until OTP permission is confirmed" was true, and the claim "switching is one environment
+variable" was not: there was no code path that would have read the variable.
+
+Both callables now branch. The decision, and the reason the first version of this section was wrong, is
+worth recording:
+
+| Concern | How it is handled |
+| --- | --- |
+| Who issues a challenge | Recorded on `otp_challenges/{phone}.otpProvider`, because a flag flipped between send and check would otherwise check a code against a provider that never issued it — and tell the user their correct code is wrong |
+| Missing provider for an existing challenge | `failed-precondition`, not a silent pass and not a fall through to the other provider |
+| Account-level failure during start (`COOLDOWN`, `PHONE_RATE_LIMITED`, `IP_RATE_LIMITED`, `AUTH`, `BALANCE`) | Translated to the user-facing error and thrown — **never** retried through Africa's Talking, which would double-bill and hide the misconfiguration |
+| `null` from `selectOtpProvider` | "Stay on the existing provider". Every environment today, because `UGATEXT_OTP_ENABLED` is unset |
+
+Until the live account's OTP permission is confirmed, sign-in is untouched — now because of code that
+reads a variable, not because of code that could not.
 
 ### 5.4 Sender ID is required, never defaulted
 
 The provider's docs show `UGATEXT` as a default sender. This platform does **not** default to it:
 `loadUgaTextConfig` returns `null` without an approved `UGATEXT_SENDER_ID` (1–11 chars). Sending from
 another brand's registered sender ID would be both wrong and non-compliant, and assuming approval is
-exactly what the brief forbids. Until `SKILLSX` (or similar) is approved, SMS is configured off rather
-than half-working.
+exactly what the brief forbids.
+
+**Correction (MSG-004).** This was verified to be actively true, which was not the intent. The caller,
+`ugatextProviderFromSecrets`, built the config with `UGATEXT_SENDER_ID: secretOrEnv({ value: () => "" },
+...)` — and that helper's third parameter is a fallback that the second (a no-op secret) ignores, so it
+read `process.env` by accident. Setting the variable would have worked; the code *looked* like it
+hardcoded an empty string. Worse, the sender id is not a secret at all — it is public in every message a
+worker receives — so wrapping it in a secrets helper was the original mistake. It is now read plainly
+from the environment, and a test asserts the config is constructible so "SMS is configured off" can only
+ever be caused by a missing variable, never by a bug that makes the variable impossible to use.
 
 ## 6. Account readiness — what is verified and what is not
 

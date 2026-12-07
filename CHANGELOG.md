@@ -1,6 +1,32 @@
 # CHANGELOG.md — Skills Exchange Development History
 
 
+### [2026-11-24] [MSG-004] Two features that existed only as modules nothing imported
+
+Continuing the same audit — "what does the documentation claim that no code path does?" — found two more,
+and the first is the one this brief was written to prevent.
+
+**UgaText OTP was never wired in.** `messaging/otpProvider.ts` implements the whole Verify flow,
+`selectOtpProvider` and all, and the migration report said "switching is one environment variable".
+`sendOtp` and `verifyOtp` called `callAfricaTalkingOtp` directly and had never imported the module. The
+claim that sign-in is untouched was true; the claim that it *could* be switched was not.
+
+Now branched, with the subtlety that matters: the challenge records **which provider issued it**, so
+flipping the flag between send and check cannot check a code against a provider that never issued it.
+Account-level failures (`COOLDOWN`, rate limits, `AUTH`, `BALANCE`) are translated and thrown — never
+retried through the other provider, which would double-bill and hide the misconfiguration.
+
+**The SMS provider could not be constructed at all.** `ugatextProviderFromSecrets` read the sender id
+through `secretOrEnv({ value: () => "" }, "UGATEXT_SENDER_ID")`, whose third parameter is a fallback
+that a no-op secret ignores. It therefore read `process.env` **by accident**. That worked, and that is
+the problem: the expression reads as a hardcoded empty string, and since `loadUgaTextConfig` returns
+`null` for an empty sender, a documentation-led cleanup would have made every deployment report "UgaText
+not configured". `UGATEXT_SENDER_ID` is not a secret — it is public in every message a worker receives —
+so it is now read plainly, with a test that asserts the config is constructible.
+
+**12 more tests.** Pure-core **1158**, callables **85**, A-gate **98.24 / 90.27 / 98.51**. Compiled tree
+**7,064 of 19,472** (36.3 %); five documents re-synced.
+
 ### [2026-11-24] [MSG-003a] CI caught a regression I introduced: an unmigrated deployment sent no SMS
 
 MSG-003's `fallbackPermitted` returned **false** when `attempted: false` — my reasoning being that
