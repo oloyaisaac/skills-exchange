@@ -1,3 +1,4 @@
+import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import com.example.data.remote.ReportCategories
@@ -130,7 +131,7 @@ fun ProviderDetailSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f)
     ) {
         Column(
@@ -400,7 +401,7 @@ fun ProviderDetailSheet(
                     .fillMaxWidth()
                     .padding(top = 12.dp),
                 shape = RoundedCornerShape(8.dp),
-                color = Slate50,
+                color = MaterialTheme.colorScheme.surfaceVariant,
                 border = androidx.compose.foundation.BorderStroke(1.dp, Slate200)
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -484,7 +485,7 @@ fun ProviderDetailSheet(
 
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = Slate50,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                         border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
                         modifier = Modifier.fillMaxWidth()
                     ) {

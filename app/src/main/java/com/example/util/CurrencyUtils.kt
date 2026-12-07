@@ -16,7 +16,7 @@ enum class CurrencyRegion(val code: String, val label: String, val symbol: Strin
         fun fromDistrictOrCountry(query: String): CurrencyRegion {
             val q = query.lowercase()
             return when {
-                q.contains("uganda") || q.contains("kampala") || q.contains("kololo") || q.contains("bugolobi") || q.contains("nakasero") || q.contains("rubaga") || q.contains("sunnyside") || q.contains("ug") -> UGANDA
+                q.contains("uganda") || q.contains("kampala") || q.contains("kololo") || q.contains("bugolobi") || q.contains("nakasero") || q.contains("rubaga") || q.contains("nakawa") || q.contains("ug") -> UGANDA
                 q.contains("kenya") || q.contains("nairobi") || q.contains("westlands") || q.contains("ke") -> KENYA
                 q.contains("tanzania") || q.contains("dar") || q.contains("tz") -> TANZANIA
                 q.contains("rwanda") || q.contains("kigali") || q.contains("rw") -> RWANDA

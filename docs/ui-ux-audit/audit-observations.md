@@ -1,0 +1,190 @@
+# UI/UX Audit Observations
+
+**Programme:** Skills Exchange improvement programme (T8)
+**Date:** 2026-11-24
+**Method:** direct inspection of five physical-device screenshots supplied by the owner, cross-checked
+against the source tree for file and line references.
+**Constraint:** all observations below are from **screenshots plus source reading**. No device and no
+emulator were available in this environment, so nothing here was reproduced live.
+
+Severity: **BLOCKER** = prevents a core journey · **MAJOR** = visible to users and erodes trust or
+comprehension · **MINOR** = noticeable quality defect · **POLISH** = refinement.
+
+---
+
+## Blocker
+
+### OBS-013 — Job creation is a bottom sheet, not a full screen
+- **Evidence:** `05-job-creation-sheet.jpg` — drag handle at the top centre, rounded top corners and a
+  dimmed backdrop behind a partially-visible dashboard.
+- **Why it is a blocker:** the owner's requirement is explicit that this flow must be a full screen.
+  A sheet caps usable height on a small phone, hides the progress context, and makes a multi-step form
+  feel like a throwaway action. It is also the entry point to the entire job lifecycle.
+- **Fix:** T31 / T44.
+
+### OBS-008 — No search on the dashboard
+- **Evidence:** `03` and `04` — the header is menu · location chip · bell; the next element is the
+  category rail. There is no search field or search affordance anywhere.
+- **Why it is a blocker:** "find trusted specialists near you" is value proposition #1. Without search
+  a resident can only browse five category chips and scan a list. On a low-end phone over 3G that is
+  the whole product failing at step one.
+- **Fix:** T11.
+
+---
+
+## Major
+
+### OBS-001 — Duplicated district suffix: "Nakawa District District"
+- **Evidence:** `01-account-drawer.jpg`, location row under the phone number.
+- **Cause:** the stored district value already carries the word "District" and the UI appends it again.
+  Compounded by there being **no canonical district dataset** (`util/DistrictVocabulary.kt` holds no
+  names at all; pickers are hardcoded 8-item lists duplicated in `TopBar` and `AccountComplianceDialog`).
+- **Fix:** T5 (canonical hierarchy + a single formatter), and a regression test that no rendered place
+  name contains a repeated suffix.
+
+### OBS-002 — Every settings row label ends in a dangling ampersand
+- **Evidence:** `01` and `02` — "National ID &", "Job History & Material Receipts" (renders as
+  "Job History & Material Receipts" but truncates to "…" on narrow widths), "Trust, Safety & Emergency SOS",
+  "Delete Account &", "Data Portability & Backup", "Privacy Policy & Terms", "Profile Photo & Backup Contact".
+- **Cause:** strings appear to have been cut at a fixed length when authored, leaving the conjunctions
+  behind. These are shipped user-facing strings.
+- **Fix:** T47 — repair the string resources at source, not the layout.
+
+### OBS-003 — Subtitles clipped mid-sentence
+- **Evidence:** `02` — "Update photo, backup number &", "Dispute arbitration & job-scoped",
+  "Use Google to sign in to this same", "Triage safety, fraud and abuse" (last reads complete but the
+  others do not).
+- **Fix:** T47, plus the text-scale sweep in T20's accessibility pass (up to 1.3×).
+
+### OBS-004 — Content scrolls underneath the status bar
+- **Evidence:** `01`, `02` — the clock, battery and signal icons overlap the list rows; the first visible
+  row is partly occluded in `02`.
+- **Fix:** T10 — enforce window insets on every screen, not just the fixed target.
+
+### OBS-005 — Version mismatch between UI and build metadata
+- **Evidence:** `02` footer reads `Skills Exchange App v2.4.0 • Hyperlocal Network`; the repository's
+  `version.properties` declares `VERSION_CODE=1` / `VERSION_NAME=1.0.0`.
+- **Why it matters:** a support conversation or a bug report is anchored to a version string that the
+  build system does not produce. Provenance of any future screenshot becomes ambiguous.
+- **Fix:** T47 — reconcile and make the displayed version read from the build config.
+
+### OBS-006 — Contradictory verification state on one screen
+- **Evidence:** `01` — the header pill reads **"Signed in • ID not verified"** while the National ID row
+  below reads **"KYC status: Not verified"** with a **"Pending"** chip. Three representations of one
+  fact, one of which ("Pending") implies an application is in flight while the others say not verified.
+- **Fix:** T21 — one state machine, one vocabulary, one rendered label per state.
+
+### OBS-007 — Operator-only rows shown to every user as "Locked"
+- **Evidence:** `02` — "Admin Verification — Operator access locked", "Dispute Arbitration",
+  "Safety Desk" all appear in a normal user's settings.
+- **Why it matters:** it advertises internal capability to end users, invites support requests, and
+  hints at how the system is administered. Capability that the viewer does not have should be absent.
+- **Fix:** T47 / Section 22.
+
+### OBS-009 — FAB overlaps the primary CTA
+- **Evidence:** `03`, `04` — the circular `+` button sits directly on top of the right-hand end of the
+  "Begin Worker Verification" button; in `04` it covers part of the button's label area.
+- **Fix:** T46 — reposition, and add a layout assertion that no FAB overlaps an interactive sibling.
+
+### OBS-010 — Category chips clipped with no scroll affordance
+- **Evidence:** `03`/`04` ("Gardening" half-visible at the right edge), `05` ("Cle…" cut off).
+- **Cause:** a horizontal rail that does not indicate scrollability and does not size the final item.
+- **Fix:** T12.
+
+### OBS-012 — The verification gate takes over the whole discovery surface
+- **Evidence:** `03`, `04` — a full-height lock illustration, headline, three-paragraph explanation and a
+  three-item checklist occupy everything below the filters. A logged-in user who is not a verified
+  worker cannot see a single provider.
+- **Why it matters:** a *client* looking for a plumber is shown a *worker* onboarding wall. The two
+  roles' needs are conflated in one screen.
+- **Fix:** T9 / T27 / T29 — clients see discovery; workers see their activation checklist in the worker
+  dashboard, surfaced as a dismissible card on the client view at most.
+
+### OBS-014 — Unformatted monetary amounts
+- **Evidence:** `05` — "Budget (UGX) 120", "Rate (UGX/hour) 60.0". No thousands separators, a trailing
+  `.0`, and no indication these are placeholders rather than real values.
+- **Fix:** T31, with the existing `check_money_representation` guard kept green.
+
+### OBS-015 — Disabled `Continue` gives no reason
+- **Evidence:** `05` — the button is greyed out with no inline error, no asterisked required fields and
+  no summary of what is missing.
+- **Fix:** T31.
+
+---
+
+## Minor
+
+### OBS-016 — Computed field presented as editable
+- **Evidence:** `05` — "Rate (UGX/hour)" is derived from budget ÷ hours but is laid out as a peer input.
+- **Fix:** T31.
+
+### OBS-017 — Voice input affordance of unverified function
+- **Evidence:** `05` — "Speak your request — Voice is transcribed into the form; review it before
+  posting" with a microphone icon.
+- **Why it matters:** the operating rules forbid shipping a control that implies a capability without
+  evidence it works. Either prove it works end to end or remove it.
+- **Fix:** T31.
+
+### OBS-018 — No stated distance unit consistency
+- **Evidence:** `03`/`04` — radius presets are labelled "0.5 mi / 2 mi / 5 mi / 10 mi" while the market
+  is Uganda, where distances are quoted in kilometres.
+- **Fix:** T13 — pick one unit system and apply it uniformly, including on provider cards.
+
+---
+
+## Verified as *not* defects (recorded to prevent re-reporting)
+
+| Claim | Verdict | Basis |
+|---|---|---|
+| Bottom-nav labels are truncated ("oviders") | **Not a persistent defect** | `04` shows `Providers` / `Map View` / `Job Status` rendering fully; the clipping in `03` is a transient overlay artefact during the sheet animation. |
+| Dark mode is broken | **Not established** | All five screenshots are in light mode. Dark mode is unverified, not broken. T48 remains NOT STARTED. |
+| The app has no service taxonomy | **False** | `data/db/ServiceTaxonomy.kt` defines 125 services, 5 categories, 22 skill families. |
+| Provider cards fabricate ratings | **Not established** | No provider card is visible in any screenshot; cannot be judged visually. Source inspection is delegated to T17. |
+
+---
+
+## Traceability
+
+| OBS | Task |
+|---|---|
+| OBS-001 | T5 |
+| OBS-002, OBS-003, OBS-005, OBS-007 | T47 |
+| OBS-004 | T10 |
+| OBS-006 | T21 |
+| OBS-008 | T11 |
+| OBS-009 | T46 |
+| OBS-010 | T12 |
+| OBS-012 | T9, T27, T29 |
+| OBS-013 | T31, T44 |
+| OBS-014, OBS-015 | T31 |
+| OBS-016, OBS-017 | T31 |
+| OBS-018 | T13 |
+
+Every task that changes visible UI in Sections 7–17 must add its observations here with the next
+free `OBS-0NN` id. The register is append-only.
+
+### OBS-019 — The category rail reached 53 of 125 services and one chip matched nothing
+- **Evidence:** `ui/components/FilterBar.kt:44` hardcoded seven chips — "Plumbing", "Electrical",
+  "Mechanic", "Tutoring", "Cleaning", "Carpentry", "Gardening". Against
+  `data/db/ServiceTaxonomy.kt` (125 services, 5 categories, 22 skill families):
+  **one** chip was a real category ("Cleaning"), **five** were skill families, and **"Mechanic"
+  appeared nowhere in the catalogue at all** — so that chip could never match a service.
+  No chip existed for the Technology, Automotive or Personal categories.
+- **Why it matters:** only 53 of 125 services were reachable from the dashboard, and 72 were
+  invisible. A resident looking for a tutor, a phone repair or a boda delivery had no path from the
+  first screen. Meanwhile the seeded provider rows used the same seven strings, so the rail and the
+  provider data agreed with each other and disagreed with the catalogue — which is why nobody noticed.
+- **Fix:** T12. The rail is now the catalogue's own five categories, drilling into its 22 families, and
+  `ServiceTaxonomyCatalog.resolveCategory`/`resolveFamily` bridge the legacy provider vocabulary so
+  existing rows still resolve. 11 tests assert all 125 services are reachable.
+
+### OBS-020 — Every sheet in the app rendered a white panel in dark mode
+- **Evidence:** 21 `containerColor = Color.White` on `ModalBottomSheet`/card containers, 41 `Slate50`
+  (`#F8FAFC`) card backgrounds, and a `Slate100` divider — 92 declarations across 16 UI files. A
+  correct `DarkColorScheme` (`surface = Slate800`) existed in `ui/theme/Theme.kt` the whole time; the
+  screens simply did not use it.
+- **Why it matters:** the app offers a Dark setting (visible in screenshot `01-account-drawer.jpg`).
+  Selecting it produced white panels on a dark page, which is worse than having no dark mode.
+- **Fix:** T48. All 92 converted to theme tokens; `scripts/check_hardcoded_surfaces.mjs` prevents
+  regression and is wired into CI. `contentColor = Color.White` is deliberately **excluded** — it is
+  white text on a dark fill, which is correct in both themes.

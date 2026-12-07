@@ -1,3 +1,4 @@
+import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import androidx.compose.foundation.background
@@ -13,6 +14,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.example.util.UgandaAdminUnits
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +51,7 @@ enum class AuthStep {
 @Composable
 fun AuthModal(
     pendingActionReason: String? = null,
-    initialDistrict: String = "Sunnyside",
+    initialDistrict: String = "",
     onLoginSuccess: (phoneNumber: String, fullName: String, district: String) -> Unit,
     onDismiss: () -> Unit,
     onSendOtp: ((phoneNumber: String, onResult: (Boolean, String?) -> Unit) -> Unit)? = null,
@@ -167,18 +169,15 @@ fun AuthModal(
         }
     }
 
-    val popularDistricts = listOf(
-        "Sunnyside",
-        "Kampala Central",
-        "Nakawa",
-        "Makindye",
-        "Kawempe",
-        "Rubaga",
-        "Entebbe",
-        "Mukono",
-        "Wakiso",
-        "Jinja"
-    )
+    // T5 / OBS-001: this picker used to lead with "Sunnyside" -- an invented place -- followed by
+    // nine hand-picked names, so a real resident of, say, Gulu, Kitgum or Mbarara could not enter
+    // their own district when signing up. It is now the full register, Kampala first.
+    // (`context` is already declared above in this composable, at the permission launcher.)
+    val popularDistricts = remember {
+        val all = UgandaAdminUnits.allDistricts(context)
+        val capital = all.firstOrNull { it.equals("Kampala", ignoreCase = true) }
+        if (capital != null) listOf(capital) + all.filterNot { it == capital } else all
+    }
 
     LaunchedEffect(resendCooldown) {
         if (resendCooldown > 0) {
@@ -189,7 +188,7 @@ fun AuthModal(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.65f)
     ) {
         Column(

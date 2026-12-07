@@ -15,6 +15,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.util.UgandaAdminUnits
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.GpsLocationState
 
@@ -53,14 +55,18 @@ fun TopHeaderBar(
     availabilityBlockedReason: String? = null
 ) {
     var isDistrictDropdownExpanded by remember { mutableStateOf(false) }
-    val districts = listOf(
-        "Sunnyside District",
-        "Maplewood East",
-        "Oakridge Heights",
-        "Riverdale North",
-        "Downtown Core",
-        "Greenfield South"
-    )
+    // T5 / OBS-001: this list was six invented American neighbourhood names
+    // ("Sunnyside District", "Maplewood East", "Oakridge Heights", "Riverdale North",
+    // "Downtown Core", "Greenfield South"). A resident of Kampala opening the location picker was
+    // offered places that do not exist in Uganda, and every one of them was storable as a district
+    // on a job. It now comes from the bundled Electoral Commission register, with Kampala first
+    // because that is where the product starts.
+    val context = LocalContext.current
+    val districts = remember {
+        val all = UgandaAdminUnits.allDistricts(context)
+        val capital = all.firstOrNull { it.equals("Kampala", ignoreCase = true) }
+        if (capital != null) listOf(capital) + all.filterNot { it == capital } else all
+    }
 
     val infiniteTransition = rememberInfiniteTransition(label = "header_gps_spin")
     val rotation by infiniteTransition.animateFloat(

@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -38,7 +39,6 @@ import com.example.ui.theme.IndustrialEmerald
 import com.example.ui.theme.IndustrialEmeraldDark
 import com.example.ui.theme.RedDanger
 import com.example.ui.theme.Slate200
-import com.example.ui.theme.Slate50
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate600
 import com.example.ui.theme.Slate700
@@ -82,7 +82,7 @@ fun AdminVerificationQueueSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f)
     ) {
         Column(
@@ -185,7 +185,7 @@ private fun AdminQueueEmptyBox() {
 
 @Composable
 private fun AdminQueueBox(message: String) {
-    Surface(shape = RoundedCornerShape(10.dp), color = Slate50, border = BorderStroke(1.dp, Slate200)) {
+    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, Slate200)) {
         Text(text = message, fontSize = 11.sp, color = Slate600, lineHeight = 15.sp, modifier = Modifier.fillMaxWidth().padding(12.dp))
     }
 }
@@ -252,7 +252,7 @@ private fun AdminVerificationRow(
     val guarantorStatus = row.adminQueueString("guarantorStatus")
     val reviewFeedback = row.adminQueueString("reviewFeedback")
 
-    Surface(shape = RoundedCornerShape(10.dp), color = Slate50, border = BorderStroke(1.dp, Slate200)) {
+    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, Slate200)) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -288,7 +288,7 @@ private fun AdminVerificationRow(
 
 @Composable
 private fun AdminQueueStatusLine(label: String, value: String) {
-    Surface(shape = RoundedCornerShape(10.dp), color = Slate50, border = BorderStroke(1.dp, Slate200)) {
+    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, Slate200)) {
         Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Slate700)
             Text(text = value, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = Slate700)

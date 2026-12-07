@@ -1,3 +1,4 @@
+import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import androidx.compose.foundation.background
@@ -49,7 +50,7 @@ fun SearchModal(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f)
     ) {
         Column(
@@ -187,7 +188,7 @@ fun SearchModal(
                                 onDismiss()
                             },
                             shape = RoundedCornerShape(6.dp),
-                            color = Slate50,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -311,7 +312,7 @@ if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
                             items(currentResult.places) { place ->
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = Slate50,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -356,11 +357,11 @@ if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(140.dp)
-                            .background(Slate50, RoundedCornerShape(8.dp)),
+                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Button(
-                            onClick = { onSearchGoogleMaps(searchQuery.ifBlank { "Hardware & Plumbing suppliers in Sunnyside" }) },
+                            onClick = { onSearchGoogleMaps(searchQuery.ifBlank { "Hardware & Plumbing suppliers in Kampala" }) },
                             colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
                             shape = RoundedCornerShape(6.dp)
                         ) {

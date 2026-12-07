@@ -1,3 +1,4 @@
+import androidx.compose.material3.MaterialTheme
 package com.example.ui.components
 
 import android.os.Build
@@ -91,7 +92,7 @@ fun PermissionRationaleDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Slate50, RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {

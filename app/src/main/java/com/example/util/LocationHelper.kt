@@ -140,14 +140,12 @@ object LocationHelper {
                     val addr = addresses[0]
                     val subLocality = addr.subLocality ?: addr.locality ?: addr.subAdminArea ?: addr.featureName
                     if (!subLocality.isNullOrBlank()) {
-                        return if (subLocality.contains("District", ignoreCase = true) ||
-                            subLocality.contains("East", ignoreCase = true) ||
-                            subLocality.contains("West", ignoreCase = true) ||
-                            subLocality.contains("Heights", ignoreCase = true)) {
-                            subLocality
-                        } else {
-                            "$subLocality District"
-                        }
+                          // OBS-001: this used to bake the word "District" into the stored value,
+                          // which is how "Nakawa District District" reached a real screen -- the
+                          // drawer then appended the classifier a second time. The classifier is a
+                          // presentation concern, so it is no longer persisted; the raw place name is
+                          // stored and DistrictVocabulary.displayName() renders it.
+                          return subLocality.trim()
                     }
                 }
             }

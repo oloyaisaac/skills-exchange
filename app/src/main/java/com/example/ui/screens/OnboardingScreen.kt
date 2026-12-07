@@ -1,3 +1,4 @@
+import androidx.compose.material3.MaterialTheme
 package com.example.ui.screens
 
 import android.util.Log
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.example.util.UgandaAdminUnits
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -188,18 +190,14 @@ fun OnboardingScreen(
         }
     }
 
-    val popularDistricts = listOf(
-        "Sunnyside",
-        "Kampala Central",
-        "Nakawa",
-        "Makindye",
-        "Kawempe",
-        "Rubaga",
-        "Entebbe",
-        "Mukono",
-        "Wakiso",
-        "Jinja"
-    )
+    // T5 / OBS-001: this picker led with "Sunnyside" -- an invented place -- and then nine
+    // hand-picked names, so most of the country could not be selected. It is now the register,
+    // Kampala first. (`context` is already in scope in this composable.)
+    val popularDistricts = remember {
+        val all = UgandaAdminUnits.allDistricts(context)
+        val capital = all.firstOrNull { it.equals("Kampala", ignoreCase = true) }
+        if (capital != null) listOf(capital) + all.filterNot { it == capital } else all
+    }
 
     LaunchedEffect(resendCooldown) {
         if (resendCooldown > 0) {
@@ -210,7 +208,7 @@ fun OnboardingScreen(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Slate50
+        color = MaterialTheme.colorScheme.surfaceVariant
     ) {
         Column(
             modifier = Modifier
@@ -855,7 +853,7 @@ fun OnboardingScreen(
                             .height(50.dp),
                         shape = RoundedCornerShape(12.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, Slate300),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface),
                         enabled = !isGoogleSigningIn
                     ) {
                         if (isGoogleSigningIn) {

@@ -33,4 +33,41 @@ object DistrictVocabulary {
         if (trimmed.isEmpty()) return false
         return trimmed.lowercase() !in PLACEHOLDERS
     }
+
+    /**
+     * OBS-001: the account drawer rendered "$district District" over a value that already ended in
+     * "District", producing "Nakawa District District" on a real device.
+     *
+     * The register's own names ("Nakawa Division", "Kampala", "Wakiso") never carry a trailing
+     * "District" — that word is a classifier the UI adds when it wants to be explicit. So the rule
+     * is: add the classifier only when the name does not already contain it, and never double it.
+     *
+     * Use this for every place that renders a place name with a type word. Do not interpolate
+     * "$name District" anywhere else.
+     */
+    fun displayName(district: String?): String {
+        val name = district?.trim().orEmpty()
+        if (name.isEmpty()) return ""
+        return if (name.contains("district", ignoreCase = true)) {
+            name
+        } else {
+            "$name District"
+        }
+    }
+
+    /**
+     * Normalises a stored district value so that legacy rows written before the fix ("Kampala
+     * District", "Nakawa District District") compare equal to register names ("Kampala", "Nakawa
+     * Division"). This is the tolerant reader that keeps old rows usable without a migration.
+     */
+    fun canonical(district: String?): String {
+        var name = district?.trim().orEmpty()
+        // collapse repeated trailing classifiers: "Nakawa District District" -> "Nakawa"
+        while (true) {
+            val stripped = name.replace(Regex("(?i)\\s+district$"), "").trim()
+            if (stripped == name || stripped.isEmpty()) break
+            name = stripped
+        }
+        return name
+    }
 }

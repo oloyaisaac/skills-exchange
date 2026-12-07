@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.util.DistrictVocabulary
 import coil.compose.rememberAsyncImagePainter
 import com.example.R
 import com.example.data.db.UserProfileEntity
@@ -316,7 +317,7 @@ fun AppNavigationDrawer(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "$currentDistrict District",
+                                    text = DistrictVocabulary.displayName(currentDistrict),
                                     fontSize = 11.sp,
                                     color = Slate300
                                 )

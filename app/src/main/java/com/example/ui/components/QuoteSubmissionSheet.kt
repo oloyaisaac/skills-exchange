@@ -99,7 +99,7 @@ fun QuoteSubmissionSheet(
 
     ModalBottomSheet(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f),
     ) {
         Column(

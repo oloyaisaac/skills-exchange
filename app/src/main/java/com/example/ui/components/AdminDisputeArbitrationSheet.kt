@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -43,7 +44,6 @@ import com.example.ui.theme.IndustrialEmeraldDark
 import com.example.ui.theme.RedDanger
 import com.example.ui.theme.SignalBlue
 import com.example.ui.theme.Slate200
-import com.example.ui.theme.Slate50
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate600
 import com.example.ui.theme.Slate700
@@ -112,7 +112,7 @@ fun AdminDisputeArbitrationSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f)
     ) {
         Column(
@@ -222,7 +222,7 @@ private fun AdminArbBanner() {
 private fun AdminArbBox(message: String) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = Slate50,
+        color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, Slate200)
     ) {
         Text(
@@ -292,7 +292,7 @@ private fun AdminArbQueueRow(dispute: Map<String, Any>, onClick: () -> Unit) {
 
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = Slate50,
+        color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, Slate200),
         onClick = onClick
     ) {
@@ -378,7 +378,7 @@ private fun AdminArbDetailCard(
 
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = Slate50,
+        color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, Slate200)
     ) {
         Column(
@@ -560,7 +560,7 @@ private fun AdminArbResolutionChip(selected: Boolean, onClick: () -> Unit, label
             containerColor = color.copy(alpha = 0.15f),
             contentColor = Slate900
         ) else ButtonDefaults.outlinedButtonColors(
-            containerColor = Slate50,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
             contentColor = Slate600
         )
     ) {
@@ -583,7 +583,7 @@ private fun AdminArbResolutionTypeChip(selected: Boolean, onClick: () -> Unit, l
             containerColor = SignalBlue,
             contentColor = Color.White
         ) else ButtonDefaults.outlinedButtonColors(
-            containerColor = Slate50,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
             contentColor = Slate600
         )
     ) {

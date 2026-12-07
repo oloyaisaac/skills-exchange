@@ -1,3 +1,4 @@
+import androidx.compose.material3.MaterialTheme
 package com.example.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -392,7 +393,7 @@ fun MainScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(Slate50)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             // Real-Time Offline Network Indicator
             val queuedActions by viewModel.pendingActionCount.collectAsStateWithLifecycle()
@@ -493,7 +494,7 @@ fun MainScreen(
                             modifier = Modifier
                                 .weight(1.1f)
                                 .fillMaxHeight()
-                                .background(Slate50)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                         ) {
                             when (activeMobileTab) {
                                 MobileTab.Jobs -> {
@@ -550,7 +551,7 @@ fun MainScreen(
                                 modifier = Modifier
                                     .weight(1.2f)
                                     .fillMaxHeight()
-                                    .background(Slate50)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
                             )
                         }
                     }

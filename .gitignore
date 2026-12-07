@@ -73,3 +73,12 @@ lint-summary.txt
 # scripts/check_repo_hygiene.mjs on every branch. gradle_output.txt is build scratch.
 /google-services.json
 /gradle_output.txt
+
+# T1/T5: source material downloaded from Google Drive (the Uganda register PDF and the reference
+# screenshots/photographs) and the throwaway virtualenv used to parse it. The PDF is 1.6 MB and the
+# twenty photographs are ~30 MB; neither belongs in Git. The *derived* assets ARE tracked
+# (app/src/main/assets/geo/*.json.gz, 503 KB total) because the app cannot run without them, and they
+# are byte-stable so a diff means the source or parser changed. Screenshots that are evidence live in
+# docs/ui-ux-audit/reference-screenshots/ where they are deliberately tracked.
+/google_drive/
+/.venv/
