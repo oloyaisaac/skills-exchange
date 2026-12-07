@@ -347,9 +347,12 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     .map((line, index) => ({ line: line.trim(), number: index + 1 }))
     .filter((entry) => entry.line.startsWith("await recordAdminDecision("));
 
+  // Re-verified after `sameEvidenceValue` was added above `completeAuditReconciliation`: every one of
+  // these five shifted by exactly +34 lines, which is the helper's own length, so no call site was
+  // added, removed or reordered. Each was then walked with `enclosingTry` and returned null.
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2521, 2728, 2870, 3299, 3357],
+    [2555, 2762, 2904, 3333, 3391],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 
