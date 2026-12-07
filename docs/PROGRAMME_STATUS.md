@@ -47,7 +47,7 @@ reader can see what is actually done versus described.
 | Range | Theme | Status |
 |---|---|---|
 | T9 | Audit the dashboard against the nine-element IA | **COMPLETE** | Gap table produced by inspecting the screenshots and `MainScreen`/`FilterBar`. Nine elements: top bar present (partial), **search bar missing**, categories present but incoherent (see T12), location+radius present, quick filters partial, nearby strip missing, listing present (worker-locked), FAB present but overlapping, bottom nav present. Recorded as OBS-008/009/010/012. |
-| T10 | Top bar | **PARTIAL** | Location label fixed (`displayName`); notifications entry untouched; inset defect OBS-004 still open. |
+| T10 | Top bar | **PARTIAL** | Location label fixed (`displayName`); notifications entry untouched; inset defect OBS-004 **still open and annotated as open** — inset handling exists in 4 of 44 UI files and `NavigationDrawer.kt`, the screen in the evidence, has none. |
 | T11 | Search bar | **IMPLEMENTED** | `SpecialistSearch` (query expands through the 125-service catalogue, so "leak" reaches a plumber) + `SpecialistSearchBar` (persistent, not a modal). 12 unit tests. **Not compiled.** |
 | T12 | Category rail from the real taxonomy | **IMPLEMENTED** | Rail now the catalogue's 5 categories, drilling into 22 families. 11 unit tests prove all 125 services reachable. Was 7 incoherent chips reaching 53/125. |
 | T13 | Location & radius | **PARTIAL** | Location now the real register; **radius still labelled in miles** (OBS-018) and not converted. |
@@ -63,7 +63,7 @@ reader can see what is actually done versus described.
 | T37–T42 | Payments | **NOT STARTED** |
 | T43–T44 | Materials, receipts, full-screen destinations | **NOT STARTED** |
 | T45–T46 | Bottom navigation, FAB | **NOT STARTED** |
-| T47 | Profile and settings | **NOT STARTED** — the dangling ` &` strings and clipped subtitles are logged as OBS-002/OBS-003, not fixed |
+| T47 | Profile and settings | **PARTIAL** — OBS-002/OBS-003 are **fixed and annotated**: the strings were complete all along ("National ID & Verification"), the rows clipped them because `maxLines` was set without `overflow`, and Compose's default `TextOverflow.Clip` amputated the tail. Every clipped `Text` now states its overflow and `scripts/check_text_overflow.mjs` polices it. OBS-005 is also fixed: the footer reads `BuildConfig.VERSION_NAME`, fed from `version.properties`, and `scripts/check_version_display.mjs` stops a literal returning. Not re-photographed; no device has run this build |
 | T48 | Dark mode | **IMPLEMENTED** | Removed **92 hardcoded light surfaces** across 16 UI files: 21 `containerColor = Color.White` (every `ModalBottomSheet` in the app), 41 `Slate50` backgrounds, plus a theme-aware divider. New guard `check_hardcoded_surfaces.mjs` (5 self-tests, mutation-proven, wired into CI) prevents regression. **Not seen rendering** — no device. Text/icons still hardcoded in places; contrast not measured. |
 | T49 | Low-end performance | **NOT STARTED** — geography decode times measured off-device only |
 | T50 | Offline and poor network | **NOT STARTED** |
@@ -98,7 +98,8 @@ Recorded so that no later report over-claims:
    not from a phone. T49 owns real measurement.
 4. **The 20 reference photographs are uninterpreted.**
 5. **Commits and pushes.** The owner granted commit/push permission for this round; everything is on
-   `arena/15535ed2-skills-exchange` and PR #187. Nothing is merged.
+   `arena/15535ed2-skills-exchange` and PR #187. `main` has been merged *into* the branch (`aa5369c`);
+   the branch itself is still to be merged into `main`.
 
 ## Kotlin compilation — first real compiler evidence
 
@@ -129,23 +130,29 @@ in this programme, and it means the Kotlin compiles and the tests pass. It does 
 runs: no device or emulator has executed it, and nothing in this environment can produce that
 evidence.
 
-## Blocker: PR #187 cannot merge, and the reason is repository topology
+## Resolved: PR #187's merge topology (was the blocker)
 
-`main` is a **single orphan commit** (`20279a4`, "docs: add UI/UX audit documentation…") with **no
-merge base** against this branch. It is a snapshot that predates this branch's content by 268
-commits: 751 files against 757, and it does not contain any of the 25 files this branch adds.
+`main` was a **single orphan commit** (`20279a4`, "docs: add UI/UX audit documentation…") with **no
+merge base** against this branch, so the PR read `CONFLICTING` and `ci.yml` -- which triggers on
+`pull_request` -- did not run on any commit after `8c2dc7d`.
 
-So the PR shows `CONFLICTING`, and `ci.yml` -- which triggers on `pull_request` -- has **not run** on
-any of the five commits since `8c2dc7d`. Only `android.yml` runs, because it also triggers on
-`push: branches: [arena/**]`.
+**Route 1 was taken:** the branches were merged as unrelated histories (`--allow-unrelated-histories`)
+in `aa5369c`. The result is 41 conflicted paths, every one of them resolved **to this branch**, because
+in each case `main` held an older copy of a file this branch had since fixed. That was not assumed: the
+discarded `main`-side lines were read first, and they contained the fabricated district names
+("Sunnyside District", "Maplewood East", "Oakridge Heights", "Riverdale North"), the hardcoded
+10-district picker with `initialDistrict = "Sunnyside"`, and the " District"-appending formatter -- all
+defects this branch had already removed. Merging toward `main` on those files would have re-introduced
+fabricated geography.
 
-This is not something to paper over by force-pushing `main`. The three honest routes are:
+`main`'s 19 other files were kept. Six were `git mv`'d into `docs/ui-ux-audit/capture-setup/`, its eight
+journey directories (`docs-ui-ux-audit/01-launch-and-auth` … `08-errors-and-edge-cases`) are preserved
+as they were, and four genuinely empty placeholders were deleted.
 
-1. Merge the branches as unrelated histories (`git merge --allow-unrelated-histories`), resolving 751
-   paths by hand. Destructive and slow.
-2. Re-point the PR at a fresh branch cut from `main` and replay the branch's content as one commit.
-   History on this branch is lost.
-3. **Owner decision on what `main` is supposed to be.** The branch is the real history; `main` looks
-   like a placeholder that was never updated.
+After `aa5369c`: 691 of the 732 shared paths are byte-identical, `main` is an ancestor of this branch,
+and the PR is `MERGEABLE`. The guard suite read 78 pass / 1 fail on the merged tree, the same as before
+the merge, so the merge cost nothing that was passing.
 
-Recorded, not actioned: this needs the owner, and no option is obviously safe.
+One trap worth recording: `git checkout --ours` does **not** leave a clean file on an add/add conflict --
+it writes conflict markers back into the working tree (31 files). `git checkout HEAD -- <paths>` is the
+correct form.
