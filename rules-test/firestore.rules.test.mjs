@@ -1663,7 +1663,10 @@ test("a worker the admin review approved can quote, because the rule reads the f
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await setDoc(doc(db, "jobs", openJob), baseJob({
-      status: "QUOTE_PENDING",
+      // `REQUESTED`, because that is what the app writes. The fixture used `QUOTE_PENDING`, which is an
+      // ESCROW state and never a job status -- seeding it made a rule that could never pass in
+      // production look like a working gate. A fixture must use a state a real writer produces.
+      status: "REQUESTED",
       escrowStatus: "QUOTE_PENDING",
       postedByUid: OWNER,
       assignedProviderUid: null,

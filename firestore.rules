@@ -261,7 +261,13 @@ service cloud.firestore {
         && request.resource.data.workerId == request.auth.uid
         && request.resource.data.jobId is string
         && exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId))
-        && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.status == 'QUOTE_PENDING'
+        // The job must still be open to quotes. This asked for `status == 'QUOTE_PENDING'`, which is an
+        // ESCROW state, not a job status: `JobStatusVocabulary` maps every local status onto
+        // `REQUESTED`/`QUOTED`/`ACCEPTED_FUNDED`, and `QUOTE_PENDING` is only ever written to
+        // `escrowStatus`. So the comparison could never be true for a job the app created, and it made
+        // this rule deny every legitimate quote -- a permanent deny dressed as a gate. The rest of the
+        // file already treats `REQUESTED` and `QUOTED` as the quotable pair (line 95).
+        && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.status in ['REQUESTED', 'QUOTED']
         && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.postedByUid != request.auth.uid
         && request.resource.data.proposedRate is number
         && request.resource.data.proposedRate > 0

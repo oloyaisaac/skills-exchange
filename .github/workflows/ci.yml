@@ -682,6 +682,11 @@ jobs:
       # writes. Both half-fixes are wrong, so the split is pinned rather than quietly renamed.
       - run: node scripts/check_kyc_vocabulary.mjs --selftest
       - run: node scripts/check_kyc_vocabulary.mjs
+      # The job document's `status` and `escrowStatus` are different vocabularies, and a rule compared
+      # one against the other -- a predicate that could never be true, which the rules test could not
+      # see because its fixture seeded the impossible state.
+      - run: node scripts/check_rules_status_vocabulary.mjs --selftest
+      - run: node scripts/check_rules_status_vocabulary.mjs
       - run: node scripts/secret_scan.mjs
 
   secret-scan:
