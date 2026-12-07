@@ -27,6 +27,11 @@ const AUDIT = "admin_audit";
 /** Seeded store covering the preconditions each admin callable checks. */
 function seeded(extra = {}) {
   return {
+    // The worker exists as a user: `reviewWorkerApplication` refuses a KYC decision about a worker who
+    // does not exist (GAP-005 D2), so a fixture without this row is not modelling a real review.
+    users: {
+      [WORKER]: { role: "worker" },
+    },
     worker_kyc: {
       [WORKER]: { status: "PENDING_REVIEW", workerId: WORKER },
     },
@@ -344,7 +349,7 @@ test("C2: no production caller catches a mandatory audit failure", () => {
 
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2521, 2716, 2851, 3269, 3318],
+    [2521, 2728, 2870, 3299, 3357],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 

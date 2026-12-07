@@ -26,6 +26,9 @@ const RECON = "admin_audit_reconciliation";
 
 function seeded(extra = {}) {
   return {
+    // The worker exists as a user. `reviewWorkerApplication` refuses a KYC decision about a worker who
+    // does not exist (D2), so a fixture without this row is not modelling a real review at all.
+    users: { [WORKER]: { role: "worker" } },
     worker_kyc: { [WORKER]: { status: "PENDING_REVIEW", workerId: WORKER } },
     worker_training: { [WORKER]: { status: "COMPLETED" } },
     providers: { [WORKER]: { isActivated: false, userId: WORKER } },
@@ -176,17 +179,29 @@ function withCompetingWrite(fake, { collection, id, when }, competing) {
             get(refTarget, refProp) {
               const value = Reflect.get(refTarget, refProp, refTarget);
               if (typeof value !== "function") return value;
-              if (refProp === "update" && when === "afterWrite") {
-                return async (...args) => {
-                  const result = await value.apply(refTarget, args);
-                  if (!fired) {
-                    fired = true;
-                    await competing(fake);
-                  }
-                  return result;
-                };
-              }
-              return value.bind(refTarget);
+                if (refProp === "update" && when === "afterWrite") {
+                  return async (...args) => {
+                    const result = await value.apply(refTarget, args);
+                    if (!fired) {
+                      fired = true;
+                      await competing(fake);
+                    }
+                    return result;
+                  };
+                }
+                // GAP5 fix for S3b: inject the competing write BEFORE the compensation delete runs.
+                // `when: "beforeDelete"` is deterministic -- it fires at the exact operation whose
+                // precondition the test is about, so the scenario cannot silently fail to happen.
+                if (refProp === "delete" && when === "beforeDelete") {
+                  return async (...args) => {
+                    if (!fired) {
+                      fired = true;
+                      await competing(fake);
+                    }
+                    return value.apply(refTarget, args);
+                  };
+                }
+                return value.bind(refTarget);
             },
           });
         };
@@ -278,8 +293,13 @@ test("V3: a competing write with IDENTICAL values still prevents compensation", 
 
 test("V4: compensation never overwrites another administrator's decision", async () => {
   const fake = new AuditWriteFails(seeded({ worker_kyc: { [WORKER]: { status: "APPROVED" } } }));
+  // The competing write deliberately differs from the value compensation would restore (compensation
+  // restores `isActivated: false`, because that is what the decision read). It used to write
+  // `isActivated: false` too, so a blind unconditional restore produced exactly the asserted state and
+  // the test passed under a mutant that ignored the version token entirely. With `true` here, only a
+  // compensation that genuinely stands down leaves the record intact.
   withCompetingWrite(fake, { collection: "providers", id: WORKER, when: "afterWrite" }, async (store) => {
-    await store.rows("providers").set(WORKER, { isActivated: false, changedBy: "admin_2" });
+    await store.rows("providers").set(WORKER, { isActivated: true, changedBy: "admin_2" });
     store.bumpVersion("providers", WORKER);
   });
   const { lib } = await loadBackendWithFakeFirestore(fake);
@@ -291,8 +311,8 @@ test("V4: compensation never overwrites another administrator's decision", async
   restoreCollection(fake);
 
   const provider = fake.rows("providers").get(WORKER);
-  assert.equal(provider.changedBy, "admin_2", "admin_2's suspension is still the state of the record");
-  assert.equal(provider.isActivated, false);
+  assert.equal(provider.changedBy, "admin_2", "admin_2's write is still the state of the record");
+  assert.equal(provider.isActivated, true, "admin_2 activated it; a blind restore would flip it back to false");
 });
 
 // ---------------------------------------------------------------------------
@@ -333,8 +353,18 @@ test("R1: a reconciliation record persists the intended before and after state",
     .catch(() => null);
 
   const [marker] = reconRows(fake);
-  assert.deepEqual(marker.intendedBefore, { isActivated: false }, "what the record held before");
-  assert.deepEqual(marker.intendedAfter, { isActivated: true }, "what the decision intended");
+  // D1 extended the evidence to name the timestamp the decision also overwrites, so the marker
+  // records the whole intended transition rather than only the boolean flag.
+  assert.deepEqual(
+    marker.intendedBefore,
+    { isActivated: false, updatedAt: "absent" },
+    "what the record held before, including the timestamp the decision overwrites"
+  );
+  assert.deepEqual(
+    marker.intendedAfter,
+    { isActivated: true, updatedAt: "serverTimestamp" },
+    "what the decision intended"
+  );
   assert.equal(marker.operation, "WORKER_ACTIVATE");
   assert.equal(marker.entityType, "providers");
   assert.equal(marker.entityId, WORKER);
@@ -688,29 +718,337 @@ test("S3: a document created by a failed operation is REMOVED, not left as a pha
 });
 
 test("S3b: a document changed by another actor after our create is PRESERVED", async () => {
-  const fake = new AuditWriteFails(seeded({ providers: {} }));
+  // The competing write is injected at the compensation DELETE itself (see `withCompetingWrite`,
+  // `when: "beforeDelete"`). The previous version of this test raced a `setTimeout(0)` and then guarded
+  // both the injection and the assertion with `if (rows.has(WORKER))`. The whole callable -- read, create,
+  // failed audit, delete -- completes inside that first timer turn, so the injection never fired and the
+  // test asserted nothing while reporting green. Measured: injected=false. The assertion is now
+  // unconditional: the document must still exist afterwards.
+  const fake = new AuditWriteFails(
+    seeded({ worker_kyc: { [WORKER]: { status: "APPROVED" } }, providers: {} })
+  );
+  withCompetingWrite(fake, { collection: "providers", id: WORKER, when: "beforeDelete" }, async (store) => {
+    await store.rows("providers").set(WORKER, { isActivated: true, touchedBy: "someone_else" });
+    store.bumpVersion("providers", WORKER);
+  });
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  // Someone writes the row while our operation is in flight -- after its create, before its compensation.
-  const runP = lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch((e) => e);
-  await new Promise((r) => setTimeout(r, 0));
-  if (fake.rows("providers").has(WORKER)) {
-    fake.rows("providers").set(WORKER, { isActivated: true, touchedBy: "someone_else" });
-    fake.bumpVersion("providers", WORKER);
-  }
-  await runP;
+
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  restoreCollection(fake);
+
   const rows = fake.rows("providers");
-  if (rows.has(WORKER)) {
-    assert.equal(rows.get(WORKER).touchedBy, "someone_else", "another actor's write is not deleted out from under them");
+  assert.equal(rows.has(WORKER), true, "another actor's document must not be deleted out from under them");
+  assert.equal(rows.get(WORKER).touchedBy, "someone_else", "their write is still the state of the record");
+  assert.equal(rows.get(WORKER).isActivated, true);
+});
+
+// ---------------------------------------------------------------------------
+// D3: the failure matrix -- the caller must never receive a misleading success
+// ---------------------------------------------------------------------------
+
+test("D3a: decision and audit both succeed -- success, one audit row, no marker", async () => {
+  const fake = new FakeFirestore({
+    users: { [WORKER]: { role: "worker" } },
+    worker_kyc: { [WORKER]: { status: "PENDING_REVIEW" } },
+    admin_audit: {},
+  });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const result = await lib.reviewWorkerApplication
+    .run({ userId: WORKER, decision: "APPROVE", feedback: "ok" }, ADMIN)
+    .catch((e) => e);
+
+  assert.equal(result.success, true);
+  assert.equal(fake.rows("admin_audit").size, 1);
+  assert.equal(fake.rows("admin_audit_reconciliation").size, 0, "no marker is needed when the audit succeeded");
+});
+
+test("D3b: audit fails and compensation succeeds -- error, decision undone, marker written", async () => {
+  const fake = new AuditWriteFails(
+    seeded({ worker_kyc: { [WORKER]: { status: "PENDING_REVIEW" } } })
+  );
+  fake.seedCollection("users", { [WORKER]: { role: "worker" } });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+
+  const error = await lib.reviewWorkerApplication
+    .run({ userId: WORKER, decision: "APPROVE", feedback: "ok" }, ADMIN)
+    .then(() => null)
+    .catch((e) => e);
+
+  assert.ok(error, "the caller must not be told this succeeded");
+  assert.equal(error.code, "internal");
+  assert.match(error.message, /undone/i, "the message must say the decision was undone");
+  assert.equal(fake.rows("worker_kyc").get(WORKER).status, "PENDING_REVIEW", "the decision was reverted");
+
+  const [marker] = reconRows(fake);
+  assert.equal(marker.compensationStatus, "succeeded");
+  assert.equal(marker.auditStatus, "MISSING");
+  assert.match(error.message, /tracked for reconciliation/i, "the caller is told it is tracked");
+});
+
+test("D3c: the marker itself cannot be written -- the caller is told the log is the only record", async () => {
+  // Reconciliation is only reached when the AUDIT write failed, so this case needs both to be
+  // unavailable: the audit fails (decision undone) and the marker store cannot record that fact.
+  // A previous report described this as a defect. It is not one: the caller receives an error (never
+  // success) and is told explicitly that no reconciliation record exists.
+  class AuditAndMarkerFail extends FakeFirestore {
+    collection(path) {
+      if (path !== "admin_audit" && path !== "admin_audit_reconciliation") {
+        return super.collection(path);
+      }
+      const refuse = () => {
+        const error = new Error("9 FAILED_PRECONDITION: store unavailable (simulated)");
+        error.code = 9;
+        throw error;
+      };
+      return {
+        add: async () => refuse(),
+        doc: (id) => ({
+          id: id ?? "marker",
+          set: refuse,
+          update: refuse,
+          create: refuse,
+          get: async () => ({ exists: false, data: () => undefined }),
+        }),
+      };
+    }
+  }
+  const fake = new AuditAndMarkerFail(seeded({ worker_kyc: { [WORKER]: { status: "PENDING_REVIEW" } } }));
+  fake.seedCollection("users", { [WORKER]: { role: "worker" } });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+
+  const error = await lib.reviewWorkerApplication
+    .run({ userId: WORKER, decision: "APPROVE", feedback: "ok" }, ADMIN)
+    .then(() => null)
+    .catch((e) => e);
+
+  assert.ok(error, "a failure to record reconciliation must never be reported as success");
+  assert.equal(error.code, "internal");
+  assert.match(
+    error.message,
+    /could NOT be saved; the server log is the only record/i,
+    "an untracked failure must be named as untracked, not glossed over"
+  );
+  assert.equal(fake.rows("worker_kyc").get(WORKER).status, "PENDING_REVIEW", "the decision was still undone");
+  assert.equal(fake.rows("admin_audit_reconciliation").size, 0);
+});
+
+// ---------------------------------------------------------------------------
+// D2: a KYC decision needs an existing worker
+// ---------------------------------------------------------------------------
+
+test("S4: a KYC decision for a nonexistent worker is refused and writes nothing (D2)", async () => {
+  // Before the fix `writeIfUnchanged` saw an absent `worker_kyc` document, took its `create()` branch,
+  // and produced an APPROVED KYC row plus a KYC_APPROVE audit row for a user that does not exist.
+  const fake = new FakeFirestore({ users: {}, worker_kyc: {}, admin_audit: {} });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+
+  const error = await lib.reviewWorkerApplication
+    .run({ userId: "ghost_user", decision: "APPROVE", feedback: "ok" }, ADMIN)
+    .then(() => null)
+    .catch((e) => e);
+
+  assert.ok(error, "a decision about a nonexistent worker must not report success");
+  assert.equal(error.code, "not-found");
+  assert.equal(fake.rows("worker_kyc").has("ghost_user"), false, "no phantom KYC record may be created");
+  assert.equal(fake.rows("admin_audit").size, 0, "no misleading approval audit record may be written");
+  assert.equal(fake.rows("admin_audit_reconciliation").size, 0, "nothing to reconcile");
+});
+
+test("S4b: an existing worker with no KYC document can still be reviewed for the first time", async () => {
+  // The D2 guard checks the USER, not the KYC document. A worker whose KYC has never been recorded is
+  // a valid first review (status defaults to NOT_STARTED), so this must keep working.
+  const fake = new FakeFirestore({
+    users: { [WORKER]: { role: "worker" } },
+    worker_kyc: {},
+    admin_audit: {},
+  });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+
+  const result = await lib.reviewWorkerApplication
+    .run({ userId: WORKER, decision: "APPROVE", feedback: "ok" }, ADMIN)
+    .catch((e) => e);
+
+  assert.equal(result.success, true, "a first review of an existing worker must succeed");
+  assert.equal(fake.rows("worker_kyc").get(WORKER).status, "APPROVED");
+  assert.equal(fake.rows("admin_audit").size, 1);
+});
+
+test("S4c: existing workers with pending, approved and rejected KYC are all still reviewable", async () => {
+  for (const prior of ["PENDING_REVIEW", "APPROVED", "REJECTED"]) {
+    const fake = new FakeFirestore({
+      users: { [WORKER]: { role: "worker" } },
+      worker_kyc: { [WORKER]: { status: prior } },
+      admin_audit: {},
+    });
+    const { lib } = await loadBackendWithFakeFirestore(fake);
+    const result = await lib.reviewWorkerApplication
+      .run({ userId: WORKER, decision: "REJECT", feedback: "documents unreadable" }, ADMIN)
+      .catch((e) => e);
+    assert.equal(result.success, true, `a review based on ${prior} must succeed`);
+    assert.equal(fake.rows("worker_kyc").get(WORKER).status, "REJECTED", `transition from ${prior}`);
   }
 });
 
-test("S3c: existing-document compensation still restores the previous values", async () => {
-  const fake = new AuditWriteFails(seeded({ worker_kyc: { [WORKER]: { status: "APPROVED" } } }));
+test("S3e: a failed decision restores the provider's previous updatedAt (D1)", async () => {
+  // The decision stamps `updatedAt`. Compensation that restores only `isActivated` leaves the record
+  // looking as though it was modified at a time when, in fact, nothing changed.
+  const fake = new AuditWriteFails(
+    seeded({
+      worker_kyc: { [WORKER]: { status: "APPROVED" } },
+      providers: {
+        [WORKER]: { isActivated: false, userId: WORKER, updatedAt: "ORIGINAL_SENTINEL" },
+      },
+    })
+  );
   const { lib } = await loadBackendWithFakeFirestore(fake);
   await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+
+  const provider = fake.rows("providers").get(WORKER);
+  assert.equal(provider.isActivated, false);
+  assert.equal(
+    provider.updatedAt,
+    "ORIGINAL_SENTINEL",
+    "the timestamp the decision overwrote must be put back, not left as the decision's stamp"
+  );
+});
+
+test("S3f: an absent provider updatedAt is restored as ABSENT, not null or empty", async () => {
+  const fake = new AuditWriteFails(
+    seeded({
+      worker_kyc: { [WORKER]: { status: "APPROVED" } },
+      providers: { [WORKER]: { isActivated: false, userId: WORKER } }, // no updatedAt at all
+    })
+  );
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+
+  const provider = fake.rows("providers").get(WORKER);
+  assert.equal(provider.isActivated, false);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(provider, "updatedAt"),
+    false,
+    "a field that did not exist before must not be created as null or an empty string"
+  );
+});
+
+test("S3g: a concurrent updatedAt change is not overwritten by the restore", async () => {
+  // Someone else rewrites the provider after our decision's write but before compensation. The restore
+  // is a conditional compare-and-swap on the version our write produced, so it must stand down rather
+  // than put our stale timestamp back over theirs.
+  const fake = new AuditWriteFails(
+    seeded({
+      worker_kyc: { [WORKER]: { status: "APPROVED" } },
+      providers: {
+        [WORKER]: { isActivated: false, userId: WORKER, updatedAt: "ORIGINAL_SENTINEL" },
+      },
+    })
+  );
+  withCompetingWrite(fake, { collection: "providers", id: WORKER, when: "afterWrite" }, async (store) => {
+    await store.rows("providers").set(WORKER, {
+      isActivated: true,
+      userId: WORKER,
+      updatedAt: "SOMEONE_ELSE_STAMP",
+    });
+    store.bumpVersion("providers", WORKER);
+  });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  restoreCollection(fake);
+
+  const provider = fake.rows("providers").get(WORKER);
+  assert.equal(
+    provider.updatedAt,
+    "SOMEONE_ELSE_STAMP",
+    "the other actor's timestamp is preserved; the restore stood down"
+  );
+  assert.equal(provider.isActivated, true, "their activation is preserved too");
+});
+
+test("S3h: a failed WORKER_SUSPENDED restores the timestamp the suspension overwrote (D1)", async () => {
+  // The suspension branch of `resolveDispute` carries its OWN D1 restoration, separate from the
+  // activation path in `setWorkerActivationStatus`. Removing only the suspension one was previously
+  // detected by nothing: the activation tests still passed, and E4 asserts the operator message rather
+  // than the provider document. This test asserts the document, so the two call sites are covered
+  // independently and a regression in either one is caught.
+  //
+  // The worker starts ACTIVATED with a distinctive timestamp, so both restorations are observable as a
+  // change back: `isActivated` must return to `true` and `updatedAt` to the sentinel string. If
+  // compensation did nothing at all, the row would still read `false`; if it restored only the flag,
+  // `updatedAt` would still hold the suspension's `serverTimestamp` sentinel.
+  const ORIGINAL = "ORIGINAL_SENTINEL_SUSPEND";
+  const fake = new AuditWriteFails(
+    seeded({
+      providers: {
+        [WORKER]: { isActivated: true, userId: WORKER, updatedAt: ORIGINAL },
+      },
+    })
+  );
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+
+  const error = await lib.resolveDispute
+    .run({ disputeId: "dispute_1", resolution: "RESOLVED", resolutionType: "WORKER_SUSPENDED" }, ADMIN)
+    .then(() => null)
+    .catch((e) => e);
+
+  // The suspension was written, then the audit failed, so the suspension must have been undone.
+  const provider = fake.rows("providers").get(WORKER);
+  assert.equal(
+    provider.updatedAt,
+    ORIGINAL,
+    "the timestamp the suspension stamped must be put back, not left as the suspension's stamp"
+  );
+  assert.equal(provider.isActivated, true, "the worker's activation is restored to what it was");
+
+  // The decision itself was not recorded, so the operator is told the operation failed.
+  assert.ok(error, "a suspension whose audit failed must never be reported as success");
+  assert.equal(error.code, "internal");
+  assert.match(error.message, /already marked resolved/i);
+
+  // The durable evidence must describe the suspension that was undone -- one record, this worker.
+  assert.equal(fake.rows(RECON).size, 1, "exactly one reconciliation record for one failed suspension");
+  const [marker] = reconRows(fake);
+  assert.equal(marker.operation, "WORKER_SUSPEND");
+  assert.equal(marker.entityType, "providers");
+  assert.equal(marker.entityId, WORKER);
+  assert.equal(marker.actor, "admin_1");
+  assert.deepEqual(
+    marker.intendedBefore,
+    { isActivated: true, updatedAt: "present" },
+    "the record names the state the suspension overwrote"
+  );
+  assert.deepEqual(
+    marker.intendedAfter,
+    { isActivated: false, updatedAt: "serverTimestamp" },
+    "and what it intended instead"
+  );
+  assert.equal(marker.compensationStatus, "succeeded", "the restore actually happened, and says so");
+  assert.equal(marker.auditStatus, "MISSING");
+  assert.equal(marker.reconciliationStatus, "PENDING");
+  assert.equal(marker.requiresManualReconciliation, true);
+  assert.equal(marker.externalEffectPossible, false, "a suspense flag has no external effect to undo");
+});
+
+test("S3c: existing-document compensation still restores the previous values", async () => {
+  // The pre-existing provider row starts SUSPENDED (`isActivated: false`), and the failed operation tries
+  // to activate it (`true`). Restoration must therefore be observable as a change back to `false`: if
+  // compensation did nothing at all, the row would still read `true` and this test would fail.
+  //
+  // It also carries a metadata field that the decision never touches, to prove compensation is a
+  // field-level restore and does not clobber the rest of the document.
+  const fake = new AuditWriteFails(
+    seeded({
+      worker_kyc: { [WORKER]: { status: "APPROVED" } },
+      providers: { [WORKER]: { isActivated: false, userId: WORKER, metadata: { tier: "gold" } } },
+    })
+  );
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+
   const provider = fake.rows("providers").get(WORKER);
   assert.ok(provider, "an existing document is not deleted");
-  assert.equal(provider.isActivated, false, "and its previous value is restored");
+  assert.equal(provider.isActivated, false, "restored to the value the decision read, not left activated");
+  assert.equal(provider.userId, WORKER, "untouched metadata is preserved");
+  assert.deepEqual(provider.metadata, { tier: "gold" }, "compensation does not clobber other fields");
 });
 
 test("S3d: the create branch is genuinely exercised (missing docs have no updateTime)", async () => {

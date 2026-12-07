@@ -212,7 +212,7 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
 - **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
   measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
   **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
-  is 5,379 of 15,376 compiled lines (35.0 %), so the gate's number is a statement about the pure
+  is 6,003 of 16,001 compiled lines (37.5 %), so the gate's number is a statement about the pure
   cores, never about the backend. The assignment brief transposed branch and function; the header is
   `line % | branch % | funcs %`.
 

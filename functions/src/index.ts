@@ -2690,6 +2690,18 @@ export const reviewWorkerApplication = functions.runWith(callable()).https.onCal
     // (restored as absent) from one that held null (restored as null) from one that held a value.
     const kycRef = db.collection("worker_kyc").doc(userId);
     const priorKyc = await kycRef.get();
+    // GAP-005 (D2): a KYC decision about a worker who does not exist is not a decision, and it must not
+    // conjure a record. Without this, `writeIfUnchanged` saw an absent document and took its `create()`
+    // branch, producing an APPROVED `worker_kyc` row -- and an audit row -- for a user that never
+    // existed. An existing worker with no KYC row is still a valid first review (status NOT_STARTED
+    // below), so this checks the USER, not the KYC document.
+    const workerDoc = await db.collection("users").doc(userId).get();
+    if (!workerDoc.exists) {
+      throw new functions.https.HttpsError(
+        "not-found",
+        "No such worker. A KYC decision needs an existing user; nothing was changed."
+      );
+    }
     const priorData = (priorKyc.data() || {}) as Record<string, unknown>;
     const previousKycStatus = priorData.status !== undefined ? priorData.status : "NOT_STARTED";
     const priorReview = {
@@ -2835,6 +2847,13 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
     const providerRef = db.collection("providers").doc(userId);
     const priorProvider = await providerRef.get();
     const wasActivated = priorProvider.exists && priorProvider.get("isActivated") === true;
+    // GAP-005 (D1): the decision also stamps `updatedAt`, so a failed decision must put it back.
+    // `present` distinguishes a field that was genuinely absent (restored as absent) from one that
+    // held a value -- the same rule the KYC restore already follows.
+    const priorProviderUpdatedAt = {
+      present: priorProvider.get("updatedAt") !== undefined,
+      value: priorProvider.get("updatedAt"),
+    };
 
     // GAP-005: conditional on the activation state this decision was based on, so a concurrent
     // activation/suspension aborts instead of being overwritten (and then compensated over).
@@ -2862,6 +2881,11 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
       // between; the restore is verified against the written value as defence in depth.
       const outcome = await restoreIfUnchanged(providerRef, "isActivated", writtenVersion, {
         isActivated: wasActivated,
+        // Restoring `isActivated` alone left a stale `updatedAt` behind, so a decision that was undone
+        // still looked like it had changed the record. Put the timestamp back too.
+        updatedAt: priorProviderUpdatedAt.present
+          ? priorProviderUpdatedAt.value
+          : admin.firestore.FieldValue.delete(),
       }, write.created);
 
       const reconciliation = await recordAuditReconciliation({
@@ -2870,8 +2894,8 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
         entityId: userId,
         actor: context.auth?.uid,
         targetUid: userId,
-        before: { isActivated: wasActivated },
-        after: { isActivated: activate },
+        before: { isActivated: wasActivated, updatedAt: priorProviderUpdatedAt.present ? "present" : "absent" },
+        after: { isActivated: activate, updatedAt: "serverTimestamp" },
         compensation: compensationStatusOf(outcome),
         externalEffectPossible: false,
         auditError: error,
@@ -3255,6 +3279,12 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
         const suspendedProviderRef = db.collection("providers").doc(suspendedUid);
         const providerDoc = await suspendedProviderRef.get();
         const wasActivated = providerDoc.exists && providerDoc.get("isActivated") === true;
+        // GAP-005 (D1): same as the activation path -- the suspension stamps `updatedAt`, so an
+        // unattributable suspension must restore it rather than leaving a false "changed at" mark.
+        const priorSuspendedUpdatedAt = {
+          present: providerDoc.get("updatedAt") !== undefined,
+          value: providerDoc.get("updatedAt"),
+        };
         // GAP-005: conditional on the state this suspension was based on.
         const suspend = await writeIfUnchanged(suspendedProviderRef, providerDoc.updateTime, {
           isActivated: false,
@@ -3271,8 +3301,11 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
             targetUid: suspendedUid,
             actor: context.auth?.uid,
             reason: adminNotes || `dispute ${disputeId} resolved as ${resolutionType}`,
-            before: { isActivated: wasActivated },
-            after: { isActivated: false },
+            before: {
+              isActivated: wasActivated,
+              updatedAt: priorSuspendedUpdatedAt.present ? "present" : "absent",
+            },
+            after: { isActivated: false, updatedAt: "serverTimestamp" },
           });
         } catch (error) {
           // GAP-005: the dispute document is ALREADY resolved at this point, so nothing here may claim
@@ -3280,6 +3313,9 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
           // branch wrote, and the operator is told the truth about the dispute either way.
           const outcome = await restoreIfUnchanged(suspendedProviderRef, "isActivated", writtenVersion, {
             isActivated: wasActivated,
+            updatedAt: priorSuspendedUpdatedAt.present
+              ? priorSuspendedUpdatedAt.value
+              : admin.firestore.FieldValue.delete(),
           }, suspend.created);
 
           const reconciliation = await recordAuditReconciliation({
@@ -3288,8 +3324,11 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
             entityId: suspendedUid,
             actor: context.auth?.uid,
             targetUid: suspendedUid,
-            before: { isActivated: wasActivated },
-            after: { isActivated: false },
+            before: {
+              isActivated: wasActivated,
+              updatedAt: priorSuspendedUpdatedAt.present ? "present" : "absent",
+            },
+            after: { isActivated: false, updatedAt: "serverTimestamp" },
             compensation: compensationStatusOf(outcome),
             externalEffectPossible: false,
             auditError: error,

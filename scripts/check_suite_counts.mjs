@@ -402,19 +402,32 @@ function selftest() {
       process.exit(1);
     }
 
+    // The pin below is read from the workflow itself, not hardcoded. It used to be the literal `19`,
+    // which silently stopped matching the moment the callables suite grew: `replace()` then found
+    // nothing, the mutation became a no-op, and scenarios 1, 2 and 4 reported that the guard "passed".
+    // Deriving it means this selftest cannot drift out of step with the tree it is checking.
+    const callablesPin = /grep -qx "# pass (\d+)" "\/tmp\/callables\.log"/.exec(
+      readFileSync(join(tmp, ".github/workflows/ci.yml"), "utf8")
+    )?.[1];
+    if (!callablesPin) {
+      console.error("selftest: could not find the callables pin in the fixture's ci.yml");
+      process.exit(1);
+    }
+    const pinLine = `grep -qx "# pass ${callablesPin}" "/tmp/callables.log"`;
+
     // 1. A wrong CI pin.
     expectFail("1 incorrect suite-count pin", () => {
       const p = join(tmp, ".github/workflows/ci.yml");
       const original = readFileSync(p, "utf8");
-      writeFileSync(p, original.replace('grep -qx "# pass 19" "/tmp/callables.log"', 'grep -qx "# pass 18" "/tmp/callables.log"'));
+      writeFileSync(p, original.replace(pinLine, `grep -qx "# pass ${Number(callablesPin) - 1}" "/tmp/callables.log"`));
       return () => writeFileSync(p, original);
-    }, 'ci.yml pins 18');
+    }, `ci.yml pins ${Number(callablesPin) - 1}`);
 
     // 2. A deleted CI pin.
     expectFail("2 missing suite-count pin", () => {
       const p = join(tmp, ".github/workflows/ci.yml");
       const original = readFileSync(p, "utf8");
-      writeFileSync(p, original.replace(/\n *grep -qx "# pass 19" "\/tmp\/callables\.log"\n/, "\n"));
+      writeFileSync(p, original.replace(pinLine, ""));
       return () => writeFileSync(p, original);
     }, "no longer pins a count");
 
@@ -434,7 +447,7 @@ function selftest() {
 test("duplicate", () => {});
 `);
       return () => writeFileSync(p, original);
-    }, "ci.yml pins 19");
+    }, `ci.yml pins ${callablesPin}`);
 
     // 5. A stale count quoted in the strategy document.
     expectFail("5 stale documented count", () => {
