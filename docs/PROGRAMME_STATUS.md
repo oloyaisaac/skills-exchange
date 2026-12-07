@@ -98,8 +98,17 @@ Recorded so that no later report over-claims:
    not from a phone. T49 owns real measurement.
 4. **The 20 reference photographs are uninterpreted.**
 5. **Commits and pushes.** The owner granted commit/push permission for this round; everything is on
-   `arena/15535ed2-skills-exchange` and PR #187. `main` has been merged *into* the branch (`aa5369c`);
-   the branch itself is still to be merged into `main`.
+   `arena/15535ed2-skills-exchange`. `main` was merged *into* the branch (`aa5369c`) and the branch was
+   then merged into `main` as PR #187 (`fd5f93b`). Work after that point is on the branch only.
+6. **A quote never reaches the customer.** `submitQuote` writes to Room and calls `insertQuote`; no
+   code path writes `job_quotes` in Firestore. The rule that would have refused such a write has been
+   fixed (`fe71db7`), so the barrier is gone, but the write path does not exist. Until it does, the
+   marketplace cannot match a worker's price to a customer, and the quote sheet now says so instead of
+   claiming the quote was delivered.
+7. **`ci.yml` did not run on this branch.** It triggered on `push: [main]` and `pull_request` only, so
+   after PR #187 merged there was no backend verification for branch commits at all — the checks were
+   absent rather than red. Fixed in `cfa1ac3` (`push: [main, "arena/**"]` plus a concurrency group),
+   and `check_workflow_structure` now refuses any workflow that runs a gate but cannot fire on a push.
 
 ## Kotlin compilation — first real compiler evidence
 
