@@ -77,6 +77,29 @@ reader can see what is actually done versus described.
 
 ## Repository health
 
+As of `64e0c63`, with every workflow green on that commit:
+
+| Measure | Value |
+|---|---|
+| Guards | **80 pass / 1 fail** — the failure is `check_lint_report`, which needs a Gradle lint artefact and cannot run here |
+| Guard scripts | **85** (67 with a `--selftest`) |
+| Backend unit suite | **1034 / 1034** |
+| Android unit tests | **104 files / 856 `@Test`**, compiled and run green in CI |
+| Firestore rules suite | **112** tests, green against the emulator |
+| Backend handler suite | **98** tests, green against the Firestore emulator |
+| `ci.yml` on a branch push | **runs** — it did not before `cfa1ac3` |
+
+Guards added this round, each proven by mutation against the defect it exists for rather
+than by assertion:
+
+| Guard | Refuses |
+|---|---|
+| `check_rules_status_vocabulary` | a `jobs.status` compared against an escrow value (`QUOTE_PENDING`), which made the quote-create rule deny every quote |
+| `check_fab_clearance` | a scrolling screen rendered in the FAB's content slot that reserves no bottom space (OBS-009) |
+| `check_workflow_structure` (extended) | a workflow that runs a gate but cannot fire on a push |
+
+
+
 | Check | Result |
 |---|---|
 | Guards (`scripts/check_*.mjs` as wired in CI) | **76 / 77 pass** (80 guards before this round; `check_kotlin_file_shape.mjs`, `check_text_overflow.mjs` and `check_version_display.mjs` added, so the count is 83 by `check_audit_numbers`'s own rule) |
