@@ -1,8 +1,19 @@
 ## 2026-11-24 (MSG-001) - UgaText migration and offline-worker alerts: READY FOR SANDBOX TESTING
 
 Africa's Talking is replaced behind a provider seam and job alerts gain an SMS fallback for workers not
-using the app. **Not committed, not pushed, not deployed.** No live SMS was sent and no real OTP was
-delivered.
+using the app. **Committed and pushed as `9a01524` + `ea4e6ee`; both workflows green.** Not deployed, no
+live SMS sent, no real OTP delivered.
+
+**CI verified:** run `47872808404` — all 8 jobs success, including `Firestore rules tests (emulator)`,
+which is the only place the 10 new rules tests actually execute (132 declared / 122 executed), and
+`Auth emulator (OTP -> real UID)`. Android run `47872808372` success.
+
+**One CI-only failure was found and fixed (`ea4e6ee`).** `report_coverage_transparency --check-docs`
+compares quoted coverage figures against a live count, so the +540 lines added to `lib/index.js`
+invalidated five documents at once (6,038 → 6,507 of 16,036 → 18,450; 37.7 % → 35.3 %). The guard passed
+locally because it only fails with the built artifact present — reproduced with `--check-docs` in
+`functions/`. Lesson: a guard passing in the sweep is not evidence when its CI invocation passes an
+extra flag.
 
 **Verified from the live provider, not from examples.** `GET /api/v1/openapi.json` (OpenAPI 3.0.3),
 `/api/v1/health`, and `docs.ugatext.com` were read on 2026-11-24. Auth is `Client-ID`/`Client-Secret`
