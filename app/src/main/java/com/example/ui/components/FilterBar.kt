@@ -54,11 +54,20 @@ fun FilterBar(
                 .padding(vertical = 4.dp)
         ) {
             // Category Scrollable Row
+            //
+            // OBS-010: this rail scrolls, and nothing said so -- the last chip simply ended at the screen
+            // edge, half-drawn ("Gardening" in `03`/`04`, "Cle…" in `05`). A chip cut by the viewport
+            // reads as a broken chip, not as "there is more to the right".
+            //
+            // Compose has no `showsScroll` for a plain `Row`, so the affordance is a trailing inset: the
+            // content is padded PAST the last chip, so the viewport can always come to rest in the gutter
+            // beside it rather than through it. The family rail below this one already ends with 16dp on
+            // the right for the same reason; this rail used a symmetric 10dp and had no such gutter.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp),
+                    .padding(start = 10.dp, end = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {

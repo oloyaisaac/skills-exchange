@@ -176,7 +176,14 @@ device**, because no device or emulator is reachable from this environment.
 - **Evidence:** `03`/`04` ("Gardening" half-visible at the right edge), `05` ("Cle…" cut off).
 - **Cause:** a horizontal rail that does not indicate scrollability and does not size the final item.
 - **Fix:** T12.
-
+- **Resolution: PARTIAL — the clip is addressed, the "there is more" hint is not (unseen on a device).**
+  The category rail scrolled with a symmetric 10dp inset, so its last chip was drawn cut at the
+  viewport edge, which is what the screenshots caught. It now ends with a 16dp gutter, matching the
+  skill-family rail immediately below it, so the viewport can come to rest beside the last chip
+  instead of through it. What this does **not** do is tell a user the rail scrolls at all: Compose has
+  no scrollbar for a plain `Row`, and a fade or partial-peek affordance is a design decision nobody has
+  made. Recorded as partial on purpose — "no chip is cut" and "the rail announces itself" are
+  different outcomes and only the first is done.
 ### OBS-012 — The verification gate takes over the whole discovery surface
 - **Evidence:** `03`, `04` — a full-height lock illustration, headline, three-paragraph explanation and a
   three-item checklist occupy everything below the filters. A logged-in user who is not a verified
@@ -185,6 +192,13 @@ device**, because no device or emulator is reachable from this environment.
   roles' needs are conflated in one screen.
 - **Fix:** T9 / T27 / T29 — clients see discovery; workers see their activation checklist in the worker
   dashboard, surfaced as a dismissible card on the client view at most.
+- **Resolution: FIXED (unseen on a device).** The verification wall is now reachable only from the
+  worker role: `MainScreen` renders it inside `if (userRoleMode == "Offer Skills")` and only when the
+  worker is not approved-and-activated, so a client looking for a plumber sees the provider feed. A
+  worker who does not want to complete verification is not trapped either — both
+  `WorkerVerificationStatusView` and `WorkerTrainingScreen` carry `onSwitchToClientMode`, which sets
+  the role back to "Hire a Neighbor". The role, not the verification status, now decides which
+  surface is shown. **Not re-photographed.**
 
 ### OBS-014 — Unformatted monetary amounts
 - **Evidence:** `05` — "Budget (UGX) 120", "Rate (UGX/hour) 60.0". No thousands separators, a trailing
