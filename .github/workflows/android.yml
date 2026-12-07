@@ -65,6 +65,26 @@ jobs:
           set -o pipefail
           ./gradlew :app:compileDebugKotlin --stacktrace --no-daemon 2>&1 | tee compile.log
 
+      # Surface Kotlin compiler errors as annotations: the run log lives on an artifacts host that
+      # is not always reachable from tooling, but annotations come back through the checks API, so a
+      # failure stays diagnosable without downloading anything.
+      - name: Annotate Kotlin compile errors
+        if: failure()
+        run: |
+          set -eu
+          if [ ! -f compile.log ]; then
+            echo "::error title=compile.log missing::The compile step produced no log."
+            exit 0
+          fi
+          grep -E '^e: ' compile.log | head -60 > errors.txt || true
+          if [ -s errors.txt ]; then
+            while IFS= read -r line; do
+              echo "::error title=Kotlin compile::${line#e: }"
+            done < errors.txt
+          else
+            echo "::error title=Kotlin compile failed::No 'e:' lines in compile.log; see the compile-log artifact."
+          fi
+
       # Preserve compiler-generated Room exports as a run artifact for review and commit.
       - name: Upload generated Room schemas
         if: always()
