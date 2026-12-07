@@ -509,6 +509,11 @@ fun GuarantorFormSheet(
     onSubmit: (List<GuarantorEntity>) -> Unit,
     viewModel: SkillsExchangeViewModel
 ) {
+    // T5 / OBS-001: the district picker used to be a list of eight hardcoded names, duplicated from
+    // three other pickers that each had a slightly different list. One source of truth now, and it
+    // covers the whole country. `context` is read here because `allDistricts` parses an asset.
+    val context = LocalContext.current
+
     // REM-054: this form used plain `remember` for six typed fields and four ID photos across two
     // steps, so a rotation emptied it -- and photographing an ID is the one workflow that makes people
     // rotate the phone. The state is now one saveable string; `GuarantorDraft` is the pure codec.
@@ -551,8 +556,6 @@ fun GuarantorFormSheet(
             if (currentStep == 1) draft.copy(first = next) else draft.copy(second = next)
         )
     }
-    // T5 / OBS-001: eight hardcoded names, duplicated from three other pickers that each had a
-    // slightly different list. One source of truth now, and it covers the whole country.
     val districts = remember { UgandaAdminUnits.allDistricts(context) }
 
     ModalBottomSheet(
