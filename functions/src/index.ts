@@ -2274,10 +2274,15 @@ async function sendSmsAlert(
     return false;
   }
 
-  console.warn("Falling back to the legacy SMS provider after a failed attempt", {
-    phone: maskPhone(phoneNumber),
-    kind: outcome.attempted ? outcome.kind : undefined,
-  });
+  // Deliberately not `warn` for the unmigrated case: on an environment that has not switched to UgaText
+  // yet this is the normal path, and logging it as a warning every send would train operators to ignore
+  // the line that matters -- the one where a modern attempt actually failed.
+  if (outcome.attempted) {
+    console.warn("Falling back to the legacy SMS provider after a failed attempt", {
+      phone: maskPhone(phoneNumber),
+      kind: outcome.status === "failed" ? outcome.kind : undefined,
+    });
+  }
 
   const config = loadSmsConfig(process.env as Record<string, string | undefined>);
   if (!config) {

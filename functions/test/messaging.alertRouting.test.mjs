@@ -85,12 +85,38 @@ test("account and message problems do not migrate to the second provider", () =>
   }
 });
 
-test("a misconfigured modern provider is not silently replaced by the legacy one", () => {
-  // NOT_CONFIGURED means the operator has not finished the migration. Routing the message down the
-  // old path hides that -- and would keep an AT secret alive invisibly.
+test("an environment with no modern provider still sends, through the legacy one", () => {
+  // REGRESSION: the first version of this function returned false here, so a deployment that had not
+  // migrated -- which is every deployment today -- would silently send NO SMS. The SOS emulator suite
+  // caught it because a safety feature stopped working. "Not configured" during a migration is a
+  // normal state, not a fault: the legacy provider is not a fallback in that case, it is the provider.
   assert.equal(
     fallbackPermitted({ attempted: false, reason: "not_configured" }, { LEGACY_SMS_FALLBACK_ENABLED: "true" }),
+    true
+  );
+  assert.equal(fallbackPermitted({ attempted: false, reason: "not_configured" }, {}), true);
+});
+
+test("a modern provider that reports NOT_CONFIGURED at call time does not quietly use the old path", () => {
+  // Case 3, not case 1: the provider exists, so the operator intended to migrate and misconfigured it.
+  // Falling through would hide the mistake and keep the AT secret alive invisibly.
+  assert.equal(
+    fallbackPermitted(
+      { attempted: true, status: "failed", kind: "NOT_CONFIGURED" },
+      { LEGACY_SMS_FALLBACK_ENABLED: "true" }
+    ),
     false
+  );
+});
+
+test("the legacy path is unavailable when explicitly disabled, even unmigrated", () => {
+  assert.equal(
+    fallbackPermitted(
+      { attempted: false, reason: "not_configured" },
+      { LEGACY_SMS_FALLBACK_ENABLED: "false" }
+    ),
+    false,
+    "an operator who disabled the legacy provider must not get it back by being unmigrated"
   );
 });
 

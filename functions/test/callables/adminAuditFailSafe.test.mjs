@@ -356,7 +356,7 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // null, which is what the test exists to prove.
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2710, 2917, 3059, 3488, 3546],
+    [2715, 2922, 3064, 3493, 3551],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 

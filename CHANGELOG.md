@@ -1,6 +1,31 @@
 # CHANGELOG.md — Skills Exchange Development History
 
 
+### [2026-11-24] [MSG-003a] CI caught a regression I introduced: an unmigrated deployment sent no SMS
+
+MSG-003's `fallbackPermitted` returned **false** when `attempted: false` — my reasoning being that
+"not configured" is a deployment state, not a failure. That reasoning is right about a provider that
+*exists* and reports `NOT_CONFIGURED`, and wrong about the state every deployment is actually in
+today: no UgaText secrets at all. Since no environment has them yet, "no modern provider" is the
+normal path, and returning false meant **the SOS safety alert and the job alert silently sent
+nothing.**
+
+The SOS emulator suite failed on the first CI run, which is the only reason this was found — there is
+no local Java, so that suite cannot run here, and the pure tests passed because they asserted the
+behaviour I had reasoned my way into.
+
+- **Three cases, now separated:** no provider → the legacy provider *is* the provider; succeeded → the
+  duplicate the brief forbids; failed → retry only for transient kinds.
+- **`NOT_CONFIGURED` at call time stays excluded** — the provider exists, so the operator intended to
+  migrate and misconfigured it, and falling through would hide that.
+- **The warning was downgraded for the normal path.** Logging "falling back" on every send in an
+  un-migrated environment would train operators to ignore the line that matters.
+- **2 more tests**, including the exact regression: `{attempted: false}` with the legacy path enabled
+  must return `true`. Pure-core **1148**.
+
+This is the second time this round that the thing I asserted from reasoning was wrong and a test caught
+it. The pattern is worth naming: reasoning about a code path is not evidence about it.
+
 ### [2026-11-24] [MSG-003] The primary job-alert path was still dialling Africa's Talking
 
 Auditing the *other* half of the migration found the biggest remaining item: `sendSmsAlert` — which

@@ -74,16 +74,28 @@ export const NO_FALLBACK_KINDS: ReadonlySet<SmsErrorKind> = new Set<SmsErrorKind
 ]);
 
 /**
- * Whether to fall through to the legacy provider.
+ * Whether the legacy provider may send.
  *
- * Only a genuine failure qualifies. Not `not_configured` — that is a deployment state, not a send that
- * went wrong. Not `accepted` — that is the duplicate the brief forbids, and it is why this returns a
- * decision instead of the caller keeping a `sentAlready` boolean that a later refactor can invert.
+ * Three cases, and the first is the one that is easy to get wrong:
+ *
+ * 1. **No modern provider exists** (`attempted: false`). This is a deployment that has not migrated
+ *    yet — which is, today, *every* deployment. Here the legacy provider is not a fallback at all, it
+ *    is the provider, and returning false would mean an un-migrated environment silently sends no
+ *    SMS. An earlier version of this function did exactly that and the SOS emulator suite caught it:
+ *    a safety feature stopped working because a migration had not been finished. "Not configured" is
+ *    a normal state during a migration, not a fault.
+ * 2. **The modern attempt succeeded.** Never send again. This is the duplicate the brief forbids, and
+ *    it is why this returns a decision rather than the caller keeping a `sentAlready` boolean that a
+ *    later refactor can invert.
+ * 3. **The modern attempt failed.** Retry elsewhere only for the transient kinds — the complement of
+ *    `NO_FALLBACK_KINDS`. A provider that exists but reports `NOT_CONFIGURED` at call time is case 3
+ *    with an excluded kind, not case 1: the operator intended to migrate and got the configuration
+ *    wrong, and quietly using the old path would hide the mistake while keeping the old secret alive.
  */
 export function fallbackPermitted(outcome: ModernOutcome, env: AlertEnv): boolean {
-  if (outcome.attempted === false) return false;
-  if (outcome.status === "accepted") return false;
   if (!legacyFallbackAllowed(env)) return false;
+  if (outcome.attempted === false) return true;
+  if (outcome.status === "accepted") return false;
   return !NO_FALLBACK_KINDS.has(outcome.kind);
 }
 
