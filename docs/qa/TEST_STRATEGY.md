@@ -90,7 +90,7 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-12-03 (No
 | **D** | **Whole codebase** — all suites over `lib/**/*.js` | 963 | **71.43 %** | 89.58 % | 81.37 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. It measures 51 of the 55 compiled
-modules. `lib/index.js` is **not** among them: it is 6,038 of 16,036 compiled lines (**37.7 %** of the
+modules. `lib/index.js` is **not** among them: it is 6,507 of 18,450 compiled lines (**35.3 %** of the
 artifact), it is loaded only by the callable and emulator suites, and on its own it sits at
 **23.37 % lines**. (A line here is a run of characters ended by `\n` plus any final unterminated run —
 `tsc` writes every compiled file without a trailing newline, so `wc -l` undercounts each module by
@@ -167,7 +167,7 @@ follow-up, and it should be raised only against a measured number.
 
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
-2. **`lib/index.js` is the largest unmeasured surface.** It is 6,038 of 16,036 compiled lines (37.7 %) and sits at 23.37 % lines, which is why the whole-codebase figure is 71.43 % against a
+2. **`lib/index.js` is the largest unmeasured surface.** It is 6,507 of 18,450 compiled lines (35.3 %) and sits at 23.37 % lines, which is why the whole-codebase figure is 71.43 % against a
    98.27 % pure-core gate. The 98 handler tests exercise the safety and money callables; the rest of
    the entrypoint (≈30 callables) is not executed by any automated test. The pure decisions behind
    them are, which is why this is second rather than first.
