@@ -10,11 +10,21 @@ emulator were available in this environment, so nothing here was reproduced live
 Severity: **BLOCKER** = prevents a core journey · **MAJOR** = visible to users and erodes trust or
 comprehension · **MINOR** = noticeable quality defect · **POLISH** = refinement.
 
+Resolution: **FIXED** = code changed and, where testable, verified · **PARTIAL** = some of it changed ·
+**OPEN** = untouched. Nothing is marked FIXED on the strength of reading a diff. Where a fix is verified
+only by a guard or a green CI run, that is what the line says — **no fix here has been seen running on a
+device**, because no device or emulator is reachable from this environment.
+
 ---
 
 ## Blocker
 
 ### OBS-013 — Job creation is a bottom sheet, not a full screen
+- **Resolution: FIXED (unseen on a device).** `QuickRequestDrawer` is now a full-screen `Surface`
+  with `windowInsetsPadding(safeDrawing)` and a back arrow; the `ModalBottomSheet` and its drag handle
+  are gone. Its step title was also `Slate900`, a hardcoded near-black that vanished on a dark surface,
+  and is now `onSurface`. Verified by: the release build compiling in CI, plus the shape guard. **A
+  screenshot of the new layout is still owed** — this is the one fix where a picture is the evidence.
 - **Evidence:** `05-job-creation-sheet.jpg` — drag handle at the top centre, rounded top corners and a
   dimmed backdrop behind a partially-visible dashboard.
 - **Why it is a blocker:** the owner's requirement is explicit that this flow must be a full screen.
@@ -23,6 +33,11 @@ comprehension · **MINOR** = noticeable quality defect · **POLISH** = refinemen
 - **Fix:** T31 / T44.
 
 ### OBS-008 — No search on the dashboard
+- **Resolution: FIXED (unseen on a device).** `SpecialistSearchBar` is rendered above the filter bar,
+  bound to `filterState.searchQuery`, and the provider feed now routes through `SpecialistSearch`
+  instead of its own three-field substring test — the tested catalogue expansion had never actually
+  been called by the app. Verified by: 11 unit tests over the real 125-service catalogue, and a test
+  asserting that `search` and the feed's `matches` agree on every query.
 - **Evidence:** `03` and `04` — the header is menu · location chip · bell; the next element is the
   category rail. There is no search field or search affordance anywhere.
 - **Why it is a blocker:** "find trusted specialists near you" is value proposition #1. Without search
