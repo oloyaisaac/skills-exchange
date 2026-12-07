@@ -1,6 +1,28 @@
 # CHANGELOG.md — Skills Exchange Development History
 
 
+### [2026-11-24] [MSG-003] The primary job-alert path was still dialling Africa's Talking
+
+Auditing the *other* half of the migration found the biggest remaining item: `sendSmsAlert` — which
+both `onJobCreated` and SOS dispatch call — went straight to Africa's Talking. So the platform's
+primary job alert, the thing this whole brief is about, had never touched UgaText at all. The new
+scored dispatch path did; the alert that had actually been running did not.
+
+- **Migrated behind a decision, not an `if`.** `messaging/alertRouting.ts` holds three pure functions:
+  `fallbackPermitted`, `legacyFallbackAllowed`, `districtAlertAllowed`. "No duplicate sends via both
+  providers" is now an asserted property rather than a convention — the test enumerates every flag
+  combination against an accepted outcome and proves none of them falls through.
+- **Failure kinds that must not migrate.** `AUTH`, `BALANCE`, `INVALID_SENDER`, `INVALID_NUMBER`,
+  `REJECTED`, `NOT_CONFIGURED` do **not** retry on the second provider. An unfunded wallet is not a
+  reason to quietly bill a different account, and a provider that validates less strictly may accept
+  a malformed number and charge for a message nobody receives.
+- **A duplicate-send hazard named and made switchable.** The district alert and the scored dispatch
+  can both SMS the same worker about the same job. They are not the same offer, but they are two
+  messages, so `SMS_DISTRICT_ALERT_ENABLED` turns the older one off per environment — default **on**,
+  because suppressing a working path for one that has never sent a live message is the worse risk.
+- **14 new tests.** Pure-core **1146**, callables **85**, A-gate **98.24 / 90.25 / 98.51** (re-measured,
+  not assumed). Compiled tree **6,947 of 19,343** lines (35.9 %).
+
 ### [2026-11-24] [MSG-002] Close the three gaps MSG-001 left: the fallback is actually deferred, the opt-out list has a writer, the SMS link resolves
 
 MSG-001 shipped a message that said "the 90-second fallback is implemented but not scheduled". Auditing

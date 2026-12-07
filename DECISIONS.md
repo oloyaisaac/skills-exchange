@@ -1,3 +1,34 @@
+### D-2026-11-24-28 - The legacy provider is demoted, not deleted, and the demotion is a pure function
+
+Migrating `sendSmsAlert` to UgaText was not a rename. It is called by the new-job district alert *and*
+by SOS dispatch, and SOS is a safety feature: it must not stop working because a migration is
+half-finished. So the legacy path stays reachable — but only after a *failed* modern attempt.
+
+That rule lives in `messaging/alertRouting.ts` as a pure function rather than as a `sentAlready`
+boolean inside the `async` function, for a specific reason: the way "no duplicate sends" fails in real
+code is that a later refactor inverts a flag or turns `||` into `&&`, and a boolean inside a closure is
+invisible to review. As a function it can be asserted against **every** flag combination, which the
+tests now do.
+
+Deletion is a separate, later, one-way-door decision, and `LEGACY_SMS_FALLBACK_ENABLED=false` is how the
+code stops using AT before the secrets are removed — so the removal can be observed to be safe first.
+
+### D-2026-11-24-29 - A failure that a second provider cannot fix must not move to the second provider
+
+The obvious version of "try the other provider if this one fails" retries everything, and it is wrong
+in three distinct ways:
+
+- **`AUTH`/`BALANCE`/`INVALID_SENDER`** are account-level. Switching providers silently bills a
+  different account and hides the operator problem that actually needs fixing.
+- **`INVALID_NUMBER`/`REJECTED`** describe the message, not the pipe. A provider that validates less
+  strictly may accept a malformed number and charge for a message nobody receives — the migration
+  would convert a visible failure into a silent charge.
+- **`NOT_CONFIGURED`** is a deployment state the operator chose. Falling through would route traffic
+  down a path they did not configure deliberately, and keep an AT secret alive invisibly.
+
+So the retryable set is exactly the transient network/server/throttle kinds, and the exclusion set is
+named explicitly so a new error kind is a deliberate decision rather than a default.
+
 ### D-2026-11-24-24 - A queued SMS is a stored decision, not a timer
 
 `setTimeout` does not survive a function invocation, and a Cloud Task whose row can be cancelled still

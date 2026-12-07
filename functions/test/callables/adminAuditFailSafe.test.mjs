@@ -347,15 +347,16 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     .map((line, index) => ({ line: line.trim(), number: index + 1 }))
     .filter((entry) => entry.line.startsWith("await recordAdminDecision("));
 
-  // Re-verified after the pending-queue / opt-out / deep-link work added three import statements (+8
-  // lines total) above the first call site: every one of these five shifted by exactly +8, so no call
-  // site was added, removed or reordered. The two new endpoints were inserted *below* the last of them,
-  // which is why the delta is the import block and nothing else. Each was then walked with
-  // `enclosingTry` and returned null, which is the property this test exists to prove -- the numbers
-  // are only how it finds them.
+  // Re-verified twice more. First after `sendSmsAlert` moved onto the provider seam (+95, all inside
+  // that function, above the first call site), then after the routing decisions were extracted into
+  // `messaging/alertRouting.ts` (+2 net: the import block grew and the two inline switches it replaced
+  // went with it). In both rounds **every one of the five shifted by the same amount**, which is the
+  // property worth recording -- an equal delta means no call site was added, removed or reordered, and
+  // the pin is only how this test finds them. Each was then walked with `enclosingTry` and returned
+  // null, which is what the test exists to prove.
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2613, 2820, 2962, 3391, 3449],
+    [2710, 2917, 3059, 3488, 3546],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 

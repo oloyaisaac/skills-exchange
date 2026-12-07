@@ -27,6 +27,19 @@ matches**, of which 3 files were executable code.
 | `functions/src/sms.ts` | 117 | Bulk SMS sender. `SMS_ENDPOINT`, `loadSmsConfig`, `normalisePhoneList`, `buildSmsBody`, `parseSmsResponse`, `createSmsSender(config, transport, now)` |
 | `functions/src/index.ts` | — | `AFRICA_TALKING_SECRETS` (2 secrets), `onJobCreated` (job alert), `onSosIncidentCreated`, the OTP block (`ATT_OTP_URL`, `callAfricaTalkingOtp`, `sendOtp`, `verifyOtp`) |
 
+**Status after the second round.** `sendSmsAlert` — the function both executable callers go through —
+no longer dials Africa's Talking directly. It tries UgaText first and reaches the legacy path only when
+that attempt *failed*, decided by `fallbackPermitted` in `messaging/alertRouting.ts` rather than by an
+inline boolean. That is the one place where "no duplicate sends via both providers" is enforced, and
+it is enforced as a pure function so the unsafe combination is asserted impossible in
+`test/messaging.alertRouting.test.mjs` — including the case where a refactor inverts a `sentAlready`
+flag, which is how this rule normally breaks.
+
+The legacy path therefore remains **reachable but demoted**, which is deliberate: SOS dispatch is a
+safety feature and must not stop working because a migration is half-finished. Deleting it is a
+one-way-door step for after a live delivery has been observed, and `LEGACY_SMS_FALLBACK_ENABLED=false`
+is the switch that makes the code stop using it before the secrets are removed.
+
 ### 2.2 Android (executable)
 
 | File | What it does |
@@ -197,9 +210,11 @@ Each piece reverts independently:
 | Change | Rollback |
 | --- | --- |
 | OTP | Unset `UGATEXT_OTP_ENABLED` → `selectOtpProvider` returns `null` → existing path |
-| Job-alert SMS | Unset `UGATEXT_SENDER_ID` → `loadUgaTextConfig` returns `null` → push only |
+| Alert SMS (job alert, SOS) | Unset the UgaText secrets → `ugatextProviderFromSecrets()` returns `null` → the legacy provider is used, unchanged. To disable the legacy path **without** UgaText working first would leave no SMS at all, so `LEGACY_SMS_FALLBACK_ENABLED=false` is only correct once a UgaText send has been observed |
+| District job alert only | `SMS_DISTRICT_ALERT_ENABLED=false` — stops the district-wide alert while leaving SOS and the scored dispatch untouched |
 | Webhook | Delete the UgaText webhook registration; `sweepSmsStatus` continues polling |
-| Everything | The three new secrets can be deleted; no existing secret was modified |
+| Inbound opt-out | Delete the webhook registration. **This re-opens a compliance gap** — nothing else writes `sms_suppressions`, so a STOP would stop being honoured. Roll this one back last, or not at all |
+| Everything | The new secrets can be deleted; no existing secret was modified |
 
 Africa's Talking code is **left in place and unmodified**. Removing it is a separate decision, to be
 taken only after a full production cycle on UgaText — deleting the fallback before the replacement is

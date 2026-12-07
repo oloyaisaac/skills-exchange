@@ -274,8 +274,16 @@ import {
 } from "./messaging/ugatextProvider";
 import {
   type DeliveryObservation,
+  type SmsErrorKind,
+  SmsProviderError,
   normaliseUgandanMsisdn,
 } from "./messaging/smsProvider";
+import {
+  type ModernOutcome,
+  alertIdempotencyKey,
+  districtAlertAllowed,
+  fallbackPermitted,
+} from "./messaging/alertRouting";
 import {
   type JobLifecycle,
   type NotificationPrefs,
@@ -2116,8 +2124,15 @@ export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRIC
 
     // Per-provider numbers: only from an explicit opt-in field, never the payout number, so a MoMo
     // account is not silently repurposed as an SMS marketing list.
-    for (const phone of phones) {
-      if (await sendSmsAlert(phone, message)) delivered += 1;
+    //
+    // Gated because the scored dispatch path also sends job SMS, and an environment that has switched
+    // to it must be able to stop this district-wide one without a code change. See `sendSmsAlert`.
+    if (districtAlertAllowed(process.env as Record<string, string | undefined>)) {
+      for (const phone of phones) {
+        if (await sendSmsAlert(phone, message, "job_district_alert")) delivered += 1;
+      }
+    } else {
+      console.info("District job alert suppressed by SMS_DISTRICT_ALERT_ENABLED=false", { district });
     }
 
     // MATCH-009: the district FCM topic broadcast that used to live here is REMOVED.
@@ -2180,8 +2195,90 @@ export function setSmsTransportForTests(transport: SmsTransport | null): void {
 /**
  * REM-034: deliver a real SMS. Returns false — and never claims delivery — when the provider is
  * unconfigured, rejects the message or cannot be reached. Phone numbers are masked in logs.
+ *
+ * ## Why this is not simply "use UgaText now"
+ *
+ * Two callers use this: the new-job district alert and SOS dispatch. Both are *existing, working*
+ * paths, and the SOS one is a safety feature — it must not stop working because a migration is
+ * half-finished. So UgaText is tried first (it is the platform of record and has a typed error
+ * vocabulary), and Africa's Talking remains as a fallback **only while it is still configured**.
+ *
+ * The brief forbids sending one logical message through both providers, and this does not: the
+ * fallback is reached only when the first attempt *failed*, never after it succeeded. The two are
+ * mutually exclusive by construction rather than by a check that could race.
+ *
+ * There is deliberately **no idempotency key shared across the two**: UgaText's key is the internal
+ * message id, and Africa's Talking has no equivalent. That asymmetry is why the fallback is a
+ * last resort for a send that never happened, not a retry strategy.
+ *
+ * ## The duplicate-send hazard this resolves
+ *
+ * The district alert here and `sendJobAlertFallbackSms` in the dispatch path can both reach the same
+ * worker for the same job. They are guarded differently and that is intentional: the district path
+ * is an opt-in phone list bounded by district, the dispatch path is eligibility-scored and keyed on
+ * job+worker+stage. A worker who opted in explicitly to phone alerts getting the district message
+ * *and* a scored opportunity is two different offers of information, not a duplicate of one — but it
+ * is still two SMS, so `SMS_DISTRICT_ALERT_ENABLED` exists to turn the district path off entirely
+ * once the scored dispatch is live in an environment. Default is ON, because turning off a working
+ * alert path for a feature that has never sent a live message would be the wrong risk.
  */
-async function sendSmsAlert(phoneNumber: string, message: string): Promise<boolean> {
+async function sendSmsAlert(
+  phoneNumber: string,
+  message: string,
+  purpose = "security_alert"
+): Promise<boolean> {
+  const env = process.env as Record<string, string | undefined>;
+  const modern = ugatextProviderFromSecrets();
+  let outcome: ModernOutcome = { attempted: false, reason: "not_configured" };
+
+  if (modern) {
+    const msisdn = normaliseUgandanMsisdn(phoneNumber);
+    if (!msisdn) {
+      console.error("SMS not sent: not a Ugandan mobile number", { phone: maskPhone(phoneNumber) });
+      return false;
+    }
+    const key = alertIdempotencyKey(msisdn, purpose, Date.now());
+    try {
+      const receipt = await modern.send({
+        to: msisdn,
+        message,
+        idempotencyKey: key,
+        notificationId: key,
+      });
+      // Acceptance is not delivery: `queued` is recorded as queued by the status sweep, which is the
+      // only thing allowed to move it to `delivered`.
+      if (receipt.status !== "failed") {
+        outcome = { attempted: true, status: "accepted" };
+      } else {
+        outcome = { attempted: true, status: "failed", kind: "SERVER" };
+      }
+    } catch (error: any) {
+      const kind: SmsErrorKind = error instanceof SmsProviderError ? error.kind : "SERVER";
+      console.error("UgaText alert failed", {
+        phone: maskPhone(phoneNumber),
+        kind,
+        message: error?.message,
+      });
+      outcome = { attempted: true, status: "failed", kind };
+    }
+  }
+
+  if (outcome.attempted && outcome.status === "accepted") return true;
+
+  if (!fallbackPermitted(outcome, env)) {
+    if (outcome.attempted === false) {
+      console.error("SMS not configured (UGATEXT_* or AFRICASTALKING_*); alert not sent", {
+        phone: maskPhone(phoneNumber),
+      });
+    }
+    return false;
+  }
+
+  console.warn("Falling back to the legacy SMS provider after a failed attempt", {
+    phone: maskPhone(phoneNumber),
+    kind: outcome.attempted ? outcome.kind : undefined,
+  });
+
   const config = loadSmsConfig(process.env as Record<string, string | undefined>);
   if (!config) {
     console.error("SMS not configured (AFRICASTALKING_API_KEY/USERNAME); alert not sent", {
@@ -2310,7 +2407,7 @@ export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<voi
     const message = buildSosMessage(data);
     let delivered = 0;
     for (const phone of recipients) {
-      if (await sendSmsAlert(phone, message)) delivered += 1;
+      if (await sendSmsAlert(phone, message, "security_alert")) delivered += 1;
     }
 
     await snapshot.set(
