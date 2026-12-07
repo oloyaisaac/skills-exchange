@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RemoveCircle
@@ -589,14 +590,22 @@ fun QuickRequestDrawer(
         else -> true
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        scrimColor = Slate900.copy(alpha = 0.6f)
+    // T31 / OBS-013: this was a `ModalBottomSheet` -- drag handle at the top, rounded corners, a
+    // dimmed dashboard behind it -- for a three-step form that decides what job gets posted and what
+    // it costs. Owner screenshot `05-job-creation-sheet.jpg` shows the result: the form is squeezed
+    // into the lower two-thirds of the screen with the scrim visible above it, and the on-screen
+    // keyboard in step 1 fights the sheet. Job creation is a destination, not a peek.
+    //
+    // It is now a full-screen surface with an explicit close affordance and status-bar insets, so it
+    // owns the whole viewport and survives a keyboard without re-laying out around a handle.
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
                 .verticalScroll(rememberScrollState())
@@ -606,7 +615,20 @@ fun QuickRequestDrawer(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                IconButton(
+                    onClick = {
+                        // Step 1 closes the flow; later steps go back one, which is what a back arrow
+                        // that is always in the same place should do.
+                        if (step > 1) step -= 1 else onDismiss()
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ArrowBack,
+                        contentDescription = if (step > 1) "Back to step ${step - 1}" else "Close",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "POST MICRO-JOB REQUEST",
                         fontSize = 10.sp,
@@ -614,10 +636,12 @@ fun QuickRequestDrawer(
                         color = SignalBlue
                     )
                     Text(
+                        // T48: was `Slate900`, a hardcoded near-black, so this heading vanished
+                        // against the dark surface.
                         text = "Step $step of 3",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Slate900
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -905,6 +929,7 @@ fun QuickRequestDrawer(
                 }
             }
         }
+    }
     }
 }
 
