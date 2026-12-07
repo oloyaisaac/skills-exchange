@@ -79,7 +79,7 @@ reader can see what is actually done versus described.
 
 | Check | Result |
 |---|---|
-| Guards (`scripts/check_*.mjs` as wired in CI) | **76 / 77 pass** (80 guards before this round; `check_kotlin_file_shape.mjs` added) |
+| Guards (`scripts/check_*.mjs` as wired in CI) | **76 / 77 pass** (80 guards before this round; `check_kotlin_file_shape.mjs` and `check_text_overflow.mjs` added, so the count is 82 by `check_audit_numbers`'s own rule) |
 | Failing guard | `check_lint_report.mjs` — needs `./gradlew :app:lintDebug`, and this environment has no Android SDK (`ANDROID_HOME` unset, `adb` absent, no JDK). Not a content failure; **unexecutable here**. |
 | `functions/` unit suite | `npm test` → **1026 tests, 1026 pass, 0 fail** |
 | Document map | 79 documents, guard passes |

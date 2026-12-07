@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.util.DistrictVocabulary
@@ -719,7 +720,12 @@ private fun DrawerMenuItem(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f, fill = false),
-                        maxLines = 1
+                        // T47 / OBS-002: `maxLines = 1` with no overflow strategy hard-clipped the
+                        // label at the column edge, so "National ID & Verification" rendered as
+                        // "National ID &". The strings were never truncated at source -- the sixth
+                        // of them was simply cut off. Titles get two lines; subtitles get overflow.
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
 
                     if (badgeText != null) {
@@ -747,7 +753,11 @@ private fun DrawerMenuItem(
                     text = subtitle,
                     fontSize = 10.5.sp,
                     color = Slate500,
-                    maxLines = 1
+                    // T47 / OBS-003: same defect on the subtitle -- "Update photo, backup number &"
+                    // is a sentence that continues past the clip. Two lines, and an ellipsis if it
+                    // still does not fit, so a reader can tell text was omitted.
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 

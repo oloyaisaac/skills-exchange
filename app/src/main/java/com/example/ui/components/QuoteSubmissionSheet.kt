@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -119,7 +120,13 @@ fun QuoteSubmissionSheet(
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(currentJob.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Slate900)
                     Text("${currentJob.district} • ${currentJob.category}", fontSize = 12.sp, color = Slate500)
-                    Text(currentJob.description, fontSize = 12.sp, color = Slate600, maxLines = 2)
+                    Text(
+                        currentJob.description,
+                        fontSize = 12.sp,
+                        color = Slate600,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 

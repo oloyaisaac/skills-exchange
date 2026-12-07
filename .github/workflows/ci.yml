@@ -610,6 +610,10 @@ jobs:
       # AUDIT-R30: no text below the app's own 10sp floor (theme labelSmall is 11sp).
       - run: node scripts/check_text_scale_floor.mjs --selftest
       - run: node scripts/check_text_scale_floor.mjs
+      # T47 / OBS-002: a clipped string reads as a typo. Five rows shipped with `maxLines` and no
+      # `overflow`, so "National ID & Verification" rendered as "National ID &".
+      - run: node scripts/check_text_overflow.mjs --selftest
+      - run: node scripts/check_text_overflow.mjs
       # T48: a dark theme cannot apply to a screen that hardcodes a white surface. 92 such
       # declarations were found across 16 UI files, including every ModalBottomSheet in the app.
       - run: node scripts/check_hardcoded_surfaces.mjs --selftest

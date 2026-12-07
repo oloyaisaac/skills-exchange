@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.db.ChatMessageEntity
@@ -86,7 +87,10 @@ fun ChatDrawer(
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = Slate900,
-                        maxLines = 1
+                        // T47 / OBS-002: a job title clipped with no ellipsis reads as a broken
+                        // string rather than a shortened one.
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
