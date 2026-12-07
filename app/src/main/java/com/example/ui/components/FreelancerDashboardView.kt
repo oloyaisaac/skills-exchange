@@ -245,7 +245,9 @@ fun FreelancerDashboardView(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                // OBS-009: the Scaffold's `+` FAB floats over this list. `vertical = 4.dp` reserved
+                // nothing at the bottom, so the last card sat underneath the button.
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 88.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // MATCH-011: the live offer first. It is the only thing on this screen with a deadline.

@@ -46,7 +46,13 @@ fun WorkerVerificationStatusView(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
+            // OBS-009: the `+` FAB floats over this content and sat on top of the CTA at the bottom --
+            // "Begin Worker Verification" in the owner's screenshots, with the button's label area
+            // covered. The FAB is drawn by the Scaffold ABOVE the screen, so no padding on the button
+            // itself can help; the scrollable content has to end above it. 88dp is the 48dp FAB plus
+            // its 8dp elevation margin and this view's own 20dp gutter, rounded up -- the provider feed
+            // beside this screen reserves 90dp for the same reason, and the two should not disagree.
+            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 88.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {

@@ -1031,7 +1031,9 @@ fun WorkerTrainingScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(20.dp)
+            // OBS-009: this screen shares the Scaffold that owns the `+` FAB, which is drawn over the
+            // content. Without bottom clearance the last training module sits under the button.
+            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 88.dp)
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)

@@ -627,6 +627,11 @@ jobs:
       # `overflow`, so "National ID & Verification" rendered as "National ID &".
       - run: node scripts/check_text_overflow.mjs --selftest
       - run: node scripts/check_text_overflow.mjs
+      # OBS-009: the FAB floats over screen content, so a scrolling screen with no bottom clearance
+      # puts its last action underneath it. The check spans files, because the FAB and the content it
+      # covers are declared in different ones -- which is how the overlap survived three audit rounds.
+      - run: node scripts/check_fab_clearance.mjs --selftest
+      - run: node scripts/check_fab_clearance.mjs
       # T47 / OBS-005: the drawer footer said "v2.4.0" while version.properties said 1.0.0.
       - run: node scripts/check_version_display.mjs --selftest
       - run: node scripts/check_version_display.mjs

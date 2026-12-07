@@ -155,6 +155,22 @@ device**, because no device or emulator is reachable from this environment.
 - **Evidence:** `03`, `04` — the circular `+` button sits directly on top of the right-hand end of the
   "Begin Worker Verification" button; in `04` it covers part of the button's label area.
 - **Fix:** T46 — reposition, and add a layout assertion that no FAB overlaps an interactive sibling.
+- **Resolution: FIXED in three screens, GUARDED against recurrence (unseen on a device).** The cause is
+  not the FAB's position: the FAB is a `Scaffold` sibling drawn ABOVE the content, so any scrolling
+  screen with no bottom clearance puts its last action underneath it. Three screens were doing exactly
+  that and now reserve 88dp: `WorkerVerificationStatusView` (the "Begin Worker Verification" button in
+  the screenshots), `WorkerTrainingScreen` (padding was a uniform 20dp, clearing nothing) and
+  `FreelancerDashboardView` (its `LazyColumn` had `PaddingValues(horizontal, vertical)`, which reserves
+  nothing at the bottom).
+  Repositioning the FAB alone would have fixed one screen and left the class. So the assertion this
+  observation asked for now exists as `scripts/check_fab_clearance.mjs`, wired into CI. It is not a
+  single-file check: the FAB lives in `MainScreen.kt` and the content it covers is declared in other
+  files, which is precisely why three audit rounds missed this. The guard follows the render tree —
+  it finds the composables the FAB-owning `Scaffold` actually renders in its content slot and refuses
+  any that scroll without clearance. Sheets and dialogs are exempt because they draw in their own
+  layer above the FAB.
+  Proven by mutation: reverting the `WorkerVerificationStatusView` padding produces exactly one error
+  naming that file. **Not re-photographed** — no device has run this build.
 
 ### OBS-010 — Category chips clipped with no scroll affordance
 - **Evidence:** `03`/`04` ("Gardening" half-visible at the right edge), `05` ("Cle…" cut off).
