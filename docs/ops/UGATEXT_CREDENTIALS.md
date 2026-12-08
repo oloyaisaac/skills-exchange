@@ -84,6 +84,28 @@ In practice the deep-link signer falls back to `UGATEXT_WEBHOOK_SECRET` —
 (`sweepDispatchWindows`, which sends the SMS) and the verifying path (`resolveOpportunityLink`) now mount
 `ugatextWebhookSecret`, so they agree.
 
+## Which functions mount which secret
+
+`check_secret_mounting.mjs` enforces this list; it fails the build when a trigger reaches a
+secret-reading helper without mounting the bundle that helper needs. It used to accept *any* secret,
+which is how two functions below went three commits mounting the wrong one (MSG-020).
+
+| Function | Mounts | Why |
+| --- | --- | --- |
+| `sweepDispatchWindows` | UgaText + webhook secret | sends the SMS fallback and issues the deep link (MSG-017) |
+| `resolveOpportunityLink` | UgaText + webhook secret | verifies the link it is resolving (MSG-017) |
+| `sendPendingSms` | UgaText | sends the queued fallback |
+| `monitorSmsWallet`, `sweepSmsStatus` | UgaText | balance read and status polling |
+| `ugatextWebhook`, `ugatextInbound` | webhook secret only | verify signatures; send nothing |
+| **`onJobCreated`** | UgaText **and** Africa's Talking | district alerts go through `sendSmsAlert`, which prefers UgaText (MSG-020) |
+| **`onSosIncidentCreated`** | UgaText **and** Africa's Talking | the SOS alert goes through the same helper (MSG-020) |
+| `sendOtp`, `verifyOtp` | both OTP bundles | UgaText Verify, with the legacy path retained |
+
+The last two were the defect: they mounted **only** Africa's Talking while calling a helper that tries
+UgaText first. On a UgaText-only deployment the district alert went out over the provider this
+migration exists to retire, and the SOS alert — which is safety-critical and has no second channel —
+failed outright.
+
 Only set `OPPORTUNITY_REF_SECRET` as a separate secret if you deliberately want link-signing separated
 from webhook verification — and if you do, it must first be added to the function definitions as a
 `defineSecret`, otherwise it stays invisible to them.

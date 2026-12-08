@@ -86,16 +86,16 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
 | **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 1221 | **97.35 %** | 90.38 % | 97.60 % | **yes, 90/80/90** |
-| **B** | **Callable suite** — `test/callables/*.test.mjs` | 85 | n/a as a suite; `index.js` alone is 33.58 % | 69.53 % | 30.46 % | count-pinned, not coverage-gated |
+| **B** | **Callable suite** — `test/callables/*.test.mjs` | 85 | n/a as a suite; `index.js` alone is 33.73 % | 69.53 % | 30.46 % | count-pinned, not coverage-gated |
 | **C** | **Emulator integration** — `test/*.emulator.mjs` | 98 + 5 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — all suites over `lib/**/*.js` | 1306 | **73.78 %** | 88.72 % | 82.59 % | **no floor; reported only** |
+| **D** | **Whole codebase** — all suites over `lib/**/*.js` | 1306 | **73.81 %** | 88.72 % | 82.59 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. It measures 75 of the 79 compiled
-modules. `lib/index.js` is **not** among them: it is 7,303 of 20,179 compiled lines (**36.2 %** of the
+modules. `lib/index.js` is **not** among them: it is 7,320 of 20,196 compiled lines (**36.2 %** of the
 artifact), it is loaded only by the callable and emulator suites, and on its own it sits at
-**33.58 % lines**. (A line here is a run of characters ended by `\n` plus any final unterminated run —
+**33.73 % lines**. (A line here is a run of characters ended by `\n` plus any final unterminated run —
 `tsc` writes every compiled file without a trailing newline, so `wc -l` undercounts each module by
-one. See `scripts/lib/compiled_lines.mjs`; `report_coverage_transparency.mjs --check-docs` enforces it.) That is why **D is 73.78 %**: the honest whole-codebase figure is 23.6 points below
+one. See `scripts/lib/compiled_lines.mjs`; `report_coverage_transparency.mjs --check-docs` enforces it.) That is why **D is 73.81 %**: the honest whole-codebase figure is 23.6 points below
 the gate. Read A as "the pure cores are 97.35 % covered", never as "the backend is".
 
 The four modules outside A are `index.ts` (entry point), `collectionReservation.ts`,
@@ -146,7 +146,7 @@ follow-up, and it should be raised only against a measured number.
 | Pricing and fee ledger | yes | via collection | no | unit |
 | Doorstep PIN | yes (`doorstepPin.test.mjs`) | no | no | contract test (no code in the worker's copy) |
 | Account deletion | yes | no | yes | unit |
-| SOS raise/clear/acknowledge | yes (`sosStatus`, `sosDispatch`) | dispatch outcome (R11), trigger body (5, R15) | yes | raise/clear authorization |
+| SOS raise/clear/acknowledge | yes (`sosStatus`, `sosDispatch`) | dispatch outcome (R11), trigger body (6, R15) | yes | raise/clear authorization |
 | Reports and triage | yes (`reports`) | file, queue, resolve (R11) | yes | — |
 | Ratings | yes (`ratingsCore`) | record, duplicate, stranger (R11) | yes | authorization (device side) |
 | Guarantor intake / duplicates | yes (`guarantorIntake`) | no | yes | shape validation |
@@ -174,8 +174,8 @@ follow-up, and it should be raised only against a measured number.
 
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
-2. **`lib/index.js` is the largest unmeasured surface.** It is 7,303 of 20,179 compiled lines
-   (36.2 %) and sits at 33.58 % lines, which is why the whole-codebase figure is 73.78 % against a
+2. **`lib/index.js` is the largest unmeasured surface.** It is 7,320 of 20,196 compiled lines
+   (36.2 %) and sits at 33.73 % lines, which is why the whole-codebase figure is 73.81 % against a
    97.35 % pure-core gate. The 98 handler tests exercise the safety and money callables; of the 51
    `onCall` exports in `index.ts`, roughly 30 are not executed by any automated test. The pure
    decisions behind them are, which is why this is second rather than first.

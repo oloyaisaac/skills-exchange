@@ -2137,7 +2137,15 @@ export const processMoMoWebhook = functions.https.onRequest(
  * Cloud Function trigger listening for new job creations.
  * Queries verified workers within 5km radius and dispatches SMS alerts to offline 2G/3G phones.
  */
-export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRICA_TALKING_SECRETS }).firestore
+// MSG-020: this trigger reaches `sendSmsAlert`, which tries UgaText FIRST and falls back to Africa's
+// Talking. It mounted only `AFRICA_TALKING_SECRETS`, so on the migrated deployment the UgaText
+// credentials were absent, `ugatextProviderFromSecrets()` returned null, and every district alert went
+// out over the provider this migration exists to replace. MSG-017 fixed the same omission in
+// `sweepDispatchWindows`; this is the instance that survived because the fallback still delivered.
+export const onJobCreated = functions.runWith({
+  ...PROVIDER_CALL,
+  secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_SECRETS],
+}).firestore
   .document("jobs/{jobId}")
   .onCreate(async (snapshot, context) => {
     const job = snapshot.data();
@@ -2525,7 +2533,16 @@ export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<voi
     }
 }
 
-export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRICA_TALKING_SECRETS }).firestore
+// MSG-020, and this one is safety-critical, not a cost matter: `dispatchSosIncident` sends the SOS
+// alert through `sendSmsAlert`, which prefers UgaText. Without the secrets mounted, a UgaText-only
+// deployment (the migration's end state) had NO working provider here at all -- the alert failed
+// entirely rather than degrading, because Africa's Talking is being retired, not kept as a spare.
+// The emulator test passed because it configured only the Africa's Talking credentials, so it proved
+// the fallback worked and never asked which provider was supposed to send.
+export const onSosIncidentCreated = functions.runWith({
+  ...PROVIDER_CALL,
+  secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_SECRETS],
+}).firestore
   .document("sosIncidents/{incidentId}")
   .onCreate(async (snapshot) => {
     await dispatchSosIncident({

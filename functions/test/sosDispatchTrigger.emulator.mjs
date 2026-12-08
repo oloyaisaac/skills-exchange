@@ -245,3 +245,54 @@ test("the backup contact the app collects actually receives the SMS", async () =
     `the backup contact must be dialled, got ${JSON.stringify(sentTo)}`
   );
 });
+
+/**
+ * MSG-020: the SOS alert must go out over UgaText when it is configured.
+ *
+ * Every test above configures only the Africa's Talking credentials and fakes only the legacy
+ * transport, so they all prove the FALLBACK works -- and none of them asks which provider was
+ * supposed to send. That is exactly how `onSosIncidentCreated` mounted `AFRICA_TALKING_SECRETS` alone
+ * and still passed: the trigger reached `sendSmsAlert`, which prefers UgaText, found no UgaText
+ * credentials, fell back, and the suite called it green.
+ *
+ * This configures UgaText and asserts the legacy transport is never touched -- and, because the
+ * provider is constructed from `process.env` inside the trigger, it also pins the deployment claim
+ * that a UgaText-only environment has a working SOS path at all.
+ */
+test("the SOS alert uses UgaText when it is configured, and does not fall back to the retired provider", async () => {
+  process.env.UGATEXT_CLIENT_ID = "client-id-0001";
+  process.env.UGATEXT_CLIENT_SECRET = "secret-0000000000000001";
+  process.env.UGATEXT_SENDER_ID = "SKILLS";
+
+  let legacyCalls = 0;
+  setSmsTransportForTests(async () => {
+    legacyCalls += 1;
+    return { status: 200, data: { SMSMessageData: { Recipients: [{ status: "Success" }] } } };
+  });
+
+  // The provider reaches the network through `createFetchTransport`, which uses global `fetch`.
+  const originalFetch = globalThis.fetch;
+  const ugatextCalls = [];
+  globalThis.fetch = async (url, init) => {
+    ugatextCalls.push(String(url));
+    return new Response(
+      JSON.stringify({ success: true, data: { message_id: "msg_sos_1", status: "queued" } }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  };
+
+  try {
+    const ref = await raise("sos_ugatext", incident({ jobId: "job_ugatext" }));
+    const dispatch = await readDispatch(ref);
+
+    assert.ok(ugatextCalls.some((u) => u.includes("/sms/send")), `UgaText must be called, got ${JSON.stringify(ugatextCalls)}`);
+    assert.equal(legacyCalls, 0, "the retired provider must not be dialled when UgaText is configured");
+    assert.equal(dispatch.status, "SENT", "a UgaText acceptance is a sent SOS");
+  } finally {
+    globalThis.fetch = originalFetch;
+    setSmsTransportForTests(null);
+    delete process.env.UGATEXT_CLIENT_ID;
+    delete process.env.UGATEXT_CLIENT_SECRET;
+    delete process.env.UGATEXT_SENDER_ID;
+  }
+});

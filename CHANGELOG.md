@@ -1,5 +1,39 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-020] The SOS alert mounted the wrong provider's secret — and the guard built to catch exactly that said green
+
+MSG-017 fixed `sweepDispatchWindows`, which reached the SMS fallback while mounting no secrets at all. I
+wrote `check_secret_mounting.mjs` for it and reported the class closed. It was not closed. Two triggers
+still reach the same helper:
+
+```ts
+export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRICA_TALKING_SECRETS })
+export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRICA_TALKING_SECRETS })
+```
+
+Both call `sendSmsAlert`, and `sendSmsAlert` begins with `const modern = ugatextProviderFromSecrets()` —
+it prefers UgaText and falls back to Africa's Talking. Neither function mounts the UgaText secrets. So:
+
+- **the district job alert** went out over the provider this migration exists to retire;
+- **the SOS alert** — safety-critical, no second channel — had no working provider at all on the
+  deployment the migration is aiming at, because Africa's Talking is being removed, not kept as a spare.
+
+**Why the guard missed it.** `mountsAnySecret()` returned true if the trigger declared *any* bundle in
+`SECRET_CONSTANTS`. Both functions mount `AFRICA_TALKING_SECRETS`, so the check skipped them entirely.
+It asked "did you mount a secret?" when the question is "did you mount *the* secret this reader needs?".
+Each reader now names the bundle that satisfies it, and the message distinguishes a wrong mount from a
+missing one.
+
+**Why the tests missed it.** Every SOS emulator test configures only the Africa's Talking credentials
+and fakes only the legacy transport. They proved the fallback worked and never asked which provider was
+supposed to send — a suite that can only observe one branch cannot notice the other one is missing. A
+sixth case configures UgaText, intercepts `fetch`, and asserts the legacy transport is never dialled.
+
+**A second, quieter defect in the guard itself.** The `--selftest` had its own copy of the traversal
+logic, so after I fixed the real check the selftest still applied the old rule and reported the new case
+as passing. Both now call one `findUnmountedSecretReaders`. This is the same mistake in miniature as the
+one the guard exists to catch.
+
 ### [2026-11-24] [MSG-019] The spend ceiling could not be turned down: a knob read by nothing, guarding the one cost that grows
 
 `maxWorkersPerJob` is the hard stop on how many people a single job may text. At UGX 25 a message it is
