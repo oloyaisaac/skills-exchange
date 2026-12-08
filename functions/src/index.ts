@@ -370,7 +370,12 @@ import { deserializeDispatchState } from "./matching/persistence";
 import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
 import { decideDecline } from "./matching/decline";
 import { buildOpportunityNotice, shouldNotifyWorker } from "./matching/opportunity";
-import { resolveConfig, type DispatchConfig, type DispatchOutcome } from "./matching/dispatch";
+import {
+  maxWorkersPerJobFromEnv,
+  resolveConfig,
+  type DispatchConfig,
+  type DispatchOutcome,
+} from "./matching/dispatch";
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -8386,6 +8391,13 @@ function dispatchConfigFromEnv(): DispatchConfig {
   if (Number.isFinite(attempts) && attempts > 0) overrides.maxAttemptsPerRadius = Math.floor(attempts);
   const totalMs = Number(process.env.DISPATCH_MAX_TOTAL_DURATION_MS);
   if (Number.isFinite(totalMs) && totalMs > 0) overrides.maxTotalDurationMs = totalMs;
+  // MSG-019: the per-job spend ceiling. `SMS_MAX_WORKERS_PER_JOB` was read by
+  // `batchPolicyFromEnv` and by nothing else, so an operator could set it and watch the dispatcher
+  // ignore it -- on a pay-per-message channel that is the knob used to stop a runaway job draining
+  // the wallet. `DISPATCH_MAX_WORKERS_PER_JOB` takes precedence; the older name is accepted so an
+  // existing deployment's setting does not silently stop applying.
+  const maxWorkers = maxWorkersPerJobFromEnv(process.env as Record<string, string | undefined>);
+  if (maxWorkers !== undefined) overrides.maxWorkersPerJob = maxWorkers;
   // Validate here, once, rather than letting a descending ladder or a zero group size reach the
   // dispatcher: those fail as "no workers found", which is indistinguishable from a quiet city and
   // would be debugged for days.

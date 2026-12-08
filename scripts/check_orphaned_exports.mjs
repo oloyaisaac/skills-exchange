@@ -139,6 +139,14 @@ const REGISTER = [
     definedIn: "functions/src/messaging/queue.ts",
     why: "a transient provider failure that is treated as terminal discards the message and mislabels it invalid_number",
   },
+  {
+    // MSG-019: `batchPolicyFromEnv` read the per-job spend ceiling and nothing called it, so the
+    // dispatcher's hard stop on how many people one job may text could not be raised or lowered
+    // without a redeploy. Registered so the reader on the real config path stays on it.
+    name: "maxWorkersPerJobFromEnv",
+    definedIn: "functions/src/matching/dispatch.ts",
+    why: "the per-job spend ceiling becomes unreachable from the environment again, and an operator cannot stop a runaway job",
+  },
 ];
 
 const SOURCE_EXTENSIONS = [".ts", ".mts", ".cts"];

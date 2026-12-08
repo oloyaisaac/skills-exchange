@@ -369,9 +369,11 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // Re-verified after MSG-018 added `failureDisposition` to the `messaging/queue` import block (+7,
   // again a uniform shift above every call site; the sweep change is far below all five). Equal delta
   // on all five, so no audited call site was added, removed or reordered.
+  // Re-verified after MSG-019 widened the `matching/dispatch` import block to name
+  // `maxWorkersPerJobFromEnv` (+5, uniform again; the env reader is above every call site).
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2794, 3001, 3143, 3572, 3630],
+    [2799, 3006, 3148, 3577, 3635],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 

@@ -519,8 +519,11 @@ test("a ladder rung beyond the ceiling is dropped so the runner terminates", () 
 });
 
 test("an invalid environment override falls back to defaults rather than stopping alerts", () => {
-  const policy = batchPolicyFromEnv({ SMS_RADIUS_LADDER_KM: "20,10" });
-  assert.deepEqual(policy.radiusLadderKm, DEFAULT_BATCH_POLICY.radiusLadderKm);
+  // A descending ladder is the classic silent killer: it fails as "nobody nearby", not as an error.
+  // The ladder is owned by `DISPATCH_RADIUS_LADDER_KM` (one name, one owner), so this asserts the
+  // fallback on the knobs this function actually reads.
+  const policy = batchPolicyFromEnv({ SMS_MAX_WORKERS_PER_JOB: "0", SMS_PUSH_GROUP_SIZE: "nonsense" });
+  assert.deepEqual(policy, DEFAULT_BATCH_POLICY);
 });
 
 test("environment overrides are applied when valid", () => {
@@ -528,13 +531,11 @@ test("environment overrides are applied when valid", () => {
     SMS_PUSH_GROUP_SIZE: "3",
     SMS_SMS_GROUP_SIZE: "8",
     SMS_MAX_WORKERS_PER_JOB: "25",
-    SMS_RADIUS_LADDER_KM: "2,4,8",
     SMS_MAX_RADIUS_KM: "8",
   });
   assert.equal(policy.pushGroupSize, 3);
   assert.equal(policy.smsGroupSize, 8);
   assert.equal(policy.maxWorkersPerJob, 25);
-  assert.deepEqual(policy.radiusLadderKm, [2, 4, 8]);
 });
 
 test("a group is taken from the head of the ranking, skipping anyone already contacted", () => {

@@ -107,7 +107,23 @@ export function resolveBatchPolicy(overrides: Partial<BatchPolicy> = {}): BatchP
   };
 }
 
-/** Read overrides from the environment, ignoring anything unparseable rather than throwing. */
+/**
+ * Read the batch policy from the environment, ignoring anything unparseable rather than throwing.
+ *
+ * ## Two vocabularies, and why neither is a duplicate
+ *
+ * This reads `SMS_*`. The dispatcher's own shape is read by `dispatchConfigFromEnv` in `index.ts`
+ * from `DISPATCH_*`. They overlap on exactly two concepts — the radius ladder and the per-group
+ * candidate count — which is a real conflict, not an accident, and it is resolved by direction:
+ *
+ *   - **`maxWorkersPerJob` has no `DISPATCH_` equivalent and never did.** Before MSG-019 the per-job
+ *     spend ceiling could not be changed without a redeploy: `DISPATCH_MAX_*` covered attempts and
+ *     duration, and nothing covered the number of *people* a single job may contact. On a
+ *     pay-per-message channel that is the knob an operator reaches for first when a runaway job is
+ *     draining the wallet, so it is now honoured through the policy.
+ *   - **The ladder** is deliberately `DISPATCH_RADIUS_LADDER_KM`. Two names for one ladder would let
+ *     an operator set one and watch the other silently win.
+ */
 export function batchPolicyFromEnv(env: Record<string, string | undefined>): BatchPolicy {
   const overrides: Partial<BatchPolicy> = {};
   const push = Number(env.SMS_PUSH_GROUP_SIZE);
@@ -118,11 +134,6 @@ export function batchPolicyFromEnv(env: Record<string, string | undefined>): Bat
   if (Number.isFinite(maxWorkers) && maxWorkers >= 1) {
     (overrides as any).maxWorkersPerJob = Math.floor(maxWorkers);
   }
-  const ladder = (env.SMS_RADIUS_LADDER_KM ?? "")
-    .split(",")
-    .map((entry) => Number(entry.trim()))
-    .filter((entry) => Number.isFinite(entry) && entry > 0);
-  if (ladder.length > 0) (overrides as any).radiusLadderKm = ladder;
   const maxRadius = Number(env.SMS_MAX_RADIUS_KM);
   if (Number.isFinite(maxRadius) && maxRadius > 0) (overrides as any).maxRadiusKm = maxRadius;
   try {

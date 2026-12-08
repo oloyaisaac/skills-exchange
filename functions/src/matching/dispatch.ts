@@ -147,6 +147,25 @@ export function resolveConfig(overrides: Partial<DispatchConfig> = {}): Dispatch
   return config;
 }
 
+/**
+ * The per-job spend ceiling, read from an environment map.
+ *
+ * MSG-019: extracted from `dispatchConfigFromEnv` in `index.ts` so it can be tested directly rather
+ * than re-implemented in the test. That distinction is the whole point — the defect was a reader
+ * nobody called, and a test that copies the reader's logic would have passed against it.
+ *
+ * `DISPATCH_MAX_WORKERS_PER_JOB` wins over the older `SMS_MAX_WORKERS_PER_JOB`, which
+ * `batchPolicyFromEnv` read while nothing called it. Unset or unparseable returns `undefined` so the
+ * caller's default stands; a `0` is rejected rather than obeyed, because a ceiling of zero would
+ * contact nobody and a job that contacts nobody looks exactly like a quiet city.
+ */
+export function maxWorkersPerJobFromEnv(env: Record<string, string | undefined>): number | undefined {
+  const raw = env.DISPATCH_MAX_WORKERS_PER_JOB ?? env.SMS_MAX_WORKERS_PER_JOB;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 1) return undefined;
+  return Math.floor(value);
+}
+
 export function activeAttempt(state: DispatchState): AttemptRecord | undefined {
   return state.attempts.find((attempt) => attempt.status === "ACTIVE");
 }

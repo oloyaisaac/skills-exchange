@@ -1,5 +1,37 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-019] The spend ceiling could not be turned down: a knob read by nothing, guarding the one cost that grows
+
+`maxWorkersPerJob` is the hard stop on how many people a single job may text. At UGX 25 a message it is
+the ceiling that stands between a broken dispatch loop and the wallet, and before MSG-015 it did not
+exist at all — the bounds were per-radius, so the worst case was **90 workers for one job**.
+
+It is enforced now, in `nextDispatchStep`, with tests. But `dispatchConfigFromEnv` — the only thing the
+scheduled sweep uses to build its config — reads five `DISPATCH_*` variables and **never this one**. So
+`maxWorkersPerJob` could only ever be its hardcoded default of 40. An operator watching a runaway job
+drain the wallet had no lever: not an env var, not a config read, nothing short of editing the source
+and redeploying.
+
+Meanwhile `batchPolicyFromEnv` read `SMS_MAX_WORKERS_PER_JOB`, and nothing called it either. The knob
+appeared wired to two systems and was wired to none — the same shape as MSG-018, MSG-017 and every
+other defect in this family: the logic exists, the tests pass, and the value never reaches the code
+that acts on it.
+
+A second, quieter problem: `SMS_RADIUS_LADDER_KM` and `DISPATCH_RADIUS_LADDER_KM` both claimed to set
+the ladders, which are the same four numbers by coincidence of default and different variables in fact.
+Setting one and watching the other win is a support ticket nobody can solve from the dashboard.
+
+**Fixed.** The reader is `maxWorkersPerJobFromEnv`, extracted into `matching/dispatch.ts` so a test can
+call the real function rather than re-implement it — the distinction matters, because the first test I
+wrote did re-implement it and would have passed against the bug. `DISPATCH_MAX_WORKERS_PER_JOB` wins,
+`SMS_MAX_WORKERS_PER_JOB` is still honoured so an existing setting does not silently stop applying, and
+`0` or nonsense is rejected in favour of the default rather than obeyed, because a ceiling of zero
+contacts nobody and a job that contacts nobody looks exactly like a quiet city. The duplicate ladder
+spelling was removed from `batchPolicyFromEnv` instead of being wired up.
+
+`docs/ops/DISPATCH_KNOBS.md` lists every knob, what reads it, and the failure mode of getting it wrong.
+Both readers are registered with `check_orphaned_exports`.
+
 ### [2026-11-24] [MSG-018] The retry rule was tested and never called: every SMS failure was terminal, and blamed on the wrong thing
 
 `isTransient` decides which provider failures are worth another attempt. It was exported, documented at
