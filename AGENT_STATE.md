@@ -53,7 +53,7 @@ secret helper whose fallback made it read `process.env` by accident — a workin
 a hardcoded empty string. Fixed, with a constructibility test.
 
 **Evidence:** pure-core **1158/1158**, callables **85/85**, guards 84/85 (Gradle only), A-gate
-**98.24 / 90.27 / 98.51**, compiled tree 7,371 of 20,303 (36.3 %).
+**98.24 / 90.27 / 98.51**, compiled tree 7,377 of 20,339 (36.3 %).
 
 **Pattern across MSG-002 → MSG-004:** all four defects were *the same defect* — a feature whose
 implementation exists, whose documentation describes it as done, and whose call site was never connected.
@@ -103,7 +103,7 @@ which is the only place the 10 new rules tests actually execute (132 declared / 
 
 **One CI-only failure was found and fixed (`ea4e6ee`).** `report_coverage_transparency --check-docs`
 compares quoted coverage figures against a live count, so the +540 lines added to `lib/index.js`
-invalidated five documents at once (6,038 → 7,371 of 16,036 → 20,303; 37.7 % → 36.3 %). The guard passed
+invalidated five documents at once (6,038 → 7,377 of 16,036 → 20,339; 37.7 % → 36.3 %). The guard passed
 locally because it only fails with the built artifact present — reproduced with `--check-docs` in
 `functions/`. Lesson: a guard passing in the sweep is not evidence when its CI invocation passes an
 extra flag.
@@ -358,7 +358,7 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
 - **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
   measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
   **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
-  is 7,371 of 20,303 compiled lines (36.3 %), so the gate's number is a statement about the pure
+  is 7,377 of 20,339 compiled lines (36.3 %), so the gate's number is a statement about the pure
   cores, never about the backend. The assignment brief transposed branch and function; the header is
   `line % | branch % | funcs %`.
 

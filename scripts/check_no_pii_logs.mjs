@@ -28,6 +28,19 @@ const SENSITIVE = [
   "doorstepPin",
   "oneTimeCode",
   "otpCode",
+  // MSG-025: the names this codebase actually uses. The list above matched the names the guard's
+  // author imagined, and every identifier in the send path is spelled differently -- `maskPhone`,
+  // `maskMsisdn`, `maskNin`, `readWorkerMsisdn` all take one of these. Before this, a line like
+  // `console.error("opt-out failed", { msisdn })` was invisible to the guard while the identical
+  // `{ recipientPhone }` was caught.
+  //
+  // Deliberately NOT "to" or "phone". Both are far too common in other senses (`to` appears 802
+  // times, `phone` in types and function names); a guard that cries wolf is a guard that gets
+  // suppressed. `phone` is included below as a *bare-identifier* shorthand only, where the context
+  // makes it unambiguous.
+  "msisdn",
+  "nin",
+  "senderId",
 ];
 
 const SENSITIVE_GROUP = `(?:${SENSITIVE.join("|")})`;
@@ -97,6 +110,15 @@ const SELFTEST = [
   { line: 'console.error("sms", { phone: maskPhone(phoneNumber) });', caught: false },
   { line: 'console.log(`sent to ${recipientPhones.length} workers`);', caught: false },
   { line: 'console.warn("NIN reuse detected");', caught: false },
+  // MSG-025: the spellings this codebase actually uses. Each of these was MISSED before the surface
+  // list was widened, while the `{ recipientPhone }` above was already caught.
+  { line: 'console.error("opt-out failed", { msisdn });', caught: true },
+  { line: 'console.warn("bad nin", { nin: raw });', caught: true },
+  { line: 'console.info("sender rejected", { senderId: row.sender });', caught: true },
+  { line: 'console.error("SOS failed", { msisdn: readWorkerMsisdn(row) });', caught: true },
+  // And the masked forms must stay quiet, or the guard gets suppressed.
+  { line: 'console.info("Inbound opt-out recorded", { msisdn: maskPhone(id) });', caught: false },
+  { line: 'console.error("bad nin", { nin: maskNin(raw) });', caught: false },
 ];
 
 if (process.argv.includes("--selftest")) {

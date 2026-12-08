@@ -353,7 +353,7 @@ import {
   REFERENCE_SECRET_ENV,
 } from "./messaging/opportunityLinks";
 import { buildSuppression, suppressionId, type SuppressionRow } from "./messaging/optOut";
-import { verifyWebhook } from "./messaging/webhookSignature";
+import { canonicalDeliveryEvent, verifyWebhook } from "./messaging/webhookSignature";
 import { createHmac } from "node:crypto";
 import {
   applyDeliveryObservation,
@@ -5604,7 +5604,13 @@ export const ugatextWebhook = functions.runWith({ secrets: UGATEXT_WEBHOOK_SECRE
 
     // Only delivery events are acted on. A payment or balance event is acknowledged so the provider
     // stops retrying, but it is not a delivery observation and must not mutate a message.
-    if (!event.startsWith("sms.")) {
+    //
+    // MSG-025: the provider accepts `message.*` as a documented ALIAS of `sms.*`, so gating on the
+    // `sms.` prefix alone discarded a `message.delivered` webhook with a 200 -- the delivery was
+    // never recorded and the message later aged into `unknown`. `canonicalDeliveryEvent` normalises
+    // both spellings; anything else is still ignored.
+    const deliveryEvent = canonicalDeliveryEvent(event);
+    if (!deliveryEvent) {
       res.status(200).json({ received: true, ignored: event });
       return;
     }

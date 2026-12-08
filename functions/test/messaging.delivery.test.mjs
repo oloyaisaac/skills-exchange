@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 
 import {
+  canonicalDeliveryEvent,
   computeSignature,
   parseSignatureHeader,
   verifyWebhook,
@@ -634,4 +635,46 @@ test("two providers for one logical send is refused — the no-duplicate rule", 
   // The same provider twice is still one provider (a retry).
   assert.doesNotThrow(() => assertSingleProvider(["ugatext", "ugatext"], "retry"));
   assert.doesNotThrow(() => assertSingleProvider(["ugatext"], "single"));
+});
+
+
+// ---------------------------------------------------------------------------------------------
+// MSG-025: the provider accepts `message.*` as a documented alias of `sms.*`
+// ---------------------------------------------------------------------------------------------
+//
+// `https://docs.ugatext.com/sms/webhooks` says it outright: "The `message.*` names are accepted
+// aliases of the `sms.*` names." The handler gated on the literal `sms.` prefix, so a
+// `message.delivered` webhook was answered 200 `{ignored}` and discarded. The provider stops
+// retrying, the delivery is never recorded, and the message ages into `unknown` at the staleness
+// sweep -- a delivery that demonstrably happened reported as "no confirmation".
+
+test("a documented message.* alias resolves to the canonical sms.* event", () => {
+  for (const [alias, canonical] of [
+    ["message.sent", "sms.sent"],
+    ["message.delivered", "sms.delivered"],
+    ["message.failed", "sms.failed"],
+  ]) {
+    assert.equal(canonicalDeliveryEvent(alias), canonical, `${alias} is the documented alias of ${canonical}`);
+  }
+});
+
+test("the sms.* names still resolve to themselves", () => {
+  for (const name of ["sms.sent", "sms.delivered", "sms.failed"]) {
+    assert.equal(canonicalDeliveryEvent(name), name);
+  }
+});
+
+test("a non-delivery event is not invented into one", () => {
+  // `wallet.topup`, `payment.completed` and `balance.low` are acknowledged, not acted on. An
+  // unknown `sms.*` must not become an observation either -- that would mutate a message on a name
+  // nobody documented.
+  for (const event of ["wallet.topup", "payment.completed", "balance.low", "sms.unknown", "message.unknown", "", null, 42]) {
+    assert.equal(canonicalDeliveryEvent(event), null, `${String(event)} is not a delivery observation`);
+  }
+});
+
+test("the alias is matched case- and whitespace-insensitively", () => {
+  // The provider's own enum is lowercase, but a header or a test payload arrives however it does;
+  // being strict about nothing costs a dropped delivery.
+  assert.equal(canonicalDeliveryEvent("  Message.Delivered  "), "sms.delivered");
 });
