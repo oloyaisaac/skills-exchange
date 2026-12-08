@@ -36,7 +36,7 @@ A hyperlocal peer-to-peer services marketplace Android app for East African urba
 - **Escrow Payments**: Mobile Money escrow lock, verified payouts, material advance disbursement
 - **Doorstep Security**: Dynamic 4-digit PIN verification, ground proof photos, SOS alerts
 - **Real-time Chat**: Firestore chat with phone number masking
-- **Offline Support**: Queued actions persist locally; replay/sync on reconnect is **not implemented** (queue is preserved and logged, not sent)
+- **Offline Support (narrow, and stated as narrow)**: three actions are queued when a Firestore write fails and replayed on reconnect — job mirror, dispute submission and SOS incident. Each drain pass runs in order, retries up to its own cap, and then **dead-letters** the row as `FAILED` rather than deleting it, so nothing is lost silently and nothing is claimed as sent when it was not. The queue is **not** a general offline mode: no screen works offline, reads are not cached for use without a connection, and any action outside those three types is dead-lettered without being executed. Only `job_posts`, `disputes` and `sos_incidents` are mirrored to Firestore at all.
 - **Ratings & Reviews**: Worker rating aggregation with district-level privacy
 - **Push Notifications**: FCM for job updates, quotes, payments, and verification status
 

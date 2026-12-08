@@ -1,5 +1,39 @@
 # Changelog
 
+## 2026-11-24 — escrow release was a hard-coded failure; payouts could never be requested
+
+`FirebaseService.releaseEscrowToWorker` returned a constant:
+
+    Pair(false, "Payouts are unavailable pending payment safety review.")
+
+It made no network call and could not succeed. Every job a resident completed therefore logged
+"Job completed, but escrow release failed", and no worker could ever be paid through the app -- a
+permanent, unexplained payment outage presented as a safety decision. The server side was complete
+the whole time (`performEscrowRelease`, `decideEscrowRelease`, `momo_payouts`), and the callable was
+already registered in `CallableContracts`; only the client end was missing. `TASKS.md` listed REM-026
+as `IN_PROGRESS` with no evidence column, which is how it stayed invisible.
+
+It now calls `releaseEscrowToWorker` and returns the server's own sentence, including
+`alreadyReleased` ("Escrow was already released for this job."). A refusal travels back as
+`HttpsError` and is shown verbatim; nothing about the money is client-supplied.
+
+**Payouts are still off, deliberately and on the server.** `OUTBOUND_PAYOUTS_ENABLED = false` with
+`requireOutboundPayoutsEnabled()` throwing `failed-precondition`, and `check_payout_enablement.mjs`
+fails CI if anyone flips it before fixing the pre-provider reservation. The difference is that the
+refusal is now the server's, so it is one switch to enable rather than a client rewrite.
+
+Also removed: `MoMoPaymentService.checkCollectionStatus`, which returned the literal string
+`"PENDING"` for every transaction forever. Zero callers — the same shape as the four privilege
+writers deleted earlier today: a dead function that lies.
+
+`IntegrationHygieneTest` had banned calling `releaseEscrowToWorker` at all. That ban was correct while
+the wrapper was a stub, but it enforced the outage rather than a rule. Updated with the reasoning, and
+replaced with a regression test asserting the wrapper actually calls its callable.
+
+Also corrected: `README.md` claimed offline replay is "not implemented", which stopped being true when
+the drain landed; `IMPLEMENTATION_ROADMAP.md` now says plainly that its 73 `NOT_STARTED` rows are a
+plan, and that `TASKS.md` is the live status.
+
 ## 2026-11-24 — local privilege grants removed (N6 follow-up)
 
 Four repository methods wrote privileged state to the device with no authorization and no server call.

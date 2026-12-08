@@ -158,7 +158,7 @@ against the exact corruption that shipped.
 | `6b4e5fd` | pass, 5m51s | pass, 3m42s |
 | `356dbb7` (PR #196) | pass, 6m1s | pass, 4m18s |
 
-The suite is **106 test files / 872 `@Test` methods** (`356dbb7`), all green. That means the Kotlin
+The suite is **106 test files / 873 `@Test` methods**, all green. That means the Kotlin
 compiles and the tests pass. It does **not** mean the app runs: no device or emulator has executed it,
 and nothing in this environment can produce that evidence.
 

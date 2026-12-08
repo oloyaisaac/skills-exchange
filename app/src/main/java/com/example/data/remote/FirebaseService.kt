@@ -412,9 +412,50 @@ class FirebaseService(private val context: Context? = null) {
         return System.currentTimeMillis() - lastSignIn in 0..maxAgeMs
     }
 
-    /** Payouts remain disabled on the client as well as the current server. */
-    suspend fun releaseEscrowToWorker(jobId: String, workerId: String): Pair<Boolean, String> =
-        Pair(false, "Payouts are unavailable pending payment safety review.")
+    /**
+     * REM-026: release escrow to the worker through the server callable.
+     *
+     * What this replaced: a hard-coded `Pair(false, "Payouts are unavailable pending payment safety
+     * review.")`. It never made a network call and could not succeed, so every job the resident
+     * completed logged "escrow release failed" and the worker was never paid -- the app displayed a
+     * permanent, unexplained payment outage. Meanwhile `decideEscrowRelease`, the payout provider and
+     * the `momo_payouts` record were all implemented server-side, and the callable was already in
+     * `CallableContracts`. Only the client end was missing.
+     *
+     * Nothing about the money is supplied here: `REM-026` -- the client sends identifiers only, and the
+     * amount, the wallet and the payee country code are derived server-side. A refusal (`REJECT`) comes
+     * back as an `HttpsError` and becomes `(false, "<server's sentence>")`, which the caller shows
+     * verbatim rather than inventing a reason.
+     *
+     * Returns the server's own message, never a constructed one: `alreadyReleased` is a success with
+     * different words, and only the server knows which it is.
+     */
+    suspend fun releaseEscrowToWorker(jobId: String, workerId: String): Pair<Boolean, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("releaseEscrowToWorker")
+            .call(CallableContracts.payload("releaseEscrowToWorker", "jobId" to jobId, "workerId" to workerId))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        // The contract is the server's, read from `performEscrowRelease` in functions/src/index.ts:
+        //   { success: true, payoutRef, message } and, when already paid, { alreadyReleased: true }.
+        val succeeded = data["success"] as? Boolean ?: false
+        val message = data["message"] as? String
+        if (succeeded) {
+            Pair(true, message ?: "Escrow released to the worker.")
+        } else {
+            // A 200 that does not say success is NOT a payment. Fail closed, like every money path.
+            Pair(false, message ?: "The escrow release was not confirmed. Nothing was paid.")
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.e("FirebaseService", "releaseEscrowToWorker failed: ${CrashSafeReporting.message(e)}")
+        // The server's refusal sentence is the useful one when it exists (an HttpsError carries it in
+        // `message`); fall back to a fixed sentence that says the thing that matters -- nothing moved.
+        Pair(false, e.message?.takeIf { it.isNotBlank() } ?: "Escrow release could not be completed. Nothing was paid.")
+    }
 
     /**
      * REM-024: revoke the account's refresh tokens server-side, and record when.

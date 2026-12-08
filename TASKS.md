@@ -929,9 +929,9 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-002 | CRITICAL | R03 | Restore the backend build | - | DONE |
 | REM-010 | CRITICAL | R07 | Close public Firestore reads | - | DONE |
 | REM-022 | CRITICAL | R06 | Make OTP produce a Firebase identity | REM-011; REM-002 | DONE |
-| REM-026 | CRITICAL | R08 | Wire escrow release end-to-end | REM-002; REM-022 | IN_PROGRESS |
+| REM-026 | CRITICAL | R08 | Wire escrow release end-to-end | REM-002; REM-022 | DONE — **client end wired 2026-11-24**: `FirebaseService.releaseEscrowToWorker` was a hard-coded `Pair(false, "Payouts are unavailable pending payment safety review.")` that never called the server, so every resident completion logged "escrow release failed" and no worker could ever be paid. It now calls the contracted callable and returns the server's own sentence; the VM consumes it at `:1480,:1560` and records `RELEASED_TO_WORKER` only on a server-confirmed release. Payouts remain **switched off server-side** (`OUTBOUND_PAYOUTS_ENABLED = false`, pinned by `check_payout_enablement.mjs`) — that is a deliberate deployment gate, not a missing wire. |
 | REM-027 | CRITICAL | R08 | Implement refunds | REM-002; REM-026 | IN_PROGRESS |
-| REM-028 | CRITICAL | R08 | Delete the fabricated payout stub | REM-026 | IN_PROGRESS |
+| REM-028 | CRITICAL | R08 | Delete the fabricated payout stub | REM-026 | DONE — the fabricated body is gone: `MoMoPaymentService.disburseEscrowPayoutToWorker` now throws `UnsupportedOperationException` with zero callers (a tombstone, not a stub that lies), and `checkCollectionStatus` — which returned the literal string `"PENDING"` for every transaction forever — was **deleted 2026-11-24**. Only `getPayoutStatus` remains in that class, and it reads real server documents. |
 | REM-034 | CRITICAL | R10 | Implement real SOS dispatch | REM-002; REM-011 | VERIFICATION_PENDING |
 | REM-035 | CRITICAL | R10 | Add server push and escalation | REM-034; REM-023 | VERIFICATION_PENDING |
 | REM-041 | CRITICAL | R09 | Rewrite account erasure server-side | REM-022; REM-024 | DONE |
