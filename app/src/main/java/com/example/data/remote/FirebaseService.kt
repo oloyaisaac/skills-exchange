@@ -2349,7 +2349,11 @@ class FirebaseService(private val context: Context? = null) {
             MaterialAdvanceResult.Pending(
                 amountUgx = amount,
                 message = message
-                    ?: "Material advance of UGX $amount is pending. Upload the hardware receipt within 60 minutes to release the funds."
+                    // No receipt deadline: the capture step does not exist yet (see the server's
+                    // own note). A fallback that invents a 60-minute countdown on an upload the
+                    // worker cannot perform is the same class of defect as the fabricated
+                    // "receipt upload verified" line this whole fix removed.
+                    ?: "Material advance of UGX $amount is pending."
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -2366,6 +2370,23 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
+    /**
+     * REM-027: an admin's dispute decision, including a refund.
+     *
+     * What this replaced: `return false` for any `REFUND_FULL`/`REFUND_PARTIAL` resolution, taken
+     * before the callable was ever reached. The comment said "older servers may initiate a refund
+     * after resolving the dispute; do not send it" -- but the effect was that an operator could not
+     * record a refund decision at all, and the screen told them "Server may be unavailable", which
+     * was a false diagnosis of a deliberate client-side block.
+     *
+     * The server is the right place for this gate and it has one: `resolveDispute` calls
+     * `requireRefundsEnabled()` before touching a refund, and `performEscrowRefund` calls it again.
+     * `REFUNDS_ENABLED` is `false` today, so an admin asking for a refund now gets the server's own
+     * "Refunds are temporarily unavailable pending payment safety review" instead of a silent false.
+     *
+     * `resolveDispute` is admin-only server-side (`isAdmin(context)`), so this wrapper has never been
+     * reachable by a resident; the guard was not protecting a user from themselves.
+     */
     suspend fun resolveDispute(
         disputeId: String,
         resolution: String,
@@ -2373,8 +2394,6 @@ class FirebaseService(private val context: Context? = null) {
         resolutionAmount: Double?,
         adminNotes: String?
     ): Boolean {
-        // Older servers may initiate a refund after resolving the dispute; do not send it.
-        if (resolutionType?.trim()?.uppercase() in setOf("REFUND_FULL", "REFUND_PARTIAL")) return false
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions

@@ -5068,7 +5068,11 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
       userId: decision.workerUid,
       type: "PAYOUT_PENDING",
       jobId,
-      message: `A material advance of UGX ${advanceAmount} has been initiated. Please upload the hardware receipt within 60 minutes so the payout can be completed.`,
+      // The receipt-capture step this message used to describe does not exist yet: there is no
+      // receipt writer, no capture UI, and nothing that moves `materialAdvances/{jobId}` out of
+      // PENDING. Asking the worker for an upload they cannot perform is a promise the system does
+      // not keep, so the message states only what is true -- an advance was initiated.
+      message: `A material advance of UGX ${advanceAmount} has been initiated and is pending.`,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       read: false,
     });
@@ -5085,7 +5089,7 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
       payoutRef,
       advanceAmount,
       receiptCaptureDeadlineMs: Date.now() + 60 * 60 * 1000,
-      message: `Material advance of UGX ${advanceAmount} is pending. Upload the hardware receipt within 60 minutes to release the funds.`,
+      message: `Material advance of UGX ${advanceAmount} is pending.`,
     };
   }
 );

@@ -686,8 +686,14 @@ fun EscrowAndProofSheet(
                                     // id ("img_receipt_hardware_store") into the local row. A disbursed
                                     // advance is now a server-reported fact, and the receipt is
                                     // explicitly pending until the worker actually uploads one.
-                                    text = if (job.materialAdvanceStatus == "DISBURSED") "✅ 50% Advance Disbursed (${CurrencyRegion.format(job.materialAdvanceAmount, activeRegion)}). Receipt photo pending."
-                                    else if (job.materialAdvanceRequested) "⏳ 50% Advance Requested (${CurrencyRegion.format(job.materialAdvanceAmount, activeRegion)}). Receipt upload required in 60m."
+                                    // 2026-11-24 audit: the "Receipt upload required in 60m" line promised a
+                                // capture step that does not exist. The server records the advance
+                                // `PENDING` and nothing moves it out -- there is no receipt writer, no
+                                // capture UI, and no settlement callable. Telling the worker a deadline
+                                // is running on an upload they cannot perform is the same defect class
+                                // as the fabricated "✅ Receipt upload verified" this line replaced.
+                                text = if (job.materialAdvanceStatus == "DISBURSED") "✅ 50% Advance Disbursed (${CurrencyRegion.format(job.materialAdvanceAmount, activeRegion)})."
+                                    else if (job.materialAdvanceRequested) "⏳ 50% Advance Requested (${CurrencyRegion.format(job.materialAdvanceAmount, activeRegion)}). Awaiting the payout service."
                                     else "Worker can request up to 50% parts advance (${CurrencyRegion.format(maxAdvance, activeRegion)}) from escrow before labor.",
                                     fontSize = 10.sp,
                                     color = Slate600

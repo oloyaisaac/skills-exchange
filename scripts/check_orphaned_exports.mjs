@@ -259,6 +259,97 @@ function referencesIn(text, name) {
   return count;
 }
 
+/**
+ * Module-level reachability, added after the 2026-11-24 audit.
+ *
+ * The curated register above catches a *helper* that is exported, tested and uncalled. It cannot catch
+ * a whole *module* in that position, because the register names functions, not files -- and three
+ * modules were sitting there in exactly that state:
+ *
+ *   functions/src/cancellation.ts      the cancellation cost policy, cases A-G
+ *   functions/src/disputeWorkflow.ts   the dispute lifecycle
+ *   functions/src/jobAgreement.ts      the job agreement and amendment rules
+ *
+ * Each had a passing test file. None was imported by `index.ts` or by anything else, so no callable,
+ * trigger or sweep reached them: the cancellation policy could not be used to cancel anything. That is
+ * the same defect the register exists for, one level up, and it went unnoticed because the register is
+ * curated and nobody had added these.
+ *
+ * Unlike the register, this scan is safe to run over everything: a file either appears in some other
+ * module's import list or it does not. The usual false-positive sources do not apply -- type-only
+ * modules and test fixtures are excluded below, and `index.ts` is the entry point that nothing imports.
+ */
+function moduleReachabilityProblems(files) {
+  const importers = new Map();
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    for (const match of text.matchAll(/from\s+["'](\.[^"']+)["']/g)) {
+      const target = resolveImport(file, match[1]);
+      if (!target) continue;
+      if (!importers.has(target)) importers.set(target, new Set());
+      importers.get(target).add(file);
+    }
+  }
+
+  const problems = [];
+  for (const file of files) {
+    const base = relative(FUNCTIONS_SRC, file).split(sep).join("/");
+    // The entry point itself is never imported; every callable and trigger starts there.
+    if (base === "index.ts") continue;
+    // Type-only modules contribute nothing at runtime, so "unreachable" is not a defect.
+    if (/\.d\.ts$/.test(base)) continue;
+    const own = importers.get(file);
+    if (own && own.size > 0) continue;
+    // Known-unwired modules are listed rather than silently skipped, so the set is visible, counts
+    // down over time, and a NEW orphan cannot be added without editing this list on purpose.
+    if (KNOWN_UNWIRED_MODULES.includes(base)) continue;
+    problems.push(
+      `${base}: no module imports it, so nothing it exports can ever run. ` +
+        "Either wire it into index.ts (or into a module that is wired), delete it and its test, " +
+        "or -- if it is a known gap -- add it to KNOWN_UNWIRED_MODULES with the reason."
+    );
+  }
+  return problems;
+}
+
+/**
+ * Modules that are known to be unreachable today, and the reason each is still here.
+ *
+ * This list is the honest form of "17 server modules can never run" (REMAINING_TASKS.md, 2026-11-24).
+ * They are not skipped because they are acceptable; they are skipped because deleting a tested policy
+ * module is a product decision and wiring one is a callable design, and neither belongs in an audit
+ * pass. What this list guarantees is that the number can only go **down**: removing an entry without
+ * wiring the module turns CI red, and adding a new orphan requires naming it here.
+ */
+const KNOWN_UNWIRED_MODULES = [
+  "adminRoles.ts",
+  "cancellation.ts",
+  "commission.ts",
+  "consentLedger.ts",
+  "dataRights.ts",
+  "disputeRetention.ts",
+  "disputeWorkflow.ts",
+  "enforcement.ts",
+  "incidentReporting.ts",
+  "jobAgreement.ts",
+  "locationPrivacy.ts",
+  "matching/discovery.ts",
+  "matching/eligibility.ts",
+  "reconciliation.ts",
+  "reviewModeration.ts",
+  "sensitiveAccess.ts",
+  "workerDeductedQuote.ts",
+];
+
+/** Resolve a relative import specifier to an absolute .ts path, trying the extensionless forms. */
+function resolveImport(fromFile, specifier) {
+  const target = join(fromFile, "..", specifier);
+  for (const candidate of [target, `${target}.ts`, join(target, "index.ts")]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+  }
+  return null;
+}
+
 function check() {
   const problems = [];
   const files = productionSources(FUNCTIONS_SRC);
@@ -314,6 +405,7 @@ function check() {
     }
   }
 
+  problems.push(...moduleReachabilityProblems(files));
   return problems;
 }
 

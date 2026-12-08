@@ -568,7 +568,9 @@ fun JobPipelineCard(
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                "The secured cancellation checks ownership and job state before anything changes.",
+                                "Cancelling closes this job on your device. It does not contact the server, so " +
+                                    "it does not move money: if you have already paid into escrow, that payment " +
+                                    "is NOT refunded here. A refund needs an operator to review the case.",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

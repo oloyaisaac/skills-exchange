@@ -331,3 +331,79 @@ Pinned by `NoLocalPrivilegeGrantTest` (source-level, 2 cases): it fails if a loc
 
 **Lesson for the tracker:** "zero callers" is not the same as "harmless". A dead writer of a privileged
 field should be deleted, not left in place because nothing calls it yet.
+
+## Audit note, 2026-11-24 (second pass) — 17 server modules can never run
+
+`scripts/check_orphaned_exports.mjs` checks a curated register of *helpers* that are exported, tested and
+never called. It cannot see a whole *module* in that position, because the register names functions, not
+files. Scanning imports directly found **17 modules under `functions/src/` that no other module imports**,
+so no callable, trigger or sweep can reach anything they export:
+
+```
+adminRoles.ts          commission.ts        consentLedger.ts     dataRights.ts
+disputeRetention.ts    disputeWorkflow.ts   enforcement.ts       incidentReporting.ts
+jobAgreement.ts        locationPrivacy.ts   matching/discovery.ts
+matching/eligibility.ts  reconciliation.ts  reviewModeration.ts  sensitiveAccess.ts
+workerDeductedQuote.ts cancellation.ts
+```
+
+There are no dynamic imports and no barrel file in `functions/src`, so this is a true reachability
+result, not a scanner artefact. Each module has a passing test file — which is exactly why the gap
+survived: `npm test` is green, the code is reviewed and tested, and none of it has ever executed in
+production.
+
+Most are PHASE 1–8 policy modules written against the brief and never given a callable surface. Three
+matter immediately and are tracked separately:
+
+| Module | Consequence of being unwired |
+|---|---|
+| `cancellation.ts` | There is **no server-side job cancellation**, and no cancellation cost is ever computed. The client's cancel writes to Room only (see below). |
+| `disputeWorkflow.ts` | No dispute state machine, response deadline or appeal step. `resolveDispute` is a single admin callable with its own inline logic. |
+| `jobAgreement.ts` | No agreement or amendment record, so a price change overwrites rather than amends. |
+
+**What was added:** `check_orphaned_exports.mjs` now also scans module reachability, so this class cannot
+grow silently. It is a blocking CI step, so CI is **red on these 17** until each is either wired or
+deleted. That is intentional: a green suite over unreachable code is the failure mode being fixed.
+
+**Client complement, fixed in the same pass:** the Cancel Job dialog told the resident *"The secured
+cancellation checks ownership and job state before anything changes"* while making no server call. It now
+states that cancelling closes the job on the device only, does not move money, and that an escrow payment
+needs an operator to review a refund. A resident who had paid into escrow and cancelled was previously
+told nothing at all about their money.
+
+## Audit note, 2026-11-24 (third pass) — the materials advance has no settlement path
+
+PAY-004 stopped the client from *fabricating* a disbursement. What remains is that nothing can produce a
+real one either. Traced end to end:
+
+| Stage | State |
+|---|---|
+| Resident approves | calls `createMoMoMaterialAdvance` — correct since PAY-004 |
+| Server records | writes `materialAdvances/{jobId}` with `status: "PENDING"`, then updates it back to `PENDING` with a `payoutRef` |
+| **Settlement** | **does not exist.** `materialAdvances` is written in exactly one place (`index.ts:4987`) and read in none. No callable, trigger or sweep moves a document out of `PENDING`. |
+| **Receipt capture** | **does not exist.** No server writer, no client upload UI, no storage rule for an advance receipt. |
+| Client display | `DISBURSED` is unreachable — no code path writes it, locally or server-side |
+
+So a `materialAdvances/{jobId}` document is permanently `PENDING`, and the `ADVANCE-{jobId}` payout that
+`initiatePayout` would create never runs in the first place: `requireOutboundPayoutsEnabled()` throws
+`failed-precondition` before it (`OUTBOUND_PAYOUTS_ENABLED = false`).
+
+**Copy corrected in this pass.** Four places told the worker a receipt upload was mandatory within 60
+minutes, or that one was "required", when no upload path exists:
+
+| Location | Was | Now |
+|---|---|---|
+| `EscrowAndProofSheet.kt:690` | "Receipt upload required in 60m" | "Awaiting the payout service." |
+| `index.ts` notification | "Please upload the hardware receipt within 60 minutes" | "has been initiated and is pending." |
+| `index.ts` callable response | "Upload the hardware receipt within 60 minutes to release the funds." | "is pending." |
+| `SkillsExchangeRepository.kt:1016` chat | "Mandatory receipt photo upload required within 60 mins." | no deadline claimed |
+| `FirebaseService.kt:2352` fallback | same 60-minute instruction | "is pending." |
+
+This is the same defect class as PAY-004 itself: the system told a worker to do something it had no way to
+accept, in a flow where they had just been told money was moving. A deadline on an impossible action is
+not neutral — it converts "nothing has happened yet" into "you are now late".
+
+**What is genuinely left for PAY-004:** a receipt-capture screen, a storage rule and writer for the
+receipt, and a settlement callable that moves `PENDING` to `DISBURSED` (or `FAILED`) from the provider's
+verdict. Only after those exist is `MaterialAdvanceResult.Disbursed` reachable, and only then should the
+sheet show it.

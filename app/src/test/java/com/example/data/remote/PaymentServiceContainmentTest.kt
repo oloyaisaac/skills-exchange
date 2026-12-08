@@ -40,8 +40,15 @@ class PaymentServiceContainmentTest {
                 message.contains("was paid", ignoreCase = true)
         )
 
-        for (kind in listOf("REFUND_FULL", "REFUND_PARTIAL", " refund_full ")) {
-            assertFalse(service.resolveDispute("dispute-1", "resolved", kind, 5000.0, null))
+        // REM-027: this used to assert a client-side `return false` for any refund resolution. That
+        // guard blocked an admin from recording a refund decision and reported it as "server may be
+        // unavailable" -- a false diagnosis. The gate belongs to the server (`requireRefundsEnabled`),
+        // so with no backend every kind now fails for the same honest reason: it could not ask.
+        for (kind in listOf("REFUND_FULL", "REFUND_PARTIAL", " refund_full ", null)) {
+            assertFalse(
+                "an unreachable server must never report a resolved dispute ($kind)",
+                service.resolveDispute("dispute-1", "resolved", kind, 5000.0, null)
+            )
         }
     }
 

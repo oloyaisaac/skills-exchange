@@ -1013,7 +1013,11 @@ class SkillsExchangeRepository(
                 jobId = jobId,
                 senderName = "Worker Alert",
                 isFromUser = false,
-                message = "🛒 Early Parts Advance Requested: Worker requested 50% parts advance (${CurrencyRegion.format(amount)}) from escrow to buy hardware. Mandatory receipt photo upload required within 60 mins.",
+                // No receipt deadline here either. The capture step does not exist, so promising a
+                // mandatory 60-minute upload to a worker who has no way to perform it is a false
+                // instruction -- the same defect class as the fabricated receipt this path used to
+                // write.
+                message = "🛒 Early Parts Advance Requested: Worker requested 50% parts advance (${CurrencyRegion.format(amount)}) from escrow to buy hardware.",
                 timestampText = "Just now",
                 isSystemNotification = false
             )
