@@ -48,6 +48,16 @@ export interface DispatchConfig {
   maxWorkersPerJob: number;
   /** Hard stop on total dispatch duration, so a job cannot be dispatched forever. */
   maxTotalDurationMs: number;
+  /**
+   * MSG-024: the batch economics the response-rate gate and the SMS group size come from.
+   *
+   * `nextDispatchStep` has taken an optional `batchPolicy` since the migration, but no production
+   * caller ever supplied one, and `batchPolicyFromEnv` -- which reads `SMS_PUSH_GROUP_SIZE`,
+   * `SMS_SMS_GROUP_SIZE`, `SMS_MAX_RADIUS_KM` -- had no caller at all. So every dispatch ran on
+   * `DEFAULT_BATCH_POLICY` and three documented knobs did nothing. Carrying the policy on the config
+   * that the runner already threads through is what makes the knob and its reader the same object.
+   */
+  batchPolicy?: BatchPolicy;
 }
 
 export const DEFAULT_DISPATCH_CONFIG: DispatchConfig = {
@@ -379,6 +389,10 @@ export function nextDispatchStep(input: {
 
   const pool = candidatesByRadius.get(radiusKm) ?? [];
   const remainingBudget = config.maxWorkersPerJob - alreadyContacted;
+  // MSG-024: the group size stays `DISPATCH_CANDIDATES_PER_GROUP`. `BatchPolicy.smsGroupSize`
+  // defaults to 10 against that knob's 3, so letting the policy win would silently triple the
+  // billable messages per group on every existing deployment -- a cost regression dressed as a
+  // wiring fix. One name owns the group size, exactly as MSG-019 settled the ladder.
   const candidateUids = pool.slice(0, Math.min(config.candidatesPerGroup, remainingBudget));
   if (candidateUids.length === 0) {
     return {

@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 
 import { runDispatchTick, resolveCentre, markAttemptFilled, stateFromAttempts } from "../lib/matching/dispatchRunner.js";
 import { DEFAULT_DISPATCH_CONFIG } from "../lib/matching/dispatch.js";
+import { resolveBatchPolicy } from "../lib/messaging/batching.js";
 import { serializeAttempt, deserializeDispatchState } from "../lib/matching/persistence.js";
 import { startAttempt } from "../lib/matching/dispatch.js";
 
@@ -489,4 +490,65 @@ test("expiring a group sends no closing notice to workers who were never contact
 
   const notice = second.expiredNotices[0];
   assert.ok(!notice.candidateUids.includes("w4"), "w4 is in the next group, not the lapsed one");
+});
+
+
+test("one knob owns the group size, and a policy default cannot silently raise it", async () => {
+  // MSG-024: `smsGroupSize` defaults to 10 against `DISPATCH_CANDIDATES_PER_GROUP`'s 3. Letting the
+  // policy size the group would triple the billable messages per group on every existing deployment
+  // the moment the policy was wired -- a cost regression disguised as a wiring fix. The knob is
+  // `DISPATCH_CANDIDATES_PER_GROUP`; the policy's copy must not override it.
+  const candidates = [worker("w1"), worker("w2"), worker("w3"), worker("w4"), worker("w5")];
+
+  const shipped = makePorts({ candidates });
+  await runDispatchTick("job_1", shipped.ports, { now: NOW });
+  assert.equal(shipped.saved[0].candidateUids.length, 3, "the shipped default is three per group");
+
+  const policyRaised = makePorts({ candidates });
+  await runDispatchTick("job_1", policyRaised.ports, {
+    now: NOW,
+    config: { ...DEFAULT_DISPATCH_CONFIG, batchPolicy: resolveBatchPolicy({ smsGroupSize: 5 }) },
+  });
+  assert.equal(
+    policyRaised.saved[0].candidateUids.length,
+    3,
+    "raising the policy copy alone must not change how many people are billed"
+  );
+
+  // The knob that does own it still works.
+  const configRaised = makePorts({ candidates });
+  await runDispatchTick("job_1", configRaised.ports, {
+    now: NOW,
+    config: { ...DEFAULT_DISPATCH_CONFIG, candidatesPerGroup: 5 },
+  });
+  assert.equal(configRaised.saved[0].candidateUids.length, 5);
+});
+
+test("the ladder gate reads the injected policy, not a hardcoded default", async () => {
+  // `nextDispatchStep` takes an optional `batchPolicy` and falls back to `DEFAULT_BATCH_POLICY` when
+  // it is absent -- and the runner never passed one, so `batchPolicyFromEnv` had no caller and its
+  // three documented knobs did nothing. One rung per radius forces the runner to consider widening;
+  // a `maxRadiusKm` below the next rung must then stop it, where the shipped 25 km would widen.
+  const candidates = [worker("w1"), worker("w2"), worker("w3"), worker("w4")];
+  const first = makePorts({ candidates });
+  await runDispatchTick("job_1", first.ports, { now: NOW });
+
+  const afterDeadline = NOW + DEFAULT_DISPATCH_CONFIG.acceptanceWindowMs + 1000;
+  const oneRung = { ...DEFAULT_DISPATCH_CONFIG, maxAttemptsPerRadius: 1 };
+
+  const capped = makePorts({ candidates, documents: first.saved });
+  const stopped = await runDispatchTick("job_1", capped.ports, {
+    now: afterDeadline,
+    config: { ...oneRung, batchPolicy: resolveBatchPolicy({ maxRadiusKm: 3.5 }) },
+  });
+  assert.equal(stopped.action, "STOPPED", "a cap below the next rung closes the ladder");
+  assert.match(stopped.reason, /radius_exhausted/);
+
+  // The same world with the shipped 25 km cap widens, which proves the policy is what decided it.
+  const shipped = makePorts({ candidates, documents: first.saved });
+  const widened = await runDispatchTick("job_1", shipped.ports, {
+    now: afterDeadline,
+    config: { ...oneRung, batchPolicy: resolveBatchPolicy({}) },
+  });
+  assert.equal(widened.action, "DISPATCHED");
 });

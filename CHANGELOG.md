@@ -1,5 +1,35 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-024] The dispatch knobs were documented, exported, and read by nothing
+
+`batchPolicyFromEnv` parses `SMS_PUSH_GROUP_SIZE`, `SMS_SMS_GROUP_SIZE`, `SMS_MAX_RADIUS_KM` and
+`SMS_MAX_WORKERS_PER_JOB`, validates them, and falls back safely. `docs/ops/DISPATCH_KNOBS.md` gives it
+its own section and lists what each variable does. **No code called it.** `nextDispatchStep` has taken
+an optional `batchPolicy` since the migration; the runner never passed one, so every dispatch in
+production ran on `DEFAULT_BATCH_POLICY`.
+
+This is MSG-019 a second time, found the same way — by asking which exports have no caller. The
+difference is what it hid: MSG-019's ceiling was at least also read by `dispatchConfigFromEnv`. Here
+nothing read the policy at all, so `SMS_MAX_RADIUS_KM` and the response-rate gate were constants with
+an environment variable's name on them.
+
+**Fixed** by carrying the policy on `DispatchConfig`, which the sweep already builds and the runner
+already threads through, and by calling `batchPolicyFromEnv` from `dispatchConfigFromEnv`. The runner
+now passes it to `nextDispatchStep`, so `SMS_MAX_RADIUS_KM` and the response-rate floor bind.
+
+**Deliberately not wired: `smsGroupSize` and `pushGroupSize`.** The obvious next step was to let the
+policy size the group. It defaults to `smsGroupSize: 10` against `DISPATCH_CANDIDATES_PER_GROUP`'s 3,
+so wiring it would have tripled the billable messages per group on every existing deployment the moment
+this shipped — a cost regression dressed as a correctness fix, on a pay-per-message channel. One knob
+owns the group size; the doc now says which, and says why the other two are parsed rather than obeyed.
+
+Proven by two runner tests that fail when the policy pass-through is removed: a `maxRadiusKm` below the
+next rung stops the ladder where the shipped 25 km widens, and the same world with the shipped policy
+still widens. `batchPolicyFromEnv` registered with `check_orphaned_exports` (19 -> 20).
+
+Counts: 1317 unit (1232 pure-core + 85 callables), A 97.36/90.36/97.60, B 33.52 %, D 73.70 %,
+`index.js` 7,371 of 20,303 (36.3 %).
+
 ### [2026-11-24] [MSG-023] A timed-out alert could be sent twice, by two different providers
 
 `fallbackPermitted` is the function whose own docstring promises "**The modern attempt succeeded. Never

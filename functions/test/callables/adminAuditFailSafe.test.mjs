@@ -376,9 +376,11 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // Re-verified after MSG-022 added `buildClosedNotice`/`planAttemptClosing` to the
   // `matching/opportunity` import block and the `notifyAttemptExpired` port (+1, uniform again; both
   // sit above every audited call site). Equal delta on all five, so no call site was added or moved.
+  // Re-verified after MSG-024 added the `messaging/batching` import (+1, uniform again; the import
+  // block is above every audited call site). Equal delta on all five, so nothing was reordered.
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2817, 3024, 3166, 3595, 3653],
+    [2818, 3025, 3167, 3596, 3654],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 

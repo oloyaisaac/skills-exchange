@@ -341,6 +341,7 @@ import {
   pendingId,
   type PendingSms,
 } from "./messaging/queue";
+import { batchPolicyFromEnv } from "./messaging/batching";
 import {
   REFERENCE_INDEX_COLLECTION,
   buildIssuedReference,
@@ -8430,6 +8431,14 @@ function dispatchConfigFromEnv(): DispatchConfig {
   // existing deployment's setting does not silently stop applying.
   const maxWorkers = maxWorkersPerJobFromEnv(process.env as Record<string, string | undefined>);
   if (maxWorkers !== undefined) overrides.maxWorkersPerJob = maxWorkers;
+  // MSG-024: the batch economics. `batchPolicyFromEnv` was written, documented in
+  // DISPATCH_KNOBS.md, and called by nothing -- so `SMS_MAX_RADIUS_KM` and the response-rate gate
+  // were hardcoded defaults an operator could set and never see take effect. The policy rides on the
+  // config the sweep already threads to the runner, so the knob and its reader are one object.
+  // `smsGroupSize`/`pushGroupSize` stay unwired on purpose: they default to 10/5 against
+  // `DISPATCH_CANDIDATES_PER_GROUP`'s 3, and letting them size a group would triple the billable
+  // messages per group on every existing deployment. `DISPATCH_CANDIDATES_PER_GROUP` owns that.
+  overrides.batchPolicy = batchPolicyFromEnv(process.env as Record<string, string | undefined>);
   // Validate here, once, rather than letting a descending ladder or a zero group size reach the
   // dispatcher: those fail as "no workers found", which is indistinguishable from a quiet city and
   // would be debugged for days.

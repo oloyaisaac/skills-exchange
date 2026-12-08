@@ -250,7 +250,16 @@ export async function runDispatchTick(
     }
   }
 
-  const step = nextDispatchStep({ state, config, now, candidatesByRadius });
+  // MSG-024: pass the policy, not just the ceiling. `nextDispatchStep` falls back to
+  // `DEFAULT_BATCH_POLICY` when this is absent, which is exactly how three documented knobs came to
+  // do nothing: the reader existed and the caller never supplied its input.
+  const step = nextDispatchStep({
+    state,
+    config,
+    now,
+    candidatesByRadius,
+    ...(config.batchPolicy ? { batchPolicy: config.batchPolicy } : {}),
+  });
 
   if (step.action === "WAIT") {
     return { jobId, action: "WAITED", reason: step.reason };

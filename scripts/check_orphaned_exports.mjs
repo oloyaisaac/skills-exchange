@@ -161,6 +161,14 @@ const REGISTER = [
     definedIn: "functions/src/matching/opportunity.ts",
     why: "the closing push is hand-written at the call site instead, and the tested wording drifts from the sent one",
   },
+  {
+    // MSG-024: documented in docs/ops/DISPATCH_KNOBS.md as the reader for SMS_MAX_RADIUS_KM and the
+    // response-rate gate, with no caller anywhere in src/. An operator could set the knob, deploy, and
+    // watch the dispatcher run on defaults -- the MSG-019 defect in a second place.
+    name: "batchPolicyFromEnv",
+    definedIn: "functions/src/messaging/batching.ts",
+    why: "SMS_MAX_RADIUS_KM and the response-rate floor go back to being settings that nothing reads while DISPATCH_KNOBS.md says they work",
+  },
 ];
 
 const SOURCE_EXTENSIONS = [".ts", ".mts", ".cts"];
