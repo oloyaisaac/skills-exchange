@@ -540,6 +540,11 @@ jobs:
       - run: node scripts/check_story_coverage.mjs
       - run: node scripts/check_onboarding_docs.mjs --selftest
       - run: node scripts/check_onboarding_docs.mjs
+      # MSG-017: a committed conflict marker is never content. Six blocks reached a pushed commit in
+      # `TEST_STRATEGY.md` and every documentation guard stayed green, because each one matches its
+      # claim in the first of the two duplicated halves.
+      - run: node scripts/check_unresolved_conflicts.mjs --selftest
+      - run: node scripts/check_unresolved_conflicts.mjs
       # R04/VC-06: money has one representation per role, read from the exported Room schema.
       - run: node scripts/check_money_representation.mjs --selftest
       - run: node scripts/check_money_representation.mjs

@@ -1,5 +1,34 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] A guard for the defect I committed twice: six conflict markers that every check passed
+
+`docs/qa/TEST_STRATEGY.md` reached a pushed commit carrying **six unresolved merge-conflict blocks**.
+Nothing went red. The documentation job passes because the file is still valid Markdown; the two guards
+that parse it (`check_suite_counts`, `report_coverage_transparency --check-docs`) each match their claim
+with a regex that finds it in the **first** of the two duplicated halves and never looks at the second.
+The conflict had duplicated near-identical rows, so even the numbers inside it were half right — a
+reviewer skimming the diff sees the figures they expect. This is the same class of defect as MSG-015:
+a check that reads one of two tripwires cannot be right about the pair.
+
+**Fixed.** The six blocks are resolved by measurement, not by picking a side. Both halves were stale:
+they said 1,188/1,191 pure-core tests and 1,273/1,276 in the pin, while the tree holds **1,212** and CI
+pins **1,297**. The same editing pass corrected the figures the conflict exposed as wrong in the
+*unconflicted* text too — the callable suite is **85** tests everywhere (the table said 19), the rules
+job pins **135 tests / 125 pass** (the table said 134), and the §3 coverage table is regenerated from
+this tree: A **97.36 %** / B **33.72 %** on `index.js` / D **73.81 %**, over 1,297 tests, on 75 of 79
+compiled modules (not 51 of 55).
+
+**New guard.** `scripts/check_unresolved_conflicts.mjs` fails the build on a committed marker, with
+`--selftest`. It proves three exclusions so it cannot fire on prose: indented markers are samples, a
+fenced block is documentation, and a Setext H1 underline (exactly seven `=` at column 0) is only a
+separator when it sits between a `<<<<<<<` and its `>>>>>>>`. Proved against the real defect, not just
+fixtures: run over `20d3558:docs/qa/TEST_STRATEGY.md` it reports 12 problems in exactly the six blocks,
+and it is green on the fixed tree.
+
+**One unexpected helper.** `check_onboarding_docs.mjs` caught the new file immediately — it derives the
+guard count from `scripts/*.mjs` rather than trusting the document, and refused the stale "87 guards
+(69 with `--selftest`)". The count is now 88/70 in `TEST_STRATEGY.md` and `audit/REVIEW_INDEX.md`.
+
 ### [2026-11-24] [MSG-017] The SMS fallback could never fire: the one function that used it mounted no secret
 
 `sweepDispatchWindows` is the **only** caller of `dispatchPorts()`, whose `notifyCandidates` sends the job
