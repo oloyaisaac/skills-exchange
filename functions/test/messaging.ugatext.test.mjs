@@ -314,6 +314,30 @@ test("an invalid phone number is permanent but only fails that recipient", () =>
   assert.equal(isBatchFatal("INVALID_NUMBER"), false);
 });
 
+/**
+ * MSG-021: HTTP 422 carries two different meanings and they must not collapse.
+ *
+ * `docs.ugatext.com/errors` lists both `INVALID_PHONE_NUMBER` and
+ * `NUMBER_SUPPRESSED_ON_OPT_OUT_LIST` under 422. The classifier used to key on the status alone, so a
+ * recipient who had replied STOP was recorded as a broken phone number -- the audit trail then blames
+ * the contact data for a decision the person made, and any retry offered for "bad numbers" would text
+ * someone who asked us to stop.
+ */
+test("a 422 that means the recipient opted out is SUPPRESSED, not a bad number", () => {
+  assert.equal(classifyFailure(422, "NUMBER_SUPPRESSED_ON_OPT_OUT_LIST"), "SUPPRESSED");
+  // Still correctly a number problem when that is what it says.
+  assert.equal(classifyFailure(422, "INVALID_PHONE_NUMBER"), "INVALID_NUMBER");
+  // A bare 422 with no code falls back to the number reading rather than inventing a suppression.
+  assert.equal(classifyFailure(422, ""), "INVALID_NUMBER");
+});
+
+test("a suppressed recipient is never retried and never failed over to another provider", async () => {
+  const { NO_FALLBACK_KINDS } = await import("../lib/messaging/alertRouting.js");
+  assert.equal(isTransient("SUPPRESSED"), false, "an opt-out is not a transient fault");
+  assert.equal(isBatchFatal("SUPPRESSED"), false, "one opt-out must not stop the group");
+  assert.equal(NO_FALLBACK_KINDS.has("SUPPRESSED"), true, "texting them from the other provider is the worst answer to STOP");
+});
+
 test("an unapproved sender ID is permanent and batch-fatal", () => {
   assert.equal(classifyFailure(403, "SENDER_ID_NOT_APPROVED"), "INVALID_SENDER");
   assert.equal(isBatchFatal("INVALID_SENDER"), true);

@@ -1,5 +1,28 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-021] A recipient who texted STOP was recorded as a broken phone number
+
+The provider's error table lists **two** codes under HTTP 422:
+`INVALID_PHONE_NUMBER` and `NUMBER_SUPPRESSED_ON_OPT_OUT_LIST`. `classifyFailure` keyed on the status
+code alone — `if (… || httpStatus === 422) return "INVALID_NUMBER"` — so every suppression was recorded
+as a bad number.
+
+The consequence is not cosmetic. An operator reading the delivery funnel sees "these numbers are
+unreachable" and fixes contact data that is correct; the person on the other end had simply exercised a
+right, and the platform filed it as a defect in them. Worse, any future retry policy offered for "bad
+numbers" would text someone who had asked us to stop.
+
+**Fixed** with a distinct `SUPPRESSED` kind, checked *before* the bare status so the specific code wins.
+It is not transient (never retried), not batch-fatal (one opt-out must not stop the group), and it is in
+`NO_FALLBACK_KINDS` — failing over to the legacy provider would text them from a different number,
+which is the worst possible response to a STOP. `failureDropReason` maps it to the existing `opted_out`
+queue reason rather than `transient_failure`, so the row says "no consent" instead of "the pipe was
+down".
+
+The three new tests fail on the old classifier for the opt-out case — replayed and confirmed, not
+assumed. Found while checking the inbound-field names against the provider's compliance page, which is
+also where the two-meanings-of-422 fact came from.
+
 ### [2026-11-24] [MSG-020] The SOS alert mounted the wrong provider's secret — and the guard built to catch exactly that said green
 
 MSG-017 fixed `sweepDispatchWindows`, which reached the SMS fallback while mounting no secrets at all. I

@@ -11,8 +11,8 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1221** | local + CI; the `npm test` suite pins 1306 including the 85 callables | yes |
-| Backend coverage floor | same 78 pure-core files | `npm run test:coverage` | **1221** | CI, same job; thresholds 90/80/90 | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1224** | local + CI; the `npm test` suite pins 1309 including the 85 callables | yes |
+| Backend coverage floor | same 78 pure-core files | `npm run test:coverage` | **1224** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (guarantor reuse, review queue, safety metrics) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **85** | local + CI; count pinned to 85 | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **98** | CI (`Backend handler tests`), count pinned to 98 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **135** (125 executed, 10 gated) | CI (`Firestore rules tests`), count pinned to 135 tests / 125 pass in CI | yes |
@@ -50,9 +50,9 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (1306 = 1221 pure-core + 85 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (1309 = 1224 pure-core + 85 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (1221 pure-core tests only), and `npm run test:callables` (85, pinned) as its own gate.
+   (1224 pure-core tests only), and `npm run test:callables` (85, pinned) as its own gate.
 2. `functions-handlers`: the 98 handler tests on the Firestore emulator; the step asserts
    `# pass 98` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: 135 emulator tests (125 executed, 10 gated) asserted `# tests 135`, `# pass 125` and
@@ -85,17 +85,17 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
-| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 1221 | **97.35 %** | 90.38 % | 97.60 % | **yes, 90/80/90** |
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 1224 | **97.35 %** | 90.39 % | 97.60 % | **yes, 90/80/90** |
 | **B** | **Callable suite** — `test/callables/*.test.mjs` | 85 | n/a as a suite; `index.js` alone is 33.73 % | 69.53 % | 30.46 % | count-pinned, not coverage-gated |
 | **C** | **Emulator integration** — `test/*.emulator.mjs` | 98 + 5 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — all suites over `lib/**/*.js` | 1306 | **73.81 %** | 88.72 % | 82.59 % | **no floor; reported only** |
+| **D** | **Whole codebase** — all suites over `lib/**/*.js` | 1309 | **73.83 %** | 88.74 % | 82.59 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. It measures 75 of the 79 compiled
-modules. `lib/index.js` is **not** among them: it is 7,320 of 20,196 compiled lines (**36.2 %** of the
+modules. `lib/index.js` is **not** among them: it is 7,320 of 20,211 compiled lines (**36.2 %** of the
 artifact), it is loaded only by the callable and emulator suites, and on its own it sits at
 **33.73 % lines**. (A line here is a run of characters ended by `\n` plus any final unterminated run —
 `tsc` writes every compiled file without a trailing newline, so `wc -l` undercounts each module by
-one. See `scripts/lib/compiled_lines.mjs`; `report_coverage_transparency.mjs --check-docs` enforces it.) That is why **D is 73.81 %**: the honest whole-codebase figure is 23.6 points below
+one. See `scripts/lib/compiled_lines.mjs`; `report_coverage_transparency.mjs --check-docs` enforces it.) That is why **D is 73.83 %**: the honest whole-codebase figure is 23.6 points below
 the gate. Read A as "the pure cores are 97.35 % covered", never as "the backend is".
 
 The four modules outside A are `index.ts` (entry point), `collectionReservation.ts`,
@@ -174,8 +174,8 @@ follow-up, and it should be raised only against a measured number.
 
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
-2. **`lib/index.js` is the largest unmeasured surface.** It is 7,320 of 20,196 compiled lines
-   (36.2 %) and sits at 33.73 % lines, which is why the whole-codebase figure is 73.81 % against a
+2. **`lib/index.js` is the largest unmeasured surface.** It is 7,320 of 20,211 compiled lines
+   (36.2 %) and sits at 33.73 % lines, which is why the whole-codebase figure is 73.83 % against a
    97.35 % pure-core gate. The 98 handler tests exercise the safety and money callables; of the 51
    `onCall` exports in `index.ts`, roughly 30 are not executed by any automated test. The pure
    decisions behind them are, which is why this is second rather than first.

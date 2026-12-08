@@ -399,6 +399,15 @@ test("an invalid number is the only failure recorded as invalid_number", () => {
   }
 });
 
+test("a provider suppression is recorded as an opt-out, not as a transient failure", () => {
+  // MSG-021: without this the row would say `transient_failure`, which reads as "the pipe was down"
+  // for a person who explicitly asked us to stop.
+  assert.equal(failureDropReason("SUPPRESSED"), "opted_out");
+  const disposition = failureDisposition({ kind: "SUPPRESSED", now: NOW, transientFailures: 0 });
+  assert.equal(disposition.action, "drop", "an opt-out is never retried");
+  assert.equal(disposition.reason, "opted_out");
+});
+
 test("a transient failure is bounded, then dropped with an answerable reason", () => {
   // Still retried one short of the bound...
   const almost = failureDisposition({ kind: "RATE_LIMIT", now: NOW, transientFailures: MAX_TRANSIENT_FAILURES - 1 });

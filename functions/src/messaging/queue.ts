@@ -175,6 +175,10 @@ export function failureDisposition(input: {
  */
 export function failureDropReason(kind: string): DropReason {
   if (kind === "INVALID_NUMBER") return "invalid_number";
+  // MSG-021: the provider refused because the recipient opted out. `opted_out` already exists as a
+  // drop reason and already means exactly this -- an operator must be able to tell "no consent" from
+  // "provider would not take it", so this must not fall through to `transient_failure`.
+  if (kind === "SUPPRESSED") return "opted_out";
   // Any other terminal cause (auth, balance, sender id, not configured, cost refusal, unknown) is
   // recorded as `transient_failure` — the shared vocabulary for "the provider would not take it".
   // The specific kind is preserved on the message document's `failureKind`.

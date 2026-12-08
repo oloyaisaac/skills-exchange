@@ -68,6 +68,9 @@ export const NO_FALLBACK_KINDS: ReadonlySet<SmsErrorKind> = new Set<SmsErrorKind
   // validates less strictly may accept a malformed number and bill for a message nobody receives.
   "INVALID_NUMBER",
   "REJECTED",
+  // MSG-021: the recipient opted out. Failing over to the legacy provider would text someone who
+  // asked us to stop, from a different number -- the worst possible response to a STOP.
+  "SUPPRESSED",
   // MSG-013: the text itself is unfit to send. A second provider would transmit the same client
   // address or the same "you have been selected" promise to the same handset.
   "UNSAFE_CONTENT",
