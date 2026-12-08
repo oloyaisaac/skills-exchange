@@ -6042,7 +6042,7 @@ export const sendPendingSms = functions
       if (outcome.ok) {
         await doc.ref.set({ status: "sent", updatedAt: Date.now() }, { merge: true });
         sent += 1;
-        await incrementMonthSpend(store, Date.now(), outcome.record.cost);
+        await incrementMonthSpend(store, Date.now(), outcome.record.cost, outcome.record.sandbox);
         if (outcome.record.providerMessageId) {
           await indexProviderMessage(store, outcome.record.providerMessageId, pending.messageId);
         }
@@ -8273,7 +8273,7 @@ async function sendJobAlertFallbackSms(input: {
 
     if (outcome.ok) {
       sent += 1;
-      await incrementMonthSpend(store, Date.now(), outcome.record.cost);
+      await incrementMonthSpend(store, Date.now(), outcome.record.cost, outcome.record.sandbox);
       if (outcome.record.providerMessageId) {
         await indexProviderMessage(store, outcome.record.providerMessageId, messageId);
       }

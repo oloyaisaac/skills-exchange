@@ -430,8 +430,18 @@ export async function readSpend(
 export async function incrementMonthSpend(
   store: MessagingStore,
   now: number,
-  amountUgx: number
+  amountUgx: number,
+  sandbox = false
 ): Promise<void> {
+  // MSG-026: `addToDay` has always guarded this (`record.sandbox ? 0 : record.cost`) and there is a
+  // test pinning it. The MONTHLY ledger did not: both send sites passed `record.cost` straight
+  // through. The provider checks `receipt.sandbox || UGATEXT_SANDBOX_NUMBERS.has(to)` and knows the
+  // send is free, but only logs that -- so a sandbox send to a documented free number that reports a
+  // `cost_ugx` counted against `monthlyBudgetUgx`, and `costRefusal` would refuse real job alerts
+  // because a test run had spent a budget nobody spent.
+  //
+  // The daily ledger and the monthly ledger answer the same question and must apply the same rule.
+  if (sandbox) return;
   if (amountUgx <= 0) return;
   await store.increment(`sms_cost_month/${dayKey(now).slice(0, 7)}`, "costUgx", amountUgx);
 }

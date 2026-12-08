@@ -1,5 +1,33 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-026] Two cost ledgers, one rule — and only one of them applied it
+
+The daily ledger has always known that a sandbox send is not real spend:
+`costUgx: base.costUgx + (record.sandbox ? 0 : record.cost)`, with a test pinning it.
+
+The **monthly** ledger did not. `incrementMonthSpend` took only an amount, and both send sites passed
+`outcome.record.cost` straight through. The provider knows the send was free — it checks
+`receipt.sandbox || UGATEXT_SANDBOX_NUMBERS.has(to)` and its comment promises "the cost ledger cannot
+report a sandbox send as revenue" — but it only *logs* the fact. The receipt comes back carrying
+whatever `cost_ugx` the response contained.
+
+The consequence is not cosmetic. `readSpend`'s `monthSpendUgx` is what `costRefusal` compares against
+`monthlyBudgetUgx`. A sandbox send to one of the six documented free numbers that reported a
+`cost_ugx` counted against the real budget, and once enough accumulated, `costRefusal` would refuse
+**live job alerts** with `monthly_budget_exhausted` — a budget nobody spent, stopping messages that
+were supposed to go out. The admin overview would report the inflated figure as fact.
+
+**Fixed** by giving `incrementMonthSpend` the same guard the daily ledger has, and passing
+`outcome.record.sandbox` from both call sites. The two ledgers answer the same question and now apply
+the same rule; there is one place to change it.
+
+Proven by three tests: a sandbox send writes nothing to the month ledger, a live send still
+increments it (the guard must not be so eager that it stops counting real money), and a zero-cost
+live send still writes nothing. The first fails when the guard is removed.
+
+Counts: 1324 unit (1239 pure-core + 85 callables), A 97.40/90.39/97.77, B 33.50 %, D 73.76 %,
+`index.js` 7,377 of 20,349 (36.3 %).
+
 ### [2026-11-24] [MSG-025] A documented delivery-receipt alias was acknowledged and thrown away
 
 `https://docs.ugatext.com/sms/webhooks` says it in one line: **"The `message.*` names are accepted

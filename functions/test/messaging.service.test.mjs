@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { addObservationToDay, addToDay } from "../lib/messaging/deliveryTracking.js";
-import { applyDeliveryObservation } from "../lib/messaging/service.js";
+import { applyDeliveryObservation, incrementMonthSpend } from "../lib/messaging/service.js";
 
 /**
  * `service.ts` is the only module that reads and writes Firestore, and it was the one module with no
@@ -512,4 +512,43 @@ test("the real job-alert message still sends", async () => {
   );
   assert.equal(called, 1, "the approved message must go through");
   assert.equal(outcome.ok, true);
+});
+
+
+// ---------------------------------------------------------------------------------------------
+// MSG-026: two ledgers, one rule -- and they disagreed
+// ---------------------------------------------------------------------------------------------
+//
+// `addToDay` guards sandbox explicitly: `costUgx: base.costUgx + (record.sandbox ? 0 : record.cost)`,
+// pinned by the test above. `readSpend`'s MONTHLY figure did not -- it was passed `record.cost`
+// unconditionally at both send sites. The provider knows a send is free (it checks `receipt.sandbox
+// || UGATEXT_SANDBOX_NUMBERS.has(to)`) but only logs the fact; the receipt comes back with whatever
+// `cost_ugx` the response carried.
+//
+// So a sandbox send to one of the documented free numbers that reports `cost_ugx` counted against
+// `monthlyBudgetUgx`, and `costRefusal` would eventually refuse REAL job alerts because a test run
+// had spent a budget that was never spent.
+
+test("a sandbox send never increments the monthly spend", async () => {
+  const store = memoryStore();
+  await incrementMonthSpend(store, Date.UTC(2026, 10, 24), 25, true);
+
+  const increments = store.writes.filter((w) => w.op === "increment");
+  assert.equal(increments.length, 0, "a sandbox send must not touch the month ledger at all");
+});
+
+test("a live send still increments the monthly spend", async () => {
+  // The guard must not be so eager that it stops counting real money.
+  const store = memoryStore();
+  await incrementMonthSpend(store, Date.UTC(2026, 10, 24), 25, false);
+
+  const increments = store.writes.filter((w) => w.op === "increment");
+  assert.equal(increments.length, 1);
+  assert.equal(store.docs.get("sms_cost_month/2026-11").costUgx, 25);
+});
+
+test("a zero-cost live send writes nothing, as before", async () => {
+  const store = memoryStore();
+  await incrementMonthSpend(store, Date.UTC(2026, 10, 24), 0, false);
+  assert.equal(store.writes.filter((w) => w.op === "increment").length, 0);
 });
