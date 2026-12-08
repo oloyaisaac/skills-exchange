@@ -347,6 +347,17 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     .map((line, index) => ({ line: line.trim(), number: index + 1 }))
     .filter((entry) => entry.line.startsWith("await recordAdminDecision("));
 
+  // Re-verified after MSG-017 (secret mounting fixes and the corrected credential comment), +4 uniform
+  // -- again a comment block above every call site, adding no call site.
+  // Re-verified after the credential-location comment was added above the `defineSecret` declarations
+  // (+20, uniform; it sits above every audited call site and adds no call site).
+  // Re-verified after MSG-016 added `jobAlertMessageId` to the `notificationPolicy` import block
+  // (+1, uniform; the call site it replaced is far below every audited site).
+  // Re-verified after MSG-014 added `isBatchFatal` to the `smsProvider` import block (+1, uniform;
+  // the loop change is far below every call site). Same property as every round before it.
+  // Re-verified after `balanceAlertDecision`/`balanceAlertId` were added to the `messaging/service`
+  // import block (+2, again a uniform shift above every call site; the wallet monitor itself is
+  // defined far below them and added nothing). Same property as every round before it.
   // Re-verified after the UgaText Verify branch was added to `sendOtp` and `verifyOtp` (+40, again a
   // uniform shift). Earlier: twice more. First after `sendSmsAlert` moved onto the provider seam (+95, all inside
   // that function, above the first call site), then after the routing decisions were extracted into
@@ -357,7 +368,7 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // null, which is what the test exists to prove.
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2759, 2966, 3108, 3537, 3595],
+    [2787, 2994, 3136, 3565, 3623],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 

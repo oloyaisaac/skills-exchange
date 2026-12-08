@@ -1,0 +1,364 @@
+#!/usr/bin/env node
+// check_orphaned_exports.mjs — GAP-006
+//
+// ## What this catches
+//
+// A function that is exported, has its own passing unit tests, and is **never called from any
+// production path**. Four defects in the UgaText migration had exactly this shape:
+//
+//   MSG-002/004  a parser documented, exported, tested — and never invoked
+//   MSG-005      a helper called, but the effect it computed was never written
+//   MSG-013      `smsWordingViolations` tested and green, with zero callers on the send path
+//
+// In each case every test passed. A green suite is not evidence that code runs, and the repository's
+// 84 other guards check coverage, counts and freshness — none checked reachability. That gap meant a
+// template edit leaking a client's phone number would have shipped with a perfect build.
+//
+// ## Why this is a curated list rather than a scan of everything
+//
+// A naive "find all exports with no callers" guard produces hundreds of hits for legitimate cases:
+// public API surfaces, type-only exports, functions consumed by another module the scanner cannot see,
+// and test fixtures. A guard that is wrong 200 times is a guard people learn to skip — which is how
+// the real signal gets lost. So this checks an explicit register of **high-consequence** helpers: the
+// ones where being unwired is a silent safety, cost or correctness failure. Adding to the register is
+// cheap and intentional; the check itself is never noisy.
+//
+// ## What counts as "called"
+//
+// A reference to the name in any production source file outside its own declaration — including
+// re-exports and imports, because a helper re-exported through a barrel and then called is genuinely
+// reachable. Tests are not evidence and are excluded, which is the entire point.
+
+import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+
+const ROOT = process.cwd();
+const FUNCTIONS_SRC = join(ROOT, "functions", "src");
+
+/**
+ * The register.
+ *
+ * `why` is the consequence of this being unwired, not a description of what it does — the message
+ * printed on failure should tell the reader why they cannot simply delete the check.
+ */
+const REGISTER = [
+  {
+    name: "smsWordingViolations",
+    definedIn: "functions/src/messaging/notificationPolicy.ts",
+    why:
+      "the SMS body is sent to a real handset without being checked for client PII, a selection " +
+      "promise, or a second billable segment",
+  },
+  {
+    name: "canContact",
+    definedIn: "functions/src/messaging/service.ts",
+    why: "a worker who texted STOP can still be messaged, so the opt-out is not honoured",
+  },
+  {
+    name: "costRefusal",
+    definedIn: "functions/src/messaging/deliveryTracking.ts",
+    why: "spend limits are computed but never enforced before a billable send",
+  },
+  {
+    name: "applyDeliveryObservation",
+    definedIn: "functions/src/messaging/service.ts",
+    why: "delivery receipts are received and never applied, so status never advances to delivered",
+  },
+  {
+    name: "readWalletHealth",
+    definedIn: "functions/src/messaging/service.ts",
+    why: "a dry wallet is never detected, so job alerts fail silently overnight",
+  },
+  {
+    name: "balanceAlertDecision",
+    definedIn: "functions/src/messaging/deliveryTracking.ts",
+    why: "balance alerts are never raised, so an unfunded wallet is only discovered by the failures",
+  },
+  {
+    name: "isStillPending",
+    definedIn: "functions/src/messaging/queue.ts",
+    why: "the pending sweep sends messages that were cancelled, withdrawn or already answered",
+  },
+  {
+    name: "verifyWebhook",
+    definedIn: "functions/src/messaging/webhookSignature.ts",
+    why: "an unsigned request is accepted as a genuine provider callback, so anyone can forge deliveries",
+  },
+  {
+    name: "normaliseUgandanMsisdn",
+    definedIn: "functions/src/messaging/smsProvider.ts",
+    why:
+      "an unvalidated recipient reaches the provider, which bills for a message nobody receives or " +
+      "delivers it to a landline",
+  },
+  {
+    name: "parseSendResponse",
+    definedIn: "functions/src/messaging/ugatextProvider.ts",
+    why:
+      "the provider's reply is never interpreted, so a 2xx with no message id is recorded as a success " +
+      "and the message becomes untrackable",
+  },
+  {
+    name: "notificationKey",
+    definedIn: "functions/src/messaging/notificationPolicy.ts",
+    why:
+      "the suppression key for job+worker+stage is hand-rolled at the call site, so a second format can " +
+      "drift from the one the duplicate check uses",
+  },
+  {
+    name: "jobAlertMessageId",
+    definedIn: "functions/src/messaging/notificationPolicy.ts",
+    why:
+      "the job/worker/stage message id is spelled out at each call site, so the duplicate check and the " +
+      "provider idempotency key can drift apart and a retry bills twice",
+  },
+  {
+    name: "shouldExpand",
+    definedIn: "functions/src/messaging/batching.ts",
+    why:
+      "the dispatch widens its radius even when the previous ring ignored the job, paying for a weaker " +
+      "audience that the response-rate gate would have stopped",
+  },
+  {
+    name: "isBatchFatal",
+    definedIn: "functions/src/messaging/smsProvider.ts",
+    why:
+      "a batch keeps calling a provider that is failing identically for every message, burning the " +
+      "deadline and the API quota on an unapproved sender or a missing credential",
+  },
+  {
+    name: "optOutBlocks",
+    definedIn: "functions/src/messaging/optOut.ts",
+    why: "the consent rule that distinguishes a marketing opt-out from a security code is never applied",
+  },
+];
+
+const SOURCE_EXTENSIONS = [".ts", ".mts", ".cts"];
+const SKIP_DIRS = new Set(["node_modules", "lib", "build", "dist", "coverage", ".git"]);
+
+/** Every non-test production source file under `functions/src`. */
+function productionSources(dir) {
+  const found = [];
+  if (!existsSync(dir)) return found;
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    const stat = statSync(full);
+    if (stat.isDirectory()) {
+      if (!SKIP_DIRS.has(entry)) found.push(...productionSources(full));
+      continue;
+    }
+    if (!SOURCE_EXTENSIONS.some((ext) => entry.endsWith(ext))) continue;
+    // A `.test.` or `.spec.` file inside src is still a test: excluding it is the whole point.
+    if (/\.(test|spec)\./.test(entry)) continue;
+    found.push(full);
+  }
+  return found;
+}
+
+/** Escape a name for use inside a RegExp. */
+function escapeName(name) {
+  return name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Strip comments and string literals so a mention in prose or a message is not mistaken for a call. */
+function stripNonCode(text) {
+  return (
+    text
+      .replace(/\/\*[\s\S]*?\*\//g, " ")
+      .replace(/\/\/[^\n]*/g, " ")
+      // The string regexes are bounded to a single line ON PURPOSE.
+      //
+      // Without `\n` in the negated class, one unbalanced quote anywhere in a file makes the pattern
+      // match from that quote to the next one thousands of lines later, silently deleting everything
+      // in between. That is exactly what happened: `parseSendResponse` is called ten lines below its
+      // own definition, and the call vanished before it could be counted, so a correctly wired helper
+      // was reported as an orphan. A guard that deletes its own evidence is worse than no guard.
+      // A template literal can contain code: `${notificationKey(...)}` is a real call, and blanking
+      // the whole literal hid one inside `jobAlertMessageId` and reported the helper as orphaned.
+      // Interpolations are lifted out and kept; only the literal text between them is dropped.
+      .replace(/`(?:\\.|[^`\\\n])*`/g, (literal) =>
+        (literal.match(/\$\{[^}]*\}/g) ?? []).join(" "))
+      .replace(/"(?:\\.|[^"\\\n])*"/g, '""')
+      .replace(/'(?:\\.|[^'\\\n])*'/g, "''")
+  );
+}
+
+/**
+ * Count references to `name` in a file, excluding the line that declares it.
+ *
+ * Counting occurrences rather than call syntax on purpose: `const r = helper(x)`, `export { helper }`,
+ * `helper?.(x)` and passing `helper` as a callback are all genuine reachability, and a regex that tried
+ * to distinguish them would reject the last two.
+ */
+function referencesIn(text, name) {
+  const code = stripNonCode(text);
+  const escaped = escapeName(name);
+  const declaration = new RegExp(
+    `(?:export\\s+)?(?:async\\s+)?(?:function|const|let|var)\\s+${escaped}\\b`
+  );
+  const anyUse = new RegExp(`\\b${escaped}\\b`, "g");
+  let count = 0;
+  for (const line of code.split("\n")) {
+    if (declaration.test(line)) continue;
+    const matches = line.match(anyUse);
+    if (matches) count += matches.length;
+  }
+  return count;
+}
+
+function check() {
+  const problems = [];
+  const files = productionSources(FUNCTIONS_SRC);
+  if (files.length === 0) {
+    return [`no production sources found under ${relative(ROOT, FUNCTIONS_SRC)}`];
+  }
+
+  const sources = files.map((file) => ({ file, text: readFileSync(file, "utf8") }));
+
+  for (const entry of REGISTER) {
+    const definitionPath = join(ROOT, entry.definedIn);
+    if (!existsSync(definitionPath)) {
+      problems.push(
+        `${entry.name}: registered as defined in ${entry.definedIn}, but that file does not exist. ` +
+          "Update the register rather than deleting the entry."
+      );
+      continue;
+    }
+
+    const definingText = readFileSync(definitionPath, "utf8");
+    // `export async function` and `export const x =` are both legitimate declarations; matching only
+    // `export function` reported three wired helpers as missing. The guard has to see every form it
+    // tells other people to use.
+    const declares = (text) =>
+      new RegExp(`export\\s+(?:async\\s+)?(?:function|const|let|var)\\s+${escapeName(entry.name)}\\b`).test(text);
+    if (!declares(definingText)) {
+      // Not defined there at all. Either it moved or the name is wrong.
+      const elsewhere = sources.filter((s) => declares(s.text));
+      if (elsewhere.length === 0) {
+        problems.push(
+          `${entry.name}: registered but not found as an exported function anywhere in functions/src. ` +
+            "If it was renamed, update the register; if it was deleted, delete its entry."
+        );
+        continue;
+      }
+    }
+
+    // A helper called from elsewhere in its OWN module is genuinely reachable -- `parseSendResponse`
+    // is used by the provider's send path ten lines below where it is defined. Skipping the defining
+    // file entirely reported that as an orphan, which would have been a false alarm on a correctly
+    // wired helper. `referencesIn` already excludes the declaration line itself, so including the
+    // defining file is safe and necessary.
+    let callers = 0;
+    for (const source of sources) {
+      callers += referencesIn(source.text, entry.name);
+    }
+
+    if (callers === 0) {
+      problems.push(
+        `${entry.name} (${entry.definedIn}) has NO production caller — ${entry.why}. ` +
+          "A passing unit test is not evidence that this runs."
+      );
+    }
+  }
+
+  return problems;
+}
+
+// ---------------------------------------------------------------------------------------------
+// selftest: prove the checker flags an orphan and accepts a wired helper.
+// ---------------------------------------------------------------------------------------------
+
+function selftest() {
+  let failures = 0;
+
+  const cases = [
+    {
+      name: "orphan is flagged",
+      text: `export function helper(x: number) {\n  return x + 1;\n}\n`,
+      other: `export function caller() {\n  return 1;\n}\n`,
+      expect: 0,
+    },
+    {
+      name: "direct call counts",
+      text: `export function helper(x: number) {\n  return x + 1;\n}\n`,
+      // An import AND a call are two references. Counting them separately is deliberate: it means a
+      // helper imported but never invoked still scores 1 and would slip through, so the register is
+      // paired with `check_test_imports`-style unused-import detection rather than pretending to
+      // cover both. Two is the honest number.
+      other: `import { helper } from "./a.js";\nexport const y = helper(1);\n`,
+      expect: 2,
+    },
+    {
+      name: "re-export counts as reachable",
+      text: `export function helper(x: number) {\n  return x + 1;\n}\n`,
+      other: `export { helper } from "./a.js";\n`,
+      expect: 1,
+    },
+    {
+      name: "passed as a callback counts",
+      text: `export function helper(x: number) {\n  return x + 1;\n}\n`,
+      other: `import { helper } from "./a.js";\nconst arr = [1, 2].map(helper);\n`,
+      expect: 2,
+    },
+    {
+      name: "a comment mention does NOT count",
+      text: `export function helper(x: number) {\n  return x + 1;\n}\n`,
+      other: `// helper is used elsewhere, supposedly\nexport const z = 1;\n`,
+      expect: 0,
+    },
+    {
+      name: "a string mention does NOT count",
+      text: `export function helper(x: number) {\n  return x + 1;\n}\n`,
+      other: `export const note = "helper runs here";\n`,
+      expect: 0,
+    },
+    {
+      // A call inside a template interpolation is a real call. Blanking the whole literal hid one and
+      // reported a wired helper as orphaned -- the third time this checker's own stripping deleted its
+      // evidence, so it earns a permanent case.
+      name: "a call inside a template literal counts",
+      text: `export function helper(x: number) {\n  return x + 1;\n}\n`,
+      other: "export const s = `prefix ${helper(1)} suffix`;\n",
+      expect: 1,
+    },
+    {
+      name: "template literal TEXT is still not a use",
+      text: `export function helper(x: number) {\n  return x + 1;\n}\n`,
+      other: "export const s = `helper is mentioned here only`;\n",
+      expect: 0,
+    },
+    {
+      name: "the declaration line itself is not a use",
+      text: `export function helper(x: number) {\n  return x + 1;\n}\n`,
+      other: `export function helper(x: number) {\n  return x + 1;\n}\n`,
+      expect: 0,
+    },
+  ];
+
+  for (const testCase of cases) {
+    const got = referencesIn(testCase.other, "helper");
+    const ok = got === testCase.expect;
+    if (!ok) failures += 1;
+    console.log(`  ${ok ? "ok  " : "FAIL"} ${testCase.name} (expected ${testCase.expect}, got ${got})`);
+  }
+
+  if (failures > 0) {
+    console.error(`check_orphaned_exports selftest: ${failures} case(s) wrong`);
+    process.exit(1);
+  }
+  console.log("check_orphaned_exports selftest: OK");
+}
+
+if (process.argv.includes("--selftest")) selftest();
+else {
+  const problems = check();
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`  ✖ ${problem}`);
+    console.error(`\ncheck_orphaned_exports: ${problems.length} orphaned helper(s)`);
+    process.exit(1);
+  }
+  console.log(
+    `Reachability check passed: all ${REGISTER.length} registered high-consequence helpers have a ` +
+      "production caller. An export that only its own test imports is not wired in."
+  );
+}
