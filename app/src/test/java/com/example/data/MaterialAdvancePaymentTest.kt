@@ -62,7 +62,10 @@ class MaterialAdvancePaymentTest {
                     description = "Replace sockets in the sitting room",
                     urgency = "NORMAL",
                     status = "IN_PROGRESS",
-                    assignedProviderId = "prov_1",
+                    // FK to `service_providers.id`. This test never reads the assignment, so the
+                    // truthful fixture is "no provider assigned" -- inserting a catalogue row just to
+                    // satisfy the constraint would invent a provider the test does not otherwise use.
+                    assignedProviderId = null,
                     assignedProviderName = "Worker A",
                     createdTimestamp = 1_700_000_000_000,
                     estimatedHours = 2.0,

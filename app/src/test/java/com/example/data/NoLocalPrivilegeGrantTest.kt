@@ -1,6 +1,7 @@
 package com.example.data
 
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,24 +45,65 @@ class NoLocalPrivilegeGrantTest {
     }
 
     @Test
-    fun `no repository method writes a privilege field to the local profile`() {
+    fun `KYC approval and activation have no unconditional local writer`() {
         val source = repositorySource()
+        val live = source.lines()
+            .filterNot { it.trimStart().startsWith("//") || it.trimStart().startsWith("*") }
 
-        // Every local writer of a privilege field, by DAO call. `completeTraining` is deliberately not
-        // in this list: it records training the worker actually completed for themselves, which is not
-        // a grant of KYC approval or activation.
-        val forbidden = listOf(
-            "userProfileDao().updateWorkerKycStatus",
-            "userProfileDao().updateWorkerActivation"
+        // KYC approval: no writer at all. It is granted only by `reviewWorkerApplication` writing
+        // worker_kyc/{uid}.status, and read back through fetchWorkerPrivileges.
+        assertTrue(
+            "a local KYC writer reappeared. KYC approval is server-owned (N6).",
+            live.none { it.contains("userProfileDao().updateWorkerKycStatus") }
         )
 
-        for (call in forbidden) {
-            assertTrue(
-                "a local privilege grant writer reappeared: $call. KYC and activation are server-owned " +
-                    "(N6); read them back with FirebaseService.fetchWorkerPrivileges instead of writing them.",
-                !source.contains(call)
-            )
+        // Activation: exactly one writer, and it must be gated. `activateWorker` is legitimately
+        // reachable from the UI, so it is allowed to flip the local flag -- but only after refusing a
+        // worker whose KYC status is not APPROVED. The gate is the whole security property: that value
+        // is written by the server, so the worker cannot self-serve through it. If the gate is ever
+        // removed, activation becomes one tap on the device.
+        val writerLines = live.filter { it.contains("userProfileDao().updateWorkerActivation(") }
+        assertEquals(
+            "expected exactly one activation writer, found ${writerLines.size}: $writerLines",
+            1,
+            writerLines.size
+        )
+        assertTrue(
+            "the activation writer must pass `true` -- a `false` write would be a revocation path " +
+                "that no screen offers and no test covers",
+            writerLines.single().contains("updateWorkerActivation(userId, true)")
+        )
+        assertTrue(
+            "activateWorker must refuse a worker whose server-approved KYC status is not APPROVED. " +
+                "Without this check the local flag is a self-service upgrade.",
+            source.contains("if (userProfile.workerKycStatus != \"APPROVED\")")
+        )
+    }
+
+    @Test
+    fun `training completion is only written by the worker's own completion path`() {
+        // `updateTrainingStatus(..., true)` is legitimate in exactly one place: `completeTraining`,
+        // where the worker finished their own modules. `activateWorker` additionally requires KYC
+        // APPROVED, so training alone cannot reach the dashboard.
+        val source = repositorySource()
+        val writerCall = "userProfileDao().updateTrainingStatus("
+        val callLines = source.lines().filter {
+            it.contains(writerCall) && !it.trimStart().startsWith("//") && !it.trimStart().startsWith("*")
         }
+        assertEquals(
+            "expected exactly one legitimate writer of training completion, found ${callLines.size}: $callLines",
+            1,
+            callLines.size
+        )
+
+        val completionFnIndex = source.indexOf("suspend fun completeTraining(")
+        assertTrue("completeTraining must still exist", completionFnIndex >= 0)
+        val writerIndex = source.indexOf(writerCall)
+        val activationIndex = source.indexOf("suspend fun activateWorker(")
+        assertTrue(
+            "the training writer must live in completeTraining, not in activateWorker or later",
+            writerIndex > completionFnIndex && (activationIndex < 0 || writerIndex < activationIndex)
+        )
     }
 
     @Test
