@@ -2314,8 +2314,13 @@ class FirebaseService(private val context: Context? = null) {
             throw cancelled
         } catch (e: Exception) {
             Log.e("FirebaseService", "createMaterialAdvance failed: ${CrashSafeReporting.message(e)}")
+            // A fixed sentence, not the exception's own. `Exception.message` on a callable failure is
+            // "INTERNAL"/"UNAVAILABLE"/a stack fragment, none of which tells a resident whether money
+            // moved, and the one thing this branch must say is that it did not. (This also did not
+            // compile as written: `userMessage` is a `private` member extension of AfricaTalkingService,
+            // not visible here.)
             MaterialAdvanceResult.Failed(
-                e.userMessage("The advance could not be sent to Mobile Money. Nothing was disbursed.")
+                "The advance could not be sent to Mobile Money. Nothing was disbursed, and you can try again."
             )
         }
     }
