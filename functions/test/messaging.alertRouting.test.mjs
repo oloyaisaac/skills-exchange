@@ -38,8 +38,22 @@ test("an accepted send never falls through, at any configuration", () => {
   }
 });
 
+test("a timed-out send does not fall through to a second provider", () => {
+  // MSG-023: a timeout is not evidence that nothing was sent. The request may have been accepted and
+  // the response lost -- UgaText's own `queued` is returned before any network reply is guaranteed.
+  // Sending the same alert to the same handset through Africa's Talking is the duplicate the brief
+  // forbids outright, and the recipient sees "your worker is on the way" twice.
+  for (const kind of ["TIMEOUT", "NETWORK"]) {
+    assert.equal(
+      fallbackPermitted({ attempted: true, status: "failed", kind }, { LEGACY_SMS_FALLBACK_ENABLED: "true" }),
+      false,
+      `${kind} means the message may already be accepted; a second provider must not send it again`
+    );
+  }
+});
+
 test("a failed send falls through when the legacy fallback is enabled", () => {
-  for (const kind of ["TIMEOUT", "NETWORK", "SERVER", "RATE_LIMIT"]) {
+  for (const kind of ["SERVER", "RATE_LIMIT"]) {
     assert.equal(
       fallbackPermitted({ attempted: true, status: "failed", kind }, { LEGACY_SMS_FALLBACK_ENABLED: "true" }),
       true,
