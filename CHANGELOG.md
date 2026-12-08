@@ -1,5 +1,125 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-034..035 / SEC-1] Final production readiness review: an emergency alert that could be refused, a payout gate the payee could open, and a guard withdrawn because CI caught it
+
+A review round, so the findings are the deliverable. Three of them were produced by executing the
+production paths with adversarial inputs rather than by reading the code, and one predates this round
+entirely.
+
+**SEC-1 -- a payout bypass in `firestore.rules`.** `decideCashoutDestination` refuses a withdrawal
+unless `phoneVerified === true` (or `momoNumberVerified`) and refuses one made inside
+`DESTINATION_COOLOFF_MS` of `momoNumberUpdatedAt`. Neither field was in `touchesPrivilegedUserFields()`,
+so `allow update: if isDocOwner(userId) && !touchesPrivilegedUserFields()` let the account being
+protected write both. A signed-in user could verify their own number without an OTP, set the payout
+destination to any number, clear the cool-off clock and withdraw. `AUDIT-R19` had closed the *write*
+side of verification (only `verifyOtp` sets these fields) but not the client's ability to set them
+itself. Both privileged-field helpers now include the five payout fields; the server writes them
+through the Admin SDK and bypasses rules, so nothing legitimate breaks. Four executed rules tests,
+including one that pins the ordinary profile fields as still writable, so a future tightening cannot
+silently break profile sync. **Not yet executed here -- the emulator needs Java.**
+
+**MSG-034 -- an emergency alert could be refused by a copy guard.** Routing SOS and the district alert
+through `sendOne` (MSG-029) bought accounting and delivery tracking, and also put emergency traffic
+behind `smsWordingViolations`, which was written for marketing copy and *refuses* rather than trims. A
+district named "Plot 5 Kampala" trips `contains_street_address`; a district long enough to push the
+body past 160 characters trips `multi_segment`. Neither path ran the guard before MSG-029, so the net
+effect of that fix was that an SOS could fail to send -- the worst failure this codebase can cause.
+Fixed on both sides: `buildSosMessage` clips the job id and district so the body cannot exceed one
+segment (verified with a 200-character district and a 100-character job id), and `sendOne` gained
+exactly one waiver -- `ALERT_WAIVABLE_WORDING` (`contains_street_address`, `multi_segment`) for
+`ALERT_WAIVABLE_PURPOSES` (`security_alert`, `job_district_alert`), both declared as constants so no
+new call site can opt itself in. The person-protecting rules are never waived: a recipient's phone
+number, a National ID and a promise of selection still refuse an alert, and a test proves each of the
+three.
+
+**MSG-035 -- the fault reporter could abort the monitor.** `reportConfigurationFaults` runs at the top
+of three scheduled jobs with an unguarded `store.set`, so a Firestore quota or permission failure would
+reject and abort the caller -- including the wallet monitor whose entire purpose is to warn that the
+wallet is empty. The write is now try/caught; the log line is emitted either way, so the fault remains
+visible and only the durable copy is lost.
+
+**MSG-036 -- attempted, and WITHDRAWN before merge. The withdrawal is the finding.**
+`sendOne` writes with `set` and checks no existing record, and `createLegacyProvider` documents that
+Africa's Talking has no idempotency cache, so a retried alert to the same numbers inside
+`alertIdempotencyKey`'s one-minute bucket can bill and deliver twice. A pre-flight replay guard was
+written and unit-tested, and it was wrong: that key is `alert_{purpose}_{msisdn}_{minute}` -- a
+time-bucket dedupe key, not a message identity -- and `sms_messages/{key}` is overwritten by design on
+every attempt within the minute. The guard therefore found the record of a *different*, earlier,
+successful alert to the same numbers and returned `ok: true`, so `sendSmsAlert` reported **SENT for an
+alert whose own provider call had failed**, with `delivered > 0`, while nothing had reached the dispatch
+desk.
+
+**The unit tests passed and CI caught it.** The SOS emulator suite (`sosDispatchTrigger.emulator.mjs`,
+tests 2 and 3) was green before this round and went red on PR #195, which is the entire reason that
+suite exists -- it exercises the real trigger against a stubbed transport. Renaming the test or
+loosening the assertion would have converted a firmware-grade safety bug into a green tick, so the guard
+was reverted instead, the four tests were replaced with a comment recording why the approach cannot
+work, and the residual double-bill was added to the PRD's open items.
+
+What genuinely limits double-send today is `fallbackPermitted` refusing to fall back on `TIMEOUT` and
+`NETWORK` (MSG-023) -- the two kinds where the outcome is unknown -- and the other legs refusing before
+they reach the provider at all. A correct replay guard needs a per-send identity (an incident id) in the
+message document, which is a queue-identity change and a separate task.
+
+Also in this round: three dead imports removed from `index.ts` (masked by `noUnusedLocals: false`), one
+dead type import from `configuration.ts`, and a docblock that named a function that does not exist.
+
+**Evidence:** 1358/1358 backend unit (1273 pure-core + 85 callables), 132 rules assertions, guards
+88/89 (the one failure is the Gradle artefact, as before), 69/69 selftests, A-gate 97.62 / 90.51 /
+97.51, compiled tree 7,573 of 20,884 (36.3 %). **Still not deployed, still no live send, still no OTP
+verified.** See `docs/qa/FINAL_PRODUCTION_READINESS_REVIEW.md`.
+
+### [2026-11-24] [MSG-028..031] Launch work: the sender ID that was never configured, the fallback that was never costed, and the deploy that reported success without deploying
+
+Four defects, all of the same shape as MSG-002..027 -- code that existed, passed its tests, and could
+not do its job in production.
+
+**[MSG-028] `UGATEXT_SENDER_ID` had no configuration channel.** `ugatextProviderFromSecrets` read it
+from `process.env`; it was not a `defineSecret`, not a parameter, and `deploy.yml` writes no
+`functions/.env` (gitignored, so absent from a CI checkout). `loadUgaTextConfig` refuses a provider
+with an empty sender ID, so on a deployment with both credentials correct, a funded wallet and an
+approved ID, `ugatextProviderFromSecrets()` returned `null`, `sendJobAlertFallbackSms` logged
+"UgaText not configured" and returned, and `sendSmsAlert` quietly used Africa's Talking. Every
+credential could have been right and the platform would still have sent nothing over UgaText.
+
+The fix is `defineString("UGATEXT_SENDER_ID")` with a validation regex and **no default** -- a default
+would let a deployment that forgot to configure it start up looking healthy and send under an
+unapproved sender ID. The Deploy workflow now writes `functions/.env` from the repository variable and
+fails the deploy step if it is absent, and `messaging/configuration.ts` turns "declared intent but
+cannot send" into a durable `sms_admin_alerts` document rather than a log line. A deployment that has
+not declared `SMS_PROVIDER_EXPECTED=ugatext` is unchanged: "not configured" stays a state, not a
+fault, so the un-migrated environment behaves exactly as before.
+
+**[MSG-029] The legacy fallback bypassed every accounting path.** `sendSmsAlert` had two providers and
+two mechanisms: UgaText via `modern.send(...)`, Africa's Talking via `createSmsSender(...)` returning
+`result.ok`. Only the first wrote a `sms_messages` record, so a fallback send had no cost row, no
+contribution to the monthly budget, no `providerMessageId` for a receipt to correlate, no delivery
+funnel entry and no idempotency. Adding accounting to that one branch would have left the second
+caller (`sendOtp`) with the same gap and a third free to inherit it. Instead Africa's Talking is now a
+first-class `SmsProvider` (`messaging/legacyProvider.ts`) and **both** legs of `sendSmsAlert` go
+through `sendOne`. `status()` and `balance()` return `undefined` rather than inventing a value, which
+is what `sweepSmsStatus` and the wallet monitor already treat as "provider cannot answer".
+
+`LEGACY_SMS_FALLBACK_ENABLED` stays default **true**. Recommendation for production: set it to
+`false` after the first verified UgaText delivery, not before -- turning it off while UgaText is
+unproven would mean an integration outage sends no alert at all. Africa's Talking is not removed:
+`sendOtp`/`verifyOtp` still fall back to it, and that dependency is recorded rather than assumed away.
+
+**[MSG-030] The Deploy workflow reported `success` while deploying nothing.** Steps 6-8 were skipped
+and step 9 -- "Report that nothing was deployed" -- carried the job, so the run list showed a green
+`Deploy` on every push to `main`. The job name is now computed from the credential check, a
+`preflight` job inspects every deploy input before anything ships and summarises presence and shape
+(never a value), and the deploy job publishes a `deployed` output that automation can gate on.
+
+**[MSG-031] OTP records were protected only by default-deny.** `otp_challenges` and `otp_ip_limits`
+matched no rule, so Firestore refused them -- correct at runtime, but unstated and untested, so a
+later catch-all block would have removed the protection with no test failing. Both are now explicit
+`allow read, write: if false` with three executed assertions, including the one that matters: a
+client cannot reset its own attempt counter.
+
+Counts: 1349 unit (1264 pure-core + 85 callables), 128 Firestore rules, A 97.60/90.44/97.50, B 33.75 %,
+D 73.87 %, `index.js` 7,555 of 20,762 (36.4 %).
+
 ### [2026-11-24] [MSG-027] Two documented cost caps were wired to a hardcoded zero
 
 `costRefusal` implements five limits and has a test for each. At **both** production call sites the
@@ -43,7 +163,7 @@ send within every cap still goes out (the guard must not stop ordinary traffic).
 fails when the day filter or the refusal exclusion is removed.
 
 Counts: 1328 unit (1243 pure-core + 85 callables), A 97.51/90.33/97.62, B 33.45 %, D 73.84 %,
-`index.js` 7,387 of 20,405 (36.2 %).
+`index.js` 7,387 of 20,405 (36.3 %).
 
 ### [2026-11-24] [MSG-026] Two cost ledgers, one rule — and only one of them applied it
 

@@ -108,6 +108,53 @@ identity or an unconfigured account.
 
 ---
 
+## 4A. The other three production tests
+
+Test **A** is §2–§4 above. These are B, C and D. Each needs the same explicit approval as A, because each
+spends money or touches a real person's phone. **None has been run.**
+
+### Test B — one complete real OTP verification cycle
+
+| | |
+|---|---|
+| **Proves** | UgaText Verify issues a code, the backend accepts it, and `verifyOtp` mints a working custom token. This is evidence level 6, the only level that proves sign-in works. |
+| **Prerequisites** | Deployment (D-01), `UGATEXT_CLIENT_ID`/`_SECRET`, `UGATEXT_OTP_ENABLED=true`, `UGATEXT_OTP_SERVICE_ID` set, wallet funded, OTP permission on the account |
+| **Destination** | Your own handset. **Not** a worker's, not a test number, not a sandbox number. |
+| **Cost** | UGX 25 per code (6 segments or fewer). Expect 1 code; a resend doubles it. |
+| **Approval needed** | The phone number, and confirmation that switching sign-in to UgaText is intended now |
+| **Expected result** | `POST /verify/start` → `verification_id`, `expires_at`, `resend_after`. The handset receives a code from the approved sender. `verifyOtp` returns `{token, uid, isNewUser}`. `signInWithCustomToken` succeeds in the app. |
+| **Negative half — do this too** | Submit a wrong code: expect `attempts_remaining` to decrement and the error to read as "incorrect", not as an operator fault. Do it 5 times: expect `attempts_exhausted` and the provider's own `MAX_ATTEMPTS_EXCEEDED` to agree. This is the half that proves the attempt limit is real rather than merely coded. |
+| **What would falsify it** | A `200` from `/verify/start` with no SMS arriving (that is acceptance, not delivery); `verifyOtp` accepting an unapproved code; a code working twice. |
+| **Record** | `verification_id`, timestamps, `attempts_remaining` after each wrong code, and whether the SMS arrived. Never record the code. |
+
+### Test C — one real worker notification, end to end
+
+| | |
+|---|---|
+| **Proves** | The dispatch chain reaches a real worker through UgaText: eligibility → reachability → quiet hours → dedupe → cost gate → `sendOne` → provider. |
+| **Prerequisites** | Deployment, sender ID, credentials, funded wallet, **and a real job posting in a district with at least one eligible worker** |
+| **Destination** | An eligible worker who has consented to alerts — or your own number registered as a worker profile, which is the safer first choice |
+| **Cost** | 1 segment = UGX 25, unless the ladder expands to a second group (another UGX 25 per recipient) |
+| **Approval needed** | The job, the district, and which worker may receive it |
+| **Expected result** | `sweepDispatchWindows` fires within 60 s; `sms_messages/jobalert_{jobId}_{uid}_{attempt}` exists with `status: "queued"` and a `providerMessageId`; `sms_provider_index` has the reverse mapping; `sms_cost_daily/{day}` increments by 25; the handset shows a message from the approved sender, within 160 characters |
+| **The check that matters** | If the worker's FCM token is present, the message is **not** sent — push is tried first and SMS is only for workers unreachable by push. A send to an app-installed, foregrounded worker would be a delivery bug. |
+| **What would falsify it** | A message sent twice for one job+worker+stage; a send that bypassed the cost gate; a message with no `sms_messages` row (which is exactly the S-2 defect). |
+
+### Test D — one delivery-status verification
+
+| | |
+|---|---|
+| **Proves** | The status machine advances from `queued` toward `delivered` on real evidence, and the webhook signature verification accepts a genuine UgaText call. |
+| **Prerequisites** | Test A or C already sent, **and** the webhook registered at the deployed `ugatextWebhook` URL with `UGATEXT_WEBHOOK_SECRET` matching the `whsec_…` |
+| **Destination** | The same handset as A/C — reuse the message rather than sending a new one |
+| **Cost** | **Zero.** This test observes; it must not send. |
+| **Approval needed** | None beyond A/C, but do not proceed if the webhook is unregistered — a "success" would only prove the poll works |
+| **Expected result** | `GET /sms/status/{message_id}` returns a terminal status, **or** a `sms.delivered` webhook arrives and `applyObservation` advances the record exactly once. `sms_webhook_events/{eventKey}` has one row per event, and a replayed event adds no second row. |
+| **What would falsify it** | A record reaching `delivered` with no provider evidence; a duplicate event advancing the funnel twice; a webhook accepted with a tampered body. |
+| **Why this is separate from A** | A proves the provider accepted. D proves the platform learned what happened afterwards. They fail independently: A can pass while D is dead, and that is the state a launch would most regret not noticing. |
+
+---
+
 ## 5. Failure modes and what each means
 
 | Symptom | Means | Next |
@@ -126,5 +173,8 @@ identity or an unconfigured account.
 
 - **Webhook delivery.** Needs the endpoint registered with the provider, which needs a deployed URL.
   Until then `sweepSmsStatus` is the only status source, and this runbook's §4.3 exercises it.
-- **OTP.** Separate account permission. Sign-in stays on Africa's Talking until then, by design.
+- **OTP.** Covered separately as Test B in §4A; needs its own account permission, and sign-in stays on
+  Africa's Talking until then, by design.
+- **Test C and D.** Both need a deployed function and a real job/worker; neither is a unit test and
+  neither can be simulated without claiming evidence that does not exist.
 - **The app opening the link.** Needs an installed build; this environment has no device.

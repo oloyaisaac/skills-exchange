@@ -13,7 +13,7 @@ import { commitSuccessfulConfirmation } from "./confirmationSuccess";
  */
 import * as functions from "firebase-functions/v1";
 import * as admin from "firebase-admin";
-import { defineSecret } from "firebase-functions/params";
+import { defineSecret, defineString } from "firebase-functions/params";
 import * as crypto from "crypto";
 import axios from "axios";
 /**
@@ -65,6 +65,44 @@ const geminiApiKey = defineSecret("GEMINI_API_KEY");
 const ugatextClientId = defineSecret("UGATEXT_CLIENT_ID");
 const ugatextClientSecret = defineSecret("UGATEXT_CLIENT_SECRET");
 const ugatextWebhookSecret = defineSecret("UGATEXT_WEBHOOK_SECRET");
+
+/**
+ * MSG-028 (production readiness S-1): the sender ID is CONFIGURATION, not a secret, and declaring it
+ * as neither was why a fully-funded deployment could still send nothing.
+ *
+ * `ugatextProviderFromSecrets` used to read `process.env.UGATEXT_SENDER_ID` directly. Nothing ever set
+ * that variable on a deployed function: it is not a `defineSecret`, it was not a parameter, and
+ * `deploy.yml` does not write a `functions/.env` (the file is gitignored and `actions/checkout`
+ * produces a tree without it). `loadUgaTextConfig` refuses a provider with an empty sender ID, so
+ * `ugatextProviderFromSecrets()` returned `null`, `sendJobAlertFallbackSms` logged "UgaText not
+ * configured" and returned, and `sendSmsAlert` quietly fell through to Africa's Talking. Every
+ * credential could have been correct and the platform would still have sent nothing over UgaText.
+ *
+ * `defineString` is the mechanism Firebase documents for exactly this: a value validated at deploy
+ * time, carried in the deployed function's environment, and able to be supplied from a `functions/.env`
+ * file, a `firebase functions:config`-style prompt, or a CI-written file. It is deliberately NOT a
+ * secret: a sender ID is public in every SMS a worker receives, and putting it in Secret Manager would
+ * invite the belief that it is sensitive.
+ *
+ * It is also deliberately NOT given a default. A default would mean a deployment that forgot to
+ * configure it starts up looking healthy and sends under a sender ID nobody approved -- which is both
+ * wrong and a compliance problem. Empty is the honest state, and `reportConfigurationFaults` turns it
+ * into a durable `sms_admin_alerts` document rather than a line in a log nobody reads.
+ */
+const ugatextSenderId = defineString("UGATEXT_SENDER_ID", {
+  description:
+    "The UgaText-approved alphanumeric Sender ID (3-11 characters, e.g. the registered brand). " +
+    "Not a secret: it appears in every SMS a recipient receives. Supplied via functions/.env " +
+    "(written by the Deploy workflow) or answered at the CLI prompt during `firebase deploy`.",
+  input: {
+    text: {
+      validationRegex: /^[A-Za-z0-9]{3,11}$/,
+      validationErrorMessage:
+        "A UgaText Sender ID is 3-11 alphanumeric characters. Copy the approved value from the " +
+        "UgaText dashboard; do not invent one.",
+    },
+  },
+});
 
 function secretOrEnv(secret: { value: () => string }, envName: string, fallback = ""): string {
   try {
@@ -163,7 +201,10 @@ import {
   buildErasureNotice,
   CONSENT_VERSION,
 } from "./compliance";
-import { loadSmsConfig, createSmsSender } from "./sms";
+// MSG-029: `createSmsSender`/`loadSmsConfig` are no longer imported here. Both legs of
+// `sendSmsAlert` go through `messaging/legacyProvider.ts`, which owns that construction, so this module
+// cannot accidentally grow a second, unaccounted Africa's Talking call site. The helpers remain exported
+// from `./sms` because the legacy provider and its own tests use them.
 // Two transports exist and they are NOT the same shape: the legacy one is (url, body, headers), the
 // UgaText one takes a single request object. Aliased rather than unified, because the legacy one is
 // only kept alive for the pre-migration path and reshaping it would churn tests that prove nothing new.
@@ -305,8 +346,7 @@ import {
 import {
   type DeliveryObservation,
   type SmsErrorKind,
-  SmsProviderError,
-  normaliseUgandanMsisdn,
+    normaliseUgandanMsisdn,
   isBatchFatal,
 } from "./messaging/smsProvider";
 import {
@@ -333,6 +373,14 @@ import {
 } from "./messaging/notificationPolicy";
 import { costLimitsFromEnv } from "./messaging/deliveryTracking";
 import { canContact, countTodaySends, incrementMonthSpend, readDeliveryFunnel, sendOne } from "./messaging/service";
+import {
+  configurationAlertId,
+  describeConfigurationFaults,
+  inspectConfiguration,
+  type ConfigurationReport,
+} from "./messaging/configuration";
+import { createLegacyProvider } from "./messaging/legacyProvider";
+import type { CostLimits } from "./messaging/deliveryTracking";
 import {
   buildPending,
   decideDispatch,
@@ -365,6 +413,7 @@ import {
   balanceAlertId,
   webhookDedupeKey,
   dayKey,
+  type MessagingStore,
 } from "./messaging/service";
 import { attemptDocumentId, toEpochMs, type AttemptDocument } from "./matching/persistence";
 import { deserializeDispatchState } from "./matching/persistence";
@@ -2287,6 +2336,25 @@ function ugatextOtpFromSecrets(
 }
 
 /**
+ * MSG-029: the cost gate's "unlimited" setting, used by the alert path.
+ *
+ * Every field is zero, and `costRefusal` reads zero as "no limit". This is deliberate and narrow: the
+ * alert path carries SOS and security notifications, and refusing one because the advertising budget is
+ * spent would trade a safety feature for a reporting nicety. It is a *limits* exemption only -- the
+ * send is still recorded, still costed, and still counted against the month by `sendOne`. What it does
+ * not do is let a configuration mistake route around the gate, because no configuration is consulted
+ * here at all.
+ */
+const ALERT_SEND_LIMITS: CostLimits = {
+  monthlyBudgetUgx: 0,
+  minWalletBalanceUgx: 0,
+  maxSmsPerWorkerPerDay: 0,
+  maxSmsPerJob: 0,
+  maxSmsPerClientPerDay: 0,
+  maxSmsPerDay: 0,
+};
+
+/**
  * REM-034: deliver a real SMS. Returns false — and never claims delivery — when the provider is
  * unconfigured, rejects the message or cannot be reached. Phone numbers are masked in logs.
  *
@@ -2322,47 +2390,37 @@ async function sendSmsAlert(
   purpose = "security_alert"
 ): Promise<boolean> {
   const env = process.env as Record<string, string | undefined>;
+  const msisdn = normaliseUgandanMsisdn(phoneNumber);
+  if (!msisdn) {
+    console.error("SMS not sent: not a Ugandan mobile number", { phone: maskPhone(phoneNumber) });
+    return false;
+  }
+
+  // MSG-029 (S-2): ONE accounting path, whichever provider ends up sending.
+  //
+  // This used to call `modern.send(...)` and then, on fallback, `createSmsSender(...)` -- two shapes,
+  // and only the first wrote a `sms_messages` record. The fallback leg therefore had no cost row, no
+  // budget contribution, no provider id for a receipt to correlate, no funnel entry and no dedupe. Both
+  // legs now go through `sendOne`, so the record, the cost, the provider index and the idempotency key
+  // are the same code for both providers and a third provider would inherit them for free.
+  const store = firestoreStore(db as any);
+  const now = Date.now();
+  const key = alertIdempotencyKey(msisdn, purpose, now);
+
   const modern = ugatextProviderFromSecrets();
   let outcome: ModernOutcome = { attempted: false, reason: "not_configured" };
 
   if (modern) {
-    const msisdn = normaliseUgandanMsisdn(phoneNumber);
-    if (!msisdn) {
-      console.error("SMS not sent: not a Ugandan mobile number", { phone: maskPhone(phoneNumber) });
-      return false;
-    }
-    const key = alertIdempotencyKey(msisdn, purpose, Date.now());
-    try {
-      const receipt = await modern.send({
-        to: msisdn,
-        message,
-        idempotencyKey: key,
-        notificationId: key,
-      });
-      // Acceptance is not delivery: `queued` is recorded as queued by the status sweep, which is the
-      // only thing allowed to move it to `delivered`.
-      if (receipt.status !== "failed") {
-        outcome = { attempted: true, status: "accepted" };
-      } else {
-        outcome = { attempted: true, status: "failed", kind: "SERVER" };
-      }
-    } catch (error: any) {
-      const kind: SmsErrorKind = error instanceof SmsProviderError ? error.kind : "SERVER";
-      console.error("UgaText alert failed", {
-        phone: maskPhone(phoneNumber),
-        kind,
-        message: error?.message,
-      });
-      outcome = { attempted: true, status: "failed", kind };
-    }
+    const attempt = await sendTraceableAlert({ store, provider: modern, msisdn, message, purpose, key, now });
+    outcome = attempt.outcome;
+    if (attempt.sent) return true;
   }
-
-  if (outcome.attempted && outcome.status === "accepted") return true;
 
   if (!fallbackPermitted(outcome, env)) {
     if (outcome.attempted === false) {
       console.error("SMS not configured (UGATEXT_* or AFRICASTALKING_*); alert not sent", {
         phone: maskPhone(phoneNumber),
+        expected: (env.SMS_PROVIDER_EXPECTED ?? "").trim().toLowerCase() || undefined,
       });
     }
     return false;
@@ -2378,19 +2436,90 @@ async function sendSmsAlert(
     });
   }
 
-  const config = loadSmsConfig(process.env as Record<string, string | undefined>);
-  if (!config) {
+  // The legacy leg is a provider like any other now, so it is accounted for like any other. The `-legacy`
+  // suffix on the id keeps it distinct from the UgaText document for the same logical alert: the two are
+  // separate sends with separate costs, and collapsing them onto one id would make the second overwrite
+  // the first's evidence.
+  const legacy = createLegacyProvider({ transport: smsTransport, env });
+  if (!legacy) {
     console.error("SMS not configured (AFRICASTALKING_API_KEY/USERNAME); alert not sent", {
       phone: maskPhone(phoneNumber),
     });
     return false;
   }
-  const send = createSmsSender(config, smsTransport);
-  const result = await send([phoneNumber], message);
-  if (!result.ok) {
-    console.error("SMS delivery failed", { phone: maskPhone(phoneNumber), error: result.error });
-  }
-  return result.ok;
+
+  const attempt = await sendTraceableAlert({
+    store,
+    provider: legacy,
+    msisdn,
+    message,
+    purpose,
+    key: `${key}-legacy`,
+    now: Date.now(),
+  });
+  return attempt.sent;
+}
+
+/**
+ * Send one alert through `sendOne` and translate the outcome into the routing vocabulary.
+ *
+ * Extracted so both legs of `sendSmsAlert` provably share it. The three-way mapping is the part worth
+ * keeping in one place: an alert is "sent" when the provider accepted it, "failed" with a typed kind
+ * when the provider refused it, and "not configured" when we could not even build a provider -- and
+ * the district/SOS counters depend on `sent` meaning exactly "accepted", never "delivered".
+ */
+async function sendTraceableAlert(input: {
+  readonly store: MessagingStore;
+  readonly provider: SmsProvider;
+  readonly msisdn: string;
+  readonly message: string;
+  readonly purpose: string;
+  readonly key: string;
+  readonly now: number;
+}): Promise<{ readonly sent: boolean; readonly outcome: ModernOutcome }> {
+  // The alert path is deliberately exempt from the cost gate: `sendSmsAlert` serves SOS and security
+  // alerts, and refusing to send one because the SMS budget is spent would be the wrong trade. The
+  // limits are therefore `unlimited`, while the *accounting* still happens inside `sendOne`.
+  const outcome = await sendOne({
+    store: input.store,
+    provider: input.provider,
+    limits: ALERT_SEND_LIMITS,
+    // Every limit is zero, so these are never consulted -- and they are deliberately not *read* either:
+    // an alert send must not add two Firestore round trips per recipient to the SOS path, whose budget
+    // is measured in seconds. The cost this send records still reaches `sms_cost_daily` through
+    // `sendOne`, which is what makes the monthly budget honest; it is the counters that carry no
+    // meaning under an unlimited gate.
+    counters: {
+      monthSpendUgx: 0,
+      walletBalanceUgx: undefined,
+      todayCount: 0,
+      workerTodayCount: 0,
+      clientTodayCount: 0,
+      jobCount: 0,
+    },
+    message: {
+      id: input.key,
+      notificationId: input.key,
+      purpose: input.purpose,
+      to: input.msisdn,
+      body: input.message,
+    },
+    now: input.now,
+  });
+
+  if (outcome.ok) return { sent: true, outcome: { attempted: true, status: "accepted" } };
+
+  const kind: SmsErrorKind =
+    outcome.errorKind && outcome.errorKind !== "COST_REFUSED" && outcome.errorKind !== "UNSAFE_CONTENT"
+      ? outcome.errorKind
+      : "SERVER";
+
+  console.error("SMS alert failed", {
+    purpose: input.purpose,
+    kind,
+    refusal: outcome.refusal,
+  });
+  return { sent: false, outcome: { attempted: true, status: "failed", kind } };
 }
 
 /**
@@ -5533,16 +5662,31 @@ function ugatextProviderFromSecrets(): SmsProvider | null {
   const config = loadUgaTextConfig({
     UGATEXT_CLIENT_ID: secretOrEnv(ugatextClientId, "UGATEXT_CLIENT_ID"),
     UGATEXT_CLIENT_SECRET: secretOrEnv(ugatextClientSecret, "UGATEXT_CLIENT_SECRET"),
-    // The sender id has no Secret Manager entry -- it is not a credential, it is public in every SMS
-    // a worker receives -- so it is read straight from the environment. An earlier version passed
-    // `secretOrEnv({ value: () => "" }, ...)`, whose fallback is `process.env`, which meant the
-    // function silently depended on an accidental behaviour of `fallback`; a stricter reading of that
-    // helper would have returned "" and this provider would have been impossible to construct at all.
-    // Written plainly because the reasoning is not worth preserving.
-    UGATEXT_SENDER_ID: process.env.UGATEXT_SENDER_ID ?? "",
+    // MSG-028: read through the declared parameter, with the environment as a fallback so the
+    // emulator and the unit tests (which set `process.env` directly and never run a deploy) keep
+    // working. `ugatextSenderId.value()` resolves to `process.env.UGATEXT_SENDER_ID` at runtime, so
+    // the two are the same value on a real deployment and the fallback only matters off it.
+    UGATEXT_SENDER_ID: senderIdValue(),
   });
   if (!config) return null;
   return createUgaTextProvider(config, createFetchTransport());
+}
+
+/**
+ * The configured sender ID, or `""`.
+ *
+ * `defineString.value()` is safe to call at runtime but not during deployment
+ * (`FUNCTIONS_CONTROL_API`); the try/catch mirrors `secretOrEnv` for the same reason, so importing
+ * this module outside a deployed function cannot throw.
+ */
+function senderIdValue(): string {
+  try {
+    const value = ugatextSenderId.value();
+    if (value) return value;
+  } catch {
+    // Not resolvable here (deploy-time load, or a test importing the module); fall through.
+  }
+  return process.env.UGATEXT_SENDER_ID ?? "";
 }
 
 /**
@@ -5798,17 +5942,85 @@ export const ugatextInbound = functions.runWith({ secrets: UGATEXT_WEBHOOK_SECRE
  * flapping provider cannot write the same alert a hundred times; the admin overview reads that
  * collection.
  */
+/**
+ * MSG-028: record a configuration fault where an operator will see it, and never throw.
+ *
+ * Called from every scheduled function that would otherwise `console.info("... not configured")` and
+ * return -- which is precisely the line that made the S-1 defect invisible for the length of a
+ * migration. A log line is not a monitor; `sms_admin_alerts` is, because the admin overview reads it
+ * and the collection is server-only.
+ *
+ * Idempotent per (fault, day), so a function that runs every minute writes one document a day.
+ */
+async function reportConfigurationFaults(store: MessagingStore, now: number): Promise<ConfigurationReport> {
+  const report = inspectConfiguration({
+    env: process.env as Record<string, string | undefined>,
+    clientId: secretOrEnv(ugatextClientId, "UGATEXT_CLIENT_ID"),
+    clientSecret: secretOrEnv(ugatextClientSecret, "UGATEXT_CLIENT_SECRET"),
+    senderId: senderIdValue(),
+  });
+
+  const description = describeConfigurationFaults(report);
+  if (!description) return report;
+
+  // One line for the log, without the values: a fault description names variables, never contents.
+  console.error("SMS configuration inconsistent with declared intent", {
+    expected: report.expected,
+    faults: report.faults,
+  });
+
+  // MSG-035: a failure to *record* a fault must never become a failure to finish the sweep.
+  //
+  // This function runs at the top of three scheduled jobs -- the wallet monitor, the delivery-status
+  // reconciler and the monthly accounting roll-up. All three call it before doing their own work, so an
+  // unhandled rejection here (Firestore quota, a cold-start timeout, a rules/permission 403) would abort
+  // the caller. The monitor whose entire job is to warn that the wallet is empty would then be silenced
+  // by the very code that reports problems.
+  //
+  // The log line above is already written by this point, so the fault is still visible in Cloud Logging;
+  // the document is the durable copy, and losing the copy is strictly better than losing the monitor.
+  for (const fault of report.faults) {
+    try {
+      await store.set(
+        `sms_admin_alerts/${configurationAlertId(fault, now)}`,
+        {
+          kind: "configuration",
+          severity: "critical",
+          title: "SMS provider is not configured but this deployment expects it",
+          body: description,
+          fault,
+          expected: report.expected,
+          createdAt: now,
+          acknowledgedAt: null,
+        },
+        true
+      );
+    } catch (error: any) {
+      console.error("Could not record the SMS configuration fault", {
+        fault,
+        message: error?.message ?? String(error),
+      });
+    }
+  }
+  return report;
+}
+
 export const monitorSmsWallet = functions.runWith(callable({ timeoutSeconds: 60, secrets: UGATEXT_SECRETS }))
   .pubsub.schedule("every 30 minutes")
   .onRun(async () => {
+    const store = firestoreStore(db as any);
+    const now = Date.now();
+    // MSG-028: assess before returning, so a deployment that *claims* to send over UgaText and cannot
+    // leaves a durable alert rather than a log line nobody is watching.
+    const configuration = await reportConfigurationFaults(store, now);
     const provider = ugatextProviderFromSecrets();
     if (!provider) {
-      console.info("SMS wallet monitor skipped: UgaText not configured");
+      console.info("SMS wallet monitor skipped: UgaText not configured", {
+        expected: configuration.expected,
+      });
       return null;
     }
 
-    const store = firestoreStore(db as any);
-    const now = Date.now();
     const wallet = await readWalletHealth(provider, process.env as Record<string, string | undefined>);
 
     const previous = (await store.get("sms_admin_alerts/latest_wallet_level")) as
@@ -5845,15 +6057,20 @@ export const monitorSmsWallet = functions.runWith(callable({ timeoutSeconds: 60,
 export const sweepSmsStatus = functions.runWith(callable({ timeoutSeconds: 120, secrets: UGATEXT_SECRETS }))
   .pubsub.schedule("every 5 minutes")
   .onRun(async () => {
+    const store = firestoreStore(db as any);
+    // MSG-028: not configured is not an error *by itself*. Not configured while the deployment
+    // declares `SMS_PROVIDER_EXPECTED=ugatext` is, and it is recorded as one.
+    const configuration = await reportConfigurationFaults(store, Date.now());
     const provider = ugatextProviderFromSecrets();
     if (!provider) {
-      // Not configured is not an error: the migration may not have shipped yet, and a scheduled
-      // function that throws every five minutes trains operators to ignore the alert.
-      console.info("SMS status sweep skipped: UgaText not configured");
+      // A scheduled function that throws every five minutes trains operators to ignore the alert, so
+      // this still returns; the alert document is what makes the condition visible.
+      console.info("SMS status sweep skipped: UgaText not configured", {
+        expected: configuration.expected,
+      });
       return null;
     }
 
-    const store = firestoreStore(db as any);
     const pending = await db
       .collection("sms_messages")
       .where("status", "in", ["queued", "sent"])
@@ -5932,13 +6149,17 @@ export const sendPendingSms = functions
   .runWith(callable({ timeoutSeconds: 120, secrets: UGATEXT_SECRETS }))
   .pubsub.schedule("every 1 minutes")
   .onRun(async () => {
+    const store = firestoreStore(db as any);
+    // MSG-028: same assessment as the status sweep, for the same reason.
+    const configuration = await reportConfigurationFaults(store, Date.now());
     const provider = ugatextProviderFromSecrets();
     if (!provider) {
-      console.info("Pending SMS sweep skipped: UgaText not configured");
+      console.info("Pending SMS sweep skipped: UgaText not configured", {
+        expected: configuration.expected,
+      });
       return null;
     }
 
-    const store = firestoreStore(db as any);
     const limits = costLimitsFromEnv(process.env as Record<string, string | undefined>);
     const now = Date.now();
 

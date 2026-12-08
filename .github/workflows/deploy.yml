@@ -85,11 +85,126 @@ jobs:
           npm --prefix functions run build
           npm --prefix functions test
 
+  # ---------------------------------------------------------------------------------------------
+  # MSG-030: the configuration preflight.
+  #
+  # The investigation found the Deploy workflow reporting `success` while steps 6-8 were skipped and
+  # step 9 -- "Report that nothing was deployed" -- carried the job. Two separate defects sat behind
+  # that: the run's *name* claimed a deployment either way, and nothing checked the deployment's own
+  # inputs before attempting it, so a missing `UGATEXT_SENDER_ID` would only have surfaced as silent
+  # degradation inside a deployed function.
+  #
+  # This job answers one question, before anything is shipped: are the inputs this codebase needs to
+  # run messaging actually present? It never prints a value -- `secrets.*` cannot be echoed
+  # conditionally without a real risk of leaking it into a log on an error path, so each check reports
+  # only `present`/`absent`, and the sender ID (not a secret) is checked for *shape*, never echoed.
+  #
+  # It does not fail the build on a missing value, for the reason the header explains: `main` would go
+  # red on every push and a real deploy failure would be indistinguishable. It fails only on a value
+  # that is present and *wrong*, which is a mistake worth stopping for.
+  # ---------------------------------------------------------------------------------------------
+  preflight:
+    name: Check production configuration
+    runs-on: ubuntu-latest
+    outputs:
+      service_account_present: ${{ steps.check.outputs.service_account }}
+      sender_id_present: ${{ steps.check.outputs.sender_id }}
+      sender_id_valid: ${{ steps.check.outputs.sender_id_valid }}
+      credentials_present: ${{ steps.check.outputs.credentials }}
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Inspect configuration (presence and shape only, never values)
+        id: check
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          SENDER_ID: ${{ vars.UGATEXT_SENDER_ID }}
+          CLIENT_ID: ${{ secrets.UGATEXT_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.UGATEXT_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          present() { [ -n "${1:-}" ] && echo true || echo false; }
+
+          SA="$(present "${SERVICE_ACCOUNT:-}")"
+          SENDER="$(present "${SENDER_ID:-}")"
+          echo "service_account=$SA" >> "$GITHUB_OUTPUT"
+
+          # The sender ID is ordinary configuration (a repository *variable*, not a secret). It is
+          # checked with the same rule the deployed code applies, so a malformed value is caught here
+          # rather than by every send being refused at runtime.
+          if [ "$SENDER" = "true" ]; then
+            if printf '%s' "$SENDER_ID" | grep -Eq '^[A-Za-z0-9]{3,11}$'; then
+              echo "sender_id=present" >> "$GITHUB_OUTPUT"
+              echo "sender_id_valid=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "sender_id=present" >> "$GITHUB_OUTPUT"
+              echo "sender_id_valid=false" >> "$GITHUB_OUTPUT"
+              echo "::error title=UGATEXT_SENDER_ID is malformed::The repository variable UGATEXT_SENDER_ID is set but is not 3-11 alphanumeric characters. UgaText will not have approved this value, so every send would be refused at runtime. Fix the variable; do not work around it."
+            fi
+          else
+            echo "sender_id=absent" >> "$GITHUB_OUTPUT"
+            echo "sender_id_valid=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # Both credentials must arrive together: a half-written pair is a mistake, not a state.
+          if [ -n "${CLIENT_ID:-}" ] && [ -n "${CLIENT_SECRET:-}" ]; then
+            echo "credentials=present" >> "$GITHUB_OUTPUT"
+          elif [ -n "${CLIENT_ID:-}" ] || [ -n "${CLIENT_SECRET:-}" ]; then
+            echo "credentials=partial" >> "$GITHUB_OUTPUT"
+            echo "::error title=UgaText credentials are half-configured::Exactly one of UGATEXT_CLIENT_ID / UGATEXT_CLIENT_SECRET is set in Secret Manager. A partial pair cannot authenticate; set both."
+          else
+            echo "credentials=absent" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ "$SA" = "true" ] && [ "$SENDER" = "true" ] && [ -n "${CLIENT_ID:-}" ] && [ -n "${CLIENT_SECRET:-}" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Summarise configuration state
+        run: |
+          set -euo pipefail
+          {
+            echo "## Production configuration"
+            echo ""
+            echo "| Input | Where it lives | State |"
+            echo "| --- | --- | --- |"
+            echo "| \`FIREBASE_SERVICE_ACCOUNT\` | Secret | ${{ steps.check.outputs.service_account == 'true' && '**present**' || '**MISSING**' }} |"
+            echo "| \`UGATEXT_SENDER_ID\` | Repository variable | ${{ steps.check.outputs.sender_id == 'present' && (steps.check.outputs.sender_id_valid == 'true' && '**present, valid**' || '**present, MALFORMED**') || '**MISSING**' }} |"
+            echo "| \`UGATEXT_CLIENT_ID\` / \`_SECRET\` | Secret Manager | ${{ steps.check.outputs.credentials == 'present' && '**present**' || (steps.check.outputs.credentials == 'partial' && '**PARTIAL**' || '**MISSING**') }} |"
+            echo ""
+            if [ "${{ steps.check.outputs.ready }}" != "true" ]; then
+              echo "This run will deploy **nothing**. The table above says which input to provide; \`docs/ops/UGATEXT_CREDENTIALS.md\` says how."
+            else
+              echo "All deploy inputs are present. The deploy step below will run against \`skills-exchange-f9189\`."
+            fi
+            echo ""
+            echo "Values are never printed: presence and shape only."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   deploy:
-    name: Deploy rules, indexes and functions
-    needs: verify
+    # MSG-030: the job name is computed from the credential check, so a run that skipped the deploy
+    # cannot be quoted as "Deploy rules, indexes and functions -- success". GitHub reports the overall
+    # run as `success` whenever every step that ran succeeded, and "Report that nothing was deployed"
+    # is a step that succeeded at reporting. A name is what a human reads in the run list; make it
+    # say what happened. The `deploy` output below is what any automation must gate on.
+    name: >-
+      ${{ needs.preflight.outputs.service_account_present == 'true'
+          && 'Deploy rules, indexes and functions'
+          || 'NOT DEPLOYED (FIREBASE_SERVICE_ACCOUNT missing)' }}
+    needs: [verify, preflight]
     runs-on: ubuntu-latest
     environment: production
+    outputs:
+      deployed: ${{ steps.deploy.outcome == 'success' }}
+      reason: ${{ steps.credential.outputs.present == 'true' && 'deployed' || 'missing_service_account' }}
     # The workflow default is read-only, but the diagnostics step below force-pushes a record to
     # `ci-logs` on failure (this sandbox cannot read Actions log blobs). Without this grant the push
     # exits 128 and the failure arrives with no explanation -- see `ci.yml`, which documents the same
@@ -161,6 +276,45 @@ jobs:
           npm ci --prefix functions
           npm --prefix functions run build
 
+      # MSG-028: `UGATEXT_SENDER_ID` is a `defineString` parameter, and a parameter's value reaches a
+      # deployed function from `functions/.env` (or a CLI prompt). This job runs on a fresh checkout
+      # where that file does not exist -- it is gitignored -- so without this step the parameter would
+      # be empty, `loadUgaTextConfig` would refuse to build a provider, and every UgaText send would be
+      # skipped. That is precisely the S-1 defect: a fully-credentialed deployment sending nothing.
+      #
+      # The value is NOT a secret. It is the approved Sender ID, which appears in every SMS a recipient
+      # receives; it is stored as a repository *variable* so it is reviewable and auditable rather than
+      # hidden in Secret Manager with the credentials. It is written with restricted permissions and
+      # removed in the same job, so it cannot leak into an artefact.
+      - name: Write the deployment parameter file
+        if: steps.credential.outputs.present == 'true'
+        env:
+          SENDER_ID: ${{ vars.UGATEXT_SENDER_ID }}
+          SMS_PROVIDER_EXPECTED: ${{ vars.SMS_PROVIDER_EXPECTED }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SENDER_ID:-}" ]; then
+            echo "::error title=UGATEXT_SENDER_ID is not set::The parameter is empty, so the deployed provider cannot be constructed and NO UgaText SMS would be sent. Add the approved Sender ID as the repository variable UGATEXT_SENDER_ID. See docs/ops/UGATEXT_CREDENTIALS.md."
+            exit 1
+          fi
+          umask 077
+          {
+            printf 'UGATEXT_SENDER_ID=%s\n' "$SENDER_ID"
+            # Declared intent. With this set, the deployed code writes a durable alert to
+            # `sms_admin_alerts` if it ever finds itself unable to send over UgaText, instead of
+            # logging a line nobody reads. See `messaging/configuration.ts`.
+            if [ -n "${SMS_PROVIDER_EXPECTED:-}" ]; then
+              printf 'SMS_PROVIDER_EXPECTED=%s\n' "$SMS_PROVIDER_EXPECTED"
+            else
+              printf 'SMS_PROVIDER_EXPECTED=ugatext\n'
+            fi
+          } > functions/.env
+          echo "Wrote functions/.env with 2 parameter(s); no value is echoed to this log."
+
+      - name: Remove the parameter file
+        if: always()
+        run: rm -f functions/.env
+
       - name: Deploy
         if: steps.credential.outputs.present == 'true'
         env:
@@ -213,8 +367,16 @@ jobs:
       - name: Note the configuration gap in the job summary
         if: steps.credential.outputs.present != 'true'
         run: |
-          echo "Deploy job outcome: skipped (configuration gap, not a failure)." >> "$GITHUB_STEP_SUMMARY"
-          echo "A real deploy failure still fails this job — see the diagnostics step below." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "**Deploy job outcome: SKIPPED — nothing was deployed.**"
+            echo ""
+            echo "This is a configuration gap, not a build failure. The job is green because its *checks*"
+            echo "passed; the \`Deploy\` step did not run at all. Do not read a green tick here as \"the rules"
+            echo "are live\": they are not."
+            echo ""
+            echo "The preflight job's table names the input that is missing."
+            echo "A real deploy failure still fails this job — see the diagnostics step below."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Only reached when an actual deployment attempt failed: `cancelled()` keeps a superseded run
       # from pushing noise, and `credential.present` keeps the configuration gap out of this path.

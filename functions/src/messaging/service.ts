@@ -69,6 +69,24 @@ export interface MessagingStore {
 }
 
 /** Counters needed to decide whether one more message is allowed. */
+/**
+ * MSG-034: the only sanctioned wording-guard waiver, and the exact rules it covers.
+ *
+ * `contains_street_address` and `multi_segment` are volume/discretion concerns about a marketing body.
+ * For an emergency alert the district arrives from user data and cannot be reworded, and a second
+ * segment costs another UGX 25 -- a price worth paying to tell somebody a participant is in danger.
+ *
+ * Deliberately excluded, permanently: `contains_phone_number`, `contains_national_id`,
+ * `promises_selection`. Those protect a person from disclosure or from a false promise, and neither
+ * becomes acceptable under time pressure.
+ */
+export const ALERT_WAIVABLE_WORDING: ReadonlySet<string> = new Set(["contains_street_address", "multi_segment"]);
+
+/** The purposes that may claim the waiver. A constant, so no new caller can opt itself in. */
+export const ALERT_WAIVABLE_PURPOSES: ReadonlySet<string> = new Set(["security_alert", "job_district_alert"]);
+
+const EMPTY_WAIVER: ReadonlySet<string> = new Set<string>();
+
 export interface CounterSnapshot {
   readonly monthSpendUgx: number;
   readonly walletBalanceUgx: number | undefined;
@@ -153,7 +171,29 @@ export async function sendOne(input: {
   // every test in the repository and gone out over a real handset. This is the same defect shape as
   // MSG-002..005 (a helper that is tested but not wired): the guard has to run at the last moment before
   // money is spent, because that is the only point where the final text is known.
-  const wording = smsWordingViolations(input.message.body);
+  //
+  // MSG-034: the guard has exactly one sanctioned waiver, and it is not a bypass.
+  //
+  // Routing the SOS and district-alert paths through `sendOne` (MSG-029) put emergency traffic behind a
+  // check written for marketing copy. Two of its rules misfire on message text this code does not
+  // control: a district named "Plot 5 Kampala" trips `contains_street_address`, and a district name long
+  // enough to push the SOS body past 160 characters trips `multi_segment`. Before MSG-029 those paths
+  // did not run the guard at all, so the effect of "fixing" them was that an emergency alert could be
+  // refused -- the worst failure this file can cause.
+  //
+  // The waiver therefore names the exact rules it waives, and nothing else:
+  //   - `contains_street_address` and `multi_segment` are waived for `purpose` values in
+  //     `ALERT_WAIVABLE_PURPOSES`, because both are *volume* concerns about a marketing body.
+  //   - the rules that protect a person are NEVER waived: a recipient's phone number, a National ID, and
+  //     a promise of selection stay refused for every message, every provider, every purpose. Those are
+  //     the ones with a privacy or consumer-protection consequence, and an emergency is not a reason to
+  //     disclose somebody's NIN.
+  //
+  // The waivable set is a constant, not a parameter, so a new call site cannot opt itself in.
+  const waived = ALERT_WAIVABLE_PURPOSES.has(input.message.purpose)
+    ? ALERT_WAIVABLE_WORDING
+    : EMPTY_WAIVER;
+  const wording = smsWordingViolations(input.message.body).filter((violation) => !waived.has(violation));
   if (wording.length > 0) {
     const record = recordFailed(
       {

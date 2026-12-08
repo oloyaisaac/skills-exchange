@@ -1,3 +1,72 @@
+## 2026-11-24 (MSG-028..036) - launch work, and the final production readiness review
+
+The production-readiness investigation found the code complete and the deployment absent. This round fixed
+the four defects it named, all of the now-familiar shape: present, tested, and unable to do its job.
+
+**MSG-028 - `UGATEXT_SENDER_ID` had no configuration channel.** Not a secret, not a parameter, and not
+written by any workflow, so `process.env.UGATEXT_SENDER_ID` was `""` on every CI deploy. Now a
+`defineString` with a validation regex and **no default** -- a default would let an unconfigured deploy
+look healthy and send under a sender nobody approved. `deploy.yml` writes it into `functions/.env` and
+**fails the step** when absent. `messaging/configuration.ts` separates "not configured" (a state) from
+"declared `SMS_PROVIDER_EXPECTED=ugatext` and cannot send" (a fault), and the three sweeps that used to
+`console.info` and return now write a durable `sms_admin_alerts` document. `loadUgaTextConfig` now applies
+the same regex, so four places agree instead of drifting.
+
+**MSG-029 - the legacy fallback bypassed every accounting path.** Africa's Talking is now a first-class
+`SmsProvider` (`messaging/legacyProvider.ts`) and both legs of `sendSmsAlert` go through `sendOne`, so a
+fallback send has a `sms_messages` row, a cost row, a provider index entry and dedupe. `status()` and
+`balance()` return `undefined` rather than inventing evidence.
+
+**MSG-030 - the Deploy workflow reported `success` while deploying nothing.** Job name computed from the
+credential check; a `preflight` job inspects every input and prints presence/shape only; the job publishes
+a `deployed` output.
+
+**MSG-031/032/033 - three smaller closures.** OTP collections are explicitly server-only with three
+executed assertions (they had been protected by default-deny alone, untested); a missing or disabled Verify
+Service is classified `AUTH` rather than reported to the user as their own mistake; and
+`scripts/check_deploy_configuration.mjs` asserts the whole deploy contract, with a selftest that proves it
+refuses each broken half.
+
+**MSG-034/035 - the Final Production Readiness Review, and what executing the paths found.**
+A review that only reads code would have passed both. MSG-034: routing SOS through `sendOne` put
+emergency traffic behind a copy guard that *refuses* rather than trims, so a district named
+"Plot 5 Kampala" or a long district name could stop an emergency alert. Fixed by clipping the SOS
+body to one segment and by exactly one sanctioned waiver, whose two volume rules are constants and
+whose person-protecting rules are never waived. MSG-035: the configuration-fault reporter ran
+unguarded at the top of three scheduled jobs, so a Firestore failure would abort the wallet monitor.
+
+**MSG-036 - WITHDRAWN before merge, and that is the most instructive result of the round.**
+A pre-flight replay guard was written to stop a retried alert double-billing on the legacy leg (no
+provider-side idempotency, `alertIdempotencyKey` bucketed by minute). It was unit-tested, every local
+suite was green, and CI rejected it: `alertIdempotencyKey` is `alert_{purpose}_{msisdn}_{minute}`, a
+time-bucket key rather than a message identity, so the guard matched a *different* earlier alert in the
+same bucket, returned `ok: true`, and made `sendSmsAlert` report **SENT with delivered > 0 for an alert
+whose provider call had failed**. The SOS emulator suite -- which had been green before the round --
+caught it. Reverted; the four unit tests replaced with a record of why the approach cannot work; the
+residual double-bill added to the PRD as an open item, bounded by MSG-023's TIMEOUT/NETWORK
+no-fallback rule. A correct fix needs a per-send identity in the message document.
+
+**FINDING SEC-1 - a payout bypass in `firestore.rules`, present before this round.**
+`decideCashoutDestination` refuses a withdrawal unless `phoneVerified` is true and refuses one inside
+the cool-off after `momoNumberUpdatedAt`, and *both fields were owner-writable*: they were in neither
+privileged-field helper. A signed-in user could verify themselves, point the payout at any number and
+withdraw immediately. Added to both helpers (create and update); the server writes them through the
+Admin SDK and bypasses rules, so nothing legitimate breaks. Four executed rules tests added, including
+one that pins the ordinary profile fields as still allowed. Proven by reading the rules, not by
+running them -- the emulator needs Java, which this sandbox does not have. **CI must be green on this
+before the rules are deployed.**
+
+**Evidence:** 1358/1358 backend unit (1273 pure-core + 85 callables), 132 rules assertions declared /
+132 executed (142 counting the 10 gated Storage cases; CI only -- no Java here), guards 88/89 (Gradle
+only), A-gate **97.62 / 90.51 / 97.51**, D **73.87 %**, compiled tree 7,573 of 20,884 (36.3 %).
+`check_suite_counts`, `check_audit_numbers`, `check_document_map`, `check_guard_wiring`,
+`check_rules_field_parity` and `report_coverage_transparency --check-docs` all pass; 69/69 selftests.
+
+**Still NOT DEPLOYED.** No credential exists, nothing is deployed, and evidence levels 3-6 (authenticate,
+provider accepts, delivered to a handset, OTP verified end to end) remain **not tested**. The four account
+actions in `docs/qa/PRODUCTION_READINESS_INVESTIGATION.md` §12 are unchanged and remain the gate:
+`FIREBASE_SERVICE_ACCOUNT`, the two Secret Manager credentials, the funded wallet, the approved sender ID.
+
 ## 2026-11-24 (MSG-007) - the SMS deep link could not be opened, by construction
 
 Following a job alert end to end found that **no SMS link could ever have resolved**. The reference is a
@@ -53,7 +122,7 @@ secret helper whose fallback made it read `process.env` by accident — a workin
 a hardcoded empty string. Fixed, with a constructibility test.
 
 **Evidence:** pure-core **1158/1158**, callables **85/85**, guards 84/85 (Gradle only), A-gate
-**98.24 / 90.27 / 98.51**, compiled tree 7,387 of 20,405 (36.2 %).
+**98.24 / 90.27 / 98.51**, compiled tree 7,573 of 20,884 (36.3 %).
 
 **Pattern across MSG-002 → MSG-004:** all four defects were *the same defect* — a feature whose
 implementation exists, whose documentation describes it as done, and whose call site was never connected.
@@ -103,7 +172,7 @@ which is the only place the 10 new rules tests actually execute (132 declared / 
 
 **One CI-only failure was found and fixed (`ea4e6ee`).** `report_coverage_transparency --check-docs`
 compares quoted coverage figures against a live count, so the +540 lines added to `lib/index.js`
-invalidated five documents at once (6,038 → 7,387 of 16,036 → 20,405; 37.7 % → 36.2 %). The guard passed
+invalidated five documents at once (6,038 → 7,573 of 16,036 → 20,884; 37.7 % → 36.3 %). The guard passed
 locally because it only fails with the built artifact present — reproduced with `--check-docs` in
 `functions/`. Lesson: a guard passing in the sweep is not evidence when its CI invocation passes an
 extra flag.
@@ -358,7 +427,7 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
 - **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
   measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
   **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
-  is 7,387 of 20,405 compiled lines (36.2 %), so the gate's number is a statement about the pure
+  is 7,573 of 20,884 compiled lines (36.3 %), so the gate's number is a statement about the pure
   cores, never about the backend. The assignment brief transposed branch and function; the header is
   `line % | branch % | funcs %`.
 

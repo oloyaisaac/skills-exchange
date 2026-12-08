@@ -101,7 +101,12 @@ export function loadUgaTextConfig(env: Record<string, string | undefined>): UgaT
   const clientSecret = (env.UGATEXT_CLIENT_SECRET ?? "").trim();
   const senderId = (env.UGATEXT_SENDER_ID ?? "").trim();
   if (clientId.length < 8 || clientSecret.length < 16) return null;
-  if (senderId.length === 0 || senderId.length > 11) return null;
+  // MSG-028: the same rule as `isValidSenderId`, not merely a length bound. A length-only check accepted
+  // shapes UgaText cannot approve -- `SKILL EX`, `SKILL_EX` -- and would have sent them to the provider to
+  // be refused at `SENDER_ID_NOT_APPROVED`, spending a round trip to learn what the regex already knew.
+  // This regex, `isValidSenderId`, the `defineString` validation and the preflight job now agree, so there
+  // is one definition of "a sender ID that could plausibly be approved" rather than four that drift.
+  if (!/^[A-Za-z0-9]{3,11}$/.test(senderId)) return null;
   return { clientId, clientSecret, senderId };
 }
 

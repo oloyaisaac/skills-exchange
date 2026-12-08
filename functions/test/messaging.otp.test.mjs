@@ -213,6 +213,38 @@ test("the three provider anti-abuse limits are distinguished, not collapsed into
   assert.equal(classifyOtpFailure(429, "COOLDOWN_ACTIVE"), "COOLDOWN");
 });
 
+test("MSG-032: a missing or disabled Verify Service is an operator fault, not the user's mistake", () => {
+  // UgaText documents both as 404s. Collapsed into `REJECTED` they surfaced to the person logging in as
+  // though their number were wrong, while the fix was `UGATEXT_OTP_SERVICE_ID`.
+  assert.equal(classifyOtpFailure(404, "SERVICE_NOT_FOUND"), "AUTH");
+  assert.equal(classifyOtpFailure(404, "SERVICE_INACTIVE"), "AUTH");
+
+  const message = otpUserMessage(new OtpProviderError("AUTH", "x"));
+  // `unavailable` -- transient from the caller's point of view, and explicitly not `invalid-argument`,
+  // which is what a wrong code produces and would tell the person their number is at fault.
+  assert.equal(message.code, "unavailable", "an operator fault is not the caller's invalid-argument");
+  assert.doesNotMatch(message.message, /your (number|code)|incorrect/i, "it must not blame the user");
+});
+
+test("MSG-032: every documented Verify error still degrades safely", () => {
+  // The property that matters for the ones with no specific handling: never `approved`, never retried
+  // blindly. A new documented code appearing tomorrow must land in this class rather than falling
+  // through to a success path.
+  for (const code of [
+    "VERIFICATION_NOT_FOUND",
+    "SESSION_INVALIDATED",
+    "SMS_DELIVERY_FAILED",
+    "COUNTRY_RESTRICTED",
+    "IP_NOT_WHITELISTED",
+    "MISSING_REQUIRED_FIELDS",
+    "SOMETHING_UGATEXT_ADDS_NEXT_YEAR",
+  ]) {
+    const kind = classifyOtpFailure(400, code);
+    assert.notEqual(kind, "approved", code);
+    assert.ok(["REJECTED", "AUTH", "RATE_LIMIT"].includes(kind), `${code} -> ${kind}`);
+  }
+});
+
 test("a phone limit and an IP limit produce different user messages", () => {
   const phone = otpUserMessage(new OtpProviderError("PHONE_RATE_LIMITED", "x"));
   const ip = otpUserMessage(new OtpProviderError("IP_RATE_LIMITED", "x"));

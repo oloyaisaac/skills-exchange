@@ -1,3 +1,41 @@
+## MSG-028..031 — launch work, after the production-readiness investigation (2026-11-24)
+
+**STILL NOT DEPLOYED. Nothing has been sent, deployed, committed or pushed.** Every fix below is code
+and tests; the account actions in `docs/qa/PRODUCTION_READINESS_INVESTIGATION.md` §12 are unchanged by
+any of them and remain the gate on launch.
+
+**Done**
+
+- **MSG-028 — `UGATEXT_SENDER_ID` now has a configuration channel.** `defineString` parameter, no
+  default (a default would let an unconfigured deployment look healthy), validation regex `^[A-Za-z0-9]{3,11}$`.
+  `deploy.yml` writes `functions/.env` from the repository variable and **fails the deploy step** when it
+  is absent, instead of shipping a provider that cannot be constructed. `messaging/configuration.ts`
+  distinguishes "not configured" (a state) from "declared `SMS_PROVIDER_EXPECTED=ugatext` and cannot
+  send" (a fault), and the three scheduled functions that used to `console.info` and return now write a
+  durable `sms_admin_alerts` document. 12 tests; a negative control (**5 fail** when the predicate is
+  stubbed to `false`) proves they discriminate.
+- **MSG-029 — the Africa's Talking fallback is a first-class `SmsProvider`.** `messaging/legacyProvider.ts`;
+  both legs of `sendSmsAlert` now go through `sendOne`, so a fallback send writes a `sms_messages` record,
+  a `sms_cost_daily` row, a `sms_provider_index` entry and is deduped like any other. `status()` and
+  `balance()` return `undefined` rather than inventing evidence. `LEGACY_SMS_FALLBACK_ENABLED` stays
+  default **true**; recommendation is to disable it only *after* a verified UgaText delivery.
+- **MSG-030 — the Deploy workflow can no longer imply a deployment that did not happen.** Job name is
+  computed from the credential check; a new `preflight` job inspects every deploy input before anything
+  ships and reports presence and shape only; the deploy job publishes a `deployed` output.
+- **MSG-031 — OTP records are explicitly server-only.** `otp_challenges` and `otp_ip_limits` had no rule,
+  so they were protected by default-deny alone — untested, and removable by a later catch-all block.
+  Three executed rules assertions added, including "a client cannot reset its own attempt counter".
+
+**Verification**
+
+- 1349 backend unit tests pass (1264 pure-core + 85 callables); 128 Firestore rules assertions (CI only —
+  no Java in this sandbox); 85/86 local guards (`check_lint_report.mjs` needs a Gradle artefact).
+- `check_suite_counts`, `check_audit_numbers`, `check_document_map` and
+  `report_coverage_transparency --check-docs` all pass; the six pinned/audited figures were updated.
+- **Not tested:** anything against the real UgaText API. Levels 3-6 (authenticate, provider accepts,
+  delivered to a handset, OTP verified end to end) are unchanged at **not tested** for the same reason as
+  before: no credentials exist, nothing is deployed.
+
 ## MSG-001 — Africa's Talking → UgaText migration, offline-worker notifications (2026-11-24)
 
 **READY FOR SANDBOX TESTING — NOT READY FOR PRODUCTION.** Implemented and locally tested; nothing
