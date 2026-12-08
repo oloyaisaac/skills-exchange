@@ -1,5 +1,41 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-025] A documented delivery-receipt alias was acknowledged and thrown away
+
+`https://docs.ugatext.com/sms/webhooks` says it in one line: **"The `message.*` names are accepted
+aliases of the `sms.*` names."** The event table lists `message.sent`, `message.delivered` and
+`message.failed` beside their `sms.` equivalents, and `POST /webhooks` registers six events by default.
+
+`ugatextInbound` gated on `event.startsWith("sms.")`. A `message.delivered` receipt — a name the
+provider documents and may deliver — was answered `200 {received: true, ignored: "message.delivered"}`
+and discarded. That 200 is the damage: the provider reads it as success and stops retrying, the
+delivery is never recorded, and forty minutes later the staleness sweep marks the message `unknown`
+with *"no delivery confirmation within the staleness window"*. A delivery that demonstrably reached a
+handset is reported as an unconfirmed send, permanently, and the funnel understates delivery for as
+long as the alias is in use.
+
+**Fixed** with `canonicalDeliveryEvent`, which normalises `message.*` to `sms.*` (case- and
+whitespace-insensitive) and returns `null` for a genuine non-delivery event. Non-delivery events are
+still acknowledged and ignored, as before; an unknown `sms.*` is still not invented into an
+observation.
+
+The related guard hole is fixed in the same commit: `check_no_pii_logs` matched the identifier names
+its author imagined (`phoneNumber`, `nationalIdNumber`) and **none** of the names this codebase
+actually uses. `msisdn` (41 occurrences), `nin` (13) and `senderId` were invisible to it, so
+`console.error("opt-out failed", { msisdn })` passed while the identical `{ recipientPhone }` was
+caught. The surface list now covers them, with `to` and bare `phone` deliberately excluded (802 and
+167 occurrences, mostly unrelated meanings) — a guard that cries wolf gets suppressed. Six selftest
+samples pin both directions: the four shapes that were missed must be caught, and their masked forms
+must stay quiet.
+
+Proven by: 4 tests on the alias (each documented alias resolves, canonical names pass through, a
+non-delivery event is not invented, matching ignores case/whitespace) — 2 fail against the old
+prefix-only gate; and the guard selftest, whose four new "must be caught" samples fail against the old
+surface list (verified by running the new samples through the old list).
+
+Counts: 1321 unit (1236 pure-core + 85 callables), A 97.36/90.38/97.61, B 33.50 %, D 73.72 %,
+`index.js` 7,377 of 20,339 (36.3 %).
+
 ### [2026-11-24] [MSG-024] The dispatch knobs were documented, exported, and read by nothing
 
 `batchPolicyFromEnv` parses `SMS_PUSH_GROUP_SIZE`, `SMS_SMS_GROUP_SIZE`, `SMS_MAX_RADIUS_KM` and

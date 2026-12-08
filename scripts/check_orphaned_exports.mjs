@@ -169,6 +169,14 @@ const REGISTER = [
     definedIn: "functions/src/messaging/batching.ts",
     why: "SMS_MAX_RADIUS_KM and the response-rate floor go back to being settings that nothing reads while DISPATCH_KNOBS.md says they work",
   },
+  {
+    // MSG-025: the provider documents `message.*` as an alias of `sms.*`. If this predicate loses its
+    // caller, the handler goes back to gating on the `sms.` prefix and silently discards every
+    // `message.delivered` delivery receipt.
+    name: "canonicalDeliveryEvent",
+    definedIn: "functions/src/messaging/webhookSignature.ts",
+    why: "a documented `message.delivered` alias is acknowledged and thrown away again, so a real delivery is never recorded and ages into `unknown`",
+  },
 ];
 
 const SOURCE_EXTENSIONS = [".ts", ".mts", ".cts"];

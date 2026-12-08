@@ -1,4 +1,33 @@
 /**
+ * MSG-025: which webhook events are delivery observations.
+ *
+ * `https://docs.ugatext.com/sms/webhooks` (read 2026-11-24) states it in one line: **"The `message.*`
+ * names are accepted aliases of the `sms.*` names."** The event table lists `message.sent`,
+ * `message.delivered` and `message.failed` beside their `sms.` equivalents, and `POST /webhooks`
+ * registers six events by default.
+ *
+ * The handler used to gate on `event.startsWith("sms.")` alone. A webhook configured with — or
+ * delivering the documented alias — `message.delivered` was answered `200 {ignored}` and thrown away.
+ * That is worse than a 4xx: the provider stops retrying, the delivery is never recorded, and the
+ * message later ages into `unknown` by the staleness sweep. A delivery that demonstrably happened is
+ * reported as "no confirmation", and the funnel understates delivery forever.
+ *
+ * Returns the canonical `sms.` name so one code path handles both spellings, or `null` for an event
+ * that is not a delivery observation (the payment and balance events are acknowledged elsewhere).
+ */
+export function canonicalDeliveryEvent(event: unknown): "sms.sent" | "sms.delivered" | "sms.failed" | null {
+  if (typeof event !== "string") return null;
+  const cleaned = event.trim().toLowerCase();
+  // The alias is a prefix swap only: `message.delivered` -> `sms.delivered`. Anything else is not a
+  // delivery event, and an unknown `sms.*` is not invented into one either.
+  const canonical = cleaned.startsWith("message.") ? `sms.${cleaned.slice("message.".length)}` : cleaned;
+  if (canonical === "sms.sent" || canonical === "sms.delivered" || canonical === "sms.failed") {
+    return canonical;
+  }
+  return null;
+}
+
+/**
  * UgaText webhook signature verification.
  *
  * The contract is the provider's, taken verbatim from `https://docs.ugatext.com/sms/webhooks`
