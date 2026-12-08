@@ -156,11 +156,25 @@ against the exact corruption that shipped.
 |---|---|---|
 | `dcfd57e` | pass, 4m55s | pass, 5m11s |
 | `6b4e5fd` | pass, 5m51s | pass, 3m42s |
+| `356dbb7` (PR #196) | pass, 6m1s | pass, 4m18s |
 
-The suite is **106 test files / 871 `@Test` methods**, all green. That is the first green Android job
-in this programme, and it means the Kotlin compiles and the tests pass. It does **not** mean the app
-runs: no device or emulator has executed it, and nothing in this environment can produce that
-evidence.
+The suite is **106 test files / 872 `@Test` methods** (`356dbb7`), all green. That means the Kotlin
+compiles and the tests pass. It does **not** mean the app runs: no device or emulator has executed it,
+and nothing in this environment can produce that evidence.
+
+**The first run on PR #196 failed, and that is the finding worth keeping.** `674b96f` (the PAY-004 fix)
+had never been compiled — no CI run existed for it — and when one finally ran, it failed twice:
+
+- `createMaterialAdvance` called `e.userMessage(...)`, a `private` member extension of
+  `AfricaTalkingService`, a different class in a different file: an unresolved reference. The file
+  could not compile, so the fix would never have produced an APK.
+- `MaterialAdvancePaymentTest` set `assignedProviderId = "prov_1"`, a foreign key into
+  `service_providers.id`, without inserting that provider. All four PAY-004 tests failed in `setUp`
+  with `SQLITE_CONSTRAINT_FOREIGNKEY` — their assertions had never run, so the test that was written
+  to prove the fix worked was itself unverified.
+
+Both are fixed in `356dbb7`. The lesson: a commit that has not been through the compiler is a proposal,
+not a fix, and a Robolectric test that fails in `setUp` reports "failure" without ever testing anything.
 
 ## Resolved: PR #187's merge topology (was the blocker)
 
