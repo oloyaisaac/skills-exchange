@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-11-24 (second pass) — 17 server modules can never run, and a cancel dialog that claimed a server check
+
+Import- graph scanning of `functions/src` found **17 modules that nothing imports**. There are no dynamic
+imports and no barrel file, so no callable, trigger or sweep can reach anything they export. Every one
+has a passing test file, which is precisely why the gap survived: the suite is green over code that has
+never executed.
+
+The three that matter operationally:
+
+| Module | Consequence |
+|---|---|
+| `cancellation.ts` | No server-side job cancellation, and no cancellation cost is ever computed |
+| `disputeWorkflow.ts` | No dispute state machine, response deadline or appeal step |
+| `jobAgreement.ts` | No agreement/amendment record, so a price change overwrites instead of amending |
+
+`check_orphaned_exports.mjs` now scans module reachability as well as its curated helper register. The
+17 are listed in `KNOWN_UNWIRED_MODULES` with the reason, so the set is visible and can only shrink:
+removing an entry without wiring the module turns CI red, and a new orphan must be named.
+
+**Client complement:** the Cancel Job dialog said *"The secured cancellation checks ownership and job
+state before anything changes."* It makes no server call — `transitionJobStatus` writes to Room and
+returns. A resident who had paid into escrow and then cancelled was told nothing about their money. The
+copy now says cancelling closes the job on the device only, does not move money, and that a refund needs
+operator review.
+
+**Also fixed:** `FirebaseService.resolveDispute` returned `false` for any `REFUND_FULL`/`REFUND_PARTIAL`
+resolution before reaching the server, so an operator could not record a refund decision at all and the
+screen blamed the network. The gate belongs server-side (`requireRefundsEnabled()`), and it is there.
+`REFUNDS_ENABLED` stays `false` — the refusal is now the server's own sentence.
+
 ## 2026-11-24 — escrow release was a hard-coded failure; payouts could never be requested
 
 `FirebaseService.releaseEscrowToWorker` returned a constant:
