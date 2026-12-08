@@ -100,7 +100,19 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 **Six of the nineteen tasks were already complete when this file listed them as missing.** Tasks 6,
 7, 8, 9, 10 and 11 required no work; writing them would have duplicated working code.
 
-**No task is now unimplemented.** Task 5 was the last one open, and it is done and *proven*: the
+> **Update, 2026-11-24 — this summary is scoped to the original nineteen tasks, and that scope hid a
+> live money defect.** PAY-004 (material advance) was not one of the nineteen, so "Not implemented: 0"
+> was true of this table and false of the product: tapping *Approve* on a 50% parts advance wrote
+> `DISBURSED` into Room, invented a receipt id, and told the worker their MoMo wallet had been
+> credited, while the callable that pays (`createMoMoMaterialAdvance`) had no client caller and could
+> not be invoked at all. Wired end to end now; see `CHANGELOG.md` PAY-004. The lesson for this file:
+> a count is only as good as its task list, and a task list assembled from a backlog cannot find a
+> feature that was never entered into one.
+>
+> **Still open from that work:** worker receipt capture, and any settlement that would move a
+> `PENDING` advance to a completed payout.
+
+**No task in the original nineteen is now unimplemented.** Task 5 was the last one open, and it is done and *proven*: the
 `Compile and unit tests` check compiles `ErrorStateView.kt` and runs the suite on every push, so the
 "cannot be verified without a JVM" caveat that applied to it has been discharged by CI, not by
 assertion. The remaining rows are verification gaps and the production blockers below, which are
