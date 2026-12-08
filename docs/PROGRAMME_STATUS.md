@@ -157,7 +157,7 @@ against the exact corruption that shipped.
 | `dcfd57e` | pass, 4m55s | pass, 5m11s |
 | `6b4e5fd` | pass, 5m51s | pass, 3m42s |
 
-The suite is **105 test files / 869 `@Test` methods**, all green. That is the first green Android job
+The suite is **106 test files / 871 `@Test` methods**, all green. That is the first green Android job
 in this programme, and it means the Kotlin compiles and the tests pass. It does **not** mean the app
 runs: no device or emulator has executed it, and nothing in this environment can produce that
 evidence.

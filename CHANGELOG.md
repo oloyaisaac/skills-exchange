@@ -1,3 +1,23 @@
+# Changelog
+
+## 2026-11-24 — local privilege grants removed (N6 follow-up)
+
+Four repository methods wrote privileged state to the device with no authorization and no server call.
+All four had zero callers; they are deleted rather than kept, because a dead writer of a privileged field
+is a live hole waiting for its first caller.
+
+- `approveMaterialAdvance` marked a 50% parts advance `DISBURSED` with a device-computed amount and no
+  server call (PAY-004).
+- `updateWorkerKycStatus`, `updateWorkerActivation`, `updateTrainingStatus` wrote KYC approval, activation
+  and training completion into Room, the three fields that decide whether a worker sees the paid
+  dashboard. N6 makes them server-owned; `firestore.rules` already denied them, but the rules do not
+  govern Room.
+
+`completeTraining`'s write is kept: it records training the worker did complete for themselves, and
+`activateWorker` still requires a server-approved KYC status, so it cannot be self-served.
+
+Pinned by `NoLocalPrivilegeGrantTest` (source-level, 2 cases).
+
 # CHANGELOG.md — Skills Exchange Development History
 
 ### [2026-11-24] [PAY-004] The material advance said the worker had been paid. No money moved.

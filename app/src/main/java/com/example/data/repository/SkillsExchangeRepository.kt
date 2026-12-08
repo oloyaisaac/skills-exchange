@@ -553,17 +553,26 @@ class SkillsExchangeRepository(
         return db.workerKycDao().getWorkerKyc(userId)
     }
 
-    suspend fun updateWorkerKycStatus(userId: String, status: String) {
-        db.userProfileDao().updateWorkerKycStatus(userId, status)
-    }
-
-    suspend fun updateWorkerActivation(userId: String, activated: Boolean) {
-        db.userProfileDao().updateWorkerActivation(userId, activated)
-    }
-
-    suspend fun updateTrainingStatus(userId: String, completed: Boolean) {
-        db.userProfileDao().updateTrainingStatus(userId, completed)
-    }
+    // N6 / PAY-004 audit: three local privilege-grant writers were REMOVED here. Their absence is the
+    // fix, not a tidy-up.
+    //
+    //   updateWorkerKycStatus(userId, status)   -> user_profiles.workerKycStatus
+    //   updateWorkerActivation(userId, activated) -> user_profiles.isWorkerActivated
+    //   updateTrainingStatus(userId, completed) -> user_profiles.trainingCompleted
+    //
+    // All three wrote to the LOCAL profile row with no authorization and no server call, and all three
+    // fields feed `isWorkerAuthorized`, which decides whether a worker sees the paid dashboard. A
+    // `suspend fun` on the repository is one autocomplete away from any screen; the next feature that
+    // wanted to "just set" activation had a one-line path to doing it on the device.
+    //
+    // N6 already established the rule: these grants are server-owned. `worker_kyc/{uid}.status` and
+    // `providers/{uid}.isActivated` are written only by the admin callables, and the client reads them
+    // back through `FirebaseService.fetchWorkerPrivileges` (read-only, upgrade-only, fail-closed). The
+    // firestore.rules side is `touchesPrivilegedUserFields`, which denies a client write to every one
+    // of these fields.
+    //
+    // They had zero callers when removed, so nothing breaks -- which is exactly why they survived: a
+    // dead function that grants privileges raises no test failure and no compile error.
 
     suspend fun seedInitialDataIfNeeded() {
         @Suppress("DEPRECATION") // seeding inspects every stored row, scoped by nothing
