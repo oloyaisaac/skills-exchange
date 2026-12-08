@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { addObservationToDay, addToDay } from "../lib/messaging/deliveryTracking.js";
-import { applyDeliveryObservation } from "../lib/messaging/service.js";
+import { addObservationToDay, addToDay, DEFAULT_COST_LIMITS } from "../lib/messaging/deliveryTracking.js";
+import { applyDeliveryObservation, countTodaySends, incrementMonthSpend } from "../lib/messaging/service.js";
 
 /**
  * `service.ts` is the only module that reads and writes Firestore, and it was the one module with no
@@ -40,6 +40,14 @@ function memoryStore() {
       if (docs.has(path)) return false;
       docs.set(path, structuredClone(data));
       return true;
+    },
+    async list(collection, limit) {
+      // Ids under `collection/`, the way the Admin SDK's bounded read behaves.
+      const prefix = `${collection}/`;
+      return [...docs.keys()]
+        .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
+        .slice(0, limit)
+        .map((path) => path.slice(prefix.length));
     },
   };
 }
@@ -513,3 +521,164 @@ test("the real job-alert message still sends", async () => {
   assert.equal(called, 1, "the approved message must go through");
   assert.equal(outcome.ok, true);
 });
+
+
+// ---------------------------------------------------------------------------------------------
+// MSG-026: two ledgers, one rule -- and they disagreed
+// ---------------------------------------------------------------------------------------------
+//
+// `addToDay` guards sandbox explicitly: `costUgx: base.costUgx + (record.sandbox ? 0 : record.cost)`,
+// pinned by the test above. `readSpend`'s MONTHLY figure did not -- it was passed `record.cost`
+// unconditionally at both send sites. The provider knows a send is free (it checks `receipt.sandbox
+// || UGATEXT_SANDBOX_NUMBERS.has(to)`) but only logs the fact; the receipt comes back with whatever
+// `cost_ugx` the response carried.
+//
+// So a sandbox send to one of the documented free numbers that reports `cost_ugx` counted against
+// `monthlyBudgetUgx`, and `costRefusal` would eventually refuse REAL job alerts because a test run
+// had spent a budget that was never spent.
+
+test("a sandbox send never increments the monthly spend", async () => {
+  const store = memoryStore();
+  await incrementMonthSpend(store, Date.UTC(2026, 10, 24), 25, true);
+
+  const increments = store.writes.filter((w) => w.op === "increment");
+  assert.equal(increments.length, 0, "a sandbox send must not touch the month ledger at all");
+});
+
+test("a live send still increments the monthly spend", async () => {
+  // The guard must not be so eager that it stops counting real money.
+  const store = memoryStore();
+  await incrementMonthSpend(store, Date.UTC(2026, 10, 24), 25, false);
+
+  const increments = store.writes.filter((w) => w.op === "increment");
+  assert.equal(increments.length, 1);
+  assert.equal(store.docs.get("sms_cost_month/2026-11").costUgx, 25);
+});
+
+test("a zero-cost live send writes nothing, as before", async () => {
+  const store = memoryStore();
+  await incrementMonthSpend(store, Date.UTC(2026, 10, 24), 0, false);
+  assert.equal(store.writes.filter((w) => w.op === "increment").length, 0);
+});
+
+/** One `sendOne` call with the counters under test, and a flag saying whether the provider was hit. */
+async function sendWithCounters(overrides) {
+  const { sendOne } = await import("../lib/messaging/service.js");
+  const store = memoryStore();
+  let hit = false;
+  const provider = {
+    name: "ugatext",
+    sandbox: false,
+    async send() {
+      hit = true;
+      return {
+        providerMessageId: "ugt_cap",
+        status: "queued",
+        acceptedAt: Date.UTC(2026, 10, 24, 9, 0, 0),
+        segments: 1,
+        cost: 25,
+        currency: "UGX",
+        sandbox: false,
+      };
+    },
+    async status() { return null; },
+    async balance() { return null; },
+  };
+
+  const outcome = await sendOne({
+    store,
+    provider,
+    limits: DEFAULT_COST_LIMITS,
+    counters: {
+      monthSpendUgx: 0,
+      todayCount: 0,
+      workerTodayCount: 0,
+      clientTodayCount: 0,
+      jobCount: 0,
+      ...overrides,
+    },
+    message: { id: "msg_cap", notificationId: "msg_cap", purpose: "job_alert", to: "+256770000000", body: "You have a job." },
+    now: Date.UTC(2026, 10, 24, 9, 0, 0),
+  });
+  return { outcome, called: () => hit, store };
+}
+
+// ---------------------------------------------------------------------------------------------
+// MSG-027: two documented caps were wired to a hardcoded zero
+// ---------------------------------------------------------------------------------------------
+//
+// `costRefusal` implements `worker_cap` and `client_cap` and has tests for both. At BOTH production
+// call sites the numbers it receives were `workerTodayCount: 0, clientTodayCount: 0` -- literals. A
+// cap fed a constant zero never fires, so `maxSmsPerWorkerPerDay` (default 4) and
+// `maxSmsPerClientPerDay` (default 200) could not stop anything.
+//
+// docs/qa/UGATEXT_COMPLETION_REPORT.md advertises exactly these: "monthly budget, daily counts,
+// per-worker and per-client caps, COST_REFUSED before any send". Two of the five were decorative.
+//
+// The 4th send to one worker in one day must be refused, and a message for a DIFFERENT worker must
+// not be -- the count is per recipient, not per platform.
+
+test("a worker's day count is counted from the messages that were actually sent", async () => {
+  const store = memoryStore();
+  const today = Date.UTC(2026, 10, 24, 9, 0, 0);
+  const yesterday = Date.UTC(2026, 10, 23, 9, 0, 0);
+
+  await store.set("sms_messages/a", {
+    id: "a", recipientMasked: "x", status: "sent", purpose: "job_alert",
+    createdAt: today, workerUid: "w1", jobId: "job_1",
+  });
+  await store.set("sms_messages/b", {
+    id: "b", recipientMasked: "x", status: "queued", purpose: "job_alert",
+    createdAt: today, workerUid: "w1", jobId: "job_2",
+  });
+  await store.set("sms_messages/c", {
+    id: "c", recipientMasked: "y", status: "sent", purpose: "job_alert",
+    createdAt: today, workerUid: "w2", jobId: "job_3",
+  });
+  // A message from yesterday must not count against today's cap.
+  await store.set("sms_messages/d", {
+    id: "d", recipientMasked: "x", status: "delivered", purpose: "job_alert",
+    createdAt: yesterday, workerUid: "w1", jobId: "job_4",
+  });
+
+  const counts = await countTodaySends(store, today);
+
+  assert.equal(counts.forWorker("w1"), 2, "two sends today for w1, not three (yesterday excluded)");
+  assert.equal(counts.forWorker("w2"), 1);
+  assert.equal(counts.forWorker("w3"), 0, "a worker with no sends counts zero, not undefined");
+});
+
+test("a send beyond the per-worker cap is refused before the provider is called", async () => {
+  // End to end through `sendOne`, so this proves the cap BINDS rather than that a predicate works.
+  // `costRefusal` has had a `worker_cap` test all along -- the defect was that production fed it a
+  // hardcoded 0, so the passing test proved nothing about behaviour.
+  const { outcome, called } = await sendWithCounters({
+    workerTodayCount: DEFAULT_COST_LIMITS.maxSmsPerWorkerPerDay,
+  });
+
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.refusal, "worker_cap", "the 5th send to one worker in a day is refused");
+  assert.equal(called(), false, "and no money is spent proving it");
+});
+
+test("a send beyond the per-client cap is refused before the provider is called", async () => {
+  const { outcome, called } = await sendWithCounters({
+    clientTodayCount: DEFAULT_COST_LIMITS.maxSmsPerClientPerDay,
+  });
+
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.refusal, "client_cap");
+  assert.equal(called(), false);
+});
+
+test("a send within every cap still goes out", async () => {
+  // The caps must not be so eager that ordinary traffic stops.
+  const { outcome, called } = await sendWithCounters({
+    workerTodayCount: DEFAULT_COST_LIMITS.maxSmsPerWorkerPerDay - 1,
+    clientTodayCount: 0,
+  });
+
+  assert.equal(outcome.ok, true);
+  assert.equal(called(), true);
+});
+

@@ -267,7 +267,7 @@ assignment brief labelled the figures "98.47% line, 90.49% function, 98.12% bran
 **transposed**. The correct reading is **98.47 line / 90.49 branch / 98.12 function**, confirmed
 against the report header at `# file | line % | branch % | funcs %`.
 
-**Scope of the gate.** `lib/index.js` is 7,377 of 20,339 compiled lines (36.3 %), and A measures
+**Scope of the gate.** `lib/index.js` is 7,387 of 20,405 compiled lines (36.2 %), and A measures
 none of it. Solving for Node's *instrumented* line counts (which exclude blanks and comments) from
 A, B and D gives a split of **58.18 % in A / 41.82 % out** — the physical-line ratio is a close proxy.
 This is why D is 31 points below A.

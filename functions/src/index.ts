@@ -332,7 +332,7 @@ import {
   jobAlertMessageId,
 } from "./messaging/notificationPolicy";
 import { costLimitsFromEnv } from "./messaging/deliveryTracking";
-import { canContact, incrementMonthSpend, readDeliveryFunnel, sendOne } from "./messaging/service";
+import { canContact, countTodaySends, incrementMonthSpend, readDeliveryFunnel, sendOne } from "./messaging/service";
 import {
   buildPending,
   decideDispatch,
@@ -6015,6 +6015,10 @@ export const sendPendingSms = functions
       }
 
       const spend = await readSpend(store, now);
+      // MSG-027: these two were the literals `0, 0`, so `worker_cap` and `client_cap` could never
+      // fire. Counted from today's messages rather than a second counter document, which would drift
+      // the moment a send failed between the two writes.
+      const dayCounts = await countTodaySends(store, now);
       const outcome = await sendOne({
         store,
         provider,
@@ -6023,8 +6027,8 @@ export const sendPendingSms = functions
           monthSpendUgx: spend.monthSpendUgx,
           walletBalanceUgx: undefined,
           todayCount: spend.todayCount + sent,
-          workerTodayCount: 0,
-          clientTodayCount: 0,
+          workerTodayCount: dayCounts.forWorker(pending.workerUid),
+          clientTodayCount: dayCounts.forClient(String(jobData.clientId ?? "")),
           jobCount: 0,
         },
         message: {
@@ -6042,7 +6046,7 @@ export const sendPendingSms = functions
       if (outcome.ok) {
         await doc.ref.set({ status: "sent", updatedAt: Date.now() }, { merge: true });
         sent += 1;
-        await incrementMonthSpend(store, Date.now(), outcome.record.cost);
+        await incrementMonthSpend(store, Date.now(), outcome.record.cost, outcome.record.sandbox);
         if (outcome.record.providerMessageId) {
           await indexProviderMessage(store, outcome.record.providerMessageId, pending.messageId);
         }
@@ -8146,6 +8150,9 @@ async function sendJobAlertFallbackSms(input: {
   const env = process.env as Record<string, string | undefined>;
   const limits = costLimitsFromEnv(env);
   const spend = await readSpend(store, Date.now());
+  // MSG-027: read once per batch, not per message. The caps are per DAY, so one batch's own sends
+  // move the number by at most the batch size -- and `+ sent` below accounts for those.
+  const dayCounts = await countTodaySends(store, Date.now());
 
   let sent = 0;
   let suppressed = 0;
@@ -8254,8 +8261,11 @@ async function sendJobAlertFallbackSms(input: {
         monthSpendUgx: spend.monthSpendUgx,
         walletBalanceUgx: undefined, // Read on the sweep, not per message: it is one API call each.
         todayCount: spend.todayCount + sent,
-        workerTodayCount: 0,
-        clientTodayCount: 0,
+        // MSG-027: `dayCounts` already includes anything this batch has sent, because every send
+        // writes its record before the next iteration reads. `todayCount` is the different, platform
+        // wide counter and keeps its `+ sent` for that reason.
+        workerTodayCount: dayCounts.forWorker(uid),
+        clientTodayCount: dayCounts.forClient(String(job.clientId ?? "")),
         jobCount: sent,
       },
       message: {
@@ -8273,7 +8283,7 @@ async function sendJobAlertFallbackSms(input: {
 
     if (outcome.ok) {
       sent += 1;
-      await incrementMonthSpend(store, Date.now(), outcome.record.cost);
+      await incrementMonthSpend(store, Date.now(), outcome.record.cost, outcome.record.sandbox);
       if (outcome.record.providerMessageId) {
         await indexProviderMessage(store, outcome.record.providerMessageId, messageId);
       }

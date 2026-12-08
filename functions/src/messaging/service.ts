@@ -208,6 +208,9 @@ export async function sendOne(input: {
     purpose: input.message.purpose,
     idempotencyKey: input.message.id,
     createdAt: input.now,
+    // MSG-027: the recipient identity the per-recipient caps are counted from.
+    ...(input.message.workerUid ? { workerUid: input.message.workerUid } : {}),
+    ...(input.message.clientId ? { clientId: input.message.clientId } : {}),
   };
 
   // Written before the call, so a timeout or a crash leaves a record with status `unknown`.
@@ -430,8 +433,18 @@ export async function readSpend(
 export async function incrementMonthSpend(
   store: MessagingStore,
   now: number,
-  amountUgx: number
+  amountUgx: number,
+  sandbox = false
 ): Promise<void> {
+  // MSG-026: `addToDay` has always guarded this (`record.sandbox ? 0 : record.cost`) and there is a
+  // test pinning it. The MONTHLY ledger did not: both send sites passed `record.cost` straight
+  // through. The provider checks `receipt.sandbox || UGATEXT_SANDBOX_NUMBERS.has(to)` and knows the
+  // send is free, but only logs that -- so a sandbox send to a documented free number that reports a
+  // `cost_ugx` counted against `monthlyBudgetUgx`, and `costRefusal` would refuse real job alerts
+  // because a test run had spent a budget nobody spent.
+  //
+  // The daily ledger and the monthly ledger answer the same question and must apply the same rule.
+  if (sandbox) return;
   if (amountUgx <= 0) return;
   await store.increment(`sms_cost_month/${dayKey(now).slice(0, 7)}`, "costUgx", amountUgx);
 }
@@ -518,5 +531,52 @@ export function firestoreStore(firestore: {
         throw error;
       }
     },
+  };
+}
+
+/**
+ * MSG-027: the per-recipient day counts the cost caps need.
+ *
+ * `costRefusal` implements `worker_cap` and `client_cap` and has tests for both, but BOTH production
+ * call sites passed the literals `workerTodayCount: 0, clientTodayCount: 0`. A cap fed a constant zero
+ * never fires, so `maxSmsPerWorkerPerDay` (default 4) and `maxSmsPerClientPerDay` (default 200) could
+ * not stop anything — while `docs/qa/UGATEXT_COMPLETION_REPORT.md` advertises "per-worker and
+ * per-client caps" as a shipped control.
+ *
+ * Counted from the messages themselves rather than from a second counter document, because a counter
+ * that is incremented somewhere else drifts the moment a send fails between the two writes. Bounded by
+ * `limit`, like every other scan here.
+ *
+ * A message counts if it was created today **and** it was not definitively refused before the
+ * provider was called: `COST_REFUSED` and `INVALID_NUMBER` rows are bookkeeping, not sends. Counting
+ * them would let a refused message spend a worker's daily allowance, and a worker whose number was
+ * mistyped would burn the allowance of the colleague sharing that typo.
+ */
+export async function countTodaySends(
+  store: MessagingStore,
+  now: number,
+  limit = 500
+): Promise<{ forWorker: (uid: string) => number; forClient: (clientId: string) => number }> {
+  const day = dayKey(now);
+  const byWorker = new Map<string, number>();
+  const byClient = new Map<string, number>();
+
+  const ids = await store.list("sms_messages", limit);
+  for (const id of ids) {
+    const record = (await store.get(`sms_messages/${id}`)) as (SmsMessageRecord & {
+      workerUid?: string;
+      clientId?: string;
+    }) | null;
+    if (!record) continue;
+    if (dayKey(record.createdAt) !== day) continue;
+    // A refusal is not a send. `unknown` is: the provider may have accepted it.
+    if (record.failureKind === "COST_REFUSED" || record.failureKind === "INVALID_NUMBER") continue;
+    if (record.workerUid) byWorker.set(record.workerUid, (byWorker.get(record.workerUid) ?? 0) + 1);
+    if (record.clientId) byClient.set(record.clientId, (byClient.get(record.clientId) ?? 0) + 1);
+  }
+
+  return {
+    forWorker: (uid: string) => byWorker.get(uid) ?? 0,
+    forClient: (clientId: string) => byClient.get(clientId) ?? 0,
   };
 }
