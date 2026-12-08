@@ -18,7 +18,7 @@ reproductions are in §2 and they are the reason each fix is shaped the way it i
 |---|---|---|---|
 | **C1** — CI gate validated by raw YAML substring, so `if: false` passed | HIGH | **fixed** | `scripts/lib/workflow_structure.mjs` parses the workflow; three guards now read structure. A disabled, commented-out, renamed, relocated or non-blocking step fails the build. |
 | **C2** — `HELPER_DIRS` exempted a directory, so a test under `test/support/` ran nowhere and was reported nowhere | MEDIUM | **fixed** | An exemption is a file that is (a) not test-shaped and (b) imported by a test. Test-shaped files are never exempt, at any depth. |
-| **C3** — documents paired `5,378` (`wc -l`) with `16,001` (`split`) | LOW | **fixed** | One definition in `scripts/lib/compiled_lines.mjs`; the documents corrected to **6,003 of 16,001 (36.2 %)** (since refreshed to 7,320 of 20,211, 36.2 %, as `index.js` grew); `--check-docs` now fails when a document disagrees with the tree. |
+| **C3** — documents paired `5,378` (`wc -l`) with `16,001` (`split`) | LOW | **fixed** | One definition in `scripts/lib/compiled_lines.mjs`; the documents corrected to **6,003 of 16,001 (36.2 %)** (since refreshed to 7,362 of 20,264, 36.3 %, as `index.js` grew); `--check-docs` now fails when a document disagrees with the tree. |
 
 Two things were found while verifying that were not in the review, and both are fixed because they are
 the same defect as C1 wearing a different hat:
@@ -64,8 +64,8 @@ Neither run nor reported — the one combination this guard exists to prevent.
 
 ```
 wc -l functions/lib/index.js                          -> 5378
-node -e 'console.log(readFileSync("lib/index.js","utf8").split("\n").length)'  -> 7320
-sum over lib/**/*.js (split)                          -> 20211  = 7320 + 12891
+node -e 'console.log(readFileSync("lib/index.js","utf8").split("\n").length)'  -> 7362
+sum over lib/**/*.js (split)                          -> 20264  = 7362 + 12902
 find functions/lib -name '*.js' | xargs wc -l | tail  -> 15309  (67 files, one line fewer each)
 ```
 
@@ -261,16 +261,16 @@ which is the defect being fixed.
 ### 5.2 The corrected figures
 
 > **Figures refreshed.** The split below was 6,003 / 16,001 when this report was written; `lib/index.js`
-> has since grown to 7,320 and `lib/` to 20,211, so the table and the quoted script output carry the
+> has since grown to 7,362 and `lib/` to 20,264, so the table and the quoted script output carry the
 > current numbers. The conclusion this section draws — that the numerator and denominator must be
 > measured the same way — is unaffected, and `--check-docs` keeps the documents in step with the tree.
 
 | Quantity | Value |
 |---|---|
-| `lib/index.js` | **7,320** |
+| `lib/index.js` | **7,362** |
 | the rest of `lib/**/*.js` | **9,998** (the other 66 compiled modules) |
-| total | **20,211** |
-| share | **36.2 %** |
+| total | **20,264** |
+| share | **36.3 %** |
 
 `index + others === total` by construction, and the check that caught the original error was noticing
 one addend was measured differently from the sum.
@@ -312,7 +312,7 @@ percentage that does not follow from the pair beside it, or the claim removed en
 documents were corrected it failed on all five; after, it passes:
 
 ```
-report_coverage_transparency --check-docs: OK (5 documents quote lib/index.js as 7320 of 20211 compiled lines, 36.2 %)
+report_coverage_transparency --check-docs: OK (5 documents quote lib/index.js as 7362 of 20264 compiled lines, 36.3 %)
 ```
 
 It runs in the **`functions` job**, not the documentation job, because it needs `lib/` and the
@@ -346,7 +346,7 @@ A. PURE-CORE GATE      line 98.47%   branch 90.49%   function 98.12%   681 tests
 B. CALLABLE SUITE      index.js: line 23.37%  branch 60.40%  function 18.80%   19 tests
 C. EMULATOR            not collected, none claimed
 D. WHOLE CODEBASE      line 67.06%   branch 89.51%  function 76.62%   700 tests, 55 modules
-   lib/index.js is 7320 of 20211 compiled lines (36.2 %); A covers the other 12891 (63.8 %)
+   lib/index.js is 7362 of 20264 compiled lines (36.3 %); A covers the other 12902 (63.7 %)
 ```
 
 Identical to the pre-change figures. **No threshold changed, no exclusion added.** The pure-core

@@ -75,6 +75,19 @@ export interface DispatchPorts {
     /** What the worker is told the job is. Never the customer's address (MATCH-009). */
     serviceLabel: string;
   }) => Promise<void>;
+  /**
+   * MSG-022: tell the contacted workers that a lapsed group closed with no winner.
+   *
+   * Optional so a test double that does not care can omit it, exactly like `notifyCandidates`. The
+   * runner names the recipients; delivery belongs to the caller (MATCH-009), which is why this is a
+   * port and not an import of the FCM sender.
+   */
+  notifyAttemptExpired?: (input: {
+    jobId: string;
+    attemptNumber: number;
+    candidateUids: readonly string[];
+    serviceLabel: string;
+  }) => Promise<void>;
 }
 
 /** The slice of a job the dispatcher is allowed to read. */
@@ -184,6 +197,17 @@ export async function runDispatchTick(
             failureReason: "ALL_TIMED_OUT",
           })
         );
+        // MSG-022: the group lapsed with no answer. Until this existed the contacted workers were
+        // told nothing and were left believing the opportunity was still live. Sent after the save,
+        // because the attempt close is the durable fact and a failed push must not lose it.
+        if (ports.notifyAttemptExpired) {
+          await ports.notifyAttemptExpired({
+            jobId,
+            attemptNumber: beforeExpiry.attemptNumber,
+            candidateUids: beforeExpiry.candidateUids,
+            serviceLabel: String(job.skill ?? job.category ?? "job"),
+          });
+        }
       }
     }
   }

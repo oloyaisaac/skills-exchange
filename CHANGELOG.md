@@ -1,5 +1,40 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-022] Workers contacted about a job were never told the group expired
+
+An opportunity that closes with no winner was recorded and then went silent. Two closing sentences
+existed for this — `buildClosedNotice` (ASSIGNED / CANCELLED / EXPIRED wording, deliberately free of
+any deep link and never naming the winner) and `planAttemptClosing` (winner plus losers, derived from
+one attempt record). Both had **zero production callers**, while their own test asserted "an expired
+attempt notifies every candidate, including any who never answered". The guarantee was tested and
+nothing implemented it.
+
+`acceptDispatch` also carried a hand-copied ASSIGNED string at the loser loop, so the wording the
+test checked and the wording the worker received were two independent literals.
+
+**Fixed**, in three places:
+
+1. `acceptDispatch` builds its loser push from `buildClosedNotice`, so the tested wording is the sent
+   wording and the copy cannot drift.
+2. `declineDispatch` calls `planAttemptClosing` when the last candidate declines
+   (`result.closesAttempt`), pushing EXPIRED to everyone who never answered — the people who would
+   otherwise keep waiting on a live-looking job.
+3. The dispatch sweep's `ALL_TIMED_OUT` expiry notifies through a new optional
+   `notifyAttemptExpired` port on `DispatchPorts`. It is a port, not an import: the runner names the
+   recipients and the caller owns delivery (MATCH-009), which also keeps the pure module free of FCM.
+   The push follows the save — the attempt close is the durable fact and must not be lost to a failed
+   notification.
+
+Both helpers are now registered with `check_orphaned_exports`, so the next time either loses its
+caller the guard fails instead of the silence returning.
+
+Proven by: 3 pure tests on the closing content (no deep link for any reason, the winner is never
+named, an expired plan addresses each candidate exactly once) and 2 runner tests that fail when the
+port call is disabled — the closing notice goes to exactly the contacted group, and never to a worker
+who was not in the lapsed group. Counts after the change: 1314 unit (1229 pure-core + 85 callables),
+A 97.35/90.35/97.60, B 33.55 %, D 73.69 %, `index.js` 7,362 of 20,264 (36.3 %). The decline-path push
+itself is only observable in the emulator suite (`sendUserPush` is module-local); CI runs it.
+
 ### [2026-11-24] [MSG-021] A recipient who texted STOP was recorded as a broken phone number
 
 The provider's error table lists **two** codes under HTTP 422:

@@ -201,3 +201,46 @@ test("consent is re-checked at the delivery boundary", () => {
   assert.equal(shouldNotifyWorker({ isAvailable: "true", isActivated: true }), false);
   assert.equal(shouldNotifyWorker({ isAvailable: 1, isActivated: true }), false);
 });
+
+/**
+ * MSG-022: the closing notice had no production caller, so these properties were asserted about a
+ * function nothing ran. `acceptDispatch` now builds its loser push from `buildClosedNotice`, and
+ * `declineDispatch` uses `planAttemptClosing` when the last candidate declines.
+ */
+test("a closed-opportunity push carries no deep link", () => {
+  // A link to a job that is gone produces a refused acceptance that looks like a bug to the worker.
+  for (const reason of ["ASSIGNED", "EXPIRED", "CANCELLED"]) {
+    const content = buildClosedNotice({ jobId: "job_1", attemptNumber: 1, serviceLabel: "Plumbing", reason });
+    assert.equal(content.data.deepLink, "", `${reason} must not offer a link to a closed opportunity`);
+  }
+});
+
+test("the closing push never names who won", () => {
+  // A worker learning "Brenda got it" from a push is a privacy leak between two strangers.
+  const content = buildClosedNotice({
+    jobId: "job_1",
+    attemptNumber: 1,
+    serviceLabel: "Plumbing",
+    reason: "ASSIGNED",
+  });
+  assert.ok(!/won|took|accepted by|assigned to/i.test(content.body.replace(/taken by another worker/, "")));
+  assert.match(content.body, /another worker/, "the winner is described anonymously or not at all");
+});
+
+test("an expired closing plan addresses every candidate exactly once", () => {
+  // The decline path passes `winnerUid: null`, so nobody is filtered out; a duplicate would double-push.
+  const plan = planAttemptClosing({
+    attempt: { attemptNumber: 3, candidateUids: ["a", "b", "c"] },
+    jobId: "job_1",
+    serviceLabel: "Plumbing",
+    winnerUid: null,
+    reason: "EXPIRED",
+  });
+  const uids = plan.losers.map((l) => l.uid);
+  assert.deepEqual([...uids].sort(), ["a", "b", "c"]);
+  assert.equal(new Set(uids).size, uids.length, "no candidate is pushed twice");
+  for (const loser of plan.losers) {
+    assert.equal(loser.content.data.reason, "EXPIRED");
+    assert.equal(loser.content.data.attemptNumber, "3");
+  }
+});

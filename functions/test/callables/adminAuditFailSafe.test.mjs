@@ -373,9 +373,12 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // `maxWorkersPerJobFromEnv` (+5, uniform again; the env reader is above every call site).
   // Re-verified after MSG-020 added the comment blocks above `onJobCreated` and
   // `onSosIncidentCreated` (+17, uniform again; both triggers sit above every audited call site).
+  // Re-verified after MSG-022 added `buildClosedNotice`/`planAttemptClosing` to the
+  // `matching/opportunity` import block and the `notifyAttemptExpired` port (+1, uniform again; both
+  // sit above every audited call site). Equal delta on all five, so no call site was added or moved.
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2816, 3023, 3165, 3594, 3652],
+    [2817, 3024, 3166, 3595, 3653],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 

@@ -51,6 +51,7 @@ function makePorts({ jobDoc = job(), documents = [], candidates = [], stats = {}
   const saved = [];
   const outcomes = [];
   const notifications = [];
+  const expiredNotices = [];
   const ports = {
     loadJob: async () => jobDoc,
     loadAttempts: async () => documents,
@@ -62,8 +63,9 @@ function makePorts({ jobDoc = job(), documents = [], candidates = [], stats = {}
     },
     recordOutcome: async (jobId, outcome, reason) => outcomes.push({ jobId, outcome, reason }),
     notifyCandidates: async (input) => notifications.push(input),
+    notifyAttemptExpired: async (input) => expiredNotices.push(input),
   };
-  return { ports, saved, outcomes, notifications };
+  return { ports, saved, outcomes, notifications, expiredNotices };
 }
 
 test("with no attempts and available workers, one group of three is contacted", async () => {
@@ -450,4 +452,41 @@ test("the tick that closes a lapsed attempt and opens the next one pays one ladd
     DEFAULT_DISPATCH_CONFIG.radiusLadderKm.length,
     "exactly one ladder, not one per tick"
   );
+});
+
+
+test("a lapsed group tells the workers it contacted, not just the database", async () => {
+  // MSG-022: the close was recorded and nobody was told. A worker who was pushed about a job and
+  // then hears nothing has no way to learn the group lapsed -- the opportunity just stops existing.
+  const candidates = [worker("w1"), worker("w2"), worker("w3"), worker("w4")];
+  const first = makePorts({ candidates });
+  const dispatched = await runDispatchTick("job_1", first.ports, { now: NOW });
+
+  const afterDeadline = NOW + DEFAULT_DISPATCH_CONFIG.acceptanceWindowMs + 1000;
+  const second = makePorts({ candidates, documents: first.saved });
+  await runDispatchTick("job_1", second.ports, { now: afterDeadline });
+
+  assert.equal(second.expiredNotices.length, 1, "one closing notice per lapsed attempt");
+  const notice = second.expiredNotices[0];
+  assert.deepEqual(
+    [...notice.candidateUids].sort(),
+    [...dispatched.candidateUids].sort(),
+    "exactly the workers who were contacted, no more"
+  );
+  assert.equal(notice.attemptNumber, 1);
+  assert.equal(notice.jobId, "job_1");
+});
+
+test("expiring a group sends no closing notice to workers who were never contacted", async () => {
+  // The group that times out is group one; w4 was never pushed and must not hear from us.
+  const candidates = [worker("w1"), worker("w2"), worker("w3"), worker("w4")];
+  const first = makePorts({ candidates });
+  await runDispatchTick("job_1", first.ports, { now: NOW });
+
+  const afterDeadline = NOW + DEFAULT_DISPATCH_CONFIG.acceptanceWindowMs + 1000;
+  const second = makePorts({ candidates, documents: first.saved });
+  await runDispatchTick("job_1", second.ports, { now: afterDeadline });
+
+  const notice = second.expiredNotices[0];
+  assert.ok(!notice.candidateUids.includes("w4"), "w4 is in the next group, not the lapsed one");
 });
