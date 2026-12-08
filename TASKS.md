@@ -937,7 +937,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-041 | CRITICAL | R09 | Rewrite account erasure server-side | REM-022; REM-024 | DONE |
 | REM-064 | CRITICAL | R11 | Make the Android test suite executable | REM-001 | DONE |
 | REM-003 | HIGH | R01 | Split god classes and establish module boundaries | REM-001 | IN_PROGRESS — criterion NOT met and now measured: 11 files over 800 lines (largest 4131), tracked in a debt register that fails on growth. Import-graph guard pins db → util → remote → repository → viewmodel → ui. No Gradle split (no JDK); navigation typing not assessed |
-| REM-005 | HIGH | R14 | Create a CI pipeline | REM-001; REM-002 | IN_PROGRESS |
+| REM-005 | HIGH | R14 | Create a CI pipeline | REM-001; REM-002 | DONE — three workflows (`ci.yml`, `android.yml`, `deploy.yml`) run 11 checks on every push and PR: compile + unit tests, release build (R8), backend build/tests, backend handler tests on the Firestore emulator, Firestore rules tests on the emulator, auth emulator OTP→UID, SOS dispatch, supply chain, secret scan, documentation checks. `check_ci_integrity.mjs` and `check_guard_wiring.mjs` fail the build if a step is disabled, non-blocking, or references a missing script. Verified on run 48167341681 (11/11). |
 | REM-006 | HIGH | R14 | Make the build portable | - | DONE |
 | REM-007 | HIGH | R14 | Restore release signing and hardening | REM-001; REM-006 | IN_PROGRESS |
 | REM-011 | HIGH | R07 | Remove and rotate the committed SMS/OTP key | - | IN_PROGRESS |
@@ -946,7 +946,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-014 | HIGH | R07 | Bind Storage writes to stored job ownership | REM-010 | VERIFICATION_PENDING |
 | REM-015 | HIGH | R07 | Scope quote reads | REM-010 | DONE |
 | REM-016 | HIGH | R07 | Fix app backup configuration | - | DONE |
-| REM-017 | HIGH | R07 | Enforce App Check and rate limits | REM-011; REM-022 | IN_PROGRESS |
+| REM-017 | HIGH | R07 | Enforce App Check and rate limits | REM-011; REM-022 | IN_PROGRESS — **App Check done, rate limits absent.** All 55 callables go through `callable()`/`providerCallable()`, both spreading `withAppCheck(...)` (`APP_CHECK = { enforceAppCheck: true }`); `searchLocalPlaces` and `getSmsMessagingOverview` call `withAppCheck` directly. There is **no general per-callable rate limiter** — only domain-specific throttles (OTP per-IP at `index.ts:5461`, SOS raise suppression, alert dedupe). |
 | REM-023 | HIGH | R06 | Provision admin claims and gate the admin UI | REM-022 | DONE |
 | REM-024 | HIGH | R06 | Add re-authentication and token revocation | REM-022 | DONE |
 | REM-029 | HIGH | R08 | Make fees and totals server-authoritative | REM-002 | IN_PROGRESS |
@@ -960,15 +960,15 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-047 | HIGH | R04 | Move money to integer minor units | REM-046 | VERIFICATION_PENDING (31 Double money fields remain; UGX whole-shilling rounding holds) |
 | REM-051 | HIGH | R05 | Remove fabricated transcription fallback | - | DONE |
 | REM-054 | HIGH | R02 | Add saveable state and back handling | REM-001 | DONE — guarantor form and sign-in flow moved to rememberSaveable with a pure codec; sheets already dismissed on Back (verified, not changed); CI run 46917328190 compiled it and passed the 13 tests |
-| REM-055 | HIGH | R12 | Label all interactive controls | REM-001 | IN_PROGRESS |
-| REM-056 | HIGH | R12 | Fix typography and add localisation | REM-001 | IN_PROGRESS |
+| REM-055 | HIGH | R12 | Label all interactive controls | REM-001 | DONE — verified 2026-11-24 by walking every `IconButton`/`ImageButton` block to its closing paren: **0 have an unlabelled `Icon`**. 179 `contentDescription` uses, including contextual ones (`"Back to step ${step-1}"` rather than a bare "Back"). My first detector reported 7 unlabelled and was wrong — it looked only 8 lines ahead and missed `Icon(...)` further down the call. |
+| REM-056 | HIGH | R12 | Fix typography and add localisation | REM-001 | IN_PROGRESS — **partially done, now ratcheted.** `res/values/strings.xml` holds 140 strings, `values-sw` (Swahili) ships, 127 `stringResource(R.string.…)` call sites. Against that, **196 user-facing literals remain inline in `Text("...")` across 23 files** (worst: `AccountComplianceDialog.kt` 37, `QuickRequestDrawer.kt` 37). New guard `check_string_localisation.mjs` makes those 196 a ceiling that can only fall. The migration itself is deliberately not done here: it touches 23 composables no test can exercise in an environment with no Kotlin compiler, and a wrong resource id is a runtime crash. |
 | REM-059 | HIGH | R13 | Add crash, ANR and performance telemetry | REM-001; REM-007 | IN_PROGRESS |
 | REM-060 | HIGH | R13 | Implement offline replay | REM-001; REM-031 | IN_PROGRESS |
 | REM-065 | HIGH | R11 | Add coverage and critical-path E2E | REM-064 | IN_PROGRESS — backend coverage gate repaired (R15c-5); guards hardened + coverage quantified (R16, `TEST_GUARD_HARDENING_REPORT.md`): 98.47/90.49/98.12, floors 90/80/90 unchanged, 700/700, callable suite separate and pinned. Remaining: critical-path E2E and `lib/index.js` coverage. See `COVERAGE_ARCHITECTURE_REPORT.md`. |
 | REM-067 | HIGH | R15 | Replace unverifiable build claims | REM-001; REM-002 | DONE |
 | REM-068 | HIGH | R15 | Reconcile PRD status with evidence | REM-067 | DONE |
 | REM-004 | MEDIUM | R01 | Remove dead code and duplicate configuration | REM-001 | DONE — dead MoMo classes deleted, UI surfaces wired, one manifest; TEN unused dependencies pruned in three bisect steps (firebase-ai, credentials trio, retrofit cluster) and guarded by check_unused_dependencies.mjs (75 guards, selftest both directions) |
-| REM-008 | MEDIUM | R14 | Remediate vulnerable and mismatched dependencies | REM-002 | IN_PROGRESS |
+| REM-008 | MEDIUM | R14 | Remediate vulnerable and mismatched dependencies | REM-002 | IN_PROGRESS — **down from 16 vulnerabilities (1 critical, 10 high) to 8 moderate, none high or critical**, and the remaining 8 are **not reachable**. All trace to `uuid < 11.1.1` (GHSA-w5hq-g745-h8pq: missing buffer bounds check in v3/v5/v6 **when `buf` is provided**). Every consumer calls `uuid.v4()` with no arguments — `google-gax/build/src/util.js:108`, `gaxios/build/src/gaxios.js:417`, `teeny-request/build/src/index.js:135` — so the vulnerable path is never entered. The advertised fix is `firebase-admin@14`, a major bump; declining it is a recorded decision, not an oversight. |
 | REM-009 | MEDIUM | R03 | Add predeploy, staging and rollback | REM-002; REM-005 | IN_PROGRESS |
 | REM-018 | MEDIUM | R07 | Persist abuse reports for moderators | REM-010; REM-023 | DONE |
 | REM-019 | MEDIUM | R07 | Add Firestore and Storage rules tests | REM-010; REM-012; REM-013; REM-014; REM-015; REM-018 | DONE |
@@ -990,7 +990,7 @@ Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDI
 | REM-057 | MEDIUM | R12 | Standardise money and error presentation | REM-056 | IN_PROGRESS |
 | REM-058 | MEDIUM | R12 | Add UI test hooks and screenshot tests | REM-001; REM-005 | IN_PROGRESS |
 | REM-061 | MEDIUM | R13 | Replace polling with push where possible | REM-035 | VERIFICATION_PENDING — settlement push from both the callable and the MTN webhook; poll stays as a bounded fallback (8×5s, clamped) and stops on a push; 5/5 mutants killed, 652 backend tests; the Kotlin is uncompiled (no JDK) and latency/battery is unmeasured |
-| REM-062 | MEDIUM | R13 | Reduce APK and asset size | REM-020 | IN_PROGRESS |
+| REM-062 | MEDIUM | R13 | Reduce APK and asset size | REM-020 | DONE — enforced by `check_asset_budget.mjs`: **839 KB of 1024 KB** across 25 resources; largest is the offline launch video at 629 KB (own 800 KB cap), every other resource under 150 KB. The guard fails the build on regression. Measured 2026-11-24. |
 | REM-063 | MEDIUM | R13 | Add retries, circuit breaking and SLOs | REM-059 | IN_PROGRESS |
 | REM-066 | MEDIUM | R11 | Make verification evidence reproducible | REM-005 | IN_PROGRESS |
 | REM-069 | MEDIUM | R15 | Make documentation links portable | - | DONE |

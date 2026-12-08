@@ -517,6 +517,12 @@ jobs:
       # of them passed the full suite. The register is curated, so this is never noisy.
       - run: node scripts/check_orphaned_exports.mjs --selftest
       - run: node scripts/check_orphaned_exports.mjs
+      # REM-056: localisation is half-done -- strings.xml and a Swahili locale exist, and 196
+      # user-facing literals are still inline in Text(...). This is a ratchet, not a fix: the count
+      # only goes down. Migrating 196 strings by hand across 23 composables cannot show its work in
+      # an environment with no Kotlin compiler, so the audit stops it growing instead of guessing.
+      - run: node scripts/check_string_localisation.mjs --selftest
+      - run: node scripts/check_string_localisation.mjs
       # MSG-017: a function that reaches a secret-reading helper without declaring that secret in
       # runWith(). Cloud Functions injects only declared secrets, so the reader sees an empty string --
       # which these paths treat as "not configured" and skip silently. `sweepDispatchWindows` mounted no

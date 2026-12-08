@@ -1,5 +1,48 @@
 # Changelog
 
+## 2026-11-24 (fourth pass) — five tracker claims measured, three of them wrong in the tracker's favour
+
+Continuing the audit of `TASKS.md`'s `IN_PROGRESS` rows. Each was measured against the tree rather than
+taken at face value. **Three were already done and had never been marked; one was worse than stated; one
+half of a row is real.**
+
+| Row | Tracker said | Measured |
+|---|---|---|
+| REM-005 CI pipeline | `IN_PROGRESS` | **DONE** — 3 workflows, 11 checks on every push, `check_ci_integrity` fails the build if a step is disabled or non-blocking |
+| REM-055 label interactive controls | `IN_PROGRESS` | **DONE** — 0 unlabelled `Icon`s across all 26 `IconButton`/`ImageButton` blocks; 179 `contentDescription`s |
+| REM-062 reduce APK/asset size | `IN_PROGRESS` | **DONE** — 839 KB of a 1024 KB budget, guarded by `check_asset_budget.mjs` |
+| REM-056 localisation | `IN_PROGRESS` | **Half done, and now measured** — 140 strings + a Swahili locale + 127 `stringResource` sites, against **196 inline `Text("...")` literals across 23 files** |
+| REM-017 App Check + rate limits | `IN_PROGRESS` | **Split** — App Check is enforced on all 55 callables; there is **no general rate limiter** |
+| REM-008 vulnerable dependencies | `IN_PROGRESS` | **Better than stated** — 16 vulnerabilities (1 critical, 10 high) are now **8 moderate, none high or critical**, and all 8 are unreachable |
+
+### REM-008: the remaining 8 are not reachable
+
+Every remaining advisory traces to `uuid < 11.1.1` (GHSA-w5hq-g745-h8pq — a missing buffer bounds check
+in v3/v5/v6 **when `buf` is provided**). Every consumer in the tree calls `uuid.v4()` with **no
+arguments**:
+
+- `google-gax/build/src/util.js:108`
+- `gaxios/build/src/gaxios.js:417`
+- `teeny-request/build/src/index.js:135`
+
+The vulnerable path is never entered. The advertised fix is `firebase-admin@14`, a major bump; declining
+it is a recorded decision rather than an oversight, so the next pass does not re-open it blindly.
+
+### REM-056: a ratchet rather than a rewrite
+
+New guard `check_string_localisation.mjs` sets the current **196** inline literals as a ceiling that can
+only fall. The migration itself is deliberately **not** done here: it touches 23 composables that no test
+can exercise, in an environment with no Kotlin compiler, where a wrong resource id is a runtime crash in
+a screen nothing covers. An audit can make debt visible and stop it growing; pretending to have migrated
+196 strings without a device would be the same class of claim this programme keeps removing.
+
+### A detector that was wrong
+
+The accessibility check first reported **7 unlabelled icon buttons**. All 7 were labelled — `Icon(...)`
+simply sat further down the call than the 8-line window the check looked at. Rewritten to walk each
+`IconButton` block to its closing paren, the true count is 0. Recorded because a false positive that
+produces a plausible work list is worse than no check: it invites a fix to code that was already correct.
+
 ## 2026-11-24 (third pass) — the materials advance has no settlement path, and four places promised a receipt upload that does not exist
 
 PAY-004 stopped the client from *fabricating* a disbursement. Nothing can produce a real one either:
