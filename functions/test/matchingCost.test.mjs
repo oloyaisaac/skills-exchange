@@ -10,6 +10,8 @@ import assert from "node:assert/strict";
 const {
   discoveryNeeded,
   nextDispatchStep,
+  maxWorkersPerJobFromEnv,
+  resolveConfig,
   DEFAULT_DISPATCH_CONFIG,
   deserializeDispatchState,
   startAttempt,
@@ -355,4 +357,38 @@ test("the first attempt is never gated", () => {
     candidatesByRadius: new Map([[5, ["a", "b"]]]),
   });
   assert.equal(step.action, "DISPATCH");
+});
+
+/**
+ * MSG-019: the per-job spend ceiling must be reachable from the environment.
+ *
+ * `maxWorkersPerJob` is the hard stop on how many people one job may contact, and every one of those
+ * contacts is a pay-per-message SMS. It was enforced inside `nextDispatchStep` and unit-tested there,
+ * but `dispatchConfigFromEnv` -- the only thing the scheduled sweep uses to build its config -- read
+ * five `DISPATCH_*` variables and never this one. An operator could set the ceiling, watch the
+ * dispatcher ignore it, and have no way to stop a runaway job short of a redeploy.
+ * `batchPolicyFromEnv` read `SMS_MAX_WORKERS_PER_JOB` and nothing called it either, so the knob
+ * looked wired to two systems and was wired to none.
+ *
+ * This calls the real reader. A test that repeated its logic would have passed against the bug.
+ */
+test("the per-job spend ceiling is read from the environment the sweep uses", () => {
+  assert.equal(maxWorkersPerJobFromEnv({ DISPATCH_MAX_WORKERS_PER_JOB: "5" }), 5);
+  assert.equal(maxWorkersPerJobFromEnv({ SMS_MAX_WORKERS_PER_JOB: "7" }), 7);
+  // The new name wins when both are set, so an operator migrating does not silently keep the old one.
+  assert.equal(
+    maxWorkersPerJobFromEnv({ DISPATCH_MAX_WORKERS_PER_JOB: "5", SMS_MAX_WORKERS_PER_JOB: "7" }),
+    5
+  );
+  // Unset leaves the shipped default; so does anything unparseable or a ceiling of zero.
+  assert.equal(maxWorkersPerJobFromEnv({}), undefined);
+  assert.equal(maxWorkersPerJobFromEnv({ DISPATCH_MAX_WORKERS_PER_JOB: "0" }), undefined);
+  assert.equal(maxWorkersPerJobFromEnv({ DISPATCH_MAX_WORKERS_PER_JOB: "abc" }), undefined);
+  assert.equal(maxWorkersPerJobFromEnv({ DISPATCH_MAX_WORKERS_PER_JOB: "-3" }), undefined);
+});
+
+test("the ceiling read from the environment actually reaches the dispatcher's config", () => {
+  // The seam that was broken: the value must survive `resolveConfig` as the config the sweep uses.
+  const config = resolveConfig({ maxWorkersPerJob: maxWorkersPerJobFromEnv({ DISPATCH_MAX_WORKERS_PER_JOB: "5" }) });
+  assert.equal(config.maxWorkersPerJob, 5);
 });

@@ -1,5 +1,127 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-021] A recipient who texted STOP was recorded as a broken phone number
+
+The provider's error table lists **two** codes under HTTP 422:
+`INVALID_PHONE_NUMBER` and `NUMBER_SUPPRESSED_ON_OPT_OUT_LIST`. `classifyFailure` keyed on the status
+code alone — `if (… || httpStatus === 422) return "INVALID_NUMBER"` — so every suppression was recorded
+as a bad number.
+
+The consequence is not cosmetic. An operator reading the delivery funnel sees "these numbers are
+unreachable" and fixes contact data that is correct; the person on the other end had simply exercised a
+right, and the platform filed it as a defect in them. Worse, any future retry policy offered for "bad
+numbers" would text someone who had asked us to stop.
+
+**Fixed** with a distinct `SUPPRESSED` kind, checked *before* the bare status so the specific code wins.
+It is not transient (never retried), not batch-fatal (one opt-out must not stop the group), and it is in
+`NO_FALLBACK_KINDS` — failing over to the legacy provider would text them from a different number,
+which is the worst possible response to a STOP. `failureDropReason` maps it to the existing `opted_out`
+queue reason rather than `transient_failure`, so the row says "no consent" instead of "the pipe was
+down".
+
+The three new tests fail on the old classifier for the opt-out case — replayed and confirmed, not
+assumed. Found while checking the inbound-field names against the provider's compliance page, which is
+also where the two-meanings-of-422 fact came from.
+
+### [2026-11-24] [MSG-020] The SOS alert mounted the wrong provider's secret — and the guard built to catch exactly that said green
+
+MSG-017 fixed `sweepDispatchWindows`, which reached the SMS fallback while mounting no secrets at all. I
+wrote `check_secret_mounting.mjs` for it and reported the class closed. It was not closed. Two triggers
+still reach the same helper:
+
+```ts
+export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRICA_TALKING_SECRETS })
+export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRICA_TALKING_SECRETS })
+```
+
+Both call `sendSmsAlert`, and `sendSmsAlert` begins with `const modern = ugatextProviderFromSecrets()` —
+it prefers UgaText and falls back to Africa's Talking. Neither function mounts the UgaText secrets. So:
+
+- **the district job alert** went out over the provider this migration exists to retire;
+- **the SOS alert** — safety-critical, no second channel — had no working provider at all on the
+  deployment the migration is aiming at, because Africa's Talking is being removed, not kept as a spare.
+
+**Why the guard missed it.** `mountsAnySecret()` returned true if the trigger declared *any* bundle in
+`SECRET_CONSTANTS`. Both functions mount `AFRICA_TALKING_SECRETS`, so the check skipped them entirely.
+It asked "did you mount a secret?" when the question is "did you mount *the* secret this reader needs?".
+Each reader now names the bundle that satisfies it, and the message distinguishes a wrong mount from a
+missing one.
+
+**Why the tests missed it.** Every SOS emulator test configures only the Africa's Talking credentials
+and fakes only the legacy transport. They proved the fallback worked and never asked which provider was
+supposed to send — a suite that can only observe one branch cannot notice the other one is missing. A
+sixth case configures UgaText, intercepts `fetch`, and asserts the legacy transport is never dialled.
+
+**A second, quieter defect in the guard itself.** The `--selftest` had its own copy of the traversal
+logic, so after I fixed the real check the selftest still applied the old rule and reported the new case
+as passing. Both now call one `findUnmountedSecretReaders`. This is the same mistake in miniature as the
+one the guard exists to catch.
+
+### [2026-11-24] [MSG-019] The spend ceiling could not be turned down: a knob read by nothing, guarding the one cost that grows
+
+`maxWorkersPerJob` is the hard stop on how many people a single job may text. At UGX 25 a message it is
+the ceiling that stands between a broken dispatch loop and the wallet, and before MSG-015 it did not
+exist at all — the bounds were per-radius, so the worst case was **90 workers for one job**.
+
+It is enforced now, in `nextDispatchStep`, with tests. But `dispatchConfigFromEnv` — the only thing the
+scheduled sweep uses to build its config — reads five `DISPATCH_*` variables and **never this one**. So
+`maxWorkersPerJob` could only ever be its hardcoded default of 40. An operator watching a runaway job
+drain the wallet had no lever: not an env var, not a config read, nothing short of editing the source
+and redeploying.
+
+Meanwhile `batchPolicyFromEnv` read `SMS_MAX_WORKERS_PER_JOB`, and nothing called it either. The knob
+appeared wired to two systems and was wired to none — the same shape as MSG-018, MSG-017 and every
+other defect in this family: the logic exists, the tests pass, and the value never reaches the code
+that acts on it.
+
+A second, quieter problem: `SMS_RADIUS_LADDER_KM` and `DISPATCH_RADIUS_LADDER_KM` both claimed to set
+the ladders, which are the same four numbers by coincidence of default and different variables in fact.
+Setting one and watching the other win is a support ticket nobody can solve from the dashboard.
+
+**Fixed.** The reader is `maxWorkersPerJobFromEnv`, extracted into `matching/dispatch.ts` so a test can
+call the real function rather than re-implement it — the distinction matters, because the first test I
+wrote did re-implement it and would have passed against the bug. `DISPATCH_MAX_WORKERS_PER_JOB` wins,
+`SMS_MAX_WORKERS_PER_JOB` is still honoured so an existing setting does not silently stop applying, and
+`0` or nonsense is rejected in favour of the default rather than obeyed, because a ceiling of zero
+contacts nobody and a job that contacts nobody looks exactly like a quiet city. The duplicate ladder
+spelling was removed from `batchPolicyFromEnv` instead of being wired up.
+
+`docs/ops/DISPATCH_KNOBS.md` lists every knob, what reads it, and the failure mode of getting it wrong.
+Both readers are registered with `check_orphaned_exports`.
+
+### [2026-11-24] [MSG-018] The retry rule was tested and never called: every SMS failure was terminal, and blamed on the wrong thing
+
+`isTransient` decides which provider failures are worth another attempt. It was exported, documented at
+length, and covered by ten assertions across `messaging.ugatext.test.mjs` — including one that pins the
+exact set `["NETWORK", "RATE_LIMIT", "SERVER", "TIMEOUT"]`. **Nothing in production called it.**
+
+The pending-SMS sweep, the only place an SMS fallback is actually sent, wrote:
+
+```ts
+status: outcome.ok ? "sent" : "dropped",
+...(outcome.ok ? {} : { droppedReason: "invalid_number" as const }),
+```
+
+So a 429, a timeout, a `ECONNRESET` or a 503 did three wrong things at once: it discarded the message
+permanently, it recorded the row as `dropped` so the sweep's `status == "pending"` query could never
+revisit it, and it labelled the failure **`invalid_number`** — sending whoever read the queue document
+to fix a phone number that was perfectly fine. The worker was never told about the job, and the audit
+trail named the wrong cause. This is the eighth defect in the same family: a feature that exists, is
+tested, and is wired to nothing.
+
+**Fixed** in `failureDisposition` (`messaging/queue.ts`): the four transient kinds are retried up to
+`MAX_TRANSIENT_FAILURES` (3), keeping the row **`pending`** with a pushed-forward `dueAt`, so the sweep
+picks it up again and `decideDispatch` re-runs every stopping rule — a worker who replies while the
+retry waits still stops it. The idempotency key is the message id, so a retry of a send that actually
+landed is collapsed by the provider rather than billed twice. `invalid_number` is now reserved for
+`INVALID_NUMBER`; every other terminal cause is recorded as `transient_failure` with the specific kind
+preserved on the message document.
+
+**Proven, not assumed.** Six new tests, and the old behaviour fails them for all four transient kinds —
+checked by replaying the previous branch against the new assertions rather than by inspection.
+`failureDisposition` is registered with `check_orphaned_exports`, so the disposition itself cannot go
+uncalled the way `isTransient` did.
+
 ### [2026-11-24] A guard for the defect I committed twice: six conflict markers that every check passed
 
 `docs/qa/TEST_STRATEGY.md` reached a pushed commit carrying **six unresolved merge-conflict blocks**.

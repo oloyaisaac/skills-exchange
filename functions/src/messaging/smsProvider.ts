@@ -60,7 +60,18 @@ export type SmsErrorKind =
    */
   | "UNSAFE_CONTENT"
   /** The provider is not configured. Never retry; this is a deployment problem. */
-  | "NOT_CONFIGURED";
+  | "NOT_CONFIGURED"
+  /**
+   * The recipient is on the provider's suppression list.
+   *
+   * MSG-021: UgaText returns **HTTP 422** for this (`NUMBER_SUPPRESSED_ON_OPT_OUT_LIST`) and also for
+   * a genuine bad number (`INVALID_PHONE_NUMBER`), so a classifier keyed on the status code alone
+   * called every opt-out an `INVALID_NUMBER`. The two need different reactions: a bad number means
+   * the contact data is wrong, while a suppression means the person asked us to stop and the send
+   * must not be retried or failed over. Kept distinct so an operator reading the funnel can tell
+   * "we cannot reach this person" from "this person said no".
+   */
+  | "SUPPRESSED";
 
 /**
  * Kinds worth another attempt.

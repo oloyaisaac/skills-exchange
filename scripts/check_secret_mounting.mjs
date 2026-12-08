@@ -32,9 +32,26 @@ const SOURCE = join(ROOT, "functions", "src", "index.ts");
 
 /** Helpers that read a Secret Manager value. Reaching one requires the secret to be mounted. */
 const SECRET_READERS = [
-  { name: "ugatextProviderFromSecrets", needs: "UGATEXT_CLIENT_ID / UGATEXT_CLIENT_SECRET" },
-  { name: "issueOpportunityLink", needs: "UGATEXT_WEBHOOK_SECRET (or OPPORTUNITY_REF_SECRET)" },
-  { name: "secretOrEnv", needs: "the secret passed to it" },
+  {
+    name: "ugatextProviderFromSecrets",
+    needs: "UGATEXT_CLIENT_ID / UGATEXT_CLIENT_SECRET",
+    // MSG-020: the bundle that actually satisfies this reader. `mountsAnySecret` accepted ANY
+    // `SECRET_CONSTANTS` entry, so a trigger that mounted only `AFRICA_TALKING_SECRETS` and then
+    // called this passed the check while being exactly the bug the check exists to find.
+    satisfiedBy: ["UGATEXT_SECRETS"],
+  },
+  {
+    name: "issueOpportunityLink",
+    needs: "UGATEXT_WEBHOOK_SECRET (or OPPORTUNITY_REF_SECRET)",
+    satisfiedBy: ["UGATEXT_WEBHOOK_SECRETS", "UGATEXT_SECRETS"],
+  },
+  {
+    name: "secretOrEnv",
+    needs: "the secret passed to it",
+    // A catch-all: it can read any secret, so any mount satisfies it. The two readers above are the
+    // ones with a knowable requirement.
+    satisfiedBy: null,
+  },
 ];
 
 const SECRET_CONSTANTS = ["UGATEXT_SECRETS", "UGATEXT_WEBHOOK_SECRETS", "AFRICA_TALKING_SECRETS", "GEMINI_SECRETS"];
@@ -117,8 +134,20 @@ function mountsAnySecret(text) {
   return SECRET_CONSTANTS.some((c) => new RegExp(`secrets:\\s*\\[?[^\\]]*${c}`).test(text));
 }
 
-function check() {
-  const source = readFileSync(SOURCE, "utf8");
+/** Whether this trigger declares the bundle a specific reader needs. */
+function mountsBundle(text, bundle) {
+  return new RegExp(`secrets:\\s*\\[?[^\\]]*${bundle}`).test(text);
+}
+
+/**
+ * The triggers that reach a secret reader without mounting the bundle it needs.
+ *
+ * Extracted so `check()` and `selftest()` run the SAME traversal. They used to be two copies, and the
+ * copy in the selftest kept the old "any secret satisfies it" rule after the real one was fixed — so
+ * the selftest reported the new case as passing while the guard failed on it. A selftest that
+ * re-implements what it is testing proves only that the copy agrees with itself.
+ */
+function findUnmountedSecretReaders(source) {
   const all = blocks(source);
   const helpers = all.filter((b) => b.kind === "helper");
   const triggers = all.filter((b) => b.kind === "trigger");
@@ -143,17 +172,29 @@ function check() {
       }
     }
     if (reached.size === 0) continue;
-    if (mountsAnySecret(trigger.text)) continue;
 
-    const needs = [...new Set([...reached].map((r) => r.needs))].join("; ");
+    // MSG-020: check each reader against the bundle it needs, not against "any secret at all".
+    const unsatisfied = [...reached].filter((reader) => {
+      if (reader.satisfiedBy === null) return !mountsAnySecret(trigger.text);
+      return !reader.satisfiedBy.some((bundle) => mountsBundle(trigger.text, bundle));
+    });
+    if (unsatisfied.length === 0) continue;
+
+    const needs = [...new Set(unsatisfied.map((r) => r.needs))].join("; ");
+    const wrong = mountsAnySecret(trigger.text) ? " the WRONG secret" : " no secret";
     problems.push(
-      `${trigger.name} (line ${trigger.start}) reaches ${[...reached].map((r) => r.name).join(", ")} but ` +
-        `mounts no secret in runWith(). It needs ${needs}. At runtime the value is empty, which the code ` +
-        `treats as "not configured" rather than as an error, so it degrades silently.`
+      `${trigger.name} (line ${trigger.start}) reaches ` +
+        `${unsatisfied.map((r) => r.name).join(", ")} but mounts${wrong} in runWith(). It needs ${needs}. ` +
+        `At runtime the value is empty, which the code treats as "not configured" rather than as an ` +
+        `error, so it degrades silently.`
     );
   }
 
   return problems;
+}
+
+function check() {
+  return findUnmountedSecretReaders(readFileSync(SOURCE, "utf8"));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -165,6 +206,17 @@ function selftest() {
     {
       name: "a direct reader without a mount is flagged",
       src: `export const t = functions.runWith(callable()).https.onCall(async () => { useIt(); });
+function useIt() { return ugatextProviderFromSecrets(); }
+function ugatextProviderFromSecrets() { return null; }`,
+      expect: 1,
+    },
+    {
+      // MSG-020: the case the guard could not see. A trigger that mounts SOME secret used to satisfy
+      // `mountsAnySecret` and skip the check entirely -- which is how `onJobCreated` and
+      // `onSosIncidentCreated` mounted only `AFRICA_TALKING_SECRETS` and reached UgaText for three
+      // commits without a red build.
+      name: "mounting a DIFFERENT secret is still a missing mount",
+      src: `export const t = functions.runWith({ secrets: AFRICA_TALKING_SECRETS }).https.onCall(async () => { useIt(); });
 function useIt() { return ugatextProviderFromSecrets(); }
 function ugatextProviderFromSecrets() { return null; }`,
       expect: 1,
@@ -219,24 +271,7 @@ function ugatextProviderFromSecrets() { return null; }`,
 
   let failures = 0;
   for (const testCase of cases) {
-    const all = blocks(testCase.src);
-    const helpers = all.filter((b) => b.kind === "helper");
-    const triggers = all.filter((b) => b.kind === "trigger");
-    let found = 0;
-    for (const trigger of triggers) {
-      const reached = new Set();
-      const queue = [trigger];
-      const seen = new Set([trigger.name]);
-      while (queue.length > 0) {
-        const current = queue.shift();
-        for (const reader of SECRET_READERS) if (calls(current.text, reader.name) && reader.name !== "secretOrEnv") reached.add(reader);
-        for (const helper of helpers) {
-          if (seen.has(helper.name)) continue;
-          if (calls(current.text, helper.name)) { seen.add(helper.name); queue.push(helper); }
-        }
-      }
-      if (reached.size > 0 && !mountsAnySecret(trigger.text)) found += 1;
-    }
+    const found = findUnmountedSecretReaders(testCase.src).length;
     const ok = found === testCase.expect;
     if (!ok) failures += 1;
     console.log(`  ${ok ? "ok  " : "FAIL"} ${testCase.name} (expected ${testCase.expect}, got ${found})`);

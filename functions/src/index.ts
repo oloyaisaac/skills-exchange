@@ -333,7 +333,14 @@ import {
 } from "./messaging/notificationPolicy";
 import { costLimitsFromEnv } from "./messaging/deliveryTracking";
 import { canContact, incrementMonthSpend, readDeliveryFunnel, sendOne } from "./messaging/service";
-import { buildPending, decideDispatch, isStillPending, pendingId, type PendingSms } from "./messaging/queue";
+import {
+  buildPending,
+  decideDispatch,
+  failureDisposition,
+  isStillPending,
+  pendingId,
+  type PendingSms,
+} from "./messaging/queue";
 import {
   REFERENCE_INDEX_COLLECTION,
   buildIssuedReference,
@@ -363,7 +370,12 @@ import { deserializeDispatchState } from "./matching/persistence";
 import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
 import { decideDecline } from "./matching/decline";
 import { buildOpportunityNotice, shouldNotifyWorker } from "./matching/opportunity";
-import { resolveConfig, type DispatchConfig, type DispatchOutcome } from "./matching/dispatch";
+import {
+  maxWorkersPerJobFromEnv,
+  resolveConfig,
+  type DispatchConfig,
+  type DispatchOutcome,
+} from "./matching/dispatch";
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -2125,7 +2137,15 @@ export const processMoMoWebhook = functions.https.onRequest(
  * Cloud Function trigger listening for new job creations.
  * Queries verified workers within 5km radius and dispatches SMS alerts to offline 2G/3G phones.
  */
-export const onJobCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRICA_TALKING_SECRETS }).firestore
+// MSG-020: this trigger reaches `sendSmsAlert`, which tries UgaText FIRST and falls back to Africa's
+// Talking. It mounted only `AFRICA_TALKING_SECRETS`, so on the migrated deployment the UgaText
+// credentials were absent, `ugatextProviderFromSecrets()` returned null, and every district alert went
+// out over the provider this migration exists to replace. MSG-017 fixed the same omission in
+// `sweepDispatchWindows`; this is the instance that survived because the fallback still delivered.
+export const onJobCreated = functions.runWith({
+  ...PROVIDER_CALL,
+  secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_SECRETS],
+}).firestore
   .document("jobs/{jobId}")
   .onCreate(async (snapshot, context) => {
     const job = snapshot.data();
@@ -2513,7 +2533,16 @@ export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<voi
     }
 }
 
-export const onSosIncidentCreated = functions.runWith({ ...PROVIDER_CALL, secrets: AFRICA_TALKING_SECRETS }).firestore
+// MSG-020, and this one is safety-critical, not a cost matter: `dispatchSosIncident` sends the SOS
+// alert through `sendSmsAlert`, which prefers UgaText. Without the secrets mounted, a UgaText-only
+// deployment (the migration's end state) had NO working provider here at all -- the alert failed
+// entirely rather than degrading, because Africa's Talking is being retired, not kept as a spare.
+// The emulator test passed because it configured only the Africa's Talking credentials, so it proved
+// the fallback worked and never asked which provider was supposed to send.
+export const onSosIncidentCreated = functions.runWith({
+  ...PROVIDER_CALL,
+  secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_SECRETS],
+}).firestore
   .document("sosIncidents/{incidentId}")
   .onCreate(async (snapshot) => {
     await dispatchSosIncident({
@@ -5917,6 +5946,7 @@ export const sendPendingSms = functions
     let dropped = 0;
     let deferred = 0;
     let expired = 0;
+    let retried = 0;
 
     for (const doc of due.docs) {
       const pending = { id: doc.id, ...doc.data() } as PendingSms;
@@ -6001,22 +6031,46 @@ export const sendPendingSms = functions
         now: Date.now(),
       });
 
-      await doc.ref.set(
-        {
-          status: outcome.ok ? "sent" : "dropped",
-          ...(outcome.ok ? {} : { droppedReason: "invalid_number" as const }),
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      );
       if (outcome.ok) {
+        await doc.ref.set({ status: "sent", updatedAt: Date.now() }, { merge: true });
         sent += 1;
         await incrementMonthSpend(store, Date.now(), outcome.record.cost);
         if (outcome.record.providerMessageId) {
           await indexProviderMessage(store, outcome.record.providerMessageId, pending.messageId);
         }
       } else {
-        dropped += 1;
+        // MSG-018: this branch used to write `status: "dropped"` and `droppedReason: "invalid_number"`
+        // for EVERY failure. A rate limit, a timeout or a 5xx therefore discarded the message
+        // permanently and labelled it a bad phone number -- losing the SMS and sending whoever read
+        // the queue document to fix the wrong thing. `isTransient` existed, was documented, and was
+        // unit-tested, but nothing in production called it.
+        const disposition = failureDisposition({
+          kind: outcome.errorKind ?? "SERVER",
+          now: Date.now(),
+          transientFailures: pending.transientFailures ?? 0,
+        });
+        if (disposition.action === "retry") {
+          // Kept `pending` on purpose: the sweep's query filters on `status == "pending"`, and
+          // `decideDispatch` re-runs every stopping rule before it sends again. The idempotency key
+          // is the message id, so the provider collapses a retry of a send that actually landed.
+          await doc.ref.set(
+            {
+              status: "pending",
+              dueAt: disposition.dueAt,
+              transientFailures: disposition.transientFailures,
+              lastFailureReason: "transient_failure" as const,
+              updatedAt: Date.now(),
+            },
+            { merge: true }
+          );
+          retried += 1;
+        } else {
+          await doc.ref.set(
+            { status: "dropped", droppedReason: disposition.reason, updatedAt: Date.now() },
+            { merge: true }
+          );
+          dropped += 1;
+        }
         // MSG-014: the same hand-written subset that was wrong in the job-alert loop. This one is
         // worse in consequence: the pending sweep runs on a deadline, so an unapproved sender or an
         // unconfigured provider burned the whole window retrying the same doomed call instead of
@@ -6032,8 +6086,8 @@ export const sendPendingSms = functions
       }
     }
 
-    if (sent + dropped + deferred + expired > 0) {
-      console.info("Pending SMS sweep", { due: due.size, sent, dropped, deferred, expired });
+    if (sent + dropped + deferred + expired + retried > 0) {
+      console.info("Pending SMS sweep", { due: due.size, sent, dropped, deferred, expired, retried });
     }
     return null;
   });
@@ -8354,6 +8408,13 @@ function dispatchConfigFromEnv(): DispatchConfig {
   if (Number.isFinite(attempts) && attempts > 0) overrides.maxAttemptsPerRadius = Math.floor(attempts);
   const totalMs = Number(process.env.DISPATCH_MAX_TOTAL_DURATION_MS);
   if (Number.isFinite(totalMs) && totalMs > 0) overrides.maxTotalDurationMs = totalMs;
+  // MSG-019: the per-job spend ceiling. `SMS_MAX_WORKERS_PER_JOB` was read by
+  // `batchPolicyFromEnv` and by nothing else, so an operator could set it and watch the dispatcher
+  // ignore it -- on a pay-per-message channel that is the knob used to stop a runaway job draining
+  // the wallet. `DISPATCH_MAX_WORKERS_PER_JOB` takes precedence; the older name is accepted so an
+  // existing deployment's setting does not silently stop applying.
+  const maxWorkers = maxWorkersPerJobFromEnv(process.env as Record<string, string | undefined>);
+  if (maxWorkers !== undefined) overrides.maxWorkersPerJob = maxWorkers;
   // Validate here, once, rather than letting a descending ladder or a zero group size reach the
   // dispatcher: those fail as "no workers found", which is indistinguishable from a quiet city and
   // would be debugged for days.

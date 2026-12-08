@@ -9,8 +9,11 @@ import assert from "node:assert/strict";
 
 import {
   DEFAULT_QUEUE_TTL_MS,
+  MAX_TRANSIENT_FAILURES,
   buildPending,
   decideDispatch,
+  failureDisposition,
+  failureDropReason,
   isStillPending,
   pendingId,
 } from "../lib/messaging/queue.js";
@@ -361,4 +364,92 @@ test("an unconfigured secret fails closed rather than accepting anything", () =>
     const check = checkReference({ secret, reference: ref, jobId: "job1", uid: "uid1", now: NOW });
     assert.deepEqual(check, { ok: false, reason: "invalid" });
   }
+});
+
+/**
+ * MSG-018: a transient provider failure must be retried, not discarded.
+ *
+ * The defect these catch: the sweep wrote `status: "dropped"` and `droppedReason: "invalid_number"`
+ * for every failure, so a rate limit or a timeout permanently discarded the message AND told the
+ * operator to go fix a phone number that was fine. `isTransient` was exported and unit-tested and
+ * called by nothing in production -- the tests proved a rule that was never applied.
+ */
+test("a transient provider failure is retried, not dropped", () => {
+  for (const kind of ["RATE_LIMIT", "TIMEOUT", "NETWORK", "SERVER"]) {
+    const disposition = failureDisposition({ kind, now: NOW, transientFailures: 0 });
+    assert.equal(disposition.action, "retry", `${kind} must be retried`);
+    assert.ok(disposition.dueAt > NOW, `${kind} must be due later than now`);
+    assert.equal(disposition.transientFailures, 1, `${kind} must count the failure`);
+  }
+});
+
+test("a permanent provider failure is dropped and never retried", () => {
+  for (const kind of ["AUTH", "BALANCE", "INVALID_SENDER", "NOT_CONFIGURED"]) {
+    const disposition = failureDisposition({ kind, now: NOW, transientFailures: 0 });
+    assert.equal(disposition.action, "drop", `${kind} must not be retried`);
+  }
+});
+
+test("an invalid number is the only failure recorded as invalid_number", () => {
+  // The old code wrote `invalid_number` for every failure. An auth failure or a rate limit sends an
+  // operator to fix the recipient when the credentials or the provider is what is broken.
+  assert.equal(failureDropReason("INVALID_NUMBER"), "invalid_number");
+  for (const kind of ["AUTH", "BALANCE", "SERVER", "TIMEOUT", "NOT_CONFIGURED", "COST_REFUSED"]) {
+    assert.notEqual(failureDropReason(kind), "invalid_number", `${kind} must not be blamed on the number`);
+  }
+});
+
+test("a provider suppression is recorded as an opt-out, not as a transient failure", () => {
+  // MSG-021: without this the row would say `transient_failure`, which reads as "the pipe was down"
+  // for a person who explicitly asked us to stop.
+  assert.equal(failureDropReason("SUPPRESSED"), "opted_out");
+  const disposition = failureDisposition({ kind: "SUPPRESSED", now: NOW, transientFailures: 0 });
+  assert.equal(disposition.action, "drop", "an opt-out is never retried");
+  assert.equal(disposition.reason, "opted_out");
+});
+
+test("a transient failure is bounded, then dropped with an answerable reason", () => {
+  // Still retried one short of the bound...
+  const almost = failureDisposition({ kind: "RATE_LIMIT", now: NOW, transientFailures: MAX_TRANSIENT_FAILURES - 1 });
+  assert.equal(almost.action, "retry");
+
+  // ...and given up on at it, rather than retrying until the queue TTL expires.
+  const exhausted = failureDisposition({ kind: "RATE_LIMIT", now: NOW, transientFailures: MAX_TRANSIENT_FAILURES });
+  assert.equal(exhausted.action, "drop");
+  assert.equal(exhausted.reason, "transient_failure");
+  assert.notEqual(exhausted.reason, "invalid_number");
+});
+
+test("a retried row is still dispatched when its new due time arrives", () => {
+  // A row kept `pending` with a pushed-forward `dueAt` must go back through the stopping rules and
+  // then send -- not be treated as already handled.
+  const retried = pending({ dueAt: NOW, transientFailures: 2, lastFailureReason: "transient_failure" });
+  assert.equal(decideDispatch({ pending: retried, acknowledged: false, optedOut: false, job: OPEN_JOB, now: NOW }).action, "send");
+});
+
+test("a retry never overrides a stopping rule that became true while it waited", () => {
+  // The whole point of re-deciding every sweep: time passing is exactly when a worker can reply.
+  const retried = pending({ dueAt: NOW, transientFailures: 2, lastFailureReason: "transient_failure" });
+  const acked = decideDispatch({ pending: retried, acknowledged: true, optedOut: false, job: OPEN_JOB, now: NOW });
+  assert.deepEqual(acked, { action: "drop", reason: "acknowledged" });
+
+  const optedOut = decideDispatch({ pending: retried, acknowledged: false, optedOut: true, job: OPEN_JOB, now: NOW });
+  assert.deepEqual(optedOut, { action: "drop", reason: "opted_out" });
+
+  const cancelled = decideDispatch({
+    pending: retried,
+    acknowledged: false,
+    optedOut: false,
+    job: { status: "CANCELLED", assigned: false },
+    now: NOW,
+  });
+  assert.deepEqual(cancelled, { action: "drop", reason: "job_cancelled" });
+});
+
+test("a retry scheduled in the future is deferred, not sent early", () => {
+  const retried = pending({ dueAt: NOW + 60_000, transientFailures: 1 });
+  assert.deepEqual(decideDispatch({ pending: retried, acknowledged: false, optedOut: false, job: OPEN_JOB, now: NOW }), {
+    action: "defer",
+    dueAt: NOW + 60_000,
+  });
 });

@@ -110,6 +110,13 @@ export function classifyFailure(httpStatus: number, code: string): SmsProviderEr
   const upper = code.toUpperCase();
   if (upper.includes("INSUFFICIENT") || httpStatus === 402) return "BALANCE";
   if (upper.includes("SENDER_ID")) return "INVALID_SENDER";
+  // MSG-021: 422 is overloaded by the provider. `NUMBER_SUPPRESSED_ON_OPT_OUT_LIST` means the
+  // recipient opted out and must never be retried or failed over to another provider; only
+  // `INVALID_PHONE_NUMBER` is actually about the number. The code is checked BEFORE the bare status,
+  // because keying on the status alone is what collapsed the two into one.
+  if (upper.includes("SUPPRESSED") || upper.includes("OPT_OUT") || upper.includes("OPTOUT")) {
+    return "SUPPRESSED";
+  }
   if (upper.includes("INVALID_PHONE") || upper.includes("PHONE_NUMBER") || httpStatus === 422) {
     return "INVALID_NUMBER";
   }

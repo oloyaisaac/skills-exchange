@@ -131,6 +131,22 @@ const REGISTER = [
     definedIn: "functions/src/messaging/optOut.ts",
     why: "the consent rule that distinguishes a marketing opt-out from a security code is never applied",
   },
+  {
+    // MSG-018: `isTransient` was exported, documented and unit-tested for three commits while nothing
+    // in production called it -- the sweep dropped every failure as terminal. Registering the
+    // DISPOSITION rather than the predicate keeps the guarantee on the decision that matters.
+    name: "failureDisposition",
+    definedIn: "functions/src/messaging/queue.ts",
+    why: "a transient provider failure that is treated as terminal discards the message and mislabels it invalid_number",
+  },
+  {
+    // MSG-019: `batchPolicyFromEnv` read the per-job spend ceiling and nothing called it, so the
+    // dispatcher's hard stop on how many people one job may text could not be raised or lowered
+    // without a redeploy. Registered so the reader on the real config path stays on it.
+    name: "maxWorkersPerJobFromEnv",
+    definedIn: "functions/src/matching/dispatch.ts",
+    why: "the per-job spend ceiling becomes unreachable from the environment again, and an operator cannot stop a runaway job",
+  },
 ];
 
 const SOURCE_EXTENSIONS = [".ts", ".mts", ".cts"];
