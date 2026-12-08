@@ -147,6 +147,28 @@ const REGISTER = [
     definedIn: "functions/src/matching/dispatch.ts",
     why: "the per-job spend ceiling becomes unreachable from the environment again, and an operator cannot stop a runaway job",
   },
+  {
+    // MSG-022: both were written for the closing notification and neither had a caller. Their own
+    // test asserts "an expired attempt notifies every candidate, including any who never answered" --
+    // a guarantee nothing implemented, while workers who were contacted about a job that then lapsed
+    // heard nothing at all.
+    name: "planAttemptClosing",
+    definedIn: "functions/src/matching/opportunity.ts",
+    why: "workers contacted about an opportunity are never told it expired or was cancelled, so they wait on a job that is gone",
+  },
+  {
+    name: "buildClosedNotice",
+    definedIn: "functions/src/matching/opportunity.ts",
+    why: "the closing push is hand-written at the call site instead, and the tested wording drifts from the sent one",
+  },
+  {
+    // MSG-024: documented in docs/ops/DISPATCH_KNOBS.md as the reader for SMS_MAX_RADIUS_KM and the
+    // response-rate gate, with no caller anywhere in src/. An operator could set the knob, deploy, and
+    // watch the dispatcher run on defaults -- the MSG-019 defect in a second place.
+    name: "batchPolicyFromEnv",
+    definedIn: "functions/src/messaging/batching.ts",
+    why: "SMS_MAX_RADIUS_KM and the response-rate floor go back to being settings that nothing reads while DISPATCH_KNOBS.md says they work",
+  },
 ];
 
 const SOURCE_EXTENSIONS = [".ts", ".mts", ".cts"];

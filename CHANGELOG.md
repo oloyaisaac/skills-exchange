@@ -1,5 +1,94 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-024] The dispatch knobs were documented, exported, and read by nothing
+
+`batchPolicyFromEnv` parses `SMS_PUSH_GROUP_SIZE`, `SMS_SMS_GROUP_SIZE`, `SMS_MAX_RADIUS_KM` and
+`SMS_MAX_WORKERS_PER_JOB`, validates them, and falls back safely. `docs/ops/DISPATCH_KNOBS.md` gives it
+its own section and lists what each variable does. **No code called it.** `nextDispatchStep` has taken
+an optional `batchPolicy` since the migration; the runner never passed one, so every dispatch in
+production ran on `DEFAULT_BATCH_POLICY`.
+
+This is MSG-019 a second time, found the same way — by asking which exports have no caller. The
+difference is what it hid: MSG-019's ceiling was at least also read by `dispatchConfigFromEnv`. Here
+nothing read the policy at all, so `SMS_MAX_RADIUS_KM` and the response-rate gate were constants with
+an environment variable's name on them.
+
+**Fixed** by carrying the policy on `DispatchConfig`, which the sweep already builds and the runner
+already threads through, and by calling `batchPolicyFromEnv` from `dispatchConfigFromEnv`. The runner
+now passes it to `nextDispatchStep`, so `SMS_MAX_RADIUS_KM` and the response-rate floor bind.
+
+**Deliberately not wired: `smsGroupSize` and `pushGroupSize`.** The obvious next step was to let the
+policy size the group. It defaults to `smsGroupSize: 10` against `DISPATCH_CANDIDATES_PER_GROUP`'s 3,
+so wiring it would have tripled the billable messages per group on every existing deployment the moment
+this shipped — a cost regression dressed as a correctness fix, on a pay-per-message channel. One knob
+owns the group size; the doc now says which, and says why the other two are parsed rather than obeyed.
+
+Proven by two runner tests that fail when the policy pass-through is removed: a `maxRadiusKm` below the
+next rung stops the ladder where the shipped 25 km widens, and the same world with the shipped policy
+still widens. `batchPolicyFromEnv` registered with `check_orphaned_exports` (19 -> 20).
+
+Counts: 1317 unit (1232 pure-core + 85 callables), A 97.36/90.36/97.60, B 33.52 %, D 73.70 %,
+`index.js` 7,371 of 20,303 (36.3 %).
+
+### [2026-11-24] [MSG-023] A timed-out alert could be sent twice, by two different providers
+
+`fallbackPermitted` is the function whose own docstring promises "**The modern attempt succeeded. Never
+send again. This is the duplicate the brief forbids.**" It gated that on `status === "accepted"` and
+then fell through for every kind outside `NO_FALLBACK_KINDS` — including `TIMEOUT` and `NETWORK`.
+
+Those two are precisely the kinds where the outcome is unknown. `ugatextProvider.ts` classifies them
+from a thrown transport error, and its own comment says they mean "the request may not have reached the
+provider at all". The other half of that sentence is the problem: it may equally have reached the
+provider, been accepted, and lost only the reply. UgaText's `Idempotency-Key` is what makes a retry
+safe — and it is UgaText's. Africa's Talking has a different key space and no idea the message is
+already queued, so the fallback sends a second copy of the same alert to the same handset. For an SOS
+or a district alert that is two panics for one incident.
+
+**Fixed** by excluding `TIMEOUT` and `NETWORK` from the fallback. What remains is `SERVER` and
+`RATE_LIMIT`: cases where the provider answered and refused, so it is provable the message was not
+accepted. The recovery path for the excluded kinds is unchanged and still available — the queue keeps
+the row `pending` and retries with the *same* key, which is exactly what
+`smsProvider.ts`'s `"Retry with the same idempotency key"` describes. Only the cross-provider hop is
+closed, because that is the one that cannot dedupe.
+
+Counts: 1315 unit (1230 pure-core + 85 callables), A 97.35/90.35/97.60, B 33.55 %, D 73.71 %,
+`index.js` 7,362 of 20,281 (36.3 %).
+
+### [2026-11-24] [MSG-022] Workers contacted about a job were never told the group expired
+
+An opportunity that closes with no winner was recorded and then went silent. Two closing sentences
+existed for this — `buildClosedNotice` (ASSIGNED / CANCELLED / EXPIRED wording, deliberately free of
+any deep link and never naming the winner) and `planAttemptClosing` (winner plus losers, derived from
+one attempt record). Both had **zero production callers**, while their own test asserted "an expired
+attempt notifies every candidate, including any who never answered". The guarantee was tested and
+nothing implemented it.
+
+`acceptDispatch` also carried a hand-copied ASSIGNED string at the loser loop, so the wording the
+test checked and the wording the worker received were two independent literals.
+
+**Fixed**, in three places:
+
+1. `acceptDispatch` builds its loser push from `buildClosedNotice`, so the tested wording is the sent
+   wording and the copy cannot drift.
+2. `declineDispatch` calls `planAttemptClosing` when the last candidate declines
+   (`result.closesAttempt`), pushing EXPIRED to everyone who never answered — the people who would
+   otherwise keep waiting on a live-looking job.
+3. The dispatch sweep's `ALL_TIMED_OUT` expiry notifies through a new optional
+   `notifyAttemptExpired` port on `DispatchPorts`. It is a port, not an import: the runner names the
+   recipients and the caller owns delivery (MATCH-009), which also keeps the pure module free of FCM.
+   The push follows the save — the attempt close is the durable fact and must not be lost to a failed
+   notification.
+
+Both helpers are now registered with `check_orphaned_exports`, so the next time either loses its
+caller the guard fails instead of the silence returning.
+
+Proven by: 3 pure tests on the closing content (no deep link for any reason, the winner is never
+named, an expired plan addresses each candidate exactly once) and 2 runner tests that fail when the
+port call is disabled — the closing notice goes to exactly the contacted group, and never to a worker
+who was not in the lapsed group. Counts after the change: 1314 unit (1229 pure-core + 85 callables),
+A 97.35/90.35/97.60, B 33.55 %, D 73.69 %, `index.js` 7,362 of 20,264 (36.3 %). The decline-path push
+itself is only observable in the emulator suite (`sendUserPush` is module-local); CI runs it.
+
 ### [2026-11-24] [MSG-021] A recipient who texted STOP was recorded as a broken phone number
 
 The provider's error table lists **two** codes under HTTP 422:

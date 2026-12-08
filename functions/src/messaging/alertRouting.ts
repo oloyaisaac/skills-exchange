@@ -77,6 +77,19 @@ export const NO_FALLBACK_KINDS: ReadonlySet<SmsErrorKind> = new Set<SmsErrorKind
   // Not a send that went wrong. This is a deployment state the operator chose, and falling through
   // would route traffic down a path they did not configure on purpose.
   "NOT_CONFIGURED",
+  // MSG-023: a timeout is not evidence that nothing was sent. The provider comments say it plainly --
+  // `TIMEOUT`/`NETWORK` are the kinds where "the request may not have reached the provider at all",
+  // which also means it may have reached it and been accepted with the reply lost. The send path
+  // carries an `Idempotency-Key` for exactly this, but that key is UgaText's: Africa's Talking has a
+  // different key space and no idea the message was already queued. Failing over therefore sends one
+  // alert to one handset twice -- the duplicate the brief forbids outright, and the one this
+  // function's own docstring promises it prevents.
+  //
+  // A same-provider retry is the safe way to recover these, and it is available: the queue's own
+  // retry keeps the row `pending` and carries the key with it. Cross-provider is the one path that
+  // cannot dedupe, so it is excluded.
+  "TIMEOUT",
+  "NETWORK",
 ]);
 
 /**
@@ -93,8 +106,12 @@ export const NO_FALLBACK_KINDS: ReadonlySet<SmsErrorKind> = new Set<SmsErrorKind
  * 2. **The modern attempt succeeded.** Never send again. This is the duplicate the brief forbids, and
  *    it is why this returns a decision rather than the caller keeping a `sentAlready` boolean that a
  *    later refactor can invert.
- * 3. **The modern attempt failed.** Retry elsewhere only for the transient kinds — the complement of
- *    `NO_FALLBACK_KINDS`. A provider that exists but reports `NOT_CONFIGURED` at call time is case 3
+ * 3. **The modern attempt failed.** Retry elsewhere only for kinds where the modern attempt provably
+ *    did not deliver: `SERVER` and `RATE_LIMIT`, where the provider answered and refused. The two
+ *    "never got a clean answer" kinds are excluded (MSG-023) because a lost reply and an accepted
+ *    send are indistinguishable, and the idempotency key that makes a same-provider retry safe does
+ *    not exist at the other provider. A provider that exists but reports `NOT_CONFIGURED` at call
+ *    time is case 3
  *    with an excluded kind, not case 1: the operator intended to migrate and got the configuration
  *    wrong, and quietly using the old path would hide the mistake while keeping the old secret alive.
  */

@@ -31,11 +31,26 @@ reader in MSG-019 (MSG-019) rather than wired up.
 
 ## 2. Message economics — read by `batchPolicyFromEnv` (`functions/src/messaging/batching.ts`)
 
+`batchPolicyFromEnv` is called by `dispatchConfigFromEnv`. Until MSG-024 it was called by **nothing**:
+the reader existed, this table documented it, and every dispatch ran on `DEFAULT_BATCH_POLICY`. That is
+why the table below is now split — a knob is only live if a value set here changes a decision.
+
+### Live
+
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `SMS_PUSH_GROUP_SIZE` | 5 | Workers contacted by push before the SMS fallback is considered. |
-| `SMS_SMS_GROUP_SIZE` | 10 | Workers contacted per SMS group. At UGX 25/segment, a group of 10 is UGX 250. |
 | `SMS_MAX_RADIUS_KM` | 25 | Rings beyond this are dropped so the runner's loop terminates instead of spinning on an unreachable rung. |
+
+### Parsed but not sizing a group
+
+| Variable | Default | Status |
+| --- | --- | --- |
+| `SMS_PUSH_GROUP_SIZE` | 5 | Parsed into the policy, but **the group size knob is `DISPATCH_CANDIDATES_PER_GROUP`**. `smsGroupSize` defaults to 10 against that knob's 3, so letting the policy size the group would triple the billable messages per group on every existing deployment the moment the policy was wired — a cost regression disguised as a wiring fix. MSG-024 wired the policy for the fields that are safe (`maxRadiusKm`, `minResponseRate`) and left these alone, exactly as MSG-019 settled the ladder. |
+| `SMS_SMS_GROUP_SIZE` | 10 | Same: parsed, not sizing. Use `DISPATCH_CANDIDATES_PER_GROUP` (default 3). |
+
+A knob that says it sets "workers contacted per SMS group" while `DISPATCH_CANDIDATES_PER_GROUP` is what
+actually decides it would be the same two-names-one-setting problem the ladder had. If you need a larger
+SMS group, set `DISPATCH_CANDIDATES_PER_GROUP`; the ceiling still caps the total.
 
 ## 3. Cost and wallet — read by `costLimitsFromEnv` (`functions/src/messaging/deliveryTracking.ts`)
 

@@ -341,6 +341,7 @@ import {
   pendingId,
   type PendingSms,
 } from "./messaging/queue";
+import { batchPolicyFromEnv } from "./messaging/batching";
 import {
   REFERENCE_INDEX_COLLECTION,
   buildIssuedReference,
@@ -368,6 +369,7 @@ import {
 import { attemptDocumentId, toEpochMs, type AttemptDocument } from "./matching/persistence";
 import { deserializeDispatchState } from "./matching/persistence";
 import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
+import { buildClosedNotice, planAttemptClosing } from "./matching/opportunity";
 import { decideDecline } from "./matching/decline";
 import { buildOpportunityNotice, shouldNotifyWorker } from "./matching/opportunity";
 import {
@@ -8024,6 +8026,20 @@ function dispatchPorts(): DispatchPorts {
       );
     },
 
+    // MSG-022: the closing push for a group that lapsed unanswered. Same "never the customer's
+    // address" rule as the opening push -- `buildClosedNotice` is the single owner of that wording.
+    notifyAttemptExpired: async (input) => {
+      const content = buildClosedNotice({
+        jobId: input.jobId,
+        attemptNumber: input.attemptNumber,
+        serviceLabel: input.serviceLabel,
+        reason: "EXPIRED",
+      });
+      for (const uid of input.candidateUids) {
+        await sendUserPush(uid, content.title, content.body, content.data);
+      }
+    },
+
     notifyCandidates: async (input) => {
       // MATCH-009: the one delivery path for an opportunity. `sendUserPush` is reused rather than
       // reimplemented -- it already deletes tokens FCM reports as unregistered or invalid, which is
@@ -8415,6 +8431,14 @@ function dispatchConfigFromEnv(): DispatchConfig {
   // existing deployment's setting does not silently stop applying.
   const maxWorkers = maxWorkersPerJobFromEnv(process.env as Record<string, string | undefined>);
   if (maxWorkers !== undefined) overrides.maxWorkersPerJob = maxWorkers;
+  // MSG-024: the batch economics. `batchPolicyFromEnv` was written, documented in
+  // DISPATCH_KNOBS.md, and called by nothing -- so `SMS_MAX_RADIUS_KM` and the response-rate gate
+  // were hardcoded defaults an operator could set and never see take effect. The policy rides on the
+  // config the sweep already threads to the runner, so the knob and its reader are one object.
+  // `smsGroupSize`/`pushGroupSize` stay unwired on purpose: they default to 10/5 against
+  // `DISPATCH_CANDIDATES_PER_GROUP`'s 3, and letting them size a group would triple the billable
+  // messages per group on every existing deployment. `DISPATCH_CANDIDATES_PER_GROUP` owns that.
+  overrides.batchPolicy = batchPolicyFromEnv(process.env as Record<string, string | undefined>);
   // Validate here, once, rather than letting a descending ladder or a zero group size reach the
   // dispatcher: those fail as "no workers found", which is indistinguishable from a quiet city and
   // would be debugged for days.
@@ -8618,16 +8642,25 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
   // MATCH-009: tell the losers the opportunity closed. Kept out of the transaction and out of its
   // failure path: the assignment is durable, and a push that fails must not turn a won race into an
   // error for the worker who won.
+  // MSG-022: this used to hand-write the message that `buildClosedNotice` already builds. The two
+  // were character-identical for ASSIGNED, which is why nothing ever looked wrong -- but the duplicate
+  // meant the tested formatter had no caller, and the EXPIRED/CANCELLED wordings it owns were
+  // unreachable. `planAttemptClosing` derives every message from the one attempt record, so the
+  // winner and the losers can never disagree about what happened.
+  // `buildClosedNotice` owns the wording for every closing reason. Building it here rather than
+  // inlining the string is what keeps the ASSIGNED text identical to the tested one, and what makes
+  // the EXPIRED/CANCELLED wordings reachable from the call sites that need them.
   for (const uid of result.losers) {
+    const content = buildClosedNotice({
+      jobId,
+      attemptNumber: result.attemptNumber,
+      serviceLabel: result.serviceLabel,
+      reason: "ASSIGNED",
+    });
     // `sendUserPush` never throws: it logs and continues, precisely so a delivery problem cannot
     // fail the operation that triggered it. No extra guard here, because a redundant one implies a
     // throw that cannot happen.
-    await sendUserPush(uid, "Opportunity closed", `The ${result.serviceLabel} job was taken by another worker.`, {
-      type: "DISPATCH_CLOSED",
-      jobId,
-      attemptNumber: String(result.attemptNumber),
-      reason: "ASSIGNED",
-    });
+    await sendUserPush(uid, content.title, content.body, content.data);
   }
 
   return {
@@ -8742,6 +8775,26 @@ export const declineDispatch = functions.runWith(callable()).https.onCall(async 
 
   if (result.kind === "ALREADY_DECLINED") {
     return { success: true, declined: true, alreadyDeclined: true };
+  }
+
+  // MSG-022: when the last candidate declines, the attempt closes as EXPIRED and the workers who
+  // never answered are left believing the opportunity is still live. `planAttemptClosing` and
+  // `buildClosedNotice` were written for exactly this and had **no production caller**: their test
+  // asserts "an expired attempt notifies every candidate, including any who never answered", which
+  // was a guarantee nothing implemented. A worker who ignores a push and finds the job gone with no
+  // word is the same experience as a worker who was never contacted.
+  if (result.closesAttempt) {
+    const closing = planAttemptClosing({
+      attempt: { attemptNumber, candidateUids: [...result.remainingCandidates] },
+      jobId,
+      serviceLabel: result.serviceLabel,
+      // Nobody won: `null` means every candidate is a "loser", which is what the test asserts.
+      winnerUid: null,
+      reason: "EXPIRED",
+    });
+    for (const { uid, content } of closing.losers) {
+      await sendUserPush(uid, content.title, content.body, content.data);
+    }
   }
 
   return {
