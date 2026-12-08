@@ -366,9 +366,12 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // property worth recording -- an equal delta means no call site was added, removed or reordered, and
   // the pin is only how this test finds them. Each was then walked with `enclosingTry` and returned
   // null, which is what the test exists to prove.
+  // Re-verified after MSG-018 added `failureDisposition` to the `messaging/queue` import block (+7,
+  // again a uniform shift above every call site; the sweep change is far below all five). Equal delta
+  // on all five, so no audited call site was added, removed or reordered.
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2787, 2994, 3136, 3565, 3623],
+    [2794, 3001, 3143, 3572, 3630],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 

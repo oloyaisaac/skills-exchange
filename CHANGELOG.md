@@ -1,5 +1,38 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-018] The retry rule was tested and never called: every SMS failure was terminal, and blamed on the wrong thing
+
+`isTransient` decides which provider failures are worth another attempt. It was exported, documented at
+length, and covered by ten assertions across `messaging.ugatext.test.mjs` — including one that pins the
+exact set `["NETWORK", "RATE_LIMIT", "SERVER", "TIMEOUT"]`. **Nothing in production called it.**
+
+The pending-SMS sweep, the only place an SMS fallback is actually sent, wrote:
+
+```ts
+status: outcome.ok ? "sent" : "dropped",
+...(outcome.ok ? {} : { droppedReason: "invalid_number" as const }),
+```
+
+So a 429, a timeout, a `ECONNRESET` or a 503 did three wrong things at once: it discarded the message
+permanently, it recorded the row as `dropped` so the sweep's `status == "pending"` query could never
+revisit it, and it labelled the failure **`invalid_number`** — sending whoever read the queue document
+to fix a phone number that was perfectly fine. The worker was never told about the job, and the audit
+trail named the wrong cause. This is the eighth defect in the same family: a feature that exists, is
+tested, and is wired to nothing.
+
+**Fixed** in `failureDisposition` (`messaging/queue.ts`): the four transient kinds are retried up to
+`MAX_TRANSIENT_FAILURES` (3), keeping the row **`pending`** with a pushed-forward `dueAt`, so the sweep
+picks it up again and `decideDispatch` re-runs every stopping rule — a worker who replies while the
+retry waits still stops it. The idempotency key is the message id, so a retry of a send that actually
+landed is collapsed by the provider rather than billed twice. `invalid_number` is now reserved for
+`INVALID_NUMBER`; every other terminal cause is recorded as `transient_failure` with the specific kind
+preserved on the message document.
+
+**Proven, not assumed.** Six new tests, and the old behaviour fails them for all four transient kinds —
+checked by replaying the previous branch against the new assertions rather than by inspection.
+`failureDisposition` is registered with `check_orphaned_exports`, so the disposition itself cannot go
+uncalled the way `isTransient` did.
+
 ### [2026-11-24] A guard for the defect I committed twice: six conflict markers that every check passed
 
 `docs/qa/TEST_STRATEGY.md` reached a pushed commit carrying **six unresolved merge-conflict blocks**.

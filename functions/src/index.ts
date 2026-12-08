@@ -333,7 +333,14 @@ import {
 } from "./messaging/notificationPolicy";
 import { costLimitsFromEnv } from "./messaging/deliveryTracking";
 import { canContact, incrementMonthSpend, readDeliveryFunnel, sendOne } from "./messaging/service";
-import { buildPending, decideDispatch, isStillPending, pendingId, type PendingSms } from "./messaging/queue";
+import {
+  buildPending,
+  decideDispatch,
+  failureDisposition,
+  isStillPending,
+  pendingId,
+  type PendingSms,
+} from "./messaging/queue";
 import {
   REFERENCE_INDEX_COLLECTION,
   buildIssuedReference,
@@ -5917,6 +5924,7 @@ export const sendPendingSms = functions
     let dropped = 0;
     let deferred = 0;
     let expired = 0;
+    let retried = 0;
 
     for (const doc of due.docs) {
       const pending = { id: doc.id, ...doc.data() } as PendingSms;
@@ -6001,22 +6009,46 @@ export const sendPendingSms = functions
         now: Date.now(),
       });
 
-      await doc.ref.set(
-        {
-          status: outcome.ok ? "sent" : "dropped",
-          ...(outcome.ok ? {} : { droppedReason: "invalid_number" as const }),
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      );
       if (outcome.ok) {
+        await doc.ref.set({ status: "sent", updatedAt: Date.now() }, { merge: true });
         sent += 1;
         await incrementMonthSpend(store, Date.now(), outcome.record.cost);
         if (outcome.record.providerMessageId) {
           await indexProviderMessage(store, outcome.record.providerMessageId, pending.messageId);
         }
       } else {
-        dropped += 1;
+        // MSG-018: this branch used to write `status: "dropped"` and `droppedReason: "invalid_number"`
+        // for EVERY failure. A rate limit, a timeout or a 5xx therefore discarded the message
+        // permanently and labelled it a bad phone number -- losing the SMS and sending whoever read
+        // the queue document to fix the wrong thing. `isTransient` existed, was documented, and was
+        // unit-tested, but nothing in production called it.
+        const disposition = failureDisposition({
+          kind: outcome.errorKind ?? "SERVER",
+          now: Date.now(),
+          transientFailures: pending.transientFailures ?? 0,
+        });
+        if (disposition.action === "retry") {
+          // Kept `pending` on purpose: the sweep's query filters on `status == "pending"`, and
+          // `decideDispatch` re-runs every stopping rule before it sends again. The idempotency key
+          // is the message id, so the provider collapses a retry of a send that actually landed.
+          await doc.ref.set(
+            {
+              status: "pending",
+              dueAt: disposition.dueAt,
+              transientFailures: disposition.transientFailures,
+              lastFailureReason: "transient_failure" as const,
+              updatedAt: Date.now(),
+            },
+            { merge: true }
+          );
+          retried += 1;
+        } else {
+          await doc.ref.set(
+            { status: "dropped", droppedReason: disposition.reason, updatedAt: Date.now() },
+            { merge: true }
+          );
+          dropped += 1;
+        }
         // MSG-014: the same hand-written subset that was wrong in the job-alert loop. This one is
         // worse in consequence: the pending sweep runs on a deadline, so an unapproved sender or an
         // unconfigured provider burned the whole window retrying the same doomed call instead of
@@ -6032,8 +6064,8 @@ export const sendPendingSms = functions
       }
     }
 
-    if (sent + dropped + deferred + expired > 0) {
-      console.info("Pending SMS sweep", { due: due.size, sent, dropped, deferred, expired });
+    if (sent + dropped + deferred + expired + retried > 0) {
+      console.info("Pending SMS sweep", { due: due.size, sent, dropped, deferred, expired, retried });
     }
     return null;
   });
