@@ -273,10 +273,16 @@ test("the SOS alert uses UgaText when it is configured, and does not fall back t
   // The provider reaches the network through `createFetchTransport`, which uses global `fetch`.
   const originalFetch = globalThis.fetch;
   const ugatextCalls = [];
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = async (url) => {
     ugatextCalls.push(String(url));
+    // The FLAT shape the OpenAPI `SendSMSResponse` documents at
+    // docs.ugatext.com/api-reference/sms/send-a-single-sms-message: `success`, `message_id`,
+    // `status` at the top level. NOT the `data`-nested envelope the WEBHOOK uses -- the first
+    // version of this fixture nested it, which correctly failed `parseSendResponse` ("accepted the
+    // message but returned no id"), correctly fell back to Africa's Talking, and correctly failed
+    // this assertion. The lesson is in which wire format belongs to which endpoint.
     return new Response(
-      JSON.stringify({ success: true, data: { message_id: "msg_sos_1", status: "queued" } }),
+      JSON.stringify({ success: true, message_id: "msg_sos_1", status: "queued", segments: 1, cost_ugx: 25 }),
       { status: 200, headers: { "content-type": "application/json" } }
     );
   };

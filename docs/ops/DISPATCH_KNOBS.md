@@ -65,3 +65,22 @@ console.log(maxWorkersPerJobFromEnv({DISPATCH_MAX_WORKERS_PER_JOB: process.env.D
 They are unit-tested at their reader and at `resolveConfig`, and every one of them is
 **UNVERIFIED against a deployment** until the sandbox send in
 `docs/qa/PRODUCTION_SMS_TEST_PLAN.md` runs.
+
+---
+
+## 5. Two wire formats, and which endpoint owns which
+
+Worth recording because getting it wrong produces a provider that *looks* broken: the first version of
+the SOS test faked the send response in the webhook's shape, `parseSendResponse` correctly rejected it,
+the alert correctly fell back to Africa's Talking, and the test failed for a reason that had nothing to
+do with the code under test.
+
+| Endpoint | Shape | Verified against |
+| --- | --- | --- |
+| `POST /sms/send` (response) | **flat**: `{ success, message_id, status, segments, cost_ugx, mode, ... }` | the OpenAPI `SendSMSResponse` schema, fetched 2026-11-24 |
+| `POST` to our webhook (request) | **nested**: `{ event, event_id, timestamp, data: { message_id, status, ... } }` | `docs.ugatext.com/sms/webhooks`, fetched 2026-11-24 |
+
+So `parseSendResponse` reads `parsed.message_id` at the top level and the webhook handler reads
+`payload.data.message_id`. Both are right, and neither shape may be reused for the other. Envelope keys
+differ too: the webhook has `event`/`event_id`/`timestamp` and deliberately **no** `delivery_id` or
+`created_at`, even though `X-UgaText-Delivery-ID` exists as a *header*.
