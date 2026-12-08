@@ -2223,3 +2223,49 @@ needs 2,198 rows and not 2,697. The cost is two assets to keep in step, so both 
 script from one parse and the build refuses to write either unless all five tiers reconcile. The
 village tier remains a synchronous main-thread read at first use; that is acceptable at 610 ms only
 until T49 profiles it, at which point it moves behind a `LaunchedEffect` with a visible loading state.
+
+## DEC-041 — A retry the provider will never make is a lost message
+
+**Context.** The delivery webhook wrote its idempotency row before resolving the message. A receipt that
+beat the sender's index write was consumed with no effect and answered `200`, so the provider — correctly
+— never retried. The message was lost and every signal said it was fine.
+
+**Decision.** Never write an idempotency row before confirming there is something to apply it to. Order is
+resolve → apply → record. "Not yet indexed" is a distinct outcome from "unknown id": the first is
+retryable and answers `503`; the second is not and answers `200`. And the index write moved *inside*
+`sendOne`, because it was a rule three callers had to remember and the fourth would not have.
+
+**Consequences.** The receipt path may now run twice for one message; `applyObservation` is idempotent, so
+that is cheap, and a duplicate is still reported as a duplicate by checking for the row rather than
+inferring it from "nothing changed". A redundant observation writes no row, so its event key stays usable.
+
+## DEC-042 — A guard that is not on the send path is documentation, not a guard
+
+**Context.** `smsWordingViolations` was written, unit-tested, and never called. A message carrying a
+client's phone number or street address would have passed every test and been sent.
+
+**Decision.** Safety checks that depend on the *final* text run at the last point before spending money,
+inside `sendOne`, not at whatever layer builds the message. Three defects in this migration came from
+trusting a helper's test suite to imply its use, so the rule is now: a guard is proven by a test that
+feeds the send path a bad message and asserts the provider was never called.
+
+**Consequences.** Refusals are recorded with `UNSAFE_CONTENT` and marked `definitive`, so they land in
+the funnel's `failed` bucket rather than `unknown` — an operator reading `unknown` is being told to check
+the provider, which is the wrong instruction for a message we never sent. The refused body is not
+persisted. GAP-006 records the guard that would catch this class mechanically.
+
+## DEC-043 — A guard is proven against the bug it would have caught
+
+**Context.** GAP-006's first version was written, passed its own selftest, and reported the current tree
+clean. That is not evidence it works: a guard that never fires looks identical to a guard that cannot
+fire.
+
+**Decision.** Every guard that closes a gap is run against the **pre-fix tree** where the defect is known
+to exist, and must flag it. `check_orphaned_exports.mjs` was run against `2064bc6` and flagged exactly one
+helper, `smsWordingViolations`, with no false positives on the nine correctly-wired ones. The same
+principle was applied to MSG-011 (reverting the fix fails five tests) and MSG-013 (removing the guard
+fails four).
+
+**Consequences.** Building the guard exposed two bugs in the guard itself — a skipped defining file and a
+string regex that swallowed whole files — both invisible from a green run on the current tree. This is the
+argument for the pre-fix test: the tool was wrong in exactly the way that makes it silent.

@@ -53,6 +53,12 @@ export type SmsErrorKind =
   | "SERVER"
   /** Provider refused on policy grounds (DND, blocked content, opt-out). Never retry. */
   | "REJECTED"
+  /**
+   * Our own wording guard refused to send this at all (MSG-013): the body promised a job, carried a
+   * phone number, a street address, a National ID, or spilled into a second segment. Never retry and
+   * never fail over -- the same text is unsafe on every provider.
+   */
+  | "UNSAFE_CONTENT"
   /** The provider is not configured. Never retry; this is a deployment problem. */
   | "NOT_CONFIGURED";
 

@@ -210,6 +210,27 @@ export function notificationKey(jobId: string, uid: string, attemptNumber: numbe
   return `${jobId}:${uid}:${attemptNumber}`;
 }
 
+/**
+ * The `sms_messages` document id for one job/worker/stage (MSG-016).
+ *
+ * This exists because there were **two** identifiers for one concept. `notificationKey` builds
+ * `job:uid:attempt`, while the send path hand-built `jobalert_job_uid_attempt` and used *that* for both
+ * the duplicate check and the provider idempotency key. Nothing broke, because the duplicate check and
+ * the write agreed with each other -- but they agreed by coincidence, and the helper that documents the
+ * "job + worker + stage" rule was not the thing producing it.
+ *
+ * Underscores rather than colons because this string is also the provider's `Idempotency-Key` and a
+ * document id, and a colon is legal in neither without escaping. The shape is fixed here, once, so a
+ * change is a change to one function rather than to every caller that spells it out.
+ */
+export function jobAlertMessageId(jobId: string, uid: string, attemptNumber: number): string {
+  // Derived from `notificationKey`, not spelled out beside it. The two formats differ only in the
+  // separator, so writing the shape twice is exactly how they drift -- and this string is both the
+  // duplicate-check document id and the provider's `Idempotency-Key`, so a drift means either a
+  // duplicate bill or a message recorded under an id nothing looks up.
+  return `jobalert_${notificationKey(jobId, uid, attemptNumber).replace(/:/g, "_")}`;
+}
+
 export type ChannelDecision =
   | {
       readonly action: "push_only";

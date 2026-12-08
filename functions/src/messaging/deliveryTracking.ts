@@ -81,11 +81,17 @@ export function recordAccepted(message: NewSmsMessage, receipt: SmsReceipt): Sms
 /** A message record for a send that failed. No provider id is invented. */
 export function recordFailed(
   message: NewSmsMessage,
-  failure: { kind: string; reason: string; attempts: number; at: number }
+  failure: { kind: string; reason: string; attempts: number; at: number; definitive?: boolean }
 ): SmsMessageRecord {
   return {
     ...message,
-    status: "unknown",
+    // `unknown` is the honest default: a send that threw or timed out may still have reached the
+    // handset, and claiming `failed` would hide a message that was in fact delivered. But a refusal we
+    // made *before* calling the provider (MSG-013's wording guard, a cost refusal, an unparseable
+    // number) is definitive -- nothing was transmitted, so there is no delivery to be unsure about.
+    // Without `definitive` those rows landed in the funnel's `unknown` bucket alongside real timeouts,
+    // which is the bucket an operator uses to mean "check the provider".
+    status: failure.definitive ? "failed" : "unknown",
     segments: 0,
     cost: 0,
     currency: "UGX",
@@ -370,4 +376,61 @@ export function walletHealth(
   if (balance.balance <= limits.minWalletBalanceUgx) return { level: "critical", estimatedMessages };
   if (balance.balance <= limits.minWalletBalanceUgx * 3) return { level: "low", estimatedMessages };
   return { level: "ok", estimatedMessages };
+}
+
+/**
+ * Whether the wallet state warrants waking an administrator (MSG-012).
+ *
+ * `walletHealth` already grades the balance, but a grade nobody reads is not a monitor. This decides
+ * whether a *change* is worth an alert, and is deliberately quiet in two ways that matter at 3am:
+ *
+ *  - `unknown` never alerts. A provider outage makes the balance unreadable, and paging someone because
+ *    the status endpoint is down trains them to ignore the page that says the wallet is empty.
+ *  - A repeat of the same level does not re-alert. Without this, an unchanged critical balance would
+ *    alert every fifteen minutes until somebody topped up, which is how a real alert gets filtered.
+ *
+ * An escalation (`low` -> `critical`) always alerts, and so does recovery to `ok`, because whoever
+ * topped the wallet up wants to know the page can be closed.
+ */
+export function balanceAlertDecision(
+  level: "ok" | "low" | "critical" | "unknown",
+  previousLevel: "ok" | "low" | "critical" | "unknown" | undefined,
+  estimatedMessages: number
+): { readonly alert: false } | { readonly alert: true; readonly title: string; readonly body: string; readonly severity: "warning" | "critical" } {
+  if (level === "unknown") return { alert: false };
+  if (previousLevel === level) return { alert: false };
+  if (level === "ok") {
+    // Only worth saying if it is news -- i.e. we had previously reported a problem.
+    if (previousLevel === "low" || previousLevel === "critical") {
+      return {
+        alert: true,
+        severity: "warning",
+        title: "SMS wallet recovered",
+        body: `The UgaText balance is back to a healthy level: roughly ${estimatedMessages} messages available.`,
+      };
+    }
+    return { alert: false };
+  }
+  if (level === "critical") {
+    return {
+      alert: true,
+      severity: "critical",
+      title: "SMS wallet critical — job alerts will fail",
+      body:
+        `The UgaText balance is at or below the configured floor: roughly ${estimatedMessages} messages left. ` +
+        "Top up to avoid failed job alerts.",
+    };
+  }
+  return {
+    alert: true,
+    severity: "warning",
+    title: "SMS wallet running low",
+    body: `The UgaText balance is low: roughly ${estimatedMessages} messages left.`,
+  };
+}
+
+/** The document id for a wallet alert, one per UTC day, so a flapping provider cannot spam the feed. */
+export function balanceAlertId(level: "low" | "critical" | "ok", now: number): string {
+  const day = new Date(now).toISOString().slice(0, 10);
+  return `${day}_${level}`;
 }

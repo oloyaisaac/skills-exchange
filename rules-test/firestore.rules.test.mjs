@@ -1514,6 +1514,30 @@ test("daily and monthly cost rows are not client-readable", async () => {
   await assertFails(setDoc(doc(as(WORKER, {}), "sms_cost_month", "2026-11"), { costUgx: 0 }));
 });
 
+test("wallet alerts are admin-callable only, not client-readable or forgeable", async () => {
+  // MSG-012. Two distinct harms, both worth a test:
+  //   - reading them exposes the provider balance and the platform's spend posture;
+  //   - writing them lets a device fabricate a "recovered" alert that buries a real low-balance one,
+  //     which is worse than exposing them, because it disables the monitor silently.
+  await seed("sms_admin_alerts", "sms_admin_alerts", "2026-11-24_critical", {
+    kind: "wallet_balance",
+    severity: "critical",
+    level: "critical",
+    createdAt: 1_764_000_000_000,
+    acknowledgedAt: null,
+  });
+  await assertFails(getDoc(doc(as(WORKER, {}), "sms_admin_alerts", "2026-11-24_critical")));
+  await assertFails(getDoc(doc(as(OWNER, {}), "sms_admin_alerts", "2026-11-24_critical")));
+  await assertFails(
+    setDoc(doc(as(WORKER, {}), "sms_admin_alerts", "2026-11-24_ok"), {
+      kind: "wallet_balance",
+      severity: "warning",
+      level: "ok",
+    })
+  );
+  await assertFails(deleteDoc(doc(as(OWNER, {}), "sms_admin_alerts", "2026-11-24_critical")));
+});
+
 test("a client cannot opt a worker out, or opt one back in", async () => {
   // Both directions matter: silence is a denial of the platform's core service, and a forced
   // re-subscription overrides an explicit STOP.

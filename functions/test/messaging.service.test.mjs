@@ -267,3 +267,249 @@ test("the funnel examines only what it was given", async () => {
   assert.deepEqual(asked, { collection: "sms_messages", limit: 25 }, "the bound must reach Firestore, not be applied after");
   assert.equal(funnel.examined, 0);
 });
+
+// ---------------------------------------------------------------------------------------------
+// The receipt-before-index race (MSG-011)
+// ---------------------------------------------------------------------------------------------
+
+test("a receipt that arrives before the message is indexed is NOT consumed", async () => {
+  // REGRESSION, and the reason the ordering in `applyDeliveryObservation` is load-bearing.
+  //
+  // The first version wrote the `sms_webhook_events` row FIRST and then looked for the index. A receipt
+  // arriving before the send's own `indexProviderMessage` call therefore wrote the row, found nothing,
+  // and returned `{applied: false}` -- while the handler answered 200. The event was consumed with no
+  // effect and the provider never retried. A delivery lost permanently, with a green webhook.
+  const store = memoryStore();
+  // Deliberately no `sms_provider_index` row: this is the in-flight case.
+  const first = await applyDeliveryObservation({
+    store,
+    observation: { providerMessageId: "ugt_early", status: "delivered", occurredAt: 10, eventId: "evt_early" },
+    eventKey: "evt_evt_early",
+    now: 11,
+  });
+
+  assert.equal(first.applied, false);
+  assert.equal(first.notYetIndexed, true, "the caller must be told this is retryable");
+  assert.equal(
+    store.docs.has("sms_webhook_events/evt_evt_early"),
+    false,
+    "THE DEFECT: the event row must not be written before there is something to apply it to"
+  );
+
+  // The send finishes its bookkeeping a moment later.
+  await store.set("sms_messages/msg_early", acceptedMessage({ id: "msg_early", providerMessageId: "ugt_early" }), false);
+  await store.set("sms_provider_index/ugt_early", { messageId: "msg_early" }, false);
+
+  const retry = await applyDeliveryObservation({
+    store,
+    observation: { providerMessageId: "ugt_early", status: "delivered", occurredAt: 10, eventId: "evt_early" },
+    eventKey: "evt_evt_early",
+    now: 12,
+  });
+
+  assert.equal(retry.applied, true, "the retried receipt must now take effect");
+  assert.equal(store.docs.get("sms_messages/msg_early").status, "delivered");
+  assert.equal(store.docs.get("sms_cost_daily/2026-11-24").delivered, 1);
+});
+
+test("retrying the early receipt repeatedly still applies exactly once", async () => {
+  // A provider retry loop is the expected reaction to the 503. When the index appears, one of those
+  // retries applies and the rest are duplicates -- not two deliveries.
+  const store = memoryStore();
+  const observation = { providerMessageId: "ugt_x", status: "delivered", occurredAt: 10, eventId: "evt_x" };
+  const args = { store, observation, eventKey: "evt_evt_x", now: 11 };
+
+  for (let i = 0; i < 3; i += 1) {
+    const r = await applyDeliveryObservation(args);
+    assert.equal(r.notYetIndexed, true);
+  }
+
+  await store.set("sms_messages/msg_x", acceptedMessage({ id: "msg_x", providerMessageId: "ugt_x" }), false);
+  await store.set("sms_provider_index/ugt_x", { messageId: "msg_x" }, false);
+
+  const results = [];
+  for (let i = 0; i < 3; i += 1) results.push(await applyDeliveryObservation(args));
+
+  assert.equal(results[0].applied, true);
+  assert.equal(results[1].duplicate, true);
+  assert.equal(results[2].duplicate, true);
+  assert.equal(store.docs.get("sms_cost_daily/2026-11-24").delivered, 1);
+});
+
+test("an observation that changes nothing does not consume its event key", async () => {
+  // A redundant receipt (same status, same cost) carries no new state. Writing its event row would make
+  // that key unusable later, and would inflate the dedupe collection for no benefit.
+  const store = memoryStore();
+  await store.set("sms_messages/msg_s", acceptedMessage({ id: "msg_s", status: "sent", providerMessageId: "ugt_s" }), false);
+  await store.set("sms_provider_index/ugt_s", { messageId: "msg_s" }, false);
+
+  const r = await applyDeliveryObservation({
+    store,
+    observation: { providerMessageId: "ugt_s", status: "sent", occurredAt: 20, eventId: "evt_s" },
+    eventKey: "evt_evt_s",
+    now: 21,
+  });
+
+  assert.equal(r.applied, false);
+  assert.equal(r.duplicate, false, "nothing was handled before, so this is not a duplicate");
+  assert.equal(store.docs.has("sms_webhook_events/evt_evt_s"), false);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The index is a property of a successful send, not a caller's responsibility (MSG-011)
+// ---------------------------------------------------------------------------------------------
+
+test("a successful send indexes its provider message id without the caller doing it", async () => {
+  // Three call sites used to write this index themselves, in the right order, by convention. A fourth
+  // caller would not have known, and the failure mode is silent: the message is delivered, the receipt
+  // arrives, the index is missing, and the receipt is retried forever or dropped.
+  const { sendOne } = await import("../lib/messaging/service.js");
+  const store = memoryStore();
+  const provider = {
+    name: "ugatext",
+    sandbox: false,
+    async send() {
+      return {
+        providerMessageId: "ugt_indexed",
+        status: "queued",
+        acceptedAt: Date.UTC(2026, 10, 24, 9, 0, 0),
+        segments: 1,
+        cost: 25,
+        currency: "UGX",
+        sandbox: false,
+      };
+    },
+    async status() { return null; },
+    async balance() { return null; },
+  };
+
+  const limits = {
+    monthlyBudgetUgx: 300000,
+    minWalletBalanceUgx: 5000,
+    maxSmsPerWorkerPerDay: 4,
+    maxSmsPerJob: 60,
+    maxSmsPerClientPerDay: 200,
+    maxSmsPerDay: 1000,
+  };
+  const counters = { monthSpendUgx: 0, todayCount: 0, workerTodayCount: 0, clientTodayCount: 0, jobCount: 0 };
+
+  const outcome = await sendOne({
+    store,
+    provider,
+    limits,
+    counters,
+    message: {
+      id: "msg_auto",
+      notificationId: "job_1:worker_1:1",
+      purpose: "job_alert",
+      to: "+256770000000",
+      body: "Skills Exchange: new Plumbing job near Kawempe.",
+    },
+    now: Date.UTC(2026, 10, 24, 9, 0, 0),
+  });
+
+  assert.equal(outcome.ok, true);
+  const index = store.docs.get("sms_provider_index/ugt_indexed");
+  assert.equal(index?.messageId, "msg_auto", "sendOne must leave an index row pointing at the message");
+  assert.ok(typeof index.indexedAt === "number", "and stamp it, so a stale index is diagnosable");
+});
+
+// ---------------------------------------------------------------------------------------------
+// The wording guard is applied to the text that is actually sent (MSG-013)
+// ---------------------------------------------------------------------------------------------
+
+async function attemptSend(body) {
+  const { sendOne } = await import("../lib/messaging/service.js");
+  const store = memoryStore();
+  let called = 0;
+  const provider = {
+    name: "ugatext",
+    sandbox: false,
+    async send() {
+      called += 1;
+      return {
+        providerMessageId: "ugt_never",
+        status: "queued",
+        acceptedAt: 1,
+        segments: 1,
+        cost: 25,
+        currency: "UGX",
+        sandbox: false,
+      };
+    },
+    async status() { return null; },
+    async balance() { return null; },
+  };
+  const outcome = await sendOne({
+    store,
+    provider,
+    limits: {
+      monthlyBudgetUgx: 300000,
+      minWalletBalanceUgx: 5000,
+      maxSmsPerWorkerPerDay: 4,
+      maxSmsPerJob: 60,
+      maxSmsPerClientPerDay: 200,
+      maxSmsPerDay: 1000,
+    },
+    counters: { monthSpendUgx: 0, todayCount: 0, workerTodayCount: 0, clientTodayCount: 0, jobCount: 0 },
+    message: { id: "msg_w", notificationId: "job_1:w:1", purpose: "job_alert", to: "+256770000000", body },
+    now: Date.UTC(2026, 10, 24, 9, 0, 0),
+  });
+  return { outcome, called, store };
+}
+
+test("a message carrying a phone number is refused and never reaches the provider", async () => {
+  // The guard existed and passed its own tests, but was never called on a send. A template edit adding
+  // a callback number would have shipped clean through every test in the repository.
+  const { outcome, called, store } = await attemptSend(
+    "Skills Exchange: call the client on 0771234567 about the Plumbing job."
+  );
+  assert.equal(called, 0, "the provider must not be called at all");
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.errorKind, "UNSAFE_CONTENT");
+  const record = store.docs.get("sms_messages/msg_w");
+  assert.equal(record.status, "failed");
+  assert.match(record.failureReason, /contains_phone_number/);
+  assert.equal(record.failureKind, "UNSAFE_CONTENT");
+});
+
+test("a message promising the job is refused", async () => {
+  const { outcome, called } = await attemptSend(
+    "Skills Exchange: you have been selected for the Plumbing job in Kawempe."
+  );
+  assert.equal(called, 0);
+  assert.equal(outcome.errorKind, "UNSAFE_CONTENT");
+});
+
+test("a message carrying a street address or a National ID is refused", async () => {
+  for (const body of [
+    "Skills Exchange: Plumbing job at Plot 14, Kawempe.",
+    "Skills Exchange: verify NIN CM90012345678AB for the Plumbing job.",
+  ]) {
+    const { called, outcome } = await attemptSend(body);
+    assert.equal(called, 0, `must refuse: ${body}`);
+    assert.equal(outcome.errorKind, "UNSAFE_CONTENT");
+  }
+});
+
+test("a two-segment message is refused before it can be billed twice", async () => {
+  const { called, outcome } = await attemptSend(`Skills Exchange: ${"x".repeat(200)}`);
+  assert.equal(called, 0);
+  assert.equal(outcome.errorKind, "UNSAFE_CONTENT");
+});
+
+test("the refusal does not record the body it refused", async () => {
+  // A guard that logs what it blocked turns the log into the leak.
+  const { store } = await attemptSend("Skills Exchange: call 0771234567 about the Plumbing job.");
+  const serialised = JSON.stringify(store.docs.get("sms_messages/msg_w"));
+  assert.equal(serialised.includes("0771234567"), false, "the phone number must not be persisted");
+});
+
+test("the real job-alert message still sends", async () => {
+  // The guard is worthless if it blocks the message the product actually sends.
+  const { outcome, called } = await attemptSend(
+    "Skills Exchange: new Plumbing job near Kawempe. You may be considered. Open: https://skills-exchange.app/j/Er5JcMinPDsR5lY2"
+  );
+  assert.equal(called, 1, "the approved message must go through");
+  assert.equal(outcome.ok, true);
+});

@@ -1,5 +1,253 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] A guard for the defect I committed twice: six conflict markers that every check passed
+
+`docs/qa/TEST_STRATEGY.md` reached a pushed commit carrying **six unresolved merge-conflict blocks**.
+Nothing went red. The documentation job passes because the file is still valid Markdown; the two guards
+that parse it (`check_suite_counts`, `report_coverage_transparency --check-docs`) each match their claim
+with a regex that finds it in the **first** of the two duplicated halves and never looks at the second.
+The conflict had duplicated near-identical rows, so even the numbers inside it were half right — a
+reviewer skimming the diff sees the figures they expect. This is the same class of defect as MSG-015:
+a check that reads one of two tripwires cannot be right about the pair.
+
+**Fixed.** The six blocks are resolved by measurement, not by picking a side. Both halves were stale:
+they said 1,188/1,191 pure-core tests and 1,273/1,276 in the pin, while the tree holds **1,212** and CI
+pins **1,297**. The same editing pass corrected the figures the conflict exposed as wrong in the
+*unconflicted* text too — the callable suite is **85** tests everywhere (the table said 19), the rules
+job pins **135 tests / 125 pass** (the table said 134), and the §3 coverage table is regenerated from
+this tree: A **97.36 %** / B **33.72 %** on `index.js` / D **73.81 %**, over 1,297 tests, on 75 of 79
+compiled modules (not 51 of 55).
+
+**New guard.** `scripts/check_unresolved_conflicts.mjs` fails the build on a committed marker, with
+`--selftest`. It proves three exclusions so it cannot fire on prose: indented markers are samples, a
+fenced block is documentation, and a Setext H1 underline (exactly seven `=` at column 0) is only a
+separator when it sits between a `<<<<<<<` and its `>>>>>>>`. Proved against the real defect, not just
+fixtures: run over `20d3558:docs/qa/TEST_STRATEGY.md` it reports 12 problems in exactly the six blocks,
+and it is green on the fixed tree.
+
+**One unexpected helper.** `check_onboarding_docs.mjs` caught the new file immediately — it derives the
+guard count from `scripts/*.mjs` rather than trusting the document, and refused the stale "87 guards
+(69 with `--selftest`)". The count is now 88/70 in `TEST_STRATEGY.md` and `audit/REVIEW_INDEX.md`.
+
+### [2026-11-24] [MSG-017] The SMS fallback could never fire: the one function that used it mounted no secret
+
+`sweepDispatchWindows` is the **only** caller of `dispatchPorts()`, whose `notifyCandidates` sends the job
+alert SMS. Its declaration was:
+
+```ts
+export const sweepDispatchWindows = functions
+  .runWith(callable({ timeoutSeconds: 300 }))     // <- no secrets
+```
+
+Cloud Functions injects a secret into a process only if the function declares it. So
+`ugatextProviderFromSecrets()` read `secretOrEnv(ugatextClientId, ...)` as an **empty string**,
+`loadUgaTextConfig` returned `null`, and `sendJobAlertFallbackSms` logged *"Job alert SMS skipped: UgaText
+not configured"* and returned. Every time, forever, no matter how carefully the credentials were set.
+
+That is the worst possible failure mode for the thing this whole migration exists to do: the credentials
+could be perfect, the provider tested, the message built, the spend ceiling in place — and no SMS would
+ever leave, with a log line that reads like an unfinished deployment.
+
+**Second half, same cause.** `resolveOpportunityLink` mounted `UGATEXT_SECRETS` but verifies with
+`process.env.OPPORTUNITY_REF_SECRET || secretOrEnv(ugatextWebhookSecret, ...)`. The webhook secret was not
+mounted, so the fallback was empty, and `resolveReference` rejects an empty secret as `invalid`. Every
+deep link this deployment issued would have been refused — and the link is the only way the SMS is useful.
+
+Both functions now mount what they read, including the fallback.
+
+**A correction to my own runbook.** It told operators to run `functions:secrets:set OPPORTUNITY_REF_SECRET`.
+That does nothing: the name is read from `process.env` and is not declared with `defineSecret`, so the
+entry is created but never mounted. Deep links fall back to the webhook secret, so it does not need to be
+set at all. Corrected in `docs/ops/UGATEXT_CREDENTIALS.md` and at the declaration site.
+
+**New guard: `check_secret_mounting.mjs`.** Walks each trigger's body, follows local helpers
+transitively, and flags any that reaches a secret-reading helper without a `secrets:` mount. Getting it
+to actually catch this took four attempts, each reported "clean" on broken code first:
+
+- it started brace counting at the options object, so a trigger's block ended on line 2;
+- it re-anchored a plain helper to the first `=> {` inside its return object;
+- it counted braces inside string and template literals;
+- it searched forward to end-of-file for the handler opener.
+
+Run against the pre-fix tree it now flags exactly `sweepDispatchWindows`. That guard would have caught
+this before the credentials were ever configured — which is the point, because this is precisely the class
+of bug that configuring credentials cannot reveal.
+
+### [2026-11-24] [MSG-016] Two identifiers for one concept, agreeing by coincidence
+
+`notificationKey(jobId, uid, attempt)` documents the rule the brief asks for — suppression "keyed on
+job + worker + stage" — and returns `job:uid:attempt`. The send path did not use it. It hand-built
+`jobalert_job_uid_attempt` and used that for **both** the duplicate check and the provider's
+`Idempotency-Key`.
+
+Nothing was broken, which is why this is a drift finding rather than a bug: the duplicate check and the
+write agreed with each other. But they agreed by coincidence, and the helper that *defines* the key was
+not the thing producing it. A separator change in either place would have meant a duplicate bill or a
+message recorded under an id nothing looks up.
+
+The id now comes from `jobAlertMessageId`, which derives from `notificationKey` rather than spelling the
+shape out beside it — underscores because the string is also a Firestore document id and an HTTP header
+value, where a colon needs escaping.
+
+**Checked and cleared while here:** `alertIdempotencyKey` uses a minute-granularity key that looks like a
+duplicate-send risk but is documented and deliberate — that path has no job/worker/stage identity to key
+on, and the coarseness is the stated tradeoff. `priorSends: []` in the same call is dead rather than
+dangerous: the real duplicate guard is the `sms_messages/{id}` existence check, and the id is now
+single-sourced.
+
+The guard caught its **own** third stripping bug doing this: a call inside a template interpolation
+(`${notificationKey(...)}`) was blanked along with the literal text, so a correctly wired helper read as
+orphaned. Fixed, with two permanent selftest cases.
+
+### [2026-11-24] [MSG-015] The module that caps SMS spend was not imported by anything
+
+`messaging/batching.ts` implements `maxWorkersPerJob` (default 40), a radius ceiling and a
+`minResponseRate` stop threshold. Its own header explains the economics: "at UGX 25/segment, one SMS
+group of 10 costs UGX 250 … which is why `maxWorkersPerJob` exists as a hard stop independent of the
+ladder". **Nothing imported the file.** Every export in it was orphaned.
+
+So the dispatch had no per-job worker ceiling. Its bounds were all per-radius, and with the shipped
+defaults the worst case is `maxAttemptsPerRadius x radiusLadderKm.length x candidatesPerGroup` =
+10 x 3 x 3 = **90 workers for one job**, each a billable SMS. There was also no response-rate gate, so a
+job widened its radius even when the previous ring had ignored it — paying for a weaker audience by
+construction.
+
+Both are now wired, and the numbers come from the batch policy rather than being copied:
+
+- `nextDispatchStep` takes `maxWorkersPerJob` (defaulted from `DEFAULT_BATCH_POLICY`) and stops when the
+  job reaches it, trimming the final group instead of overshooting.
+- It calls `shouldExpand` before widening, using `declinedUids` — which has been written on every
+  attempt termination since MATCH-011, so the data the gate needed already existed.
+
+Writing the gate found two mistakes, both caught by the tests rather than by reading:
+
+- the first version gated any radius change, including a retry at the *same* radius, which stopped a
+  job at its first ring;
+- it passed the decline count as the response count, which **inverted** the gate — a ring nobody
+  answered read as a perfect response. The predicate was right; the call site fed it the wrong number.
+
+Three of the four ceiling tests and one gate test fail when the code is reverted, which is how they were
+shown to be load-bearing rather than merely present.
+
+### [2026-11-24] [MSG-014] The batch-stopping rule was hand-copied, and copied wrong — twice
+
+`isBatchFatal(kind)` names the four kinds where every remaining send in a batch fails identically:
+`AUTH`, `BALANCE`, `INVALID_SENDER`, `NOT_CONFIGURED`. It was exported, correct, and unit-tested — with
+**no caller**. Both send loops hand-wrote a subset instead:
+
+```ts
+if (outcome.errorKind === "AUTH" || outcome.errorKind === "BALANCE") { break; }
+```
+
+Two of the four kinds were missing. An unapproved sender ID — where every message fails the same way —
+still made one failing API call per candidate, and in the pending-SMS sweep, which runs against a
+deadline, it burned the whole window instead of stopping. The comment beside that code has always read
+"stop rather than making twenty-five pointless API calls"; only two of the four kinds kept the promise.
+
+Both loops now call the predicate. The pending sweep also stops on `COST_REFUSED`, since a spent budget
+fails every later message too.
+
+`SendOutcome.errorKind` was typed `string`, which is why the hand-written comparison compiled. It is now
+`SmsErrorKind | "COST_REFUSED" | "UNSAFE_CONTENT"`, so passing it to `isBatchFatal` is checked. The
+compiler immediately rejected `COST_REFUSED` — a local refusal that never reaches a provider — which is
+correct, and forced that case to be handled explicitly rather than folded in.
+
+**The test found the second bug.** It asserts no hand-written batch-fatal comparison survives anywhere,
+and failed on line 5995 after the first loop was fixed. Testing only that `isBatchFatal` is *called* would
+have passed on the buggy code, since a partial check still reads as a check.
+
+`isBatchFatal` is now in the GAP-006 register, so it cannot go uncalled again.
+
+### [2026-11-24] [GAP-006] The first guard that asks whether code is actually reachable
+
+Four defects in this migration had one shape: an exported helper with passing unit tests and no caller
+on the production path — MSG-002/004 (documented, never called), MSG-005 (called, effect never written),
+and MSG-013 (`smsWordingViolations` tested and green, never applied to a send). Every one of them passed
+the entire suite. The repository had 84 guards checking coverage, counts, rules parity and doc freshness;
+**none asked whether the code runs.**
+
+`scripts/check_orphaned_exports.mjs` is that guard. A curated register of 11 high-consequence helpers —
+the SMS wording guard, the opt-out rule, the cost refusal, the delivery-observation applier, the wallet
+monitor, the webhook signature verifier, the MSISDN normaliser, the response parser — each requiring at
+least one reference in production source. Comments and string literals are stripped first, so a mention
+in prose does not count as a call, which is precisely how a helper gets mistaken for being wired in.
+
+Curated, not exhaustive, deliberately: a "find every export with no callers" scan reports hundreds of
+legitimate hits — public API surface, type-only exports, consumers in modules the scanner cannot follow —
+and a guard that is wrong two hundred times trains people to skip it.
+
+**Proven against the real defect.** Run on the pre-fix tree at `2064bc6` it flags exactly one orphan,
+`smsWordingViolations`, and no false positives on the nine helpers that were correctly wired.
+
+Building it exposed two bugs in the checker itself, both recorded in `TASKS.md` because they are this
+tool's natural failure modes: it skipped the defining file (so a helper called below its own definition
+looked orphaned), and its string regexes were unbounded across newlines (so one unbalanced quote deleted
+thousands of lines and hid that same call). Both are now covered by `--selftest`. A guard that deletes
+its own evidence is worse than no guard.
+
+### [2026-11-24] [MSG-013] The PII guard was tested and never applied
+
+`smsWordingViolations` rejects a body carrying a phone number, a street address, a National ID, a "you
+have been selected" promise, or a second segment. It had passing unit tests and **no caller on the send
+path**. A template edit adding a callback number would have passed every test in the repository and gone
+out over a real handset.
+
+It now runs inside `sendOne`, immediately before the cost check — the last moment before spending money
+and the only point where the final text is known. A refusal records `UNSAFE_CONTENT`, is added to
+`NO_FALLBACK_KINDS` (the same text is unsafe on every provider), and **does not persist the body**, since
+a guard that logs what it blocked turns the log into the leak.
+
+A second honesty problem surfaced while testing it: `recordFailed` marked every refusal `unknown`, which
+is correct for a timeout (it may have been delivered) and wrong for a refusal made before the provider
+was called. Those rows sat in the funnel bucket an operator reads as "check the provider". A `definitive`
+flag now marks pre-send refusals `failed`.
+
+Removing the guard fails 4 tests; restoring it passes them.
+
+**This is the fourth defect of one shape** — a helper that exists and is tested but is not wired in.
+GAP-006 in `TASKS.md` records the missing guard: nothing here proves a tested helper is reachable from
+production, and a call-site scanner would have caught MSG-002, MSG-004 and MSG-013.
+
+### [2026-11-24] [MSG-011] The webhook consumed its own retries, and three callers each had to remember one thing
+
+`applyDeliveryObservation` wrote the `sms_webhook_events/{eventKey}` dedupe row **first**, then looked up
+`sms_provider_index`. A receipt that beat the sender's `indexProviderMessage` write therefore wrote the
+row, found nothing, and returned `{applied:false}` — while the handler answered **200**. The provider saw
+success and never retried: the delivery was lost permanently, and the webhook logged green.
+
+Ordering fixed: resolve index and message first, return `notYetIndexed`, apply, *then* write the row. The
+handler answers **503 + `{retry:true}`** for `notYetIndexed`, which is the only status a provider is
+obliged to retry. An observation that changes nothing no longer writes the row at all — writing it would
+make a later, genuinely different receipt for the same key unreachable.
+
+The root cause was a rule four call sites were expected to remember. `sendOne` now writes the index
+itself, one step after the status write, so *"a message with a provider id is always indexed"* is true by
+construction rather than by convention; the retry path only has to cover the microseconds between the
+provider's response and that write.
+
+Reverting the ordering fails **five** tests, which is how the fix was shown to be load-bearing rather than
+merely plausible.
+
+### [2026-11-24] [MSG-012] The wallet was graded and never alerted
+
+The brief asks for balance monitoring and low-balance alerts. `walletHealth` graded `ok|low|critical` and
+`getSmsMessagingOverview` displayed it, but **nothing ever alerted** — a grade visible only to somebody who
+opens a screen is not a monitor. The failure it failed to prevent is the quiet one: the wallet runs dry
+overnight and every job alert that night is refused with `COST_REFUSED`.
+
+Added pure `balanceAlertDecision` (deliberately quiet: `unknown` never pages, because a provider outage is
+not an empty wallet, and an unchanged level never re-alerts, because that is how a real alert gets
+filtered) and `balanceAlertId` (one document per day and level, so a crash or a flapping provider cannot
+write the same alert a hundred times). A scheduled `monitorSmsWallet` runs every 30 minutes and records
+the level whether or not it alerted; `getSmsMessagingOverview` now returns recent alerts, unacknowledged
+first.
+
+Two guards caught real problems in that work: `check_query_limits` rejected an `orderBy + limit(10)` with
+the `latest_wallet_level` cursor filtered out **in JS**, which answers "the 10 newest alerts" with "the 10
+newest documents minus however many cursors were in that window" — now filtered in the query, with the
+composite index declared; and `check_rules_test_coverage` refused the new `sms_admin_alerts` rule until a
+test exercised it, which is the correct behaviour — an unexercised rule and a missing rule look identical.
+
 ### [2026-11-24] [MSG-009] PR #188 was merged; the nine follow-up commits get their own PR, and the live-send approval sheet is written
 
 `#188` was merged into `main` at `91e68ad`. Nine commits already on the branch were therefore **not** in

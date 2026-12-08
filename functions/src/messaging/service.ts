@@ -40,15 +40,18 @@ import {
   costRefusal,
   costLimitsFromEnv,
   walletHealth,
+  balanceAlertDecision,
+  balanceAlertId,
   webhookDedupeKey,
   type SmsMessageRecord,
   type CostLimits,
 } from "./deliveryTracking.js";
 
 // Re-exported so the HTTP handler imports one module, not two, for the helpers it needs.
-export { webhookDedupeKey, dayKey };
-import type { DeliveryObservation, SmsProvider, SmsReceipt } from "./smsProvider.js";
+export { webhookDedupeKey, dayKey, balanceAlertDecision, balanceAlertId };
+import type { DeliveryObservation, SmsErrorKind, SmsProvider, SmsReceipt } from "./smsProvider.js";
 import { optOutBlocks } from "./optOut.js";
+import { smsWordingViolations } from "./notificationPolicy.js";
 
 /** The minimum Firestore surface this module needs, so it can be exercised without the Admin SDK. */
 export interface MessagingStore {
@@ -80,7 +83,16 @@ export interface SendOutcome {
   readonly record: SmsMessageRecord;
   /** Present when `ok` is false. */
   readonly refusal?: string;
-  readonly errorKind?: string;
+  /**
+   * Typed on purpose (MSG-014). As a bare `string` this field let a caller hand-write a *subset* of the
+   * batch-fatal kinds -- `AUTH || BALANCE` -- and compile, silently ignoring `INVALID_SENDER` and
+   * `NOT_CONFIGURED`. With the union, passing it to `isBatchFatal` is type-checked and the predicate
+   * that owns the decision cannot drift from the set it reads.
+   *
+   * `COST_REFUSED` and `UNSAFE_CONTENT` are local refusals that never reach a provider, so they are
+   * real members here even though they are not provider-reported `SmsErrorKind`s.
+   */
+  readonly errorKind?: SmsErrorKind | "COST_REFUSED" | "UNSAFE_CONTENT";
 }
 
 /**
@@ -127,10 +139,44 @@ export async function sendOne(input: {
         idempotencyKey: input.message.id,
         createdAt: input.now,
       },
-      { kind: "INVALID_NUMBER", reason: "not a Ugandan mobile number", attempts: 0, at: input.now }
+      { kind: "INVALID_NUMBER", reason: "not a Ugandan mobile number", attempts: 0, at: input.now, definitive: true }
     );
     await input.store.set(`sms_messages/${input.message.id}`, record, true);
     return { ok: false, record, refusal: "invalid_number", errorKind: "INVALID_NUMBER" };
+  }
+
+  // MSG-013: the wording guard, applied to the text ACTUALLY being sent.
+  //
+  // `smsWordingViolations` existing and passing its own unit tests was not enough. It was never called
+  // on a send, so a template edit that reintroduced a client's street address, a National ID, a
+  // recipient's phone number, a "you have been selected" promise, or a second segment would have passed
+  // every test in the repository and gone out over a real handset. This is the same defect shape as
+  // MSG-002..005 (a helper that is tested but not wired): the guard has to run at the last moment before
+  // money is spent, because that is the only point where the final text is known.
+  const wording = smsWordingViolations(input.message.body);
+  if (wording.length > 0) {
+    const record = recordFailed(
+      {
+        id: input.message.id,
+        notificationId: input.message.notificationId,
+        provider: input.provider.name,
+        recipientMasked: maskMsisdn(msisdn),
+        purpose: input.message.purpose,
+        idempotencyKey: input.message.id,
+        createdAt: input.now,
+      },
+      {
+        kind: "UNSAFE_CONTENT",
+        reason: `wording guard: ${wording.join(", ")}`,
+        attempts: 0,
+        at: input.now,
+        definitive: true,
+      }
+    );
+    await input.store.set(`sms_messages/${input.message.id}`, record, true);
+    // The violations are returned, but never the body: a refusal recorded in a log must not become the
+    // copy of the PII it just refused to send.
+    return { ok: false, record, refusal: "unsafe_content", errorKind: "UNSAFE_CONTENT" };
   }
 
   const refusal = costRefusal(
@@ -148,7 +194,7 @@ export async function sendOne(input: {
         idempotencyKey: input.message.id,
         createdAt: input.now,
       },
-      { kind: "COST_REFUSED", reason: refusal, attempts: 0, at: input.now }
+      { kind: "COST_REFUSED", reason: refusal, attempts: 0, at: input.now, definitive: true }
     );
     await input.store.set(`sms_messages/${input.message.id}`, record, true);
     return { ok: false, record, refusal, errorKind: "COST_REFUSED" };
@@ -181,6 +227,18 @@ export async function sendOne(input: {
     });
     const record = recordAccepted(base, receipt);
     await input.store.set(`sms_messages/${input.message.id}`, record, true);
+
+    // Indexed HERE, not by the caller.
+    //
+    // The webhook finds a message by provider id, and the provider can deliver a receipt before the
+    // sending function has finished. Three call sites used to do this themselves in the right order by
+    // convention -- which is a rule the fourth caller would not know. Doing it inside `sendOne`, one
+    // step after the status write, makes "a message with a provider id is always indexed" true by
+    // construction; the webhook's retry path then only has to cover the microseconds between the
+    // provider's response and this write.
+    if (record.providerMessageId) {
+      await indexProviderMessage(input.store, record.providerMessageId, record.id);
+    }
 
     // Cost is only recorded for a real send. A sandbox receipt costs nothing and must not appear as
     // spend, or the monthly budget would drift every time somebody ran the test suite.
@@ -216,25 +274,53 @@ export async function applyDeliveryObservation(input: {
   readonly observation: DeliveryObservation;
   readonly eventKey: string;
   readonly now: number;
-}): Promise<{ readonly applied: boolean; readonly duplicate: boolean }> {
+}): Promise<{
+  readonly applied: boolean;
+  readonly duplicate: boolean;
+  /**
+   * The provider message id is not indexed yet: the receipt overtook the send's own bookkeeping.
+   *
+   * Distinct from "we have never heard of this message" because the two need opposite reactions. This
+   * one is retryable — the send is in flight and the index will exist momentarily — while an unknown id
+   * is a message from another account or a stale console test, and retrying it forever would be a
+   * growing queue of nothing.
+   */
+  readonly notYetIndexed?: boolean;
+}> {
+  // ORDER MATTERS, and the first version of this function had it backwards.
+  //
+  // It wrote the `sms_webhook_events/{eventKey}` row first, then looked up the index and returned
+  // `{applied: false}` if the message was not there yet. Because the event row was already written, the
+  // next attempt saw `duplicate: true` and the receipt was **consumed without ever being applied** — and
+  // the handler answered 200, so the provider never retried either. A receipt that arrives before the
+  // send's own `indexProviderMessage` call is not hypothetical: the provider is a third party and the
+  // index write happens after the HTTP response.
+  //
+  // So resolution happens first and the dedupe row is written only once there is something to apply.
+  const index = await input.store.get(`sms_provider_index/${input.observation.providerMessageId}`);
+  const messageId = index && typeof index.messageId === "string" ? index.messageId : undefined;
+  if (!messageId) return { applied: false, duplicate: false, notYetIndexed: true };
+
+  const existing = await input.store.get(`sms_messages/${messageId}`);
+  if (!existing) return { applied: false, duplicate: false, notYetIndexed: true };
+
+  const record = existing as unknown as SmsMessageRecord;
+  const next = applyObservation(record, input.observation);
+  if (!next) {
+    // Nothing to change. Either this event was already applied (a duplicate), or it is a redundant
+    // observation that carries no new state. Distinguish them by looking for the event row, so the
+    // caller's monitoring can tell "we handled this twice" from "the provider told us nothing new" --
+    // and so the row is still not written for the second case.
+    const seen = await input.store.get(`sms_webhook_events/${input.eventKey}`);
+    return { applied: false, duplicate: Boolean(seen) };
+  }
+
   const fresh = await input.store.create(`sms_webhook_events/${input.eventKey}`, {
     providerMessageId: input.observation.providerMessageId,
     status: input.observation.status,
     receivedAt: input.now,
   });
   if (!fresh) return { applied: false, duplicate: true };
-
-  // Find the message by provider id. Stored as the document id of an index row so this is one read.
-  const index = await input.store.get(`sms_provider_index/${input.observation.providerMessageId}`);
-  const messageId = index && typeof index.messageId === "string" ? index.messageId : undefined;
-  if (!messageId) return { applied: false, duplicate: false };
-
-  const existing = await input.store.get(`sms_messages/${messageId}`);
-  if (!existing) return { applied: false, duplicate: false };
-
-  const record = existing as unknown as SmsMessageRecord;
-  const next = applyObservation(record, input.observation);
-  if (!next) return { applied: false, duplicate: false };
 
   await input.store.set(`sms_messages/${messageId}`, next as unknown as Record<string, unknown>, false);
 

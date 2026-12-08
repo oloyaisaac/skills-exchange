@@ -873,6 +873,13 @@ service cloud.firestore {
     match /sms_pending/{pendingId} {
       allow read, write: if false;
     }
+    // MSG-012: wallet/balance alerts written by the scheduled monitor and read by the admin overview
+    // callable (which runs with admin rights). Server-only: the collection names the platform's
+    // provider balance and spend posture, and a client that could write here could fake a "recovered"
+    // alert to bury a real one.
+    match /sms_admin_alerts/{alertId} {
+      allow read, write: if false;
+    }
     // Issued deep-link references. Server-only, and not merely for tidiness: a client that could read
     // this collection could enumerate every live link and every job they name, which is exactly what
     // making the URL opaque was meant to prevent. `resolveOpportunityLink` is the only reader, and it

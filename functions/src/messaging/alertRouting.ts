@@ -68,6 +68,9 @@ export const NO_FALLBACK_KINDS: ReadonlySet<SmsErrorKind> = new Set<SmsErrorKind
   // validates less strictly may accept a malformed number and bill for a message nobody receives.
   "INVALID_NUMBER",
   "REJECTED",
+  // MSG-013: the text itself is unfit to send. A second provider would transmit the same client
+  // address or the same "you have been selected" promise to the same handset.
+  "UNSAFE_CONTENT",
   // Not a send that went wrong. This is a deployment state the operator chose, and falling through
   // would route traffic down a path they did not configure on purpose.
   "NOT_CONFIGURED",
