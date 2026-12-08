@@ -51,6 +51,15 @@ export interface SmsMessageRecord {
   readonly updatedAt: number;
   readonly failureKind?: string;
   readonly failureReason?: string;
+  /**
+   * MSG-027: who this message was for, so the per-recipient caps can be counted.
+   *
+   * Optional because a record written before this change (and every refusal, which carries no
+   * recipient identity) has neither. `countTodaySends` skips a record without them rather than
+   * bucketing it under `undefined`, which would put every anonymous message in one worker's bucket.
+   */
+  readonly workerUid?: string;
+  readonly clientId?: string;
 }
 
 export interface NewSmsMessage {
@@ -61,6 +70,9 @@ export interface NewSmsMessage {
   readonly purpose: string;
   readonly idempotencyKey: string;
   readonly createdAt: number;
+  /** MSG-027: carried onto the record so the per-recipient caps can be counted. */
+  readonly workerUid?: string;
+  readonly clientId?: string;
 }
 
 /** A message record for a send that was just accepted by the provider. */

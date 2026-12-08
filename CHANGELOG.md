@@ -1,5 +1,50 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [MSG-027] Two documented cost caps were wired to a hardcoded zero
+
+`costRefusal` implements five limits and has a test for each. At **both** production call sites the
+per-recipient numbers were literals:
+
+```ts
+workerTodayCount: 0,
+clientTodayCount: 0,
+```
+
+A cap fed a constant zero can never fire. `maxSmsPerWorkerPerDay` (default 4) and
+`maxSmsPerClientPerDay` (default 200) therefore stopped nothing, while
+`docs/qa/UGATEXT_COMPLETION_REPORT.md` advertises *"monthly budget, daily counts, per-worker and
+per-client caps, `COST_REFUSED` before any send"* as shipped controls. Two of the five were
+decorative, and the tests that "covered" them exercised the predicate with numbers production never
+produced — which is exactly why they passed.
+
+The two caps are a spend guard and a spam guard. Without them one client with many jobs, or one worker
+being re-alerted, could spend the platform's budget and text the same handset repeatedly, with the
+refusal path that exists to stop it never reached.
+
+**Fixed** with `countTodaySends`, which counts today's messages per worker and per client from the
+records themselves. Not a second counter document: a counter incremented elsewhere drifts the moment a
+send fails between the two writes, and this repository has already been bitten by counters nothing
+wrote. Two details matter:
+
+- A message counts only if it was created **today**, so yesterday's sends do not consume today's
+  allowance.
+- A `COST_REFUSED` or `INVALID_NUMBER` row is bookkeeping, not a send, and is excluded — otherwise a
+  refused message would spend the worker's allowance, and a mistyped number would burn the allowance
+  of whoever shares that typo.
+
+`workerUid` and `clientId` are now carried onto the message record, because the count cannot be taken
+from identity the record does not keep. Both are optional: a record written before this change, and
+every pre-provider refusal, has neither, and `countTodaySends` skips those rather than bucketing them
+under `undefined`.
+
+Proven by four tests: the count is per worker and excludes yesterday, a send beyond the worker cap is
+refused with the provider never called, a send beyond the client cap is refused the same way, and a
+send within every cap still goes out (the guard must not stop ordinary traffic). The counting test
+fails when the day filter or the refusal exclusion is removed.
+
+Counts: 1328 unit (1243 pure-core + 85 callables), A 97.51/90.33/97.62, B 33.45 %, D 73.84 %,
+`index.js` 7,387 of 20,405 (36.2 %).
+
 ### [2026-11-24] [MSG-026] Two cost ledgers, one rule — and only one of them applied it
 
 The daily ledger has always known that a sandbox send is not real spend:

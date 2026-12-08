@@ -177,6 +177,13 @@ const REGISTER = [
     definedIn: "functions/src/messaging/webhookSignature.ts",
     why: "a documented `message.delivered` alias is acknowledged and thrown away again, so a real delivery is never recorded and ages into `unknown`",
   },
+  {
+    // MSG-027: the per-recipient counts the cost caps are counted from. If this loses its caller,
+    // `worker_cap` and `client_cap` go back to receiving a hardcoded 0 and can never fire.
+    name: "countTodaySends",
+    definedIn: "functions/src/messaging/service.ts",
+    why: "maxSmsPerWorkerPerDay and maxSmsPerClientPerDay silently stop applying while the completion report still advertises per-worker and per-client caps",
+  },
 ];
 
 const SOURCE_EXTENSIONS = [".ts", ".mts", ".cts"];
