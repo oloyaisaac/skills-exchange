@@ -190,3 +190,169 @@ test("every provider query chain carries a limit", () => {
     .map((st) => st.replace(/\s+/g, " ").trim().slice(0, 110));
   assert.deepEqual(unbounded, [], "a provider query without a limit is a full-collection read");
 });
+
+// ---------------------------------------------------------------------------------------------
+// MSG-015: the per-job worker ceiling
+// ---------------------------------------------------------------------------------------------
+
+test("a job stops contacting workers at maxWorkersPerJob instead of walking the whole ladder", () => {
+  // The worst case without this ceiling is maxAttemptsPerRadius x radiusLadderKm.length x
+  // candidatesPerGroup -- 10 x 3 x 3 = 90 workers with the shipped defaults, each one a billable SMS.
+  // `messaging/batching.ts` has implemented this cap since the migration and was imported by nothing.
+  const config = { ...DEFAULT_DISPATCH_CONFIG, maxWorkersPerJob: 6 };
+  const now = 1_700_000_000_000;
+
+  // Six workers already contacted: two full attempts of three.
+  const state = {
+    attempts: [
+      { attemptNumber: 1, radiusKm: 5, candidateUids: ["a", "b", "c"], deadline: now - 10, status: "EXPIRED" },
+      { attemptNumber: 2, radiusKm: 5, candidateUids: ["d", "e", "f"], deadline: now - 5, status: "EXPIRED" },
+    ].map((attempt) => ({ ...attempt, startedAt: now - 1000 })),
+    cancelled: false,
+    jobExpired: false,
+  };
+
+  const candidatesByRadius = new Map([[5, ["g", "h", "i"]]]);
+  const step = nextDispatchStep({ state, config, now, candidatesByRadius });
+
+  assert.equal(step.action, "STOP", "the ceiling must stop the dispatch, not widen it");
+  assert.match(step.reason, /ceiling of 6/);
+});
+
+test("the ceiling is enforced even when a radius still has candidates", () => {
+  // The subtle case: a ladder rung is available, eligible workers exist, and the per-radius attempt
+  // budget is NOT exhausted. Only the ceiling can stop this, so a test that merely runs out of
+  // candidates -- or out of attempts -- would pass on the buggy code.
+  //
+  // That is not hypothetical: the first version of this test used maxAttemptsPerRadius=10 with one
+  // attempt used, and it PASSED WITH THE CEILING DISABLED, because `nextDispatchStep` fell through to
+  // a different stop. Raising the attempt budget is what makes the ceiling the only thing between the
+  // dispatch and another 3 billable SMS.
+  const config = { ...DEFAULT_DISPATCH_CONFIG, maxWorkersPerJob: 3, maxAttemptsPerRadius: 99 };
+  const now = 1_700_000_000_000;
+  const state = {
+    attempts: [
+      { attemptNumber: 1, radiusKm: 5, candidateUids: ["a", "b", "c"], deadline: now - 10, status: "EXPIRED", startedAt: now - 1000 },
+    ],
+    cancelled: false,
+    jobExpired: false,
+  };
+  const step = nextDispatchStep({
+    state,
+    config,
+    now,
+    candidatesByRadius: new Map([[5, ["x", "y", "z"]]]),
+  });
+  assert.equal(step.action, "STOP");
+});
+
+test("the ceiling trims the final group rather than overshooting it", () => {
+  // With 5 contacted and a ceiling of 6, a group of 3 would reach 8. The step must send one.
+  const config = { ...DEFAULT_DISPATCH_CONFIG, maxWorkersPerJob: 6, candidatesPerGroup: 3 };
+  const now = 1_700_000_000_000;
+  const state = {
+    attempts: [
+      { attemptNumber: 1, radiusKm: 5, candidateUids: ["a", "b", "c", "d", "e"], deadline: now - 10, status: "EXPIRED", startedAt: now - 1000 },
+    ],
+    cancelled: false,
+    jobExpired: false,
+  };
+  const step = nextDispatchStep({
+    state,
+    config,
+    now,
+    candidatesByRadius: new Map([[5, ["p", "q", "r"]]]),
+  });
+  assert.equal(step.action, "DISPATCH");
+  assert.equal(step.candidateUids.length, 1, "one slot left, so one worker");
+});
+
+test("the shipped default ceiling is 40 and it is the batch policy's number", async () => {
+  // Importing the constant instead of copying `40` is the point: one number, one owner. If someone
+  // edits DEFAULT_BATCH_POLICY, this assertion tells them dispatch moved with it.
+  const { DEFAULT_BATCH_POLICY } = await import("../lib/messaging/batching.js");
+  assert.equal(DEFAULT_DISPATCH_CONFIG.maxWorkersPerJob, DEFAULT_BATCH_POLICY.maxWorkersPerJob);
+  assert.equal(DEFAULT_DISPATCH_CONFIG.maxWorkersPerJob, 40);
+});
+
+// ---------------------------------------------------------------------------------------------
+// MSG-015 (second half): the response-rate gate
+// ---------------------------------------------------------------------------------------------
+
+test("a job does not widen its radius when the last ring ignored it", () => {
+  // `shouldExpand` has implemented this since the migration and had no caller. `declinedUids` is
+  // written on every attempt termination, so the data existed; only the decision was missing.
+  const config = { ...DEFAULT_DISPATCH_CONFIG, maxWorkersPerJob: 99, maxAttemptsPerRadius: 99 };
+  const now = 1_700_000_000_000;
+  const state = {
+    attempts: [
+      {
+        attemptNumber: 1,
+        radiusKm: 5,
+        candidateUids: ["a", "b", "c"],
+        declinedUids: ["a", "b", "c"], // nobody engaged: 0% response, floor is 10%
+        deadline: now - 10,
+        status: "EXPIRED",
+        startedAt: now - 1000,
+      },
+    ],
+    cancelled: false,
+    jobExpired: false,
+  };
+  const step = nextDispatchStep({
+    state,
+    config,
+    now,
+    candidatesByRadius: new Map([
+      [5, []],
+      [10, ["x", "y", "z"]],
+    ]),
+  });
+  assert.equal(step.action, "STOP", "a ring nobody engaged with must not be followed by a wider one");
+  assert.match(step.reason, /response_below_threshold|not widening/);
+});
+
+test("a job does widen when the last ring engaged", () => {
+  // The gate must not be a blanket stop, or it would suppress legitimate dispatch entirely.
+  const config = { ...DEFAULT_DISPATCH_CONFIG, maxWorkersPerJob: 99, maxAttemptsPerRadius: 99 };
+  const now = 1_700_000_000_000;
+  const state = {
+    attempts: [
+      {
+        attemptNumber: 1,
+        radiusKm: 5,
+        candidateUids: ["a"],
+        declinedUids: [], // 0 declines out of 1 = 100% response
+        deadline: now - 10,
+        status: "EXPIRED",
+        startedAt: now - 1000,
+      },
+    ],
+    cancelled: false,
+    jobExpired: false,
+  };
+  const step = nextDispatchStep({
+    state,
+    config,
+    now,
+    candidatesByRadius: new Map([
+      [5, []],
+      [10, ["x", "y"]],
+    ]),
+  });
+  assert.equal(step.action, "DISPATCH", "an engaged ring is worth widening");
+});
+
+test("the first attempt is never gated", () => {
+  // There is no previous group to judge. A gate that fired here would stop every job before it began.
+  const config = { ...DEFAULT_DISPATCH_CONFIG, maxWorkersPerJob: 99 };
+  const now = 1_700_000_000_000;
+  const state = { attempts: [], cancelled: false, jobExpired: false };
+  const step = nextDispatchStep({
+    state,
+    config,
+    now,
+    candidatesByRadius: new Map([[5, ["a", "b"]]]),
+  });
+  assert.equal(step.action, "DISPATCH");
+});

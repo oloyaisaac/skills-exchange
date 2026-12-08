@@ -7,6 +7,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   createUgaTextProvider,
@@ -508,4 +509,43 @@ test("a masked number cannot be used to reconstruct the original", () => {
   assert.equal(masked, "+2567•••3456");
   assert.equal(masked.includes("72123456"), false);
   assert.equal(maskMsisdn("123"), "***");
+});
+
+// ---------------------------------------------------------------------------------------------
+// MSG-014: the batch-stopping decision is made by the predicate, not restated at the call site
+// ---------------------------------------------------------------------------------------------
+
+test("the SMS send loop stops on every batch-fatal kind, including the two it used to miss", () => {
+  // The bug was not in the predicate -- `isBatchFatal` was correct and unit-tested throughout. It was
+  // at the call site, which hand-wrote `AUTH || BALANCE` and therefore missed `INVALID_SENDER` and
+  // `NOT_CONFIGURED`. An unapproved sender ID made one failing API call per candidate.
+  //
+  // A behavioural test of the loop is not possible here without a Firebase harness, so this pins the
+  // structural property instead: the loop must consult `isBatchFatal`, and must NOT contain a
+  // hand-written subset of the kinds. The second half is the part that would have caught the defect;
+  // testing only the first would have passed on the buggy code, since a partial check still reads as a
+  // check.
+  const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+
+  assert.ok(
+    source.includes("isBatchFatal(outcome.errorKind"),
+    "the send loop must ask the predicate rather than restating the fatal kinds"
+  );
+
+  // No `errorKind === "AUTH"`-style hand-comparison may survive: any such list is a subset that can
+  // silently fall behind BATCH_FATAL_ERRORS.
+  const handWritten = /outcome\.errorKind\s*===\s*"(?:AUTH|BALANCE|INVALID_SENDER|NOT_CONFIGURED)"/g;
+  const found = source.match(handWritten) ?? [];
+  assert.deepEqual(
+    found,
+    [],
+    `batch-fatal kinds must come from isBatchFatal, not a hand-written list (found: ${found.join(", ")})`
+  );
+
+  // And the predicate's own set must remain the four the comment promises.
+  for (const kind of ["AUTH", "BALANCE", "INVALID_SENDER", "NOT_CONFIGURED"]) {
+    assert.equal(isBatchFatal(kind), true, `${kind} must halt the batch`);
+  }
+  assert.equal(isBatchFatal("UNSAFE_CONTENT"), false, "one unsafe message must not halt the others");
+  assert.equal(isBatchFatal("INVALID_NUMBER"), false, "one bad number must not halt the others");
 });

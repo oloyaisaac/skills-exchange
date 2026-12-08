@@ -10,6 +10,9 @@
  */
 
 import { DISPATCH_DEFAULTS } from "./eligibility.js";
+// The per-job spend ceiling lives with the other batch economics, not here. Importing the constant
+// rather than copying `40` is the point: one number, one owner.
+import { DEFAULT_BATCH_POLICY, shouldExpand, type BatchPolicy } from "../messaging/batching.js";
 
 export type AttemptStatus = "ACTIVE" | "EXPIRED" | "FILLED" | "CANCELLED";
 
@@ -35,6 +38,14 @@ export interface DispatchConfig {
   radiusLadderKm: readonly number[];
   acceptanceWindowMs: number;
   maxAttemptsPerRadius: number;
+  /**
+   * MSG-015: hard ceiling on workers contacted for one job, across every radius and attempt.
+   *
+   * Without it the worst case is `maxAttemptsPerRadius x radiusLadderKm.length x candidatesPerGroup`
+   * -- 90 workers with the shipped defaults, each a billable SMS. `messaging/batching.ts` has carried
+   * this number (`maxWorkersPerJob`, default 40) since the migration without a single caller.
+   */
+  maxWorkersPerJob: number;
   /** Hard stop on total dispatch duration, so a job cannot be dispatched forever. */
   maxTotalDurationMs: number;
 }
@@ -44,6 +55,7 @@ export const DEFAULT_DISPATCH_CONFIG: DispatchConfig = {
   radiusLadderKm: DISPATCH_DEFAULTS.radiusLadderKm,
   acceptanceWindowMs: DISPATCH_DEFAULTS.acceptanceWindowMs,
   maxAttemptsPerRadius: DISPATCH_DEFAULTS.maxAttemptsPerRadius,
+  maxWorkersPerJob: DEFAULT_BATCH_POLICY.maxWorkersPerJob,
   maxTotalDurationMs: 10 * 60 * 1000,
 };
 
@@ -220,8 +232,14 @@ export function nextDispatchStep(input: {
   now: number;
   /** Eligible, not-yet-contacted candidates per radius, best-ranked first. */
   candidatesByRadius: ReadonlyMap<number, readonly string[]>;
+  /**
+   * The batch economics. Optional so every existing caller and test keeps working; when absent the
+   * response-rate gate is skipped and the dispatch behaves exactly as before.
+   */
+  batchPolicy?: BatchPolicy;
 }): NextStep {
   const { state, config, now, candidatesByRadius } = input;
+  const batchPolicy = input.batchPolicy ?? DEFAULT_BATCH_POLICY;
 
   if (state.cancelled) {
     return { action: "STOP", radiusKm: null, candidateUids: [], outcome: "CANCELLED", reason: "job cancelled by the customer" };
@@ -278,8 +296,71 @@ export function nextDispatchStep(input: {
     };
   }
 
+  // MSG-015: the total-workers ceiling, which did not exist.
+  //
+  // The existing bounds are per-radius (`maxAttemptsPerRadius` x `radiusLadderKm.length` x
+  // `candidatesPerGroup`), and with the shipped defaults that is 10 x 3 x 3 = **90 workers for one
+  // job**. Each of those is a pay-per-message SMS. `messaging/batching.ts` has implemented
+  // `maxWorkersPerJob` (default 40) since the migration and was never imported by anything -- the
+  // module that caps spend was not on the spend path.
+  //
+  // The ceiling is checked before the ladder is walked further, so a job that has already contacted
+  // its maximum stops even when a rung remains. That ordering is the one `shouldExpand` documents.
+  const alreadyContacted = state.attempts.reduce((total, attempt) => total + attempt.candidateUids.length, 0);
+  if (alreadyContacted >= config.maxWorkersPerJob) {
+    return {
+      action: "STOP",
+      radiusKm: null,
+      candidateUids: [],
+      outcome: "ATTEMPTS_EXHAUSTED",
+      reason: `contacted ${alreadyContacted} workers, at the per-job ceiling of ${config.maxWorkersPerJob}`,
+    };
+  }
+
+  // MSG-015 (second half): the response-rate gate.
+  //
+  // Widening the radius is worth paying for when the last ring engaged; it is not when the last ring
+  // ignored the job, because the wider ring is a weaker audience by construction. `shouldExpand` has
+  // implemented exactly this since the migration -- max workers, radius exhaustion, and a
+  // `minResponseRate` floor -- and had no caller. `declinedUids` has been written on every attempt
+  // termination since MATCH-011, so the data the gate needs was already there; only the decision was
+  // missing.
+  //
+  // Only an attempt that actually ran and expired can inform this. A FILLED attempt ends the dispatch
+  // above, and a cancelled one never asked anyone.
+  const finished = state.attempts.filter((attempt) => attempt.status === "EXPIRED");
+  const lastFinished = finished[finished.length - 1];
+  //
+  // Only a genuine WIDENING is gated. Staying at the same radius means the same ring is being retried,
+  // which is the ladder's normal behaviour within one ring -- gating that would stop a job at its first
+  // radius whenever the first group had not yet responded, and the trim test caught exactly that.
+  if (lastFinished && radiusKm > lastFinished.radiusKm) {
+    // `lastGroupResponded` is how many ENGAGED, so it is the group minus the declines. Passing the
+    // decline count directly inverted the gate: a ring nobody answered read as a 100% response and a
+    // ring everyone answered read as zero. The predicate is unit-tested and correct; the mistake was
+    // in what this call site handed it.
+    const responded = lastFinished.candidateUids.length - (lastFinished.declinedUids?.length ?? 0);
+    const gate = shouldExpand({
+      totalContacted: alreadyContacted,
+      lastGroupSize: lastFinished.candidateUids.length,
+      lastGroupResponded: responded,
+      nextRadiusKm: radiusKm,
+      policy: batchPolicy,
+    });
+    if (!gate.expand) {
+      return {
+        action: "STOP",
+        radiusKm: null,
+        candidateUids: [],
+        outcome: "ATTEMPTS_EXHAUSTED",
+        reason: `not widening to ${radiusKm} km: ${gate.reason}`,
+      };
+    }
+  }
+
   const pool = candidatesByRadius.get(radiusKm) ?? [];
-  const candidateUids = pool.slice(0, config.candidatesPerGroup);
+  const remainingBudget = config.maxWorkersPerJob - alreadyContacted;
+  const candidateUids = pool.slice(0, Math.min(config.candidatesPerGroup, remainingBudget));
   if (candidateUids.length === 0) {
     return {
       action: "STOP",
