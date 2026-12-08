@@ -68,12 +68,44 @@ class IntegrationHygieneTest {
         assertTrue(dashboard.contains("Awaiting reconciliation"))
     }
 
+    /**
+     * REM-026 (2026-11-24): `releaseEscrowToWorker` was removed from the forbidden list, deliberately.
+     *
+     * The original rule forbade all three names for one reason: while payouts were unsafe, the client
+     * should not be able to request one at all. For `releaseEscrowToWorker` that reasoning no longer
+     * holds, because the gate moved to where it can actually be enforced:
+     *
+     *   `functions/src/index.ts` sets `OUTBOUND_PAYOUTS_ENABLED = false` and every release path calls
+     *   `requireOutboundPayoutsEnabled()`, which throws `failed-precondition`. Turning it on without
+     *   first fixing the pre-provider reservation fails `check_payout_enablement.mjs` in CI.
+     *
+     * A client-side ban was never the thing stopping a payout -- the wrapper it forbade was a
+     * hard-coded `Pair(false, "...")` that could not succeed, so the ban protected an outage rather
+     * than a user. With the server refusing on its own, the client should *ask*: the resident gets the
+     * server's real sentence ("temporarily unavailable pending safety review") instead of a permanent,
+     * unexplained failure they can do nothing about.
+     *
+     * `createMoMoCollection` and `getMoMoCollectionStatus` stay forbidden: those were genuinely replaced
+     * by different callables (`initiateMoMoCollection`, `reconcileMoMoCollection`), and calling the old
+     * names would be calling handlers that no longer exist.
+     */
     @Test
-    fun `collection status and payout gates do not call older handlers`() {
+    fun `collection status does not call replaced handlers`() {
         val source = read("app/src/main/java/com/example/data/remote/FirebaseService.kt")
-        for (name in listOf("createMoMoCollection", "getMoMoCollectionStatus", "releaseEscrowToWorker")) {
+        for (name in listOf("createMoMoCollection", "getMoMoCollectionStatus")) {
             assertFalse("$name must not be called", Regex("getHttpsCallable\\s*\\(\\s*\"$name\"").containsMatchIn(source))
         }
+    }
+
+    @Test
+    fun `escrow release goes through the contracted callable, not a local stub`() {
+        // The regression this pins: the wrapper returned a constant and never called anything, so no
+        // payout could ever be requested and the worker was never paid.
+        val source = read("app/src/main/java/com/example/data/remote/FirebaseService.kt")
+        assertTrue(
+            "releaseEscrowToWorker must actually call its callable",
+            Regex("getHttpsCallable\\s*\\(\\s*\"releaseEscrowToWorker\"").containsMatchIn(source)
+        )
     }
 
     @Test

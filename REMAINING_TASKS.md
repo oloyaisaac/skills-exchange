@@ -100,7 +100,19 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 **Six of the nineteen tasks were already complete when this file listed them as missing.** Tasks 6,
 7, 8, 9, 10 and 11 required no work; writing them would have duplicated working code.
 
-**No task is now unimplemented.** Task 5 was the last one open, and it is done and *proven*: the
+> **Update, 2026-11-24 — this summary is scoped to the original nineteen tasks, and that scope hid a
+> live money defect.** PAY-004 (material advance) was not one of the nineteen, so "Not implemented: 0"
+> was true of this table and false of the product: tapping *Approve* on a 50% parts advance wrote
+> `DISBURSED` into Room, invented a receipt id, and told the worker their MoMo wallet had been
+> credited, while the callable that pays (`createMoMoMaterialAdvance`) had no client caller and could
+> not be invoked at all. Wired end to end now; see `CHANGELOG.md` PAY-004. The lesson for this file:
+> a count is only as good as its task list, and a task list assembled from a backlog cannot find a
+> feature that was never entered into one.
+>
+> **Still open from that work:** worker receipt capture, and any settlement that would move a
+> `PENDING` advance to a completed payout.
+
+**No task in the original nineteen is now unimplemented.** Task 5 was the last one open, and it is done and *proven*: the
 `Compile and unit tests` check compiles `ErrorStateView.kt` and runs the suite on every push, so the
 "cannot be verified without a JVM" caveat that applied to it has been discharged by CI, not by
 assertion. The remaining rows are verification gaps and the production blockers below, which are
@@ -159,7 +171,7 @@ run, because the service account does not exist yet.
 | # | Item | Why it blocks production | Evidence |
 |---|---|---|---|
 | ~~**N1**~~ | ~~Accepted quote never becomes the job price~~ | **FIXED.** `respondToQuote` updated the quote row and told the worker "your quote has been accepted" while the job kept its original `grandTotal`, which is what `EscrowAndProofSheet` charges: a worker quoting 400,000 on a 250,000 job was paid out of a 250,000 escrow. The accepted total is now written to `grandTotal`/`budget` together with its labour, materials and fee components, **in the same transaction as the status change**, so the quote can never be `ACCEPTED` with a stale price. A quote that cannot be split into consistent non-negative whole-shilling parts is refused (`QuoteAmountNeedsReview`) rather than silently charged at the old price. | `JobMoney.fromAcceptedQuote`; `AcceptedQuotePricingTest` (6 cases); `Repository.kt:1468-1500`; `Daos.kt:120-140` |
-| ~~**N2**~~ | ~~A hired worker cannot see their own job~~ | **FIXED.** `getJobsVisibleTo` shows open work (`POSTED`, `QUOTING`), the viewer's own jobs, and jobs where `assignedProviderUid` = the viewer — but the **quote-acceptance path never wrote that column**. Accepting a quote prices the job, tells the worker "your quote has been accepted", and moves it to `WORKER_SELECTED`, which is in neither the open-work branch nor the assigned branch: the worker was hired and then could not open the job at all. `respondToQuote` now assigns `quote.workerId` — which **is** a Firebase UID (`submitQuote` sets it from `resolveAuthoritativeUid`, and the column foreign-keys to `user_profiles.id`) — in the **same transaction** as the pricing write, so a job can never be priced for a worker it does not record. `assignedProviderId` is deliberately left NULL: a catalogue id and a UID are different identity classes. The assignment only fills a NULL/blank/self value, so a stale quote cannot reassign a job already held by another worker. The other assignment path (`hireProviderForJob`) has **zero callers** and takes a catalogue id it cannot turn into a UID; it is dead code, not a live hole. | `Daos.kt:assignAcceptedQuoteWorker`; `Repo:1502-1521`; `AcceptedQuoteAssignmentN2Test` (5 cases, in-memory Room); existing feed test `DoorstepPinAndScopeTest` |
+| ~~**N2**~~ | ~~A hired worker cannot see their own job~~ | **FIXED.** `getJobsVisibleTo` shows open work (`POSTED`, `QUOTING`), the viewer's own jobs, and jobs where `assignedProviderUid` = the viewer — but the **quote-acceptance path never wrote that column**. Accepting a quote prices the job, tells the worker "your quote has been accepted", and moves it to `WORKER_SELECTED`, which is in neither the open-work branch nor the assigned branch: the worker was hired and then could not open the job at all. `respondToQuote` now assigns `quote.workerId` — which **is** a Firebase UID (`submitQuote` sets it from `resolveAuthoritativeUid`, and the column foreign-keys to `user_profiles.id`) — in the **same transaction** as the pricing write, so a job can never be priced for a worker it does not record. `assignedProviderId` is deliberately left NULL: a catalogue id and a UID are different identity classes. The assignment only fills a NULL/blank/self value, so a stale quote cannot reassign a job already held by another worker. The other assignment path (`hireProviderForJob`) has **zero callers** and takes a catalogue id it cannot turn into a UID; it is dead code, not a live hole. *(Corrected 2026-11-24: this read "zero callers", which is no longer true — see the audit note at the end of this file. `hireProviderForJob` now has a caller at `SkillsExchangeViewModel.kt:1396`, and that caller passes a catalogue id, so the "cannot turn into a UID" half of the claim is the part that still matters.)* | `Daos.kt:assignAcceptedQuoteWorker`; `Repo:1502-1521`; `AcceptedQuoteAssignmentN2Test` (5 cases, in-memory Room); existing feed test `DoorstepPinAndScopeTest` |
 | ~~**N3**~~ | ~~Provider browse feed is permanently empty~~ | **FIXED.** Two always-false predicates: the rate band was `20.0..120.0` while every seeded rate is 148,000-333,000 UGX, and `provider.isActivated` gates the feed while **nothing in the app ever sets it**. There was also no UI calling `setRateRange`, so no user could widen the band. The band is now `0..10,000,000` and KYC approval (the real enforced trust signal) is the only remaining gate. Simulated against the 8 seeded providers: **0 of 8 visible before, 8 of 8 after.** | `SkillsExchangeViewModel.kt:60-72, 654-668`; seeded rates `Repository.kt:1844-1984` |
 | ~~**N4**~~ | ~~No live status value can enter the job state machine~~ | **FIXED.** Three vocabularies disagreed: creation writes `"Requested"`, `JobStatus` has `POSTED`, and `firestore.rules` speaks `REQUESTED`/`ACCEPTED_FUNDED`. `JobStatus.fromValue("Requested")` is null, so every transition failed closed. Worse, the defect was **structural too**: the board's five columns collapse a twelve-state machine, so its single `Requested -> Accepted` tap is *not an edge at all*. `POSTED -> ACCEPTED` does not exist; the real owner path is `POSTED -> QUOTING -> WORKER_SELECTED -> ACCEPTED`. And `IN_PROGRESS -> COMPLETED` is the **worker's** action (asserted by `JobStatusAuthorizationSecurityTest`), which the resident can never perform — the board offered it to the resident and then refused it. Fixed by `JobStatusVocabulary` (one tested normalisation boundary), the board walking **one legal edge per tap**, grouping columns by canonical status (rows stored as `POSTED` matched no column before), and translating to the rules vocabulary on sync. Each of the three taps verified legal **and** owner-authorised; states with no resident authority now show no button instead of a failing one. | `JobStatusVocabulary.kt`; `JobStatusVocabularyTest.kt`; `Repository.kt:2821-2845,2790`; `JobPipelineKanban.kt:477-500,530`; `FirebaseService.kt:901` |
 | ~~**N5**~~ | ~~`worker_kyc` create is unconstrained~~ | **FIXED and now executed.** The guard (`isKycClientSubmitted()`: field allowlist + `kycStatus != 'APPROVED'` + owner binding) had been *written* but never compiled, because `firestore.rules` did not parse — see "Root cause" below. With the file compiling, the rules suite runs and passes: run 46307247205, job 141485303857. | `firestore.rules:112-131`; `Firestore rules tests (emulator)` → **pass** |
@@ -295,3 +307,27 @@ never shipped precisely because they could never have shipped.
 **Honest status:** the fix is a source-level, statically-justified change (`const` is invalid
 syntax), but it is **not yet proven by an executed rules run** — that awaits CI. Do not read this
 entry as "the rules now enforce ownership"; read it as "the file now has a chance of compiling".
+
+## Audit note, 2026-11-24 — dead functions that granted privileges or marked money sent
+
+The PAY-004 audit (a receipt was never uploaded, but the worker's chat was told the money had moved)
+turned up a second class of defect that no test could catch: **dead functions whose body performs an
+unauthorized privileged write.** Both of the ones below had zero callers, which is exactly why they
+survived — a function nothing calls raises no compile error, no test failure and no runtime warning, and
+the next feature that wanted to "just set" a value had a one-line path to doing it on the device.
+
+| Removed | Wrote | Why it mattered |
+|---|---|---|
+| `SkillsExchangeRepository.approveMaterialAdvance` | `jobs.materialAdvanceStatus = DISBURSED`, amount `materialsSubtotal * 0.5` computed **on the device** | Marked a 50% parts advance as paid without calling `createMoMoMaterialAdvance`. Amount and payee are server-derived (`R08-P2-03`); a client-computed amount is a client-chosen payout. |
+| `SkillsExchangeRepository.updateWorkerKycStatus` | `user_profiles.workerKycStatus` | A KYC approval is the trust signal that unlocks the worker dashboard. N6 makes it server-owned (`worker_kyc/{uid}.status`, written only by `reviewWorkerApplication`); a local writer is a self-approval one autocomplete away. |
+| `SkillsExchangeRepository.updateWorkerActivation` | `user_profiles.isWorkerActivated` | Same, for activation (`providers/{uid}.isActivated`, `setWorkerActivationStatus`). |
+| `SkillsExchangeRepository.updateTrainingStatus` | `user_profiles.trainingCompleted` | Same field set. (`completeTraining` keeps a legitimate write: the worker did complete their own training, and `activateWorker` additionally requires `workerKycStatus == "APPROVED"`, so it cannot be self-served.) |
+
+`firestore.rules` already denies client writes to all of these fields (`touchesPrivilegedUserFields`), so
+the rules were never the gap — the gap was Room, which the rules do not govern.
+
+Pinned by `NoLocalPrivilegeGrantTest` (source-level, 2 cases): it fails if a local writer of
+`workerKycStatus`/`isWorkerActivated`, or any of the four removed functions, is reintroduced.
+
+**Lesson for the tracker:** "zero callers" is not the same as "harmless". A dead writer of a privileged
+field should be deleted, not left in place because nothing calls it yet.

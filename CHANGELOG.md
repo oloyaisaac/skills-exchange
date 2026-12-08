@@ -1,4 +1,101 @@
+# Changelog
+
+## 2026-11-24 — escrow release was a hard-coded failure; payouts could never be requested
+
+`FirebaseService.releaseEscrowToWorker` returned a constant:
+
+    Pair(false, "Payouts are unavailable pending payment safety review.")
+
+It made no network call and could not succeed. Every job a resident completed therefore logged
+"Job completed, but escrow release failed", and no worker could ever be paid through the app -- a
+permanent, unexplained payment outage presented as a safety decision. The server side was complete
+the whole time (`performEscrowRelease`, `decideEscrowRelease`, `momo_payouts`), and the callable was
+already registered in `CallableContracts`; only the client end was missing. `TASKS.md` listed REM-026
+as `IN_PROGRESS` with no evidence column, which is how it stayed invisible.
+
+It now calls `releaseEscrowToWorker` and returns the server's own sentence, including
+`alreadyReleased` ("Escrow was already released for this job."). A refusal travels back as
+`HttpsError` and is shown verbatim; nothing about the money is client-supplied.
+
+**Payouts are still off, deliberately and on the server.** `OUTBOUND_PAYOUTS_ENABLED = false` with
+`requireOutboundPayoutsEnabled()` throwing `failed-precondition`, and `check_payout_enablement.mjs`
+fails CI if anyone flips it before fixing the pre-provider reservation. The difference is that the
+refusal is now the server's, so it is one switch to enable rather than a client rewrite.
+
+Also removed: `MoMoPaymentService.checkCollectionStatus`, which returned the literal string
+`"PENDING"` for every transaction forever. Zero callers — the same shape as the four privilege
+writers deleted earlier today: a dead function that lies.
+
+`IntegrationHygieneTest` had banned calling `releaseEscrowToWorker` at all. That ban was correct while
+the wrapper was a stub, but it enforced the outage rather than a rule. Updated with the reasoning, and
+replaced with a regression test asserting the wrapper actually calls its callable.
+
+Also corrected: `README.md` claimed offline replay is "not implemented", which stopped being true when
+the drain landed; `IMPLEMENTATION_ROADMAP.md` now says plainly that its 73 `NOT_STARTED` rows are a
+plan, and that `TASKS.md` is the live status.
+
+## 2026-11-24 — local privilege grants removed (N6 follow-up)
+
+Four repository methods wrote privileged state to the device with no authorization and no server call.
+All four had zero callers; they are deleted rather than kept, because a dead writer of a privileged field
+is a live hole waiting for its first caller.
+
+- `approveMaterialAdvance` marked a 50% parts advance `DISBURSED` with a device-computed amount and no
+  server call (PAY-004).
+- `updateWorkerKycStatus`, `updateWorkerActivation`, `updateTrainingStatus` wrote KYC approval, activation
+  and training completion into Room, the three fields that decide whether a worker sees the paid
+  dashboard. N6 makes them server-owned; `firestore.rules` already denied them, but the rules do not
+  govern Room.
+
+`completeTraining`'s write is kept: it records training the worker did complete for themselves, and
+`activateWorker` still requires a server-approved KYC status, so it cannot be self-served.
+
+Pinned by `NoLocalPrivilegeGrantTest` (source-level, 2 cases).
+
 # CHANGELOG.md — Skills Exchange Development History
+
+### [2026-11-24] [PAY-004] The material advance said the worker had been paid. No money moved.
+
+Found by auditing the tracking documents against the code rather than by reading either alone.
+`TASKS.md` carried **two** PAY-004 rows, both `In Progress`, both saying "Android wiring TODO". The
+rows were right that the wiring was missing and wrong about what that meant in practice.
+
+**What the app did.** When a resident tapped *Approve* on a 50% parts advance,
+`Repository.respondToMaterialAdvance(approve = true)` wrote `materialAdvanceStatus = "DISBURSED"` and a
+hard-coded receipt id `"img_receipt_hardware_store"` into Room, then posted a system chat line reading
+*"💸 50% Material Advance Disbursed from Escrow to Worker MoMo Wallet."* `EscrowAndProofSheet` renders
+*"✅ 50% Advance Disbursed (UGX 0). Receipt upload verified."* from that flag. **No payout call was made
+and no money moved.** A worker reading either surface would reasonably believe they had been paid, with
+a receipt that did not exist.
+
+A second, older function did the same thing more bluntly: `approveMaterialAdvance` computed
+`materialsSubtotal * 0.5` on the device and wrote `DISBURSED` with that figure. It had zero callers,
+which is the only reason it had never paid anyone who was not paid.
+
+**Why it looked wired.** `createMoMoMaterialAdvance` exists, is complete, and is the only code that can
+actually pay: it resolves the payee from the job and the worker's own user document (R08-P2-03), claims
+the advance slot in a transaction, and issues a real payout through the PAY-003 boundary. It was
+registered in **neither** `CallableContracts` nor any client call site — and because
+`CallableContracts.payload()` throws for an unregistered name, calling it was impossible by
+construction, not merely forgotten.
+
+**The fix.** Registered the contract (`jobId` only — the amount and payee are server-derived, so a
+tampered client cannot redirect money); added `FirebaseService.createMaterialAdvance`, written against
+the server's **real** return shape `{success, payoutRef, advanceAmount, receiptCaptureDeadlineMs,
+message}` and its actual status `PENDING` — the first version of this wrapper guessed field names and
+would have reported "could not confirm" on every genuine success; rewrote `respondToMaterialAdvance` to
+delegate approval to the server and never write `DISBURSED` itself; corrected the sheet's claim of a
+verified receipt; deleted the dead `approveMaterialAdvance`. A failed payout now leaves the request
+**open and retryable** rather than writing `REJECTED` — a transient network error is not a resident's
+decision, and the first version of that branch made exactly that mistake while its comment claimed
+otherwise.
+
+`MaterialAdvancePaymentTest` (4 cases) pins it: with the payout service unreachable, the advance must
+not read `DISBURSED`, must not carry a phantom amount or receipt, and must stay `REQUESTED`.
+
+**Still open, and stated on screen:** receipt capture, and any settlement that would move a `PENDING`
+advance to a completed payout. Until those exist the ✅ "Disbursed" line is unreachable in production,
+which is the honest state. Documented rather than papered over.
 
 ### [2026-11-24] [MSG-034..035 / SEC-1] Final production readiness review: an emergency alert that could be refused, a payout gate the payee could open, and a guard withdrawn because CI caught it
 

@@ -98,6 +98,18 @@ fun EscrowAndProofSheet(
     onRequestMaterialAdvance: ((amount: Double) -> Unit)? = null,
     onRespondMaterialAdvance: ((approve: Boolean) -> Unit)? = null,
     /**
+     * PAY-004: the server's answer to the last advance decision, if it said anything worth reading.
+     *
+     * The approval spends real money, so its outcome has to be visible here. The previous version
+     * could not have an outcome, because it never called the server: it wrote "DISBURSED" locally, with
+     * a fabricated receipt id, and told the worker they had been paid.
+     *
+     * Both a failure ("nothing was disbursed") and a success-in-progress ("payout initiated, upload the
+     * receipt within 60 minutes") arrive through this one field, because both need to be read. It is
+     * styled as an alert, not as an error, since it is not always one.
+     */
+    materialAdvanceMessage: String? = null,
+    /**
      * MATCH-010: what the backend says about this job's matching, or null when the caller does not
      * supply it. Rendered near the top because "is anyone coming?" is the first question a customer
      * has while a job is open.
@@ -669,11 +681,25 @@ fun EscrowAndProofSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(text = "🛒 Early Parts Purchase Advance", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate800)
                                 Text(
-                                    text = if (job.materialAdvanceStatus == "DISBURSED") "✅ 50% Advance Disbursed (${CurrencyRegion.format(job.materialAdvanceAmount, activeRegion)}). Receipt upload verified."
+                                    // PAY-004: the old text ended "Receipt upload verified." No receipt
+                                    // was ever uploaded -- the approval wrote a hard-coded placeholder
+                                    // id ("img_receipt_hardware_store") into the local row. A disbursed
+                                    // advance is now a server-reported fact, and the receipt is
+                                    // explicitly pending until the worker actually uploads one.
+                                    text = if (job.materialAdvanceStatus == "DISBURSED") "✅ 50% Advance Disbursed (${CurrencyRegion.format(job.materialAdvanceAmount, activeRegion)}). Receipt photo pending."
                                     else if (job.materialAdvanceRequested) "⏳ 50% Advance Requested (${CurrencyRegion.format(job.materialAdvanceAmount, activeRegion)}). Receipt upload required in 60m."
                                     else "Worker can request up to 50% parts advance (${CurrencyRegion.format(maxAdvance, activeRegion)}) from escrow before labor.",
                                     fontSize = 10.sp,
                                     color = Slate600
+                                )
+                            }
+                            if (!materialAdvanceMessage.isNullOrBlank()) {
+                                Text(
+                                    text = materialAdvanceMessage,
+                                    fontSize = 10.sp,
+                                    color = Slate600,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 2.dp)
                                 )
                             }
                             if (job.materialAdvanceRequested && job.materialAdvanceStatus == "REQUESTED") {

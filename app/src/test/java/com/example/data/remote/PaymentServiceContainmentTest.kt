@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -21,9 +22,23 @@ class PaymentServiceContainmentTest {
         assertEquals("FAILED_PRECONDITION", collection.errorCode)
         assertNull(collection.transactionRef)
 
+        // REM-026: this used to assert a hard-coded "Payouts are unavailable…" string, because the
+        // wrapper returned a constant and never called anything. It now genuinely attempts the
+        // `releaseEscrowToWorker` callable, which cannot succeed with no Firebase instance -- so the
+        // property under test is unchanged and stronger: an unreachable server must never report a
+        // release, and must never show a message that reads like one.
         val (released, message) = service.releaseEscrowToWorker("job-1", "worker-1")
-        assertFalse(released)
-        assertEquals("Payouts are unavailable pending payment safety review.", message)
+        assertFalse("an unreachable payout must never report success", released)
+        // The message is whatever the failure was -- with no Firebase instance it is the SDK's own
+        // "Default FirebaseApp is not initialized", which is honest but not a payout sentence. What
+        // must hold is that it is never empty and never claims success, because the caller acts on
+        // `released` and shows `message`; an empty message would render a blank failure.
+        assertTrue("a failure must always carry a message, got: \"$message\"", message.isNotBlank())
+        assertFalse(
+            "the message must not read as a success, got: $message",
+            message.contains("released to the worker", ignoreCase = true) ||
+                message.contains("was paid", ignoreCase = true)
+        )
 
         for (kind in listOf("REFUND_FULL", "REFUND_PARTIAL", " refund_full ")) {
             assertFalse(service.resolveDispute("dispute-1", "resolved", kind, 5000.0, null))

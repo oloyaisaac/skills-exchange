@@ -412,9 +412,50 @@ class FirebaseService(private val context: Context? = null) {
         return System.currentTimeMillis() - lastSignIn in 0..maxAgeMs
     }
 
-    /** Payouts remain disabled on the client as well as the current server. */
-    suspend fun releaseEscrowToWorker(jobId: String, workerId: String): Pair<Boolean, String> =
-        Pair(false, "Payouts are unavailable pending payment safety review.")
+    /**
+     * REM-026: release escrow to the worker through the server callable.
+     *
+     * What this replaced: a hard-coded `Pair(false, "Payouts are unavailable pending payment safety
+     * review.")`. It never made a network call and could not succeed, so every job the resident
+     * completed logged "escrow release failed" and the worker was never paid -- the app displayed a
+     * permanent, unexplained payment outage. Meanwhile `decideEscrowRelease`, the payout provider and
+     * the `momo_payouts` record were all implemented server-side, and the callable was already in
+     * `CallableContracts`. Only the client end was missing.
+     *
+     * Nothing about the money is supplied here: `REM-026` -- the client sends identifiers only, and the
+     * amount, the wallet and the payee country code are derived server-side. A refusal (`REJECT`) comes
+     * back as an `HttpsError` and becomes `(false, "<server's sentence>")`, which the caller shows
+     * verbatim rather than inventing a reason.
+     *
+     * Returns the server's own message, never a constructed one: `alreadyReleased` is a success with
+     * different words, and only the server knows which it is.
+     */
+    suspend fun releaseEscrowToWorker(jobId: String, workerId: String): Pair<Boolean, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("releaseEscrowToWorker")
+            .call(CallableContracts.payload("releaseEscrowToWorker", "jobId" to jobId, "workerId" to workerId))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        // The contract is the server's, read from `performEscrowRelease` in functions/src/index.ts:
+        //   { success: true, payoutRef, message } and, when already paid, { alreadyReleased: true }.
+        val succeeded = data["success"] as? Boolean ?: false
+        val message = data["message"] as? String
+        if (succeeded) {
+            Pair(true, message ?: "Escrow released to the worker.")
+        } else {
+            // A 200 that does not say success is NOT a payment. Fail closed, like every money path.
+            Pair(false, message ?: "The escrow release was not confirmed. Nothing was paid.")
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.e("FirebaseService", "releaseEscrowToWorker failed: ${CrashSafeReporting.message(e)}")
+        // The server's refusal sentence is the useful one when it exists (an HttpsError carries it in
+        // `message`); fall back to a fixed sentence that says the thing that matters -- nothing moved.
+        Pair(false, e.message?.takeIf { it.isNotBlank() } ?: "Escrow release could not be completed. Nothing was paid.")
+    }
 
     /**
      * REM-024: revoke the account's refresh tokens server-side, and record when.
@@ -2262,6 +2303,69 @@ class FirebaseService(private val context: Context? = null) {
      * `isAdmin(context)` → `checkAdminCaller(context)`. Returns true when the server
      * reports success; false otherwise. The server remains the real authorizer.
      */
+    /**
+     * PAY-004: request the 50% materials advance from the server, which is the only thing that can
+     * actually pay it.
+     *
+     * The resident's approval used to be simulated entirely on the device: `respondToMaterialAdvance`
+     * wrote `materialAdvanceStatus = "DISBURSED"` to Room and posted a chat line saying the money had
+     * reached the worker's MoMo wallet. Nothing had been paid, and the server callable that does pay --
+     * `createMoMoMaterialAdvance`, which reads the worker's number from their own user document and
+     * issues a real partial payout -- had no client caller at all.
+     *
+     * Only the job id is sent. The amount, the payee and the destination are server-derived, so this
+     * wrapper cannot be used to redirect money by tampering with the request.
+     *
+     * Returns the server's verdict rather than a bare Boolean because the three outcomes need
+     * different words on screen: `DISBURSED` (money moved), `PENDING` (accepted, wallet confirming)
+     * and `FAILED` (nothing was sent -- so the UI must say so rather than claim success).
+     */
+    suspend fun createMaterialAdvance(jobId: String): MaterialAdvanceResult {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("createMoMoMaterialAdvance")
+                .call(CallableContracts.payload("createMoMoMaterialAdvance", "jobId" to jobId))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any> ?: emptyMap()
+
+            // The contract is the server's, read from `createMoMoMaterialAdvance` in
+            // functions/src/index.ts -- not guessed. It returns
+            //   { success: true, payoutRef, advanceAmount, receiptCaptureDeadlineMs, message }
+            // and records the advance document as `status: "PENDING"`, because a MoMo payout is
+            // initiated here and confirmed later. There is no "DISBURSED" in the success body.
+            val succeeded = data["success"] as? Boolean ?: false
+            val amount = (data["advanceAmount"] as? Number)?.toDouble() ?: 0.0
+            val message = data["message"] as? String
+
+            if (!succeeded) {
+                // A 200 that does not say success is NOT a payment. The default direction matters:
+                // this must fail closed, exactly like every other money path in this app.
+                return MaterialAdvanceResult.Failed(
+                    message ?: "The advance request was not accepted. Nothing was disbursed."
+                )
+            }
+            MaterialAdvanceResult.Pending(
+                amountUgx = amount,
+                message = message
+                    ?: "Material advance of UGX $amount is pending. Upload the hardware receipt within 60 minutes to release the funds."
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "createMaterialAdvance failed: ${CrashSafeReporting.message(e)}")
+            // A fixed sentence, not the exception's own. `Exception.message` on a callable failure is
+            // "INTERNAL"/"UNAVAILABLE"/a stack fragment, none of which tells a resident whether money
+            // moved, and the one thing this branch must say is that it did not. (This also did not
+            // compile as written: `userMessage` is a `private` member extension of AfricaTalkingService,
+            // not visible here.)
+            MaterialAdvanceResult.Failed(
+                "The advance could not be sent to Mobile Money. Nothing was disbursed, and you can try again."
+            )
+        }
+    }
+
     suspend fun resolveDispute(
         disputeId: String,
         resolution: String,
