@@ -466,6 +466,61 @@ test("nobody can grant themselves a privileged flag", async () => {
   await assertFails(updateDoc(doc(db, "users", OWNER), { workerKycStatus: "APPROVED" }));
 });
 
+// FINDING SEC-1 (final review): the payout destination was owner-writable, which defeated both
+// controls `decideCashoutDestination` relies on.
+//
+// The gate refuses a withdrawal unless `phoneVerified === true || momoNumberVerified === true`, and
+// refuses one made inside DESTINATION_COOLOFF_MS of `momoNumberUpdatedAt`. Neither field was in
+// `touchesPrivilegedUserFields()`, so the account being protected could set them itself: verify without
+// an OTP, change the payout number to any number, and withdraw before the cool-off could apply.
+test("SEC-1: a user cannot mark their own phone or MoMo number verified", async () => {
+  const db = as(OWNER, freshAuth());
+  await assertFails(updateDoc(doc(db, "users", OWNER), { phoneVerified: true }));
+  await assertFails(updateDoc(doc(db, "users", OWNER), { momoNumberVerified: true }));
+});
+
+test("SEC-1: a user cannot rewrite the payout number or reset the cool-off clock", async () => {
+  const db = as(OWNER, freshAuth());
+  // The destination itself.
+  await assertFails(updateDoc(doc(db, "users", OWNER), { momoNumber: "+256772999888" }));
+  // And the timestamp the cool-off is measured from -- setting it to 0 would skip the wait entirely.
+  await assertFails(updateDoc(doc(db, "users", OWNER), { momoNumberUpdatedAt: 0 }));
+});
+
+test("SEC-1: ordinary profile edits are still allowed, which is why this fix costs nothing", async () => {
+  // The client's `saveUserIdentity` writes exactly these fields. If the fix blocked them, profile sync
+  // would break -- so this test is the guard against over-tightening.
+  const db = as(OWNER, freshAuth());
+  await assertSucceeds(updateDoc(doc(db, "users", OWNER), { fullName: "New Name" }));
+  await assertSucceeds(updateDoc(doc(db, "users", OWNER), { district: "Kira" }));
+  await assertSucceeds(updateDoc(doc(db, "users", OWNER), { avatarUrl: "https://example.test/a.jpg" }));
+  // `phoneNumber` is written by the client at sign-in, before any verification exists. It must stay
+  // writable: it is the *claim*, while `phoneVerified` is the server's *conclusion* about it.
+  await assertSucceeds(updateDoc(doc(db, "users", OWNER), { phoneNumber: "+256700000001" }));
+});
+
+test("SEC-1: a brand-new account cannot be created already verified for payout", async () => {
+  // The create path has its own field helper; protecting only `update` would leave the same bypass one
+  // step earlier. A sign-up that carries `phoneVerified` and a `momoNumber` skips verification just as
+  // completely as an update does.
+  const db = as("newbie_verified", freshAuth());
+  await assertFails(
+    setDoc(doc(db, "users", "newbie_verified"), {
+      fullName: "New",
+      phoneNumber: "+256700000002",
+      phoneVerified: true,
+    })
+  );
+  await assertFails(
+    setDoc(doc(db, "users", "newbie_verified"), {
+      fullName: "New",
+      phoneNumber: "+256700000002",
+      momoNumber: "+256772999888",
+      momoNumberUpdatedAt: 0,
+    })
+  );
+});
+
 // AUDIT-R19 (Admin): `create` was owner-only with no field restriction, so the very first write of a
 // brand-new account could carry a privileged flag that `update` would refuse. Same five fields.
 test("a brand-new account cannot be created with privileged flags already set", async () => {
@@ -1490,6 +1545,51 @@ test("no client can create or overwrite a message record", async () => {
   await assertFails(
     updateDoc(doc(as(WORKER, {}), "sms_messages", "jobalert_job_1_worker_uid_1"), { status: "delivered" })
   );
+});
+
+test("MSG-031: an OTP challenge is not readable by any client, including its own phone owner", async () => {
+  // The record holds the live verification id, the attempt counter and the send timestamp. A client
+  // that could read it learns when a code exists and for which number; a client that could write it
+  // could reset the attempt counter and turn the 5-try limit into an unlimited one.
+  const challenge = {
+    requestId: "v_1760425200000_8fa12bc3901d",
+    attempts: 0,
+    sentAt: Date.now(),
+    verified: false,
+  };
+  await seed("otp_challenges", "otp_challenges", "+256772123456", challenge);
+
+  await assertFails(getDoc(doc(as(WORKER, {}), "otp_challenges", "+256772123456")));
+  await assertFails(getDoc(doc(as(OWNER, {}), "otp_challenges", "+256772123456")));
+  await assertFails(getDoc(doc(as(ADMIN, adminAuth()), "otp_challenges", "+256772123456")));
+});
+
+test("MSG-031: no client can create or reset an OTP challenge", async () => {
+  const forged = { requestId: "forged", attempts: 0, sentAt: Date.now(), verified: true };
+  await assertFails(setDoc(doc(as(WORKER, {}), "otp_challenges", "+256772999999"), forged));
+
+  await seed("otp_challenges", "otp_challenges", "+256772123456", {
+    requestId: "v_1",
+    attempts: 4,
+    sentAt: Date.now(),
+    verified: false,
+  });
+  // The attempt counter is the whole guess limit. Resetting it is the attack.
+  await assertFails(
+    updateDoc(doc(as(WORKER, {}), "otp_challenges", "+256772123456"), { attempts: 0 })
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER, {}), "otp_challenges", "+256772123456"), { verified: true })
+  );
+});
+
+test("MSG-031: the per-IP OTP throttle is server-only", async () => {
+  await seed("otp_ip_limits", "otp_ip_limits", "203.0.113.7", { windowStart: Date.now(), count: 3 });
+  await assertFails(getDoc(doc(as(WORKER, {}), "otp_ip_limits", "203.0.113.7")));
+  await assertFails(setDoc(doc(as(WORKER, {}), "otp_ip_limits", "203.0.113.8"), { count: 0 }));
+  // Clearing the counter is how an attacker rotating numbers turns the OTP endpoint into an
+  // SMS-cost amplifier, which is what this collection exists to prevent.
+  await assertFails(updateDoc(doc(as(WORKER, {}), "otp_ip_limits", "203.0.113.7"), { count: 0 }));
 });
 
 test("the provider id index is not client-readable", async () => {

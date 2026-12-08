@@ -137,6 +137,12 @@ export function loadOtpConfig(env: Record<string, string | undefined>): OtpConfi
 /** The UgaText error codes for OTP, mapped onto the shared vocabulary plus the OTP-specific limits. */
 export function classifyOtpFailure(httpStatus: number, code: string): OtpProviderError["kind"] {
   const upper = code.toUpperCase();
+  // MSG-032: a missing or disabled Verify Service is an operator problem, not a user problem. Mapped to
+  // `AUTH` -- the same "credentials or account configuration, never retry, tell the operator" class --
+  // because leaving it as `REJECTED` reported it to the person trying to log in as though their number
+  // were at fault, while the actual fix was `UGATEXT_OTP_SERVICE_ID`. `SMS_DELIVERY_FAILED` stays
+  // `REJECTED`: that one IS about this send, and UgaText refunds the reserved units automatically.
+  if (upper === "SERVICE_NOT_FOUND" || upper === "SERVICE_INACTIVE") return "AUTH";
   if (upper === "COOLDOWN_ACTIVE") return "COOLDOWN";
   if (upper === "PHONE_RATE_LIMITED") return "PHONE_RATE_LIMITED";
   if (upper === "IP_RATE_LIMITED") return "IP_RATE_LIMITED";

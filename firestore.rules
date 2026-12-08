@@ -132,8 +132,27 @@ service cloud.firestore {
     // REG-002 / SEC-006: privileged account-authorization fields on a user document.
     // A worker may maintain their own profile but can never self-approve or self-activate.
     function touchesPrivilegedUserFields() {
+      // FINDING SEC-1 (final review): the payout destination.
+      //
+      // `decideCashoutDestination` (functions/src/wallet.ts:287) refuses a withdrawal unless
+      // `phoneVerified === true || momoNumberVerified === true`, and refuses one made within
+      // DESTINATION_COOLOFF_MS of `momoNumberUpdatedAt`. Both fields were owner-writable, because
+      // neither appeared in this list.
+      //
+      // So a signed-in user could set `phoneVerified: true` on their own profile document from the client SDK,
+      // set the payout number to any number they controlled, and withdraw to it immediately -- the
+      // two controls that exist to stop exactly that were both settable by the account being
+      // protected. `AUDIT-R19` fixed the *write* side of verification (only `verifyOtp` sets these
+      // fields); it did not stop a client writing them itself.
+      //
+      // The server writes all four through the Admin SDK in `verifyOtpDestinationFields`
+      // (functions/src/workerMsisdn.ts:47), which bypasses these rules, so nothing legitimate breaks.
+      //
+      // The field list stays on ONE line deliberately: `scripts/check_rules_field_parity.mjs` bounds
+      // this helper at its first closing brace and reads the list with a single-line regex, and a guard
+      // that silently stops seeing a list is worse than a long line.
       return request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted']);
+        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt']);
     }
 
     // AUDIT-R19: the create-side twin of the rule above. `create` has no prior document, so it cannot
@@ -141,8 +160,13 @@ service cloud.firestore {
     // no array constants, so the list is repeated; `scripts/check_rules_field_parity.mjs` fails the
     // build if the two helpers ever diverge.
     function createsPrivilegedUserFields() {
+      // SEC-1's counterpart on the create path. `update` and `create` are separate rules, and the
+      // AUDIT-R19 comment above records exactly this trap: a brand-new account could be *created*
+      // carrying a flag that `update` would refuse. The same five payout fields are protected here,
+      // because a brand-new account created with `phoneVerified: true` and a `momoNumber` would skip
+      // verification just as effectively as an update would.
       return request.resource.data.keys()
-        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted']);
+        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt']);
     }
 
     // SEC-006: Rules for worker_kyc collection
@@ -884,6 +908,24 @@ service cloud.firestore {
     // this collection could enumerate every live link and every job they name, which is exactly what
     // making the URL opaque was meant to prevent. `resolveOpportunityLink` is the only reader, and it
     // is a callable, so it runs with admin rights and bypasses this rule legitimately.
+    // MSG-031: the OTP challenge records. Server-only, and stated explicitly rather than left to the
+    // default-deny.
+    //
+    // Firestore already refuses an unmatched path, so this rule changes nothing at *runtime* -- and
+    // that is exactly why it is worth writing: the protection was real but unstated and untested, so
+    // the next person to add a catch-all `match /{document=**}` block, or to move these into a
+    // collection with a looser rule nearby, would have removed it without any test failing. The
+    // contents make that unacceptable rather than merely untidy: `otp_challenges` holds the live
+    // verification id, the attempt counter and the send timestamp for a phone number, and
+    // `otp_ip_limits` holds per-IP send counts. A client that could read the former could poll it to
+    // learn when a code exists; a client that could write it could reset the attempt counter and turn a
+    // 5-try limit into an unlimited one.
+    match /otp_challenges/{phone} {
+      allow read, write: if false;
+    }
+    match /otp_ip_limits/{ipKey} {
+      allow read, write: if false;
+    }
     match /opportunity_refs/{reference} {
       allow read, write: if false;
     }

@@ -366,6 +366,12 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // property worth recording -- an equal delta means no call site was added, removed or reordered, and
   // the pin is only how this test finds them. Each was then walked with `enclosingTry` and returned
   // null, which is what the test exists to prove.
+  // Re-verified after MSG-029 removed three now-dead imports from `index.ts` (`loadSmsConfig`,
+  // `createSmsSender`, `SmsProviderError`) and replaced the import line with a three-line comment
+  // explaining why the call sites moved into `messaging/legacyProvider.ts`. +2, uniform again, and
+  // each of the five was walked with `enclosingTry`: every one still re-throws through
+  // `adminAuditUnavailable` (or re-throws an existing HttpsError verbatim). No call site added,
+  // removed or reordered.
   // Re-verified after MSG-018 added `failureDisposition` to the `messaging/queue` import block (+7,
   // again a uniform shift above every call site; the sweep change is far below all five). Equal delta
   // on all five, so no audited call site was added, removed or reordered.
@@ -378,9 +384,15 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // sit above every audited call site). Equal delta on all five, so no call site was added or moved.
   // Re-verified after MSG-024 added the `messaging/batching` import (+1, uniform again; the import
   // block is above every audited call site). Equal delta on all five, so nothing was reordered.
+  // Re-verified after MSG-028/029 rewrote `sendSmsAlert` onto `sendOne` and added the configuration
+  // assessment (+127 total across the two passes: +119 when the function was rewritten, then +8 when
+  // the parameter block and alert-limit constant were added -- uniform every time, and `sendSmsAlert`
+  // sits above every audited call site). Equal delta on all five, so no audited call site was added,
+  // removed or reordered; and each was walked with `enclosingTry` and still returned null, which is the
+  // property this test exists to prove.
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2818, 3025, 3167, 3596, 3654],
+    [2947, 3154, 3296, 3725, 3783],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 
