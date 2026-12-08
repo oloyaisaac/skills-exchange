@@ -1,5 +1,48 @@
 # CHANGELOG.md — Skills Exchange Development History
 
+### [2026-11-24] [PAY-004] The material advance said the worker had been paid. No money moved.
+
+Found by auditing the tracking documents against the code rather than by reading either alone.
+`TASKS.md` carried **two** PAY-004 rows, both `In Progress`, both saying "Android wiring TODO". The
+rows were right that the wiring was missing and wrong about what that meant in practice.
+
+**What the app did.** When a resident tapped *Approve* on a 50% parts advance,
+`Repository.respondToMaterialAdvance(approve = true)` wrote `materialAdvanceStatus = "DISBURSED"` and a
+hard-coded receipt id `"img_receipt_hardware_store"` into Room, then posted a system chat line reading
+*"💸 50% Material Advance Disbursed from Escrow to Worker MoMo Wallet."* `EscrowAndProofSheet` renders
+*"✅ 50% Advance Disbursed (UGX 0). Receipt upload verified."* from that flag. **No payout call was made
+and no money moved.** A worker reading either surface would reasonably believe they had been paid, with
+a receipt that did not exist.
+
+A second, older function did the same thing more bluntly: `approveMaterialAdvance` computed
+`materialsSubtotal * 0.5` on the device and wrote `DISBURSED` with that figure. It had zero callers,
+which is the only reason it had never paid anyone who was not paid.
+
+**Why it looked wired.** `createMoMoMaterialAdvance` exists, is complete, and is the only code that can
+actually pay: it resolves the payee from the job and the worker's own user document (R08-P2-03), claims
+the advance slot in a transaction, and issues a real payout through the PAY-003 boundary. It was
+registered in **neither** `CallableContracts` nor any client call site — and because
+`CallableContracts.payload()` throws for an unregistered name, calling it was impossible by
+construction, not merely forgotten.
+
+**The fix.** Registered the contract (`jobId` only — the amount and payee are server-derived, so a
+tampered client cannot redirect money); added `FirebaseService.createMaterialAdvance`, written against
+the server's **real** return shape `{success, payoutRef, advanceAmount, receiptCaptureDeadlineMs,
+message}` and its actual status `PENDING` — the first version of this wrapper guessed field names and
+would have reported "could not confirm" on every genuine success; rewrote `respondToMaterialAdvance` to
+delegate approval to the server and never write `DISBURSED` itself; corrected the sheet's claim of a
+verified receipt; deleted the dead `approveMaterialAdvance`. A failed payout now leaves the request
+**open and retryable** rather than writing `REJECTED` — a transient network error is not a resident's
+decision, and the first version of that branch made exactly that mistake while its comment claimed
+otherwise.
+
+`MaterialAdvancePaymentTest` (4 cases) pins it: with the payout service unreachable, the advance must
+not read `DISBURSED`, must not carry a phantom amount or receipt, and must stay `REQUESTED`.
+
+**Still open, and stated on screen:** receipt capture, and any settlement that would move a `PENDING`
+advance to a completed payout. Until those exist the ✅ "Disbursed" line is unreachable in production,
+which is the honest state. Documented rather than papered over.
+
 ### [2026-11-24] [MSG-034..035 / SEC-1] Final production readiness review: an emergency alert that could be refused, a payout gate the payee could open, and a guard withdrawn because CI caught it
 
 A review round, so the findings are the deliverable. Three of them were produced by executing the

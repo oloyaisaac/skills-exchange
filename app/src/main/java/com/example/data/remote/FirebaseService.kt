@@ -2262,6 +2262,64 @@ class FirebaseService(private val context: Context? = null) {
      * `isAdmin(context)` → `checkAdminCaller(context)`. Returns true when the server
      * reports success; false otherwise. The server remains the real authorizer.
      */
+    /**
+     * PAY-004: request the 50% materials advance from the server, which is the only thing that can
+     * actually pay it.
+     *
+     * The resident's approval used to be simulated entirely on the device: `respondToMaterialAdvance`
+     * wrote `materialAdvanceStatus = "DISBURSED"` to Room and posted a chat line saying the money had
+     * reached the worker's MoMo wallet. Nothing had been paid, and the server callable that does pay --
+     * `createMoMoMaterialAdvance`, which reads the worker's number from their own user document and
+     * issues a real partial payout -- had no client caller at all.
+     *
+     * Only the job id is sent. The amount, the payee and the destination are server-derived, so this
+     * wrapper cannot be used to redirect money by tampering with the request.
+     *
+     * Returns the server's verdict rather than a bare Boolean because the three outcomes need
+     * different words on screen: `DISBURSED` (money moved), `PENDING` (accepted, wallet confirming)
+     * and `FAILED` (nothing was sent -- so the UI must say so rather than claim success).
+     */
+    suspend fun createMaterialAdvance(jobId: String): MaterialAdvanceResult {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("createMoMoMaterialAdvance")
+                .call(CallableContracts.payload("createMoMoMaterialAdvance", "jobId" to jobId))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any> ?: emptyMap()
+
+            // The contract is the server's, read from `createMoMoMaterialAdvance` in
+            // functions/src/index.ts -- not guessed. It returns
+            //   { success: true, payoutRef, advanceAmount, receiptCaptureDeadlineMs, message }
+            // and records the advance document as `status: "PENDING"`, because a MoMo payout is
+            // initiated here and confirmed later. There is no "DISBURSED" in the success body.
+            val succeeded = data["success"] as? Boolean ?: false
+            val amount = (data["advanceAmount"] as? Number)?.toDouble() ?: 0.0
+            val message = data["message"] as? String
+
+            if (!succeeded) {
+                // A 200 that does not say success is NOT a payment. The default direction matters:
+                // this must fail closed, exactly like every other money path in this app.
+                return MaterialAdvanceResult.Failed(
+                    message ?: "The advance request was not accepted. Nothing was disbursed."
+                )
+            }
+            MaterialAdvanceResult.Pending(
+                amountUgx = amount,
+                message = message
+                    ?: "Material advance of UGX $amount is pending. Upload the hardware receipt within 60 minutes to release the funds."
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "createMaterialAdvance failed: ${CrashSafeReporting.message(e)}")
+            MaterialAdvanceResult.Failed(
+                e.userMessage("The advance could not be sent to Mobile Money. Nothing was disbursed.")
+            )
+        }
+    }
+
     suspend fun resolveDispute(
         disputeId: String,
         resolution: String,

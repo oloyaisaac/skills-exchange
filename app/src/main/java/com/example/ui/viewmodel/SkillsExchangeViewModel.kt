@@ -22,6 +22,7 @@ import com.example.data.db.SkillEndorsementEntity
 import com.example.data.db.UserProfileEntity
 import com.example.data.remote.AccountDeletionOutcome
 import com.example.data.remote.ConsentOutcome
+import com.example.data.remote.MaterialAdvanceResult
 import com.example.data.remote.ConsentVersions
 import com.example.data.remote.ReportResolutionOutcome
 import com.example.data.remote.ReportSubmissionOutcome
@@ -1628,13 +1629,33 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /**
+     * PAY-004: the resident's decision, with the server's answer surfaced.
+     *
+     * This used to reload the job and nothing else, which was harmless while the approval was a local
+     * flag. Now that approving spends money, silence is the wrong default: a resident who taps
+     * "Approve" and sees an unchanged card cannot tell whether nothing happened or the payout failed.
+     * The server's answer -- a failure, or the "payout initiated, upload the receipt" wording of a
+     * pending advance -- goes to `materialAdvanceMessage` for the sheet to show. The job is reloaded
+     * either way so the card reflects the server's truth rather than the tap.
+     */
     fun respondToMaterialAdvance(jobId: String, approve: Boolean) {
         viewModelScope.launch {
-            repository.respondToMaterialAdvance(jobId, approve)
+            val outcome = repository.respondToMaterialAdvance(jobId, approve)
+            materialAdvanceMessage.value = when (outcome) {
+                is MaterialAdvanceResult.Failed -> outcome.message
+                // A Pending advance is not a failure, but it is also not a completed payout: the
+                // server initiated it and the wallet settles later. Say that, verbatim.
+                is MaterialAdvanceResult.Pending -> outcome.message
+                is MaterialAdvanceResult.Disbursed -> null
+            }
             val updatedJob = repository.jobs.first().find { it.id == jobId }
             selectedJob.value = updatedJob
         }
     }
+
+    /** PAY-004: what the server said about the last advance decision, in the server's own words. */
+    val materialAdvanceMessage = androidx.compose.runtime.mutableStateOf<String?>(null)
 
     /** R02-P2-02: one SOS dispatch at a time; repeated taps are ignored, not queued. */
     private var sosDispatchInFlight = false

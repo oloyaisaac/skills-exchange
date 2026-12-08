@@ -11,6 +11,7 @@ import com.example.data.remote.DoorstepPinRules
 import com.example.data.remote.ConsentVersions
 import com.example.data.remote.FirebaseService
 import com.example.data.remote.GuarantorSubmissionOutcome
+import com.example.data.remote.MaterialAdvanceResult
 import com.example.data.remote.RatingSubmissionOutcome
 import com.example.data.remote.ReportCategories
 import com.example.data.remote.ReportResolutionOutcome
@@ -1010,26 +1011,129 @@ class SkillsExchangeRepository(
         )
     }
 
-    suspend fun respondToMaterialAdvance(jobId: String, approve: Boolean) {
-        val status = if (approve) "DISBURSED" else "REJECTED"
-        db.jobPostDao().updateMaterialAdvance(
-            jobId = jobId,
-            requested = false,
-            amount = 0.0,
-            status = status,
-            receiptUrl = if (approve) "img_receipt_hardware_store" else ""
-        )
-        db.chatMessageDao().insertMessage(
-            ChatMessageEntity(
-                id = newChatMessageId(),
+    /**
+     * PAY-004: the resident's decision on a 50% materials advance.
+     *
+     * DECLINING is local: it moves the job's own flag and tells the worker. APPROVING is not a local
+     * decision at all -- it spends money -- so it is delegated to the server and this method never
+     * writes "DISBURSED" itself.
+     *
+     * What this replaced: the approval branch wrote `status = "DISBURSED"`, `amount = 0.0` and a
+     * hard-coded receipt id `"img_receipt_hardware_store"` straight into Room, then posted a chat line
+     * saying the money had reached the worker's MoMo wallet. No payout call was made. The sheet renders
+     * "✅ 50% Advance Disbursed (UGX 0). Receipt upload verified." from exactly that flag, and the
+     * server callable that does pay -- `createMoMoMaterialAdvance` -- had no client caller anywhere.
+     * A worker could see a disbursement that never happened, with a fabricated receipt, at zero
+     * shillings.
+     *
+     * Returns the server's verdict so the caller can say what actually happened instead of assuming
+     * the happy path.
+     */
+    suspend fun respondToMaterialAdvance(jobId: String, approve: Boolean): MaterialAdvanceResult {
+        if (!approve) {
+            db.jobPostDao().updateMaterialAdvance(
                 jobId = jobId,
-                senderName = "MoMo Vault",
-                isFromUser = false,
-                message = if (approve) "💸 50% Material Advance Disbursed from Escrow to Worker MoMo Wallet. Hardware store receipt photo pending." else "❌ Material Advance Request declined by resident.",
-                timestampText = "Just now",
-                isSystemNotification = true
+                requested = false,
+                amount = 0.0,
+                status = "REJECTED",
+                receiptUrl = ""
             )
-        )
+            db.chatMessageDao().insertMessage(
+                ChatMessageEntity(
+                    id = newChatMessageId(),
+                    jobId = jobId,
+                    senderName = "MoMo Vault",
+                    isFromUser = false,
+                    message = "❌ Material Advance Request declined by resident.",
+                    timestampText = "Just now",
+                    isSystemNotification = true
+                )
+            )
+            return MaterialAdvanceResult.Failed("The resident declined the advance.")
+        }
+
+        val outcome = firebaseService.createMaterialAdvance(jobId)
+        when (outcome) {
+            is MaterialAdvanceResult.Disbursed -> {
+                // The amount comes from the SERVER, never from the local materials subtotal: the server
+                // computes it against the job's own budget and is the only side that knows what it paid.
+                db.jobPostDao().updateMaterialAdvance(
+                    jobId = jobId,
+                    requested = false,
+                    amount = outcome.amountUgx,
+                    status = "DISBURSED",
+                    // No receipt is invented. A real receipt URL is uploaded later by the worker; an
+                    // empty string means "not provided yet", which is the truth.
+                    receiptUrl = ""
+                )
+                db.chatMessageDao().insertMessage(
+                    ChatMessageEntity(
+                        id = newChatMessageId(),
+                        jobId = jobId,
+                        senderName = "MoMo Vault",
+                        isFromUser = false,
+                        message = "💸 50% Material Advance Disbursed from Escrow to Worker MoMo Wallet. Hardware store receipt photo pending.",
+                        timestampText = "Just now",
+                        isSystemNotification = true
+                    )
+                )
+            }
+            is MaterialAdvanceResult.Pending -> {
+                // The server has INITIATED a payout; the wallet has not settled. This is the normal
+                // success path of `createMoMoMaterialAdvance`, which records the advance as PENDING and
+                // sends the worker a receipt-upload task. The local status therefore stays REQUESTED --
+                // writing DISBURSED here would be the same lie this fix is removing, one step later.
+                db.jobPostDao().updateMaterialAdvance(
+                    jobId = jobId,
+                    requested = true,
+                    amount = outcome.amountUgx,
+                    status = "REQUESTED",
+                    receiptUrl = ""
+                )
+                // Bound to a local first: this is the SERVER's sentence for a person, not an exception
+                // message, but `check_crash_reporting_scrub` treats any `<x>.message` interpolation
+                // inside a Log window as an unscrubbed throwable. Keeping the field name out of the
+                // template avoids training the reader to ignore that guard's output.
+                val pendingNotice = outcome.message
+                db.chatMessageDao().insertMessage(
+                    ChatMessageEntity(
+                        id = newChatMessageId(),
+                        jobId = jobId,
+                        senderName = "MoMo Vault",
+                        isFromUser = false,
+                        message = "💸 $pendingNotice",
+                        timestampText = "Just now",
+                        isSystemNotification = true
+                    )
+                )
+            }
+            is MaterialAdvanceResult.Failed -> {
+                // Nothing moved. The request is left OPEN and retryable -- deliberately NOT written as
+                // "REJECTED", which would mean the resident refused and would erase the worker's
+                // request because a network call failed. The first version of this branch did exactly
+                // that while its own comment claimed the opposite; a transient error is not a decision.
+                db.jobPostDao().updateMaterialAdvance(
+                    jobId = jobId,
+                    requested = true,
+                    amount = 0.0,
+                    status = "REQUESTED",
+                    receiptUrl = ""
+                )
+                val failureNotice = outcome.message
+                db.chatMessageDao().insertMessage(
+                    ChatMessageEntity(
+                        id = newChatMessageId(),
+                        jobId = jobId,
+                        senderName = "MoMo Vault",
+                        isFromUser = false,
+                        message = "⚠️ Material Advance not sent. $failureNotice",
+                        timestampText = "Just now",
+                        isSystemNotification = true
+                    )
+                )
+            }
+        }
+        return outcome
     }
 
     suspend fun updatePaymentChannel(jobId: String, channel: String, phone: String) {
@@ -2421,11 +2525,16 @@ class SkillsExchangeRepository(
         )
     }
 
-    suspend fun approveMaterialAdvance(jobId: String, materialsSubtotal: Double): Double {
-        val advanceAmount = (materialsSubtotal * 0.5).coerceAtMost(materialsSubtotal)
-        db.jobPostDao().updateMaterialAdvance(jobId, true, advanceAmount, "DISBURSED", "")
-        return advanceAmount
-    }
+    // PAY-004: `approveMaterialAdvance` was REMOVED here, deliberately, and its absence is the fix.
+    //
+    // It computed `materialsSubtotal * 0.5` on the device, wrote `materialAdvanceStatus = "DISBURSED"`
+    // to Room and returned the figure -- so any future caller would have inherited a function that
+    // marks money as sent without sending any. It had zero callers when it was found, which is the
+    // only reason it had never paid a worker who was not paid.
+    //
+    // The advance is a real MoMo payout and only the server can perform it. Use
+    // `respondToMaterialAdvance(jobId, approve = true)`, which calls `createMoMoMaterialAdvance` and
+    // reports what the server actually did. Do not re-add a local "approve" that writes DISBURSED.
 
     suspend fun triggerEmergencySos(jobId: String, latitude: Double, longitude: Double, district: String): SosRaiseResult {
         val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)

@@ -252,6 +252,21 @@ object CallableContracts {
             name = "getDisputesQueue",
             optional = mapOf("status" to CallableValueType.STRING)
         ),
+        // PAY-004: the 50% parts advance is a REAL payout (`createMoMoMaterialAdvance` issues it
+        // through the PAY-003 trust boundary), and until this entry existed the client could not call
+        // it at all -- `payload()` throws for an unregistered name, and nothing called it. The resident
+        // approval instead wrote "DISBURSED" into Room, so the sheet told the worker their money had
+        // been sent when no payout had been made.
+        //
+        // The caller supplies ONLY the job id. R08-P2-03: the materials budget, the worker and the
+        // payout number are all read server-side from the job and user documents, so a tampered client
+        // cannot choose the amount or the recipient. `provider` is the wallet channel label, not a
+        // number.
+        CallableContract(
+            name = "createMoMoMaterialAdvance",
+            required = mapOf("jobId" to CallableValueType.STRING),
+            optional = mapOf("provider" to CallableValueType.STRING)
+        ),
         CallableContract(
             name = "resolveDispute",
             required = mapOf(

@@ -759,6 +759,9 @@ fun MainScreen(
             onRespondMaterialAdvance = { approve ->
                 viewModel.respondToMaterialAdvance(liveJob.id, approve)
             },
+            // PAY-004: the approval pays real money, so the server's answer is shown where the
+            // decision was made -- whether it failed or merely initiated a pending payout.
+            materialAdvanceMessage = viewModel.materialAdvanceMessage.value,
             onTriggerSosAlert = {
                 viewModel.triggerSosAlert(liveJob.id)
             },
