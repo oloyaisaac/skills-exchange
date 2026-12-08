@@ -113,9 +113,9 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-12-03 (No
 
 **A is the gate**, and it describes the pure cores, not the backend. It measures 51 of the 55 compiled
 <<<<<<< Updated upstream
-modules. `lib/index.js` is **not** among them: it is 7,128 of 19,712 compiled lines (**36.2 %** of the
+modules. `lib/index.js` is **not** among them: it is 7,272 of 20,065 compiled lines (**36.2 %** of the
 =======
-modules. `lib/index.js` is **not** among them: it is 7,223 of 19,929 compiled lines (**36.2 %** of the
+modules. `lib/index.js` is **not** among them: it is 7,272 of 20,065 compiled lines (**36.2 %** of the
 >>>>>>> Stashed changes
 artifact), it is loaded only by the callable and emulator suites, and on its own it sits at
 **23.37 % lines**. (A line here is a run of characters ended by `\n` plus any final unterminated run —
@@ -194,9 +194,9 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 <<<<<<< Updated upstream
-2. **`lib/index.js` is the largest unmeasured surface.** It is 7,128 of 19,712 compiled lines (36.2 %) and sits at 23.37 % lines, which is why the whole-codebase figure is 71.43 % against a
+2. **`lib/index.js` is the largest unmeasured surface.** It is 7,272 of 20,065 compiled lines (36.2 %) and sits at 23.37 % lines, which is why the whole-codebase figure is 71.43 % against a
 =======
-2. **`lib/index.js` is the largest unmeasured surface.** It is 7,223 of 19,929 compiled lines (36.2 %) and sits at 23.37 % lines, which is why the whole-codebase figure is 71.43 % against a
+2. **`lib/index.js` is the largest unmeasured surface.** It is 7,272 of 20,065 compiled lines (36.2 %) and sits at 23.37 % lines, which is why the whole-codebase figure is 71.43 % against a
 >>>>>>> Stashed changes
    96.99 % pure-core gate. The 98 handler tests exercise the safety and money callables; the rest of
    the entrypoint (≈30 callables) is not executed by any automated test. The pure decisions behind
