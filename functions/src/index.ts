@@ -38,6 +38,30 @@ const geminiApiKey = defineSecret("GEMINI_API_KEY");
  * The webhook signing secret is separate from the API pair on purpose — it authenticates *inbound*
  * traffic, and rotating it must not require rotating outbound credentials.
  */
+// ---------------------------------------------------------------------------------------------
+// WHERE THESE VALUES LIVE (read this before looking for a config file)
+//
+// `defineSecret` is a REFERENCE, not a value. There is no file in this repository, and none that
+// should be created, holding the real UGATEXT_CLIENT_SECRET. The values live in Google Secret Manager
+// under these exact names, and are injected into the process only while a function runs.
+//
+//   firebase functions:secrets:set UGATEXT_CLIENT_ID        # prompts; overwrite by re-running
+//   firebase functions:secrets:set UGATEXT_CLIENT_SECRET
+//   firebase functions:secrets:set UGATEXT_WEBHOOK_SECRET
+//
+// Only those three. `OPPORTUNITY_REF_SECRET` is read from `process.env` and is NOT declared with
+// `defineSecret`, so `functions:secrets:set` on it would create an entry nothing mounts. Deep-link
+// signing falls back to UGATEXT_WEBHOOK_SECRET, which both the issuing and the verifying function
+// now mount -- see docs/ops/UGATEXT_CREDENTIALS.md.
+//
+// Console view: Cloud Console -> Security -> Secret Manager -> project skills-exchange-f9189.
+//
+// Do NOT put these in `.env` / `.env.example` at the repository root: in this project those files feed
+// the Secrets Gradle Plugin, which compiles their contents into the Android APK. A server credential
+// there is a published credential.
+//
+// Full runbook, including the revoke-and-reissue procedure: docs/ops/UGATEXT_CREDENTIALS.md
+// ---------------------------------------------------------------------------------------------
 const ugatextClientId = defineSecret("UGATEXT_CLIENT_ID");
 const ugatextClientSecret = defineSecret("UGATEXT_CLIENT_SECRET");
 const ugatextWebhookSecret = defineSecret("UGATEXT_WEBHOOK_SECRET");
@@ -283,6 +307,7 @@ import {
   type SmsErrorKind,
   SmsProviderError,
   normaliseUgandanMsisdn,
+  isBatchFatal,
 } from "./messaging/smsProvider";
 import {
   type ModernOutcome,
@@ -304,6 +329,7 @@ import {
   buildOpportunitySms,
   decideChannel,
   jobStopReason,
+  jobAlertMessageId,
 } from "./messaging/notificationPolicy";
 import { costLimitsFromEnv } from "./messaging/deliveryTracking";
 import { canContact, incrementMonthSpend, readDeliveryFunnel, sendOne } from "./messaging/service";
@@ -327,6 +353,8 @@ import {
   indexProviderMessage,
   readSpend,
   readWalletHealth,
+  balanceAlertDecision,
+  balanceAlertId,
   webhookDedupeKey,
   dayKey,
 } from "./messaging/service";
@@ -5577,7 +5605,24 @@ export const ugatextWebhook = functions.runWith({ secrets: UGATEXT_WEBHOOK_SECRE
         eventKey: webhookDedupeKey(observation),
         now: Date.now(),
       });
-      res.status(200).json({ received: true, applied: result.applied, duplicate: result.duplicate });
+
+      // The receipt overtook our own bookkeeping. Answer 503 so the provider retries: the index row is
+      // about to exist, and answering 200 here would drop the only evidence that this message reached a
+      // handset. The window is milliseconds, so one retry is normally enough -- and if it is not, the
+      // status sweep still has the message and will resolve it by polling.
+      if (result.notYetIndexed) {
+        console.warn("UgaText webhook arrived before the message was indexed; asking for a retry", {
+          providerMessageId: observation.providerMessageId,
+        });
+        res.status(503).json({ error: "Not indexed yet", retry: true });
+        return;
+      }
+
+      res.status(200).json({
+        received: true,
+        applied: result.applied,
+        ...(observation.eventId ? { duplicate: result.duplicate } : {}),
+      });
     } catch (error: any) {
       // A database failure is genuinely transient; a 500 makes the provider retry, which is right.
       console.error("UgaText webhook processing failed", { message: error?.message });
@@ -5699,6 +5744,67 @@ export const ugatextInbound = functions.runWith({ secrets: UGATEXT_WEBHOOK_SECRE
  * the rest. A message older than the staleness window is marked `unknown` rather than left pending
  * forever, because "we do not know" is a fact and "queued" is a lie after 24 hours.
  */
+/**
+ * MSG-012: the wallet monitor.
+ *
+ * `walletHealth` graded the balance and the admin overview displayed it, but nothing ever *told*
+ * anyone. A grade that is only visible to somebody who happens to open a screen is not a monitor, and
+ * the failure it fails to prevent is the quiet one: the wallet runs dry overnight and every job alert
+ * that night fails with `COST_REFUSED` instead of reaching a worker.
+ *
+ * Runs every 30 minutes because the balance moves slowly and an alert storm is worse than a delay. The
+ * decision of whether to alert -- and whether this is news -- lives in the pure
+ * `balanceAlertDecision`, so the quiet-by-design parts (never alert on `unknown`, never re-alert an
+ * unchanged level) are unit-tested rather than argued about.
+ *
+ * The alert is a document in `sms_admin_alerts`, keyed by day and level so a crashing function or a
+ * flapping provider cannot write the same alert a hundred times; the admin overview reads that
+ * collection.
+ */
+export const monitorSmsWallet = functions.runWith(callable({ timeoutSeconds: 60, secrets: UGATEXT_SECRETS }))
+  .pubsub.schedule("every 30 minutes")
+  .onRun(async () => {
+    const provider = ugatextProviderFromSecrets();
+    if (!provider) {
+      console.info("SMS wallet monitor skipped: UgaText not configured");
+      return null;
+    }
+
+    const store = firestoreStore(db as any);
+    const now = Date.now();
+    const wallet = await readWalletHealth(provider, process.env as Record<string, string | undefined>);
+
+    const previous = (await store.get("sms_admin_alerts/latest_wallet_level")) as
+      | { level?: "ok" | "low" | "critical" | "unknown" }
+      | null;
+    const decision = balanceAlertDecision(wallet.level, previous?.level, wallet.estimatedMessages);
+
+    // The level is recorded whether or not it alerted, so the next run compares against reality rather
+    // than against the last thing it said out loud.
+    await store.set("sms_admin_alerts/latest_wallet_level", { level: wallet.level, checkedAt: now }, true);
+
+    if (!decision.alert) return null;
+
+    await store.set(
+      `sms_admin_alerts/${balanceAlertId(decision.severity === "critical" ? "critical" : wallet.level === "ok" ? "ok" : "low", now)}`,
+      {
+        kind: "wallet_balance",
+        severity: decision.severity,
+        title: decision.title,
+        body: decision.body,
+        level: wallet.level,
+        estimatedMessages: wallet.estimatedMessages,
+        ...(wallet.balance !== undefined ? { balance: wallet.balance } : {}),
+        createdAt: now,
+        acknowledgedAt: null,
+      },
+      true
+    );
+
+    console.warn("SMS wallet alert", { level: wallet.level, severity: decision.severity });
+    return null;
+  });
+
 export const sweepSmsStatus = functions.runWith(callable({ timeoutSeconds: 120, secrets: UGATEXT_SECRETS }))
   .pubsub.schedule("every 5 minutes")
   .onRun(async () => {
@@ -5911,7 +6017,14 @@ export const sendPendingSms = functions
         }
       } else {
         dropped += 1;
-        if (outcome.errorKind === "AUTH" || outcome.errorKind === "BALANCE") {
+        // MSG-014: the same hand-written subset that was wrong in the job-alert loop. This one is
+        // worse in consequence: the pending sweep runs on a deadline, so an unapproved sender or an
+        // unconfigured provider burned the whole window retrying the same doomed call instead of
+        // stopping and letting the next run try.
+        if (
+          outcome.errorKind === "COST_REFUSED" ||
+          (outcome.errorKind && isBatchFatal(outcome.errorKind as SmsErrorKind))
+        ) {
           // Every remaining send would fail identically; stop rather than spending the deadline.
           console.error("Pending SMS halted on a batch-fatal error", { kind: outcome.errorKind });
           break;
@@ -5963,7 +6076,13 @@ async function workerAcknowledged(jobId: string, attemptNumber: number, uid: str
  * about a job and finds it gone needs different words from one who used a link that was never theirs,
  * and a support agent needs to tell them apart from the response alone.
  */
-export const resolveOpportunityLink = functions.runWith(providerCallable({ secrets: UGATEXT_SECRETS }))
+// The resolver verifies with `OPPORTUNITY_REF_SECRET`, falling back to `UGATEXT_WEBHOOK_SECRET` -- and
+// that fallback secret was NOT mounted here. Without it the resolver read an empty string, and
+// `resolveReference` rejects an empty secret as "invalid", so every link this deployment issued would
+// have been refused. Mounting exactly what is read, including the fallback.
+export const resolveOpportunityLink = functions.runWith(
+  providerCallable({ secrets: [...UGATEXT_SECRETS, ugatextWebhookSecret] })
+)
   .https.onCall(async (data, context) => {
     if (!context.auth) {
       throw new functions.https.HttpsError(
@@ -6057,7 +6176,6 @@ export const resolveOpportunityLink = functions.runWith(providerCallable({ secre
   });
 
 /**
- * Admin monitoring view./**
  * Admin monitoring view.
  *
  * Restricted to admins by `checkAdminCaller`, which every other privileged callable uses — the brief
@@ -6085,9 +6203,41 @@ export const getSmsMessagingOverview = functions.runWith(providerCallable({ secr
     // buckets is the view that reports a healthy platform during an outage.
     const funnel = await readDeliveryFunnel({ store, limit: 200 });
 
+    // MSG-012: the alerts the monitor wrote, so "low balance" is visible where an operator already
+    // looks rather than only in a log they do not read. Unacknowledged first, because an acknowledged
+    // alert is history and an unacknowledged one is a task.
+    let alerts: Array<Record<string, unknown>> = [];
+    try {
+      // `latest_wallet_level` shares the collection but is a cursor, not an alert: it has no
+      // `createdAt`, and mixing it into a `createdAt`-ordered read would let it consume a slot in a
+      // bounded result. Filtered in the QUERY rather than afterwards, because ordering by `createdAt`
+      // and then dropping rows in JS answers "the 10 newest alerts" with "the 10 newest documents,
+      // minus however many cursors happened to be in that window" -- an arbitrary answer to a question
+      // an operator is relying on.
+      const snapshot = await db
+        .collection("sms_admin_alerts")
+        .where("kind", "==", "wallet_balance")
+        .orderBy("createdAt", "desc")
+        .limit(10)
+        .get();
+      alerts = snapshot.docs
+        .map((doc) => ({ id: doc.id, ...(doc.data() as Record<string, unknown>) }) as Record<string, unknown>)
+        .sort((a, b) => {
+          const acked = (row: Record<string, unknown>) => (row.acknowledgedAt ? 1 : 0);
+          return acked(a) - acked(b) || Number(b.createdAt ?? 0) - Number(a.createdAt ?? 0);
+        });
+    } catch (error) {
+      // A missing index on a fresh deployment must not take the monitoring view down with it. The
+      // composite index (kind ASC, createdAt DESC) is declared in `firestore.indexes.json`; if it has
+      // not been deployed yet, Firestore rejects the query with FAILED_PRECONDITION and the rest of the
+      // overview is still worth returning.
+      console.warn("SMS alerts unavailable", scrubForLog((error as Error).message));
+    }
+
     return {
       configured: Boolean(provider),
       wallet,
+      alerts,
       monthSpendUgx: spend.monthSpendUgx,
       todayMessages: spend.todayCount,
       todayDelivered: Number(today?.delivered ?? 0),
@@ -7927,7 +8077,7 @@ async function sendJobAlertFallbackSms(input: {
   let queued = 0;
 
   for (const uid of input.candidateUids) {
-    const messageId = `jobalert_${input.jobId}_${uid}_${input.attemptNumber}`;
+    const messageId = jobAlertMessageId(input.jobId, uid, input.attemptNumber);
 
     // A message already attempted for this exact stage is never attempted twice, on either channel.
     const existing = await store.get(`sms_messages/${messageId}`);
@@ -8053,9 +8203,20 @@ async function sendJobAlertFallbackSms(input: {
       }
     } else {
       refused += 1;
-      if (outcome.errorKind && (outcome.errorKind === "AUTH" || outcome.errorKind === "BALANCE")) {
-        // Credentials or credit: every further message in this loop would fail the same way, so stop
-        // rather than making twenty-five pointless API calls.
+      // MSG-014: ask the predicate that owns this decision, do not restate it here.
+      //
+      // This used to be `AUTH || BALANCE`, a hand-written subset of `BATCH_FATAL_ERRORS`. That set also
+      // contains `INVALID_SENDER` and `NOT_CONFIGURED`, so an unapproved sender ID -- where every
+      // message in the batch fails identically -- still made one API call per candidate. The comment
+      // below has always promised "stop rather than making twenty-five pointless API calls"; the code
+      // only kept that promise for two of the four kinds. `isBatchFatal` was exported and unit-tested
+      // the whole time, with no caller.
+      // `isBatchFatal` takes a provider kind. The two local refusals are answered here, on their own
+      // merits: `COST_REFUSED` means the budget is spent, so nothing later in this batch can succeed
+      // either; `UNSAFE_CONTENT` is about one message's text and the next candidate is unaffected.
+      if (outcome.errorKind === "COST_REFUSED" || (outcome.errorKind && isBatchFatal(outcome.errorKind as SmsErrorKind))) {
+        // Credentials, credit, an unapproved sender or a missing configuration: every further message
+        // in this loop would fail the same way, so stop.
         console.error("Job alert SMS halted on a batch-fatal error", {
           jobId: input.jobId,
           kind: outcome.errorKind,
@@ -8219,7 +8380,12 @@ function dispatchConfigFromEnv(): DispatchConfig {
  * partial sweep is visible rather than looking like a quiet minute.
  */
 export const sweepDispatchWindows = functions
-  .runWith(callable({ timeoutSeconds: 300 }))
+  // MSG-017: this tick is the ONLY caller of `dispatchPorts()`, whose `notifyCandidates` sends the SMS
+  // fallback. It mounted no secrets, so `ugatextProviderFromSecrets()` returned null on every run,
+  // `sendJobAlertFallbackSms` logged "UgaText not configured" and returned -- so the SMS fallback could
+  // never fire in production no matter how carefully the credentials were set. A provider that is
+  // configured everywhere except the one function that uses it looks exactly like a provider that works.
+  .runWith(callable({ timeoutSeconds: 300, secrets: [...UGATEXT_SECRETS, ugatextWebhookSecret] }))
   .pubsub.schedule("every 1 minutes")
   .onRun(async () => {
     const now = Date.now();
