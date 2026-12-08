@@ -2349,7 +2349,11 @@ class FirebaseService(private val context: Context? = null) {
             MaterialAdvanceResult.Pending(
                 amountUgx = amount,
                 message = message
-                    ?: "Material advance of UGX $amount is pending. Upload the hardware receipt within 60 minutes to release the funds."
+                    // No receipt deadline: the capture step does not exist yet (see the server's
+                    // own note). A fallback that invents a 60-minute countdown on an upload the
+                    // worker cannot perform is the same class of defect as the fabricated
+                    // "receipt upload verified" line this whole fix removed.
+                    ?: "Material advance of UGX $amount is pending."
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled

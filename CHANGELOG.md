@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-11-24 (third pass) — the materials advance has no settlement path, and four places promised a receipt upload that does not exist
+
+PAY-004 stopped the client from *fabricating* a disbursement. Nothing can produce a real one either:
+`materialAdvances/{jobId}` is written in exactly one place and read in none, so the document is
+permanently `PENDING`. There is no receipt writer, no capture UI, no storage rule, and no settlement
+callable — and `requireOutboundPayoutsEnabled()` throws before the payout is even initiated
+(`OUTBOUND_PAYOUTS_ENABLED = false`).
+
+Meanwhile four user-facing strings told the worker a receipt upload was mandatory within 60 minutes:
+
+| Location | Now |
+|---|---|
+| `EscrowAndProofSheet` "Receipt upload required in 60m" | "Awaiting the payout service." |
+| `index.ts` notification "upload the hardware receipt within 60 minutes" | "has been initiated and is pending." |
+| `index.ts` callable response "Upload the hardware receipt within 60 minutes to release the funds." | "is pending." |
+| Repository chat line "Mandatory receipt photo upload required within 60 mins." | no deadline claimed |
+| `FirebaseService` fallback, same instruction | "is pending." |
+
+This is the same defect class as PAY-004: the system instructed a worker to perform an action it had no
+way to accept, immediately after telling them money was moving. A deadline on an impossible action is not
+neutral — it turns "nothing has happened yet" into "you are now late".
+
+`MaterialAdvanceResult.Disbursed` remains unreachable, which is the honest state. It becomes reachable
+only when a settlement callable moves `PENDING` to `DISBURSED` from the provider's verdict.
+
 ## 2026-11-24 (second pass) — 17 server modules can never run, and a cancel dialog that claimed a server check
 
 Import- graph scanning of `functions/src` found **17 modules that nothing imports**. There are no dynamic
