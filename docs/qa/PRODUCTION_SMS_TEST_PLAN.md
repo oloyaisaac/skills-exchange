@@ -46,6 +46,12 @@ Skills Exchange: new Plumbing job near Kawempe. You may be considered. Open: htt
 - The reference is a real 16-character base64url value of the right shape. It is **not** indexed, so the
   link will refuse honestly rather than open a job that does not exist. That is the correct behaviour to
   observe on a real device.
+- **Re-verified 2026-11-24 against the merged code**, so these are measurements of what will actually be
+  sent rather than of an earlier draft:
+  `segmentsFor(body) -> 1`, `smsWordingViolations(body) -> []`, `[...body].length -> 123`, and a
+  GSM-7 ASCII check over every character. `buildReference("unit-test-secret","job_abc","uid_xyz",
+  "2026-11-24")` returns `JsMwNN7teltlAyu4` — 16 characters, base64url-safe, deterministic, and
+  different for a different uid — which is the shape this sample reference imitates.
 - No client name, address, landmark, phone number or National ID. The area is a district (`Kawempe`), as
   the brief requires.
 - Passes `smsWordingViolations` — the same guard the sender applies, so the test exercises the production

@@ -23,9 +23,11 @@ this sandbox (HTTP 000) — `fetch_page` is the only route.
 - OTP: UgaText Verify behind `UGATEXT_OTP_ENABLED`; `selectOtpProvider` returns `null` = stay on the
   current path, never "fail registration".
 - `index.ts`: `ugatextWebhook` (raw body preserved), `sweepSmsStatus` (marks unresolved `unknown` after
-  24 h), `getSmsMessagingOverview` (admin-gated), and `sendJobAlertFallbackSms` inside the existing
-  `notifyCandidates` seam so push is untouched and SMS is additive.
-- Firestore: 7 server-only collections, 10 executed rules tests, 1 new composite index.
+  24 h), `monitorSmsWallet` (every 30 min; alerts on low/critical balance, quiet on `unknown`),
+  `getSmsMessagingOverview` (admin-gated, returns wallet state, funnel and recent alerts), and
+  `sendJobAlertFallbackSms` inside the existing `notifyCandidates` seam so push is untouched and SMS is
+  additive.
+- Firestore: 8 server-only collections, 11 executed rules tests, 2 new composite indexes.
 
 **Found and fixed:** truncation used `…` (U+2026), absent from GSM 03.38 — one ellipsis flips the message
 to UCS-2 and **doubles the price**. Now ASCII `...` with a regression test.
@@ -52,10 +54,18 @@ guards **84/85** (`check_lint_report` needs a Gradle artifact); 146 new tests, a
 | MSG-005 | The delivery monitor was **structurally blind** — `todayDelivered` written by nothing | `addObservationToDay` folds transitions; `service.ts` has 15 tests |
 | MSG-007 | The SMS deep link **could not be opened** — the resolver demanded a `jobId` the link never carried | `opportunity_refs` index + client parser + intent filter |
 | MSG-008 | The refusal was **set and never displayed** | threaded to a card above the feed, both locales |
+| MSG-010 | The pending sweep **retried a message somebody had cancelled** | `isStillPending` re-read in the sweep |
+| MSG-011 | The webhook **consumed its own retries**: dedupe row written before the index lookup, so an early receipt was lost and answered 200 | resolve → apply → record; `503` when not yet indexed; index written inside `sendOne` |
+| MSG-012 | The wallet was **graded and never alerted** | pure `balanceAlertDecision` + 30-minute `monitorSmsWallet`; alerts surfaced in the admin overview |
+| MSG-013 | The PII/wording guard was **tested and never applied to a send** | wired into `sendOne` before the cost check; `UNSAFE_CONTENT` kind; body not persisted on refusal |
+| MSG-014 | The batch-stopping rule was **hand-copied into both send loops, missing 2 of 4 kinds** | both loops call `isBatchFatal`; `errorKind` typed; register entry so it cannot go uncalled |
+| MSG-015 | The module that **caps SMS spend was never imported**: no per-job worker ceiling, no response-rate gate | `maxWorkersPerJob` wired into `nextDispatchStep`; `shouldExpand` gates widening; worst case 90 workers → 40 |
+| MSG-016 | The suppression key was **spelled out twice**; the documented helper had no caller | `jobAlertMessageId` derives from `notificationKey`; one format, one owner |
+| MSG-017 | The SMS fallback's **only trigger mounted no secret**, so it could never fire; `resolveOpportunityLink` did not mount the secret it verifies with | both mount what they read; new `check_secret_mounting` guard |
 
-**Evidence:** tsc 0; pure-core **1188/1188**; callables **85/85**; rules **134 declared / 124 executed**;
-guards **84/85** (`check_lint_report` needs a Gradle artifact); A-gate **96.99 / 90.39 / 97.25**;
-compiled tree **7,121 of 19,705** (36.1 %).
+**Evidence:** tsc 0; pure-core **1198/1198**; callables **85/85**; rules **135 declared / 125 executed**;
+guards **83/84** (`check_lint_report` needs a Gradle artifact); A-gate **96.99 / 90.39 / 97.25**;
+compiled tree **7,223 of 19,889** (36.3 %).
 
 **Outstanding before production — all account-level, in order**
 
@@ -80,6 +90,59 @@ compiled tree **7,121 of 19,705** (36.1 %).
 **Blocked, with the exact reason:** steps 1–4 are account actions that cannot be performed from this
 environment, and step 7 requires human approval. Everything else that could be built and tested without
 them has been.
+
+### GAP-006 — no guard proves a tested helper is actually called
+
+Three defects in this migration had the **same** shape: a function that existed, passed its own unit
+tests, and was never wired into the path that needed it. MSG-002/004 (*documented, never called*),
+MSG-005 (*called, effect never written*), and **MSG-013** (`smsWordingViolations` tested, never applied
+to a send, so a PII-leaking template would have shipped green).
+
+The repository has 84 guards covering collection, counts, rules parity and doc freshness. **None of them
+asks "is this tested helper reachable from production?"** A guard that lists helpers whose only callers
+are their own tests would have caught all four defects before a reviewer did.
+
+**Open finding — orphaned helpers that are NOT defects.** The guard's register is curated, so a scan of
+everything was run once by hand to see what else is uncalled. Most of the 91 results are legitimate: pure
+libraries, public API surface, and helpers reached through modules the scanner cannot follow. Three in
+the messaging area were checked and **cleared**:
+
+- `buildClosedSms` — a "job is no longer available" SMS. Nothing sends it, and that is correct:
+  `opportunity.ts` already answers that case in-app, and the architecture doc states the brief's
+  requirement as cancellation *preventing* the queued SMS (implemented) rather than announcing it. This is
+  unused future work, not a missing feature.
+- `requireUgandanMsisdn` — a throwing wrapper around `normaliseUgandanMsisdn`, which is called in 14
+  places. The non-throwing form is what the send path wants: an unusable number is recorded as a data
+  problem, not thrown as an outage.
+- `assertSingleProvider`, `batchPolicyFromEnv`, `nextGroup`, `isTransient` — reachable-by-design or
+  superseded by an equivalent that is wired (`nextGroup`'s job is done inline by `dispatch.ts`).
+
+Recording these matters more than the fixes: a register that quietly grew to include every export would
+be wrong 91 times, and that is how a guard gets skipped.
+
+**CLOSED — `scripts/check_orphaned_exports.mjs`.** A curated register of 11 high-consequence helpers
+(the SMS wording guard, the opt-out rule, the cost refusal, the delivery-observation applier, the wallet
+monitor, the webhook signature verifier, the MSISDN normaliser and the response parser), each checked for
+at least one reference in production source, excluding comments and string literals so a mention in prose
+is not mistaken for a call.
+
+Curated rather than "scan every export" on purpose: a naive scan reports hundreds of legitimate hits
+(public API surface, type-only exports, cross-module consumers, test fixtures), and a guard that is wrong
+two hundred times is a guard people learn to skip.
+
+**Proven against the real defect, not just written.** Run against the pre-fix tree at `2064bc6` it flags
+exactly one orphan — `smsWordingViolations` — and no false positives on the nine correctly-wired
+helpers. That is the difference between a guard and a claim.
+
+Writing it found two bugs in the checker itself, both worth recording because they are the failure modes
+of this kind of tool:
+
+- it skipped the defining file, so a helper called ten lines below its own definition (`parseSendResponse`)
+  was reported as an orphan;
+- its string-literal regexes were unbounded across newlines, so one unbalanced quote deleted thousands of
+  lines of evidence and hid that same call.
+
+A guard that deletes its own evidence is worse than no guard. The `--selftest` covers both cases now.
 
 ## GAP-005 — Administrative audit logging fails safely (2026-11-24)
 
