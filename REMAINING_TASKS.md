@@ -774,6 +774,31 @@ function body, and the payout claims and asks in different files, so that pairin
 `check_payout_enablement.mjs`'s job. The refund switch had no guard at all until this round — it could
 have been flipped on with nothing watching.
 
+### 2c. The gap inside the fix: code that had never executed
+
+Three rounds of money-path work exposed a pattern worth naming, because it is the most useful thing
+this audit produced and it is not any single defect.
+
+The payout reservation was fixed, reviewed and green. It had never run. The function lived as a
+closure inside `buildPayoutDeps`, unreachable from a test, and the unit tests exercised a doubled
+`PayoutDeps` -- so the transaction, the `create()`, the compare-and-set and the pinning were all
+*described* by tests that could not possibly fail if they broke.
+
+The refund claim was worse. It sat behind `REFUNDS_ENABLED = false`, and every refund test exercises
+the disabled branch and stops at the gate. A double-refund defence written, reviewed, committed --
+and never executed once in the lifetime of the repository.
+
+Both are now extracted into `payoutReservation.ts` and `refundReservation.ts`, the same shape
+`collectionReservation.ts` already used, and both are executed against real Firestore with
+eight-way concurrency. The refund claim's four tests were its first execution ever. That is the
+distinction worth keeping: a test suite that pins counts and quotes guards tells you what has been
+*read*, not what has *run*.
+
+Two guards were also wrong in opposite directions and both were caught by trying to break them:
+`check_money_moves_are_claimed` failed on correct extracted code until taught to follow the helper,
+and `check_payout_enablement`'s refund detector did the same -- found only by flipping the switch on
+*correct* code and watching it complain. A guard that cries wolf on correct code gets switched off.
+
 ### 3. The honest summary
 
 The code side is in better shape than the numbers suggest and the product side is in worse shape than
