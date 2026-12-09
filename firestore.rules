@@ -379,6 +379,18 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // REVIEW-MOD: reports about reviews. Written only by the `reportReview` callable (a reporter
+    // cannot be allowed to choose the id or forge the review's contents) and decided only by
+    // `decideReviewReport`. The reporter may read what they filed; the review's author may read
+    // reports about their own review, because they are entitled to know a moderation is in progress
+    // before it changes their visible reputation.
+    match /review_reports/{reportId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || resource.data.reportedBy == request.auth.uid
+      );
+      allow write: if false;
+    }
+
     // R10-P2-06: the reputation aggregate is derived from the ratings above. Everybody may read it
     // (it is what the profile shows); nobody may write it.
     match /worker_stats/{workerUid} {

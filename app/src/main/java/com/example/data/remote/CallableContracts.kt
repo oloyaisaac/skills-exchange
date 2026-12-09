@@ -79,6 +79,24 @@ object CallableContracts {
             required = mapOf("audioBase64" to CallableValueType.STRING),
             optional = mapOf("mimeType" to CallableValueType.STRING)
         ),
+        // REVIEW-MOD: reviews are moderated on the server. Reporting is open to any signed-in user; the
+        // decision is admin-only and must come from somebody who is not a party to the job.
+        CallableContract(
+            name = "reportReview",
+            required = mapOf(
+                "reviewId" to CallableValueType.STRING,
+                "reason" to CallableValueType.STRING
+            ),
+            optional = mapOf("evidenceRef" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "decideReviewReport",
+            required = mapOf(
+                "reportId" to CallableValueType.STRING,
+                "outcome" to CallableValueType.STRING,
+                "rationale" to CallableValueType.STRING
+            )
+        ),
         // INCIDENT-01: a safety report is filed on the server, because the server is what applies the
         // severity policy and creates the account freeze the policy requires. `evidenceRefs` is a LIST
         // of storage references, not URLs: the callable never dereferences them.

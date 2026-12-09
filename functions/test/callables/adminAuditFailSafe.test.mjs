@@ -409,10 +409,13 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // NONE of them sits in a swallowing try/catch, which the loop below checks for every site it finds
   // wherever it now lives. Pinning the count still forces a re-read when a call site is ADDED (the thing
   // the line pin was for), without failing on unrelated insertions.
+  // 6 since REVIEW-MOD added `decideReviewReport`. Its record is written AFTER the mutation, which
+  // the ordering guard enforces, and it rethrows with "the decision stands" rather than returning
+  // success -- so it propagates like the other five.
   assert.equal(
     callLines.length,
-    5,
-    `expected 5 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+    6,
+    `expected 6 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 

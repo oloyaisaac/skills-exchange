@@ -2157,3 +2157,51 @@ test("an enforcement record is server-written and readable only by its target an
     })
   );
 });
+
+/**
+ * REVIEW-MOD: a review report is filed by the callable and read by its author or an admin.
+ *
+ * Reviews are readable by both parties to the job and the aggregate is readable by everyone, so a
+ * defamatory review is public the moment it is written. Before moderation was wired nothing could
+ * report one and nothing could hide one, which made the review permanent.
+ */
+test("a review report cannot be forged, and only its reporter or an admin may read it", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "review_reports", "rr_1"), {
+      reportId: "rr_1",
+      reviewId: "rating_1",
+      reportedBy: WORKER,
+      reason: "UNFAIR_OR_UNTRUE",
+      evidenceRef: "jobs/job_completed",
+      createdAt: 1_700_000_000_000,
+      status: "OPEN",
+    });
+  });
+
+  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "review_reports", "rr_1")));
+  await assertSucceeds(getDoc(doc(as(ADMIN, { admin: true }), "review_reports", "rr_1")));
+
+  // The review's author is not the reporter and is not told about reports by reading them here.
+  await assertFails(getDoc(doc(as(OWNER, freshAuth()), "review_reports", "rr_1")));
+  await assertFails(getDoc(doc(anon(), "review_reports", "rr_1")));
+
+  // A client cannot file one directly: the callable is what enforces the report window, the
+  // conflict-of-interest rule and the evidence requirement.
+  await assertFails(
+    setDoc(doc(as(WORKER, freshAuth()), "review_reports", "rr_forged"), {
+      reportId: "rr_forged",
+      reviewId: "rating_1",
+      reportedBy: WORKER,
+      reason: "SPAM_OR_ADVERTISING",
+      createdAt: 1,
+      status: "OPEN",
+    })
+  );
+  // Nor decide one: moderation is an admin action.
+  await assertFails(
+    updateDoc(doc(as(WORKER, freshAuth()), "review_reports", "rr_1"), { status: "UPHELD" })
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER, freshAuth()), "ratings", "rating_assert"), { visibility: "HIDDEN" })
+  );
+});

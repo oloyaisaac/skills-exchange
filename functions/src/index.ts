@@ -221,7 +221,7 @@ import {
   isDuplicateSos,
   planAdminSosTransition,
 } from "./sosAbuse";
-import { hasAdminClaim, buildAdminAuditRecord, evaluateAdminAccess } from "./admin";
+import { hasAdminClaim, buildAdminAuditRecord, evaluateAdminAccess, type AdminAuditAction } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
 import { isTokenRevoked, REVOKED_MESSAGE } from "./sessionRevocation";
 import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
@@ -312,6 +312,15 @@ import {
   type IncidentType,
 } from "./incidentReporting.js";
 import { buildEnforcement } from "./enforcement.js";
+import {
+  decideReviewReport as decideReport,
+  fileReviewReport,
+  recomputeAggregate,
+  type ReviewRecord,
+  type ReviewReport,
+  type ReviewReportReason,
+  type ModerationOutcome,
+} from "./reviewModeration.js";
 import {
   FRESH_AUTH_WINDOW_SECONDS,
   ASSIGNED_JOB_FIELD,
@@ -5114,6 +5123,227 @@ export const reportIncident = functions.runWith(callable()).https.onCall(async (
   };
 });
 
+/**
+ * REVIEW-MOD: report a review, and decide the report. The module had neither.
+ *
+ * `reviewModeration.ts` defines what a report is, which reasons may be decided without evidence,
+ * which assert a fact and need proof, and the conflict-of-interest rules that stop the party a review
+ * is ABOUT from moderating it. All of it was unreachable, so the shipped behaviour was:
+ *
+ *   - a review, once written by `submitRating`, could never be reported;
+ *   - nothing ever set a rating's `visibility`, so `HIDDEN` was a state no code could reach;
+ *   - `worker_stats` kept counting every review, so even a hypothetical hidden review would still
+ *     have moved the average the profile shows.
+ *
+ * The concrete harm: `submitRating` lets either party rate the other after a job. A worker who
+ * receives a defamatory review had no route to challenge it, and the review stayed on a public
+ * aggregate forever. That is the failure mode review moderation exists to prevent, and the policy for
+ * it was sitting in a file nobody imported.
+ *
+ * Reporting is open to any signed-in user -- the reviewed party and anyone who can see the review --
+ * because the module's own rule is that the author cannot report their own review. Deciding it is
+ * admin-only and must be somebody who is neither party.
+ */
+export const reportReview = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to report a review.");
+  }
+  const reviewId = typeof data?.reviewId === "string" ? data.reviewId.trim() : "";
+  const reason = String(data?.reason || "").trim() as ReviewReportReason;
+  if (!reviewId) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: reviewId.");
+  }
+
+  const reviewDoc = await db.collection("ratings").doc(reviewId).get();
+  if (!reviewDoc.exists) {
+    throw new functions.https.HttpsError("not-found", "That review does not exist.");
+  }
+  const rating = reviewDoc.data()!;
+  const review: ReviewRecord = {
+    reviewId,
+    jobId: String(rating.jobId || ""),
+    authorUid: String(rating.fromUid || ""),
+    subjectUid: String(rating.toUid || ""),
+    stars: Number(rating.stars || 0),
+    text: String(rating.review || ""),
+    createdAt: Number(rating.createdAt || 0),
+    // A rating written before moderation existed has no visibility field. Absent is treated as
+    // VISIBLE, which is what it has been in every profile everyone has seen; silently re-classifying
+    // existing reviews as hidden would change reputations retroactively, which is not this callable's
+    // decision to make.
+    visibility: rating.visibility === "HIDDEN" ? "HIDDEN" : "VISIBLE",
+  };
+
+  const reportId = db.collection("review_reports").doc().id;
+  let report: ReviewReport;
+  try {
+    report = fileReviewReport({
+      reportId,
+      review,
+      reportedBy: context.auth.uid,
+      reason,
+      evidenceRef: typeof data?.evidenceRef === "string" ? data.evidenceRef : undefined,
+      now: Date.now(),
+      reportWindowDays: REVIEW_REPORT_WINDOW_DAYS,
+    });
+  } catch (e: any) {
+    throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
+  }
+
+  await db.collection("review_reports").doc(reportId).set(report);
+  return {
+    success: true,
+    reportId,
+    message:
+      "Your report is recorded. A moderator who is not a party to this job will review it; a review is hidden only if the report is upheld.",
+  };
+});
+
+/** How long after publication a review may be reported. A business figure, stated once. */
+const REVIEW_REPORT_WINDOW_DAYS = 90;
+
+/**
+ * Decide a review report. Admin-only.
+ *
+ * The hard part is not the decision, it is making the decision BITE. Hiding a review has to change
+ * two things: the review's own visibility, and the subject's reputation aggregate. Writing only the
+ * first would leave a hidden review still counted in `worker_stats`, which is the number the profile
+ * actually shows -- so the moderation would look like it worked and change nothing a user can see.
+ */
+export const decideReviewReport = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!isAdmin(context)) {
+    throw new functions.https.HttpsError("permission-denied", "Admin access required to moderate reviews.");
+  }
+  const reportId = typeof data?.reportId === "string" ? data.reportId.trim() : "";
+  const outcome = String(data?.outcome || "").trim() as ModerationOutcome;
+  const rationale = String(data?.rationale || "");
+  if (!reportId || !outcome) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameters: reportId, outcome.");
+  }
+
+  const reportDoc = await db.collection("review_reports").doc(reportId).get();
+  if (!reportDoc.exists) {
+    throw new functions.https.HttpsError("not-found", "That report does not exist.");
+  }
+  const report = reportDoc.data() as ReviewReport;
+
+  const reviewDoc = await db.collection("ratings").doc(report.reviewId).get();
+  if (!reviewDoc.exists) {
+    // A review that no longer exists cannot be hidden or restored. Dismissing the report is the honest
+    // resolution; silently succeeding would mark a report upheld against nothing.
+    throw new functions.https.HttpsError("not-found", "The review this report is about no longer exists.");
+  }
+  const rating = reviewDoc.data()!;
+  const review: ReviewRecord = {
+    reviewId: report.reviewId,
+    jobId: String(rating.jobId || ""),
+    authorUid: String(rating.fromUid || ""),
+    subjectUid: String(rating.toUid || ""),
+    stars: Number(rating.stars || 0),
+    text: String(rating.review || ""),
+    createdAt: Number(rating.createdAt || 0),
+    visibility: rating.visibility === "HIDDEN" ? "HIDDEN" : "VISIBLE",
+  };
+
+  let decided;
+  try {
+    decided = decideReport({
+      report,
+      review,
+      outcome,
+      decidedBy: context.auth!.uid,
+      rationale,
+      now: Date.now(),
+    });
+  } catch (e: any) {
+    throw new functions.https.HttpsError("failed-precondition", String(e?.message || e));
+  }
+
+  // The aggregate must be recomputed from the reviews' visibility, not adjusted by arithmetic on the
+  // running total: hiding a review means "this star count no longer counts", and a subtraction on a
+  // counter that may have drifted is how a hidden review stays in the average.
+  const allReviews = await db.collection("ratings").where("toUid", "==", review.subjectUid).get();
+  const records: ReviewRecord[] = allReviews.docs.map((doc) => {
+    const r = doc.data();
+    const isThis = doc.id === review.reviewId;
+    return {
+      reviewId: doc.id,
+      jobId: String(r.jobId || ""),
+      authorUid: String(r.fromUid || ""),
+      subjectUid: String(r.toUid || ""),
+      stars: Number(r.stars || 0),
+      text: String(r.review || ""),
+      createdAt: Number(r.createdAt || 0),
+      visibility: isThis
+        ? decided.review.visibility
+        : r.visibility === "HIDDEN"
+          ? "HIDDEN"
+          : "VISIBLE",
+    };
+  });
+  const aggregate = recomputeAggregate(records, review.subjectUid, Date.now());
+
+  await db.runTransaction(async (tx) => {
+    tx.update(db.collection("review_reports").doc(reportId), {
+      status: decided.report.status,
+      decision: decided.report.decision,
+    });
+    tx.update(db.collection("ratings").doc(review.reviewId), {
+      visibility: decided.review.visibility,
+    });
+    // `recomputeAggregate` returns undefined when nothing is visible, which the client renders as
+    // "no rating yet" rather than 0 stars. A missing document would be read as no rating either, but
+    // an explicit zeroed record says "reviewed and none count", which is a different fact -- so the
+    // stats document is deleted rather than written as zeroes.
+    const statsRef = db.collection("worker_stats").doc(review.subjectUid);
+    if (aggregate) {
+      tx.set(
+        statsRef,
+        { count: aggregate.count, sum: aggregate.sum, average: aggregate.average, updatedAt: Date.now() },
+        { merge: true }
+      );
+    } else {
+      tx.delete(statsRef);
+    }
+  });
+
+  // GAP 5 / R31: the audit row is written AFTER the mutation, which is the ordering every audited
+  // callable in this file uses and the order the guard enforces. Recording first would let a failed
+  // write leave a trail claiming a moderation that never took effect.
+  //
+  // This one cannot compensate by undoing: hiding a review also recomputed an aggregate that may have
+  // been merged over, so there is nothing to restore atomically. It therefore fails loudly with the
+  // decision standing, the same shape `resolveDispute` uses for the same reason.
+  try {
+    await recordAdminDecision({
+      action: "REVIEW_MODERATION",
+      targetUid: review.subjectUid,
+      actor: context.auth?.uid,
+      reason: rationale,
+      before: { visibility: review.visibility, reportStatus: report.status },
+      after: { visibility: decided.review.visibility, reportStatus: decided.report.status, outcome },
+    });
+  } catch (e: any) {
+    throw new functions.https.HttpsError(
+      "internal",
+      `The review moderation was applied but could not be recorded against an administrator: ${e?.message || e}. ` +
+        "The decision stands; do not re-run it."
+    );
+  }
+
+  return {
+    success: true,
+    status: decided.report.status,
+    visibility: decided.review.visibility,
+    message:
+      outcome === "HIDE"
+        ? "The review is now hidden and no longer counts toward the rating."
+        : outcome === "RESTORE"
+          ? "The review is visible again and counts toward the rating."
+          : "The report was dismissed; the review is unchanged.",
+  };
+});
+
 /** R10-P2-07: the trust & safety numbers, computed from the records rather than asserted. */
 export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async (data, context) => {
   authorizeAdmin(context);
@@ -7546,7 +7776,12 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
    * message saying the decision stands. No path reports success when the record is missing.
    */
   function buildAdminDecisionRecord(input: {
-    action: Parameters<typeof buildAdminAuditRecord>[0]["action"];
+    // `Parameters<typeof buildAdminAuditRecord>[0]["action"]` is `unknown`: `AdminAuditInput.action`
+    // is declared `unknown` because the record builder validates it at runtime for callers that pass
+    // untyped data. Using it here meant the compiler could not see a misspelled or nonexistent action
+    // at a call site -- `action: "REVIEW_MODERATION"` type-checked fine while the list did not
+    // contain it, and would have thrown on every call at runtime. The union is the real contract.
+    action: AdminAuditAction;
     targetUid: string;
     actor: string | undefined;
     reason?: unknown;
@@ -7588,7 +7823,8 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
   }
 
   async function recordAdminDecision(input: {
-    action: Parameters<typeof buildAdminAuditRecord>[0]["action"];
+    // Same union as `buildAdminDecisionRecord`: `unknown` here let a nonexistent action type-check.
+    action: AdminAuditAction;
     targetUid: string;
     actor: string | undefined;
     reason?: unknown;

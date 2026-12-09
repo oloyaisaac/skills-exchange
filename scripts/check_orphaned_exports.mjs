@@ -370,7 +370,6 @@ const KNOWN_UNWIRED_MODULES = [
   "jobAgreement.ts",
   "locationPrivacy.ts",
   "reconciliation.ts",
-  "reviewModeration.ts",
   "workerDeductedQuote.ts",
 ];
 

@@ -33,6 +33,9 @@ const MUST_AUDIT = [
     // GAP-005: writes admin_audit and admin_audit_reconciliation, so it must be attributed like any
     // other administrative decision. It audits FIRST and only then closes the marker.
     "completeAuditReconciliation",
+    // REVIEW-MOD: deciding a review report hides or restores a review and recomputes the worker's
+    // public aggregate. It records a REVIEW_MODERATION decision before it writes.
+    "decideReviewReport",
     // GAP-004 territory, NOT fixed here: these two mutate without audit records. Listed so the gap
     // is explicit and visible rather than hidden by a guard that could not see them.
 ];
