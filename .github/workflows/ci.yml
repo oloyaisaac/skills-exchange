@@ -177,12 +177,22 @@ jobs:
       - run: npm install --no-save --no-audit --no-fund firebase-tools@13
       - name: Run callable handlers on the Firestore emulator
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          # NOT `set -e`: the diagnostics publish below only runs when this step fails, and it needs
+          # `handlers.log` to be complete. With `-e`, a non-zero exit from the pipeline aborted before
+          # anything was published and the failure was undiagnosable from the repository -- which is
+          # exactly what happened on 2026-11-24 (run 48257334380). The exit status is captured and
+          # re-raised at the end instead.
           npx firebase emulators:exec --config ../firebase.json --only firestore \
             --project demo-skills-exchange "npm run test:handlers" 2>&1 | tee "$RUNNER_TEMP/handlers.log"
-          grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/handlers.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          echo "emulator:exec exit status: $status"
+          grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/handlers.log" || true
+          # The pins still gate the step; they just no longer run before the log is published.
           # The step only passes when exactly the handler tests ran and none failed: an exact count
           # makes a suite that silently runs nothing a failure rather than a green check.
+          [ "$status" -eq 0 ] || exit "$status"
           grep -qx "# pass 106" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
