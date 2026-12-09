@@ -706,13 +706,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /** Complete login with phone-backed identity */
-    fun loginUserWithPhone(authoritativeUid: String, phoneNumber: String) {
-        isAuthenticated.value = true
-        currentUserPhone.value = phoneNumber
-        authState.value = AuthState.SignedIn
-        isOnboardingCompleted.value = false
-    }
-
     private var phoneNumberFromUi by mutableStateOf("")
     fun updatePhoneNumberFromUi(phone: String) {
         phoneNumberFromUi = phone
@@ -4071,28 +4064,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     // ==================== NOTIF-002: FCM Methods ====================
 
-    fun initFcm() {
-        com.example.data.remote.SkillsExchangeMessagingService.getToken { token ->
-            fcmToken.value = token
-            // R05-P2-02: hand the token to the backend; it is never logged.
-            if (token != null) com.example.data.remote.PushTokenRegistrar.registerInBackground(token, viewModelScope)
-        }
-    }
-
-    fun onFcmTokenRefreshed(token: String) {
-        fcmToken.value = token
-        // R05-P2-02: a refreshed token must reach the backend too, otherwise pushes stop silently.
-        com.example.data.remote.PushTokenRegistrar.registerInBackground(token, viewModelScope)
-        // AUTH-002: Persist FCM token
-        viewModelScope.launch {
-            sessionManager.saveFcmToken(token)
-        }
-    }
-
-    fun clearFcmToken() {
-        com.example.data.remote.SkillsExchangeMessagingService.deleteToken()
-        fcmToken.value = null
-    }
+    // DELETED: initFcm / onFcmTokenRefreshed / clearFcmToken.
+    //
+    // None had a caller, and keeping them was not neutral. Push registration already happens on
+    // every sign-in (`syncPushTopic` -> PushTokenRegistrar.registerCurrentToken), and a refreshed
+    // token is registered by `SkillsExchangeMessagingService.onNewToken`. A second, unreferenced
+    // implementation of the same three steps reads like the authority on push and is not: if it
+    // ever acquired a caller it would register tokens on a path that does not save them to the
+    // session, and a "clear" that only forgot the local value would leave the server still
+    // addressing a device that had opted out.
 
     // ==================== RATE-002/RATE-003: Rating Methods ====================
 

@@ -557,6 +557,12 @@ jobs:
       # fully tested, and had zero call sites. The same defect one layer up from GAP-006.
       - run: node scripts/check_contracts_are_called.mjs --selftest
       - run: node scripts/check_contracts_are_called.mjs
+      # The same question one layer up: is every public view-model function reachable from a
+      # composable? getUserRatings had a view-model entry and no screen, which is why the app renders
+      # no review at all. The register matches by shortest unambiguous name, so a false "reachable"
+      # here is impossible; a false "unreachable" is caught in review.
+      - run: node scripts/check_viewmodel_functions_are_called.mjs --selftest
+      - run: node scripts/check_viewmodel_functions_are_called.mjs
       # REM-056: localisation is half-done -- strings.xml and a Swahili locale exist, and 196
       # user-facing literals are still inline in Text(...). This is a ratchet, not a fix: the count
       # only goes down. Migrating 196 strings by hand across 23 composables cannot show its work in
