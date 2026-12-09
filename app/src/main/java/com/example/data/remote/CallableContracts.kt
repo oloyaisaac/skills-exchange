@@ -79,6 +79,14 @@ object CallableContracts {
             required = mapOf("audioBase64" to CallableValueType.STRING),
             optional = mapOf("mimeType" to CallableValueType.STRING)
         ),
+        // REM-027: cancellation is a server decision, so it goes through a typed contract like every
+        // other callable. The server refuses a caller who is neither the job's owner nor its assigned
+        // worker, and it refuses a second cancellation of the same job.
+        CallableContract(
+            name = "cancelJob",
+            required = mapOf("jobId" to CallableValueType.STRING),
+            optional = mapOf("reason" to CallableValueType.STRING)
+        ),
         CallableContract(
             name = "releaseEscrowToWorker",
             required = mapOf(

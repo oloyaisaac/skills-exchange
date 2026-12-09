@@ -88,22 +88,32 @@ export function check(repo = REPO) {
           `Without it the cancellation is device-local and the server keeps the money locked (REM-027).`
       );
     }
-    // (2) the local-only writer is not what does the work
-    if (/transitionJobStatus\s*\(/.test(body)) {
+    // (2) the local-only writer is not what does the work. Calling `transitionJobStatus` used to BE the
+    // whole function -- it writes the device Room row and never Firestore, which is the REM-027 defect.
+    // The distinction that matters is whether it is used to PERFORM the cancellation or merely to ask
+    // the local status machine a question, so the guard requires the network call to come first and the
+    // local write to happen only after the server agrees (checked below).
+    const netCall = body.indexOf("firebaseService.cancelJob(");
+    const localOnly = body.search(/^\s*return\s+transitionJobStatus\s*\(/m);
+    if (localOnly !== -1) {
       failures.push(
-        `${REPO_KT}: cancelJob calls transitionJobStatus(...), which writes only the device Room row ` +
-          `and never Firestore. That is the REM-027 defect itself.`
+        `${REPO_KT}: cancelJob\`return\`s transitionJobStatus(...), which writes only the device Room ` +
+          `row and never Firestore. That is the REM-027 defect itself.`
       );
+    }
+    if (netCall === -1) {
+      failures.push(`${REPO_KT}: cancelJob never calls firebaseService.cancelJob(...) -- it cannot be reaching the server.`);
     }
     // (3) a refused cancellation must not touch the local row
     const failReturn = body.indexOf("if (!outcome.ok)");
     const localWrite = body.indexOf("updateJobStatus(");
+    const net = body.indexOf("firebaseService.cancelJob(");
     if (failReturn === -1) {
       failures.push(`${REPO_KT}: cancelJob does not branch on the server's success flag.`);
-    } else if (localWrite !== -1 && localWrite < failReturn) {
+    } else if (localWrite !== -1 && (net === -1 || localWrite < net || localWrite < failReturn)) {
       failures.push(
-        `${REPO_KT}: cancelJob writes the local status BEFORE checking the server's answer, so a ` +
-          `refused cancellation would still look cancelled on the device.`
+        `${REPO_KT}: cancelJob writes the local status BEFORE the server agrees, so a refused ` +
+          `cancellation would still look cancelled on the device.`
       );
     }
   }
@@ -184,7 +194,38 @@ if (import.meta.url === `file://${process.argv[1]}` && process.argv.includes("--
     console.error(`selftest FAILED: the guard did not flag the original local-only cancelJob (${caught.length}/2 checks fired).`);
     process.exit(1);
   }
-  console.log(`check_cancel_reaches_server selftest: OK (the original defect trips both wiring checks)`);
+
+  // The second defect to prove: a cancelJob that DOES call the server but writes the local row first.
+  const tmp2 = path.join(REPO, ".selftest-cancel2");
+  fsx.mkdirSync(path.join(tmp2, "app/src/main/java/com/example/data/repository"), { recursive: true });
+  fsx.mkdirSync(path.join(tmp2, "app/src/main/java/com/example/data/remote"), { recursive: true });
+  fsx.mkdirSync(path.join(tmp2, "app/src/main/java/com/example/ui/viewmodel"), { recursive: true });
+  fsx.mkdirSync(path.join(tmp2, "functions/src"), { recursive: true });
+  fsx.writeFileSync(
+    path.join(tmp2, REPO_KT),
+    `class R {
+    suspend fun cancelJob(jobId: String, reason: String = ""): Boolean {
+        db.jobPostDao().updateJobStatus(jobId, "CANCELLED")
+        val outcome = firebaseService.cancelJob(jobId, reason)
+        if (!outcome.ok) return false
+        return true
+    }
+}`
+  );
+  fsx.writeFileSync(path.join(tmp2, SERVICE_KT), "class S { suspend fun cancelJob() = getHttpsCallable(\"cancelJob\").call() }");
+  fsx.writeFileSync(path.join(tmp2, VM_KT), "class V { fun c() = repository.lastCancellationMessage }");
+  fsx.writeFileSync(path.join(tmp2, SERVER_TS), "export const cancelJob = onCall(() => {});");
+  const writeFirst = check(tmp2);
+  fsx.rmSync(tmp2, { recursive: true, force: true });
+  if (!writeFirst.failures.some((f) => /BEFORE the server agrees/.test(f))) {
+    console.error("selftest FAILED: a cancelJob that writes the local row before the server agrees was not caught.");
+    process.exit(1);
+  }
+
+  console.log(
+    `check_cancel_reaches_server selftest: OK (the local-only defect trips both wiring checks; ` +
+      `writing before the server agrees is caught separately)`
+  );
   process.exit(0);
 }
 

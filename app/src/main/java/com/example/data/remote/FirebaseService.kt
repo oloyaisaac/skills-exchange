@@ -498,7 +498,7 @@ class FirebaseService(private val context: Context? = null) {
         return try {
             val result = functions
                 .getHttpsCallable("cancelJob")
-                .call(mapOf("jobId" to jobId, "reason" to reason))
+                .call(CallableContracts.payload("cancelJob", "jobId" to jobId, "reason" to reason))
                 .await()
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any> ?: emptyMap()
