@@ -118,6 +118,11 @@ interface JobPostDao {
      * display — but the value is no longer silently omitted: the caller must have resolved it or
      * decided there is none. The status is written through the canonical vocabulary so the stored
      * value is `ACCEPTED_FUNDED`, matching what the quote-acceptance path and the rules expect.
+     *
+     * UNCALLED as of this pass: it belonged to `hireProviderForJob`, the direct-hire path, and the UI
+     * only offers "Request Job" -- hiring happens by accepting a quote, which goes through
+     * `assignAcceptedQuoteWorker` (see N2). Kept as the documented shape of a direct hire so the
+     * difference between the two assignment paths is visible rather than remembered.
      */
     @Query("UPDATE job_posts SET assignedProviderId = :providerId, assignedProviderUid = :workerUid, assignedProviderName = :providerName, status = :status, escrowStatus = :escrowStatus WHERE id = :jobId")
     suspend fun assignProvider(
@@ -526,6 +531,19 @@ interface UserProfileDao {
     @Query("UPDATE user_profiles SET workerKycStatus = :status, updatedAtTimestamp = :timestamp WHERE id = :userId")
     suspend fun updateWorkerKycStatus(userId: String, status: String, timestamp: Long = System.currentTimeMillis())
 
+    /**
+     * Client-side write to `isWorkerActivated`. Deliberately UNCALLED since N6.
+     *
+     * Activation is a grant the server owns: `workers` may not write `isWorkerActivated` on their own
+     * `users/{uid}` document (firestore.rules pins it), and the only real grant is
+     * `setWorkerActivationStatus`, an admin callable. The previous caller (`repository.activateWorker`)
+     * let a worker flip their own flag locally after checking only local KYC and training rows, which
+     * unlocked the worker UI while the server refused every privileged action that followed -- a screen
+     * that says "activated" over an account that is not.
+     *
+     * It is kept, not deleted, as the documented shape of the write that must not exist. If this
+     * regains a caller, that caller is a privilege-escalation bug and should be reviewed as one.
+     */
     @Query("UPDATE user_profiles SET isWorkerActivated = :activated, updatedAtTimestamp = :timestamp WHERE id = :userId")
     suspend fun updateWorkerActivation(userId: String, activated: Boolean, timestamp: Long = System.currentTimeMillis())
 

@@ -909,77 +909,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun matchingStateFor(jobId: String): CustomerMatchingState? = matchingStates.value[jobId]
-
-    // ---- MATCH-011: opportunity screen ---------------------------------------------------------
-
-    /** The offer on screen, or null when the worker has none. */
-    val opportunity = MutableStateFlow<OpportunityState?>(null)
-
-    /**
-     * The offer's deadline, server-stamped. Kept here rather than inside `opportunity` because the
-     * countdown has to be re-derived as time passes, and a state object holding "seconds remaining"
-     * would go stale between recompositions.
-     */
-    private var opportunityDeadlineMs: Long? = null
-
-    /** True while a response is in flight, so the button cannot be double-tapped into two calls. */
-    val opportunityResponsePending = MutableStateFlow(false)
-
-    /** Why an SMS deep link produced no offer. Null when the last link resolved. */
-    val opportunityLinkMessage = MutableStateFlow<OpportunityLinkMessage?>(null)
-
-    /**
-     * Load the opportunity for a job, from the attempt document the push named.
-     *
-     * Returns quietly when there is no offer: an absent opportunity is a normal state (the worker has
-     * not been contacted, or already answered), not an error to show.
-     */
-    /**
-     * Resolve an SMS deep link into an opportunity.
-     *
-     * The SMS carries an opaque reference, not a job id, so this cannot reuse [loadOpportunity]: the
-     * job and the attempt number are the *server's* answer to "is this link yours", and asking the
-     * client to guess them would defeat the point of making the link opaque.
-     *
-     * A refusal is surfaced as [opportunityLinkMessage] rather than a cleared screen, because the three
-     * refusals mean different things to the worker: `not_eligible` means this message was not for you,
-     * `job_closed` means the job died, and an invalid reference means the link is old or mangled. Showing
-     * one generic "not found" would be technically true and useless.
-     */
-    fun openOpportunityLink(reference: String) {
-        viewModelScope.launch {
-            val resolved = firebaseService.resolveOpportunityLink(reference)
-            when {
-                resolved == null -> {
-                    opportunity.value = null
-                    opportunityLinkMessage.value = OpportunityLinkMessage.INVALID
-                }
-                resolved.status == "open" -> {
-                    // The server does not return an attempt number with a link, because the link is not
-                    // tied to a dispatch attempt -- it names a job and a worker. `loadOpportunity`
-                    // reads the attempt document itself, so the newest attempt for this worker is used.
-                    opportunityLinkMessage.value = null
-                    loadLatestOpportunityForJob(
-                        jobId = resolved.jobId,
-                        serviceLabel = resolved.serviceLabel.ifBlank { resolved.jobId }
-                    )
-                }
-                resolved.status == "job_closed" -> {
-                    opportunity.value = null
-                    opportunityLinkMessage.value = OpportunityLinkMessage.JOB_CLOSED
-                }
-                resolved.status == "not_eligible" -> {
-                    opportunity.value = null
-                    opportunityLinkMessage.value = OpportunityLinkMessage.NOT_ELIGIBLE
-                }
-                else -> {
-                    opportunity.value = null
-                    opportunityLinkMessage.value = OpportunityLinkMessage.INVALID
-                }
-            }
-        }
-    }
 
     /**
      * Open the newest offer this worker has for a job, when the attempt number is not known.
@@ -1392,18 +1321,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun hireProviderForSelectedJob(jobId: String, provider: ServiceProviderEntity) {
-        viewModelScope.launch {
-            // C2-2 authorization: accepting a worker sets the job status, so the repository gates it
-            // on the caller being the job owner and now returns whether it was allowed. Do not refresh
-            // `selectedJob` on rejection -- there is nothing to show, since nothing changed.
-            val hired = repository.hireProviderForJob(jobId, provider.id, provider.name)
-            if (!hired) return@launch
-            // Refresh current selected job
-            val updatedJob = repository.jobs.first().find { it.id == jobId }
-            selectedJob.value = updatedJob
-        }
-    }
 
     /**
      * TASK-005 wiring: the last job-status transition that was REJECTED, so the pipeline can
@@ -1988,9 +1905,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /** Called by OnboardingScreen to mark onboarding as completed after successful auth. */
-    fun setIsOnboardingCompleted(completed: Boolean) {
-        isOnboardingCompleted.value = completed
-    }
 
     fun closeAuthModal() {
         isAuthModalOpen.value = false
@@ -3310,10 +3224,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun resetArbitrationState() {
-        arbitrationResult.value = null
-        selectedDispute.value = null
-    }
 
     fun setWorkerActivation(userId: String, activate: Boolean, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
@@ -3344,18 +3254,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun activateWorkerWithGate(userId: String, onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
-            when (val result = repository.activateWorker(userId)) {
-                is SkillsExchangeRepository.ActivationResult.Success -> {
-                    onResult(true, "Worker activated successfully")
-                }
-                is SkillsExchangeRepository.ActivationResult.Failure -> {
-                    onResult(false, result.reason)
-                }
-            }
-        }
-    }
 
     fun submitRecurringProposal(jobId: String, proposedRate: Double, terms: String) {
         // C2-2 Fix #3 (F7): worker-gated action — identity is the authenticated Firebase UID, and a
@@ -3532,11 +3430,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun enqueueOfflineAction(actionType: String, payloadJson: String) {
-        viewModelScope.launch {
-            repository.enqueueAction(actionType, payloadJson)
-        }
-    }
 
     /**
      * R13-P2-01: the queue now drains instead of being counted.
