@@ -457,3 +457,40 @@ that does not require a device or a credential.
 `prd.json` story statuses are the better signal for "can a person do this in the app", and they read
 **157 of 256**. Both numbers are true; they measure different things, and the difference between them is
 almost entirely the orphaned-module problem.
+
+### The 41 NOT_STARTED stories, classified by measurement
+
+Not all of them are "unwritten". Measured one by one, they fall into three kinds — and the largest kind
+is the one that hides work, because the code exists:
+
+**Kind 1 — written, tested, unreachable (the orphaned modules).** The story is NOT_STARTED because the
+feature cannot be reached, not because it cannot be found. Each of these has a module with tests:
+
+| Story | Module | State |
+|---|---|---|
+| GAP-026 / INT-006 | `commission.ts` | resolveFeePolicy; live path still hardcodes 10 % |
+| INT-005 | `commission.ts` | pricing-policy version exists in the module; no job carries one |
+| INT-009 | `cancellation.ts` | policy + refund path exist; imported by nothing |
+| INT-011 | `dataRights.ts` | `LegalHold`, `RETAIN`/`LEGAL_HOLD`/`holdRef` implemented; orphaned |
+| INT-013 / GAP-006 | `enforcement.ts`, `adminRoles.ts` | role-based operator authority; both orphaned |
+| INT-014 | `incidentReporting.ts` | exists; not merged into the live reports path |
+| INT-010 | `consentLedger.ts` | versioned consent; orphaned |
+| INT-007 | `jobAgreement.ts` | versioned agreement; orphaned |
+| GAP-015 | `enforcement.ts` | appeals implemented (one outcome per round); unreachable |
+
+**Kind 2 — genuinely absent.** Grepped against the schema and the callables, not just the filename.
+INT-012 (the data correction right) belongs here too: `dataRights.ts` implements erasure and legal holds,
+but grepping it for correction returns only a comment about statutory periods — the right itself is
+unwritten. Also absent:
+blocking another user (GAP-007 — no field, no collection), age confirmation (GAP-008 — no DOB field),
+payment receipts (GAP-011 — `PAYMENT_RECEIPT` is only a notification type), DPIA (GAP-023), escrow legal
+characterisation (GAP-022), admin web dashboard (GAP-016), review moderation and responses (GAP-012/013/014),
+prohibited-services and licensing policy (GAP-009/010).
+
+**Kind 3 — not code at all.** GAP-001 (deploy), GAP-018 (release signing), GAP-019 (pilot on real devices),
+GAP-020 (screen-reader pass), GAP-021 (MoMo sandbox), GAP-022, GAP-024 (lawyer-reviewed terms). These
+cannot be closed by a commit; they need a person, a device, or a lawyer, and they are the reason the
+project stays `NOT READY FOR PRODUCTION`.
+
+**The pattern worth remembering:** every Kind-1 story reads as NOT_STARTED and every Kind-1 module reads as
+DONE-and-tested. Both are true, and the gap between them is where the unfinished work lives.
