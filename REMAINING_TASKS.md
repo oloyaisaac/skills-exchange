@@ -573,9 +573,109 @@ never reached the server" distinct, because the screen may only tell someone the
 the server said so. `IncidentUiState.Filed` carries the server's own `immediateAction` rather than a
 sentence the app composed: "we froze their account" and "we queued it" are different promises.
 
-**Still open.** The three safety flows and the admin moderation action have a **view-model entry point
-and no composable**. A `ReportDialog` exists in `ProviderDetailSheet.kt` for complaints about a person;
-it files through `reportUser`/`fileReport`, which is the older reports path, not `reportIncident`. An
-incident is not a complaint about work quality — the server freezes an account at intake — so it should
-not be folded into that dialog. Building the safety screen is UI work that needs a device to review, and
-it is the remaining step between "reachable in code" and "reachable by a person".
+**Closed for `reportIncident` (commit `cd70ebe`).** `SafetyIncidentSheet.kt` is the screen, and the door
+is in the drawer's ACCOUNT & SERVICES section — above the wallet, outside the admin block, because the
+safety desk beside it is admin-gated and the person who was threatened is not an operator. The sheet is
+deliberately *not* the existing report-a-user dialog: that files a complaint through `reportUser` and an
+operator reads it later, while this one reaches a callable that freezes the named account at intake on a
+HIGH severity. Two behaviours follow from that and are enforced in the UI: the consequence is stated
+*before* submit when HIGH or CRITICAL is chosen, and the outcome shows the server's own
+`immediateAction` — an unrecognised value falls back to the server's message instead of the device
+guessing at a consequence.
+
+**Still open.**
+
+- **`reportReview` / `decideReviewReport` have no screen, and cannot have one yet: the app renders no
+  review at all.** `getUserRatings` has a view-model entry and **zero** callers; `submitRating` writes
+  `ratings` to Room and no UI ever reads them back. There is no review row on any screen to hang a
+  "report this review" control on, and no moderation queue. The 24 `review_*` strings written for such a
+  sheet were removed rather than left as dead resources. Building the review display is the prerequisite,
+  and it is a larger piece of work than the report control itself.
+- **None of this has run on a device.** CI compiles it (Kotlin compile and the R8 release build both
+  pass) and the copy is in both locales, but a screen is only verified by a person using it.
+
+### 15 view-model functions remain unreachable, and four more were deleted
+
+`scripts/check_viewmodel_functions_are_called.mjs` asks the reachability question one layer above the
+callable guard: can a composable reach every public view-model function? It is a register, not a sweep,
+because deleting a public function is a guess about intent — so the 15 measured today are listed with
+what each one is, and the guard fails on the 16th and on any entry that later gains a caller.
+
+Getting it right took three corrections, all worth recording because each one produced a *confident
+wrong answer*:
+
+1. **A same-named sibling counted as a caller.** `submitGuarantorVerification` exists in both the view
+   model and the repository, so a text search found the repository's definition and declared the view
+   model's version reachable. Reachability now starts from the non-view-model files and follows calls
+   *into* the view model, so a name in another file is not an edge.
+2. **Seeding is not scanning.** The first fixed-point loop skipped any function already in the set, so a
+   function called straight from a screen had its body scanned never and everything it alone calls
+   stayed unreachable. `setDistrict` and `canAccessWorkerFeatures` were reported dead by a guard that
+   was itself broken — through live call chains.
+3. **Method references are calls.** `viewModel::saveGuarantorDraft` is how six of these are wired; a
+   guard that only matches `name(` reports them dead.
+
+**Deleted rather than registered (4):** `loginUserWithPhone`, `initFcm`, `onFcmTokenRefreshed`,
+`clearFcmToken`. All four had no caller, and none was neutral. `loginUserWithPhone` set
+`isAuthenticated = true` and `authState = SignedIn` from a raw string with **no server verification** —
+a fake sign-in one caller away.
+
+**The push-token deletion was wrong on the first attempt, and the correction is the point.** The
+reasoning was that `onFcmTokenRefreshed` duplicated work already done by `syncPushTopic` →
+`registerCurrentToken` and by `onNewToken`. That is true of *network* registration and false of
+*persistence*: the deleted function was the only thing that called `SessionManager.saveFcmToken`, and
+`restoreSession` reads `sessionManager.fcmToken.first()` on every launch. Deleting it would have left a
+live read of a value nothing writes — not a crash, just a silently empty restore path, which is exactly
+the class of defect this branch keeps finding. The write is now on the live path (`syncPushTopic`, which
+runs on every sign-in), where it belongs.
+
+The lesson is narrower than "check before deleting": a function can be redundant for one of its effects
+and sole owner of another. `onFcmTokenRefreshed` did two things, one duplicated and one not, and reading
+its body for "does something else do this" answers the wrong question unless you ask it per effect.
+
+**The 15 registered** fall in two groups. Five are superseded duplicates that look authoritative
+(`transitionJobState` can set an arbitrary `escrowStatus`; the rules refuse a forged transition, but the
+function reads like the authority on escrow and is not). Ten are real gaps where the absent caller *is*
+the missing feature: no review is rendered anywhere (so `getUserRatings` has no screen and
+`reportReview` has nowhere to attach), KYC submission and phone change have backend callables and no UI
+entry point, and the browse feed's rate filter has no control.
+
+---
+
+## What "production ready" means here, measured
+
+This file is long. The short version is below, and every line of it is checkable rather than a feeling
+about the codebase.
+
+### 1. Closed by code, this branch
+
+- The three safety callables are reachable: drawer → `SafetyIncidentSheet` → view model → repository →
+  callable. The consequence sentence shown is the server's own `immediateAction`.
+- Two reachability guards with selftests, wired into CI: registered callables must have a call site, and
+  public view-model functions must be reachable from a composable. The second found and removed a fake
+  sign-in (`loginUserWithPhone`) and four dead functions.
+- 1,399 backend tests, 150 handler tests, 136 rules tests, and 93 of 94 static guards pass in CI.
+
+That is the part a commit can do, and it is done.
+
+### 2. Not closeable by a commit — these are the blockers
+
+| Blocker | What it needs | Consequence today |
+|---|---|---|
+| Deploy (`GAP-001`) | A `FIREBASE_SERVICE_ACCOUNT` repo secret | Nothing has ever been deployed. The rules in this repo are **not live**. |
+| Release signing (`GAP-018`) | A keystore and owner decision | No signed release build exists. |
+| Device pilot (`GAP-019`) | A phone and a person | **No Android code in this project has ever run.** Everything is compiled and read, never used. |
+| Screen-reader pass (`GAP-020`) | TalkBack on a device | Accessibility is reasoned about, not experienced. |
+| MoMo sandbox (`GAP-021`) | MTN sandbox credentials | No live payment has ever been made. The cashout/collection path is stubbed off pending exactly this review. |
+| Terms (`GAP-024`) | A Ugandan lawyer | The agreement text and `RETENTION_CATALOGUE` statutory periods are placeholders. |
+| Retention purge (`dataRights`) | The same legal review | A purge built on placeholder law would delete real identity documents. |
+
+### 3. The honest summary
+
+The code side is in better shape than the numbers suggest and the product side is in worse shape than
+the test suite suggests. A green CI on this project means "the parts that can be checked without running
+the app are correct". It does not mean a person can sign up, get hired, be paid and be made safe — that
+chain has never been walked end to end by anyone, on any device.
+
+**`NOT READY FOR PRODUCTION` is not a stale label.** It is the accurate description of a codebase whose
+entire evidence base is static.
