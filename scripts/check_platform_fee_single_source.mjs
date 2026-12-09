@@ -37,6 +37,10 @@ const COPY_PATTERNS = [
   { name: "half-up by tens", re: /\/\s*10\s*\)?\s*\+\s*\([^)]*%\s*10\s*>=\s*5/ },
   { name: "half-up by basis points", re: /\/\s*10_?000\s*\)?\s*\+\s*0?\.5/ },
   { name: "ten-percent literal division", re: /Math\.floor\(\s*[A-Za-z_$][\w$.]*\s*\/\s*10\s*\)/ },
+  // The shape that escaped the first version of this guard: the same rounding written against a NAMED
+  // constant instead of a literal. `cancellation.ts` had `Math.floor((amount * rateBps) / MAX_BPS + 0.5)`
+  // -- a seventh copy -- and matching only numeric literals meant it was invisible.
+  { name: "half-up against a named basis-point constant", re: /Math\.floor\(\s*\(?[^)]*\*\s*[A-Za-z_$][\w$.]*\s*\)?\s*\/\s*(?:MAX_BPS|[A-Z_]*BPS)\s*\+\s*0?\.5/ },
 ];
 
 function stripComments(text) {
@@ -121,6 +125,7 @@ function selftest() {
   const cases = [
     ["a clean tree passes", clean, 0],
     ["a fifth copy in a new file is refused", { ...clean, "refunds.ts": "const fee = Math.floor(l / 10) + (l % 10 >= 5 ? 1 : 0);" }, 1],
+    ["the named-constant form is a copy too", { ...clean, "cancellation.ts": "const f = (a, r) => Math.floor((a * r) / MAX_BPS + 0.5);" }, 1],
     ["a comment describing the rule is not a copy", { ...clean, "notes.ts": "// was Math.floor(l / 10) + (l % 10 >= 5 ? 1 : 0)\n/* and Math.floor(x * bps / 10_000 + 0.5) */" }, 0],
     ["a delegator that stops delegating is refused", { ...clean, "feeLedger.ts": "const e = computeItSomehow(x);" }, 1],
     ["a literal PLATFORM_FEE_RATE is refused", { ...clean, "pricing.ts": clean["pricing.ts"] + "\nPLATFORM_FEE_RATE = 0.1;" }, 1],
