@@ -911,6 +911,52 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
 
     /**
+     * Resolve an SMS deep link into an opportunity.
+     *
+     * The SMS carries an opaque reference, not a job id, so this cannot reuse [loadOpportunity]: the
+     * job and the attempt number are the *server's* answer to "is this link yours", and asking the
+     * client to guess them would defeat the point of making the link opaque.
+     *
+     * A refusal is surfaced as [opportunityLinkMessage] rather than a cleared screen, because the three
+     * refusals mean different things to the worker: `not_eligible` means this message was not for you,
+     * `job_closed` means the job died, and an invalid reference means the link is old or mangled. Showing
+     * one generic "not found" would be technically true and useless.
+     */
+    fun openOpportunityLink(reference: String) {
+        viewModelScope.launch {
+            val resolved = firebaseService.resolveOpportunityLink(reference)
+            when {
+                resolved == null -> {
+                    opportunity.value = null
+                    opportunityLinkMessage.value = OpportunityLinkMessage.INVALID
+                }
+                resolved.status == "open" -> {
+                    // The server does not return an attempt number with a link, because the link is not
+                    // tied to a dispatch attempt -- it names a job and a worker. `loadOpportunity`
+                    // reads the attempt document itself, so the newest attempt for this worker is used.
+                    opportunityLinkMessage.value = null
+                    loadLatestOpportunityForJob(
+                        jobId = resolved.jobId,
+                        serviceLabel = resolved.serviceLabel.ifBlank { resolved.jobId }
+                    )
+                }
+                resolved.status == "job_closed" -> {
+                    opportunity.value = null
+                    opportunityLinkMessage.value = OpportunityLinkMessage.JOB_CLOSED
+                }
+                resolved.status == "not_eligible" -> {
+                    opportunity.value = null
+                    opportunityLinkMessage.value = OpportunityLinkMessage.NOT_ELIGIBLE
+                }
+                else -> {
+                    opportunity.value = null
+                    opportunityLinkMessage.value = OpportunityLinkMessage.INVALID
+                }
+            }
+        }
+    }
+
+    /**
      * Open the newest offer this worker has for a job, when the attempt number is not known.
      *
      * A deep link names a job, not an attempt. A job can be dispatched more than once (the platform

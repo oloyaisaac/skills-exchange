@@ -35,14 +35,7 @@ const APP_SRC = "app/src/main/java";
  * An entry whose function gains a caller must be deleted from this map -- that is checked.
  */
 export const UNCALLED_VM_FUNCTIONS = new Map([
-  [
-    "loadLatestOpportunityForJob",
-    "Resolves the NEWEST dispatch attempt for a job and loads it. Unreachable because the push that " +
-      "deep-links an offer carries its own attemptNumber (MainActivity reads it as an extra), so the " +
-      "\"look up the latest one\" fallback has no caller. It became visible when matchingStateFor was " +
-      "deleted: it was only ever reachable THROUGH dead code, which the closure could not tell apart " +
-      "from a live path."
-  ],
+
   // --- superseded by a live path; dead duplicates that look authoritative -------------------
   [
     "transitionJobState",
