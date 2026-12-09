@@ -795,6 +795,8 @@ jobs:
       - run: node scripts/check_payout_enablement.mjs
       - run: node scripts/check_money_moves_are_claimed.mjs --selftest
       - run: node scripts/check_money_moves_are_claimed.mjs
+      - run: node scripts/check_money_callables_are_not_retried.mjs --selftest
+      - run: node scripts/check_money_callables_are_not_retried.mjs
       # AUDIT-R39: `worker_kyc` has two status vocabularies; the rules gate reads the one nothing
       # writes. Both half-fixes are wrong, so the split is pinned rather than quietly renamed.
       - run: node scripts/check_kyc_vocabulary.mjs --selftest
