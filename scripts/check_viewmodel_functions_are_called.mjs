@@ -35,23 +35,12 @@ const APP_SRC = "app/src/main/java";
  * An entry whose function gains a caller must be deleted from this map -- that is checked.
  */
 export const UNCALLED_VM_FUNCTIONS = new Map([
-
-  // --- superseded by a live path; dead duplicates that look authoritative -------------------
-  [
-    "getUserRatings",
-    "REAL GAP, and now the only thing standing between a review and a reader. submitRating writes " +
-      "worker_stats/{uid}, and the browse cards now display it -- but a worker's individual written " +
-      "reviews have no screen. The repository call is a straight passthrough to ratingsForUser."
-  ],
-  [
-    "setRateRange",
-    "REAL GAP. minRate/maxRate drive the browse filter (every provider is checked against them) and " +
-      "NOTHING IN THE UI SETS THEM. N3 widened the band to 0..10,000,000 so the feed is no longer empty, " +
-      "but that fixed the symptom: a user who wants \"under 200,000\" still cannot ask for it, because " +
-      "no slider or field anywhere touches filterState's rate bounds. This needs a control, not deletion."
-  ],]);
-
-  // --- a recurring-proposal pair with no UI -----------------------------------------------------
+  // EMPTY, and that is the point: every public view-model function is now reachable from a screen.
+  // The register held 19 entries when it was written. Sixteen were dead code or dead duplicates and
+  // were deleted; the last three gained the surface they were missing (worker reviews, the browse
+  // filter sheet). The guard still fails on the 20th -- a function somebody adds and forgets to call
+  // -- and it still fails if an entry here gains a caller, so this map cannot quietly go stale.
+]);
 
 /** `fun name(` at exactly four spaces of indentation -- a public member, not a nested local function. */
 export function publicFunctionNames(source) {

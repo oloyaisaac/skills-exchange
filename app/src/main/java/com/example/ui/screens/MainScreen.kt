@@ -57,6 +57,12 @@ fun MainScreen(
     modifier: Modifier = Modifier
 ) {
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    // REG-007: read now, not just written. `setFilterDrawerOpen` was called from two places and the
+    // flag was read from none, so the filter button opened nothing.
+    val isFilterDrawerOpen by viewModel.isFilterDrawerOpen.collectAsStateWithLifecycle()
+    // REG-007: read now, not just written. `setFilterDrawerOpen` was called from two places and the
+    // flag was read from none, so the filter button opened nothing.
+    
     val providers by viewModel.providers.collectAsStateWithLifecycle()
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
 
@@ -482,6 +488,14 @@ fun MainScreen(
             )
 
             // Filter Bar
+            // REG-007: the filter drawer the FilterBar button has always aimed at. Before this the
+            // button set a flag that no composable read, so tapping it did nothing at all.
+            BrowseFilterSheet(
+                isOpen = isFilterDrawerOpen,
+                maxRate = filterState.maxRate,
+                onApplyRate = { min, max -> viewModel.setRateRange(min, max) },
+                onDismiss = { viewModel.setFilterDrawerOpen(false) }
+            )
             FilterBar(
                 selectedCategory = filterState.category,
                 onCategorySelect = { viewModel.setCategory(it) },
@@ -678,12 +692,30 @@ fun MainScreen(
     // Modal Overlays & Drawers
     if (selectedProvider != null) {
         val endorsements by viewModel.getEndorsementsForProvider(selectedProvider!!.id).collectAsStateWithLifecycle(initialValue = emptyList())
+        // REG-006: the written reviews for the worker this sheet is showing. Keyed on the id, so a
+        // provider change re-subscribes rather than leaving the previous worker's reviews on screen.
+        val providerReviews by viewModel.getUserRatings(selectedProvider!!.id)
+            .collectAsStateWithLifecycle(initialValue = emptyList())
+        // REVIEW-MOD: a review report is a real server round-trip; the outcome is only honest if the
+        // reporter sees it. Before this the state was set and rendered by nobody.
+        val reviewReportState by viewModel.reviewReportState.collectAsStateWithLifecycle()
         val districtJobStats = remember(selectedProvider, jobs) {
             selectedProvider?.let { viewModel.getDistrictJobStatsForProvider(it.id) } ?: emptyMap()
         }
         ProviderDetailSheet(
             provider = selectedProvider!!,
             endorsements = endorsements,
+            reviews = providerReviews,
+            onReportReview = { reviewId, reason ->
+                viewModel.reportReviewForModeration(reviewId, reason)
+            },
+            reviewReportMessage = when (val rr = reviewReportState) {
+                is ReviewReportUiState.Filed -> rr.message
+                is ReviewReportUiState.Failed -> rr.message
+                else -> null
+            },
+            reviewReportIsError = reviewReportState is ReviewReportUiState.Failed,
+            onDismissReviewReport = { viewModel.resetReviewReportState() },
             districtJobStats = districtJobStats,
             onEndorseSkill = { skill -> viewModel.endorseSkill(selectedProvider!!.id, skill) },
             onRequestJob = { prov ->

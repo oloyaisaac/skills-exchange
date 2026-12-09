@@ -3850,6 +3850,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /** REVIEW-MOD: clear a review-report outcome once the user has read it. */
+    fun resetReviewReportState() {
+        reviewReportState.value = ReviewReportUiState.Idle
+    }
+
     /** REVIEW-MOD: decide a review report. The server refuses this for anyone who is not an admin. */
     fun decideReviewModeration(reportId: String, outcome: String, rationale: String) {
         if (reviewModerationState.value is ReviewModerationUiState.Deciding) return
@@ -4063,6 +4068,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /**
+     * REG-006: the written reviews a given worker has received, for the detail sheet.
+     *
+     * The same shape as `getEndorsementsForProvider` beside it: the composable keys the collection on
+     * the selected provider id, so a provider change re-subscribes instead of leaking the previous
+     * worker's reviews onto the next one's sheet.
+     */
     fun getUserRatings(userId: String): Flow<List<com.example.data.db.RatingEntity>> {
         return repository.getRatingsForUser(userId)
     }
