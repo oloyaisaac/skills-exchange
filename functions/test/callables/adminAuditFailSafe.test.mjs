@@ -409,13 +409,13 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // NONE of them sits in a swallowing try/catch, which the loop below checks for every site it finds
   // wherever it now lives. Pinning the count still forces a re-read when a call site is ADDED (the thing
   // the line pin was for), without failing on unrelated insertions.
-  // 6 since REVIEW-MOD added `decideReviewReport`. Its record is written AFTER the mutation, which
-  // the ordering guard enforces, and it rethrows with "the decision stands" rather than returning
-  // success -- so it propagates like the other five.
+  // 7 since INCIDENT-01 added the WORKER_SUSPEND record for a safety freeze. It is written after the
+  // activation write and rethrows ("the freeze stands"), so it propagates like the rest. REVIEW-MOD
+  // added the sixth on the same terms.
   assert.equal(
     callLines.length,
-    6,
-    `expected 6 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+    7,
+    `expected 7 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 

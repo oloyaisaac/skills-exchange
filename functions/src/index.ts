@@ -5127,6 +5127,31 @@ export const reportIncident = functions.runWith(callable()).https.onCall(async (
         suspendedByIncident: incidentId,
         suspendedAt: now,
       });
+      // R31: any caller that writes the activation flag leaves a WORKER_SUSPEND record naming the
+      // worker, the reason and the decision it rests on. This one has no human actor -- it fires at
+      // intake, on the policy -- and that is recorded as such rather than crediting the person who
+      // filed the report. A trail that says "the reporter suspended them" would be a lie, and a trail
+      // that says "an administrator suspended them" would be unattributable. "system:safety-intake
+      // acting on incident X" is the true statement.
+      //
+      // Written after the mutation, the ordering every audited callable here uses; if it fails, the
+      // suspension stands and the call says so rather than reporting a clean success.
+      try {
+        await recordAdminDecision({
+          action: "WORKER_SUSPEND",
+          targetUid: report.subjectUid,
+          actor: "system:safety-intake",
+          reason: `safety incident ${incidentId} (${report.severity}) froze the account at intake`,
+          before: { isActivated: true },
+          after: { isActivated: false, suspendedByIncident: incidentId },
+        });
+      } catch (e: any) {
+        throw new functions.https.HttpsError(
+          "internal",
+          `Incident ${incidentId} was recorded and the account was frozen, but the suspension could not be ` +
+            `attributed: ${e?.message || e}. The freeze stands.`
+        );
+      }
     }
   }
 

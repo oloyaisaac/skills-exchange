@@ -47,7 +47,7 @@ const report = (callerUid, data) =>
   });
 
 async function reset(db) {
-  for (const name of ["safety_incidents", "enforcement_records", "sms_admin_alerts", "providers"]) {
+  for (const name of ["safety_incidents", "enforcement_records", "sms_admin_alerts", "providers", "admin_audit"]) {
     const snap = await db.collection(name).get().catch(() => ({ docs: [] }));
     await Promise.all(snap.docs.map((doc) => doc.ref.delete()));
   }
@@ -174,6 +174,15 @@ test("a HIGH report actually stops the worker accepting work, not just records a
   const provider = (await db.collection("providers").doc(SUBJECT).get()).data();
   assert.equal(provider.isActivated, false, "a frozen worker must lose the flag the dispatcher reads");
   assert.ok(provider.suspendedByIncident, "the provider record must say which incident froze it");
+
+  // And the suspension names the worker. Revoking a worker's income with no attributable record is
+  // the defect the audit guard exists for; an automatic freeze is still a decision about a person.
+  const audits = await db.collection("admin_audit").get();
+  const suspend = audits.docs.map((d) => d.data()).find((r) => r.action === "WORKER_SUSPEND");
+  assert.ok(suspend, "a safety freeze must leave a WORKER_SUSPEND record");
+  assert.equal(suspend.targetUid, SUBJECT, "the record must name the worker it was applied to");
+  assert.equal(suspend.actor, "system:safety-intake", "the actor is the policy, not the reporter");
+  assert.doesNotMatch(String(suspend.actor), /reporter|admin_uid/, "the reporter must not be credited");
 });
 
 test("a HIGH report does not invent a provider record for a resident", async () => {
