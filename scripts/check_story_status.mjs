@@ -112,9 +112,14 @@ export function auditTaskTable(text, statusById) {
   for (const row of rows) {
     const cells = row.split("|").map((cell) => cell.trim());
     const id = cells[1];
-    const status = cells[cells.length - 2];
+    const raw = cells[cells.length - 2];
+    // The status column is "DONE" followed by a long evidence note, so compare the leading
+    // vocabulary word rather than the whole cell -- otherwise every annotated row reads as drift.
+    const status = STATUSES.find((word) => new RegExp(`^${word}\\b`).test(raw));
     if (!statusById.has(id)) {
       problems.push(`${id}: a TASKS.md row with no story in prd.json`);
+    } else if (!status) {
+      problems.push(`${id}: TASKS.md status "${raw.slice(0, 40)}" is not one of ${STATUSES.join("/")}`);
     } else if (statusById.get(id) !== status) {
       problems.push(`${id}: TASKS.md says ${status}, prd.json says ${statusById.get(id)}`);
     }
@@ -181,8 +186,19 @@ function selftest() {
   if (auditTaskTable(table, statusById).length !== 0) {
     throw new Error(`selftest: an agreeing task table was refused: ${auditTaskTable(table, statusById)}`);
   }
-  const drifted = auditTaskTable(table.replace("| DONE |", "| COMPLETED |"), statusById);
-  if (!drifted.some((problem) => problem.includes("TASKS.md says COMPLETED"))) {
+  // An annotated status is the normal shape ("DONE -- evidence ..."), not drift.
+  const annotated = table.replace("| DONE |", "| DONE \u2014 CI green on 5247699, 318/318 |");
+  if (auditTaskTable(annotated, statusById).length !== 0) {
+    throw new Error("selftest: an annotated status was read as drift");
+  }
+  // A word outside the vocabulary is a hard error, not silence.
+  const invented = auditTaskTable(table.replace("| DONE |", "| COMPLETED |"), statusById);
+  if (!invented.some((problem) => problem.includes("is not one of"))) {
+    throw new Error(`selftest: an out-of-vocabulary status was not reported: ${JSON.stringify(invented)}`);
+  }
+  // The bug this selftest is here for: a real disagreement must be reported.
+  const drifted = auditTaskTable(table.replace("| DONE |", "| IN_PROGRESS |"), statusById);
+  if (!drifted.some((problem) => problem.includes("TASKS.md says IN_PROGRESS"))) {
     throw new Error(`selftest: task-table drift was not reported: ${JSON.stringify(drifted)}`);
   }
   const phantom = auditTaskTable("| REM-999 | LOW | R99 | x | - | DONE |", statusById);
@@ -210,16 +226,19 @@ if (process.argv.includes("--selftest")) {
   const stories = doc.stories || [];
   const problems = auditStories(stories);
 
+  // The TASKS.md cross-check has to happen BEFORE the verdict is read, not after. It used to be
+  // pushed onto `problems` below the exit check, so its findings were computed and then discarded,
+  // and the pass message claimed "TASKS.md agrees row for row" while 34 rows disagreed.
+  if (fs.existsSync("TASKS.md")) {
+    const statusById = new Map(stories.map((story) => [story.id, story.status]));
+    problems.push(...auditTaskTable(fs.readFileSync("TASKS.md", "utf8"), statusById));
+  }
+
   if (problems.length > 0) {
     console.error(`Story-status check failed (${problems.length} problem(s)):`);
     for (const problem of problems.slice(0, 40)) console.error(`  - ${problem}`);
     if (problems.length > 40) console.error(`  ... and ${problems.length - 40} more`);
     process.exit(1);
-  }
-
-  if (fs.existsSync("TASKS.md")) {
-    const statusById = new Map(stories.map((story) => [story.id, story.status]));
-    problems.push(...auditTaskTable(fs.readFileSync("TASKS.md", "utf8"), statusById));
   }
 
   const counts = histogram(stories);

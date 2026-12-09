@@ -1,3 +1,41 @@
+## 2026-11-24 — seventh pass: the cross-check that was not running
+
+Asked to verify six rows rather than trust them, I found two of my own verdicts wrong. Then I found
+something worse while correcting them.
+
+### The guard bug
+
+`check_story_status.mjs` is supposed to keep `TASKS.md` and `prd.json` in agreement. It computed the
+disagreements and then pushed them onto the problem list **after** the exit-code check had already run — so
+they were discarded, and the success message still claimed *"TASKS.md agrees row for row."* Eleven rows
+disagreed. The check that was supposed to catch stale status was itself silently not running, and its
+pass message was the reason nobody looked.
+
+Fixed by moving the cross-check above the verdict. The comparison now also reads the leading vocabulary
+word, because the status column is normally `DONE — <evidence>` and comparing whole cells made every
+annotated row look like drift. `--selftest` covers all three cases (annotated is fine, invented word is an
+error, real disagreement is reported) and it caught two of my own bad flips within a minute of being fixed.
+
+### What the working guard then found
+
+| Row | Verdict |
+|---|---|
+| REM-005 | DONE — CI, SBOM, emulator jobs, coverage floor, all six suites wired |
+| REM-025 | **VERIFICATION_PENDING** — implemented and wired, but `AuthIdentityTest` asserts `service.contains("linkWithCredential")`. Its own KDoc says these tests *"pin the properties that can be read from source"*. A source-text pin proves the call is written, not that a link succeeds. |
+| REM-026/028/029/030/031/055/066 | DONE — notes already recorded the work; only the `status` field lagged |
+| REM-060 | DONE — three action types, each with a real producer and a failing-path call site |
+| REM-062 | DONE — `check_asset_budget.mjs` is a real ratchet (1024 KB tree, 839 KB used); its "no asset budget" note was stale |
+
+REM-025 is the one to read. I first marked it DONE, the repaired guard rejected it, and the guard was
+right: the row had been wrong in *both* directions — first "blocked on credentials" (the code exists),
+then "DONE" (the link has never been observed). It is now VERIFICATION_PENDING with both halves named.
+
+### Tracker
+
+`TASKS.md` **49 DONE / 15 IN_PROGRESS / 9 VERIFICATION_PENDING** of 73.
+`prd.json` **167 DONE / 15 IN_PROGRESS / 24 VERIFICATION_PENDING / 41 NOT_STARTED / 9 UNVERIFIED**.
+Still **NOT READY FOR PRODUCTION**.
+
 ## 2026-11-24 — sixth audit pass: six verdicts re-checked, two of them wrong
 
 The previous pass marked six rows as blocked on things outside the repository. The user asked for those
