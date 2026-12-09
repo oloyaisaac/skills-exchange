@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1376" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1383" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -728,6 +728,17 @@ jobs:
       # FATAL exceptions automatically, so every handled money failure needs an explicit record.
       - run: node scripts/check_money_path_reporting.mjs --selftest
       - run: node scripts/check_money_path_reporting.mjs
+      # GAP-026/INT-006: the platform fee is computed in one file. Four copies existed and agreed only
+      # because someone transcribed them carefully; a rate change had to find all four and nothing
+      # checked that it had. The cross-path unit test (functions/test/platformFee.test.mjs) proves the
+      # paths agree TODAY; this stops a fifth copy being added tomorrow.
+      - run: node scripts/check_platform_fee_single_source.mjs --selftest
+      - run: node scripts/check_platform_fee_single_source.mjs
+      # DECISIONS.md is a citation target. Six ids were duplicated across 62 headings, and renumbering
+      # them made a prd.json citation resolve to the wrong decisions -- silently, because a citation
+      # to a duplicate id still contains a valid-looking id.
+      - run: node scripts/check_decision_ids.mjs --selftest
+      - run: node scripts/check_decision_ids.mjs
       # REM-053: the key was assigned as a literal while its comment described a .env read.
       - run: node scripts/check_maps_key_wiring.mjs --selftest
       - run: node scripts/check_maps_key_wiring.mjs

@@ -11,6 +11,8 @@
  * combined 10% once, then split it: commission gets the lower half and maintenance gets the rest.
  * This policy identifier does not version or migrate any persisted agreement.
  */
+import { legacyPlatformFee } from "./platformFee";
+
 export const WORKER_DEDUCTED_QUOTE_POLICY = "worker-deducted-v1" as const;
 
 export interface WorkerDeductedQuote {
@@ -34,7 +36,7 @@ export function calculateWorkerDeductedQuote(laborUgx: unknown, materialsPayable
   if (materialsPayableUgx > Number.MAX_SAFE_INTEGER - laborUgx) {
     throw new Error("Customer total exceeds the safe integer range.");
   }
-  const platformFeeUgx = Math.floor(laborUgx / 10) + (laborUgx % 10 >= 5 ? 1 : 0);
+  const platformFeeUgx = legacyPlatformFee(laborUgx);
   const customerTotalUgx = laborUgx + materialsPayableUgx;
   const commissionUgx = Math.floor(platformFeeUgx / 2);
   const maintenanceUgx = platformFeeUgx - commissionUgx;

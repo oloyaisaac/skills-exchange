@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+/**
+ * GAP-026 / INT-006: the platform fee is computed in exactly one file.
+ *
+ * Four copies of the same rounding rule existed in `functions/src` and agreed only because someone
+ * transcribed them carefully. The dangerous property was never arithmetic correctness -- each copy
+ * was correct -- it was that a rate change had to be made in four places, and nothing enforced that
+ * all four were found. A cross-path unit test catches drift after the fact; this stops the copy.
+ *
+ * What it enforces:
+ *   1. The fee arithmetic appears only in `platformFee.ts`. Any other source file containing the
+ *      half-up shape (`/ 10 + (... % 10 >= 5 ...)`) or a `/ 10_000` rounding construction fails.
+ *      The `platformFee.ts` exemption is a literal allowlist of one, so the rule cannot be satisfied
+ *      by moving the copy somewhere newer.
+ *   2. `PLATFORM_FEE_RATE` is DERIVED, not a literal. It used to read `= 0.1` and be read by nothing
+ *      but an error string and a test, so editing it changed no amount of money. A bare literal
+ *      assignment is refused.
+ *   3. The four call sites still delegate: pricing, feeLedger, momoCollection, workerDeductedQuote
+ *      each reference the shared function. Their presence is the point -- if one stops calling it,
+ *      the single-source claim is false even though this file's first rule still holds.
+ *
+ * A source-text guard is weaker than the unit test beside it and is not offered as proof of
+ * correctness. It exists because the unit test can only compare paths that already exist: the copy
+ * this is meant to prevent is a new path nobody has written the comparison for yet.
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+const SRC = "functions/src";
+const OWNER = "platformFee.ts";
+
+/** Files that must delegate rather than compute. */
+const DELEGATORS = ["pricing.ts", "feeLedger.ts", "momoCollection.ts", "workerDeductedQuote.ts", "commission.ts"];
+
+/** Shapes that mean somebody wrote the rule out again. */
+const COPY_PATTERNS = [
+  { name: "half-up by tens", re: /\/\s*10\s*\)?\s*\+\s*\([^)]*%\s*10\s*>=\s*5/ },
+  { name: "half-up by basis points", re: /\/\s*10_?000\s*\)?\s*\+\s*0?\.5/ },
+  { name: "ten-percent literal division", re: /Math\.floor\(\s*[A-Za-z_$][\w$.]*\s*\/\s*10\s*\)/ },
+];
+
+function stripComments(text) {
+  // Remove /* */ and // so a doc comment explaining the rule is not itself flagged. Strings are
+  // left alone: no legitimate string in this tree contains the arithmetic.
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+}
+
+export function checkSingleSource(tree) {
+  const problems = [];
+
+  for (const [file, raw] of Object.entries(tree)) {
+    if (file === OWNER) continue;
+    const code = stripComments(raw);
+    for (const { name, re } of COPY_PATTERNS) {
+      if (re.test(code)) {
+        problems.push(
+          `${file}: reimplements the platform fee (${name}). It belongs in ${OWNER}; a second copy is how four of them drifted apart.`,
+        );
+      }
+    }
+  }
+
+  for (const file of DELEGATORS) {
+    const raw = tree[file];
+    if (raw === undefined) {
+      problems.push(`${file}: expected to delegate to the shared fee, but the file is missing.`);
+      continue;
+    }
+    const code = stripComments(raw);
+    if (!/\b(legacyPlatformFee|platformFeeFromBps)\b/.test(code)) {
+      problems.push(
+        `${file}: no longer calls the shared fee function. Either it computes the fee itself (see above) or the fee path moved -- in both cases this guard's claim is out of date.`,
+      );
+    }
+  }
+
+  const pricing = tree["pricing.ts"];
+  if (pricing !== undefined) {
+    const code = stripComments(pricing);
+    const literal = code.match(/PLATFORM_FEE_RATE\s*=\s*(-?[\d.]+)\s*;/);
+    if (literal) {
+      problems.push(
+        `pricing.ts: PLATFORM_FEE_RATE = ${literal[1]}; is a literal. It must be derived from the rate the calculator uses, or it is a number nobody charges.`,
+      );
+    }
+    if (!/PLATFORM_FEE_RATE\s*=\s*PLATFORM_FEE_BPS\s*\/\s*10_?000/.test(code)) {
+      problems.push("pricing.ts: PLATFORM_FEE_RATE must be derived as PLATFORM_FEE_BPS / 10_000.");
+    }
+  }
+
+  return problems;
+}
+
+function main() {
+  if (process.argv.includes("--selftest")) return selftest();
+  const tree = {};
+  for (const file of fs.readdirSync(SRC)) {
+    if (file.endsWith(".ts")) tree[file] = fs.readFileSync(path.join(SRC, file), "utf8");
+  }
+  const problems = checkSingleSource(tree);
+  if (problems.length) {
+    console.error("Platform-fee single-source check FAILED:");
+    for (const p of problems) console.error(`  - ${p}`);
+    process.exit(1);
+  }
+  console.log(
+    `Platform-fee single-source check passed: the arithmetic lives only in ${OWNER}, ` +
+      `${DELEGATORS.length} live paths call it (${DELEGATORS.join(", ")}), and PLATFORM_FEE_RATE is derived rather than written.`,
+  );
+}
+
+function selftest() {
+  const clean = {
+    "platformFee.ts": "export function legacyPlatformFee(l){ return Math.floor(l / 10) + (l % 10 >= 5 ? 1 : 0); }",
+    "pricing.ts": 'import { legacyPlatformFee } from "./platformFee";\nexport const PLATFORM_FEE_BPS = 1000;\nexport const PLATFORM_FEE_RATE = PLATFORM_FEE_BPS / 10_000;\nconst f = legacyPlatformFee(x);',
+    "feeLedger.ts": 'import { legacyPlatformFee } from "./platformFee";\nconst e = legacyPlatformFee(x);',
+    "momoCollection.ts": 'import { legacyPlatformFee } from "./platformFee";\nconst e = legacyPlatformFee(x);',
+    "workerDeductedQuote.ts": 'import { legacyPlatformFee } from "./platformFee";\nconst e = legacyPlatformFee(x);',
+    "commission.ts": 'import { platformFeeFromBps } from "./platformFee";\nconst e = platformFeeFromBps(x, bps);',
+  };
+  const cases = [
+    ["a clean tree passes", clean, 0],
+    ["a fifth copy in a new file is refused", { ...clean, "refunds.ts": "const fee = Math.floor(l / 10) + (l % 10 >= 5 ? 1 : 0);" }, 1],
+    ["a comment describing the rule is not a copy", { ...clean, "notes.ts": "// was Math.floor(l / 10) + (l % 10 >= 5 ? 1 : 0)\n/* and Math.floor(x * bps / 10_000 + 0.5) */" }, 0],
+    ["a delegator that stops delegating is refused", { ...clean, "feeLedger.ts": "const e = computeItSomehow(x);" }, 1],
+    ["a literal PLATFORM_FEE_RATE is refused", { ...clean, "pricing.ts": clean["pricing.ts"] + "\nPLATFORM_FEE_RATE = 0.1;" }, 1],
+    ["a missing delegator is refused", (() => { const t = { ...clean }; delete t["momoCollection.ts"]; return t; })(), 1],
+  ];
+  let failures = 0;
+  for (const [name, tree, expected] of cases) {
+    const got = checkSingleSource(tree).length;
+    const ok = expected === 0 ? got === 0 : got > 0;
+    console.log(`${ok ? "ok" : "not ok"} - ${name}${ok ? "" : ` (expected ${expected === 0 ? "no problems" : "a problem"}, got ${got})`}`);
+    if (!ok) failures++;
+  }
+  if (failures) {
+    console.error(`\nsingle-source selftest: ${failures} case(s) failed`);
+    process.exit(1);
+  }
+  console.log(`\nsingle-source selftest: ${cases.length}/${cases.length} cases pass`);
+}
+
+main();

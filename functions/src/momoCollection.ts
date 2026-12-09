@@ -25,6 +25,8 @@
  */
 
 /** Currency used across the platform (Uganda Shilling). */
+import { legacyPlatformFee } from "./platformFee";
+
 export const MOMO_CURRENCY = "UGX";
 
 /** The ONLY host this component will ever talk to. Fail-closed guard. */
@@ -243,8 +245,10 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
         error: { code: "amount_mismatch", message: "Quote components must be safe whole UGX amounts." },
       };
     }
-    // Positive integer division avoids floating-point errors in the 10% calculation.
-    const expectedFee = Math.floor(labor / 10) + (labor % 10 >= 5 ? 1 : 0);
+    // One implementation, shared with pricing.ts, feeLedger.ts and workerDeductedQuote.ts. This
+    // used to say "positive integer division avoids floating-point errors", which was true of this
+    // copy and said nothing about the three others drifting away from it.
+    const expectedFee = legacyPlatformFee(labor);
     const expectedTotal = labor + materials + expectedFee;
     if (!Number.isSafeInteger(expectedTotal)) {
       return {

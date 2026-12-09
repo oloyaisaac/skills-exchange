@@ -1,9 +1,17 @@
+import { LEGACY_PLATFORM_FEE_BPS, legacyPlatformFee } from "./platformFee";
+
 // REM-029: the platform fee and grand total are a server calculation.
 //
 // The Android client still displays a locally computed estimate for offline use, but the stored
 // quote is validated here before any money moves. A modified APK cannot lower its fee or total.
 
-export const PLATFORM_FEE_RATE = 0.1;
+// The rate is a basis-point constant from the shared module, not a second literal. Until now
+// `PLATFORM_FEE_RATE` was DECORATIVE: it appeared in one error string and one test, and no
+// computation read it. A reader who changed 0.1 to 0.2 would have changed a message and nothing else.
+// `legacyPlatformFee` is the single implementation; this constant is derived from the same number
+// so the two cannot disagree in a comment, a message or a calculation.
+export const PLATFORM_FEE_BPS = LEGACY_PLATFORM_FEE_BPS;
+export const PLATFORM_FEE_RATE = PLATFORM_FEE_BPS / 10_000;
 
 export interface QuoteInput {
   laborTotal?: unknown;
@@ -40,7 +48,7 @@ export function computeQuote(laborTotal: unknown, materialsSubtotal: unknown): Q
   // R05-P2-03: the fee is rounded ONCE, to a whole shilling, with the same half-up rule the client
   // uses (`CurrencyRegion.roundToWholeShillings`). The total is then the sum of whole components, so
   // it is always collectable and the two sides can never disagree by a shilling.
-  const platformFee = Math.floor(labor / 10) + (labor % 10 >= 5 ? 1 : 0);
+  const platformFee = legacyPlatformFee(labor);
   const grandTotal = labor + materials + platformFee;
   requireWholeShillings(grandTotal, "grandTotal");
   return {

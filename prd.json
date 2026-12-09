@@ -7999,8 +7999,8 @@
       "phase": "22",
       "title": "Replace the hardcoded 10 percent with resolveFeePolicy",
       "priority": "P1",
-      "status": "NOT_STARTED",
-      "verification_note": "",
+      "status": "IN_PROGRESS",
+      "verification_note": "PARTIAL. The duplicated arithmetic this story is named for is now ONE implementation in functions/src/platformFee.ts, and commission.ts's platformFeeUgx delegates to it instead of keeping a fifth copy; a guard and a 7-test cross-path suite hold that. Verified by measurement, not reading: 16000 rate/labour combinations plus the 2^53 boundary agree with exact BigInt half-up arithmetic, and a deliberate 5% copy makes the test fail. NOT DONE, and it is the substance of the story: resolveFeePolicy is still imported by nothing, no job is stamped with a feePolicyVersion, and there is no effective-dated policy collection -- so a rate change still requires editing a constant and deploying, and an old job still cannot say which policy priced it. Wiring it needs a decision the code cannot make: the live path is customer-surcharge while the owner's recorded direction (D-2026-11-19-3) is worker-deducted.",
       "completed_at": null,
       "verified_by": null,
       "depends_on": "[\"INT-005\"]",
@@ -8323,7 +8323,7 @@
       ],
       "risks": "[\"A gap story marked done without a real end-to-end run would be the exact overclaim this audit exists to prevent\"]",
       "rollback": "Revert the story's change.",
-      "notes": "Added by the implementation-status audit (docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md). GAP-005 implemented 2026-11-24, reviewed, and corrected; see CHANGELOG, AGENT_STATE and DECISIONS D-2026-11-24-16 plus D-2026-11-24-17 for the ordering trade-off and the updateTime/reconciliation design. Remains VERIFICATION_PENDING pending owner review and CI/emulator runs."
+      "notes": "Added by the implementation-status audit (docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md). GAP-005 implemented 2026-11-24, reviewed, and corrected; see CHANGELOG, AGENT_STATE and DECISIONS D-2026-11-24-41 (audit after mutation, and compensate) plus D-2026-11-24-42 (compare-and-swap on updateTime, and a durable reconciliation marker) for the ordering trade-off and the updateTime/reconciliation design. Those two decisions were previously both numbered 16/17, colliding with the geography decisions of the same date; they were renumbered when DECISIONS.md was made id-unique. Remains VERIFICATION_PENDING pending owner review and CI/emulator runs."
     },
     {
       "id": "GAP-006",
@@ -8749,9 +8749,9 @@
       "id": "GAP-026",
       "phase": "23",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "IN_PROGRESS",
       "title": "Integrate the commission module into the real price path",
-      "verification_note": "Added by the 2026-11-24 top-10 verification. commission.ts exists and is unit-tested but is imported by nothing. The 10% rate is duplicated in pricing.ts:6,43 and JobMoney.kt:16,61; the two formulas agree today by duplication, not by design. No policyVersion is stamped on a job. Fee IS disclosed in the UI (QuickRequestDrawer.kt:822).",
+      "verification_note": "PARTIAL, and the part that is done is the part that was cheapest to get wrong. MEASURED BEFORE: the same half-up fee rule was written out in FOUR files (pricing.ts, feeLedger.ts, momoCollection.ts, workerDeductedQuote.ts) and a fifth, rate-parameterised copy sat in commission.ts imported by nothing. All four agreed at 10% by careful transcription, which is exactly why no test saw it: a test per copy passes trivially while the copies drift. Worse, PLATFORM_FEE_RATE = 0.1 was DECORATIVE -- it appeared in one error string and one assertion, and no computation read it, so changing 0.1 to 0.2 changed a message and not one shilling. NOW: one implementation, functions/src/platformFee.ts, in integer arithmetic with an exact-half-up path that stays correct when labor*bps leaves 2^53. All five paths call it. PLATFORM_FEE_RATE is derived from the same basis-point constant. functions/test/platformFee.test.mjs (7 tests) computes through every live entry point and compares -- verified to FAIL when one path is re-pointed at a different rate (5% -> 'workerDeductedQuote disagrees at 5'). scripts/check_platform_fee_single_source.mjs (6 selftests) refuses a sixth copy; run against the pre-fix tree it flags all four files. STILL OPEN, and this is the majority of the story: (1) no job records which policy priced it -- no feePolicyVersion on any document, so a historical job cannot be shown the rate it was charged under; (2) resolveFeePolicy is still not called by the live price path, so a rate change still needs a code edit rather than a dated policy row; (3) the rate is still 10% because nobody has approved another one; (4) Android (JobMoney.kt:16) still holds its own copy of the constant with no shared test vector; (5) the live path is still the CUSTOMER-SURCHARGE model (customer pays grandTotal = labour + materials + fee, worker receives labourTotal), while D-2026-11-19-3 records the owner's decision as WORKER-DEDUCTED (customer pays labour, fee is taken out of the worker's entitlement). Those are different products, not two implementations of one, and switching is a pricing decision with legal consequences, not a refactor. This story cannot be closed by code alone.",
       "completed_at": null,
       "verified_by": null,
       "depends_on": "[]",
