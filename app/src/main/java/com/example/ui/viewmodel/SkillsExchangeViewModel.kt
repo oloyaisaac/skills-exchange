@@ -232,11 +232,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     // Africa's Talking OTP authentication state
     private val africaService = AfricaTalkingService()
-    val otpSendState = MutableStateFlow<OtpResponse?>(null)
-    val otpVerifyState = MutableStateFlow<VerificationResponse?>(null)
     var africaStoredRequestId: String? = null
-    var africaPhoneError: String? = null
-    var africaOtpError: String? = null
 
     val selectedProvider = MutableStateFlow<ServiceProviderEntity?>(null)
     val selectedJob = MutableStateFlow<JobPostEntity?>(null)
@@ -671,54 +667,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
         setUserRoleMode(newMode)
     }
-
-    // ============================================================
-    // AFRICA'S TALKING OTP AUTHENTICATION FLOW
-    // ============================================================
-
-    /** Send OTP via Africa's Talking */
-    fun loginWithPhone(phoneNumber: String) {
-        viewModelScope.launch {
-            otpSendState.value = null
-            africaPhoneError = null
-            val result = africaService.sendOtp(phoneNumber)
-            when (val r = result) {
-                is OtpResponse.Success -> {
-                    otpSendState.value = r
-                    africaStoredRequestId = r.requestId
-                    africaPhoneError = null
-                }
-                is OtpResponse.Error -> {
-                    africaPhoneError = r.message
-                }
-            }
-        }
-    }
-
-    /** Verify OTP and complete login */
-    fun verifyOtpAndLogin(otpCode: String) {
-        viewModelScope.launch {
-            otpVerifyState.value = null
-            africaOtpError = null
-            val result = africaService.verifyOtp(phoneNumberFromUi, otpCode, africaStoredRequestId)
-            when (val v = result) {
-                is VerificationResponse.Valid -> {
-                    otpVerifyState.value = v
-                    loginUser(v.userId ?: africaStoredRequestId ?: africaPhoneError ?: "", phoneNumberFromUi)
-                }
-                is VerificationResponse.Error -> {
-                    africaOtpError = v.message
-                }
-            }
-        }
-    }
-
-    /** Complete login with phone-backed identity */
-    private var phoneNumberFromUi by mutableStateOf("")
-    fun updatePhoneNumberFromUi(phone: String) {
-        phoneNumberFromUi = phone
-    }
-
 
     val providers: StateFlow<List<ServiceProviderEntity>> = combine(
         repository.providers,
@@ -2726,34 +2674,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    // --- MODULE 1: ESCROW STATE MACHINE TRANSITIONS ---
-    fun transitionJobState(jobId: String, newStatus: String, newEscrowStatus: String) {
-        viewModelScope.launch {
-            val jobPost = repository.jobs.first().find { it.id == jobId } ?: return@launch
-            val updated = jobPost.copy(
-                status = newStatus,
-                escrowStatus = newEscrowStatus
-            )
-            repository.insertJob(updated)
-            // AUDIT-R20: a rejected mirror means the server did not accept this transition. The
-            // local row is kept (it is what the UI reads) but the divergence is surfaced instead of
-            // disappearing into a debug log -- previously the board showed one state while the
-            // server held another, with nothing to reconcile them.
-            if (!repository.syncJobWithRetry(updated)) {
-                // True again: the failure queued an ACTION_SYNC_JOB the drain will execute.
-                quickRequestError.value =
-                    "Saved on this device, but the server did not accept this status change. " +
-                        "It will be retried; pull to refresh if the job looks out of date."
-            }
-        }
-    }
-
     // --- MODULE 2: KYC IDENTITY & GATED CAPABILITIES ---
-    fun isWorkerKycApproved(provider: ServiceProviderEntity?): Boolean {
-        if (provider == null) return false
-        return provider.kycStatus == "APPROVED"
-    }
-
     /**
      * REG-002: submit identity documents for admin review — the write that was missing.
      *

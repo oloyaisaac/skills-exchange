@@ -38,27 +38,6 @@ export const UNCALLED_VM_FUNCTIONS = new Map([
 
   // --- superseded by a live path; dead duplicates that look authoritative -------------------
   [
-    "transitionJobState",
-    "UNSAFE DUPLICATE. Sets an arbitrary status AND escrowStatus on the local job row and mirrors it " +
-      "with syncJobWithRetry. The live path is updateJobStatus; firestore.rules pins escrow transitions " +
-      "against a state machine, so a forged value is refused server-side, but this must not stay: it " +
-      "reads like an authority on escrow state and is not one."
-  ],
-  [
-    "loginWithPhone",
-    "Superseded by loginUser. Dead auth path -- if it ever acquired a caller it would route around the " +
-      "session and consent handling that loginUser performs."
-  ],
-  [
-    "verifyOtpAndLogin",
-    "Superseded by the sendOtp/loginUser pair. Dead auth path."
-  ],
-  [
-    "isWorkerKycApproved",
-    "One-line predicate (kycStatus == \"APPROVED\") with no caller; the worker gate reads the status " +
-      "fields directly."
-  ],
-  [
     "getUserRatings",
     "REAL GAP. Nothing renders a review anywhere in the app, so there is no review row to report or " +
       "display. This is the reason reportReview still has no screen."
@@ -66,10 +45,6 @@ export const UNCALLED_VM_FUNCTIONS = new Map([
   [
     "getUserDisputes",
     "No screen lists a user's own disputes; the admin arbitration console reads the admin queue instead."
-  ],
-  [
-    "updatePhoneNumberFromUi",
-    "Phone change has no UI entry point. The backend callable exists; nothing calls it from a screen."
   ],
   [
     "setRateRange",
