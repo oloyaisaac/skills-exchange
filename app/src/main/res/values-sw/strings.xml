@@ -189,4 +189,11 @@
     <string name="opportunity_link_dismiss">Ondoa</string>
     <string name="cancel_job_dialog_title">Kughairi Kazi</string>
     <string name="cancel_job_dialog_ok">Sawa</string>
+    <!-- REG-002: the identity-document submission control. -->
+    <string name="kyc_submit_documents">Wasilisha picha za kitambulisho kwa ukaguzi</string>
+    <string name="kyc_submitting_documents">Inawasilisha…</string>
+    <string name="kyc_submission_ok">Picha zako ziko kwa timu ya ukaguzi.</string>
+    <string name="kyc_submission_label_ok">Imewasilishwa</string>
+    <string name="kyc_submission_label_failed">Haijawasilishwa</string>
+    <string name="kyc_submission_dismiss">Funga</string>
 </resources>

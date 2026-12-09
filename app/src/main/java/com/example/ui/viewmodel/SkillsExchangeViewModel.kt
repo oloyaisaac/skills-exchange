@@ -2754,30 +2754,58 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         return provider.kycStatus == "APPROVED"
     }
 
-    fun submitWorkerKycVerification(
-        providerId: String,
-        nationalId: String,
-        idDocUrl: String,
-        selfieUrl: String
-    ) {
+    /**
+     * REG-002: submit identity documents for admin review — the write that was missing.
+     *
+     * [photoPaths] are Storage paths under `users/{uid}/guarantors/`, which is the prefix the
+     * creation rule checks. The state is reported from the server's answer, never assumed: a
+     * submission the rules refused, or that the network dropped, must not tell the worker they are
+     * under review.
+     */
+    val kycSubmissionState = MutableStateFlow<KycSubmissionUiState>(KycSubmissionUiState.Idle)
+
+    fun submitKycDocuments(photoUris: List<android.net.Uri>) {
+        if (kycSubmissionState.value is KycSubmissionUiState.Submitting) return
         viewModelScope.launch {
-            val provider = providers.value.find { it.id == providerId } ?: return@launch
-            val updated = provider.copy(
-                nationalIdNumber = nationalId,
-                idDocumentUrl = idDocUrl,
-                selfieVerificationUrl = selfieUrl,
-                kycStatus = "PENDING_REVIEW"
-            )
-            repository.insertProvider(updated)
-            // F-24.1: the result is checked, not swallowed. The message it would set cannot be
-            // seen from here -- `quickRequestError` is only rendered by the quick-request sheet,
-            // and this method has no UI caller at all (the real KYC path is the `worker_kyc`
-            // document written by FirebaseService). So the check reports the outcome to whoever
-            // wires this up rather than pretending a banner would appear.
-            check(firebaseService.syncProviderToFirestore(updated)) {
-                "provider KYC mirror was rejected by the server"
+            val uid = currentAuthenticatedUid()
+            if (uid == null) {
+                kycSubmissionState.value =
+                    KycSubmissionUiState.Failed("Sign in first — documents are filed against your account.")
+                return@launch
             }
+            if (photoUris.isEmpty()) {
+                kycSubmissionState.value =
+                    KycSubmissionUiState.Failed("Attach at least one photo of your ID before submitting.")
+                return@launch
+            }
+            kycSubmissionState.value = KycSubmissionUiState.Submitting
+            // Upload first, submit second: a path only exists once the bytes are stored, and the
+            // document must never name a path that has nothing behind it. A failed upload aborts
+            // with nothing filed, rather than filing a partial application the reviewer cannot read.
+            val paths = photoUris.map { uri ->
+                firebaseService.uploadKycVerificationPhoto(uri)
+                    ?: run {
+                        kycSubmissionState.value = KycSubmissionUiState.Failed(
+                            "A document could not be uploaded. Nothing was submitted — try again."
+                        )
+                        return@launch
+                    }
+            }
+            val written = repository.submitWorkerKycApplication(paths)
+            if (!written) {
+                kycSubmissionState.value = KycSubmissionUiState.Failed(
+                    "Your documents were not submitted. Check your connection and try again — nothing was filed."
+                )
+                return@launch
+            }
+            // Only now is "submitted for review" true.
+            repository.recordWorkerKycSubmitted(uid)
+            kycSubmissionState.value = KycSubmissionUiState.Submitted
         }
+    }
+
+    fun resetKycSubmissionState() {
+        kycSubmissionState.value = KycSubmissionUiState.Idle
     }
 
     // --- MODULE 3: MOBILE MONEY (MOMO) PAYMENT ENGINE ---
@@ -4376,6 +4404,15 @@ sealed interface ReviewReportUiState {
     data object Filing : ReviewReportUiState
     data class Filed(val message: String) : ReviewReportUiState
     data class Failed(val message: String) : ReviewReportUiState
+}
+
+/** REG-002: where an identity submission has got to. */
+sealed interface KycSubmissionUiState {
+    data object Idle : KycSubmissionUiState
+    data object Submitting : KycSubmissionUiState
+    /** The server accepted the write; the documents are in the admin queue. */
+    data object Submitted : KycSubmissionUiState
+    data class Failed(val message: String) : KycSubmissionUiState
 }
 
 sealed interface ReviewModerationUiState {

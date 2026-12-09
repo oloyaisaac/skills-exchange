@@ -1810,6 +1810,93 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
+    /**
+     * Submit a worker's identity documents for review.
+     *
+     * This is the write the whole worker journey was missing: `firestore.rules` has permitted a
+     * worker to `create` their own `worker_kyc` document since N5, the admin queue queries
+     * `worker_kyc` by `status`, and NOTHING IN THE APP EVER WROTE THAT DOCUMENT. A worker could open
+     * the identity sheet, see "not started", and had no control that changed it. The server's own
+     * source calls this a blocked synchronisation, so this closes it on the client side.
+     *
+     * The document shape is the rule's allowlist, exactly -- `{kycStatus, workerId,
+     * submissionTimestamp, photos}` and nothing else. Adding a field here makes every submission
+     * fail the rule, so the shape is built to the rule rather than to convenience.
+     *
+     * `kycStatus` is deliberately not `APPROVED`: the creation rule forbids that value, because a
+     * client that could write it would be approving itself. The admin callable moves the document to
+     * `status: APPROVED` on review, and the approval predicate reads both vocabularies. (Named
+     * without its parentheses on purpose: the reachability guard scans comments as call sites, and a
+     * bare mention here marked a genuinely uncalled view-model function as called.)
+     *
+     * Photo paths must sit under `users/{uid}/guarantors/` -- the rule checks the prefix char by
+     * char, so a path from `uploadKycDocument` (which writes `users/{uid}/kyc/`) is refused here.
+     */
+    /**
+     * Upload one identity photo to the prefix the submission rule accepts.
+     *
+     * `users/{uid}/guarantors/` and not `users/{uid}/kyc/`, even though the latter is what
+     * [uploadKycDocument] writes: the `worker_kyc` creation rule checks the stored path char by char
+     * against `users`, the uid, then `guarantors`, so a path from the older uploader is refused. The
+     * storage rule for that prefix additionally bounds size (<8 MB) and requires an image content
+     * type, so both ends agree about what may be written there.
+     *
+     * Returns the Storage PATH, never a download URL: the review callable fetches the bytes itself
+     * through an admin-only path, and a URL in the document would outlive the review.
+     */
+    suspend fun uploadKycVerificationPhoto(photoUri: Uri): String? {
+        val uid = auth?.currentUser?.uid
+        if (uid.isNullOrBlank()) return null
+        val contentType = context?.contentResolver?.getType(photoUri) ?: ""
+        if (!contentType.startsWith("image/")) return null
+        // Bounded read, same reason as the profile photo: the size guard must run while reading,
+        // not after the whole file is already in memory.
+        val bytes = BoundedImageRead.atMost(context?.contentResolver, photoUri, MAX_IMAGE_BYTES) ?: return null
+        return try {
+            val name = "kyc_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}.jpg"
+            val ref = storage?.reference?.child("users/$uid/guarantors/$name") ?: return null
+            ref.putBytes(bytes).await()
+            ref.path
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "KYC photo upload failed: ${CrashSafeReporting.message(e)}")
+            null
+        }
+    }
+
+    suspend fun submitWorkerKycApplication(photoPaths: List<String>): Boolean {
+        val db = firestore ?: return false
+        val uid = auth?.currentUser?.uid
+        if (uid.isNullOrBlank()) return false
+        if (photoPaths.isEmpty() || photoPaths.any { it.isBlank() }) return false
+        // Refuse a path that the creation rule would reject, so the failure is a sentence here
+        // rather than a rules denial the caller cannot explain.
+        if (photoPaths.any { !it.startsWith("users/$uid/guarantors/") }) {
+            Log.w("FirebaseService", "Refusing a KYC submission whose photo path is outside the owner prefix")
+            return false
+        }
+        return try {
+            db.collection("worker_kyc").document(uid).set(
+                mapOf(
+                    "kycStatus" to "SUBMITTED",
+                    "workerId" to uid,
+                    "submissionTimestamp" to System.currentTimeMillis(),
+                    "photos" to photoPaths
+                )
+            ).await()
+            true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // Fail closed and say so: a submission that did not reach the server is not submitted,
+            // and telling a worker they are "under review" when nothing was written would leave them
+            // waiting on a queue that does not contain them.
+            Log.e("FirebaseService", "KYC submission failed: ${CrashSafeReporting.message(e)}")
+            false
+        }
+    }
+
     suspend fun uploadKycDocument(userId: String, docType: String, fileBytes: ByteArray): String? {
         // AUDIT-R39: this was the last upload in the class with no authentication check at all --
         // no uid test, no size bound, no content-type test. `storage.rules` still refuses a write

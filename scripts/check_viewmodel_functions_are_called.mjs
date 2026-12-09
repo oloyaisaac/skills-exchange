@@ -68,11 +68,6 @@ export const UNCALLED_VM_FUNCTIONS = new Map([
     "No screen lists a user's own disputes; the admin arbitration console reads the admin queue instead."
   ],
   [
-    "submitWorkerKycVerification",
-    "KYC submission has no UI entry point. Applications reach the backend, but a worker cannot start one " +
-      "from the app if this is the only writer."
-  ],
-  [
     "updatePhoneNumberFromUi",
     "Phone change has no UI entry point. The backend callable exists; nothing calls it from a screen."
   ],

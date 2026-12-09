@@ -226,4 +226,12 @@
          knows whether money is owed and whether an operator still has to release it. -->
     <string name="cancel_job_dialog_title">Job Cancellation</string>
     <string name="cancel_job_dialog_ok">OK</string>
+    <!-- REG-002: the identity-document submission control. Before this existed the app never wrote
+         `worker_kyc`, so no worker could file KYC and the review queue could never contain one. -->
+    <string name="kyc_submit_documents">Submit ID documents for review</string>
+    <string name="kyc_submitting_documents">Submitting…</string>
+    <string name="kyc_submission_ok">Your documents are with the review team.</string>
+    <string name="kyc_submission_label_ok">Submitted</string>
+    <string name="kyc_submission_label_failed">Not submitted</string>
+    <string name="kyc_submission_dismiss">Dismiss</string>
 </resources>

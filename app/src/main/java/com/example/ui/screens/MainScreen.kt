@@ -38,6 +38,7 @@ import com.example.data.remote.FirebaseService
 import com.example.ui.viewmodel.ReportUiState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.ui.viewmodel.IncidentUiState
+import com.example.ui.viewmodel.KycSubmissionUiState
 import com.example.util.DataBackupHelper
 import com.example.util.LocationHelper
 import com.example.util.NetworkConnectivityObserver
@@ -1167,6 +1168,15 @@ fun MainScreen(
     )
 
     // AUDIT FIX (H3): National ID & Verification — real KYC state, no unconditional "Verified".
+    // REG-002: the ID-document picker. One photo per submission is enough to file; the review team
+    // can request more. The URI is uploaded then submitted by the view model, so a path in the
+    // document always has bytes behind it.
+    val kycSubmissionState by viewModel.kycSubmissionState.collectAsStateWithLifecycle()
+    val kycPhotoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) viewModel.submitKycDocuments(listOf(uri))
+    }
     IdentityVerificationSheet(
         isOpen = isIdentitySheetOpen,
         userProfile = currentUserProfile,
@@ -1174,6 +1184,18 @@ fun MainScreen(
         onManageGuarantors = {
             viewModel.openGuarantorVerification(myWorkerKyc?.groupPhotoStoragePath.orEmpty())
         },
+        onSubmitDocuments = {
+            viewModel.resetKycSubmissionState()
+            kycPhotoPicker.launch("image/*")
+        },
+        isSubmittingDocuments = kycSubmissionState is KycSubmissionUiState.Submitting,
+        submissionMessage = when (val s = kycSubmissionState) {
+            is KycSubmissionUiState.Submitted -> stringResource(R.string.kyc_submission_ok)
+            is KycSubmissionUiState.Failed -> s.message
+            else -> null
+        },
+        submissionIsError = kycSubmissionState is KycSubmissionUiState.Failed,
+        onDismissSubmissionMessage = { viewModel.resetKycSubmissionState() },
         onDismiss = { isIdentitySheetOpen = false }
     )
 
