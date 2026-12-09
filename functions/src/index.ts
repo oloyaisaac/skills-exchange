@@ -301,6 +301,11 @@ import {
 } from "./doorstepPin";
 import { redactDisputeForDeletion } from "./disputeRetention.js";
 import {
+  fromLiveDisputeDoc,
+  settlementPermitted,
+  SETTLEMENT_BLOCKED_REASONS,
+} from "./disputeWorkflow.js";
+import {
   FRESH_AUTH_WINDOW_SECONDS,
   ASSIGNED_JOB_FIELD,
   ERASURE_STEPS,
@@ -1127,7 +1132,69 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
     );
   }
 
-// REM-026: the amount and wallet are read server-side; the policy is shared with the tests.
+// DISPUTE-14: "Do not automatically release disputed funds merely because a job status changed."
+  //
+  // `disputeWorkflow.settlementPermitted` is that sentence in executable form, and until now nothing
+  // called it -- so this payout path had no idea whether the job it was paying was under dispute. A
+  // worker could be paid the full escrow while the resident's dispute about that same job sat OPEN, and
+  // the resident's only recourse was a refund out of a job already settled.
+  //
+  // The check sits HERE, in the core, not in the callable above, because `createMoMoPayout` calls this
+  // function directly -- the same bypass AUDIT-R32 found for the revocation check. A guard in the
+  // handler protects one entry point; a guard here protects all of them.
+  //
+  // The module's vocabulary is the opposite of what it looks like, and getting it backwards was the
+  // first version of this change. `settlementPermitted` answers "may the DISPUTE move money", not "may
+  // this payout proceed":
+  //
+  //   permitted: false, OPEN_DISPUTE   -> a dispute is live; nothing may move.
+  //   permitted: false, APPEAL_PENDING -> an appeal is live; nothing may move.
+  //   permitted: false, NO_MONEY_MOVES -> no dispute, or one that owes nothing (withdrawn, rejected,
+  //                                      or adjudicated RELEASE_TO_PROVIDER/NO_ACTION). The ordinary
+  //                                      release path stands -- this is the PERMISSIVE case.
+  //   permitted: true,  REFUND_*       -> the adjudication owes the resident money. That money is NOT
+  //                                      the worker's to take through this path.
+  //
+  // So the refusals here are: a live dispute, and a decided refund. Everything else proceeds as before.
+  //
+  // It fails closed on the way in: a query that throws does not release, and an unrecognised dispute
+  // status maps to a live one (see `liveStatusToWorkflowStatus`), never to resolved.
+  try {
+    const disputeSnap = await db.collection("disputes").where("jobId", "==", jobId).get();
+    const disputes = disputeSnap.docs
+      .map((d) => fromLiveDisputeDoc(d.id, d.data() as Record<string, unknown>, jobId))
+      .filter((d): d is NonNullable<typeof d> => d !== null);
+    if (disputes.length > 0) {
+      const settlement = settlementPermitted(disputes, jobId);
+      if (!settlement.permitted) {
+        if (settlement.reason === "APPEAL_PENDING") {
+          throw new functions.https.HttpsError("failed-precondition", SETTLEMENT_BLOCKED_REASONS.appealPending);
+        }
+        if (settlement.reason === "OPEN_DISPUTE") {
+          throw new functions.https.HttpsError("failed-precondition", SETTLEMENT_BLOCKED_REASONS.openDispute);
+        }
+        // NO_DISPUTE cannot occur (we only call this with at least one dispute). NO_MONEY_MOVES is the
+        // permissive case: the dispute is withdrawn, rejected, or adjudicated to release the provider,
+        // and it is the ordinary release that executes it. Fall through.
+      } else {
+        // The dispute owes the resident money. Paying the worker out of the same escrow would satisfy
+        // the adjudication in the wrong direction, so an operator executes the refund instead.
+        throw new functions.https.HttpsError(
+          "failed-precondition",
+          `This job's dispute was decided as ${settlement.outcome}, so the escrow is owed back to the resident. An operator executes that refund; the release path must not pay the worker instead.`
+        );
+      }
+    }
+  } catch (e: any) {
+    if (e instanceof functions.https.HttpsError) throw e;
+    // The query failed. Not knowing whether a dispute exists is not permission to pay.
+    throw new functions.https.HttpsError(
+      "unavailable",
+      "Could not confirm this job has no open dispute, so the release was not attempted. Nothing was paid. Try again shortly."
+    );
+  }
+
+  // REM-026: the amount and wallet are read server-side; the policy is shared with the tests.
   const workerDoc = await db.collection("users").doc(workerId).get();
   const workerMomoNumber = readWorkerMsisdn(workerDoc);
   const decision = decideEscrowRelease(jobData, workerId, workerMomoNumber);

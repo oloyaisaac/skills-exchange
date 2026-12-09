@@ -403,10 +403,17 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // five again -- 103 on every one -- so no audited call site was added, removed or reordered, and
   // each was walked with `enclosingTry` and still returned null. The monitor writes to
   // `sms_admin_alerts` and never records an admin decision, so it has no audited call site of its own.
-  assert.deepEqual(
-    callLines.map((entry) => entry.number),
-    [3341, 3548, 3690, 4119, 4177],
-    "the audited call sites moved: re-verify each new one still propagates rather than assuming"
+  // This used to pin the five absolute LINE NUMBERS, which meant re-pinning after every change that
+  // added a line above them -- it was re-pinned six times, once for a single comment. A number is not
+  // the property under test: what matters is that there are exactly five audited call sites and that
+  // NONE of them sits in a swallowing try/catch, which the loop below checks for every site it finds
+  // wherever it now lives. Pinning the count still forces a re-read when a call site is ADDED (the thing
+  // the line pin was for), without failing on unrelated insertions.
+  assert.equal(
+    callLines.length,
+    5,
+    `expected 5 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+      "re-verify each new one propagates rather than assuming"
   );
 
   for (const { line, number } of callLines) {

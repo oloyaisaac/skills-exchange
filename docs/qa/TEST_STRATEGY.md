@@ -11,8 +11,8 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1304** | local + CI; the `npm test` suite pins 1389 including the 85 callables | yes |
-| Backend coverage floor | same 78 pure-core files | `npm run test:coverage` | **1304** | CI, same job; thresholds 90/80/90 | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1312** | local + CI; the `npm test` suite pins 1397 including the 85 callables | yes |
+| Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **1312** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (guarantor reuse, review queue, safety metrics) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **85** | local + CI; count pinned to 85 | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **106** | CI (`Backend handler tests`), count pinned to 106 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **143** (133 executed, 10 gated) | CI (`Firestore rules tests`), count pinned to 143 tests / 133 pass in CI | yes |
@@ -50,9 +50,9 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (1389 = 1304 pure-core + 85 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (1397 = 1312 pure-core + 85 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (1304 pure-core tests only), and `npm run test:callables` (85, pinned) as its own gate.
+   (1312 pure-core tests only), and `npm run test:callables` (85, pinned) as its own gate.
 2. `functions-handlers`: the 106 handler tests on the Firestore emulator; the step asserts
    `# pass 98` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: 138 emulator tests (128 executed, 10 gated) asserted `# tests 138`, `# pass 128` and
@@ -88,7 +88,7 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 | **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 1304 | **97.66 %** | 90.52 % | 97.55 % | **yes, 90/80/90** |
 | **B** | **Callable suite** — `test/callables/*.test.mjs` | 85 | n/a as a suite; `index.js` alone is 33.75 % | 69.53 % | 29.94 % | count-pinned, not coverage-gated |
 | **C** | **Emulator integration** — `test/*.emulator.mjs` | 98 + 5 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — all suites over `lib/**/*.js` | 1389 | **74.03 %** | 88.94 % | 82.63 % | **no floor; reported only** |
+| **D** | **Whole codebase** — all suites over `lib/**/*.js` | 1397 | **74.03 %** | 88.94 % | 82.63 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. It measures 75 of the 79 compiled
 modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines (**{PERCENT} %** of the
