@@ -78,7 +78,7 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 
 | # | Task | Status | Evidence |
 |---|---|---|---|
-| 17 | Fix unauthorized database access | **DONE** | Comprehensive ruleset (36 blocks). Both known holes are closed: `worker_kyc` create is now field-allowlisted (F-4.1, N5), and `worker_training` — whose `status` the activation callable gates on — is **no longer owner-writable** (F-4.2), so a worker can no longer self-certify the training that unlocks a paid, activated account. The sibling `users/{uid}/verification` bucket, which had no consumer and no field guard, is admin-only. A further pass found three more: `providers/{uid}` was owner-writable with no field guard, so a worker could set `isActivated: true` and undo a suspension (owner writes are now allowlisted to exactly the fields the client syncs); `syncProviderToFirestore` used a full `set()`, which deleted the server-owned `isActivated`/`kycStatus` on every client sync; and the whole `sosIncidents` rule block was nested inside `match /jobs/{jobId}`, so the top-level collection the client writes had **no rule at all** and every SOS mirror was denied and retried forever. All of it is **executed** by the emulator suite rather than read from source. | `firestore.rules`; `rules-test/` `rules-test/firestore.rules.test.mjs` (132 tests) |
+| 17 | Fix unauthorized database access | **DONE** | Comprehensive ruleset (36 blocks). Both known holes are closed: `worker_kyc` create is now field-allowlisted (F-4.1, N5), and `worker_training` — whose `status` the activation callable gates on — is **no longer owner-writable** (F-4.2), so a worker can no longer self-certify the training that unlocks a paid, activated account. The sibling `users/{uid}/verification` bucket, which had no consumer and no field guard, is admin-only. A further pass found three more: `providers/{uid}` was owner-writable with no field guard, so a worker could set `isActivated: true` and undo a suspension (owner writes are now allowlisted to exactly the fields the client syncs); `syncProviderToFirestore` used a full `set()`, which deleted the server-owned `isActivated`/`kycStatus` on every client sync; and the whole `sosIncidents` rule block was nested inside `match /jobs/{jobId}`, so the top-level collection the client writes had **no rule at all** and every SOS mirror was denied and retried forever. All of it is **executed** by the emulator suite rather than read from source. | `firestore.rules`; `rules-test/` `rules-test/firestore.rules.test.mjs` (133 tests) |
 | 18 | Verify real payment transaction security | **PARTIALLY DONE — cannot complete** | Verified by reading source: webhook treats the body as untrusted and re-queries the provider (`index.ts:1795-1815`); `authorizeWebhook()` exists in `functions/src/webhookAuth.ts` and is called at `index.ts:1819`; `wallet_entries` is `allow write: if false` (`firestore.rules:335`). **Cannot complete**: the task requires an MTN sandbox E2E and a doorstep brute-force test. Neither is possible here. |
 | 19 | Complete Google authentication configuration | **IMPLEMENTED — cannot verify** | `app/google-services.json` exists and contains a real `oauth_client` (`420248329042-...apps.googleusercontent.com`). The previous file also flagged that an **invalid root `google-services.json`** breaks CI — that file is still tracked and still fails `check_repo_hygiene.mjs`. **Cannot verify**: signing in requires a device. |
 
@@ -191,7 +191,7 @@ run, because the service account does not exist yet.
 | 1, 2 (test verification) | No JDK in this environment |
 | 18 (payment E2E) | Needs an MTN MoMo sandbox credential |
 | 19 (Google sign-in) | Needs a device or emulator |
-| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 132 tests on every PR. |
+| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 133 tests on every PR. |
 
 ### To go to production, in order
 
@@ -332,7 +332,22 @@ Pinned by `NoLocalPrivilegeGrantTest` (source-level, 2 cases): it fails if a loc
 **Lesson for the tracker:** "zero callers" is not the same as "harmless". A dead writer of a privileged
 field should be deleted, not left in place because nothing calls it yet.
 
-## Audit note, 2026-11-24 (second pass) — 17 server modules can never run
+## Audit note, 2026-11-24 (second pass) — 17 server modules could never run; 10 still cannot
+
+> **Update (same day, later):** the scan below was run with a resolver that could not map a `.js`
+> specifier back to its `.ts` source, so every import in this ESM-style codebase resolved to nothing.
+> The headline number happened to be right, but the reachability reasoning was not, and the register
+> could not notice when a listed module was wired. Both are fixed: `resolveImport` handles `.js` ->
+> `.ts`, and the register now fails when an entry becomes reachable from `index.ts` (walked
+> transitively). Re-measuring with the fixed resolver shows **10** modules still unreachable, and
+> **7** that were wired or reachable all along --
+> `adminRoles`, `cancellation`, `disputeRetention`, `disputeWorkflow`, `matching/discovery`,
+> `matching/eligibility`, `sensitiveAccess` -- of which `cancellation` (REM-027) and
+> `disputeWorkflow` (DISPUTE-14) were wired this session and the rest were already imported.
+>
+> One correction that matters: `enforcement.ts` is still unreachable. It is imported by
+> `incidentReporting.ts`, and that module is itself an orphan, so the chain ends nowhere --
+> which is exactly the case the non-transitive version of the check would have got wrong.
 
 `scripts/check_orphaned_exports.mjs` checks a curated register of *helpers* that are exported, tested and
 never called. It cannot see a whole *module* in that position, because the register names functions, not
@@ -407,3 +422,90 @@ not neutral — it converts "nothing has happened yet" into "you are now late".
 receipt, and a settlement callable that moves `PENDING` to `DISBURSED` (or `FAILED`) from the provider's
 verdict. Only after those exist is `MaterialAdvanceResult.Disbursed` reachable, and only then should the
 sheet show it.
+
+## Audit note, 2026-11-24 (fifth pass) — the second registry: `prd.json`
+
+`TASKS.md` was not the only task list. `prd.json` holds **256 stories**: 157 DONE, 41 NOT_STARTED,
+26 IN_PROGRESS, 23 VERIFICATION_PENDING, 9 UNVERIFIED. The 41 NOT_STARTED split into 16 `INT-` rows
+(integration work) and 25 `GAP-` rows (product gaps).
+
+**Fourteen of the `INT-` rows and several `GAP-` rows are the same defect as the 17 orphaned modules:**
+the code exists, is tested, and nothing calls it. The story is marked NOT_STARTED because the *feature*
+is not reachable — which is a more accurate description than "not written", and a more expensive one,
+because the work looks finished in review.
+
+### The one that costs money today: GAP-026 / INT-006
+
+`commission.ts` exists to replace a hardcoded commission with an auditable, configurable policy. Its own
+header says why: *"`pricing.ts` hardcodes `PLATFORM_FEE_RATE = 0.1`, which is a business decision baked
+into a constant: changing it needs a code change, a review and a deploy, and nothing records which rate
+was in force when a given job was priced."*
+
+Measured state:
+
+| Fact | Evidence |
+|---|---|
+| The 10 % is still hardcoded, in **two** places | `pricing.ts:6` (`PLATFORM_FEE_RATE = 0.1`) and `pricing.ts:43`; `momoCollection.ts:247` recomputes the same formula independently |
+| The auditable replacement never runs | `commission.ts` is imported by **nothing** |
+| No job records which rate priced it | no `feePolicyVersion` / `pricingPolicyVersion` field on any job |
+| The two computations can drift | duplicated arithmetic, not a shared call |
+
+**Consequence:** a resident is charged 10 % today because a constant says so. Changing the rate requires a
+code change and a deploy, and an old job cannot be shown which policy priced it. That is exactly what
+GAP-026 asks for and exactly what is missing. This is the highest-value unfixed item the audit has found
+that does not require a device or a credential.
+
+### Other `GAP-` rows verified absent (not merely unwired)
+
+| Story | Check |
+|---|---|
+| GAP-007 a user can block another user | no block field on the profile schema, no block collection, no callable |
+| GAP-008 age confirmation at registration | no date-of-birth or age field anywhere in the schema |
+| GAP-011 payment receipts | `PAYMENT_RECEIPT` exists only as a **notification type**; there is no receipt document, no renderer, no download |
+| GAP-015 dispute appeals | implemented in `enforcement.ts` (appeals separated from decisions, one outcome per round) — and **orphaned**, so unreachable |
+| GAP-022 escrow legal characterisation | documented as a legal question, no code |
+| GAP-023 DPIA / data-collector registration | no artefact in the repository |
+
+### What this means for the "done" counts
+
+`TASKS.md` now reads 50 DONE of 73. That number counts *REM* remediation tasks, not product features. The
+`prd.json` story statuses are the better signal for "can a person do this in the app", and they read
+**157 of 256**. Both numbers are true; they measure different things, and the difference between them is
+almost entirely the orphaned-module problem.
+
+### The 41 NOT_STARTED stories, classified by measurement
+
+Not all of them are "unwritten". Measured one by one, they fall into three kinds — and the largest kind
+is the one that hides work, because the code exists:
+
+**Kind 1 — written, tested, unreachable (the orphaned modules).** The story is NOT_STARTED because the
+feature cannot be reached, not because it cannot be found. Each of these has a module with tests:
+
+| Story | Module | State |
+|---|---|---|
+| GAP-026 / INT-006 | `commission.ts` | resolveFeePolicy; live path still hardcodes 10 % |
+| INT-005 | `commission.ts` | pricing-policy version exists in the module; no job carries one |
+| INT-009 | `cancellation.ts` | policy + refund path exist; imported by nothing |
+| INT-011 | `dataRights.ts` | `LegalHold`, `RETAIN`/`LEGAL_HOLD`/`holdRef` implemented; orphaned |
+| INT-013 / GAP-006 | `enforcement.ts`, `adminRoles.ts` | role-based operator authority; both orphaned |
+| INT-014 | `incidentReporting.ts` | exists; not merged into the live reports path |
+| INT-010 | `consentLedger.ts` | versioned consent; orphaned |
+| INT-007 | `jobAgreement.ts` | versioned agreement; orphaned |
+| GAP-015 | `enforcement.ts` | appeals implemented (one outcome per round); unreachable |
+
+**Kind 2 — genuinely absent.** Grepped against the schema and the callables, not just the filename.
+INT-012 (the data correction right) belongs here too: `dataRights.ts` implements erasure and legal holds,
+but grepping it for correction returns only a comment about statutory periods — the right itself is
+unwritten. Also absent:
+blocking another user (GAP-007 — no field, no collection), age confirmation (GAP-008 — no DOB field),
+payment receipts (GAP-011 — `PAYMENT_RECEIPT` is only a notification type), DPIA (GAP-023), escrow legal
+characterisation (GAP-022), admin web dashboard (GAP-016), review moderation and responses (GAP-012/013/014),
+prohibited-services and licensing policy (GAP-009/010).
+
+**Kind 3 — not code at all.** GAP-001 (deploy), GAP-018 (release signing), GAP-019 (pilot on real devices),
+GAP-020 (screen-reader pass), GAP-021 (MoMo sandbox), GAP-022, GAP-024 (lawyer-reviewed terms). These
+cannot be closed by a commit; they need a person, a device, or a lawyer, and they are the reason the
+project stays `NOT READY FOR PRODUCTION`.
+
+**The pattern worth remembering:** every Kind-1 story reads as NOT_STARTED and every Kind-1 module reads as
+DONE-and-tested. Both are true, and the gap between them is where the unfinished work lives.

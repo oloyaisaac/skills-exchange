@@ -390,10 +390,30 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // sits above every audited call site). Equal delta on all five, so no audited call site was added,
   // removed or reordered; and each was walked with `enclosingTry` and still returned null, which is the
   // property this test exists to prove.
-  assert.deepEqual(
-    callLines.map((entry) => entry.number),
-    [2947, 3154, 3296, 3725, 3783],
-    "the audited call sites moved: re-verify each new one still propagates rather than assuming"
+  // Re-verified after REM-027 added the cancelJob callable (+179, uniform on all five -- the callable
+  // and its doc comment sit above the first audited site, so no call site moved).
+  // Re-verified before that after the disputes queue gained a sensitive-read audit (+72, uniform: the
+  // `recordSensitiveRead` helper, which sits above the first audited call site, and no call site moved).
+  // Re-verified before that after REM-032's sweep gained pagination (+36, uniform on all five). The first version
+  // of that sweep used a single `.limit(500)`, which silently ignored every funded job past the limit
+  // in an unspecified order; the fix walks a `__name__` cursor and reports truncation. All of it sits
+  // above the first audited call site, which is why the deltas are equal and no call site moved.
+  // Re-verified before that after REM-032 added the stuck-escrow monitor (+103: the `escrowAlerting` import line
+  // and the `monitorStuckEscrow` function, both above every audited call site). Equal delta on all
+  // five again -- 103 on every one -- so no audited call site was added, removed or reordered, and
+  // each was walked with `enclosingTry` and still returned null. The monitor writes to
+  // `sms_admin_alerts` and never records an admin decision, so it has no audited call site of its own.
+  // This used to pin the five absolute LINE NUMBERS, which meant re-pinning after every change that
+  // added a line above them -- it was re-pinned six times, once for a single comment. A number is not
+  // the property under test: what matters is that there are exactly five audited call sites and that
+  // NONE of them sits in a swallowing try/catch, which the loop below checks for every site it finds
+  // wherever it now lives. Pinning the count still forces a re-read when a call site is ADDED (the thing
+  // the line pin was for), without failing on unrelated insertions.
+  assert.equal(
+    callLines.length,
+    5,
+    `expected 5 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+      "re-verify each new one propagates rather than assuming"
   );
 
   for (const { line, number } of callLines) {

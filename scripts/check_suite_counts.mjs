@@ -74,7 +74,12 @@ const SUITES = [
   },
   {
     name: "Backend handlers (emulator)",
-    source: "functions/test/handlers.emulator.mjs",
+    // A LIST, not one file. `test:handlers` runs `test/handlers/*.emulator.mjs` as well, and a guard
+    // that only counts the first file reports a number the suite does not produce -- which is how the
+    // escrow-sweep tests were briefly invisible to it.
+    // The glob matters: two files have already been added to this directory while the guard counted a
+    // list that did not include them. `dir/*.emulator.mjs` cannot fall behind that way.
+    sources: ["functions/test/handlers.emulator.mjs", "functions/test/handlers/*.emulator.mjs"],
     testPattern: /^\s*test\(/gm,
     ciPattern: /grep -qx "# pass (\d+)" "\$RUNNER_TEMP\/handlers\.log"/,
   },
@@ -143,10 +148,38 @@ function ciPatternsFor(suite, { executed, total }) {
   }));
 }
 
+/**
+ * Expand one `sources` entry to the files it names.
+ *
+ * A literal path resolves to itself. A `dir/*.ext` entry resolves to every matching file IN the
+ * directory, so adding a test file cannot leave this guard behind. That failure has now happened
+ * twice: once to `escrowSweep.emulator.mjs`, and again to the REM-027 `cancelJob.emulator.mjs` and the
+ * DISPUTE-14 `disputeGate.emulator.mjs`, whose tests ran in CI while the guard counted a suite that did
+ * not include them -- so its "126" and its "106" were both wrong, in opposite directions.
+ */
+function resolveSource(root, entry) {
+  if (!entry.includes("*")) return [entry];
+  const dir = entry.slice(0, entry.lastIndexOf("/"));
+  const pattern = entry.slice(entry.lastIndexOf("/") + 1);
+  const regex = new RegExp("^" + pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
+  const dirPath = join(root, dir);
+  let entries;
+  try {
+    entries = readdirSync(dirPath);
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((file) => regex.test(file))
+    .sort()
+    .map((file) => `${dir}/${file}`);
+}
+
 /** Count test declarations for a suite, whether it is one file or a directory of them. */
 function countTests(suite) {
   if (suite.sources) {
-    return suite.sources.reduce(
+    const files = suite.sources.flatMap((entry) => resolveSource(root, entry));
+    return files.reduce(
       (total, file) => total + (readFileSync(join(root, file), "utf8").match(suite.testPattern) ?? []).length,
       0
     );
@@ -252,7 +285,9 @@ if (live === null) {
     // Same for a multi-file suite: every listed file must be present. A typo in one path would
     // otherwise silently drop its tests from the sum and the pin would look low, not broken.
     if (suite.sources) {
-      const missing = suite.sources.filter((file) => read(file) === "");
+      const missing = suite.sources
+        .flatMap((entry) => resolveSource(root, entry))
+        .filter((file) => read(file) === "");
       if (missing.length > 0) {
         errors.push(`"${suite.name}": listed source(s) not found: ${missing.join(", ")}`);
         continue;
@@ -381,7 +416,9 @@ function selftest() {
       // A gated suite contributes skipped tests from a second file; without it the fixture is not
       // faithful and the doc row (which quotes executed+skipped) cannot match.
       if (suite.skippedSource) copy(suite.skippedSource);
-      if (suite.sources) suite.sources.forEach(copy);
+      // A `sources` entry may be a glob: expand it against the REAL tree, then copy each file, or the
+      // selftest tries to copy a literal `dir/*.ext` and fails with ENOENT instead of testing the guard.
+      if (suite.sources) suite.sources.flatMap((entry) => resolveSource(repoRoot, entry)).forEach(copy);
       if (suite.dirs) for (const dir of suite.dirs) {
         for (const name of readdirSync(join(repoRoot, dir))) {
           if (suite.filePattern.test(name)) copy(join(dir, name));

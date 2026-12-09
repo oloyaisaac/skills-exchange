@@ -46,6 +46,20 @@ const SCRUBBED = /\b(?:CrashSafeReporting\s*\.\s*message|scrubIdentifiers|scrubF
 /** A hand-rolled scrub of a nullable exception message, superseded by `CrashSafeReporting.message`. */
 const HAND_ROLLED = /scrubIdentifiers\s*\([^)]*\.message\s*\?:/;
 
+/**
+ * A direct call into the crash reporter, bypassing `CrashReporting`.
+ *
+ * Before REM-059 added the dependency there was nothing to bypass. Now there is, and the bypass has a
+ * specific shape of harm: `FirebaseCrashlytics.getInstance().recordException(e)` uploads the raw
+ * exception chain, so every scrub in `CrashSafeReporting` is skipped for that one call. `CrashReporting`
+ * is the only file allowed to touch the SDK, and it wraps the throwable in a `SafeThrowable` whose cause
+ * chain is deliberately severed.
+ */
+const REPORTER_BYPASS = /FirebaseCrashlytics\s*\.\s*getInstance|\bcrashlytics\s*\.\s*recordException/;
+
+/** The one file permitted to talk to the SDK directly, because it is the thing doing the wrapping. */
+const REPORTER_OWNER = "/util/CrashReporting.kt";
+
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -68,6 +82,17 @@ export function audit(root = ROOT) {
     for (const file of walk(full)) {
       const rel = path.relative(root, file).split(path.sep).join("/");
       const text = fs.readFileSync(file, "utf8");
+      if (!rel.endsWith(REPORTER_OWNER)) {
+        text.split("\n").forEach((line, index) => {
+          if (line.trim().startsWith("//") || line.trim().startsWith("*")) return;
+          if (REPORTER_BYPASS.test(line)) {
+            problems.push(
+              `${rel}:${index + 1} calls the crash reporter directly — use CrashReporting.recordNonFatal(e), ` +
+                "which scrubs the message and severs the cause chain"
+            );
+          }
+        });
+      }
       const openings = [...text.matchAll(/\b(?:Log\s*\.\s*(?:v|d|i|w|e|wtf)|println|console\s*\.\s*\w+)\s*\(/g)];
       for (let i = 0; i < openings.length; i += 1) {
         const start = openings[i].index;
@@ -133,6 +158,17 @@ function selftest() {
     "scrubbing in the PREVIOUS log call does not license the next one",
     `fun f(e: Exception) {\n  Log.d("T", "a: \${CrashSafeReporting.message(e)}")\n  Log.d("T", "b: \${e.message}")\n}`,
     true
+  );
+
+  run(
+    "a direct crash-reporter call is refused",
+    `fun f(e: Exception) { FirebaseCrashlytics.getInstance().recordException(e) }`,
+    true
+  );
+  run(
+    "recording through CrashReporting passes",
+    `fun f(e: Exception) { CrashReporting.recordNonFatal(e) }`,
+    false
   );
 
   fs.rmSync(tmp, { recursive: true, force: true });

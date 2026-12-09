@@ -8,11 +8,18 @@ is not a control; this one is code.
 The single source of truth is `RETENTION_POLICY` in `functions/src/retention.ts`. The sweep, the
 tests and this table all read it. Change the table when you change the constant, in the same commit.
 
+
+**Crash-report retention is not enforced by this repository.** Crashlytics ages reports
+itself; the 90-day window above is a console setting an owner must confirm, and the sweep script
+cannot reach it. If the console default is longer, the longer one is what applies — check it rather
+than trusting this table.
+
 ## Categories swept
 
 | Category | Collection (scope) | Timestamp field | Window | Action |
 |---|---|---|---|---|
 | `notifications` | `notifications` | `createdAt` | 90 days | PURGE |
+| `crash_reports` | Firebase Crashlytics (managed service, **not in Firestore**) | n/a — retention is set in the Crashlytics console | 90 days | PURGE — console setting; verify it, because nothing in this repo can enforce it |
 | `chat_messages` | `messages` (collection group) | `timestamp` | 365 days | ANONYMISE (`body`, `text`, `senderName`, `attachmentUrl`) |
 | `sos_incidents` | `sosIncidents` | `createdAt` | 365 days | ANONYMISE (`latitude`, `longitude`, `address`, `landmark`, `notes`) |
 | `otp_rate_limits` | `otp_rate_limits` | `updatedAt` | 2 days | PURGE |

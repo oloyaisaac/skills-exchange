@@ -1,3 +1,32 @@
+### D-2026-11-24-34 - The crash reporter is in the build; the approval is not
+
+REM-059 asked for crash telemetry. `docs/privacy/CRASH_REPORTING.md` had already ordered the steps:
+scrub the exception boundary, decide what may be sent, document the processor, **then** add the
+dependency. The first was done long ago. This pass did the rest out of order, and the guard caught it —
+`check_privacy_processors.mjs` refused the build because the table did not name the processor it now
+contained. That is the guard working as designed, and the correction is the interesting part.
+
+**What is now true.** Crashlytics is a dependency; `CrashReporting.kt` is the only class permitted to
+call it, and a new rule in `check_crash_reporting_scrub.mjs` fails CI on a direct call. The wrapper
+severs the cause chain, because `recordException` uploads the chain and keeping it would ship exactly
+the message the scrub removed. Breadcrumbs are an enum rather than a String, because
+`breadcrumb("paying $phone")` would put a phone number in a crash log and no reviewer catches that at 48
+call sites. There is no `setUserId` and no `setCustomKey`, because an API that takes arbitrary values
+will eventually be given one. `PROCESSORS.md`, `ROPA.md`, `RETENTION.md` and `DSAR.md` now name the
+processor, the data, the window and the subject-rights answer.
+
+**What is still not true, and must not be read into the above.** No named person has approved this data
+flow. The proposal required one, and a coding pass cannot supply it. Collection is gated on
+`setCollectionEnabled(!BuildConfig.DEBUG)` in `MainActivity.onCreate`, and nothing in this repository has
+been deployed, so no crash report has left any device. The status line at the top of
+`CRASH_REPORTING.md` says so in those words.
+
+**The decision this records:** *implementing* a processor and *authorising* one are different acts. The
+repository now implements it, documents it and gates it; the authorisation is outstanding and is
+recorded as outstanding rather than assumed by the person who wrote the code. If the answer is "no",
+the dependency and `CrashReporting.kt` come out and the 48 scrubbed call sites keep working exactly as
+they did before — that was the reason `CrashSafeReporting` was written first and kept separate.
+
 ### D-2026-11-24-33 - An opaque reference needs an index, or it is not a link
 
 The first design made the SMS URL `.../j/{HMAC(jobId:uid:day)[:16]}` and called it done, because the
@@ -155,7 +184,7 @@ Stamping an exact timestamp instead would lengthen the reference for no security
 boundary already bounds the window. The secret is **separate** from the webhook signing secret: rotating
 the webhook must not invalidate every link already sitting in an inbox.
 
-### D-2026-11-24-17 - One messaging seam with a shared error vocabulary, not a second framework
+### D-2026-11-24-40 - One messaging seam with a shared error vocabulary, not a second framework
 
 `functions/src/sms.ts` was already testable: `createSmsSender(config, transport, now)` takes the
 transport as a parameter, so nothing in the existing tests needed the network. Adding an interface purely
@@ -235,7 +264,7 @@ messages under another organisation's registered brand — wrong, and non-compli
 characters. Until the real ID is approved, SMS is **configured off** rather than half-working, and the
 dispatch path logs once and continues with push.
 
-### D-2026-11-24-16 - Audit after mutation, and compensate; never claim atomicity we do not have
+### D-2026-11-24-41 - Audit after mutation, and compensate; never claim atomicity we do not have
 
 GAP-005 asked for the audit record to be written *before* the protected side effect "where possible".
 It is not possible here, and doing it would trade one defect for a worse one.
@@ -262,7 +291,7 @@ A fully atomic version would need the whole decision inside one transaction, whi
 cannot support: it reads derived review fields before it writes, and it notifies users afterwards.
 That is a larger change than GAP-005 and is not attempted here.
 
-### D-2026-11-24-17 - Compare-and-swap on `updateTime`, and a durable reconciliation marker
+### D-2026-11-24-42 - Compare-and-swap on `updateTime`, and a durable reconciliation marker
 
 Supersedes the *mechanics* of D-2026-11-24-16 point 1. The ordering (mutation -> audit -> compensate)
 stands; how the compensation decides whether it is still safe to act does not.
@@ -2086,7 +2115,7 @@ of states and times. That test is in `matchingDispatchRunner.test.mjs`.
 **Cost of the change.** One more function to keep in step; mitigated by the property test. No
 behaviour changes: the same groups are contacted at the same times.
 
-### D-2026-11-24-4 - Coverage measures the pure-core suite; callables are a separate gate
+### D-2026-11-24-35 - Coverage measures the pure-core suite; callables are a separate gate
 
 **Context.** A single coverage configuration served two different suites: tests of pure business
 cores, and tests that drive the compiled `lib/index.js` entry point. The entry point requires ~40
@@ -2131,7 +2160,7 @@ statement about the pure cores with the 67.06 % whole-codebase figure beside it,
 90/80/90 with no exclusions. Tests now refuse to run against a stale `lib/`, which closes a local trap
 CI never had.
 
-### D-2026-11-24-1 - A trust-and-safety core is not a feature until a callable, a rule and a screen reach it
+### D-2026-11-24-36 - A trust-and-safety core is not a feature until a callable, a rule and a screen reach it
 
 **Context.** The brief asks for implementation across nine phases. Two phases cannot be verified in
 this environment at all: `firestore.rules` needs the Firestore emulator (Java) and the Android surfaces
@@ -2150,7 +2179,7 @@ logic, not in the integration. The repository gains a truthful gap list rather t
 The cost is that no user-facing behaviour changed in this pass, which is stated plainly at the top of
 `AGENT_STATE.md` rather than buried.
 
-### D-2026-11-24-2 - Where a number is a business or legal decision, the code must not contain it
+### D-2026-11-24-37 - Where a number is a business or legal decision, the code must not contain it
 
 **Context.** The brief's §12 says not to invent cancellation penalties or automatic forfeiture
 percentages, and §23 asks for retention periods. A hardcoded `0.1` commission already exists in the
@@ -2167,7 +2196,7 @@ placeholders, and `docs/legal/UGANDA_COMPLIANCE_REGISTER.md` states that none ma
 behaviour, not an omission: a fee is a decision with a legal dimension, and the safest default is that
 it does not exist until someone with authority creates it.
 
-### D-2026-11-24-3 - An audit trail that records only successes is not an audit trail
+### D-2026-11-24-38 - An audit trail that records only successes is not an audit trail
 
 **Context.** `scripts/check_admin_audit_written.mjs` requires admin-gated *mutating* callables to write
 to `admin_audit` and exempts read-only ones. The exempted calls are the only ones that read KYC
@@ -2269,3 +2298,48 @@ fails four).
 **Consequences.** Building the guard exposed two bugs in the guard itself — a skipped defining file and a
 string regex that swallowed whole files — both invisible from a green run on the current tree. This is the
 argument for the pre-fix test: the tool was wrong in exactly the way that makes it silent.
+
+---
+
+### D-2026-11-24-39 - A rate constant nobody reads is not a policy, and four copies of a fee rule are one rule until they aren't
+
+**Context.** GAP-026/INT-006 is recorded as "commission.ts exists but is imported by nothing". Measured
+against the tree, that description was too kind in two ways.
+
+`PLATFORM_FEE_RATE = 0.1` in `pricing.ts` was **decorative**. It appeared in exactly two places: an
+error message string in `feeLedger.ts` and a test that asserted it equalled 0.1. No computation read
+it. A reader who changed 0.1 to 0.2 would have changed a sentence shown to an operator and nothing
+else -- the amount charged would not have moved by a shilling, and the test would have failed for the
+right reason while the fee stayed wrong.
+
+The rounding rule itself was written out four times: `pricing.ts`, `feeLedger.ts`,
+`momoCollection.ts`, `workerDeductedQuote.ts`, plus a fifth rate-parameterised version in
+`commission.ts` that nothing called. The four agreed with each other, which is the reason no test
+could see the problem: each file's test asserted its own copy, and a copy that agrees is
+indistinguishable from a shared implementation by any test that does not compare across paths.
+
+**Decision.**
+
+1. One implementation, `functions/src/platformFee.ts`, in integer arithmetic. It rounds half-up over
+   basis points and stays exact when `labor * bps` leaves the safe-integer range, by splitting the
+   multiplication rather than letting a float round it.
+2. Every existing path delegates. `PLATFORM_FEE_RATE` is derived from the same basis-point constant,
+   so it can no longer disagree with the calculation it names.
+3. The cross-path test (`functions/test/platformFee.test.mjs`) computes through each live entry point
+   and compares, because agreement between copies is the property that was never tested.
+4. `scripts/check_platform_fee_single_source.mjs` refuses a sixth copy. It is a source-text guard and
+   is not offered as proof of correctness; its purpose is the case the unit test cannot cover, which
+   is a new path nobody has written a comparison for.
+
+**What this does not decide, and must not appear to.** The live path is a **customer surcharge**:
+`grandTotal = labour + materials + fee`, the worker receives `laborTotal` in full. The owner's
+recorded direction (D-2026-11-19-3) is **worker-deducted**: the customer pays labour and materials,
+and the fee comes out of the worker's entitlement, split between commission and maintenance. Those
+are two different products at two different prices to two different people. The repository now has
+arithmetic for both (`pricing.ts` and `workerDeductedQuote.ts`) and this change deliberately did not
+choose between them, because choosing is a pricing and legal decision, not a refactor. Until someone
+with authority says which model is live, a job still cannot record which policy priced it, and
+`resolveFeePolicy` still runs in no deployed path.
+
+**Consequence.** The duplication is closed; the story is not. Charging a fee under an unapproved
+policy remains **NOT READY FOR PRODUCTION**.

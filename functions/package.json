@@ -10,7 +10,7 @@
     "start": "npm run shell",
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
-    "test:handlers": "npm run test:fresh && node --test test/handlers.emulator.mjs",
+    "test:handlers": "npm run test:fresh && node --test --test-concurrency=1 test/handlers.emulator.mjs test/handlers/*.emulator.mjs",
     "test:sos": "npm run test:fresh && node --test test/sosDispatchTrigger.emulator.mjs",
     "test:callables": "npm run test:fresh && node --test test/callables/*.test.mjs",
     "test:fresh": "node ../scripts/check_build_freshness.mjs"
@@ -35,5 +35,6 @@
     "@types/express": "^4.17.21",
     "@types/express-serve-static-core": "^4.19.9",
     "cross-spawn": "^7.1.2"
-  }
+  },
+  "//test:handlers": "--test-concurrency=1 is required: both files use the `jobs` collection and both delete it in setup, so running them as parallel test files (node --test's default) has each one wiping the other's fixtures mid-run. Same class of bug as test:auth's hub-port contention."
 }

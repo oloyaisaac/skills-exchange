@@ -81,6 +81,7 @@ the duration, in the deletion notice. Today's categories:
 | Category | Window | Why |
 |---|---|---|
 | Payment, escrow, wallet, payout, fee and refund records | 7 years | AML and tax obligations; they may also show money still owed |
+| Crash reports (Crashlytics) | 90 days | Keyed to an SDK install id, not to the account. An access request can be answered from the console by install id; a **deletion** request cannot be matched to a person without that id unless the report happens to carry a scrubbed stack that identifies the session. This is stated as a limit, not a promise. |
 | Identity-verification evidence (`worker_kyc`, verified guarantor rows) | 5 years | KYC record-keeping |
 | Consent receipts | 6 years | The agreement must stay demonstrable for as long as it is relied on |
 | Complaint and dispute records | 7 years | A dispute is about the job and the other party as much as about the departing account; it is kept **redacted**, never deleted |

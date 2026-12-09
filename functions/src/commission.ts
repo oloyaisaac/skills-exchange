@@ -18,6 +18,8 @@
 //   4. An unknown/absent policy is an error, never a default. A missing fee schedule must not
 //      silently price at zero, which would under-collect, or at the old constant, which would lie.
 
+import { platformFeeFromBps } from "./platformFee";
+
 /** Whole-percent bounds a platform fee may take. A business decision sets the value *inside* these. */
 export const MIN_PLATFORM_FEE_BPS = 0;
 export const MAX_PLATFORM_FEE_BPS = 5_000;
@@ -120,14 +122,13 @@ export function resolveFeePolicy(policies: readonly FeePolicy[], pricedOn: strin
  * so the only rounding point is the single division.
  */
 export function platformFeeUgx(laborTotal: number, bps: number): number {
-  if (!Number.isSafeInteger(laborTotal) || laborTotal < 0) {
-    throw new Error("laborTotal must be a non-negative whole number of UGX");
-  }
+  // The rounding lives in `platformFee.ts`, so there is one implementation rather than a fifth.
+  // The policy bounds stay here: a policy rate is constrained to the agreed business range, while
+  // the shared calculator accepts any chargeable rate so it can also serve the legacy path.
   if (!Number.isInteger(bps) || bps < MIN_PLATFORM_FEE_BPS || bps > MAX_PLATFORM_FEE_BPS) {
     throw new Error(`bps must be an integer in ${MIN_PLATFORM_FEE_BPS}..${MAX_PLATFORM_FEE_BPS}`);
   }
-  const fee = (laborTotal * bps) / 10_000;
-  return Math.floor(fee + 0.5);
+  return platformFeeFromBps(laborTotal, bps);
 }
 
 /** Everything a receipt needs to state which policy the customer was charged under. */

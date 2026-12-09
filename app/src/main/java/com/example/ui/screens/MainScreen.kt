@@ -21,10 +21,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.SpecialistSearch
 import com.example.data.db.JobPostEntity
 import com.example.data.db.NotificationEntity
@@ -61,6 +63,9 @@ fun MainScreen(
     // the clock; this composable does not, so the deadline comparison exists in exactly one place.
     val liveOpportunity by viewModel.opportunity.collectAsStateWithLifecycle()
     val opportunityLinkMessage by viewModel.opportunityLinkMessage.collectAsStateWithLifecycle()
+    // REM-027: what the server said about the last cancellation -- a refund that has NOT happened
+    // yet must not be shown as if it had, and a refused cancellation must not look like a no-op.
+    val cancellationMessage by viewModel.cancellationMessage.collectAsStateWithLifecycle()
     val opportunityResponsePending by viewModel.opportunityResponsePending.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(liveOpportunity) {
         if (liveOpportunity == null) return@LaunchedEffect
@@ -1228,6 +1233,21 @@ fun MainScreen(
             text = { Text(googleLinkMessage!!, fontSize = 13.sp) },
             confirmButton = {
                 TextButton(onClick = { googleLinkMessage = null }) { Text("OK") }
+            }
+        )
+    }
+
+    // REM-027: a cancellation always ends in a sentence. The server knows whether money is owed and
+    // whether an operator still has to release it; the screen must not imply either.
+    if (cancellationMessage != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.clearCancellationMessage() },
+            title = { Text(stringResource(R.string.cancel_job_dialog_title), fontWeight = FontWeight.Bold) },
+            text = { Text(cancellationMessage!!, fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = { viewModel.clearCancellationMessage() }) {
+                    Text(stringResource(R.string.cancel_job_dialog_ok))
+                }
             }
         )
     }

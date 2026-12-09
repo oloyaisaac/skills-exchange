@@ -133,6 +133,8 @@ import {
   buildGuarantorNinUpdate,
   GUARANTOR_REVIEWABLE_STATUSES
 } from "./guarantorReview";
+import { appendAudit, type AuditEntry } from "./sensitiveAccess";
+import { cancelJob as cancelJobDecision, policyUsableInProduction } from "./cancellation";
 import {
   loadMomoConfig,
   initiateCollection,
@@ -224,6 +226,7 @@ import { isFreshAuth, buildRevocationRecord } from "./session";
 import { isTokenRevoked, REVOKED_MESSAGE } from "./sessionRevocation";
 import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
 import { decideEscrowRelease } from "./escrowRelease";
+import { gradeEscrowSweep, escrowSweepLine, type EscrowJobView } from "./escrowAlerting";
 import {
   earningEntry,
   cashoutEntry,
@@ -297,6 +300,11 @@ import {
   refusalMessage,
 } from "./doorstepPin";
 import { redactDisputeForDeletion } from "./disputeRetention.js";
+import {
+  fromLiveDisputeDoc,
+  settlementPermitted,
+  SETTLEMENT_BLOCKED_REASONS,
+} from "./disputeWorkflow.js";
 import {
   FRESH_AUTH_WINDOW_SECONDS,
   ASSIGNED_JOB_FIELD,
@@ -1124,7 +1132,69 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
     );
   }
 
-// REM-026: the amount and wallet are read server-side; the policy is shared with the tests.
+// DISPUTE-14: "Do not automatically release disputed funds merely because a job status changed."
+  //
+  // `disputeWorkflow.settlementPermitted` is that sentence in executable form, and until now nothing
+  // called it -- so this payout path had no idea whether the job it was paying was under dispute. A
+  // worker could be paid the full escrow while the resident's dispute about that same job sat OPEN, and
+  // the resident's only recourse was a refund out of a job already settled.
+  //
+  // The check sits HERE, in the core, not in the callable above, because `createMoMoPayout` calls this
+  // function directly -- the same bypass AUDIT-R32 found for the revocation check. A guard in the
+  // handler protects one entry point; a guard here protects all of them.
+  //
+  // The module's vocabulary is the opposite of what it looks like, and getting it backwards was the
+  // first version of this change. `settlementPermitted` answers "may the DISPUTE move money", not "may
+  // this payout proceed":
+  //
+  //   permitted: false, OPEN_DISPUTE   -> a dispute is live; nothing may move.
+  //   permitted: false, APPEAL_PENDING -> an appeal is live; nothing may move.
+  //   permitted: false, NO_MONEY_MOVES -> no dispute, or one that owes nothing (withdrawn, rejected,
+  //                                      or adjudicated RELEASE_TO_PROVIDER/NO_ACTION). The ordinary
+  //                                      release path stands -- this is the PERMISSIVE case.
+  //   permitted: true,  REFUND_*       -> the adjudication owes the resident money. That money is NOT
+  //                                      the worker's to take through this path.
+  //
+  // So the refusals here are: a live dispute, and a decided refund. Everything else proceeds as before.
+  //
+  // It fails closed on the way in: a query that throws does not release, and an unrecognised dispute
+  // status maps to a live one (see `liveStatusToWorkflowStatus`), never to resolved.
+  try {
+    const disputeSnap = await db.collection("disputes").where("jobId", "==", jobId).get();
+    const disputes = disputeSnap.docs
+      .map((d) => fromLiveDisputeDoc(d.id, d.data() as Record<string, unknown>, jobId))
+      .filter((d): d is NonNullable<typeof d> => d !== null);
+    if (disputes.length > 0) {
+      const settlement = settlementPermitted(disputes, jobId);
+      if (!settlement.permitted) {
+        if (settlement.reason === "APPEAL_PENDING") {
+          throw new functions.https.HttpsError("failed-precondition", SETTLEMENT_BLOCKED_REASONS.appealPending);
+        }
+        if (settlement.reason === "OPEN_DISPUTE") {
+          throw new functions.https.HttpsError("failed-precondition", SETTLEMENT_BLOCKED_REASONS.openDispute);
+        }
+        // NO_DISPUTE cannot occur (we only call this with at least one dispute). NO_MONEY_MOVES is the
+        // permissive case: the dispute is withdrawn, rejected, or adjudicated to release the provider,
+        // and it is the ordinary release that executes it. Fall through.
+      } else {
+        // The dispute owes the resident money. Paying the worker out of the same escrow would satisfy
+        // the adjudication in the wrong direction, so an operator executes the refund instead.
+        throw new functions.https.HttpsError(
+          "failed-precondition",
+          `This job's dispute was decided as ${settlement.outcome}, so the escrow is owed back to the resident. An operator executes that refund; the release path must not pay the worker instead.`
+        );
+      }
+    }
+  } catch (e: any) {
+    if (e instanceof functions.https.HttpsError) throw e;
+    // The query failed. Not knowing whether a dispute exists is not permission to pay.
+    throw new functions.https.HttpsError(
+      "unavailable",
+      "Could not confirm this job has no open dispute, so the release was not attempted. Nothing was paid. Try again shortly."
+    );
+  }
+
+  // REM-026: the amount and wallet are read server-side; the policy is shared with the tests.
   const workerDoc = await db.collection("users").doc(workerId).get();
   const workerMomoNumber = readWorkerMsisdn(workerDoc);
   const decision = decideEscrowRelease(jobData, workerId, workerMomoNumber);
@@ -1221,6 +1291,184 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
     message: `Escrow released. UGX ${amountUgx} payout pending with ${provider || "MTN_MOMO"} for ${maskMsisdn(workerMomoNumber)}.`
   };
 }
+
+/**
+ * REM-027 / PHASE 6: a client or provider cancels a job, and the SERVER decides what that costs.
+ *
+ * The defect this replaces is not a missing feature, it is a live money bug. The Android client has a
+ * `cancelJob` that looked authoritative -- it resolves the caller's uid, checks ownership, checks the
+ * status machine, writes a local audit row and returns true. It writes the job's status to the DEVICE
+ * Room database and never to Firestore, and it does not touch `escrowStatus` at all. So a resident with
+ * UGX 400,000 in escrow could tap Cancel, be told it succeeded, keep the money locked on the server
+ * with the job still REQUESTED, and have no way to ask for it back. The escrow monitor would then
+ * report that job as AGING and eventually STUCK -- correctly, and with nobody able to act on it.
+ *
+ * What this callable does: computes the outcome through `cancellation.cancelJob` (the tested pure
+ * core, cases A-G), then MOVES NO MONEY. It records the decision and the amount owed, and parks the
+ * job for a human.
+ *
+ * Why it does not refund: `performEscrowRefund` requires the `admin` claim, and refunds are gated
+ * behind `REFUNDS_ENABLED`. Bypassing that here would let any client drain an escrow with a crafted
+ * call, which is a worse bug than the one being fixed. The honest behaviour is to say "cancelled,
+ * refund owed, an operator must release it" rather than to claim a refund happened.
+ *
+ * Why policy is not applied yet: no cancellation policy has been approved (`policyUsableInProduction`
+ * exists precisely to say so). Until one is, the outcome is REVIEW with the full amount owed back and
+ * NO fee, because charging a fee under an unpriced policy is the exact thing D-2026-11-19-3 forbids.
+ */
+export const cancelJob = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in before cancelling a job.");
+  }
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  const reason = typeof data?.reason === "string" ? data.reason.trim().slice(0, 500) : "";
+  if (jobId.length === 0) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: jobId.");
+  }
+
+  const callerUid = context.auth.uid;
+  const jobRef = db.collection("jobs").doc(jobId);
+  const jobDoc = await jobRef.get();
+  if (!jobDoc.exists) {
+    throw new functions.https.HttpsError("not-found", "Job not found.");
+  }
+  const job = jobDoc.data() as Record<string, unknown>;
+
+  // Who is cancelling is derived from the document, never from the request. The client sends a job id
+  // and a sentence; it does not get to choose whether it is the client, the provider or the system.
+  const ownerUid = String(job.postedByUid ?? "");
+  const workerUid = String(job.assignedProviderUid ?? job.workerId ?? "");
+  let cancelledBy: "client" | "provider";
+  if (callerUid === ownerUid) cancelledBy = "client";
+  else if (workerUid.length > 0 && callerUid === workerUid) cancelledBy = "provider";
+  else {
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "Only the resident who posted this job or the worker assigned to it can cancel it."
+    );
+  }
+
+  const status = String(job.status ?? "");
+  if (status === "COMPLETED" || status === "CANCELLED") {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      status === "CANCELLED" ? "This job is already cancelled." : "A completed job cannot be cancelled; open a dispute."
+    );
+  }
+
+  // Collected money and labour come from the document. `grandTotal` is what the resident was charged
+  // (customer-surcharge model), `laborTotal` is what the worker is owed.
+  const collectedUgx = Math.round(Number(job.escrowAmount ?? job.grandTotal ?? 0)) || 0;
+  const laborTotalUgx = Math.round(Number(job.laborTotal ?? job.escrowAmount ?? job.grandTotal ?? 0)) || 0;
+  const workStarted = status === "IN_PROGRESS" || status === "WORK_IN_PROGRESS";
+
+  // Case selection, using the brief's seven cases, from measured facts rather than a client claim:
+  //   A  client cancels before any provider accepted
+  //   B  client cancels after acceptance, before work starts
+  //   C  provider cancels
+  //   E  work had started
+  const scenario: "A" | "B" | "C" | "E" =
+    cancelledBy === "provider" ? "C" : workStarted ? "E" : workerUid.length > 0 ? "B" : "A";
+
+  const facts = {
+    cancelledBy,
+    scenario,
+    collectedUgx,
+    laborTotalUgx,
+    agreedNonRefundableCostsUgx: 0,
+    workStarted,
+    completedBps: 0,
+  } as const;
+
+  // An UNAPPROVED policy: no fee, everything owed back, flagged for review. `policyUsableInProduction`
+  // is the module's own gate, and it is consulted rather than assumed.
+  const policy = {
+    policyVersion: "unapproved-default",
+    approvedForProduction: false,
+    clientLateCancellationBps: 0,
+    providerNoShowCompensationBps: 0,
+    platformMayRetainCancellationFee: false,
+  } as const;
+  const usable = policyUsableInProduction(policy);
+  const outcome = cancelJobDecision(facts, policy);
+  if (usable.ok || outcome.platformRetainsUgx !== 0) {
+    // If a policy ever becomes approved, or a fee is ever retained, this callable must be revisited
+    // rather than silently starting to charge. Refusing is the safe direction.
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Cancellation policy changed; this callable must be reviewed before it applies a fee."
+    );
+  }
+
+  const refundOwedUgx = collectedUgx > 0 ? Math.min(collectedUgx, outcome.refundUgx) : 0;
+  const providerOwedUgx = Math.max(0, Math.min(collectedUgx, outcome.providerReceivesUgx));
+  const escrowStatus = String(job.escrowStatus ?? "");
+  const moneyLocked = escrowStatus === "FUNDS_LOCKED_IN_ESCROW" || escrowStatus === "WORK_IN_PROGRESS";
+
+  // A SPLIT outcome cannot be expressed as one escrow status, so it is not expressed as one. Case E
+  // (work partly done) owes the worker part of the money AND the resident part of it; parking the job
+  // at `REFUND_PENDING` would tell an operator the whole balance is leaving, and releasing it would
+  // then pay out a worker who was never meant to receive it. A split is parked for settlement review
+  // with the exact two amounts recorded, and the escrow status is left for the operator to settle
+  // against the payment provider's view of the money. Moving no money and saying so is the safe
+  // direction; inventing a status that implies "everything is being refunded" is not.
+  const splitOutcome = providerOwedUgx > 0 && refundOwedUgx > 0;
+  const nextEscrowStatus = !moneyLocked
+    ? escrowStatus
+    : splitOutcome
+      ? "SETTLEMENT_REVIEW"
+      : refundOwedUgx > 0
+        ? "REFUND_PENDING"
+        : escrowStatus;
+
+  await db.runTransaction(async (tx) => {
+    const fresh = await tx.get(jobRef);
+    const current = fresh.data() ?? {};
+    const currentStatus = String(current.status ?? "");
+    if (currentStatus === "COMPLETED" || currentStatus === "CANCELLED") {
+      throw new functions.https.HttpsError("failed-precondition", "This job is no longer cancellable.");
+    }
+    tx.update(jobRef, {
+      status: "CANCELLED",
+      cancelledAt: Date.now(),
+      cancelledByUid: callerUid,
+      cancelledByRole: cancelledBy,
+      cancellationCase: scenario,
+      cancellationPolicyVersion: policy.policyVersion,
+      cancellationReason: reason,
+      // What is OWED, not what was paid. `REFUND_PENDING` says money is meant to be leaving and has
+      // not -- which is exactly the state the escrow monitor grades as STALLED_REFUND so an operator
+      // sees it. Writing `REFUNDED` here would be a claim that no payment provider has confirmed.
+      refundOwedUgx,
+      providerOwedUgx,
+      splitSettlementRequired: splitOutcome,
+      escrowStatus: nextEscrowStatus,
+      refundAuthority: moneyLocked && (refundOwedUgx > 0 || providerOwedUgx > 0) ? "ADMIN" : "NONE",
+    });
+  });
+
+  console.info("job cancelled", {
+    jobId,
+    scenario,
+    cancelledBy,
+    refundOwedUgx,
+    moneyLocked,
+  });
+
+  return {
+    success: true,
+    status: "CANCELLED",
+    case: scenario,
+    refundOwedUgx,
+    providerOwedUgx,
+    // The sentence a screen can show verbatim, and it must not imply money moved.
+    message: splitOutcome
+      ? `The job was cancelled. UGX ${providerOwedUgx} is payable to the worker and UGX ${refundOwedUgx} to you; an operator settles both.`
+      : refundOwedUgx > 0
+        ? `The job was cancelled. UGX ${refundOwedUgx} will be returned to you; an operator releases refunds.`
+        : "The job was cancelled.",
+  };
+});
 
 export const releaseEscrowToWorker = functions.runWith(providerCallable()).https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -2041,6 +2289,144 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
 });
 
 /** Hourly: sweep pending refunds so a rejected refund cannot stay pending for ever. */
+/**
+ * REM-032: the escrow monitor.
+ *
+ * `reconcileRefunds` watches refunds that were *attempted*. Nothing watched escrow that was
+ * *funded and then stopped*: a resident who never confirms, a worker who never asks for release,
+ * a refund the provider accepted and never settled. In every one of those the customer's money is
+ * frozen, and no screen anywhere said so. `monitorSmsWallet` is the shape this copies for the same
+ * reason -- a grade that nobody is told about is not a monitor.
+ *
+ * Runs hourly, because the windows it grades are measured in days and an alert storm is worse than
+ * a delay. The decision of what counts as aging, stuck or stalled is the pure `gradeEscrowJob`, so
+ * the quiet-by-design parts (terminal escrow never alerts, an unreadable age is reported rather
+ * than guessed, a live dispute is left to the dispute queue) are unit-tested rather than argued
+ * about.
+ *
+ * Writes to the same `sms_admin_alerts` collection the admin overview already reads, so this needs
+ * no new screen. Ids are `(day, grade, jobId)`, so an hourly sweep files one reminder a day rather
+ * than twenty-four copies of the same alert.
+ *
+ * Deliberately read-only with respect to money: this function never releases, refunds or mutates a
+ * job. It reports. An automatic release on a timeout would pay a worker for work nobody confirmed.
+ */
+export const monitorStuckEscrow = functions.pubsub.schedule("every 60 minutes").onRun(async () => {
+  const now = Date.now();
+
+  // Query by escrowStatus rather than scanning: the four funded states are the only ones where
+  // money is held, and `in` keeps the read bounded to rows that can possibly be at risk.
+  //
+  // PAGINATED, and deliberately ordered by document id rather than by `escrowLockedAt`. Both parts
+  // matter and both were wrong in the first draft:
+  //
+  //  - A single `.limit(500).get()` silently ignores every funded job past the limit, and Firestore
+  //    returns them in an unspecified order, so WHICH jobs were dropped was arbitrary. A monitor that
+  //    covers an arbitrary 500 of 20,000 rows is worse than no monitor: it reports "checked=500
+  //    ok=500" and reads as health.
+  //  - Ordering by `escrowLockedAt` would have dropped exactly the rows this monitor exists to catch.
+  //    Firestore omits documents missing an orderBy field, and a job with no `escrowLockedAt` is the
+  //    one whose age is unknowable. The module grades those `UNREADABLE` deliberately, so that an
+  //    operator can see how many jobs they are blind to -- and an orderBy would have made that count
+  //    permanently zero. Ordering by `__name__` keeps every document in scope.
+  const fundedStates = ["FUNDS_LOCKED_IN_ESCROW", "WORK_IN_PROGRESS", "PROOF_SUBMITTED", "REFUND_PENDING"];
+  const PAGE = 500;
+  const MAX_PAGES = 40; // 20,000 funded jobs; past that the monitor is the wrong tool and says so.
+  const jobs: EscrowJobView[] = [];
+  let cursor: FirebaseFirestore.QueryDocumentSnapshot | undefined;
+  let pages = 0;
+  let truncated = false;
+  for (;;) {
+    let query = db.collection("jobs")
+      .where("escrowStatus", "in", fundedStates)
+      .orderBy(admin.firestore.FieldPath.documentId())
+      .limit(PAGE);
+    if (cursor) query = query.startAfter(cursor);
+    const page = await query.get();
+    for (const doc of page.docs) {
+      const data = doc.data() as Record<string, unknown>;
+      jobs.push({
+        jobId: doc.id,
+        escrowStatus: data.escrowStatus,
+        status: data.status,
+        escrowLockedAt: data.escrowLockedAt,
+        grandTotal: data.grandTotal,
+        escrowAmount: data.escrowAmount,
+        disputeId: data.disputeId,
+        disputeStatus: data.disputeStatus,
+      });
+    }
+    pages += 1;
+    if (page.size < PAGE) break;
+    cursor = page.docs[page.docs.length - 1];
+    if (pages >= MAX_PAGES) { truncated = true; break; }
+  }
+
+  const report = gradeEscrowSweep(jobs, now);
+
+  // If the page cap was hit, say so rather than reporting a clean sweep. A truncated scan that
+  // reports "ok" is the failure this whole module is written against.
+  if (truncated) {
+    console.error(
+      `escrow sweep truncated at ${MAX_PAGES} pages (${jobs.length} funded jobs); the remaining ` +
+        "jobs were NOT checked. This monitor needs a cheaper query (an index on escrowLockedAt plus " +
+        "a bounded second pass for rows missing it) before it can cover this volume."
+    );
+  }
+
+  // The summary is written even when nothing is wrong: an operator who sees a daily
+  // `escrow sweep: checked=120 ok=120 ...` line can tell silence from a dead monitor.
+  await db.collection("reconciliation_reports").add({
+    kind: "ESCROW",
+    generatedAt: now,
+    checked: report.checked,
+    settled: 0,
+    flagged: report.aging + report.stuck + report.stalledRefund,
+    unchanged: report.ok,
+    unreadable: report.unreadable,
+    creditedUgx: 0,
+    atRiskUgx: report.atRiskUgx,
+    items: report.alerts.map((alert) => ({
+      jobId: alert.jobId,
+      action: alert.grade,
+      note: alert.overdueAction ?? "age or amount could not be read",
+    })),
+  });
+
+  // One alert document per (day, grade, job). `set(..., true)` merges, so a row that stays stuck
+  // keeps one live document that is refreshed daily rather than a growing pile.
+  for (const alert of report.alerts) {
+    if (!alert.alertId) continue;
+    if (alert.grade === "UNREADABLE") {
+      // Rule 3 in the module: a blind spot is visible as a count in the report, not as a page.
+      continue;
+    }
+    await db.collection("sms_admin_alerts").doc(alert.alertId).set(
+      {
+        kind: "stuck_escrow",
+        severity: alert.severity ?? "warning",
+        title:
+          alert.grade === "STALLED_REFUND"
+            ? "Escrow refund has not settled"
+            : `Escrow held for ${alert.ageHours} hours`,
+        body:
+          `UGX ${alert.amountUgx ?? 0} is held on job ${alert.jobId}. ` +
+          (alert.overdueAction ?? ""),
+        jobId: alert.jobId,
+        grade: alert.grade,
+        amountUgx: alert.amountUgx ?? 0,
+        ageHours: alert.ageHours ?? 0,
+        createdAt: now,
+        acknowledgedAt: null,
+      },
+      { merge: true }
+    );
+  }
+
+  console.info(escrowSweepLine(report));
+  return null;
+});
+
 export const reconcileRefunds = functions.pubsub.schedule("every 60 minutes").onRun(async () => {
   const snap = await db.collection("refunds")
     .where("status", "==", "PENDING")
@@ -2682,6 +3068,81 @@ export const onSosIncidentCreated = functions.runWith({
       set: (value, options) => snapshot.ref.set(value, (options ?? {}) as { merge?: boolean }),
     });
   });
+
+/**
+ * PHASE 2 / §8: record one read of another person's private data.
+ *
+ * `sensitiveAccess.ts` implements a hash-chained trail -- each entry's hash covers its content plus the
+ * previous entry's hash -- so editing or deleting a line in the middle breaks `verifyChain` from that
+ * point on. This writes through that implementation rather than inventing a second format, so an
+ * existing or future `verifyChain` reader can verify what this writes.
+ *
+ * Scope, stated because the alternative is a false impression: this records the DISCLOSURE, not an
+ * authorization decision. The live admin gate is the single `admin` claim; `adminRoles`' per-role
+ * capabilities need a role model that does not exist on the callable path yet. A purpose reference is
+ * required, which is the part of that model which needs no migration.
+ *
+ * Best-effort on the write, deliberate on the consequence: a failed audit write is logged as an
+ * `AUDIT_WRITE_FAILED` line and never turns a granted read into an exception, because failing the read
+ * would not restore the confidentiality that was already lost -- but the trail gap is never silent.
+ */
+async function recordSensitiveRead(input: {
+  actorUid: string;
+  outcome: "GRANTED" | "DENIED";
+  purposeRef: string;
+  denialReason?: string;
+  resultCount: number;
+}): Promise<void> {
+  const now = Date.now();
+  try {
+    if (typeof input.actorUid !== "string" || input.actorUid.trim() === "") {
+      throw new Error("a sensitive read must name the actor");
+    }
+    // The chain is per-actor-day: a fixed prefix plus the day, so each document stays a small,
+    // independently verifiable chain and a reader does not have to load the whole history at once.
+    const day = new Date(now).toISOString().slice(0, 10);
+    const ledgerId = `${input.actorUid}_${day}`;
+    const ledgerRef = db.collection("sensitive_access_ledger").doc(ledgerId);
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ledgerRef);
+      const existing = (snap.exists ? (snap.get("entries") as AuditEntry[] | undefined) : undefined) ?? [];
+      const ledger = appendAudit(existing, {
+        actorUid: input.actorUid,
+        action: "READ_SENSITIVE_RECORD",
+        recordType: "dispute_evidence",
+        subjectUid: "", // the queue discloses a set, not one subject
+        // The ledger refuses a blank purpose outright, which is right for a grant and impossible for a
+        // denial -- the whole point of a refused read is that no purpose was given. `sensitiveAccess`
+        // already has a convention for this ("(none supplied)"), and the denial reason carries the
+        // actual refusal; matching the module beats inventing a second spelling of "no purpose".
+        purposeRef: input.purposeRef.trim() || "(none supplied)",
+        outcome: input.outcome,
+        ...(input.denialReason ? { denialReason: input.denialReason } : {}),
+        at: now,
+      });
+      const head = ledger[ledger.length - 1];
+      tx.set(
+        ledgerRef,
+        {
+          actorUid: input.actorUid,
+          day,
+          entries: ledger,
+          headHash: head.hash,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    });
+  } catch (error) {
+    console.error("AUDIT_WRITE_FAILED sensitive read", {
+      actorUid: input.actorUid,
+      outcome: input.outcome,
+      purposeRef: input.purposeRef,
+      resultCount: input.resultCount,
+      error: scrubForLog((error as Error).message),
+    });
+  }
+}
 
 /**
  * ADMIN-001: Helper to verify caller has admin custom claim.
@@ -3894,6 +4355,38 @@ export const getDisputesQueue = functions.runWith(callable()).https.onCall(async
     );
   }
 
+  // PHASE 2 / §8: reading other people's dispute evidence is a SENSITIVE READ, and it is now recorded.
+  //
+  // What this callable did: returned every dispute -- both parties' statements, evidence references and
+  // payment records -- to any administrator, with no purpose recorded and no trail at all. Every admin
+  // MUTATION wrote `admin_audit`; the most sensitive READ in the product wrote nothing, because
+  // `check_admin_audit_written.mjs` exempts read-only callables. `sensitiveAccess.ts` had a
+  // hash-chained, tamper-evident implementation of exactly this and was imported by nothing.
+  //
+  // What this does NOT do, and must not be read as doing: it does not enforce per-role capabilities.
+  // `adminRoles.canAccessEvidence` needs an `AdminActor` with roles, and the live gate is the single
+  // `admin` claim with no role list behind it -- wiring roles is a separate change with its own
+  // migration, and pretending otherwise here would have meant passing a fabricated actor. So this
+  // adds the two things that need no new model: a purpose reference (`NO_PURPOSE` is refused, so
+  // "just browsing" leaves a mark) and an audit line for both the grant and the refusal.
+  const purposeRef = typeof data?.purposeRef === "string" ? data.purposeRef.trim() : "";
+  const actorUid = context.auth?.uid ?? "";
+  if (purposeRef.length === 0) {
+    // A refusal is recorded too: a pattern of refusals is what an insider-threat review looks for, and
+    // an unlogged refusal is the same blind spot as an unlogged read. Recording is best-effort -- a
+    // failed audit write must not turn a clear refusal into a confusing error -- but it is logged.
+    await recordSensitiveRead({
+      actorUid,
+      outcome: "DENIED",
+      denialReason: "NO_PURPOSE",
+      purposeRef: "",
+      resultCount: 0,
+    });
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "A purpose reference is required to open the disputes queue. It is written to the audit trail."
+    );
+  }
   const { status } = data;
   let query = db.collection("disputes").orderBy("createdAt", "desc");
 
@@ -3906,6 +4399,16 @@ export const getDisputesQueue = functions.runWith(callable()).https.onCall(async
     id: doc.id,
     ...doc.data()
   }));
+
+  // The record says how much was disclosed, not just that a read happened: "read 50 disputes" and
+  // "read 1" are different events to a reviewer, and the count is the only part of the content that
+  // belongs in a trail.
+  await recordSensitiveRead({
+    actorUid,
+    outcome: "GRANTED",
+    purposeRef,
+    resultCount: disputes.length,
+  });
 
   return { success: true, disputes };
 });

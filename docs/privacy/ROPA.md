@@ -29,6 +29,7 @@ record, not legal advice, and no filing, notification or DPA signature is claime
 | 14 | Disputes and arbitration decisions | Both parties | Resolving a dispute | Contract; legal obligation | `disputes` | Google Firebase; staff | With the account (see gap 3) |
 | 15 | Rate-limit buckets (phone/IP per attempt) | Any caller | Abuse prevention | Legitimate interest | `otp_rate_limits`, `webhook_rate_limits` | Google Firebase | 2 days, then purged |
 | 16 | Operational reports (reconciliation, retention, deletion audit) | None (counts only) | Proving the platform's own controls | Accountability | `reconciliation_reports`, `retention_reports`, `account_deletions` | Google Firebase; staff | 400 days (3 years for deletion audits) |
+| 17 | Crash and diagnostic data: exception type, scrubbed message, stack trace, app version, SDK-generated install id | App users who experience a crash or a recorded non-fatal error | Diagnosing defects that lose a user's money or data | Legitimate interest (service reliability), with a documented balancing assessment | Firebase Crashlytics | Google Firebase | 90 days (shorter of Crashlytics' default and this window) |
 
 ## 2. Minimisation, as code
 

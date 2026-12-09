@@ -1,6 +1,32 @@
 # Proposal: what a crash report may contain
 
-**Status: PROPOSAL — not approved, not implemented, no processor enabled.**
+**Status: IMPLEMENTED BEHIND A GATE — processor named, approval still PENDING.**
+
+Updated 2026-11-24 (REM-059). Read this status line carefully, because two different questions are
+being answered:
+
+| Question | Answer |
+|---|---|
+| Is the reporter in the build? | **Yes** — `libs.firebase.crashlytics`, and `CrashReporting` is the only class allowed to call it. |
+| Is it collecting? | **Only when a release build reaches `MainActivity.onCreate`.** `setCollectionEnabled(!BuildConfig.DEBUG)` runs there. |
+| Has a named person approved the data flow? | **No.** This is what remains, and it is not something a coding pass can supply. |
+| Has it been shipped to anyone? | No — nothing in this repository has been deployed. |
+
+The distinction matters because the guard `check_privacy_processors.mjs` exists precisely to stop a
+processor entering the build before the table names it. That table now names it (`PROCESSORS.md`), and
+the four documents steps 1–4 below require have been written, but **step 6's precondition — an approval
+by a named person — has not happened.** Recording the technical work is not recording the decision, and
+this document does not claim otherwise.
+
+**Before the first release that includes this build, a named person must approve one of these options
+and be recorded in `DECISIONS.md`.** Until then the build carries a reporter that is documented,
+scrubbed, and unauthorised.
+
+---
+
+## Original proposal text, kept for the decision
+
+**Status of the proposal: SUPERSEDED — the implementation status is at the top of this file.**
 
 This document exists because release checklist item 3 is blocked on a *privacy decision*, not on
 tooling. `audit/REVIEWER_30.md` §5c records the order: scrub the exception boundary (done), decide what

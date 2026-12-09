@@ -1,4 +1,182 @@
+## 2026-11-24 — eighth pass: four of the four "blocked" rows now have code
+
+The six rows had been sitting as "needs a device", "needs a key", "needs a deploy target". Re-read, four
+of them needed *code* first, and only then a device, a key or a project. That distinction had been
+collapsed, and collapsing it is why work stalled behind things that were not actually blocking.
+
+| Row | What was written | What is still genuinely external |
+|---|---|---|
+| **REM-032** stuck escrow | `escrowAlerting.ts` + `monitorStuckEscrow` (hourly Pub/Sub), 18 tests | none — and it is read-only with respect to money |
+| **REM-059** telemetry | Crashlytics dependency, plugin, `CrashReporting.kt`, a bypass rule in CI, and the four privacy documents the proposal required | a named approver, a device |
+| **REM-053** Maps key | `mapsApiKey()` resolver; the placeholder was assigned unconditionally, so a provisioned key would have been ignored | a provisioned key |
+| **REM-009** staging | `.firebaserc` aliases, `deploy.yml` environment input, `check_staging_configuration.mjs` (10 cases) | the staging project itself |
+
+REM-025 needed no code — the gap is a device and a real Google account — and it stays
+`VERIFICATION_PENDING` rather than being promoted for having a plausible-looking function. REM-066 was
+already done; `verification/reports/VERIFICATION_05.md` is its artefact for these six rows.
+
+### The guard that caught the honest mistake
+
+Adding Crashlytics violated an ordering the privacy proposal had written down: scrub, decide, document,
+*then* add the dependency. `check_privacy_processors.mjs` refused the build because the processor table
+did not name a processor that was now in it. The dependency is not the interesting part; the fact that
+the guard fired before the repository could claim a compliance property it had not earned is.
+
+The correction is in the order the document required: `PROCESSORS.md` names it, `ROPA.md` gains an
+inventory row, `RETENTION.md` a window (with a note that retention is a console setting this repo cannot
+enforce), `DSAR.md` a subject-rights answer. `D-2026-11-24-34` records the one thing a coding pass
+cannot supply: **no named person has approved the data flow**, and the status line at the top of
+`CRASH_REPORTING.md` says exactly that rather than letting the implementation imply the authorisation.
+
+### Figures that were wrong and are now measured
+
+- `TEST_STRATEGY.md` coverage: I first wrote 97.62/97.51 from the branch's previous shape. Measured:
+  **97.65 / 90.51 / 97.54** for the pure-core gate, **74.07 / 88.92 / 82.59** whole-codebase.
+- Suite counts: 1273 → **1291** pure-core, 1358 → **1376** total; the `ci.yml` pass pin moved with them.
+- Guards: 90 → **91** (this pass added one), in both documents that quote the number.
+
+### Verification
+
+Backend **1376/1376**; guards **86/87** locally (`check_lint_report` needs a Gradle artefact — CI only);
+`check_guard_wiring` confirms all 91 are invoked by a workflow; `check_story_status` passes with the
+cross-check that was repaired last pass now actually running.
+
+`TASKS.md` **50 DONE / 14 IN_PROGRESS / 9 VERIFICATION_PENDING** of 73. `prd.json` **168 of 256**.
+Still **NOT READY FOR PRODUCTION**, and nothing in this pass changes that: not one of these six rows is
+exercised or provisioned.
+
+## 2026-11-24 — seventh pass: the cross-check that was not running
+
+Asked to verify six rows rather than trust them, I found two of my own verdicts wrong. Then I found
+something worse while correcting them.
+
+### The guard bug
+
+`check_story_status.mjs` is supposed to keep `TASKS.md` and `prd.json` in agreement. It computed the
+disagreements and then pushed them onto the problem list **after** the exit-code check had already run — so
+they were discarded, and the success message still claimed *"TASKS.md agrees row for row."* Eleven rows
+disagreed. The check that was supposed to catch stale status was itself silently not running, and its
+pass message was the reason nobody looked.
+
+Fixed by moving the cross-check above the verdict. The comparison now also reads the leading vocabulary
+word, because the status column is normally `DONE — <evidence>` and comparing whole cells made every
+annotated row look like drift. `--selftest` covers all three cases (annotated is fine, invented word is an
+error, real disagreement is reported) and it caught two of my own bad flips within a minute of being fixed.
+
+### What the working guard then found
+
+| Row | Verdict |
+|---|---|
+| REM-005 | DONE — CI, SBOM, emulator jobs, coverage floor, all six suites wired |
+| REM-025 | **VERIFICATION_PENDING** — implemented and wired, but `AuthIdentityTest` asserts `service.contains("linkWithCredential")`. Its own KDoc says these tests *"pin the properties that can be read from source"*. A source-text pin proves the call is written, not that a link succeeds. |
+| REM-026/028/029/030/031/055/066 | DONE — notes already recorded the work; only the `status` field lagged |
+| REM-060 | DONE — three action types, each with a real producer and a failing-path call site |
+| REM-062 | DONE — `check_asset_budget.mjs` is a real ratchet (1024 KB tree, 839 KB used); its "no asset budget" note was stale |
+
+REM-025 is the one to read. I first marked it DONE, the repaired guard rejected it, and the guard was
+right: the row had been wrong in *both* directions — first "blocked on credentials" (the code exists),
+then "DONE" (the link has never been observed). It is now VERIFICATION_PENDING with both halves named.
+
+### Tracker
+
+`TASKS.md` **49 DONE / 15 IN_PROGRESS / 9 VERIFICATION_PENDING** of 73.
+`prd.json` **167 DONE / 15 IN_PROGRESS / 24 VERIFICATION_PENDING / 41 NOT_STARTED / 9 UNVERIFIED**.
+Still **NOT READY FOR PRODUCTION**.
+
+## 2026-11-24 — sixth audit pass: six verdicts re-checked, two of them wrong
+
+The previous pass marked six rows as blocked on things outside the repository. The user asked for those
+six to be checked rather than taken on trust. Two did not survive: REM-025 (identity linking) is
+implemented, wired to the UI and unit-tested, and REM-009 (deploy) has a 181-line runbook with a real
+rollback section. Marking them "blocked on credentials" was wrong, and the correction is now in the row
+itself, not in a footnote. REM-066 was also understated — the evidence reporter names each suite it
+cannot run and refuses to count those tests as passing.
+
+The second finding is larger. `prd.json` is a parallel registry of 256 stories, of which **41 are
+NOT_STARTED**, and that number is invisible to anyone reading `TASKS.md`. Worse, several are
+NOT_STARTED *because their module is orphaned* — the code exists and is tested, and nothing calls it.
+`commission.ts` is the expensive one: it was written to replace a hardcoded commission with an auditable
+policy, and it is on the `KNOWN_UNWIRED_MODULES` list, so the real price path still hardcodes 10 % in two
+places and stores no record of which rate priced a job.
+
+- `TASKS.md` recorrected: REM-025 → DONE, REM-009 rollback retracted, REM-053/059/066 measured in full. 50 DONE.
+- `REMAINING_TASKS.md`: `prd.json` triaged; GAP-026/INT-006 documented as the highest-value unfixed item.
+- Verified absent, not merely unwired: blocking (GAP-007), age confirmation (GAP-008), receipts (GAP-011), DPIA (GAP-023).
+
 # Changelog
+
+## 2026-11-24 (fifth pass) — the last eleven rows measured; six more were already done
+
+Finished measuring every remaining `IN_PROGRESS` row in `TASKS.md`. **Six more were already done** and had
+never been marked; four are genuinely partial, now described precisely; one is unverifiable from a
+repository.
+
+| Row | Verdict |
+|---|---|
+| REM-029 fees/totals server-authoritative | **DONE** — server recomputes the fee, compares to `job.platformFee`, refuses `amount_mismatch`; trusted total is `job.grandTotal`, never the request |
+| REM-030 escrow transitions server-side | **DONE** — `decideEscrowRelease` refuses unfunded/illegal/already-released; rules restrict which `escrowStatus` a client may set at all |
+| REM-060 offline replay | **DONE for three action types** — SOS, job-post and dispute mirrors all have producers, a single-flight drain, retry caps and dead-lettering. **Not** a general offline mode |
+| REM-011 committed SMS/OTP key | **Removed; rotation unverifiable** — all keys are `defineSecret`, `secret_scan` passes; the tracked Firebase key is a client identifier and needs GCP restriction, a console setting |
+| REM-009 predeploy/staging/rollback | **Predeploy done; no staging, no rollback** |
+| REM-063 retries/circuit breaking/SLOs | **Retries done** (transient-only, 3 attempts, deliberately not wrapping money callables); **no circuit breaker, no SLOs** |
+| REM-058 UI test hooks/screenshots | **Essentially absent** — one template instrumented test, one screenshot test of the template greeting, no screen above Robolectric |
+
+`TASKS.md`: **45 → 48 DONE**, **20 → 17 IN_PROGRESS**.
+
+### The largest remaining gap, stated plainly
+
+**No composable is exercised as rendered UI.** The 873-test suite is JVM-only: it covers logic, cores and
+repository behaviour through Robolectric, which is real coverage of real decisions — but not one of them
+renders a screen. `androidTest` contains a single 22-line Compose template file, and the one screenshot
+test captures the template's `Greeting`, not a product surface. Every claim that a screen "works" rests on
+reading it, not on running it.
+
+That is worth naming because it bounds everything else in this audit: a defect that only appears in
+rendered Compose — a layout that collapses, a state the UI never shows — would be invisible to every check
+in this repository, including the ones added today.
+
+## 2026-11-24 (fourth pass) — five tracker claims measured, three of them wrong in the tracker's favour
+
+Continuing the audit of `TASKS.md`'s `IN_PROGRESS` rows. Each was measured against the tree rather than
+taken at face value. **Three were already done and had never been marked; one was worse than stated; one
+half of a row is real.**
+
+| Row | Tracker said | Measured |
+|---|---|---|
+| REM-005 CI pipeline | `IN_PROGRESS` | **DONE** — 3 workflows, 11 checks on every push, `check_ci_integrity` fails the build if a step is disabled or non-blocking |
+| REM-055 label interactive controls | `IN_PROGRESS` | **DONE** — 0 unlabelled `Icon`s across all 26 `IconButton`/`ImageButton` blocks; 179 `contentDescription`s |
+| REM-062 reduce APK/asset size | `IN_PROGRESS` | **DONE** — 839 KB of a 1024 KB budget, guarded by `check_asset_budget.mjs` |
+| REM-056 localisation | `IN_PROGRESS` | **Half done, and now measured** — 140 strings + a Swahili locale + 127 `stringResource` sites, against **196 inline `Text("...")` literals across 23 files** |
+| REM-017 App Check + rate limits | `IN_PROGRESS` | **Split** — App Check is enforced on all 55 callables; there is **no general rate limiter** |
+| REM-008 vulnerable dependencies | `IN_PROGRESS` | **Better than stated** — 16 vulnerabilities (1 critical, 10 high) are now **8 moderate, none high or critical**, and all 8 are unreachable |
+
+### REM-008: the remaining 8 are not reachable
+
+Every remaining advisory traces to `uuid < 11.1.1` (GHSA-w5hq-g745-h8pq — a missing buffer bounds check
+in v3/v5/v6 **when `buf` is provided**). Every consumer in the tree calls `uuid.v4()` with **no
+arguments**:
+
+- `google-gax/build/src/util.js:108`
+- `gaxios/build/src/gaxios.js:417`
+- `teeny-request/build/src/index.js:135`
+
+The vulnerable path is never entered. The advertised fix is `firebase-admin@14`, a major bump; declining
+it is a recorded decision rather than an oversight, so the next pass does not re-open it blindly.
+
+### REM-056: a ratchet rather than a rewrite
+
+New guard `check_string_localisation.mjs` sets the current **196** inline literals as a ceiling that can
+only fall. The migration itself is deliberately **not** done here: it touches 23 composables that no test
+can exercise, in an environment with no Kotlin compiler, where a wrong resource id is a runtime crash in
+a screen nothing covers. An audit can make debt visible and stop it growing; pretending to have migrated
+196 strings without a device would be the same class of claim this programme keeps removing.
+
+### A detector that was wrong
+
+The accessibility check first reported **7 unlabelled icon buttons**. All 7 were labelled — `Icon(...)`
+simply sat further down the call than the 8-line window the check looked at. Rewritten to walk each
+`IconButton` block to its closing paren, the true count is 0. Recorded because a false positive that
+produces a plausible work list is worse than no check: it invites a fix to code that was already correct.
 
 ## 2026-11-24 (third pass) — the materials advance has no settlement path, and four places promised a receipt upload that does not exist
 

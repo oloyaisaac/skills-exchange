@@ -42,6 +42,18 @@ on:
         description: "Ref to deploy (must be a commit already on main)"
         required: true
         type: string
+      # REM-009: the target must be choosable, and it must resolve through an ALIAS rather than a
+      # raw project string. Passing an arbitrary input straight to `--project` means an empty input
+      # becomes `--project ""` and firebase silently falls back to whatever is default -- which is
+      # production. A choice input cannot express that mistake.
+      environment:
+        description: "Deploy target (staging has no real data; production is residents' data)"
+        required: true
+        default: "staging"
+        type: choice
+        options:
+          - staging
+          - production
 
 # Never let two deployments race: two concurrent `firebase deploy` runs on the same project can
 # interleave rules and functions and leave the project in a mixed state.
@@ -315,6 +327,30 @@ jobs:
         if: always()
         run: rm -f functions/.env
 
+      # REM-009: resolve the target ONCE, from the declared alias, and fail loudly if the alias is
+      # missing. `node -p require(...)` on a missing key prints "undefined" and exits 0, which would
+      # send `--project undefined` to firebase instead of stopping.
+      - name: Resolve the deploy target
+        id: target
+        env:
+          DEPLOY_ENV: ${{ github.event.inputs.environment || 'production' }}
+        run: |
+          set -euo pipefail
+          project="$(node -e "
+            const rc = require('./.firebaserc');
+            const env = process.env.DEPLOY_ENV;
+            const id = (rc.projects || {})[env];
+            if (!id) { console.error('no alias named ' + env + ' in .firebaserc'); process.exit(1); }
+            process.stdout.write(id);
+          ")"
+          # A staging deploy must not be able to name production, even if the alias file is wrong.
+          if [ "$DEPLOY_ENV" = "staging" ] && [ "$project" = "skills-exchange-f9189" ]; then
+            echo "::error::the staging alias resolves to the PRODUCTION project; refusing to deploy"
+            exit 1
+          fi
+          echo "project=$project" >> "$GITHUB_OUTPUT"
+          echo "Deploying to $DEPLOY_ENV ($project)"
+
       - name: Deploy
         if: steps.credential.outputs.present == 'true'
         env:
@@ -331,10 +367,10 @@ jobs:
           # Rules and indexes first: if the function deploy fails afterwards, the security boundary is
           # already the hardened one rather than the stale one.
           npx firebase deploy --only firestore:rules,firestore:indexes,storage \
-            --project "$(node -p "require('./.firebaserc').projects.default")" --non-interactive
+            --project "${{ steps.target.outputs.project }}" --non-interactive
 
           npx firebase deploy --only functions \
-            --project "$(node -p "require('./.firebaserc').projects.default")" \
+            --project "${{ steps.target.outputs.project }}" \
             --non-interactive --force
 
       # A missing credential is a CONFIGURATION GAP, not a deploy failure.

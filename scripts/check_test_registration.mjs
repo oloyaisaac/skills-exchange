@@ -76,7 +76,7 @@ const RUNNERS = [
     ciJob: "functions",
   },
   { script: "test:callables", owns: ["test/callables/*.test.mjs"], ciJob: "functions" },
-  { script: "test:handlers", owns: ["test/handlers.emulator.mjs"], ciJob: "functions-handlers" },
+  { script: "test:handlers", owns: ["test/handlers.emulator.mjs", "test/handlers/*.emulator.mjs"], ciJob: "functions-handlers" },
   { script: "test:sos", owns: ["test/sosDispatchTrigger.emulator.mjs"], ciJob: "sos-dispatch" },
 ];
 const MEASURERS = [{ script: "test:coverage", measures: "test", ciJob: "functions" }];

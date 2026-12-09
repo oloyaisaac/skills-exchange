@@ -17,6 +17,8 @@
 // The seven cases map to `cancelScene()`; each returns the same shape so a UI and an audit log can
 // render any of them without a special case.
 
+import { platformFeeFromBps } from "./platformFee";
+
 export const CANCELLATION_CASES = ["A", "B", "C", "D", "E", "F", "G"] as const;
 export type CancellationCase = (typeof CANCELLATION_CASES)[number];
 
@@ -108,8 +110,17 @@ function requireWholeUgx(value: number, field: string): number {
   return value;
 }
 
+/**
+ * A rate of an amount, rounded half-up to a whole shilling.
+ *
+ * Delegates to the shared calculator: this was a SEVENTH copy of the same rounding rule, and it was
+ * missed by `check_platform_fee_single_source.mjs` because it divides by the named constant `MAX_BPS`
+ * rather than a literal. The platform fee and a cancellation rate are different money decisions, but
+ * the rounding is not a decision -- two roundings that disagree by a shilling produce two totals that
+ * do not reconcile, and the ledger check downstream cannot tell which one lied.
+ */
 function bps(amount: number, rateBps: number): number {
-  return Math.floor((amount * rateBps) / MAX_BPS + 0.5);
+  return platformFeeFromBps(amount, rateBps);
 }
 
 /**

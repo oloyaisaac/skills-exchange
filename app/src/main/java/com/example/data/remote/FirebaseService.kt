@@ -13,6 +13,8 @@ import com.example.data.db.SosIncidentEntity
 import com.example.data.db.UserProfileEntity
 import com.example.util.GuarantorValidators
 import com.example.util.CrashSafeReporting
+import com.example.util.CrashReporting
+import com.example.util.Breadcrumb
 import com.example.util.JobStatusVocabulary
 import com.example.util.ResolvedOpportunityLink
 import com.google.firebase.FirebaseApp
@@ -55,6 +57,20 @@ private const val WITHDRAWAL_FAILURE =
 
 /** R13-P2-03: bound on the live chat tail. Documented in docs/ops/RELIABILITY_AND_PERFORMANCE.md. */
 private const val CHAT_STREAM_LIMIT = 200L
+
+/**
+ * REM-027: what the server said about a cancellation.
+ *
+ * `refundOwedUgx` is deliberately nullable and distinct from `ok`: a cancellation can succeed while
+ * owing nothing (an unfunded job), and the screen must not render "0 UGX refunded" as if a refund had
+ * been attempted. `message` is the server's sentence -- the client does not compose one, because the
+ * client cannot know whether an operator still has to release the money.
+ */
+data class CancellationOutcome(
+    val ok: Boolean,
+    val refundOwedUgx: Long?,
+    val message: String
+)
 
 /**
  * MATCH-011: the attempt document as the opportunity screen needs it.
@@ -452,9 +468,64 @@ class FirebaseService(private val context: Context? = null) {
         throw cancelled
     } catch (e: Exception) {
         Log.e("FirebaseService", "releaseEscrowToWorker failed: ${CrashSafeReporting.message(e)}")
+        // REM-059: this is the class of failure a crash reporter exists for, and it would otherwise
+        // never be seen. Nothing crashed: the callable threw, the user is shown a sentence, and a
+        // worker is not paid. Crashlytics records only FATAL exceptions by default, so without this
+        // the single most expensive handled failure in the app leaves no trace beyond one logcat line
+        // on a device nobody is reading. The message is scrubbed by CrashReporting before upload.
+        CrashReporting.recordNonFatal(e)
+        CrashReporting.breadcrumb(Breadcrumb.PAYOUT_FAILED)
         // The server's refusal sentence is the useful one when it exists (an HttpsError carries it in
         // `message`); fall back to a fixed sentence that says the thing that matters -- nothing moved.
         Pair(false, e.message?.takeIf { it.isNotBlank() } ?: "Escrow release could not be completed. Nothing was paid.")
+    }
+
+    /**
+     * REM-027: cancel a job on the SERVER, and find out what it costs.
+     *
+     * The bug this replaces: `SkillsExchangeRepository.cancelJob` wrote the status to the device's Room
+     * database and never to Firestore, so the server kept the job live with the money still locked in
+     * escrow. A resident with UGX 400,000 in escrow could tap Cancel, be told it worked, and have no
+     * way to get the money back -- and the escrow monitor would then (correctly) report the job as
+     * STUCK with nobody able to act on it.
+     *
+     * The server decides the case, the amount owed and who may release it. This returns the sentence
+     * to show the user rather than inventing one, because the client cannot know whether a refund is
+     * owed or whether an operator must release it.
+     */
+    suspend fun cancelJob(jobId: String, reason: String = ""): CancellationOutcome {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        return try {
+            val result = functions
+                .getHttpsCallable("cancelJob")
+                .call(CallableContracts.payload("cancelJob", "jobId" to jobId, "reason" to reason))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any> ?: emptyMap()
+            val succeeded = data["success"] as? Boolean ?: false
+            if (!succeeded) {
+                CancellationOutcome(false, null, "The job could not be cancelled.")
+            } else {
+                CancellationOutcome(
+                    ok = true,
+                    refundOwedUgx = (data["refundOwedUgx"] as? Number)?.toLong(),
+                    message = data["message"] as? String ?: "The job was cancelled."
+                )
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "cancelJob failed: ${CrashSafeReporting.message(e)}")
+            // A handled failure on a money-adjacent path: nothing moved, and without this the only
+            // record would be one logcat line on a device nobody is reading.
+            CrashReporting.recordNonFatal(e)
+            CancellationOutcome(
+                ok = false,
+                refundOwedUgx = null,
+                message = e.message?.takeIf { it.isNotBlank() }
+                    ?: "The cancellation did not reach the server. Nothing has been refunded or released."
+            )
+        }
     }
 
     /**
@@ -2359,6 +2430,11 @@ class FirebaseService(private val context: Context? = null) {
             throw cancelled
         } catch (e: Exception) {
             Log.e("FirebaseService", "createMaterialAdvance failed: ${CrashSafeReporting.message(e)}")
+            // REM-059: a material advance is money moving to a worker before the job is paid. A
+            // handled failure here is invisible to a crash reporter unless it is recorded, and this
+            // is precisely the failure an operator needs a count of.
+            CrashReporting.recordNonFatal(e)
+            CrashReporting.breadcrumb(Breadcrumb.PAYOUT_FAILED)
             // A fixed sentence, not the exception's own. `Exception.message` on a callable failure is
             // "INTERNAL"/"UNAVAILABLE"/a stack fragment, none of which tells a resident whether money
             // moved, and the one thing this branch must say is that it did not. (This also did not
@@ -2416,6 +2492,9 @@ class FirebaseService(private val context: Context? = null) {
             throw cancelled
         } catch (e: Exception) {
             Log.e("FirebaseService", "resolveDispute failed: ${CrashSafeReporting.message(e)}")
+            // REM-059: an operator's refund decision failing is a money failure, and it returns a
+            // bare `false` to the screen -- so the only durable record of it is this record.
+            CrashReporting.recordNonFatal(e)
             false
         }
     }

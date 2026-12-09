@@ -8,6 +8,8 @@ plugins {
   alias(libs.plugins.roborazzi)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+  // REM-059: maps an obfuscated release stack trace back to source, and uploads that map at build time.
+  alias(libs.plugins.firebase.crashlytics)
   // R11-P2-05: coverage is measured, not assumed. `jacoco` is a core Gradle plugin (no version).
   jacoco
 }
@@ -28,10 +30,17 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    // D1 fix: inject MAPS_API_KEY from .env (via Secrets Gradle Plugin) at build time.
-    // An empty/missing key results in the map fallback UI, NOT a crash.
-    // To enable Maps: add MAPS_API_KEY=<your_key> to .env (never commit a real key).
-    manifestPlaceholders["MAPS_API_KEY"] = "DEFAULT_MAPS_API_KEY"
+    // D1 fix: inject MAPS_API_KEY at build time. An empty/missing key results in the map
+    // fallback UI, NOT a crash (MapsApiKeyGuard decides that on the device).
+    //
+    // REM-053: this used to assign the literal placeholder unconditionally, so the comment
+    // above it was the only thing that mentioned `.env` -- a provisioned key in `.env` was
+    // silently ignored and the app kept rendering the fallback. It now resolves through the
+    // same env -> Gradle property -> `.env` chain as GOOGLE_WEB_CLIENT_ID, and falls back to
+    // the placeholder (not empty) so MapsApiKeyGuard's explicit placeholder check is what
+    // refuses it. A release build with no key fails at configuration time instead of shipping
+    // an app whose map is permanently a fallback card.
+    manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey()
 
     // R06-P2-06: the Google web client id used to be a string literal inside
     // GoogleSignInHelper.kt. It is a project identifier, not a secret, but a literal in source
@@ -266,6 +275,11 @@ dependencies {
   implementation(libs.firebase.storage)
   implementation(libs.firebase.messaging)
   implementation(libs.firebase.functions)
+  // REM-059: crash reporting. The dependency is what makes `CrashSafeReporting` (48 call sites)
+  // actually protect anything -- until now those call sites scrubbed messages for a reporter that
+  // was not on the classpath. Analytics is deliberately NOT added: the privacy notice describes
+  // crash reports, and a second collector would need its own disclosure before it shipped.
+  implementation(libs.firebase.crashlytics)
   implementation("com.google.android.gms:play-services-auth:20.5.0")
   implementation(libs.firebase.appcheck.recaptcha)
   // R07-P2-04: App Check providers. Both artifacts ship in every variant: the debug provider is only
@@ -343,6 +357,30 @@ fun appVersionName(): String {
   return raw
 }
 
+/**
+ * REM-053: the Maps API key, resolved the same way as the Google web client id.
+ *
+ * Returns `DEFAULT_MAPS_API_KEY` when nothing is configured rather than an empty string, because
+ * `MapsApiKeyGuard` matches that token explicitly and an empty manifest value would be a *different*
+ * absence to reason about. `.env.example` ships that token, so an unconfigured checkout behaves
+ * exactly as before this change.
+ */
+fun mapsApiKey(): String {
+  val fromEnv = System.getenv("MAPS_API_KEY")?.trim().orEmpty()
+  if (fromEnv.isNotEmpty()) return fromEnv
+  val fromProperty = (project.findProperty("MAPS_API_KEY") as String?)?.trim().orEmpty()
+  if (fromProperty.isNotEmpty()) return fromProperty
+  val dotEnv = rootProject.file(".env")
+  if (dotEnv.exists()) {
+    val line = dotEnv.readLines().firstOrNull { it.trim().startsWith("MAPS_API_KEY=") }
+    if (line != null) {
+      val value = line.substringAfter("=").trim().trim('"')
+      if (value.isNotEmpty()) return value
+    }
+  }
+  return "DEFAULT_MAPS_API_KEY"
+}
+
 fun googleWebClientId(): String {
   val fromEnv = System.getenv("GOOGLE_WEB_CLIENT_ID")?.trim().orEmpty()
   if (fromEnv.isNotEmpty()) return fromEnv
@@ -359,6 +397,27 @@ fun googleWebClientId(): String {
 // message — instead of at `validateSigningRelease` inside a task that has already done work.
 gradle.taskGraph.whenReady {
   val wantsRelease = allTasks.any { it.name.contains("Release") }
+  // REM-053: a release build must not ship a map that can only ever render the fallback card.
+  //
+  // This is a *configuration* failure, like the signing check below it, because the alternative is
+  // discovering months later that the production app has never shown a map. Debug builds are
+  // deliberately exempt: a developer without a key still needs to compile, and the fallback card is
+  // the correct behaviour there.
+  // The refusal is keyed on producing a DISTRIBUTABLE artefact (a bundle), not on any task whose
+  // name contains "Release": CI runs `assembleRelease` as an R8 shrink check and has no key, and a
+  // gate that turns the shrink check red every run is a gate somebody deletes. A bundle is what
+  // reaches Play, so that is what must not be built without a key. `-PallowMissingMapsKey=true`
+  // exists for the one legitimate case -- a size or provenance check on an unsigned bundle.
+  val wantsBundle = allTasks.any { it.name.contains("bundleRelease") }
+  val allowMissingMapsKey = (project.findProperty("allowMissingMapsKey") as String?) == "true"
+  if (wantsBundle && !allowMissingMapsKey && mapsApiKey() == "DEFAULT_MAPS_API_KEY") {
+    throw GradleException(
+      "MAPS_API_KEY is not set, so this release bundle would ship an app whose map is permanently " +
+        "a fallback card. Add MAPS_API_KEY=<your_key> to .env, or set it as an environment variable " +
+        "or Gradle property. Debug, unit-test and CI shrink-check builds do not need it; " +
+        "pass -PallowMissingMapsKey=true only to check a bundle you are not shipping."
+    )
+  }
   if (wantsRelease && !releaseKeystoreFile().exists()) {
     throw GradleException(
       "Release signing key not found at ${releaseKeystoreFile().absolutePath}. " +

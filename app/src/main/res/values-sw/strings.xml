@@ -157,4 +157,6 @@
     <string name="opportunity_link_job_closed">Kazi hiyo haipatikani tena. Hizi ni nyingine karibu nawe.</string>
     <string name="opportunity_link_invalid">Kiungo hiki kimekwisha muda au si sahihi. Fungua programu kuona kazi karibu nawe.</string>
     <string name="opportunity_link_dismiss">Ondoa</string>
+    <string name="cancel_job_dialog_title">Kughairi Kazi</string>
+    <string name="cancel_job_dialog_ok">Sawa</string>
 </resources>

@@ -11,7 +11,7 @@
 // legacy formula adds the fee to the customer total; it does not implement the product decision to
 // deduct the fee from worker labour. Do not use this validation to enable payments.
 
-import { PLATFORM_FEE_RATE } from "./pricing";
+import { LEGACY_PLATFORM_FEE_BPS, legacyPlatformFee } from "./platformFee";
 
 export const FEE_LEDGER_CURRENCY = "UGX";
 
@@ -94,9 +94,9 @@ export function validateFeeLedger(entry: FeeLedgerEntry): FeeLedgerCheck {
       message: `Fee ledger does not add up: ${entry.laborUgx} + ${entry.materialsUgx} + ${entry.platformFeeUgx} != ${entry.grandTotalUgx}.`,
     };
   }
-  const expectedFee = Math.floor(entry.laborUgx / 10) + (entry.laborUgx % 10 >= 5 ? 1 : 0);
+  const expectedFee = legacyPlatformFee(entry.laborUgx);
   if (entry.platformFeeUgx !== expectedFee) {
-    return { ok: false, message: `Platform fee is not the quoted ${PLATFORM_FEE_RATE * 100}% of labour.` };
+    return { ok: false, message: `Platform fee is not the quoted ${LEGACY_PLATFORM_FEE_BPS / 100}% of labour.` };
   }
   if (entry.workerPayoutUgx !== entry.laborUgx) {
     return { ok: false, message: "The worker payout must equal the labour component." };

@@ -58,7 +58,15 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys()
         .hasAny(['releasedAt', 'releasedBy', 'payoutAmountUgx', 'platformFeeUgx',
                  'doorstepPin', 'doorstepPinHash', 'doorstepPinAttempts', 'doorstepPinLockedUntil',
-                 'doorstepPinVerifiedAt', 'doorstepPinVerifiedBy', 'escrowLockedAt', 'escrowLockedByTransactionId', 'activeCollectionId']);
+                 'doorstepPinVerifiedAt', 'doorstepPinVerifiedBy', 'escrowLockedAt', 'escrowLockedByTransactionId', 'activeCollectionId',
+                 // REM-027: a cancellation is a money decision made by `cancelJob`, never by the client.
+                 // These names are new, and `serverOwnedJobFieldsTouched` enumerates fields rather than
+                 // patterns -- so a field added tomorrow is client-writable until somebody remembers to
+                 // list it here. `refundOwedUgx` in particular is an amount an operator will pay out:
+                 // a client that could write it could ask to be refunded any figure it liked.
+                 'refundOwedUgx', 'providerOwedUgx', 'refundAuthority', 'splitSettlementRequired',
+                 'cancelledAt', 'cancelledByUid', 'cancelledByRole', 'cancellationCase',
+                 'cancellationPolicyVersion', 'cancellationReason']);
     }
 
 
@@ -558,6 +566,21 @@ service cloud.firestore {
     match /admin_audit/{auditId} {
       // REM-038: SOS acknowledgement and clearing write here through the Admin SDK, so the trail
       // outlives the incident document it describes. Append-only from the server; no client write.
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // PHASE 2 / §8: the hash-chained record of administrators reading other people's private data.
+    //
+    // Same trust boundary as `/admin_audit`: the Admin SDK writes it (bypassing these rules), an
+    // administrator may read it, and NO client may write it -- including an administrator, because a
+    // client that could append could also fabricate a read that never happened, or start a fresh chain
+    // after deleting an inconvenient one.
+    //
+    // Stated rather than implied: Firestore rules cannot make a field immutable, so "append-only" is a
+    // property of the writing function, not of this rule. What the rule guarantees is that no client
+    // and no compromised app can write here at all.
+    match /sensitive_access_ledger/{ledgerId} {
       allow read: if isAdmin();
       allow write: if false;
     }

@@ -3217,9 +3217,51 @@ class SkillsExchangeRepository(
      *  CANCELLED was written. Fail-closed: no authoritative uid, no owner, or a
      *  non-cancellable status aborts with nothing persisted. */
     suspend fun cancelJob(jobId: String, reason: String = ""): Boolean {
-        val currentJob = db.jobPostDao().getJobById(jobId) ?: return false
-        return transitionJobStatus(jobId, currentJob.status, JobStatus.CANCELLED.value, reason)
+        // REM-027: the shape of this function is deliberate, and it is the opposite of what it used to
+        // be. `transitionJobStatus` wrote the DEVICE's Room row and nothing else -- correct-looking
+        // authorization, correct-looking audit, no server. A resident could cancel a funded job, be told
+        // it worked, and leave UGX 400,000 locked in a job Firestore still consider live.
+        //
+        // So the local checks below are NOT the authority; they are a cheap, honest refusal for a
+        // caller who is plainly not allowed (nobody signed in, a job that is not this device's, a
+        // status that cannot be cancelled). They run first so that the device never asks the server
+        // something it already knows is wrong, and so a unit test with no Firebase can still see the
+        // fail-closed behaviour. The server is what decides the case, the amount owed and who may
+        // release it; if it refuses, nothing local is written.
+        val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
+            ?: return false
+        val job = db.jobPostDao().getJobById(jobId) ?: return false
+        if (!isJobTransitionAuthorized(actorUid, job, JobStatus.CANCELLED)) return false
+        val canonicalFrom = JobStatusVocabulary.canonical(job.status) ?: return false
+        if (!JobStatus.canTransition(canonicalFrom, JobStatus.CANCELLED)) {
+            // The local status machine already says no. Telling the user is better than a silent false.
+            lastCancellationMessage = "This job can no longer be cancelled."
+            return false
+        }
+
+        // Now ask the server. It owns the money and the record.
+        val outcome = firebaseService.cancelJob(jobId, reason)
+        lastCancellationMessage = outcome.message
+        if (!outcome.ok) return false
+
+        // Mirror only after the server agrees, so the two cannot disagree. The audit row records the
+        // server's sentence rather than implying a refund already happened.
+        db.jobPostDao().updateJobStatus(jobId, JobStatus.CANCELLED.value)
+        db.jobStatusAuditDao().insertAuditEntry(
+            JobStatusAuditEntity(
+                id = newLocalId("audit"),
+                jobId = jobId,
+                fromStatus = job.status,
+                toStatus = JobStatus.CANCELLED.value,
+                changedBy = actorUid,
+                reason = reason
+            )
+        )
+        return true
     }
+
+    var lastCancellationMessage: String? = null
+        private set
 
     suspend fun getJobAuditTrail(jobId: String): List<JobStatusAuditEntity> {
         return db.jobStatusAuditDao().getAuditTrailForJob(jobId)

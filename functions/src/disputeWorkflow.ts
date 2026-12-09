@@ -319,6 +319,121 @@ export type SettlementDecision =
   | { permitted: false; reason: "OPEN_DISPUTE" | "NO_DISPUTE" | "APPEAL_PENDING" | "NO_MONEY_MOVES" };
 
 /**
+ * The live `disputes` collection does not use this module's vocabulary.
+ *
+ * `disputeWorkflow.ts` was written against a designed schema (`jobRef`, `raisedBy`, `respondentUid`,
+ * statuses SUBMITTED/AWAITING_RESPONSE/UNDER_INVESTIGATION/DECIDED/APPEALED/RESOLVED/WITHDRAWN). The
+ * collection that the app has actually been writing since AUDIT-A-ARBITRATE uses `jobId`, `reportedBy`,
+ * `reportedUserId`, and statuses OPEN/UNDER_REVIEW/RESOLVED/REJECTED/ESCALATED. Neither side is wrong;
+ * they were built at different times against different documents, and nothing ever joined them -- which
+ * is exactly why this module had no caller.
+ *
+ * The mapping below is deliberately explicit and total, and the money-relevant direction is the one
+ * that matters: a status this function does not recognise is treated as LIVE, not as resolved. A
+ * dispute nobody has heard of must not be able to release money.
+ */
+export function liveStatusToWorkflowStatus(status: unknown): DisputeStatus {
+  switch (String(status ?? "").trim().toUpperCase()) {
+    case "OPEN":
+      return "SUBMITTED";
+    case "UNDER_REVIEW":
+      return "UNDER_INVESTIGATION";
+    case "ESCALATED":
+      return "APPEALED";
+    case "RESOLVED":
+      return "RESOLVED";
+    case "REJECTED":
+      // Rejected means the claim failed, so the money may move -- but on the record the decision is
+      // what permits it, so this maps to RESOLVED with a NO_ACTION decision rather than to WITHDRAWN.
+      // A withdrawal means the RAISER gave up, which is a different thing and still blocks settlement
+      // until the other party is told.
+      return "RESOLVED";
+    case "WITHDRAWN":
+      return "WITHDRAWN";
+    default:
+      // Anything unrecognised -- including a blank status, a status added later, or a document a
+      // half-finished migration left behind -- is treated as live. Failing open here is what lets a
+      // disputed job pay out.
+      return "SUBMITTED";
+  }
+}
+
+/** One live `disputes/{id}` document, as this module needs to see it. */
+export interface LiveDisputeDoc {
+  jobId?: unknown;
+  reportedBy?: unknown;
+  reportedUserId?: unknown;
+  status?: unknown;
+  resolutionType?: unknown;
+  resolutionAmount?: unknown;
+  resolvedAt?: unknown;
+}
+
+/**
+ * Bind a live dispute document to a `DisputeRecord` -- or return null when it is not about this job.
+ *
+ * A document whose `jobId` is missing cannot be attributed to a job, so it is skipped here and the
+ * caller's zero-dispute path applies. That is deliberate: this function is only an adapter.
+ */
+export function fromLiveDisputeDoc(id: string, doc: LiveDisputeDoc, jobId: string): DisputeRecord | null {
+  // Attribute by the DOCUMENT's own job id, never by the query's. The Firestore query filters on
+  // `jobId` so a mismatch should not occur -- but a record labelled with a job because we were asked
+  // about that job is a fact we invented, and it would make a dispute about job B block job A if the
+  // query were ever loosened, or if the field were migrated. Return null and let the caller ignore it.
+  if (String(doc.jobId ?? "") !== jobId) return null;
+  const status = liveStatusToWorkflowStatus(doc.status);
+  const resolutionType = String(doc.resolutionType ?? "").toUpperCase();
+  let decision: DisputeRecord["decision"] | undefined;
+  if (status === "RESOLVED") {
+    const amount = Number(doc.resolutionAmount ?? 0);
+    const outcome: DisputeOutcome =
+      resolutionType === "REFUND_FULL"
+        ? "REFUND_FULL"
+        : resolutionType === "REFUND_PARTIAL"
+          ? "REFUND_PARTIAL"
+          : resolutionType === "RELEASE_TO_PROVIDER"
+            ? "RELEASE_TO_PROVIDER"
+            : "NO_ACTION";
+    decision = {
+      outcome,
+      reason: String(doc.resolutionType ?? "resolution recorded by an administrator"),
+      decidedAt: Number(doc.resolvedAt ?? 0) || 0,
+      decidedBy: "ADMIN",
+      // A refund outcome with no recorded amount is NOT a zero-value settlement; it is an unreadable
+      // record, and `decide` never permits an outcome that moves money to move none. Keep the amount
+      // honest and let the caller fall back to the blocked path.
+      amountUgx: Number.isSafeInteger(amount) && amount > 0 ? amount : 0,
+    };
+  }
+  return {
+    disputeRef: id,
+    jobRef: jobId,
+    raisedBy: String(doc.reportedBy ?? ""),
+    respondentUid: String(doc.reportedUserId ?? ""),
+    category: "non_completion",
+    description: "",
+    submittedAt: 0,
+    responseDeadline: 0,
+    status,
+    evidence: [],
+    decision,
+  };
+}
+
+/**
+ * The reason recorded for a REJECTED dispute, which permits settlement.
+ *
+ * `settlementPermitted` returns `NO_ACTION` for a decision whose outcome moves nothing; that is the
+ * correct answer for a rejected claim (the claimant was not owed anything) and for a withdrawal by the
+ * respondent. The distinct reasons exist so the caller's audit row says which happened.
+ */
+export const SETTLEMENT_BLOCKED_REASONS = {
+  openDispute: "An open dispute blocks settlement of this job.",
+  appealPending: "An appeal is pending on this job; settlement stays blocked until it is decided.",
+  noMoneyMoves: "The dispute's outcome moves no money, so the escrow release must not disburse.",
+} as const;
+
+/**
  * Whether money may move for a job.
  *
  * §14: "Do not automatically release disputed funds merely because a job status changed." This is the
@@ -336,8 +451,18 @@ export function settlementPermitted(disputes: readonly DisputeRecord[], jobRef: 
     return { permitted: false, reason: appealing ? "APPEAL_PENDING" : "OPEN_DISPUTE" };
   }
 
+  // A WITHDRAWN dispute is not pending and not decided: the raiser gave up, so nothing is owed to
+  // them and nothing is owed against them. It used to fall through to the OPEN_DISPUTE below and block
+  // the job's escrow forever -- a withdrawal that leaves the money stuck is not a withdrawal.
+  //
+  // Only when EVERY dispute for the job is withdrawn or rejected does the ordinary path resume; one
+  // live dispute among them still blocks, which the `live.length > 0` check above already guarantees.
   const final = forJob.filter((d) => d.status === "RESOLVED" && d.decision);
-  if (final.length === 0) return { permitted: false, reason: "OPEN_DISPUTE" };
+  if (final.length === 0) {
+    const allSettledWithoutDecision = forJob.every((d) => ["WITHDRAWN", "RESOLVED"].includes(d.status));
+    if (allSettledWithoutDecision) return { permitted: false, reason: "NO_MONEY_MOVES" };
+    return { permitted: false, reason: "OPEN_DISPUTE" };
+  }
 
   const decision = final[final.length - 1].decision!;
   if (decision.outcome === "NO_ACTION" || decision.outcome === "RELEASE_TO_PROVIDER") {

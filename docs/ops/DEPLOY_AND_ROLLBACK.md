@@ -120,27 +120,48 @@ The trade-off is stated rather than hidden: **a green Deploy check does not mean
 deployed.** Read the step list, not the tick. `audit/REVIEWER_30.md` records this as the single hard
 blocker on release.
 
-## 3. Promotion and staging — not implemented
+## 3. Promotion and staging — configured, not provisioned
 
-There is **no staging project**. `.firebaserc` has a single `default` entry, and adding an alias that
-points at a project nobody created would make `firebase deploy --project staging` fail in a confusing
-way rather than a correct one.
+**Updated 2026-11-24 (REM-009).** This section used to read "not implemented", and the reason it gave
+was correct at the time: `.firebaserc` had a single `default` entry, and pointing an alias at a project
+nobody had created would turn a `firebase deploy --project staging` into a confusing failure rather
+than a correct one.
 
-To add one, in this order:
+What changed is the repository half. The split is now:
+
+| Half | State |
+|---|---|
+| `.firebaserc` declares a `production` and a `staging` alias, and they are different projects | **done** |
+| `deploy.yml` takes an `environment` input, resolves it through the alias, and refuses if `staging` resolves to the production id | **done** |
+| `scripts/check_staging_configuration.mjs` (in CI) fails if the two ids collide, if staging is production-with-a-suffix, or if the workflow loses the input | **done** |
+| The staging **project exists**, has Firestore, has the secrets mounted, and has had a deploy | **not done — owner action** |
+
+The guard states this distinction itself in its output: it proves the configuration cannot accidentally
+target production, and it does **not** prove a staging deploy has ever succeeded. Nothing in this
+document should be read as claiming the second thing.
+
+Note the deliberate asymmetry in `deploy.yml`: an empty `environment` input resolves to `production`,
+because every existing push-to-`main` deploy is a production deploy and silently redirecting those to
+staging would be its own outage. The protection runs the other way — **staging can never resolve to
+production**, and that is the direction where a mistake is unrecoverable.
+
+To provision the project, in this order:
 
 ```bash
 # once, by an owner with billing access
-firebase projects:create skills-exchange-staging       # or the console
-firebase apps:create ANDROID "Skills Exchange staging" --package-name com.aistudio.skillsexchange.nxptvq --project skills-exchange-staging
-firebase firestore:databases:create '(default)' --project skills-exchange-staging --location nam5
-# then, in the repository
-firebase use --add                                     # writes the staging alias into .firebaserc
+# once, by an owner with billing access. The id must match the alias already in .firebaserc
+# (`skills-exchange-staging-6b2d`); if you create a different one, change .firebaserc in the same PR
+# or the guard will pass while the deploy fails.
+firebase projects:create skills-exchange-staging-6b2d
+firebase apps:create ANDROID "Skills Exchange staging" --package-name com.aistudio.skillsexchange.nxptvq --project skills-exchange-staging-6b2d
+firebase firestore:databases:create '(default)' --project skills-exchange-staging-6b2d --location nam5
+# then deploy to it through the alias the workflow already uses
 firebase deploy --only functions,firestore:rules,firestore:indexes,storage --project staging
 ```
 
-Until that exists, a change reaches production by merging to `main` and deploying from it. That is a
-single environment with no rehearsal, and it is recorded here as a risk rather than dressed up as a
-pipeline.
+Until the project exists, a change reaches production by merging to `main` and deploying from it. That
+is a single environment with no rehearsal, and it stays recorded here as a risk rather than dressed up
+as a pipeline. The configuration being ready is not the same as the environment existing.
 
 ## 4. Rollback
 
