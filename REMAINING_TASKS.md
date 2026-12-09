@@ -633,12 +633,61 @@ The lesson is narrower than "check before deleting": a function can be redundant
 and sole owner of another. `onFcmTokenRefreshed` did two things, one duplicated and one not, and reading
 its body for "does something else do this" answers the wrong question unless you ask it per effect.
 
-**The 15 registered** fall in two groups. Five are superseded duplicates that look authoritative
-(`transitionJobState` can set an arbitrary `escrowStatus`; the rules refuse a forged transition, but the
-function reads like the authority on escrow and is not). Ten are real gaps where the absent caller *is*
-the missing feature: no review is rendered anywhere (so `getUserRatings` has no screen and
-`reportReview` has nowhere to attach), KYC submission and phone change have backend callables and no UI
-entry point, and the browse feed's rate filter has no control.
+### The deletion that went wrong three times, and the check that would have caught it
+
+Removing the six duplicate functions was intended to be mechanical. It broke the Android build three
+times, each for a different reason, and the way it broke is more instructive than the removals.
+
+The helper found the preceding `/**` within 3000 characters and deleted from there to the function's
+closing brace. For `matchingStateFor` that comment block belonged to `openOpportunityLink`, so a live
+function went with it — `MainActivity` calls it for every SMS deep link — and the whole MATCH-011
+opportunity state block (`opportunity`, `opportunityLinkMessage`, `opportunityResponsePending`,
+`opportunityDeadlineMs`) went with that. Two further deletions were collateral:
+
+| What was lost | Why it mattered |
+|---|---|
+| `openOpportunityLink` | Called from `MainActivity` on every deep link. Restored. |
+| The opportunity state block | Four declarations the compiler reported as "Unresolved reference 'opportunity'". Restored. |
+| `getPendingActionsSnapshot` | No runtime caller, which is why the reachability guard could not see it — `PendingActionPreservationStep0Test` calls it. Restored. |
+
+**The verification never had a chance.** After each deletion I checked with grep counts over the same
+files. Grep and the deletion helper share one blind spot: both see text, not structure. A check built
+from the same assumption as the change cannot catch the change's error.
+
+**The check that would have caught all three at once** is a declaration-level diff against the previous
+commit:
+
+```
+diff <(git show <prev>:file | grep -oE "^    fun [a-z]+") <(grep -oE "^    fun [a-z]+" file)
+```
+
+That is one command, and it shows exactly which functions and properties were added or removed. It is now
+the rule for any structural deletion on this branch, and it is why the current state is verifiable:
+view model 6 removed / 1 added, repository 3 removed / 1 added, nothing else touched.
+
+**Reading the error was itself a failure.** `gh run view --log` and the job-log REST endpoints both
+returned EOF from GitHub's blob storage on every attempt, across four commits. The **check-run
+annotations** endpoint uses different storage and still worked; it carried the exact `Unresolved
+reference` messages. When logs fail, annotations are the way in.
+
+**The 9 still registered** fall in two groups.
+
+*Superseded duplicates that look authoritative (4):* `transitionJobState` can set an arbitrary
+`escrowStatus` — the rules refuse a forged transition, so the risk is bounded, but the function reads
+like the authority on escrow state and is not. `loginWithPhone` and `verifyOtpAndLogin` are dead auth
+paths that would route around the session and consent handling `loginUser` performs.
+`isWorkerKycApproved` is a one-line predicate nothing consults.
+
+*Real gaps where the absent caller IS the missing feature (5):* `getUserRatings` and `getUserDisputes`
+have no screen because nothing lists them; `submitWorkerKycVerification` and `updatePhoneNumberFromUi`
+have backend callables and no UI entry point; `setRateRange` is the only writer of the browse feed's rate
+filter, so no user can widen it.
+
+**Reputation was one of these and is now closed.** `provider.rating` was seed catalogue data — literals
+4.9, 5.0, 4.8 — displayed on every card as if it were a review average, while `submitRating` computed a
+real aggregate into `worker_stats` that nothing read. `firestore.rules` already permitted that read, so
+`FirebaseService.fetchWorkerStats` is a direct document read: no callable, no deploy. The card now shows
+the server's average with its review count, or "No reviews yet", and never the seed number.
 
 ---
 
