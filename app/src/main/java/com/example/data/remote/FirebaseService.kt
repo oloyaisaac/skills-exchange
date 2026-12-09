@@ -1037,6 +1037,155 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * INCIDENT-01: file a safety incident on the server.
+     *
+     * This is the call the whole safety policy hangs from. `incidentReporting` decides that a HIGH
+     * severity freezes the named account and a CRITICAL one also pages the safety officer, and the
+     * server does both at intake — the client cannot, and must not imply it has. `severity` and `type`
+     * are passed through as the server's own vocabulary rather than mapped here, so a new severity
+     * cannot be silently mislabelled by an out-of-date build.
+     *
+     * `subjectUid` is optional: a person who felt unsafe somewhere reports the place, not a person, and
+     * naming nobody must still file.
+     */
+    suspend fun reportIncident(
+        type: String,
+        severity: String,
+        narrative: String,
+        subjectUid: String? = null,
+        jobId: String? = null
+    ): IncidentSubmissionOutcome {
+        val callable = "reportIncident"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(
+                    // `payload` drops null fields, so an absent subject is absent rather than present
+                    // and empty -- the server reads "no subjectUid" as "the place, not a person".
+                    CallableContracts.payload(
+                        callable,
+                        "type" to type,
+                        "severity" to severity,
+                        "narrative" to narrative,
+                        "subjectUid" to subjectUid,
+                        "jobId" to jobId
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            IncidentSubmissionOutcome.Filed(
+                incidentId = data?.get("incidentId") as? String ?: "",
+                immediateAction = data?.get("immediateAction") as? String ?: "NONE",
+                message = data?.get("message") as? String
+                    ?: "Your report is recorded. Our safety team will review it."
+            )
+        } catch (e: FirebaseFunctionsException) {
+            IncidentSubmissionOutcome.Rejected(
+                e.message?.takeIf { it.isNotBlank() }
+                    ?: "We could not file that report. Check the details and try again."
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            IncidentSubmissionOutcome.Rejected(
+                "We could not reach the server, so the report was not filed. If you are in danger, call the police."
+            )
+        }
+    }
+
+    /**
+     * REVIEW-MOD: report a review that should not be public.
+     *
+     * Reporting hides nothing. A moderator who is not a party to the job decides it later, and the
+     * policy refuses the review's own author — reporting your own review is a delete request in
+     * disguise, which is why the server says so rather than accepting it.
+     *
+     * `reason` is a closed set the server validates: HARASSMENT_OR_THREAT, HATE_SPEECH,
+     * PERSONAL_INFORMATION, SPAM_OR_ADVERTISING, NOT_A_REAL_JOB, UNFAIR_OR_UNTRUE, OFF_TOPIC. It is
+     * passed as a string rather than an enum so an unknown value is refused by the server (which
+     * names the accepted set) instead of being quietly mapped to a neighbouring reason on the device.
+     * There is no free-text field: anything a person wants to explain belongs in an incident report.
+     */
+    suspend fun reportReview(
+        reviewId: String,
+        reason: String
+    ): ReviewReportOutcome {
+        val callable = "reportReview"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "reviewId" to reviewId,
+                        "reason" to reason
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            ReviewReportOutcome.Filed(
+                reportId = data?.get("reportId") as? String ?: "",
+                message = data?.get("message") as? String
+                    ?: "Your report is recorded. A moderator will review it."
+            )
+        } catch (e: FirebaseFunctionsException) {
+            ReviewReportOutcome.Rejected(
+                e.message?.takeIf { it.isNotBlank() }
+                    ?: "We could not report that review."
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            ReviewReportOutcome.Rejected("We could not reach the server, so nothing was reported.")
+        }
+    }
+
+    /**
+     * REVIEW-MOD: decide a review report. Admin-only.
+     *
+     * `outcome` is `HIDE`, `RESTORE` or `DISMISS`. Hiding recomputes the worker's public aggregate on
+     * the server, so the response's `visibility` is the only trustworthy statement of what a profile
+     * now shows.
+     */
+    suspend fun decideReviewReport(
+        reportId: String,
+        outcome: String,
+        rationale: String
+    ): ReviewModerationOutcome {
+        val callable = "decideReviewReport"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "reportId" to reportId,
+                        "outcome" to outcome,
+                        "rationale" to rationale
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            ReviewModerationOutcome.Decided(
+                status = data?.get("status") as? String ?: "",
+                visibility = data?.get("visibility") as? String ?: "",
+                message = data?.get("message") as? String ?: "The report was decided."
+            )
+        } catch (e: FirebaseFunctionsException) {
+            ReviewModerationOutcome.Rejected(
+                e.message?.takeIf { it.isNotBlank() } ?: "The moderation could not be recorded."
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            ReviewModerationOutcome.Rejected("We could not reach the server, so nothing changed.")
+        }
+    }
+
+    /**
      * R10-P2-06: record a rating on the server.
      *
      * One per job per direction, only after completion, only between the two participants — all

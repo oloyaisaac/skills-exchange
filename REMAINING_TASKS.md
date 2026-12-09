@@ -529,3 +529,53 @@ project stays `NOT READY FOR PRODUCTION`.
 
 **The pattern worth remembering:** every Kind-1 story reads as NOT_STARTED and every Kind-1 module reads as
 DONE-and-tested. Both are true, and the gap between them is where the unfinished work lives.
+
+## Audit note, 2026-11-24 (sixth pass) — the same defect one layer up: 16 callables no screen could reach
+
+The Kind-1 pattern above is "written, tested, unreachable" at the level of *server modules*. This pass
+found the identical defect one layer out: **callables registered in the client's `CallableContracts` that
+the app never invokes.** The server implementation is complete, the handler tests are green, the contract
+is registered and type-checked — and no user can reach it, because no screen calls it.
+
+That is not hypothetical. Three of the callables built in this session — `reportIncident`, `reportReview`,
+`decideReviewReport` — were fully implemented, audited and emulator-tested, and had **zero call sites** in
+`app/src/main/java`. The safety pipeline was correct end to end and unreachable end to end.
+
+**Why it survived review:** `CallableContractTest.kt` asserts only that every *invoked* callable is
+*registered*. That is one direction, and it is the direction that catches a typo. The other direction —
+every *registered* callable is *invoked* — was asserted nowhere, so an uninvoked callable was not a
+failure but simply an absence.
+
+**What was added.** `scripts/check_contracts_are_called.mjs` scans `app/src/main/java` for all four
+ways this codebase calls a callable — `getHttpsCallable("x")`, the `val callable = "x"` variable form
+(four of them in `FirebaseService.kt`), the typed `CallableContracts.payload("x"` form, and the local
+`call("x")` wrapper in `ServerWalletService.kt` — and fails when a registered contract is in none of
+them. It is a blocking CI step with a `--selftest`.
+
+Getting the scan right mattered more than getting it strict: a literal-only version reported **13**
+violations, of which four were false positives from the variable and wrapper forms. A guard that cries
+wolf gets deleted. The version that ships reports **6**, and all six are deliberate:
+
+| Callable | Why it is registered but uncalled |
+|---|---|
+| `createMoMoCollection`, `getMoMoCollectionStatus`, `requestWalletCashout`, `cancelWalletCashout` | The client wrapper is a stub returning `FAILED_PRECONDITION` pending the payment-safety review. The callable stays deployed; re-enabling is deleting a stub. |
+| `getRefundStatus` | No wrapper exists; parked behind the same review. |
+| `getWorkerAvailability` | A booking-time check for one worker read by another caller. Availability today is read from the worker's own profile document; this belongs to the scheduling flow. |
+
+Each is recorded in `ALLOWED_UNCALLED` **with the reason naming the stub**, and the guard fails if an
+excepted callable ever gains a call site — an exception list that cannot go stale is the difference
+between a decision and a hiding place.
+
+**What was wired this pass.** The three safety callables now have a full path: `FirebaseService` method
+→ typed outcome in `SafetyOutcomes.kt` → `SkillsExchangeRepository` → a `*UiState` flow and function in
+`SkillsExchangeViewModel`. The outcomes keep "the server accepted it", "the server refused it" and "we
+never reached the server" distinct, because the screen may only tell someone their report was filed when
+the server said so. `IncidentUiState.Filed` carries the server's own `immediateAction` rather than a
+sentence the app composed: "we froze their account" and "we queued it" are different promises.
+
+**Still open.** The three safety flows and the admin moderation action have a **view-model entry point
+and no composable**. A `ReportDialog` exists in `ProviderDetailSheet.kt` for complaints about a person;
+it files through `reportUser`/`fileReport`, which is the older reports path, not `reportIncident`. An
+incident is not a complaint about work quality — the server freezes an account at intake — so it should
+not be folded into that dialog. Building the safety screen is UI work that needs a device to review, and
+it is the remaining step between "reachable in code" and "reachable by a person".

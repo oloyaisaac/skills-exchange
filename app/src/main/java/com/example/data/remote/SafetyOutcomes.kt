@@ -139,3 +139,46 @@ sealed interface MaterialAdvanceResult {
     /** Nothing was sent. [message] is written for the person and must be shown verbatim. */
     data class Failed(val message: String) : MaterialAdvanceResult
 }
+
+/**
+ * INCIDENT-01: what happened to a safety incident report.
+ *
+ * [immediateAction] is the server's own word for what it did at intake, and the screen must show it
+ * rather than inferring: `FREEZE_ACCOUNT` and `FREEZE_AND_PAGE_SAFETY_OFFICER` mean the account the
+ * reporter named cannot accept work while it is reviewed, and a person who has just reported a threat
+ * is entitled to know that happened. `NONE` means recorded and queued, which is a different sentence.
+ */
+sealed interface IncidentSubmissionOutcome {
+    data class Filed(
+        val incidentId: String,
+        val immediateAction: String,
+        val message: String
+    ) : IncidentSubmissionOutcome
+
+    data class Rejected(val message: String) : IncidentSubmissionOutcome
+}
+
+/**
+ * REVIEW-MOD: what happened to a report about a review.
+ *
+ * There is no "hidden" variant on purpose. Filing a report hides nothing — a moderator who is not a
+ * party decides it later — and a client that could claim otherwise would tell someone their reputation
+ * had been fixed when it had not.
+ */
+sealed interface ReviewReportOutcome {
+    data class Filed(val reportId: String, val message: String) : ReviewReportOutcome
+
+    data class Rejected(val message: String) : ReviewReportOutcome
+}
+
+/**
+ * REVIEW-MOD: the result of moderating a review. Admin-only, and the only call that can change what a
+ * profile shows.
+ *
+ * [visibility] is the review's state AFTER the decision, so a caller never guesses whether HIDE landed.
+ */
+sealed interface ReviewModerationOutcome {
+    data class Decided(val status: String, val visibility: String, val message: String) : ReviewModerationOutcome
+
+    data class Rejected(val message: String) : ReviewModerationOutcome
+}

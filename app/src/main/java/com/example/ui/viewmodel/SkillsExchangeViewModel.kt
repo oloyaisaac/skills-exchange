@@ -35,6 +35,9 @@ import com.example.data.remote.DeletionStep
 import com.example.data.remote.CollectionSettlementBus
 import com.example.data.remote.FirebaseService
 import com.example.data.remote.IdentityLinkRules
+import com.example.data.remote.IncidentSubmissionOutcome
+import com.example.data.remote.ReviewModerationOutcome
+import com.example.data.remote.ReviewReportOutcome
 import com.example.data.remote.GeminiAudioTranscriptionService
 import com.example.data.remote.GeminiMapsGroundingService
 import com.example.data.remote.MapsGroundingResult
@@ -3821,6 +3824,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** R10-P2-02: the outcome of the last report, shown to the person who filed it. */
     val reportState = MutableStateFlow<ReportUiState>(ReportUiState.Idle)
 
+    /** INCIDENT-01: the safety report flow, kept separate from [reportState] so a failed report does
+     *  not overwrite the safety screen's message (or the reverse). */
+    val incidentState = MutableStateFlow<IncidentUiState>(IncidentUiState.Idle)
+    val reviewReportState = MutableStateFlow<ReviewReportUiState>(ReviewReportUiState.Idle)
+    val reviewModerationState =
+        MutableStateFlow<ReviewModerationUiState>(ReviewModerationUiState.Idle)
+
     fun resetReportState() {
         if (reportState.value is ReportUiState.Filing) return
         reportState.value = ReportUiState.Idle
@@ -3860,6 +3870,90 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     reportState.value = ReportUiState.Filed(outcome.message)
                 is ReportSubmissionOutcome.Rejected ->
                     reportState.value = ReportUiState.Failed(outcome.message)
+            }
+        }
+    }
+
+    /**
+     * INCIDENT-01: report that someone is unsafe.
+     *
+     * Kept apart from [reportUser] because the server does something different with it: a HIGH
+     * severity freezes the named account at intake and a CRITICAL one also pages the safety officer.
+     * The screen shows [IncidentUiState.Filed.immediateAction] verbatim rather than composing its own
+     * sentence — telling a frightened person "we froze their account" when the server only queued the
+     * report would be the worst kind of lie.
+     */
+    fun reportSafetyIncident(
+        type: String,
+        severity: String,
+        narrative: String,
+        subjectUid: String? = null,
+        jobId: String? = null
+    ) {
+        if (incidentState.value is IncidentUiState.Filing) return
+        viewModelScope.launch {
+            if (currentAuthenticatedUid() == null) {
+                incidentState.value = IncidentUiState.Failed(
+                    "Sign in first — a safety report has to be attributable to reach the safety team."
+                )
+                return@launch
+            }
+            if (narrative.trim().length < 20) {
+                incidentState.value = IncidentUiState.Failed(
+                    "Describe what happened, in a sentence or two, so the safety team can act on it."
+                )
+                return@launch
+            }
+            incidentState.value = IncidentUiState.Filing
+            when (val outcome = repository.reportSafetyIncident(type, severity, narrative, subjectUid, jobId)) {
+                is IncidentSubmissionOutcome.Filed ->
+                    incidentState.value = IncidentUiState.Filed(outcome.immediateAction, outcome.message)
+                is IncidentSubmissionOutcome.Rejected ->
+                    incidentState.value = IncidentUiState.Failed(outcome.message)
+            }
+        }
+    }
+
+    /**
+     * REVIEW-MOD: report a review that should not be public.
+     *
+     * [ReviewReportUiState.Filed] means the report is recorded, not that the review is hidden — those
+     * are different sentences and the screen must not merge them.
+     */
+    fun reportReviewForModeration(reviewId: String, reason: String) {
+        if (reviewReportState.value is ReviewReportUiState.Filing) return
+        viewModelScope.launch {
+            if (currentAuthenticatedUid() == null) {
+                reviewReportState.value = ReviewReportUiState.Failed("Sign in to report a review.")
+                return@launch
+            }
+            reviewReportState.value = ReviewReportUiState.Filing
+            when (val outcome = repository.reportReviewForModeration(reviewId, reason)) {
+                is ReviewReportOutcome.Filed ->
+                    reviewReportState.value = ReviewReportUiState.Filed(outcome.message)
+                is ReviewReportOutcome.Rejected ->
+                    reviewReportState.value = ReviewReportUiState.Failed(outcome.message)
+            }
+        }
+    }
+
+    /** REVIEW-MOD: decide a review report. The server refuses this for anyone who is not an admin. */
+    fun decideReviewModeration(reportId: String, outcome: String, rationale: String) {
+        if (reviewModerationState.value is ReviewModerationUiState.Deciding) return
+        viewModelScope.launch {
+            if (rationale.trim().length < 10) {
+                reviewModerationState.value = ReviewModerationUiState.Failed(
+                    "A moderation has to be explainable afterwards — write at least a sentence."
+                )
+                return@launch
+            }
+            reviewModerationState.value = ReviewModerationUiState.Deciding
+            when (val result = repository.decideReviewModeration(reportId, outcome, rationale)) {
+                is ReviewModerationOutcome.Decided ->
+                    reviewModerationState.value =
+                        ReviewModerationUiState.Decided(result.visibility, result.message)
+                is ReviewModerationOutcome.Rejected ->
+                    reviewModerationState.value = ReviewModerationUiState.Failed(result.message)
             }
         }
     }
@@ -4293,4 +4387,26 @@ sealed interface ReportUiState {
     data object Filing : ReportUiState
     data class Filed(val message: String) : ReportUiState
     data class Failed(val message: String) : ReportUiState
+}
+
+/** INCIDENT-01: where a safety report has got to. [immediateAction] is the server's word, not ours. */
+sealed interface IncidentUiState {
+    data object Idle : IncidentUiState
+    data object Filing : IncidentUiState
+    data class Filed(val immediateAction: String, val message: String) : IncidentUiState
+    data class Failed(val message: String) : IncidentUiState
+}
+
+sealed interface ReviewReportUiState {
+    data object Idle : ReviewReportUiState
+    data object Filing : ReviewReportUiState
+    data class Filed(val message: String) : ReviewReportUiState
+    data class Failed(val message: String) : ReviewReportUiState
+}
+
+sealed interface ReviewModerationUiState {
+    data object Idle : ReviewModerationUiState
+    data object Deciding : ReviewModerationUiState
+    data class Decided(val visibility: String, val message: String) : ReviewModerationUiState
+    data class Failed(val message: String) : ReviewModerationUiState
 }

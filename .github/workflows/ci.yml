@@ -552,6 +552,11 @@ jobs:
       # of them passed the full suite. The register is curated, so this is never noisy.
       - run: node scripts/check_orphaned_exports.mjs --selftest
       - run: node scripts/check_orphaned_exports.mjs
+      # A callable registered in CallableContracts and never invoked from the app is a feature no
+      # user can reach -- reportIncident, reportReview and decideReviewReport were all fully built,
+      # fully tested, and had zero call sites. The same defect one layer up from GAP-006.
+      - run: node scripts/check_contracts_are_called.mjs --selftest
+      - run: node scripts/check_contracts_are_called.mjs
       # REM-056: localisation is half-done -- strings.xml and a Swahili locale exist, and 196
       # user-facing literals are still inline in Text(...). This is a ratchet, not a fix: the count
       # only goes down. Migrating 196 strings by hand across 23 composables cannot show its work in
