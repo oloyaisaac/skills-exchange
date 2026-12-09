@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "test:auth": "node --test rem022.auth.mjs rem025.identityLink.mjs"
+    "test:auth": "node --test --test-concurrency=1 rem022.auth.mjs rem025.identityLink.mjs"
   },
   "devDependencies": {
     "@firebase/auth": "^1.10.8",
@@ -16,5 +16,6 @@
   },
   "overrides": {
     "@grpc/grpc-js": "^1.13.6"
-  }
+  },
+  "//test:auth": "Two suites, each spawning its own Auth emulator. --test-concurrency=1 is required: node --test runs FILES in parallel by default, and two firebase-tools emulators on one machine contend for the shared hub port, so the second start fails and the first suite's tests then get ECONNREFUSED 127.0.0.1:9099. Observed in CI on 2026-11-24."
 }

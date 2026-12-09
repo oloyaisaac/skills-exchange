@@ -37,9 +37,21 @@ import functionsTest from "firebase-functions-test";
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/**
+ * Load the backend BEFORE touching `admin.firestore()`.
+ *
+ * `lib/index.js` initialises the default admin app (as it does in Cloud Functions) and the existing
+ * `handlers.emulator.mjs` relies on that: importing it first is what makes `admin.firestore()` valid.
+ * This file's first draft called `admin.firestore()` at module top level, so whether it worked depended
+ * on which test file `node --test` loaded first -- it passed alone and failed in CI with "The default
+ * Firebase app does not exist". Ordering a dependency on file registration order is not a test.
+ */
+const lib = await import("../lib/index.js");
+void lib;
+
+
 /** The scheduled handler, wrapped so it can be invoked directly. */
 async function runSweep() {
-  const lib = await import("../lib/index.js");
   const wrapped = functionsTest().wrap(lib.monitorStuckEscrow);
   return wrapped();
 }
