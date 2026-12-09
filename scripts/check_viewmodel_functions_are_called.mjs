@@ -35,54 +35,12 @@ const APP_SRC = "app/src/main/java";
  * An entry whose function gains a caller must be deleted from this map -- that is checked.
  */
 export const UNCALLED_VM_FUNCTIONS = new Map([
-
-  // --- superseded by a live path; dead duplicates that look authoritative -------------------
-  [
-    "transitionJobState",
-    "UNSAFE DUPLICATE. Sets an arbitrary status AND escrowStatus on the local job row and mirrors it " +
-      "with syncJobWithRetry. The live path is updateJobStatus; firestore.rules pins escrow transitions " +
-      "against a state machine, so a forged value is refused server-side, but this must not stay: it " +
-      "reads like an authority on escrow state and is not one."
-  ],
-  [
-    "loginWithPhone",
-    "Superseded by loginUser. Dead auth path -- if it ever acquired a caller it would route around the " +
-      "session and consent handling that loginUser performs."
-  ],
-  [
-    "verifyOtpAndLogin",
-    "Superseded by the sendOtp/loginUser pair. Dead auth path."
-  ],
-  [
-    "isWorkerKycApproved",
-    "One-line predicate (kycStatus == \"APPROVED\") with no caller; the worker gate reads the status " +
-      "fields directly."
-  ],
-  [
-    "getUserRatings",
-    "REAL GAP. Nothing renders a review anywhere in the app, so there is no review row to report or " +
-      "display. This is the reason reportReview still has no screen."
-  ],
-  [
-    "getUserDisputes",
-    "No screen lists a user's own disputes; the admin arbitration console reads the admin queue instead."
-  ],
-  [
-    "submitWorkerKycVerification",
-    "KYC submission has no UI entry point. Applications reach the backend, but a worker cannot start one " +
-      "from the app if this is the only writer."
-  ],
-  [
-    "updatePhoneNumberFromUi",
-    "Phone change has no UI entry point. The backend callable exists; nothing calls it from a screen."
-  ],
-  [
-    "setRateRange",
-    "The browse feed's rate filter. N3 fixed the permanently-empty feed partly by widening the band, but " +
-      "no control exists to change it -- so no user can widen it themselves."
-  ],]);
-
-  // --- a recurring-proposal pair with no UI -----------------------------------------------------
+  // EMPTY, and that is the point: every public view-model function is now reachable from a screen.
+  // The register held 19 entries when it was written. Sixteen were dead code or dead duplicates and
+  // were deleted; the last three gained the surface they were missing (worker reviews, the browse
+  // filter sheet). The guard still fails on the 20th -- a function somebody adds and forgets to call
+  // -- and it still fails if an entry here gains a caller, so this map cannot quietly go stale.
+]);
 
 /** `fun name(` at exactly four spaces of indentation -- a public member, not a nested local function. */
 export function publicFunctionNames(source) {

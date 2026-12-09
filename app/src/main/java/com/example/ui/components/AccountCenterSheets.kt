@@ -32,6 +32,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.db.DisputeEntity
 import com.example.data.db.JobPostEntity
 import com.example.data.db.UserProfileEntity
@@ -328,6 +330,18 @@ fun IdentityVerificationSheet(
     userProfile: UserProfileEntity?,
     workerKyc: WorkerKycEntity?,
     onManageGuarantors: () -> Unit = {},
+    /**
+     * REG-002: open the document picker. The picker and the authenticated upload live in the CALLER:
+     * this sheet holds no upload path, and a callback that took a list would let a caller submit
+     * paths nothing uploaded. One tap -> picker -> upload -> submit is owned by one place.
+     */
+    onSubmitDocuments: () -> Unit = {},
+    /** True while the submission is in flight, so the button cannot be double-tapped. */
+    isSubmittingDocuments: Boolean = false,
+    /** The server's answer, shown verbatim; null while there is nothing to say. */
+    submissionMessage: String? = null,
+    submissionIsError: Boolean = false,
+    onDismissSubmissionMessage: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (!isOpen) return
@@ -393,7 +407,9 @@ fun IdentityVerificationSheet(
                 )
                 isWorkerMode -> SheetInfoBox(
                     "National ID verification status: ${idStatus.replace('_', ' ')}. " +
-                        "Submit or update your KYC documents from your worker verification screen. " +
+                        // The old copy pointed at a "worker verification screen" that had no such
+                        // control -- the app's own words describing a button that did not exist.
+                        "Use the button below to send photos of your ID to the review team. " +
                         "Worker tools stay locked until an administrator approves them."
                 )
                 else -> SheetInfoBox(
@@ -403,6 +419,45 @@ fun IdentityVerificationSheet(
             }
 
             if (isWorkerMode) {
+                // REG-002: this button is the control the sheet's own text has been telling the
+                // worker to find on "your worker verification screen" -- which never had one. Until
+                // it existed, `worker_kyc` was never written, so the admin queue could not contain
+                // the worker and no worker could ever be approved.
+                if (submissionMessage != null) {
+                    // The message is the SERVER's (or the guard's) answer, shown as received. Amber
+                    // for a refusal, emerald for an accepted submission -- colour is the only signal
+                    // that a submission did not go through, so it must not be inferred from success.
+                    VerificationStatusRow(
+                        label = stringResource(
+                            if (submissionIsError) R.string.kyc_submission_label_failed
+                            else R.string.kyc_submission_label_ok
+                        ),
+                        value = submissionMessage,
+                        isPositive = !submissionIsError
+                    )
+                    OutlinedButton(
+                        onClick = onDismissSubmissionMessage,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(stringResource(R.string.kyc_submission_dismiss)) }
+                }
+                if (idStatus != "APPROVED") {
+                    // The picker lives in the CALLER, because only it holds the authenticated
+                    // upload path. This control therefore asks for documents rather than sending an
+                    // empty list -- an empty submission is refused by the caller's guard and would
+                    // have been a button that always failed.
+                    OutlinedButton(
+                        onClick = onSubmitDocuments,
+                        enabled = !isSubmittingDocuments,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (isSubmittingDocuments) R.string.kyc_submitting_documents
+                                else R.string.kyc_submit_documents
+                            )
+                        )
+                    }
+                }
                 if (workerKyc?.guarantorReviewFeedback?.isNotBlank() == true) {
                     SheetInfoBox(
                         "Admin feedback on your guarantors: ${workerKyc.guarantorReviewFeedback}"

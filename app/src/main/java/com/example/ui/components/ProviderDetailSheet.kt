@@ -18,6 +18,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.example.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,6 +39,20 @@ import androidx.compose.material3.MaterialTheme
 fun ProviderDetailSheet(
     provider: ServiceProviderEntity,
     endorsements: List<SkillEndorsementEntity>,
+    /**
+     * REG-006: the written reviews this worker has received. `submitRating` has always written these
+     * rows; until this parameter existed NOTHING read them back, so a client could write a review
+     * that never reached a human. An empty list means "none yet", NOT "not loaded" -- the caller
+     * passes `emptyList()` while the query is in flight, so the section shows its empty state rather
+     * than a spinner that would look like a failure.
+     */
+    reviews: List<com.example.data.db.RatingEntity> = emptyList(),
+    /** REVIEW-MOD: report a review that should not be public. */
+    onReportReview: (reviewId: String, reason: String) -> Unit = { _, _ -> },
+    /** The server's own answer about the last review report, shown verbatim. */
+    reviewReportMessage: String? = null,
+    reviewReportIsError: Boolean = false,
+    onDismissReviewReport: () -> Unit = {},
     districtJobStats: Map<String, Int> = emptyMap(),
     onEndorseSkill: (String) -> Unit,
     onRequestJob: (ServiceProviderEntity) -> Unit,
@@ -538,6 +556,70 @@ fun ProviderDetailSheet(
                 }
             }
 
+            // REG-006: written reviews. Placed above the report button because it is content the
+            // client came here for; the report affordance is a last resort and belongs at the edge.
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.reviews_section_title),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = Slate500,
+                letterSpacing = 0.5.sp
+            )
+            if (reviews.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.reviews_none_yet),
+                    fontSize = 12.sp,
+                    color = Slate500,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            } else {
+                Text(
+                    text = stringResource(
+                        if (reviews.size == 1) R.string.reviews_count else R.string.reviews_count_plural,
+                        reviews.size
+                    ),
+                    fontSize = 10.sp,
+                    color = Slate500,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+                Column(
+                    modifier = Modifier.padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Newest first: a review from last week describes this worker better than one
+                    // from last year, and the list is short enough that ordering is the only thing
+                    // a reader needs to trust.
+                    reviews.sortedByDescending { it.createdAt }.forEach { review ->
+                        ReviewRow(review, onReport = { onReportReview(review.id, REVIEW_REPORT_REASON) })
+                    }
+                }
+            }
+
+            // REVIEW-MOD: the outcome of a review report, in the server's words. Filed and "the
+            // review was hidden" are different sentences and are not merged: a report is a request
+            // for a person to look, not a deletion.
+            if (reviewReportMessage != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (reviewReportIsError) R.string.review_report_failed
+                            else R.string.review_report_ok
+                        ) + ": " + reviewReportMessage,
+                        fontSize = 11.sp,
+                        color = if (reviewReportIsError) AmberUrgent else IndustrialEmeraldDark,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismissReviewReport) {
+                        Text(stringResource(R.string.review_report_dismiss), fontSize = 11.sp)
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
 
             TextButton(
@@ -580,3 +662,88 @@ fun ProviderDetailSheet(
         }
     }
 }
+
+/**
+ * REG-006: one received review.
+ *
+ * The star count is shown as text as well as stars: a screen reader announces "4 out of 5" from the
+ * content description, and a low-vision user can read it without counting glyphs. A rating with an
+ * empty review body is a real state (`submitRating` accepts one) and says so rather than rendering a
+ * blank line, which would look like a data bug.
+ */
+@Composable
+private fun ReviewRow(review: com.example.data.db.RatingEntity, onReport: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        // A glyph, not copy: the same five star characters are used in every
+                        // locale. Written as a constant so it is not mistaken for an untranslated
+                        // sentence by the copy guard, which is right to flag literal UI text.
+                        text = STAR_GLYPH.repeat(review.rating.coerceIn(0, 5)),
+                        fontSize = 13.sp,
+                        color = IndustrialEmeraldDark,
+                        modifier = Modifier.semantics {
+                            contentDescription = "${review.rating} out of 5"
+                        }
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "${review.rating}/5",
+                        fontSize = 11.sp,
+                        color = Slate500
+                    )
+                }
+                Text(
+                    // Whose voice this is. A worker reviewing a client reads very differently from a
+                    // client reviewing a worker, and the same list carries both.
+                    text = stringResource(
+                        if (review.isFromClient) R.string.reviews_from_client
+                        else R.string.reviews_from_worker
+                    ),
+                    fontSize = 10.sp,
+                    color = Slate500
+                )
+            }
+            Text(
+                text = review.review.ifBlank { stringResource(R.string.reviews_unrated) },
+                fontSize = 12.sp,
+                color = if (review.review.isBlank()) Slate500 else Slate900,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            // A written review is user-generated text shown to strangers; the report affordance
+            // belongs on the sentence itself, not buried at the bottom of the sheet.
+            if (review.review.isNotBlank()) {
+                TextButton(
+                    onClick = onReport,
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    Text(stringResource(R.string.review_report_action), fontSize = 10.sp)
+                }
+            }
+        }
+    }
+}
+
+/** REG-006: the filled star glyph. Not copy -- identical in every locale, so not a resource. */
+private const val STAR_GLYPH = "\u2605"
+
+/**
+ * REVIEW-MOD: the reason recorded for a user-initiated review report.
+ *
+ * A fixed reason rather than a free-text dialog on purpose: the callable requires a reason, the
+ * moderator reads it alongside the review, and a one-tap action is what a person will actually use
+ * on a bad review. The moderator supplies the rationale when they decide.
+ */
+private const val REVIEW_REPORT_REASON = "Reported from the provider profile as inappropriate"

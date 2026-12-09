@@ -226,4 +226,43 @@
          knows whether money is owed and whether an operator still has to release it. -->
     <string name="cancel_job_dialog_title">Job Cancellation</string>
     <string name="cancel_job_dialog_ok">OK</string>
+    <!-- REG-002: the identity-document submission control. Before this existed the app never wrote
+         `worker_kyc`, so no worker could file KYC and the review queue could never contain one. -->
+    <string name="kyc_submit_documents">Submit ID documents for review</string>
+    <string name="kyc_submitting_documents">Submitting…</string>
+    <string name="kyc_submission_ok">Your documents are with the review team.</string>
+    <string name="kyc_submission_label_ok">Submitted</string>
+    <string name="kyc_submission_label_failed">Not submitted</string>
+    <string name="kyc_submission_dismiss">Dismiss</string>
+    <!-- REG-006: a worker's written reviews. submitRating has always written them; nothing read
+         them back until this section existed, so a client could leave a review that no one saw. -->
+    <string name="reviews_section_title">REVIEWS</string>
+    <string name="reviews_none_yet">No written reviews yet.</string>
+    <string name="reviews_count">%1$d review</string>
+    <string name="reviews_count_plural">%1$d reviews</string>
+    <string name="reviews_unrated">Rated, no written review</string>
+    <string name="reviews_from_client">Client</string>
+    <string name="reviews_from_worker">Worker</string>
+    <!-- REG-007: the browse filter sheet. The filter button has always been wired to a state
+         nothing rendered, so it opened nothing; and the rate band that filters every provider had
+         no control at all. -->
+    <string name="filter_sheet_title">FILTERS</string>
+    <string name="filter_rate_title">PRICE RANGE</string>
+    <string name="filter_rate_label">Up to %1$s</string>
+    <string name="filter_rate_any">Any price</string>
+    <string name="filter_rate_hint">Providers charging more than this are hidden.</string>
+    <string name="filter_done">Show results</string>
+    <string name="filter_clear_rate">Clear price limit</string>
+    <string name="filter_dismiss">Close</string>
+    <!-- REVIEW-MOD: a review that should not be public. reportReviewForModeration has always
+         existed and returned a real server outcome; nothing called it and nothing rendered the
+         outcome, so a client had no way to report a review and no way to know one was filed. -->
+    <string name="review_report_action">Report this review</string>
+    <string name="review_report_sheet_title">REPORT A REVIEW</string>
+    <string name="review_report_hint">Reports are reviewed by a person. Reporting a review does not hide it — a moderator decides that.</string>
+    <string name="review_report_send">Send report</string>
+    <string name="review_report_cancel">Cancel</string>
+    <string name="review_report_ok">Report received</string>
+    <string name="review_report_failed">Report not filed</string>
+    <string name="review_report_dismiss">Dismiss</string>
 </resources>

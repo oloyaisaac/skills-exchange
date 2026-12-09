@@ -394,21 +394,6 @@ class SkillsExchangeRepository(
 
 
 
-    suspend fun submitWorkerKycApplication(userId: String) {
-        db.workerKycDao().updateKycStatus(userId, "SUBMITTED")
-        createNotification(
-            NotificationEntity(
-                id = LocalIds.of("notif_kyc"),
-                userId = userId,
-                type = "VERIFICATION_DECISION",
-                title = "Application Submitted",
-                body = "Your worker verification application has been submitted for review.",
-                jobId = "",
-                createdAt = System.currentTimeMillis()
-            )
-        )
-    }
-
     suspend fun startKycReview(userId: String) {
         db.workerKycDao().updateKycStatus(userId, "UNDER_REVIEW")
     }
@@ -2802,6 +2787,40 @@ class SkillsExchangeRepository(
     }
 
     suspend fun getAverageRatingForUser(userId: String): Double = db.ratingDao().getAverageRatingForUser(userId) ?: 0.0
+
+    /**
+     * Submit identity documents for admin review.
+     *
+     * Returns false when nothing was written, so the screen cannot claim "submitted" for a write the
+     * rules refused or the network dropped. The local Room KYC row is NOT advanced here: the
+     * authoritative status is the server document, read back through `fetchWorkerPrivileges`, and a
+     * local row claiming SUBMITTED would be a second, disagreeing source of truth.
+     */
+    suspend fun submitWorkerKycApplication(photoPaths: List<String>): Boolean =
+        firebaseService.submitWorkerKycApplication(photoPaths)
+
+    /**
+     * Record the submission locally ONLY after the server accepted it, and notify the worker.
+     *
+     * Split from the write above so the ordering cannot be reversed by a caller: the notice says
+     * "submitted for review", which is only true once `worker_kyc/{uid}` exists. The superseded
+     * version of this took a `userId` and did exactly this local flip WITHOUT the server write,
+     * which reported a submission that no reviewer could ever see.
+     */
+    suspend fun recordWorkerKycSubmitted(userId: String) {
+        db.workerKycDao().updateKycStatus(userId, "SUBMITTED")
+        createNotification(
+            NotificationEntity(
+                id = LocalIds.of("notif_kyc"),
+                userId = userId,
+                type = "VERIFICATION_DECISION",
+                title = "Application submitted",
+                body = "Your identity documents are with the review team.",
+                jobId = "",
+                createdAt = System.currentTimeMillis()
+            )
+        )
+    }
 
     /**
      * R10-P2-06: the worker's real reputation from the server, or null when they have none.

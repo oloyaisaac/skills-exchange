@@ -232,11 +232,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     // Africa's Talking OTP authentication state
     private val africaService = AfricaTalkingService()
-    val otpSendState = MutableStateFlow<OtpResponse?>(null)
-    val otpVerifyState = MutableStateFlow<VerificationResponse?>(null)
     var africaStoredRequestId: String? = null
-    var africaPhoneError: String? = null
-    var africaOtpError: String? = null
+    private var phoneNumberFromUi by mutableStateOf("")
 
     val selectedProvider = MutableStateFlow<ServiceProviderEntity?>(null)
     val selectedJob = MutableStateFlow<JobPostEntity?>(null)
@@ -671,54 +668,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
         setUserRoleMode(newMode)
     }
-
-    // ============================================================
-    // AFRICA'S TALKING OTP AUTHENTICATION FLOW
-    // ============================================================
-
-    /** Send OTP via Africa's Talking */
-    fun loginWithPhone(phoneNumber: String) {
-        viewModelScope.launch {
-            otpSendState.value = null
-            africaPhoneError = null
-            val result = africaService.sendOtp(phoneNumber)
-            when (val r = result) {
-                is OtpResponse.Success -> {
-                    otpSendState.value = r
-                    africaStoredRequestId = r.requestId
-                    africaPhoneError = null
-                }
-                is OtpResponse.Error -> {
-                    africaPhoneError = r.message
-                }
-            }
-        }
-    }
-
-    /** Verify OTP and complete login */
-    fun verifyOtpAndLogin(otpCode: String) {
-        viewModelScope.launch {
-            otpVerifyState.value = null
-            africaOtpError = null
-            val result = africaService.verifyOtp(phoneNumberFromUi, otpCode, africaStoredRequestId)
-            when (val v = result) {
-                is VerificationResponse.Valid -> {
-                    otpVerifyState.value = v
-                    loginUser(v.userId ?: africaStoredRequestId ?: africaPhoneError ?: "", phoneNumberFromUi)
-                }
-                is VerificationResponse.Error -> {
-                    africaOtpError = v.message
-                }
-            }
-        }
-    }
-
-    /** Complete login with phone-backed identity */
-    private var phoneNumberFromUi by mutableStateOf("")
-    fun updatePhoneNumberFromUi(phone: String) {
-        phoneNumberFromUi = phone
-    }
-
 
     val providers: StateFlow<List<ServiceProviderEntity>> = combine(
         repository.providers,
@@ -2726,58 +2675,59 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    // --- MODULE 1: ESCROW STATE MACHINE TRANSITIONS ---
-    fun transitionJobState(jobId: String, newStatus: String, newEscrowStatus: String) {
-        viewModelScope.launch {
-            val jobPost = repository.jobs.first().find { it.id == jobId } ?: return@launch
-            val updated = jobPost.copy(
-                status = newStatus,
-                escrowStatus = newEscrowStatus
-            )
-            repository.insertJob(updated)
-            // AUDIT-R20: a rejected mirror means the server did not accept this transition. The
-            // local row is kept (it is what the UI reads) but the divergence is surfaced instead of
-            // disappearing into a debug log -- previously the board showed one state while the
-            // server held another, with nothing to reconcile them.
-            if (!repository.syncJobWithRetry(updated)) {
-                // True again: the failure queued an ACTION_SYNC_JOB the drain will execute.
-                quickRequestError.value =
-                    "Saved on this device, but the server did not accept this status change. " +
-                        "It will be retried; pull to refresh if the job looks out of date."
-            }
-        }
-    }
-
     // --- MODULE 2: KYC IDENTITY & GATED CAPABILITIES ---
-    fun isWorkerKycApproved(provider: ServiceProviderEntity?): Boolean {
-        if (provider == null) return false
-        return provider.kycStatus == "APPROVED"
+    /**
+     * REG-002: submit identity documents for admin review — the write that was missing.
+     *
+     * [photoPaths] are Storage paths under `users/{uid}/guarantors/`, which is the prefix the
+     * creation rule checks. The state is reported from the server's answer, never assumed: a
+     * submission the rules refused, or that the network dropped, must not tell the worker they are
+     * under review.
+     */
+    val kycSubmissionState = MutableStateFlow<KycSubmissionUiState>(KycSubmissionUiState.Idle)
+
+    fun submitKycDocuments(photoUris: List<android.net.Uri>) {
+        if (kycSubmissionState.value is KycSubmissionUiState.Submitting) return
+        viewModelScope.launch {
+            val uid = currentAuthenticatedUid()
+            if (uid == null) {
+                kycSubmissionState.value =
+                    KycSubmissionUiState.Failed("Sign in first — documents are filed against your account.")
+                return@launch
+            }
+            if (photoUris.isEmpty()) {
+                kycSubmissionState.value =
+                    KycSubmissionUiState.Failed("Attach at least one photo of your ID before submitting.")
+                return@launch
+            }
+            kycSubmissionState.value = KycSubmissionUiState.Submitting
+            // Upload first, submit second: a path only exists once the bytes are stored, and the
+            // document must never name a path that has nothing behind it. A failed upload aborts
+            // with nothing filed, rather than filing a partial application the reviewer cannot read.
+            val paths = photoUris.map { uri ->
+                firebaseService.uploadKycVerificationPhoto(uri)
+                    ?: run {
+                        kycSubmissionState.value = KycSubmissionUiState.Failed(
+                            "A document could not be uploaded. Nothing was submitted — try again."
+                        )
+                        return@launch
+                    }
+            }
+            val written = repository.submitWorkerKycApplication(paths)
+            if (!written) {
+                kycSubmissionState.value = KycSubmissionUiState.Failed(
+                    "Your documents were not submitted. Check your connection and try again — nothing was filed."
+                )
+                return@launch
+            }
+            // Only now is "submitted for review" true.
+            repository.recordWorkerKycSubmitted(uid)
+            kycSubmissionState.value = KycSubmissionUiState.Submitted
+        }
     }
 
-    fun submitWorkerKycVerification(
-        providerId: String,
-        nationalId: String,
-        idDocUrl: String,
-        selfieUrl: String
-    ) {
-        viewModelScope.launch {
-            val provider = providers.value.find { it.id == providerId } ?: return@launch
-            val updated = provider.copy(
-                nationalIdNumber = nationalId,
-                idDocumentUrl = idDocUrl,
-                selfieVerificationUrl = selfieUrl,
-                kycStatus = "PENDING_REVIEW"
-            )
-            repository.insertProvider(updated)
-            // F-24.1: the result is checked, not swallowed. The message it would set cannot be
-            // seen from here -- `quickRequestError` is only rendered by the quick-request sheet,
-            // and this method has no UI caller at all (the real KYC path is the `worker_kyc`
-            // document written by FirebaseService). So the check reports the outcome to whoever
-            // wires this up rather than pretending a banner would appear.
-            check(firebaseService.syncProviderToFirestore(updated)) {
-                "provider KYC mirror was rejected by the server"
-            }
-        }
+    fun resetKycSubmissionState() {
+        kycSubmissionState.value = KycSubmissionUiState.Idle
     }
 
     // --- MODULE 3: MOBILE MONEY (MOMO) PAYMENT ENGINE ---
@@ -3663,11 +3613,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         disputeSubmissionState.value = DisputeSubmissionState.Idle
     }
 
-    fun getUserDisputes(): Flow<List<DisputeEntity>> {
-        // C2-2 Fix #3 (F7): the caller's own disputes are keyed by the authenticated uid.
-        val userId = currentAuthenticatedUid() ?: return flowOf(emptyList())
-        return repository.getDisputesForUser(userId)
-    }
 
     // ==================== AUTH-001: Phone Authentication Methods ====================
 
@@ -3905,6 +3850,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /** REVIEW-MOD: clear a review-report outcome once the user has read it. */
+    fun resetReviewReportState() {
+        reviewReportState.value = ReviewReportUiState.Idle
+    }
+
     /** REVIEW-MOD: decide a review report. The server refuses this for anyone who is not an admin. */
     fun decideReviewModeration(reportId: String, outcome: String, rationale: String) {
         if (reviewModerationState.value is ReviewModerationUiState.Deciding) return
@@ -4118,6 +4068,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /**
+     * REG-006: the written reviews a given worker has received, for the detail sheet.
+     *
+     * The same shape as `getEndorsementsForProvider` beside it: the composable keys the collection on
+     * the selected provider id, so a provider change re-subscribes instead of leaking the previous
+     * worker's reviews onto the next one's sheet.
+     */
     fun getUserRatings(userId: String): Flow<List<com.example.data.db.RatingEntity>> {
         return repository.getRatingsForUser(userId)
     }
@@ -4376,6 +4333,15 @@ sealed interface ReviewReportUiState {
     data object Filing : ReviewReportUiState
     data class Filed(val message: String) : ReviewReportUiState
     data class Failed(val message: String) : ReviewReportUiState
+}
+
+/** REG-002: where an identity submission has got to. */
+sealed interface KycSubmissionUiState {
+    data object Idle : KycSubmissionUiState
+    data object Submitting : KycSubmissionUiState
+    /** The server accepted the write; the documents are in the admin queue. */
+    data object Submitted : KycSubmissionUiState
+    data class Failed(val message: String) : KycSubmissionUiState
 }
 
 sealed interface ReviewModerationUiState {

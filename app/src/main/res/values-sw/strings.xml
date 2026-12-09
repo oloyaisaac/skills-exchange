@@ -189,4 +189,37 @@
     <string name="opportunity_link_dismiss">Ondoa</string>
     <string name="cancel_job_dialog_title">Kughairi Kazi</string>
     <string name="cancel_job_dialog_ok">Sawa</string>
+    <!-- REG-002: the identity-document submission control. -->
+    <string name="kyc_submit_documents">Wasilisha picha za kitambulisho kwa ukaguzi</string>
+    <string name="kyc_submitting_documents">Inawasilisha…</string>
+    <string name="kyc_submission_ok">Picha zako ziko kwa timu ya ukaguzi.</string>
+    <string name="kyc_submission_label_ok">Imewasilishwa</string>
+    <string name="kyc_submission_label_failed">Haijawasilishwa</string>
+    <string name="kyc_submission_dismiss">Funga</string>
+    <!-- REG-006: a worker's written reviews. -->
+    <string name="reviews_section_title">MAONI</string>
+    <string name="reviews_none_yet">Bado hakuna maoni yaliyoandikwa.</string>
+    <string name="reviews_count">Maoni %1$d</string>
+    <string name="reviews_count_plural">Maoni %1$d</string>
+    <string name="reviews_unrated">Amepimwa, hakuna maoni yaliyoandikwa</string>
+    <string name="reviews_from_client">Mteja</string>
+    <string name="reviews_from_worker">Mfanyakazi</string>
+    <!-- REG-007: the browse filter sheet. -->
+    <string name="filter_sheet_title">VICHUJIO</string>
+    <string name="filter_rate_title">KIPIMO CHA BEI</string>
+    <string name="filter_rate_label">Hadi %1$s</string>
+    <string name="filter_rate_any">Bei yoyote</string>
+    <string name="filter_rate_hint">Watoa huduma wanaotoza zaidi ya kiasi hiki wanafichwa.</string>
+    <string name="filter_done">Onyesha matokeo</string>
+    <string name="filter_clear_rate">Ondoa kikomo cha bei</string>
+    <string name="filter_dismiss">Funga</string>
+    <!-- REVIEW-MOD: a review that should not be public. -->
+    <string name="review_report_action">Ripoti maoni haya</string>
+    <string name="review_report_sheet_title">RIPOTI MAONI</string>
+    <string name="review_report_hint">Ripoti zinachunguzwa na mtu. Kuripoti maoni hakuyafichi — msimamizi ndiye anayeamua hilo.</string>
+    <string name="review_report_send">Tuma ripoti</string>
+    <string name="review_report_cancel">Ghairi</string>
+    <string name="review_report_ok">Ripoti imepokelewa</string>
+    <string name="review_report_failed">Ripoti haijatumwa</string>
+    <string name="review_report_dismiss">Funga</string>
 </resources>
