@@ -5712,16 +5712,25 @@ function toPayoutRecord(data: Record<string, unknown>): PayoutRecord {
   };
 }
 
-// Fail-closed until outbound reservation, uncertainty and reconciliation are independently verified.
-// This is deliberately not an environment switch: enabling it requires a reviewed code change.
+// Fail-closed. This is deliberately not an environment switch: enabling it requires a reviewed code
+// change.
 //
-// AUDIT-R39: the missing "outbound reservation" is not a formality. `submitDisbursement` calls the
-// provider (step 4) before it writes any payout record (step 5), so the duplicate gate at step 2
-// reads a collection that two concurrent callers both find empty. Both then pay, and the
-// deterministic `PAYOUT-<jobId>` id means the second write overwrites the first -- one record, two
-// payments, undetectable from the ledger. Setting this to true without moving the reservation
-// ahead of `requestPayout` fails `scripts/check_payout_enablement.mjs` in CI; that is intentional,
-// because the alternative is discovering it from a provider statement.
+// AUDIT-R39 IS FIXED (the code reason this flag was off). `submitDisbursement` used to call the
+// provider before writing any payout record, so two concurrent callers both found the duplicate
+// gate empty, both paid, and the deterministic `PAYOUT-<jobId>` id meant the second write
+// overwrote the first -- one record, two payments, invisible in the ledger. It now claims the
+// payout with `create`-semantics (`reservePayout`) BEFORE the provider is contacted, so a losing
+// concurrent claimant is refused and never pays; claims are released on any path where no money
+// moved, and a timeout keeps its claim as `PAYOUT_UNKNOWN` because it may have. That ordering is
+// pinned by tests and by `scripts/check_payout_enablement.mjs`, which now refuses to see the flag
+// enabled unless a `reservePayout` claim with a handled refusal precedes the provider call.
+//
+// WHAT STILL KEEPS THIS FALSE, and it is not code: GAP-021. No MTN sandbox credential exists in
+// this environment, no payout has ever been executed against any provider, and no Android build
+// has ever run. The code precondition is satisfied; the operational one is not. Flipping this is
+// now a legitimate act for whoever holds the sandbox credentials and can watch the first live
+// payout -- and it remains a reviewed code change precisely because that is the moment someone
+// should be reading this comment.
 const OUTBOUND_PAYOUTS_ENABLED = false;
 // Refund submission has the same unresolved pre-provider reservation and timeout problems.
 const REFUNDS_ENABLED = false;
@@ -5859,6 +5868,48 @@ function buildPayoutDeps(): PayoutDeps {
         const timeout = e?.code === "ECONNABORTED" || /timeout/i.test(e?.message || "");
         return { kind: timeout ? "providerTimeout" : "networkError", error: e?.message || "Provider status unavailable." };
       }
+    },
+    /**
+     * AUDIT-R39: the durable outbound reservation. `create` is the primitive that matters.
+     *
+     * `persistPayout` uses `set()` and therefore cannot be the gate: two concurrent callers would
+     * both overwrite the same document and both proceed. `create()` fails when the document already
+     * exists, and Firestore serialises that decision, so exactly one caller gets `PAYOUT_RESERVED`
+     * written and every other one closes here without the provider ever being contacted.
+     *
+     * A pre-existing document is not always a live claim: a failed attempt is left behind as
+     * `PAYOUT_FAILED`, and that must not block the owner forever. Those are reclaimed with a
+     * compare-and-set on the status field so two reclaimers cannot both win.
+     */
+    async reservePayout(record: PayoutRecord): Promise<"reserved" | "already_reserved"> {
+      const ref = db.collection("payouts").doc(record.payoutId);
+      const clean: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(record)) {
+        if (value !== undefined) clean[key] = value;
+      }
+      try {
+        await ref.create({ ...clean, createdAt: admin.firestore.FieldValue.serverTimestamp() });
+        return "reserved";
+      } catch (e: any) {
+        // ALREADY_EXISTS (gRPC 6) is the expected, safe refusal.
+        if (Number(e?.code) !== 6) throw e;
+      }
+      // The id is taken. Reclaim it only if the previous attempt provably moved no money.
+      return db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        const current = snap.exists ? String((snap.data() as Record<string, unknown>).status ?? "") : "";
+        if (current !== "PAYOUT_FAILED") return "already_reserved" as const;
+        tx.set(
+          ref,
+          { ...clean, createdAt: admin.firestore.FieldValue.serverTimestamp() },
+          { merge: true }
+        );
+        return "reserved" as const;
+      });
+    },
+    async releasePayout(payoutId: string) {
+      // Only ever called on a path where the provider was not contacted or refused outright.
+      await db.collection("payouts").doc(payoutId).delete();
     },
     async persistPayout(record: PayoutRecord) {
       // Firestore rejects `undefined` field values, so optional fields are dropped rather than

@@ -51,8 +51,15 @@ export function reservesBeforeProvider(disbursementSource) {
   const providerAt = disbursementSource.indexOf("deps.requestPayout");
   if (providerAt < 0) return true; // not the function we think; nothing to assert
   const before = disbursementSource.slice(0, providerAt);
-  const reserve = /(deps\.(reservePayout|persistPayout)|runTransaction|\.create\()/.exec(before);
-  return reserve !== null;
+  // AUDIT-R39 is now actually closed, so the check can be exact rather than permissive. It used to
+  // accept `persistPayout`, `runTransaction` or `.create(` in the preamble as proof of a
+  // reservation. `persistPayout` writes with `set()`, which is an overwrite and therefore not a
+  // reservation at all -- accepting it would have blessed the very bug this guard exists for. The
+  // only shape that closes the hole is a `create`-semantics claim through `reservePayout`, and the
+  // refusal of a losing claim must be handled rather than ignored.
+  const reserved = /deps\.reservePayout\s*\(/.test(before);
+  const refusesLoser = /already_reserved/.test(before);
+  return reserved && refusesLoser;
 }
 
 export function check(rootDir) {
@@ -119,12 +126,30 @@ function runSelfTest() {
   fs.writeFileSync(index, `const ${FLAG} = true;`);
   unreachable("enabled + no reservation", check(tmp).length, 1);
 
-  // 3. Enabled with a reservation before the provider call must pass.
+  // 3. Enabled with a real reservation before the provider call must pass.
   fs.writeFileSync(
     disb,
-    `const r = await deps.reservePayout(order.payoutId);\nconst x = await deps.requestPayout(...);`
+    `const claim = await deps.reservePayout(order.payoutId);\n` +
+      `if (claim === "already_reserved") return;\n` +
+      `const x = await deps.requestPayout(...);`
   );
   unreachable("enabled + reservation", check(tmp), []);
+
+  // 3a. A reservation whose losing claimant is ignored does not close the hole: two callers would
+  //     both go on to pay. The guard must reject a claim that is made and then not acted on.
+  fs.writeFileSync(
+    disb,
+    `const claim = await deps.reservePayout(order.payoutId);\nconst x = await deps.requestPayout(...);`
+  );
+  unreachable("enabled + reservation with no refusal branch", check(tmp).length, 1);
+
+  // 3b. `persistPayout` is `set()`-semantics -- an overwrite, not a claim. It used to satisfy this
+  //     guard and that was wrong: it is the exact shape of the two-payments-one-record bug.
+  fs.writeFileSync(
+    disb,
+    `await deps.persistPayout(record);\nconst x = await deps.requestPayout(...);`
+  );
+  unreachable("enabled + overwrite masquerading as a reservation", check(tmp).length, 1);
 
   // 4. A reservation AFTER the provider call is the bug, not the fix.
   fs.writeFileSync(

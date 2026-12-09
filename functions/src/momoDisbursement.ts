@@ -33,6 +33,16 @@ export const PAYOUT_CURRENCY = "UGX";
 export const PAYOUT_SANDBOX_HOST = "sandbox.momodeveloper.mtn.com";
 
 export type PayoutStatus =
+  /**
+   * AUDIT-R39: a claim on the payout id, written BEFORE the provider is asked to move money.
+   *
+   * Not final and not a payment. It exists so that a concurrent caller is refused (see
+   * `reservePayout`) and so that a crash between reserving and paying leaves evidence of an
+   * attempted payout rather than silence. A record in this state has had NO money move.
+   */
+  | "PAYOUT_RESERVED"
+  /** Reserved, then the provider call timed out: money may or may not have moved. Never deleted. */
+  | "PAYOUT_UNKNOWN"
   | "PAYOUT_PENDING"
   | "PAYOUT_SUCCESSFUL"
   | "PAYOUT_FAILED"
@@ -171,6 +181,25 @@ export interface PayoutDeps {
     token: string,
     providerReferenceId: string
   ) => Promise<ProviderPayoutStatusResult>;
+  /**
+   * AUDIT-R39: claim the payout BEFORE the provider is asked to move money.
+   *
+   * `create`-semantics, not `set`: the first caller to reach this wins and every later caller is
+   * refused, which is the whole point. `persistPayout` cannot serve as the reservation because it
+   * writes with `set()` -- an overwrite -- so two concurrent claimants would both "succeed" and
+   * write one record between them.
+   *
+   * Returns the outcome rather than throwing, so the provider-free refusal path is ordinary
+   * control flow and can be asserted in a test without catching.
+   */
+  reservePayout: (record: PayoutRecord) => Promise<"reserved" | "already_reserved">;
+  /**
+   * Drop a reservation that provably moved no money, so a later attempt may proceed.
+   *
+   * Only ever called on a path where the provider was never contacted, or answered with a definite
+   * refusal. It does NOT apply to a timeout: see `PAYOUT_UNKNOWN`.
+   */
+  releasePayout: (payoutId: string) => Promise<void>;
   /** Persist a payout to the global `payouts` map. */
   persistPayout: (record: PayoutRecord) => Promise<void>;
   /** Update a stored payout with new fields (used to apply provider-verified
@@ -356,33 +385,72 @@ export async function submitDisbursement(
     ...extra,
   });
 
-  // 4. Issue the payout request to the MTN Disbursement API.
+  // 4. RESERVE, then pay. The order of these two statements is the whole safety property.
   //
-  // AUDIT-R39: THE PROVIDER IS ASKED BEFORE ANYTHING IS WRITTEN. Steps 2-4 are read, validate,
-  // pay; the first `persistPayout` happens only in step 5, after the money has been requested. Two
-  // concurrent `releaseEscrowToWorker` calls for one job therefore both find no payout at step 2,
-  // both pass the gate, and both pay. `payoutRef` is `PAYOUT-<jobId>` -- deterministic -- so the
-  // second `persistPayout` OVERWRITES the first. The books then show one payout for two payments,
-  // and nothing in them can reveal the second.
+  // AUDIT-R39, closed. This used to call `requestPayout` here and write the payout only afterwards,
+  // so two concurrent `releaseEscrowToWorker` calls both read "no payout exists" at step 2, both
+  // passed the gate, and both moved money. The record id is deterministic (`PAYOUT-<jobId>`) and
+  // `persistPayout` writes with `set()`, so the second write overwrote the first: one payout in the
+  // books for two payments out of the account, and nothing in the ledger could reveal it.
   //
-  // This is why `OUTBOUND_PAYOUTS_ENABLED` is false and is not an environment switch. The flag's
-  // comment names the missing piece ("outbound reservation"); this comment is the concrete
-  // consequence. Closing it means committing the payout record -- the reservation -- before
-  // `requestPayout`, so the duplicate gate reads a document that already exists and a concurrent
-  // caller is refused. `scripts/check_payout_enablement.mjs` fails CI if the flag is ever flipped
-  // to true while this ordering is unchanged, so enabling payouts requires the fix rather than a
-  // one-character edit.
+  // The reservation is a `create` (see `reservePayout` in the deps): the first claimant wins and
+  // any concurrent caller gets `already_reserved` and is refused here, before the provider is
+  // contacted. Two things follow that are easy to get wrong:
+  //
+  //   * The reservation must carry a NON-FINAL status. If it were written as `PAYOUT_PENDING` a
+  //     crash between reserving and paying would leave a payout that looks approved and pending
+  //     while no money moved, and the reconciliation query would chase a payment that never was.
+  //   * A claim that cannot complete must be RELEASED, not left behind. Every failure path below
+  //     deletes the reservation once no money can have moved. The one exception is a provider
+  //     timeout, where money may or may not have moved -- that reservation is deliberately kept and
+  //     marked `PAYOUT_UNKNOWN`, because deleting it would re-open the duplicate gate over a
+  //     payment that might exist.
+  const reservation = record("PAYOUT_RESERVED", { reason: "reserved before provider call" });
+  const claim = await deps.reservePayout(reservation);
+  if (claim === "already_reserved") {
+    return {
+      ok: false,
+      error: {
+        // The same code the pre-provider gate returns for a live payout: from the caller's side a
+        // claim made by a concurrent request and a claim found at the gate are the same situation,
+        // and inventing a second code for it would make clients handle one and miss the other.
+        code: "already_pending",
+        message: "A payout for this job is already reserved or in progress. Nothing was sent.",
+      },
+    };
+  }
+
+  // 5. Issue the payout request to the MTN Disbursement API. Nothing has been paid before this
+  //    line, and no second caller can reach it for the same payout id.
   const rtp = await deps.requestPayout(config, token.token, providerReferenceId, payload);
 
   if ("networkError" in rtp) {
-    await deps.persistPayout(record("PAYOUT_FAILED", {
-      reason: rtp.error ?? "provider_unreachable",
-      providerReferenceId,
-    }));
+    if (rtp.timeout) {
+      // Money may have moved. The reservation is KEPT and marked unknown rather than released:
+      // releasing it would let a retry pay a second time for a payout that may already exist. This
+      // record is the only evidence that an attempt was made, and reconciliation can resolve it.
+      await deps.persistPayout(record("PAYOUT_UNKNOWN", {
+        reason: rtp.error ?? "provider_timeout",
+        providerReferenceId,
+      }));
+    } else {
+      // A definite network refusal before any payload was accepted: no money moved, so the
+      // reservation is dropped and a later attempt may proceed.
+      await deps.releasePayout(order.payoutId);
+      await deps.persistPayout(record("PAYOUT_FAILED", {
+        reason: rtp.error ?? "provider_unreachable",
+        providerReferenceId,
+      }));
+    }
     return {
       ok: false,
       error: rtp.timeout
-        ? { code: "provider_timeout", message: "The payout provider did not respond. Nothing was funded." }
+        ? {
+            code: "provider_timeout",
+            // Deliberately NOT "nothing was funded": on a timeout we do not know, and telling a
+            // resident their money did not move when it may have is the worst answer available.
+            message: "The payout provider did not respond. This payout is under reconciliation — do not assume it succeeded or failed.",
+          }
         : { code: "provider_error", message: rtp.error ?? "Provider rejected the payout request." },
     };
   }
@@ -391,6 +459,8 @@ export async function submitDisbursement(
   //    Never SUCCESSFUL here: the worker money movement is decided by the
   //    provider's pull-status, not by us.
   if (rtp.statusCode !== 202) {
+    // The provider answered and refused. Nothing was funded, so the claim is released.
+    await deps.releasePayout(order.payoutId);
     await deps.persistPayout(record("PAYOUT_FAILED", {
       providerStatusCode: rtp.statusCode,
       reason: `provider returned HTTP ${rtp.statusCode}`,
