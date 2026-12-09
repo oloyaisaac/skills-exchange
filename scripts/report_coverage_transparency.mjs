@@ -99,13 +99,15 @@ export const COVERAGE_DOCS = [
  * `5,379 of 13,175` and the percentage printed beside it, in either Markdown spelling.
  *
  * A document may also write `{INDEX} of {TOTAL}` (either token, in either position) when it does not
- * want to restate a number that changes whenever any compiled file changes. That form is checked just
+ * want to restate a number that changes whenever any compiled file changes, and `({PERCENT} %)` for
+ * the ratio. `{PERCENT}` was added because the first templated documents kept the percentage literal
+ * and the guard caught them -- the same defect one token to the right. That form is checked just
  * as strictly -- a document that stops quoting the split fails the same way -- it simply moves the
  * arithmetic from a human's memory into the report that prints it. Three separate rounds of this
  * audit had to hand-edit five documents because a source file had been added, which is a claim that
  * rots by design: the guard was demanding freshness from prose.
  */
-const LINE_PAIR = /([\d,]+|\{INDEX\})\s+of\s+([\d,]+|\{TOTAL\})\s+compiled lines(?:\s*\((?:\*\*)?([\d.]+)\s*%(?:\*\*)?\))?/g;
+const LINE_PAIR = /([\d,]+|\{INDEX\})\s+of\s+([\d,]+|\{TOTAL\})\s+compiled lines(?:\s*\((?:\*\*)?([\d.]+|\{PERCENT\})\s*%(?:\*\*)?\))?/g;
 
 const asNumber = (text) => Number(String(text).replace(/,/g, ""));
 
@@ -133,7 +135,8 @@ export function auditLineCounts(documents, actual) {
         // one is given, and both tokens must appear together (a half-templated line reads as a fact).
         if (numerator !== "{INDEX}" || denominator !== "{TOTAL}") {
           problems.push(`${name}: quotes ${numerator} of ${denominator} — the placeholder form uses both tokens or neither.`);
-        } else if (quotedPercent !== undefined && Number(quotedPercent).toFixed(1) !== percent.toFixed(1)) {
+        } else if (quotedPercent !== undefined && quotedPercent !== "{PERCENT}" &&
+                   Number(quotedPercent).toFixed(1) !== percent.toFixed(1)) {
           problems.push(
             `${name}: quotes ${quotedPercent} % beside {INDEX} of {TOTAL}, which is ${percent.toFixed(1)} % today — a literal percentage beside a placeholder goes stale exactly like a literal count.`,
           );

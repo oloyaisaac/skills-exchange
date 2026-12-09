@@ -355,7 +355,7 @@ A. PURE-CORE GATE      line 98.47%   branch 90.49%   function 98.12%   681 tests
 B. CALLABLE SUITE      index.js: line 23.37%  branch 60.40%  function 18.80%   19 tests
 C. EMULATOR            not collected, none claimed
 D. WHOLE CODEBASE      line 67.06%   branch 89.51%  function 76.62%   700 tests, 55 modules
-   lib/index.js is {INDEX} of {TOTAL} compiled lines (36.1 %); A covers the other 13582 (63.9 %)
+   lib/index.js is {INDEX} of {TOTAL} compiled lines ({PERCENT} %); A covers the other 13582 (63.9 %)
 ```
 
 Identical to the pre-change figures. **No threshold changed, no exclusion added.** The pure-core

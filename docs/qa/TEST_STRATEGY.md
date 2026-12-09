@@ -91,7 +91,7 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 | **D** | **Whole codebase** — all suites over `lib/**/*.js` | 1388 | **74.03 %** | 88.94 % | 82.63 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. It measures 75 of the 79 compiled
-modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines (**36.1 %** of the
+modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines (**{PERCENT} %** of the
 artifact), it is loaded only by the callable and emulator suites, and on its own it sits at
 **33.73 % lines**. (A line here is a run of characters ended by `\n` plus any final unterminated run —
 `tsc` writes every compiled file without a trailing newline, so `wc -l` undercounts each module by
@@ -175,9 +175,11 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   (36.1 %) and sits at 33.75 % lines, which is why the whole-codebase figure is 74.07 % against a
-   97.35 % pure-core gate. The 98 handler tests exercise the safety and money callables; of the 51
-   `onCall` exports in `index.ts`, roughly 30 are not executed by any automated test. The pure
+   ({PERCENT} %) and sits at 33.19 % lines, which is why the whole-codebase figure is 74.03 % against a
+   97.66 % pure-core gate. The 98 handler tests and 85 callable tests exercise the safety and money
+   callables; of the 55 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
+   test. (Figures measured 2026-11-24 by running both suites with --experimental-test-coverage; the
+   previous text quoted 33.75 / 74.07 / 97.35 / 51 and had gone stale.) The pure
    decisions behind them are, which is why this is second rather than first.
 3. **No flake evidence for Android or rules suites.** The backend is run three times per PR; the other
    two layers are run once.
