@@ -279,6 +279,28 @@ function referencesIn(text, name) {
  * module's import list or it does not. The usual false-positive sources do not apply -- type-only
  * modules and test fixtures are excluded below, and `index.ts` is the entry point that nothing imports.
  */
+/**
+ * Does this module reach `index.ts` through a chain of imports?
+ *
+ * Iterative with a visited set, because the import graph has cycles (`index.ts` imports a module that
+ * imports something back) and a recursive walk would not terminate on one.
+ */
+function reachesEntryPoint(start, importers) {
+  const entry = join(FUNCTIONS_SRC, "index.ts");
+  const seen = new Set([start]);
+  const queue = [start];
+  while (queue.length > 0) {
+    const file = queue.shift();
+    if (file === entry) return true;
+    for (const importer of importers.get(file) ?? []) {
+      if (seen.has(importer)) continue;
+      seen.add(importer);
+      queue.push(importer);
+    }
+  }
+  return false;
+}
+
 function moduleReachabilityProblems(files) {
   const importers = new Map();
   for (const file of files) {
@@ -292,6 +314,7 @@ function moduleReachabilityProblems(files) {
   }
 
   const problems = [];
+  const reachableButListed = [];
   for (const file of files) {
     const base = relative(FUNCTIONS_SRC, file).split(sep).join("/");
     // The entry point itself is never imported; every callable and trigger starts there.
@@ -299,7 +322,18 @@ function moduleReachabilityProblems(files) {
     // Type-only modules contribute nothing at runtime, so "unreachable" is not a defect.
     if (/\.d\.ts$/.test(base)) continue;
     const own = importers.get(file);
-    if (own && own.size > 0) continue;
+    if (own && own.size > 0) {
+      // Being imported is not the same as being REACHABLE. A module imported only by another orphan is
+      // still dead code -- `disputeWorkflow.ts` was imported by `incidentReporting.ts`, which itself
+      // imported nothing but a chain ending in no callable. So walk the importers up to `index.ts`, the
+      // entry point every callable and trigger starts from, and only call it wired when that walk
+      // arrives. The list is supposed to only ever shrink; CI demanding an entry's removal is what
+      // makes "the number can only go down" true rather than aspirational.
+      if (KNOWN_UNWIRED_MODULES.includes(base) && reachesEntryPoint(file, importers)) {
+        reachableButListed.push(base);
+      }
+      continue;
+    }
     // Known-unwired modules are listed rather than silently skipped, so the set is visible, counts
     // down over time, and a NEW orphan cannot be added without editing this list on purpose.
     if (KNOWN_UNWIRED_MODULES.includes(base)) continue;
@@ -309,42 +343,55 @@ function moduleReachabilityProblems(files) {
         "or -- if it is a known gap -- add it to KNOWN_UNWIRED_MODULES with the reason."
     );
   }
+  if (reachableButListed.length > 0) {
+    problems.push(
+      `${reachableButListed.length} module(s) are on KNOWN_UNWIRED_MODULES but now reach index.ts: ` +
+        `${reachableButListed.join(", ")}. Remove them from the list -- it is a record of what cannot ` +
+        `run, and a wired module left on it makes the gap look larger than it is.`
+    );
+  }
   return problems;
 }
 
 /**
  * Modules that are known to be unreachable today, and the reason each is still here.
  *
- * This list is the honest form of "17 server modules can never run" (REMAINING_TASKS.md, 2026-11-24).
+ * This list is the honest form of "17 server modules can never run" (REMAINING_TASKS.md, 2026-11-24),
+ * since narrowed to the 10 that a corrected resolver still finds unreachable.
  * They are not skipped because they are acceptable; they are skipped because deleting a tested policy
  * module is a product decision and wiring one is a callable design, and neither belongs in an audit
  * pass. What this list guarantees is that the number can only go **down**: removing an entry without
  * wiring the module turns CI red, and adding a new orphan requires naming it here.
  */
 const KNOWN_UNWIRED_MODULES = [
-  "adminRoles.ts",
-  "cancellation.ts",
   "commission.ts",
   "consentLedger.ts",
   "dataRights.ts",
-  "disputeRetention.ts",
-  "disputeWorkflow.ts",
   "enforcement.ts",
   "incidentReporting.ts",
   "jobAgreement.ts",
   "locationPrivacy.ts",
-  "matching/discovery.ts",
-  "matching/eligibility.ts",
   "reconciliation.ts",
   "reviewModeration.ts",
-  "sensitiveAccess.ts",
   "workerDeductedQuote.ts",
 ];
 
 /** Resolve a relative import specifier to an absolute .ts path, trying the extensionless forms. */
 function resolveImport(fromFile, specifier) {
   const target = join(fromFile, "..", specifier);
-  for (const candidate of [target, `${target}.ts`, join(target, "index.ts")]) {
+  // TypeScript source here imports its siblings with a `.js` specifier (required for the ESM output),
+  // so `./disputeWorkflow.js` has to resolve to `disputeWorkflow.ts`. Without this, every such specifier
+  // fell through to `disputeWorkflow.js.ts`, resolved to nothing, and was silently dropped -- so the
+  // scan believed almost nothing imported anything, and the register could never notice that a listed
+  // module had been wired. It reported "passed" the whole time.
+  const withoutJs = target.endsWith(".js") ? target.slice(0, -3) : null;
+  const candidates = [
+    target,
+    ...(withoutJs ? [`${withoutJs}.ts`, withoutJs] : []),
+    `${target}.ts`,
+    join(target, "index.ts"),
+  ];
+  for (const candidate of candidates) {
     if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
   }
   return null;

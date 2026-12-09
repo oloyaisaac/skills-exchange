@@ -332,7 +332,22 @@ Pinned by `NoLocalPrivilegeGrantTest` (source-level, 2 cases): it fails if a loc
 **Lesson for the tracker:** "zero callers" is not the same as "harmless". A dead writer of a privileged
 field should be deleted, not left in place because nothing calls it yet.
 
-## Audit note, 2026-11-24 (second pass) — 17 server modules can never run
+## Audit note, 2026-11-24 (second pass) — 17 server modules could never run; 10 still cannot
+
+> **Update (same day, later):** the scan below was run with a resolver that could not map a `.js`
+> specifier back to its `.ts` source, so every import in this ESM-style codebase resolved to nothing.
+> The headline number happened to be right, but the reachability reasoning was not, and the register
+> could not notice when a listed module was wired. Both are fixed: `resolveImport` handles `.js` ->
+> `.ts`, and the register now fails when an entry becomes reachable from `index.ts` (walked
+> transitively). Re-measuring with the fixed resolver shows **10** modules still unreachable, and
+> **7** that were wired or reachable all along --
+> `adminRoles`, `cancellation`, `disputeRetention`, `disputeWorkflow`, `matching/discovery`,
+> `matching/eligibility`, `sensitiveAccess` -- of which `cancellation` (REM-027) and
+> `disputeWorkflow` (DISPUTE-14) were wired this session and the rest were already imported.
+>
+> One correction that matters: `enforcement.ts` is still unreachable. It is imported by
+> `incidentReporting.ts`, and that module is itself an orphan, so the chain ends nowhere --
+> which is exactly the case the non-transitive version of the check would have got wrong.
 
 `scripts/check_orphaned_exports.mjs` checks a curated register of *helpers* that are exported, tested and
 never called. It cannot see a whole *module* in that position, because the register names functions, not
