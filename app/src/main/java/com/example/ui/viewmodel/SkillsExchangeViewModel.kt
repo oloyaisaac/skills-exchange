@@ -910,6 +910,24 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
 
+    // ---- MATCH-011: opportunity screen ---------------------------------------------------------
+
+    /** The offer on screen, or null when the worker has none. */
+    val opportunity = MutableStateFlow<OpportunityState?>(null)
+
+    /**
+     * The offer's deadline, server-stamped. Kept here rather than inside `opportunity` because the
+     * countdown has to be re-derived as time passes, and a state object holding "seconds remaining"
+     * would go stale between recompositions.
+     */
+    private var opportunityDeadlineMs: Long? = null
+
+    /** True while a response is in flight, so the button cannot be double-tapped into two calls. */
+    val opportunityResponsePending = MutableStateFlow(false)
+
+    /** Why an SMS deep link produced no offer. Null when the last link resolved. */
+    val opportunityLinkMessage = MutableStateFlow<OpportunityLinkMessage?>(null)
+
     /**
      * Resolve an SMS deep link into an opportunity.
      *
