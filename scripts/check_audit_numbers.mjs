@@ -275,6 +275,49 @@ function auditGuardCount(root = ROOT) {
   return problems;
 }
 
+/**
+ * TASKS.md quotes guard counts inside REM rows, and two of them were stale when measured on
+ * 2026-11-24 ("75 guards" against 91, and a class-size figure that disagreed with the register it
+ * cited). A tracker row is a claim like any other, so the same recomputation applies.
+ *
+ * Matches `<n> guards` anywhere in the document. Deliberately not anchored to a REM row: the claim
+ * is whatever a reader sees, and restricting the pattern to a shape only this file produces would
+ * let the next author phrase it differently and escape.
+ */
+function auditTrackerGuardCounts(root = ROOT) {
+  const file = path.join(root, "TASKS.md");
+  if (!fs.existsSync(file)) return [];
+  const doc = fs.readFileSync(file, "utf8");
+  const actual = countGuards(root);
+  const problems = [];
+
+  // TASKS.md is part tracker and part HISTORY. A retrospective block ("R14 — COMPLETE ... Evidence: CI
+  // 8/8 on 424ce6b ... 16 guards") states what was true at a named commit, and rewriting those numbers
+  // to today's would falsify a record of what a past run proved -- the opposite of this guard's purpose.
+  //
+  // The distinction used here is "does the sentence bind the count to a commit": a line is treated as
+  // historical when the surrounding paragraph names one. Measured, not assumed: the first version of
+  // this check reported three problems and only ONE was a defect ("91 guards" == 95 today, a live row);
+  // the other two were history, and a guard that cannot tell them apart is worse than no guard because
+  // it demands the record be corrupted.
+  const COMMIT = /\b[0-9a-f]{7,40}\b/;
+  const lines = doc.split("\n");
+  for (const match of doc.matchAll(/(\d+)\s+guards\b/g)) {
+    const lineIndex = doc.slice(0, match.index).split("\n").length - 1;
+    // A paragraph is the run of non-blank lines around this one.
+    let start = lineIndex;
+    while (start > 0 && lines[start - 1].trim() !== "") start -= 1;
+    let end = lineIndex;
+    while (end < lines.length - 1 && lines[end + 1].trim() !== "") end += 1;
+    const paragraph = lines.slice(start, end + 1).join("\n");
+    if (COMMIT.test(paragraph) || /\bCOMPLETE\b/.test(paragraph)) continue;
+    if (Number(match[1]) !== actual) {
+      problems.push(`TASKS.md:${lineIndex + 1} says ${match[1]} guards; scripts/ holds ${actual}`);
+    }
+  }
+  return problems;
+}
+
 function audit(root = ROOT) {
   const doc = fs.readFileSync(path.join(root, DOC), "utf8");
   const rows = doc.split("\n").filter((line) => line.startsWith("| 12 |"));
@@ -311,6 +354,7 @@ function audit(root = ROOT) {
     }
   }
   problems.push(...auditGuardCount(root));
+  problems.push(...auditTrackerGuardCounts(root));
   problems.push(...auditRulesTestCount(root));
   problems.push(...auditRequirementIds(root));
   return problems;
