@@ -34,6 +34,7 @@ import com.example.data.db.ServiceProviderEntity
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.data.remote.DeletionStep
+import com.example.data.remote.FirebaseService
 import com.example.ui.viewmodel.ReportUiState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.ui.viewmodel.IncidentUiState
@@ -265,6 +266,9 @@ fun MainScreen(
     val adminSosLoading by viewModel.adminSosLoading.collectAsStateWithLifecycle()
     val adminSosError by viewModel.adminSosError.collectAsStateWithLifecycle()
     // R10-P2-02: the reporter's own outcome, and the safety desk's rows / metrics / last decision.
+    // R10-P2-06: real reputation per worker, read from `worker_stats`. The cards used to show
+    // `provider.rating`, which is seed catalogue data.
+    val workerStats by viewModel.workerStats.collectAsStateWithLifecycle()
     val reportState by viewModel.reportState.collectAsStateWithLifecycle()
     val adminReportsQueue by viewModel.adminReportsQueue.collectAsStateWithLifecycle()
     val adminSafetyMetrics by viewModel.adminSafetyMetrics.collectAsStateWithLifecycle()
@@ -589,7 +593,9 @@ fun MainScreen(
                                         onViewProfile = { viewModel.selectProvider(it) },
                                         onQuickRequest = { viewModel.selectProvider(it) },
                                         isAuthenticated = isAuthenticated,
-                                        onTriggerAuth = { viewModel.triggerAuthFlow(it) }
+                                        onTriggerAuth = { viewModel.triggerAuthFlow(it) },
+                                        workerStats = workerStats,
+                                        onLoadWorkerStats = { viewModel.loadWorkerStats(it) }
                                     )
                                 }
                             }
@@ -657,6 +663,8 @@ fun MainScreen(
                                 onQuickRequest = { viewModel.selectProvider(it) },
                                 isAuthenticated = isAuthenticated,
                                 onTriggerAuth = { viewModel.triggerAuthFlow(it) },
+                                workerStats = workerStats,
+                                onLoadWorkerStats = { viewModel.loadWorkerStats(it) },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -1336,6 +1344,10 @@ fun ProviderListContent(
     onQuickRequest: (ServiceProviderEntity) -> Unit,
     isAuthenticated: Boolean = false,
     onTriggerAuth: (String) -> Unit = {},
+    /** Real reputation per worker uid, from `worker_stats`; absent = not loaded, null = no reviews. */
+    workerStats: Map<String, FirebaseService.WorkerStats?> = emptyMap(),
+    /** Asked once per card; the caller decides whether it is already loaded. */
+    onLoadWorkerStats: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -1388,12 +1400,17 @@ fun ProviderListContent(
                 contentPadding = PaddingValues(bottom = 90.dp)
             ) {
                 items(providers, key = { it.id }) { provider ->
+                    // Request the real aggregate when the card appears. Doing it here rather than at
+                    // feed load keeps the read to what the user actually scrolled to, and the view
+                    // model deduplicates so a scroll back does not re-read.
+                    LaunchedEffect(provider.id) { onLoadWorkerStats(provider.id) }
                     ProviderCard(
                         provider = provider,
                         onViewProfile = { onViewProfile(provider) },
                         onQuickRequest = { onQuickRequest(provider) },
                         isAuthenticated = isAuthenticated,
-                        onTriggerAuth = onTriggerAuth
+                        onTriggerAuth = onTriggerAuth,
+                        workerStats = workerStats[provider.id]
                     )
                 }
             }

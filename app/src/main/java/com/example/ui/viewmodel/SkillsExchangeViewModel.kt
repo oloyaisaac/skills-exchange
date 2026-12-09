@@ -4035,6 +4035,25 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
 
 
+    /**
+     * R10-P2-06: the reputation shown on a provider card, loaded from the server.
+     *
+     * Kept in a map keyed by uid rather than on the provider row: the row is seed catalogue data and
+     * the aggregate is server-owned, so mixing them in one object is how the seeded 4.9 came to be
+     * displayed as a review average in the first place. Absent from the map means "not loaded yet",
+     * and a null value means "loaded, no reviews" -- the card must distinguish them.
+     */
+    val workerStats = MutableStateFlow<Map<String, FirebaseService.WorkerStats?>>(emptyMap())
+
+    /** Fetch one worker's reputation. Safe to call per visible card; the map deduplicates display. */
+    fun loadWorkerStats(userId: String) {
+        if (userId.isBlank() || workerStats.value.containsKey(userId)) return
+        viewModelScope.launch {
+            val stats = repository.fetchWorkerStats(userId)
+            workerStats.value = workerStats.value + (userId to stats)
+        }
+    }
+
     fun getUserRatings(userId: String): Flow<List<com.example.data.db.RatingEntity>> {
         return repository.getRatingsForUser(userId)
     }

@@ -2787,6 +2787,15 @@ class SkillsExchangeRepository(
 
     suspend fun getAverageRatingForUser(userId: String): Double = db.ratingDao().getAverageRatingForUser(userId) ?: 0.0
 
+    /**
+     * R10-P2-06: the worker's real reputation from the server, or null when they have none.
+     *
+     * The provider cards display `provider.rating`, which is seed catalogue data. This is the number
+     * that should be shown instead, and null means "no reviews yet" rather than zero stars.
+     */
+    suspend fun fetchWorkerStats(userId: String): FirebaseService.WorkerStats? =
+        firebaseService.fetchWorkerStats(userId)
+
     suspend fun submitRating(rating: RatingEntity) {
         db.ratingDao().insertRating(rating)
     }
