@@ -57,26 +57,30 @@ class NoLocalPrivilegeGrantTest {
             live.none { it.contains("userProfileDao().updateWorkerKycStatus") }
         )
 
-        // Activation: exactly one writer, and it must be gated. `activateWorker` is legitimately
-        // reachable from the UI, so it is allowed to flip the local flag -- but only after refusing a
-        // worker whose KYC status is not APPROVED. The gate is the whole security property: that value
-        // is written by the server, so the worker cannot self-serve through it. If the gate is ever
-        // removed, activation becomes one tap on the device.
+        // Activation: ZERO writers, since the pass that removed `activateWorker`.
+        //
+        // This assertion used to require exactly one gated writer, and its own comment said so: a
+        // local flip was tolerated as long as it refused a worker whose KYC was not APPROVED. That
+        // was the wrong shape. The gate read LOCAL KYC and training rows, so the security property
+        // depended on two Room tables being honest -- and the grant it produced was local-only: the
+        // rules refuse the same fields on `users/{uid}`, so a worker who passed the gate saw an
+        // "Activated" dashboard over an account the server still treated as unprivileged. Every
+        // privileged action after that is refused, and nothing on screen says why.
+        //
+        // The real grant is `setWorkerActivationStatus`, an admin callable, read back through
+        // `fetchWorkerPrivileges`. There is no correct client-side writer, gated or otherwise.
         val writerLines = live.filter { it.contains("userProfileDao().updateWorkerActivation(") }
         assertEquals(
-            "expected exactly one activation writer, found ${writerLines.size}: $writerLines",
-            1,
+            "no repository code may write an activation grant locally, found ${writerLines.size}: " +
+                "$writerLines. Activation is granted by setWorkerActivationStatus and read back with " +
+                "fetchWorkerPrivileges; a local writer produces an \"Activated\" screen over an " +
+                "account the server has not activated.",
+            0,
             writerLines.size
         )
         assertTrue(
-            "the activation writer must pass `true` -- a `false` write would be a revocation path " +
-                "that no screen offers and no test covers",
-            writerLines.single().contains("updateWorkerActivation(userId, true)")
-        )
-        assertTrue(
-            "activateWorker must refuse a worker whose server-approved KYC status is not APPROVED. " +
-                "Without this check the local flag is a self-service upgrade.",
-            source.contains("if (userProfile.workerKycStatus != \"APPROVED\")")
+            "activateWorker must stay deleted: any caller would be a local privilege grant.",
+            source.indexOf("suspend fun activateWorker(") < 0
         )
     }
 

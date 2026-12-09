@@ -909,7 +909,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun matchingStateFor(jobId: String): CustomerMatchingState? = matchingStates.value[jobId]
 
     // ---- MATCH-011: opportunity screen ---------------------------------------------------------
 
@@ -929,12 +928,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** Why an SMS deep link produced no offer. Null when the last link resolved. */
     val opportunityLinkMessage = MutableStateFlow<OpportunityLinkMessage?>(null)
 
-    /**
-     * Load the opportunity for a job, from the attempt document the push named.
-     *
-     * Returns quietly when there is no offer: an absent opportunity is a normal state (the worker has
-     * not been contacted, or already answered), not an error to show.
-     */
     /**
      * Resolve an SMS deep link into an opportunity.
      *
@@ -1392,18 +1385,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun hireProviderForSelectedJob(jobId: String, provider: ServiceProviderEntity) {
-        viewModelScope.launch {
-            // C2-2 authorization: accepting a worker sets the job status, so the repository gates it
-            // on the caller being the job owner and now returns whether it was allowed. Do not refresh
-            // `selectedJob` on rejection -- there is nothing to show, since nothing changed.
-            val hired = repository.hireProviderForJob(jobId, provider.id, provider.name)
-            if (!hired) return@launch
-            // Refresh current selected job
-            val updatedJob = repository.jobs.first().find { it.id == jobId }
-            selectedJob.value = updatedJob
-        }
-    }
 
     /**
      * TASK-005 wiring: the last job-status transition that was REJECTED, so the pipeline can
@@ -1988,9 +1969,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /** Called by OnboardingScreen to mark onboarding as completed after successful auth. */
-    fun setIsOnboardingCompleted(completed: Boolean) {
-        isOnboardingCompleted.value = completed
-    }
 
     fun closeAuthModal() {
         isAuthModalOpen.value = false
@@ -3310,10 +3288,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun resetArbitrationState() {
-        arbitrationResult.value = null
-        selectedDispute.value = null
-    }
 
     fun setWorkerActivation(userId: String, activate: Boolean, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
@@ -3344,18 +3318,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun activateWorkerWithGate(userId: String, onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
-            when (val result = repository.activateWorker(userId)) {
-                is SkillsExchangeRepository.ActivationResult.Success -> {
-                    onResult(true, "Worker activated successfully")
-                }
-                is SkillsExchangeRepository.ActivationResult.Failure -> {
-                    onResult(false, result.reason)
-                }
-            }
-        }
-    }
 
     fun submitRecurringProposal(jobId: String, proposedRate: Double, terms: String) {
         // C2-2 Fix #3 (F7): worker-gated action — identity is the authenticated Firebase UID, and a
@@ -3532,11 +3494,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun enqueueOfflineAction(actionType: String, payloadJson: String) {
-        viewModelScope.launch {
-            repository.enqueueAction(actionType, payloadJson)
-        }
-    }
 
     /**
      * R13-P2-01: the queue now drains instead of being counted.
@@ -4141,6 +4098,25 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
 
+
+    /**
+     * R10-P2-06: the reputation shown on a provider card, loaded from the server.
+     *
+     * Kept in a map keyed by uid rather than on the provider row: the row is seed catalogue data and
+     * the aggregate is server-owned, so mixing them in one object is how the seeded 4.9 came to be
+     * displayed as a review average in the first place. Absent from the map means "not loaded yet",
+     * and a null value means "loaded, no reviews" -- the card must distinguish them.
+     */
+    val workerStats = MutableStateFlow<Map<String, FirebaseService.WorkerStats?>>(emptyMap())
+
+    /** Fetch one worker's reputation. Safe to call per visible card; the map deduplicates display. */
+    fun loadWorkerStats(userId: String) {
+        if (userId.isBlank() || workerStats.value.containsKey(userId)) return
+        viewModelScope.launch {
+            val stats = repository.fetchWorkerStats(userId)
+            workerStats.value = workerStats.value + (userId to stats)
+        }
+    }
 
     fun getUserRatings(userId: String): Flow<List<com.example.data.db.RatingEntity>> {
         return repository.getRatingsForUser(userId)

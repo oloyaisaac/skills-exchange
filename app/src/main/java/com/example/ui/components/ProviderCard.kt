@@ -16,7 +16,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.db.ServiceProviderEntity
+import com.example.data.remote.FirebaseService
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
 
@@ -28,6 +31,15 @@ fun ProviderCard(
     activeRegion: CurrencyRegion = CurrencyRegion.currentRegion,
     isAuthenticated: Boolean = false,
     onTriggerAuth: (String) -> Unit = {},
+    /**
+     * R10-P2-06: the worker's real reputation from `worker_stats`, or null when they have none.
+     *
+     * Defaulted to null so every existing call site keeps compiling and shows the review count as
+     * unknown rather than falling back to `provider.rating` -- that field is seed catalogue data
+     * (literals such as 4.9 and 5.0 in the demo rows) and used to be displayed as if it were a review
+     * average. A card with no rating is honest; a card showing seed data as a reputation is not.
+     */
+    workerStats: FirebaseService.WorkerStats? = null,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -159,17 +171,33 @@ fun ProviderCard(
                             tint = AmberUrgent,
                             modifier = Modifier.size(12.dp)
                         )
+                        // ONE local copy, so the smart cast does not depend on the compiler proving a
+                        // parameter is stable across a composable call. The rating text is a plain
+                        // string, not a stringResource, because the "no reviews" branch is chosen out
+                        // of a resource by id below.
+                        val stats = workerStats
+                        // One decimal, as the server's average carries. "No reviews yet" is a
+                        // different statement from "0.0" and must read as one.
+                        val ratingText = if (stats != null) {
+                            String.format(java.util.Locale.US, "%.1f", stats.average)
+                        } else {
+                            stringResource(R.string.provider_no_reviews)
+                        }
                         Text(
-                            text = "${provider.rating}",
+                            text = ratingText,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate900
                         )
-                        Text(
-                            text = "(${provider.completedJobsCount})",
-                            fontSize = 10.sp,
-                            color = Slate500
-                        )
+                        if (stats != null) {
+                            Text(
+                                // The count is what makes the average readable: 5.0 from one review is
+                                // not the same claim as 5.0 from forty.
+                                text = "(${stats.count})",
+                                fontSize = 10.sp,
+                                color = Slate500
+                            )
+                        }
                     }
                 }
 

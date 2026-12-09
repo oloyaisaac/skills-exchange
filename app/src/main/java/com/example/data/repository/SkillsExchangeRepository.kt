@@ -1157,47 +1157,6 @@ class SkillsExchangeRepository(
     }
 
     /**
-     * C2-2 job-status authorization: `JobPostDao.assignProvider` also sets `status = 'Accepted'`, so
-     * accepting a worker is a STATUS MUTATION. It previously ran with no identity and no ownership
-     * check, so any caller could accept a worker onto somebody else's job and thereby move its
-     * status. Accepting a worker onto a job is the owner's decision, so this is owner-gated
-     * (fail closed). Returns false when the caller is not the job owner.
-     */
-    suspend fun hireProviderForJob(jobId: String, providerId: String, providerName: String): Boolean {
-        val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-            ?: return false
-        val job = db.jobPostDao().getJobById(jobId) ?: return false
-        if (job.postedByUid == null || job.postedByUid != actorUid) return false
-
-        // F-10.2/F-10.3: pass the worker identity and the CANONICAL status explicitly. A catalogue
-        // row (`prov_1`) is seed data with no account behind it, so the uid stays null when the id is
-        // not itself a uid; the status goes through the vocabulary so the stored value is
-        // `ACCEPTED_FUNDED` rather than the display label `Accepted` that the state machine and the
-        // rules do not recognise.
-        val workerUid = resolveAuthoritativeUid(providerId)
-        db.jobPostDao().assignProvider(
-            jobId = jobId,
-            providerId = providerId,
-            workerUid = workerUid,
-            providerName = providerName,
-            status = JobStatusVocabulary.firestoreValue("Accepted"),
-            escrowStatus = "DEPOSIT_PROMPTED"
-        )
-        db.chatMessageDao().insertMessage(
-            ChatMessageEntity(
-                id = newChatMessageId(),
-                jobId = jobId,
-                senderName = providerName,
-                isFromUser = false,
-                message = "Hi! Thanks for accepting my estimate. I've reviewed your request and will be over shortly.",
-                timestampText = "Just now",
-                isSystemNotification = false
-            )
-        )
-        return true
-    }
-
-    /**
      * C2-2 Fix #5 (audit finding **F5**): chat sender identity.
      *
      * The author is `FirebaseAuth.currentUser.uid` (validated by the shared [resolveAuthoritativeUid]
@@ -1787,27 +1746,6 @@ class SkillsExchangeRepository(
         return db.pendingActionDao().discardFailedAction(actionId) == 1
     }
 
-    /**
-     * STEP 0 (offline queue data-loss fix): one-time snapshot read of the pending queue.
-     * Flush logic must use this instead of collecting the [getPendingActions] Flow, which
-     * never completes and re-fires on every emission while a flush is already running.
-     */
-    suspend fun getPendingActionsSnapshot(): List<PendingActionEntity> {
-        return db.pendingActionDao().getPendingActionsList()
-    }
-
-    suspend fun enqueueAction(actionType: String, payloadJson: String) {
-        val action = PendingActionEntity(
-            // `pending_actions` is drained `ORDER BY createdAt ASC`, not by id, so the id carries no
-            // ordering duty — but the insert is REPLACE, so two actions enqueued in the same
-            // millisecond would otherwise collapse into one and one piece of queued work is lost.
-            id = newLocalId("action"),
-            actionType = actionType,
-            payloadJson = payloadJson
-        )
-        db.pendingActionDao().insertAction(action)
-    }
-
     suspend fun markActionCompleted(actionId: String) {
         db.pendingActionDao().deleteAction(actionId)
     }
@@ -1855,6 +1793,22 @@ class SkillsExchangeRepository(
         )
     }
 
+    /**
+     * STEP 0 (offline queue data-loss fix): read the pending queue without touching it.
+     *
+     * Deliberately separate from the drain. The defect this covers was a "flush" that took a
+     * snapshot, logged the count and deleted nothing -- or worse, deleted items it had not sent. A
+     * read that cannot write is the shape the guarantee needs, and
+     * `PendingActionPreservationStep0Test` asserts that overlapping reads neither drop nor duplicate a
+     * queued action.
+     *
+     * UNCALLED FROM RUNTIME CODE on purpose: the drain reads the DAO directly under its own mutex. The
+     * caller this serves is the test that proves the read is side-effect free.
+     */
+    suspend fun getPendingActionsSnapshot(): List<PendingActionEntity> {
+        return db.pendingActionDao().getPendingActionsList()
+    }
+
     suspend fun completeTraining(userId: String) {
         db.workerTrainingDao().completeTraining(userId)
         db.userProfileDao().updateTrainingStatus(userId, true)
@@ -1869,30 +1823,6 @@ class SkillsExchangeRepository(
                 createdAt = System.currentTimeMillis()
             )
         )
-    }
-
-    sealed class ActivationResult {
-        object Success : ActivationResult()
-        data class Failure(val reason: String) : ActivationResult()
-    }
-
-    suspend fun activateWorker(userId: String): ActivationResult {
-        val userProfile = db.userProfileDao().getUserProfile(userId).first()
-            ?: return ActivationResult.Failure("User not found")
-
-        if (userProfile.workerKycStatus != "APPROVED") {
-            return ActivationResult.Failure("KYC verification must be approved before activation")
-        }
-
-        val training = db.workerTrainingDao().getTrainingForUser(userId).first()
-        val isTrainingCompleted = training?.status == "COMPLETED" && userProfile.trainingCompleted
-
-        if (!isTrainingCompleted) {
-            return ActivationResult.Failure("Worker must complete mandatory training before activation")
-        }
-
-        db.userProfileDao().updateWorkerActivation(userId, true)
-        return ActivationResult.Success
     }
 
     companion object {
@@ -2872,6 +2802,15 @@ class SkillsExchangeRepository(
     }
 
     suspend fun getAverageRatingForUser(userId: String): Double = db.ratingDao().getAverageRatingForUser(userId) ?: 0.0
+
+    /**
+     * R10-P2-06: the worker's real reputation from the server, or null when they have none.
+     *
+     * The provider cards display `provider.rating`, which is seed catalogue data. This is the number
+     * that should be shown instead, and null means "no reviews yet" rather than zero stars.
+     */
+    suspend fun fetchWorkerStats(userId: String): FirebaseService.WorkerStats? =
+        firebaseService.fetchWorkerStats(userId)
 
     suspend fun submitRating(rating: RatingEntity) {
         db.ratingDao().insertRating(rating)

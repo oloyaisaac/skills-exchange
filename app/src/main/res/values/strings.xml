@@ -61,6 +61,7 @@
          drawable bundled in the APK, and recorded the literal "img_after_repair" as an upload, so
          the evidence a resident releases escrow against was a stock picture. Absence is now stated,
          and the control that files proof says what it actually did. -->
+    <string name="provider_no_reviews">No reviews yet</string>
     <string name="proof_before_heading">Before</string>
     <string name="proof_after_heading">After</string>
     <string name="proof_before_missing">No "before" photo was filed for this job.</string>

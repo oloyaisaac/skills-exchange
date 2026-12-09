@@ -45,6 +45,7 @@
     <string name="escrow_releasing">Inatoa kwa seva...</string>
     <string name="escrow_release_failed">Utoaji umeshindikana: %1$s</string>
 
+    <string name="provider_no_reviews">Hakuna maoni bado</string>
     <string name="proof_before_heading">Kabla</string>
     <string name="proof_after_heading">Baada</string>
     <string name="proof_before_missing">Hakuna picha ya "kabla" iliyowasilishwa kwa kazi hii.</string>

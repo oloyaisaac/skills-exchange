@@ -2775,6 +2775,48 @@ class FirebaseService(private val context: Context? = null) {
      * `worker_kyc` document (`isDocOwner`) and any authenticated user to read `providers`, so this
      * needs no rule change and cannot read anyone else's KYC.
      */
+    /**
+     * The worker's real reputation aggregate, or null when there is none.
+     *
+     * `worker_stats/{uid}` is written only by the `submitRating` callable and readable by any signed-in
+     * user, so this is a direct document read rather than a callable. It holds `count`, `sum` and the
+     * derived `average`, which is the number a profile should show.
+     *
+     * Why this exists: every provider card displayed `provider.rating`, which is SEED CATALOGUE DATA --
+     * literals like 4.9 and 5.0 written into the demo providers. Those were shown to users as if they
+     * were review averages. The real aggregate was computed on every rating, stored, and read by
+     * nothing. Null is returned rather than 0 when there is no document, because "no reviews yet" and
+     * "rated zero" are different things to show someone choosing a worker.
+     */
+    suspend fun fetchWorkerStats(userId: String): WorkerStats? {
+        val db = firestore ?: return null
+        if (userId.isBlank()) return null
+        return try {
+            val doc = db.collection("worker_stats").document(userId).get().await()
+            if (!doc.exists()) return null
+            // `getDouble` throws when the stored value is integral (Firestore stores 5.0 from a
+            // whole-number average as a Long), so read the raw value and convert. A type surprise here
+            // must not crash a provider card.
+            val count = when (val c = doc.get("count")) {
+                is Number -> c.toInt()
+                else -> 0
+            }
+            if (count <= 0) return null
+            val average = when (val a = doc.get("average")) {
+                is Number -> a.toDouble()
+                else -> return null
+            }
+            WorkerStats(average = average, count = count)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // Fail to "unknown", never to a fabricated number: a card with no rating is honest, a card
+            // showing seed data as a review average is not.
+            Log.d("FirebaseService", "Fetch worker stats error: ${CrashSafeReporting.message(e)}")
+            null
+        }
+    }
+
     suspend fun fetchWorkerPrivileges(userId: String): WorkerPrivileges {
         // Fail closed when unauthenticated or offline: absence of evidence is not approval.
         val db = firestore ?: return WorkerPrivileges.NONE
@@ -2819,6 +2861,15 @@ class FirebaseService(private val context: Context? = null) {
             val NONE = WorkerPrivileges(kycStatus = "UNVERIFIED", isActivated = false)
         }
     }
+
+    /**
+     * R10-P2-06: the worker's reputation, as the server derived it.
+     *
+     * [average] is 1..5 and [count] is how many ratings it is an average of. Never constructed from
+     * local rows: only `submitRating` writes `worker_stats`, and only that document may be shown as a
+     * review average.
+     */
+    data class WorkerStats(val average: Double, val count: Int)
 
     /**
      * Maps a `users/{uid}` document to a local profile row.

@@ -35,6 +35,7 @@ const APP_SRC = "app/src/main/java";
  * An entry whose function gains a caller must be deleted from this map -- that is checked.
  */
 export const UNCALLED_VM_FUNCTIONS = new Map([
+
   // --- superseded by a live path; dead duplicates that look authoritative -------------------
   [
     "transitionJobState",
@@ -58,13 +59,6 @@ export const UNCALLED_VM_FUNCTIONS = new Map([
       "fields directly."
   ],
   [
-    "activateWorkerWithGate",
-    "Activation is gated server-side by setWorkerActivationStatus; this client-side gate has no caller " +
-      "and must not become an authority on activation."
-  ],
-
-  // --- feature gaps: the absence of a caller IS the missing feature --------------------------
-  [
     "getUserRatings",
     "REAL GAP. Nothing renders a review anywhere in the app, so there is no review row to report or " +
       "display. This is the reason reportReview still has no screen."
@@ -83,32 +77,10 @@ export const UNCALLED_VM_FUNCTIONS = new Map([
     "Phone change has no UI entry point. The backend callable exists; nothing calls it from a screen."
   ],
   [
-    "hireProviderForSelectedJob",
-    "Hiring a selected provider directly has no caller; the quote/accept flow is the live path."
-  ],
-  [
-    "matchingStateFor",
-    "Accessor for per-job matching state; no screen reads it, so the matching state it holds is " +
-      "computed and never shown."
-  ],
-  [
     "setRateRange",
     "The browse feed's rate filter. N3 fixed the permanently-empty feed partly by widening the band, but " +
       "no control exists to change it -- so no user can widen it themselves."
-  ],
-  [
-    "enqueueOfflineAction",
-    "The offline queue's public entry; retries enqueue internally, so nothing user-initiated reaches it."
-  ],
-  [
-    "resetArbitrationState",
-    "State reset with no caller; the arbitration console clears its own state on close."
-  ],
-  [
-    "setIsOnboardingCompleted",
-    "Onboarding completion is written on another path; this setter has no caller."
-  ]
-]);
+  ],]);
 
   // --- a recurring-proposal pair with no UI -----------------------------------------------------
 
