@@ -756,6 +756,24 @@ what static analysis can settle. Two things follow from it that matter more than
   credentials, hardware, or a professional's judgement. The correct next action is not another pass over
   the source.
 
+### 2b. Same race, second money path — and then a rule instead of a third finding
+
+Chasing the payout defect (AUDIT-R39) meant reading the collection path, which was already correct:
+`reserveCollectionTransaction` validates the job *inside* the transaction that claims. Reading the
+refund path next found the same check-then-act shape a second time — `performEscrowRefund` read the
+refunds table, asked MTN, and wrote afterwards — so two concurrent resolutions of one dispute could
+refund a resident twice, with each row looking legitimate. It is claimed with `create()` now
+(AUDIT-R39b/R39c).
+
+Two defects of one shape is where a third is assumed to exist. `check_money_moves_are_claimed.mjs`
+now asserts the property directly: every provider call that can move money must hold a durable claim
+first, with status reads exempt. Three findings and one already-correct path collapsed into one rule.
+
+What that guard does **not** cover is written into it, not left for somebody to assume: it sees one
+function body, and the payout claims and asks in different files, so that pairing stays
+`check_payout_enablement.mjs`'s job. The refund switch had no guard at all until this round — it could
+have been flipped on with nothing watching.
+
 ### 3. The honest summary
 
 The code side is in better shape than the numbers suggest and the product side is in worse shape than
