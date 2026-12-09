@@ -206,6 +206,21 @@ jobs:
       # success. That is why a failing rules run was undiagnosable: the rules log was pushed and then
       # erased by the Android job minutes later. One branch per publisher, which is what "one file
       # per source" was trying to achieve from the wrong layer.
+      # The log is published to a branch AND the failing assertions are written into the run's
+      # summary. The branch is the durable copy, but the publish is a force-push to an orphan commit
+      # that can no-op without failing its step (observed 2026-11-24: step "success", branch unchanged),
+      # so the summary is the copy that is always there when someone opens the run.
+      - name: Emit the failing assertions into the run summary
+        if: failure()
+        run: |
+          {
+            echo "## Handler suite failure"
+            echo '```'
+            grep -E "^not ok|^# (tests|pass|fail)|error:" "$RUNNER_TEMP/handlers.log" 2>/dev/null | head -80 \
+              || echo "handlers.log was not written"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Publish the handler log on failure
         if: failure()
         working-directory: ${{ github.workspace }}

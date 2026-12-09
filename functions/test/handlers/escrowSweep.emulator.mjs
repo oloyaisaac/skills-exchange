@@ -50,9 +50,17 @@ const lib = await import("../lib/index.js");
 void lib;
 
 
-/** The scheduled handler, wrapped so it can be invoked directly. */
+/**
+ * The scheduled handler, wrapped so it can be invoked directly.
+ *
+ * `functionsTest({ projectId })` and not a bare `functionsTest()`: the neighbouring suite passes the
+ * project id, and a bare call leaves the test harness without one to resolve `admin.firestore()`
+ * against -- the first draft here did that and failed in CI with credential errors from a *real*
+ * Google auth path, because with no project it fell through to application default credentials
+ * instead of the emulator.
+ */
 async function runSweep() {
-  const wrapped = functionsTest().wrap(lib.monitorStuckEscrow);
+  const wrapped = functionsTest({ projectId: PROJECT_ID }).wrap(lib.monitorStuckEscrow);
   return wrapped();
 }
 
