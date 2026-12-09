@@ -46,7 +46,7 @@ const DAY = 24 * 60 * 60 * 1000;
  * on which test file `node --test` loaded first -- it passed alone and failed in CI with "The default
  * Firebase app does not exist". Ordering a dependency on file registration order is not a test.
  */
-const lib = await import("../lib/index.js");
+const lib = await import("../../lib/index.js");
 void lib;
 
 
