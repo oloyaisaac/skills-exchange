@@ -774,6 +774,15 @@ export function payoutMessageFor(status: PayoutStatus): string {
       return "The payout is recorded as failed. Its history needs review before retrying.";
     case "NEEDS_RECONCILIATION":
       return "There is a discrepancy between the provider and the backend. Contact support.";
+    case "PAYOUT_RESERVED":
+      // A claim exists but the provider has not been asked yet -- either a request is in flight or
+      // a process died between claiming and paying. Neither is a payment, and saying "unknown" to
+      // someone waiting to be paid is worse than saying what actually happened.
+      return "This payout is reserved but has not been sent yet. If it does not progress, contact support.";
+    case "PAYOUT_UNKNOWN":
+      // The one genuinely uncertain state. The wording must not lean either way: a timeout means
+      // the provider may have paid, and telling a worker it failed could lead to a second payment.
+      return "The provider did not respond, so it is not known whether this payout was made. Do not retry — contact support.";
     default:
       return "Unknown payout status.";
   }

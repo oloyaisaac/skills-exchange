@@ -517,6 +517,20 @@ test("reserve: a successful request keeps the claim and lands on PAYOUT_PENDING"
   assert.equal(calls.persists.at(-1).status, "PAYOUT_PENDING");
 });
 
+test("message: the uncertain states say so, and never claim a payment did or did not happen", () => {
+  // A payout message is what a resident or worker acts on. "Unknown payout status" -- the default
+  // branch -- reached BOTH of these before they had cases, and a person told "unknown" about their
+  // own money retries, which is how a second payment happens.
+  const unknown = payoutMessageFor("PAYOUT_UNKNOWN");
+  assert.match(unknown, /not known whether/i);
+  assert.match(unknown, /do not retry/i);
+  assert.doesNotMatch(unknown, /nothing was funded|has been paid|was successful/i);
+
+  const reserved = payoutMessageFor("PAYOUT_RESERVED");
+  assert.match(reserved, /has not been sent/i);
+  assert.doesNotMatch(reserved, /has been paid|was successful/i);
+});
+
 test("vocabulary: a reservation is not terminal, so a crashed attempt can be retried", () => {
   // If PAYOUT_RESERVED were terminal, a crash between claiming and paying would block the job
   // forever; if PAYOUT_UNKNOWN were terminal, a reconciliation could never resolve it.
