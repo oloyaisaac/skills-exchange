@@ -18,6 +18,41 @@
     <string name="safety_desk_title">Safety desk</string>
     <string name="safety_desk_empty">No report is waiting triage right now.</string>
 
+    <!--
+      INCIDENT-01: the safety incident report, and the account of what the platform did about it.
+      These are the words a person reads immediately after reporting a threat, so they are translated
+      from the start rather than left inline: "we froze their account" and "we queued it" are different
+      promises, and a mistranslated one is worse than none.
+    -->
+    <string name="incident_title">Report a safety incident</string>
+    <string name="incident_subtitle">Use this to tell us someone is unsafe. If anyone is in immediate danger, call the police first.</string>
+    <string name="incident_type_heading">What happened?</string>
+    <string name="incident_type_assault_or_threat">Assault or threat</string>
+    <string name="incident_type_harassment">Harassment</string>
+    <string name="incident_type_theft_or_property_damage">Theft or property damage</string>
+    <string name="incident_type_fraud_or_scam">Fraud or scam</string>
+    <string name="incident_type_unsafe_conditions">Unsafe working conditions</string>
+    <string name="incident_type_discrimination">Discrimination</string>
+    <string name="incident_type_privacy_breach">Privacy breach</string>
+    <string name="incident_type_other">Something else</string>
+    <string name="incident_severity_heading">How serious is it?</string>
+    <string name="incident_severity_low">Low — nobody is at risk right now</string>
+    <string name="incident_severity_medium">Medium — it needs attention soon</string>
+    <string name="incident_severity_high">High — someone may be in danger</string>
+    <string name="incident_severity_critical">Critical — someone is in danger now</string>
+    <string name="incident_narrative_label">What happened? (at least a sentence)</string>
+    <string name="incident_submit">Send to the safety team</string>
+    <string name="incident_sending">Sending…</string>
+    <string name="incident_cancel">Cancel</string>
+    <!-- The consequence, stated before the person commits to it. -->
+    <string name="incident_high_warning">A High report freezes the account you name while it is reviewed. A Critical report also pages the safety officer on duty.</string>
+
+    <!-- The server's own word for what it did, shown verbatim. Never composed on the device. -->
+    <string name="incident_action_none">Your report is recorded and queued for the safety team. No account was frozen.</string>
+    <string name="incident_action_freeze_account">Your report is recorded and the account you named is frozen while it is reviewed. They cannot accept work.</string>
+    <string name="incident_action_freeze_and_page_safety_officer">Your report is recorded, the account you named is frozen, and the safety officer on duty has been paged.</string>
+
+
     <string name="escrow_release_action">Authorize &amp; Release (%1$s)</string>
     <string name="escrow_releasing">Releasing with the server...</string>
     <string name="escrow_release_failed">Release failed: %1$s</string>
@@ -133,6 +168,8 @@
     <string name="sos_desk_title">SAFETY DESK • ACTIVE SOS</string>
     <string name="drawer_dispute_title">Dispute Arbitration</string>
     <string name="drawer_dispute_sub">Review disputes, evidence, and issue resolutions</string>
+    <string name="drawer_incident_title">Report a safety incident</string>
+    <string name="drawer_incident_sub">Tell us someone is unsafe — this reaches the safety team, not just a queue</string>
     <string name="drawer_desk_title">Safety Desk</string>
     <string name="drawer_desk_sub">Triage safety, fraud and abuse reports against their SLA</string>
     <string name="drawer_backup_title">Data Portability &amp; Backup</string>

@@ -36,6 +36,7 @@ import com.example.ui.theme.*
 import com.example.data.remote.DeletionStep
 import com.example.ui.viewmodel.ReportUiState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
+import com.example.ui.viewmodel.IncidentUiState
 import com.example.util.DataBackupHelper
 import com.example.util.LocationHelper
 import com.example.util.NetworkConnectivityObserver
@@ -284,6 +285,45 @@ fun MainScreen(
         },
         onDismissDecisionMessage = { viewModel.clearReportResolutionMessage() },
         onDismiss = { isSafetyDeskOpen = false }
+    )
+
+    // INCIDENT-01: report that someone is unsafe. Kept separate from the report-a-user dialog above,
+    // because the two calls have different consequences on the server: an incident freezes a named
+    // account at intake for a HIGH severity, a report is only queued for an operator.
+    var isIncidentSheetOpen by remember { mutableStateOf(false) }
+    var incidentType by remember { mutableStateOf("") }
+    var incidentSeverity by remember { mutableStateOf("") }
+    var incidentNarrative by remember { mutableStateOf("") }
+    val incidentState by viewModel.incidentState.collectAsStateWithLifecycle()
+    val filedIncident = incidentState as? IncidentUiState.Filed
+
+    SafetyIncidentSheet(
+        isOpen = isIncidentSheetOpen,
+        type = incidentType,
+        severity = incidentSeverity,
+        narrative = incidentNarrative,
+        isSending = incidentState is IncidentUiState.Filing,
+        filedImmediateAction = filedIncident?.immediateAction,
+        filedMessage = filedIncident?.message,
+        errorMessage = (incidentState as? IncidentUiState.Failed)?.message,
+        onTypeChange = { incidentType = it },
+        onSeverityChange = { incidentSeverity = it },
+        onNarrativeChange = { incidentNarrative = it },
+        onSubmit = {
+            viewModel.reportSafetyIncident(
+                type = incidentType,
+                severity = incidentSeverity,
+                narrative = incidentNarrative
+            )
+        },
+        onDismissOutcome = {
+            viewModel.resetIncidentState()
+            isIncidentSheetOpen = false
+            incidentType = ""
+            incidentSeverity = ""
+            incidentNarrative = ""
+        },
+        onDismiss = { isIncidentSheetOpen = false }
     )
 
     // AUDIT-A-ARBITRATE: admin dispute arbitration console.
@@ -1002,6 +1042,7 @@ fun MainScreen(
         onOpenAdminArbitration = { isAdminArbitrationOpen = true },
         // R10-P2-02: the safety desk.
         onOpenSafetyDesk = { isSafetyDeskOpen = true },
+        onOpenSafetyIncident = { isIncidentSheetOpen = true },
         onOpenDataBackup = { isDataBackupOpen = true },
         onOpenPrivacyPolicy = { isPrivacyPolicyOpen = true },
         onOpenDeleteAccount = {

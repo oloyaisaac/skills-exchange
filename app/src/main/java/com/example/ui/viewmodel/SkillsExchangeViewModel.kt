@@ -3915,6 +3915,16 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /**
+     * INCIDENT-01: clear the last safety-report outcome.
+     *
+     * Separate from opening the sheet: the outcome is shown *on* the sheet, so dismissing it closes the
+     * sheet too, and a stale "your report was filed" must not greet the next person to open it.
+     */
+    fun resetIncidentState() {
+        incidentState.value = IncidentUiState.Idle
+    }
+
+    /**
      * REVIEW-MOD: report a review that should not be public.
      *
      * [ReviewReportUiState.Filed] means the report is recorded, not that the review is hidden — those
