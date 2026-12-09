@@ -77,7 +77,9 @@ const SUITES = [
     // A LIST, not one file. `test:handlers` runs `test/handlers/*.emulator.mjs` as well, and a guard
     // that only counts the first file reports a number the suite does not produce -- which is how the
     // escrow-sweep tests were briefly invisible to it.
-    sources: ["functions/test/handlers.emulator.mjs", "functions/test/handlers/escrowSweep.emulator.mjs"],
+    // The glob matters: two files have already been added to this directory while the guard counted a
+    // list that did not include them. `dir/*.emulator.mjs` cannot fall behind that way.
+    sources: ["functions/test/handlers.emulator.mjs", "functions/test/handlers/*.emulator.mjs"],
     testPattern: /^\s*test\(/gm,
     ciPattern: /grep -qx "# pass (\d+)" "\$RUNNER_TEMP\/handlers\.log"/,
   },
@@ -146,10 +148,38 @@ function ciPatternsFor(suite, { executed, total }) {
   }));
 }
 
+/**
+ * Expand one `sources` entry to the files it names.
+ *
+ * A literal path resolves to itself. A `dir/*.ext` entry resolves to every matching file IN the
+ * directory, so adding a test file cannot leave this guard behind. That failure has now happened
+ * twice: once to `escrowSweep.emulator.mjs`, and again to the REM-027 `cancelJob.emulator.mjs` and the
+ * DISPUTE-14 `disputeGate.emulator.mjs`, whose tests ran in CI while the guard counted a suite that did
+ * not include them -- so its "126" and its "106" were both wrong, in opposite directions.
+ */
+function resolveSource(root, entry) {
+  if (!entry.includes("*")) return [entry];
+  const dir = entry.slice(0, entry.lastIndexOf("/"));
+  const pattern = entry.slice(entry.lastIndexOf("/") + 1);
+  const regex = new RegExp("^" + pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
+  const dirPath = join(root, dir);
+  let entries;
+  try {
+    entries = readdirSync(dirPath);
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((file) => regex.test(file))
+    .sort()
+    .map((file) => `${dir}/${file}`);
+}
+
 /** Count test declarations for a suite, whether it is one file or a directory of them. */
 function countTests(suite) {
   if (suite.sources) {
-    return suite.sources.reduce(
+    const files = suite.sources.flatMap((entry) => resolveSource(root, entry));
+    return files.reduce(
       (total, file) => total + (readFileSync(join(root, file), "utf8").match(suite.testPattern) ?? []).length,
       0
     );
@@ -255,7 +285,9 @@ if (live === null) {
     // Same for a multi-file suite: every listed file must be present. A typo in one path would
     // otherwise silently drop its tests from the sum and the pin would look low, not broken.
     if (suite.sources) {
-      const missing = suite.sources.filter((file) => read(file) === "");
+      const missing = suite.sources
+        .flatMap((entry) => resolveSource(root, entry))
+        .filter((file) => read(file) === "");
       if (missing.length > 0) {
         errors.push(`"${suite.name}": listed source(s) not found: ${missing.join(", ")}`);
         continue;
