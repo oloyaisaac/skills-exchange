@@ -59,6 +59,7 @@ const {
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
 const { reservePayoutTransaction } = await import("../lib/payoutReservation.js");
+const { initiatePayout } = await import("../lib/momoDisbursement.js");
 const { confirmationRevision, updateConfirmationIfUnchanged } = await import("../lib/confirmationUpdate.js");
 const { commitSuccessfulConfirmation } = await import("../lib/confirmationSuccess.js");
 
@@ -393,8 +394,7 @@ test("concurrent payout reservations serialize on the job and exactly one wins",
   // the DECISION (loser sees `already_reserved` and stops) against a fake; this proves the ENGINE
   // serialises, which is the part a fake cannot show. Eight claims, one document, one winner.
   await reset();
-  await seedJob({ status: "RELEASED", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", grandTotal: 50000,
-    laborTotal: 45000, materialsSubtotal: 5000, budget: 50000 });
+  await seedPayoutJob();
   const job = (await db.collection("jobs").doc("job_1").get()).data();
   const results = await Promise.all(Array.from({ length: 8 }, (_, i) =>
     reservePayoutTransaction(db, {
@@ -415,8 +415,7 @@ test("a payout claim is refused when the job changed after validation", async ()
   // or reassigned. Paying against the stale snapshot is the bug, so the claim must be refused and
   // nothing written.
   await reset();
-  await seedJob({ status: "RELEASED", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", grandTotal: 50000,
-    laborTotal: 45000, materialsSubtotal: 5000, budget: 50000 });
+  await seedPayoutJob();
   const validated = (await db.collection("jobs").doc("job_1").get()).data();
   await db.collection("jobs").doc("job_1").update({ status: "CANCELLED" });
   const result = await reservePayoutTransaction(db, {
@@ -431,13 +430,163 @@ test("a payout claim is refused when the job changed after validation", async ()
     "a refused claim must not leave a document behind");
 });
 
+/**
+ * END-TO-END, against the real transaction engine.
+ *
+ * The unit tests prove `submitDisbursement`'s DECISIONS over `PayoutDeps` doubled. They cannot prove
+ * that the real `reservePayout` -- the transaction in payoutReservation.ts, reading the real `jobs`
+ * and `payouts` collections -- actually refuses the second of two concurrent callers. That is the
+ * defect's actual shape: everything decided correctly, and two callers both reaching MTN.
+ *
+ * Here every dependency is real except the network. `reservePayout` runs the genuine transaction
+ * against the emulator; if it stopped serialising, `requestPayout` would be called more than once
+ * and this fails.
+ */
+function payoutDeps(overrides = {}) {
+  const calls = { request: 0, reserves: [] };
+  const deps = {
+    outboundEnabled: true,
+    async findPendingPayout() { return null; }, // no local gate: force the claim to be the gate
+    async getJob(jobId) {
+      const snap = await db.collection("jobs").doc(jobId).get();
+      return snap.exists ? { jobId: snap.id, ...snap.data() } : null;
+    },
+    async acquireToken() { return { ok: true, token: "token" }; },
+    async requestPayout() {
+      calls.request += 1;
+      return { statusCode: 202 };
+    },
+    async queryProviderPayoutStatus() { return { kind: "ok", status: "PENDING", statusCode: 200 }; },
+    async reservePayout(record, expectedJob) {
+      calls.reserves.push(record.payoutId);
+      return reservePayoutTransaction(db, record, expectedJob, () => 1234);
+    },
+    async releasePayout(payoutId) { await db.collection("payouts").doc(payoutId).delete(); },
+    async persistPayout(record) {
+      const clean = {};
+      for (const [k, v] of Object.entries(record)) if (v !== undefined) clean[k] = v;
+      await db.collection("payouts").doc(record.payoutId).set(clean, { merge: true });
+    },
+    async updatePayout(ref, patch) { await db.collection("payouts").doc(ref).set(patch, { merge: true }); },
+    now: () => 1000,
+    randomUuid: () => "reference-1",
+    ...overrides,
+  };
+  return { deps, calls };
+}
+
+// Field names taken from `loadPayoutConfig`, not guessed: the credentials are MTN_* and the
+// environment/host are MOMO_*. My first version used MOMO_* for all five and would have failed on
+// config before exercising anything it was written to test.
+const PAYOUT_ENV = {
+  MOMO_BASE_URL: "https://sandbox.momodeveloper.mtn.com",
+  MOMO_ENVIRONMENT: "sandbox",
+  MTN_API_USER: "user",
+  MTN_API_KEY: "key",
+  MTN_SUBSCRIPTION_KEY: "sub",
+};
+
+/**
+ * The full input a REAL release call carries.
+ *
+ * My first version omitted `amountUgx` and `workerMomoNumber`, and `validatePayoutInput` rejects both
+ * (amount must be a positive number; the payee must resolve to the job's assigned worker). Those
+ * three tests would have failed on validation and never reached the claim they exist to prove -- and
+ * they would have failed in CI, where I cannot run them. Read off the validator rather than guessed.
+ */
+const PAYOUT_INPUT = {
+  clientUid: "owner_1",
+  jobId: "job_1",
+  amountUgx: 45000,
+  workerMomoNumber: "+256700000000",
+  payoutId: "PAYOUT-e2e-1",
+  env: PAYOUT_ENV,
+};
+
+/** A job that `validatePayoutInput` accepts, seeded into the emulator. */
+async function seedPayoutJob() {
+  await db.collection("jobs").doc("job_1").set({
+    postedByUid: "owner_1",
+    status: "COMPLETED",
+    escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    laborTotal: 45000,
+    materialsSubtotal: 5000,
+    grandTotal: 50000,
+    budget: 50000,
+    assignedWorkerId: "worker_1",
+    assignedProvider: "worker_1",
+    assignedProviderId: "worker_1",
+    momoPhoneNumber: "+256700000000",
+    currency: "UGX",
+  });
+}
+
+test("end-to-end: two concurrent payouts on one job reach MTN exactly once", async () => {
+  await reset();
+  await seedPayoutJob();
+  const { deps, calls } = payoutDeps();
+  // Both calls are given the SAME payout id, which is what a duplicate client request looks like.
+  const results = await Promise.all([
+    initiatePayout({ ...PAYOUT_INPUT }, deps),
+    initiatePayout({ ...PAYOUT_INPUT }, deps),
+  ]);
+  // EXACTLY one, not "at most one". "At most one" is also satisfied by zero, which would mean the
+  // claim is over-blocking and proves nothing about serialisation. Both callers must reach the
+  // claim; exactly one must get past it.
+  assert.equal(calls.reserves.length, 2, "both callers must attempt the claim");
+  assert.equal(calls.request, 1, `the provider must be asked exactly once, asked ${calls.request} times`);
+  assert.equal(results.filter(r => r.ok).length, 1, "exactly one caller may report success");
+  const loser = results.find(r => !r.ok);
+  assert.equal(loser.error.code, "already_pending",
+    `the loser must be refused on the claim, got ${JSON.stringify(loser.error)}`);
+  // One document, and it carries the winner's state -- not two records from two payments.
+  const records = await db.collection("payouts").where("jobId", "==", "job_1").get();
+  assert.equal(records.size, 1, "one payout, one document");
+});
+
+test("end-to-end: the payout claim is written BEFORE the provider is contacted", async () => {
+  // The ordering property, observed rather than inferred: read the payouts collection from inside
+  // the provider stub. If the claim had not committed yet, this finds nothing.
+  await reset();
+  await seedPayoutJob();
+  let claimSeenAtProviderCall = null;
+  const { deps } = payoutDeps({
+    async requestPayout() {
+      const snap = await db.collection("payouts").doc("PAYOUT-order-1").get();
+      claimSeenAtProviderCall = snap.exists ? String(snap.get("status")) : null;
+      return { statusCode: 202 };
+    },
+  });
+  const result = await initiatePayout({ ...PAYOUT_INPUT, payoutId: "PAYOUT-order-1" }, deps);
+  assert.equal(result.ok, true, `payout should initiate: ${JSON.stringify(result)}`);
+  assert.equal(claimSeenAtProviderCall, "PAYOUT_RESERVED",
+    "when MTN is asked to pay, the claim must already be on disk");
+});
+
+test("end-to-end: a job cancelled between validation and claim never reaches MTN", async () => {
+  // AUDIT-R39b at the real boundary. `getJob` returns the job and then it is cancelled -- exactly
+  // the window that exists between validating and claiming in production.
+  await reset();
+  await seedPayoutJob();
+  const { deps, calls } = payoutDeps({
+    async getJob(jobId) {
+      const snap = await db.collection("jobs").doc(jobId).get();
+      // Cancel AFTER the snapshot is taken, before the claim runs.
+      await db.collection("jobs").doc(jobId).update({ status: "CANCELLED" });
+      return snap.exists ? { jobId: snap.id, ...snap.data() } : null;
+    },
+  });
+  const result = await initiatePayout({ ...PAYOUT_INPUT, payoutId: "PAYOUT-cancel-1" }, deps);
+  assert.equal(result.ok, false, "a cancelled job must not be paid");
+  assert.equal(calls.request, 0, "MTN must never be contacted");
+});
+
 test("a payout is reclaimed only from a provably unpaid attempt", async () => {
   // The reclaim rule: PAYOUT_FAILED is provably unpaid and must not block the owner forever.
   // Everything else -- a live claim, an ambiguous timeout, a completed payout -- refuses, because
   // "we do not know" is not permission to pay again.
   await reset();
-  await seedJob({ status: "RELEASED", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", grandTotal: 50000,
-    laborTotal: 45000, materialsSubtotal: 5000, budget: 50000 });
+  await seedPayoutJob();
   const job = (await db.collection("jobs").doc("job_1").get()).data();
   const record = {
     payoutId: "PAYOUT-reclaim", jobId: "job_1", payoutKind: "RELEASE",
