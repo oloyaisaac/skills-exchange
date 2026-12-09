@@ -171,23 +171,29 @@ fun ProviderCard(
                             tint = AmberUrgent,
                             modifier = Modifier.size(12.dp)
                         )
+                        // ONE local copy, so the smart cast does not depend on the compiler proving a
+                        // parameter is stable across a composable call. The rating text is a plain
+                        // string, not a stringResource, because the "no reviews" branch is chosen out
+                        // of a resource by id below.
+                        val stats = workerStats
+                        // One decimal, as the server's average carries. "No reviews yet" is a
+                        // different statement from "0.0" and must read as one.
+                        val ratingText = if (stats != null) {
+                            String.format(java.util.Locale.US, "%.1f", stats.average)
+                        } else {
+                            stringResource(R.string.provider_no_reviews)
+                        }
                         Text(
-                            // One decimal, as the server's average carries. "No reviews yet" is a
-                            // different statement from "0.0" and must read as one.
-                            text = if (workerStats != null) {
-                                String.format(java.util.Locale.US, "%.1f", workerStats.average)
-                            } else {
-                                stringResource(R.string.provider_no_reviews)
-                            },
+                            text = ratingText,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate900
                         )
-                        if (workerStats != null) {
+                        if (stats != null) {
                             Text(
                                 // The count is what makes the average readable: 5.0 from one review is
                                 // not the same claim as 5.0 from forty.
-                                text = "(${workerStats.count})",
+                                text = "(${stats.count})",
                                 fontSize = 10.sp,
                                 color = Slate500
                             )

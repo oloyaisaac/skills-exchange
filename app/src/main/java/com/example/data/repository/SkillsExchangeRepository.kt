@@ -1793,6 +1793,22 @@ class SkillsExchangeRepository(
         )
     }
 
+    /**
+     * STEP 0 (offline queue data-loss fix): read the pending queue without touching it.
+     *
+     * Deliberately separate from the drain. The defect this covers was a "flush" that took a
+     * snapshot, logged the count and deleted nothing -- or worse, deleted items it had not sent. A
+     * read that cannot write is the shape the guarantee needs, and
+     * `PendingActionPreservationStep0Test` asserts that overlapping reads neither drop nor duplicate a
+     * queued action.
+     *
+     * UNCALLED FROM RUNTIME CODE on purpose: the drain reads the DAO directly under its own mutex. The
+     * caller this serves is the test that proves the read is side-effect free.
+     */
+    suspend fun getPendingActionsSnapshot(): List<PendingActionEntity> {
+        return db.pendingActionDao().getPendingActionsList()
+    }
+
     suspend fun completeTraining(userId: String) {
         db.workerTrainingDao().completeTraining(userId)
         db.userProfileDao().updateTrainingStatus(userId, true)
