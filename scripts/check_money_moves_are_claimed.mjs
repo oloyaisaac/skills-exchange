@@ -71,7 +71,13 @@ export function unclaimedMoneyCalls(source) {
       }
     }
     const body = lines.slice(start, i).join("\n");
-    const claimed = /\.create\(|runTransaction/.test(body);
+    // The claim may be a direct `create(`/`runTransaction`, or a call to one of the extracted claim
+    // helpers. The extraction is deliberate -- a closure inside a dependency builder cannot be
+    // reached from a test -- so the guard has to follow the call rather than demand the primitive
+    // stay inline. Anything else is still reported.
+    const claimed =
+      /\.create\(|runTransaction/.test(body) ||
+      /\b(claimRefund|claimPayout|reservePayoutTransaction|reserveCollectionTransaction)\s*\(/.test(body);
     const name = (lines[start].match(/function (\w+)/) || [])[1] ?? "?";
     if (!claimed) problems.push(`${name} (line ${i + 1})`);
   }
@@ -87,6 +93,15 @@ export function selftest() {
     "}",
   ].join("\n");
   if (unclaimedMoneyCalls(claimed).length !== 0) problems.push("flagged a claimed money call");
+
+  const viaHelper = [
+    "async function pays() {",
+    "  const claim = await claimRefund(db, jobId, fields, now);",
+    "  if (claim.result === 'already_claimed') throw new Error('no');",
+    "  await axios.post(`${base}/collection/v1_0/requesttopay/x/refund`, payload);",
+    "}",
+  ].join("\n");
+  if (unclaimedMoneyCalls(viaHelper).length !== 0) problems.push("missed a claim made through a helper");
 
   const unclaimed = [
     "async function pays() {",

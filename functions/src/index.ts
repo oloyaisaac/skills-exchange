@@ -1,5 +1,6 @@
 import { reserveCollectionTransaction } from "./collectionReservation";
 import { reservePayoutTransaction } from "./payoutReservation";
+import { claimRefund, releaseRefundClaim, refundFailureId } from "./refundReservation";
 import { validateNewReconciliationCase, validateEvidenceFingerprint } from "./reconciliationCase";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
 import { commitSuccessfulConfirmation } from "./confirmationSuccess";
@@ -1931,29 +1932,21 @@ async function performEscrowRefund(
   // a second refund of the same job at the same amount cannot take it. `reserved` is not `PENDING`:
   // it means "a refund has been asked for", not "a refund is in progress", and it blocks the
   // duplicate while still being reclaimable when the request provably failed.
-  const refundRef = `REFUND-${jobId}`;
-  const refundDocRef = db.collection("refunds").doc(refundRef);
-  try {
-    await refundDocRef.create({
-      jobId,
-      amount: decision.amount,
-      currency: decision.currency,
-      providerReferenceId: decision.providerReferenceId,
-      status: "RESERVED",
-      reason,
-      actor,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-  } catch (e: any) {
-    // ALREADY_EXISTS means a refund is already claimed or done. Never a duplicate attempt.
-    if (Number(e?.code) === 6) {
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        "A refund for this job is already claimed or completed."
-      );
-    }
-    throw e;
+  const claim = await claimRefund(db, jobId, {
+    amount: decision.amount,
+    currency: decision.currency,
+    providerReferenceId: decision.providerReferenceId,
+    reason,
+    actor,
+  }, () => admin.firestore.FieldValue.serverTimestamp());
+  if (claim.result === "already_claimed") {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "A refund for this job is already claimed or completed."
+    );
   }
+  const refundRef = claim.refundRef;
+  const refundDocRef = db.collection("refunds").doc(refundRef);
 
   const basic = Buffer.from(`${config.apiUser}:${config.apiKey}`).toString("base64");
   const tokenResp = await axios.post(`${config.baseUrl}/collection/token/`, {}, {
@@ -1998,8 +1991,8 @@ async function performEscrowRefund(
     // The provider refused, so no money moved: drop the claim so an admin can retry, and keep the
     // attempt in the audit trail. Order matters -- the claim is released first, because a claim left
     // behind would block every future refund of this job.
-    await refundDocRef.delete();
-    await db.collection("refunds").doc(`REFUND-FAILED-${jobId}-${Date.now()}`).set({
+    await releaseRefundClaim(db, jobId);
+    await db.collection("refunds").doc(refundFailureId(jobId, Date.now())).set({
       refundRef,
       jobId,
       amount: decision.amount,

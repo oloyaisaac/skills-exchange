@@ -14,7 +14,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1324** | local + CI; the `npm test` suite pins 1409 including the 85 callables | yes |
 | Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **1324** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (guarantor reuse, review queue, safety metrics) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **85** | local + CI; count pinned to 85 | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **156** | CI (`Backend handler tests`), count pinned to 156 in CI | yes |
+| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **160** | CI (`Backend handler tests`), count pinned to 160 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **146** (136 executed, 10 gated) | CI (`Firestore rules tests`), count pinned to 146 tests / 136 pass in CI | yes |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
@@ -53,7 +53,7 @@ A gate is a command that fails the pull request. The following are blocking toda
 1. `functions`: install, `tsc` build, `npm test` (1409 = 1324 pure-core + 85 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
    (1314 pure-core tests only), and `npm run test:callables` (85, pinned) as its own gate.
-2. `functions-handlers`: the 156 handler tests on the Firestore emulator; the step asserts
+2. `functions-handlers`: the 160 handler tests on the Firestore emulator; the step asserts
    `# pass 150` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: 146 emulator tests (136 executed, 10 gated) asserted `# tests 146`, `# pass 136` and
    `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite
@@ -61,7 +61,7 @@ A gate is a command that fails the pull request. The following are blocking toda
    right about the pair.
 
    These figures were wrong here while the workflow was right: this paragraph said `# pass 98` for
-   handlers and 138/128 for rules, and `check_suite_counts` pins 156 and 146/136. Both sets were once
+   handlers and 138/128 for rules, and `check_suite_counts` pins 160 and 146/136. Both sets were once
    true, so nothing looked broken -- the document simply stopped tracking the workflow. The guard now
    reads the pins from `ci.yml`, which is why this paragraph and the workflow cannot drift again
    without a failure.
