@@ -54,8 +54,8 @@ function fundedJob(overrides = {}) {
  * fake sat two required members short of `PayoutDeps` while the guard reported OK — it was looking
  * at the other fixture file and never at this one.
  */
-function makeDeps({ job = fundedJob(), pending = null, providerStatus = 202, tokenFails = false, alreadyReserved = false } = {}) {
-  const calls = { token: 0, request: 0, persists: [], findPending: [], reserves: [], releases: [] };
+function makeDeps({ job = fundedJob(), pending = null, providerStatus = 202, tokenFails = false, alreadyReserved = false, jobChanged = false } = {}) {
+  const calls = { token: 0, request: 0, persists: [], findPending: [], reserves: [], reserveJobs: [], releases: [] };
   return {
     calls,
     deps: {
@@ -85,8 +85,10 @@ function makeDeps({ job = fundedJob(), pending = null, providerStatus = 202, tok
       },
       // AUDIT-R39: the reservation is required, and its absence here was invisible -- this file's
       // five core tests stayed green until the first one tried to reach the provider.
-      async reservePayout(record) {
+      async reservePayout(record, expectedJob) {
         calls.reserves.push(record);
+        calls.reserveJobs.push(expectedJob);
+        if (jobChanged) return "job_changed";
         return alreadyReserved ? "already_reserved" : "reserved";
       },
       async releasePayout(payoutId) {

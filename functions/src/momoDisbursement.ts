@@ -192,7 +192,20 @@ export interface PayoutDeps {
    * Returns the outcome rather than throwing, so the provider-free refusal path is ordinary
    * control flow and can be asserted in a test without catching.
    */
-  reservePayout: (record: PayoutRecord) => Promise<"reserved" | "already_reserved">;
+  reservePayout: (
+    record: PayoutRecord,
+    /**
+     * AUDIT-R39b: the job document the pre-flight validation read.
+     *
+     * Validating the job and then claiming the payout in two separate steps leaves a window in
+     * which the job can change -- escrow released by a second request, the job cancelled, the
+     * worker reassigned -- and the payout would then be sent against a job state that no longer
+     * authorised it. The claim is re-validated against the job INSIDE the same transaction that
+     * creates the reservation, so the authorisation and the claim commit together. This mirrors
+     * `reserveCollectionTransaction`, which already did this correctly on the collection side.
+     */
+    expectedJob: JobRecordPayout
+  ) => Promise<"reserved" | "already_reserved" | "job_changed">;
   /**
    * Drop a reservation that provably moved no money, so a later attempt may proceed.
    *
@@ -291,6 +304,10 @@ export async function initiatePayout(
       amountUgx: validation.amountUgx,
       provider: input.provider,
       env: input.env,
+      // The EXACT document this function validated two lines of code above. The reservation
+      // re-checks these fields inside its transaction, so a job that became RELEASED, cancelled or
+      // reassigned between that validation and the claim is refused rather than paid.
+      expectedJob: job,
     },
     deps
   );
@@ -320,6 +337,17 @@ export interface DisbursementOrder {
   env: Record<string, string | undefined>;
   withdrawalId?: string | null;
   payoutKind?: "RELEASE" | "ADVANCE" | "CASHOUT";
+  /**
+   * AUDIT-R39b: the job snapshot the caller validated the payout against.
+   *
+   * Required for a RELEASE or ADVANCE, because the claim re-checks it inside the reservation
+   * transaction. Re-reading the job here instead would compare the document with itself, which is
+   * a check that cannot fail -- the exact shape of defect this file keeps finding.
+   *
+   * Absent for a CASHOUT: a withdrawal is not authorised by a job document at all, it is authorised
+   * by the server ledger entry the cashout transaction already wrote.
+   */
+  expectedJob?: JobRecordPayout | null;
 }
 
 export async function submitDisbursement(
@@ -406,7 +434,22 @@ export async function submitDisbursement(
   //     marked `PAYOUT_UNKNOWN`, because deleting it would re-open the duplicate gate over a
   //     payment that might exist.
   const reservation = record("PAYOUT_RESERVED", { reason: "reserved before provider call" });
-  const claim = await deps.reservePayout(reservation);
+  // The job snapshot the caller validated, or the live one when this path is not job-authorised.
+  const trustedJob = order.expectedJob ?? (await deps.getJob(order.jobId));
+  if (!trustedJob) {
+    return { ok: false, error: { code: "job_not_found", message: "Job not found." } };
+  }
+  const claim = await deps.reservePayout(reservation, trustedJob);
+  if (claim === "job_changed") {
+    // The job moved between validation and the claim. Nothing was reserved and nothing was sent.
+    return {
+      ok: false,
+      error: {
+        code: "invalid_job_state",
+        message: "The job changed while the payout was being prepared. Nothing was sent — review and retry.",
+      },
+    };
+  }
   if (claim === "already_reserved") {
     return {
       ok: false,

@@ -74,6 +74,7 @@ function makeDeps({
   providerQuery = { kind: "ok", status: "PENDING" },
   tokenFails = false,
   alreadyReserved = false,
+  jobChanged = false,
 } = {}) {
   const calls = {
     findPending: 0,
@@ -82,6 +83,7 @@ function makeDeps({
     request: 0,
     query: 0,
     reserves: [],
+    reserveJobs: [],
     releases: [],
     persists: [],
     updates: [],
@@ -121,8 +123,10 @@ function makeDeps({
      * AUDIT-R39: the reservation. `reserved` by default; `alreadyReserved` models the losing half of
      * a concurrent race, which is the case this whole change exists for.
      */
-    async reservePayout(record) {
+    async reservePayout(record, expectedJob) {
       calls.reserves.push(record);
+      calls.reserveJobs.push(expectedJob);
+      if (jobChanged) return "job_changed";
       return alreadyReserved ? "already_reserved" : "reserved";
     },
     async releasePayout(payoutId) {
@@ -493,6 +497,30 @@ test("reserve: a losing concurrent claimant never reaches the provider", async (
   assert.ok(!result.ok);
   assert.equal(result.error.code, "already_pending");
   assert.equal(calls.request, 0, "a refused claim must never pay");
+});
+
+test("reserve: the claim is given the job snapshot the payout was VALIDATED against", async () => {
+  // AUDIT-R39b: the claim re-checks the job inside its transaction. If the double is handed nothing
+  // -- or the live read rather than the validated snapshot -- that check compares a document with
+  // itself and cannot fail. This asserts the initiator's own snapshot is what reaches the claim.
+  const { deps, calls } = makeDeps();
+  const job = fundedJob();
+  await initiatePayout(BASE_INPUT, { ...deps, getJob: async () => ({ ...job }) });
+  assert.equal(calls.reserveJobs.length, 1);
+  const pinned = calls.reserveJobs[0];
+  assert.equal(pinned.status, job.status, "the pinned status must be the validated one");
+  assert.equal(pinned.escrowStatus, job.escrowStatus);
+  assert.equal(pinned.assignedWorkerId, job.assignedWorkerId);
+});
+
+test("reserve: a job that changed mid-flight is refused and nothing is sent", async () => {
+  // The window AUDIT-R39b closes: validate, then the job is cancelled or released by something else,
+  // then the payout would have been sent against a state that no longer authorises it.
+  const { deps, calls } = makeDeps({ jobChanged: true });
+  const result = await initiatePayout(BASE_INPUT, deps);
+  assert.ok(!result.ok);
+  assert.equal(result.error.code, "invalid_job_state");
+  assert.equal(calls.request, 0, "a changed job must not reach the provider");
 });
 
 test("reserve: a definite provider refusal releases the claim", async () => {

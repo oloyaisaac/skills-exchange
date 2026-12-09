@@ -5881,29 +5881,43 @@ function buildPayoutDeps(): PayoutDeps {
      * `PAYOUT_FAILED`, and that must not block the owner forever. Those are reclaimed with a
      * compare-and-set on the status field so two reclaimers cannot both win.
      */
-    async reservePayout(record: PayoutRecord): Promise<"reserved" | "already_reserved"> {
+    async reservePayout(
+      record: PayoutRecord,
+      expectedJob: JobRecordPayout
+    ): Promise<"reserved" | "already_reserved" | "job_changed"> {
       const ref = db.collection("payouts").doc(record.payoutId);
+      const jobRef = db.collection("jobs").doc(record.jobId);
       const clean: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(record)) {
         if (value !== undefined) clean[key] = value;
       }
-      try {
-        await ref.create({ ...clean, createdAt: admin.firestore.FieldValue.serverTimestamp() });
-        return "reserved";
-      } catch (e: any) {
-        // ALREADY_EXISTS (gRPC 6) is the expected, safe refusal.
-        if (Number(e?.code) !== 6) throw e;
-      }
-      // The id is taken. Reclaim it only if the previous attempt provably moved no money.
+
+      // AUDIT-R39b: the job fields that AUTHORISE a payout. The claim and the authorisation must
+      // commit together, or a job cancelled (or released) after validation still gets paid. These
+      // are compared with Object.is for the same reason `reserveCollectionTransaction` does it:
+      // an absent field and an empty one authorise different things.
+      const pinned: (keyof JobRecordPayout)[] = [
+        "status", "escrowStatus", "assignedWorkerId", "assignedProvider",
+        "assignedProviderId", "postedByUid", "grandTotal", "laborTotal",
+        "budget", "materialsSubtotal",
+      ];
+
       return db.runTransaction(async (tx) => {
-        const snap = await tx.get(ref);
-        const current = snap.exists ? String((snap.data() as Record<string, unknown>).status ?? "") : "";
-        if (current !== "PAYOUT_FAILED") return "already_reserved" as const;
-        tx.set(
-          ref,
-          { ...clean, createdAt: admin.firestore.FieldValue.serverTimestamp() },
-          { merge: true }
-        );
+        const jobSnap = await tx.get(jobRef);
+        const payoutSnap = await tx.get(ref);
+        const job = jobSnap.exists ? (jobSnap.data() || {}) : null;
+        if (pinned.some((key) => !Object.is(job?.[key], expectedJob[key]))) {
+          return "job_changed" as const;
+        }
+
+        if (payoutSnap.exists) {
+          const current = String((payoutSnap.data() as Record<string, unknown>).status ?? "");
+          // Only a provably unpaid attempt may be reclaimed. A live claim, a timeout and a
+          // completed payout all refuse.
+          if (current !== "PAYOUT_FAILED") return "already_reserved" as const;
+        }
+
+        tx.set(ref, { ...clean, createdAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
         return "reserved" as const;
       });
     },
