@@ -221,6 +221,16 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # An artifact travels through a different API from the log blob, and unlike the orphan-branch
+      # publish it cannot silently no-op: if the upload fails, the step goes red.
+      - name: Upload the handler log as an artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: handlers-log
+          path: ${{ runner.temp }}/handlers.log
+          if-no-files-found: error
+
       - name: Publish the handler log on failure
         if: failure()
         working-directory: ${{ github.workspace }}
