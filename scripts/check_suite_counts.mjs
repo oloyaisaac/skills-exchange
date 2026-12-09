@@ -416,7 +416,9 @@ function selftest() {
       // A gated suite contributes skipped tests from a second file; without it the fixture is not
       // faithful and the doc row (which quotes executed+skipped) cannot match.
       if (suite.skippedSource) copy(suite.skippedSource);
-      if (suite.sources) suite.sources.forEach(copy);
+      // A `sources` entry may be a glob: expand it against the REAL tree, then copy each file, or the
+      // selftest tries to copy a literal `dir/*.ext` and fails with ENOENT instead of testing the guard.
+      if (suite.sources) suite.sources.flatMap((entry) => resolveSource(repoRoot, entry)).forEach(copy);
       if (suite.dirs) for (const dir of suite.dirs) {
         for (const name of readdirSync(join(repoRoot, dir))) {
           if (suite.filePattern.test(name)) copy(join(dir, name));

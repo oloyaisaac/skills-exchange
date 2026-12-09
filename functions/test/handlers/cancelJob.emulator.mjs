@@ -200,15 +200,17 @@ test("a cancellation never rewrites the job's prices", async () => {
 
 test("a job that was never funded cancels cleanly with nothing owed", async () => {
   const db = admin.firestore();
-  await reset(db, {
-    job10: fundedJob({
-      status: "REQUESTED",
-      escrowStatus: "QUOTE_PENDING",
-      escrowAmount: 0,
-      grandTotal: 400_000,
-      assignedProviderUid: undefined,
-    }),
+  // The field must be OMITTED, not set to `undefined`: Firestore refuses an undefined value, and a job
+  // nobody was assigned genuinely has no such field. Deleting it after the spread is how a test fixture
+  // says "this key does not exist" without inventing a value for it.
+  const unfunded = fundedJob({
+    status: "REQUESTED",
+    escrowStatus: "QUOTE_PENDING",
+    escrowAmount: 0,
+    grandTotal: 400_000,
   });
+  delete unfunded.assignedProviderUid;
+  await reset(db, { job10: unfunded });
 
   const result = await cancel(OWNER, { jobId: "job10" });
 
