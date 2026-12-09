@@ -1,3 +1,23 @@
+## 2026-11-24 — sixth audit pass: six verdicts re-checked, two of them wrong
+
+The previous pass marked six rows as blocked on things outside the repository. The user asked for those
+six to be checked rather than taken on trust. Two did not survive: REM-025 (identity linking) is
+implemented, wired to the UI and unit-tested, and REM-009 (deploy) has a 181-line runbook with a real
+rollback section. Marking them "blocked on credentials" was wrong, and the correction is now in the row
+itself, not in a footnote. REM-066 was also understated — the evidence reporter names each suite it
+cannot run and refuses to count those tests as passing.
+
+The second finding is larger. `prd.json` is a parallel registry of 256 stories, of which **41 are
+NOT_STARTED**, and that number is invisible to anyone reading `TASKS.md`. Worse, several are
+NOT_STARTED *because their module is orphaned* — the code exists and is tested, and nothing calls it.
+`commission.ts` is the expensive one: it was written to replace a hardcoded commission with an auditable
+policy, and it is on the `KNOWN_UNWIRED_MODULES` list, so the real price path still hardcodes 10 % in two
+places and stores no record of which rate priced a job.
+
+- `TASKS.md` recorrected: REM-025 → DONE, REM-009 rollback retracted, REM-053/059/066 measured in full. 50 DONE.
+- `REMAINING_TASKS.md`: `prd.json` triaged; GAP-026/INT-006 documented as the highest-value unfixed item.
+- Verified absent, not merely unwired: blocking (GAP-007), age confirmation (GAP-008), receipts (GAP-011), DPIA (GAP-023).
+
 # Changelog
 
 ## 2026-11-24 (fifth pass) — the last eleven rows measured; six more were already done

@@ -407,3 +407,53 @@ not neutral — it converts "nothing has happened yet" into "you are now late".
 receipt, and a settlement callable that moves `PENDING` to `DISBURSED` (or `FAILED`) from the provider's
 verdict. Only after those exist is `MaterialAdvanceResult.Disbursed` reachable, and only then should the
 sheet show it.
+
+## Audit note, 2026-11-24 (fifth pass) — the second registry: `prd.json`
+
+`TASKS.md` was not the only task list. `prd.json` holds **256 stories**: 157 DONE, 41 NOT_STARTED,
+26 IN_PROGRESS, 23 VERIFICATION_PENDING, 9 UNVERIFIED. The 41 NOT_STARTED split into 16 `INT-` rows
+(integration work) and 25 `GAP-` rows (product gaps).
+
+**Fourteen of the `INT-` rows and several `GAP-` rows are the same defect as the 17 orphaned modules:**
+the code exists, is tested, and nothing calls it. The story is marked NOT_STARTED because the *feature*
+is not reachable — which is a more accurate description than "not written", and a more expensive one,
+because the work looks finished in review.
+
+### The one that costs money today: GAP-026 / INT-006
+
+`commission.ts` exists to replace a hardcoded commission with an auditable, configurable policy. Its own
+header says why: *"`pricing.ts` hardcodes `PLATFORM_FEE_RATE = 0.1`, which is a business decision baked
+into a constant: changing it needs a code change, a review and a deploy, and nothing records which rate
+was in force when a given job was priced."*
+
+Measured state:
+
+| Fact | Evidence |
+|---|---|
+| The 10 % is still hardcoded, in **two** places | `pricing.ts:6` (`PLATFORM_FEE_RATE = 0.1`) and `pricing.ts:43`; `momoCollection.ts:247` recomputes the same formula independently |
+| The auditable replacement never runs | `commission.ts` is imported by **nothing** |
+| No job records which rate priced it | no `feePolicyVersion` / `pricingPolicyVersion` field on any job |
+| The two computations can drift | duplicated arithmetic, not a shared call |
+
+**Consequence:** a resident is charged 10 % today because a constant says so. Changing the rate requires a
+code change and a deploy, and an old job cannot be shown which policy priced it. That is exactly what
+GAP-026 asks for and exactly what is missing. This is the highest-value unfixed item the audit has found
+that does not require a device or a credential.
+
+### Other `GAP-` rows verified absent (not merely unwired)
+
+| Story | Check |
+|---|---|
+| GAP-007 a user can block another user | no block field on the profile schema, no block collection, no callable |
+| GAP-008 age confirmation at registration | no date-of-birth or age field anywhere in the schema |
+| GAP-011 payment receipts | `PAYMENT_RECEIPT` exists only as a **notification type**; there is no receipt document, no renderer, no download |
+| GAP-015 dispute appeals | implemented in `enforcement.ts` (appeals separated from decisions, one outcome per round) — and **orphaned**, so unreachable |
+| GAP-022 escrow legal characterisation | documented as a legal question, no code |
+| GAP-023 DPIA / data-collector registration | no artefact in the repository |
+
+### What this means for the "done" counts
+
+`TASKS.md` now reads 50 DONE of 73. That number counts *REM* remediation tasks, not product features. The
+`prd.json` story statuses are the better signal for "can a person do this in the app", and they read
+**157 of 256**. Both numbers are true; they measure different things, and the difference between them is
+almost entirely the orphaned-module problem.
