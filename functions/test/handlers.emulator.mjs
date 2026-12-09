@@ -58,6 +58,7 @@ const {
 } = await import("../lib/index.js");
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
+const { reservePayoutTransaction } = await import("../lib/payoutReservation.js");
 const { confirmationRevision, updateConfirmationIfUnchanged } = await import("../lib/confirmationUpdate.js");
 const { commitSuccessfulConfirmation } = await import("../lib/confirmationSuccess.js");
 
@@ -385,6 +386,82 @@ test("concurrent collection reservations serialize on the job and preserve one r
   const job = await db.collection("jobs").doc("job_1").get();
   assert.equal(job.get("activeCollectionId"), records.docs[0].id);
   assert.equal(records.docs[0].get("status"), "PENDING");
+});
+
+test("concurrent payout reservations serialize on the job and exactly one wins", async () => {
+  // AUDIT-R39: this is the test the suite should have had before the defect. The unit tests prove
+  // the DECISION (loser sees `already_reserved` and stops) against a fake; this proves the ENGINE
+  // serialises, which is the part a fake cannot show. Eight claims, one document, one winner.
+  await reset();
+  await seedJob({ status: "RELEASED", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", grandTotal: 50000,
+    laborTotal: 45000, materialsSubtotal: 5000, budget: 50000 });
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const results = await Promise.all(Array.from({ length: 8 }, (_, i) =>
+    reservePayoutTransaction(db, {
+      payoutId: "PAYOUT-atomic-1", jobId: "job_1", payoutKind: "RELEASE",
+      workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000,
+      currency: "UGX", provider: "MTN_MOMO", status: "PAYOUT_RESERVED",
+      clientUid: "owner_1", releasedBy: "owner_1", transactionId: "MOMO-1",
+      providerReferenceId: "ref-1",
+    }, job, () => 1234)));
+  assert.equal(results.filter(r => r === "reserved").length, 1, "exactly one claim may win");
+  assert.equal(results.filter(r => r === "already_reserved").length, 7, "the rest must lose");
+  const records = await db.collection("payouts").where("jobId", "==", "job_1").get();
+  assert.equal(records.size, 1, "one claim, one document");
+});
+
+test("a payout claim is refused when the job changed after validation", async () => {
+  // AUDIT-R39b: validation read the job; by the time the claim commits the job has been cancelled
+  // or reassigned. Paying against the stale snapshot is the bug, so the claim must be refused and
+  // nothing written.
+  await reset();
+  await seedJob({ status: "RELEASED", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", grandTotal: 50000,
+    laborTotal: 45000, materialsSubtotal: 5000, budget: 50000 });
+  const validated = (await db.collection("jobs").doc("job_1").get()).data();
+  await db.collection("jobs").doc("job_1").update({ status: "CANCELLED" });
+  const result = await reservePayoutTransaction(db, {
+    payoutId: "PAYOUT-stale", jobId: "job_1", payoutKind: "RELEASE",
+    workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000,
+    currency: "UGX", provider: "MTN_MOMO", status: "PAYOUT_RESERVED",
+    clientUid: "owner_1", releasedBy: "owner_1", transactionId: "MOMO-1",
+    providerReferenceId: "ref-1",
+  }, validated, () => 1234);
+  assert.equal(result, "job_changed");
+  assert.equal((await db.collection("payouts").doc("PAYOUT-stale").get()).exists, false,
+    "a refused claim must not leave a document behind");
+});
+
+test("a payout is reclaimed only from a provably unpaid attempt", async () => {
+  // The reclaim rule: PAYOUT_FAILED is provably unpaid and must not block the owner forever.
+  // Everything else -- a live claim, an ambiguous timeout, a completed payout -- refuses, because
+  // "we do not know" is not permission to pay again.
+  await reset();
+  await seedJob({ status: "RELEASED", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", grandTotal: 50000,
+    laborTotal: 45000, materialsSubtotal: 5000, budget: 50000 });
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const record = {
+    payoutId: "PAYOUT-reclaim", jobId: "job_1", payoutKind: "RELEASE",
+    workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000,
+    currency: "UGX", provider: "MTN_MOMO", status: "PAYOUT_RESERVED",
+    clientUid: "owner_1", releasedBy: "owner_1", transactionId: "MOMO-1",
+    providerReferenceId: "ref-1",
+  };
+  for (const [status, expected] of [
+    ["PAYOUT_FAILED", "reserved"],
+    ["PAYOUT_RESERVED", "already_reserved"],
+    ["PAYOUT_UNKNOWN", "already_reserved"],
+    ["PAYOUT_PENDING", "already_reserved"],
+    ["PAYOUT_SUCCESSFUL", "already_reserved"],
+    ["NEEDS_RECONCILIATION", "already_reserved"],
+    [null, "already_reserved"],
+  ]) {
+    await db.collection("payouts").doc("PAYOUT-reclaim").delete();
+    const seed = { jobId: "job_1" };
+    if (status !== null) seed.status = status;
+    await db.collection("payouts").doc("PAYOUT-reclaim").set(seed);
+    const result = await reservePayoutTransaction(db, record, job, () => 1234);
+    assert.equal(result, expected, `status ${status} must be ${expected}`);
+  }
 });
 
 test("reservation rolls back the job marker if creating its record fails", async () => {
