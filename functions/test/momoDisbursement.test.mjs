@@ -73,6 +73,8 @@ function makeDeps({
   providerStatus = 202,
   providerQuery = { kind: "ok", status: "PENDING" },
   tokenFails = false,
+  alreadyReserved = false,
+  jobChanged = false,
 } = {}) {
   const calls = {
     findPending: 0,
@@ -80,6 +82,9 @@ function makeDeps({
     token: 0,
     request: 0,
     query: 0,
+    reserves: [],
+    reserveJobs: [],
+    releases: [],
     persists: [],
     updates: [],
   };
@@ -113,6 +118,19 @@ function makeDeps({
     async queryProviderPayoutStatus() {
       calls.query += 1;
       return providerQuery;
+    },
+    /**
+     * AUDIT-R39: the reservation. `reserved` by default; `alreadyReserved` models the losing half of
+     * a concurrent race, which is the case this whole change exists for.
+     */
+    async reservePayout(record, expectedJob) {
+      calls.reserves.push(record);
+      calls.reserveJobs.push(expectedJob);
+      if (jobChanged) return "job_changed";
+      return alreadyReserved ? "already_reserved" : "reserved";
+    },
+    async releasePayout(payoutId) {
+      calls.releases.push(payoutId);
     },
     async persistPayout(record) {
       calls.persists.push(record);
@@ -267,11 +285,16 @@ test("initiate: provider non-202 -> PAYOUT_FAILED, nothing funded", async () => 
   assert.equal(calls.persists[0].status, "PAYOUT_FAILED");
 });
 
-test("initiate: provider timeout -> PAYOUT_FAILED, nothing funded", async () => {
+test("initiate: provider timeout -> PAYOUT_UNKNOWN, reservation kept", async () => {
+  // AUDIT-R39: this used to assert PAYOUT_FAILED and the message said "nothing was funded". On a
+  // timeout we do not know that. A timeout is exactly the case where money may have moved, so the
+  // record must say so and the reservation must survive -- releasing it would let a retry pay twice.
   const { deps, calls } = makeDeps({ providerStatus: "timeout" });
   const result = await initiatePayout(BASE_INPUT, deps);
   assert.ok(!result.ok);
-  assert.equal(calls.persists[0].status, "PAYOUT_FAILED");
+  assert.equal(calls.persists[0].status, "PAYOUT_UNKNOWN");
+  assert.deepEqual(calls.releases, [], "a timed-out payout must never release its reservation");
+  assert.match(result.error.message, /do not assume/i);
 });
 
 test("initiate: unauthenticated caller is rejected", async () => {
@@ -450,3 +473,95 @@ test("message: every status yields a human-readable, non-fabricated message", ()
   assert.match(payoutMessageFor("NEEDS_RECONCILIATION"), /discrepanc/i);
 });
 
+// --- AUDIT-R39: the reservation, which is what makes outbound payouts safe ----------------------
+
+test("reserve: the payout is claimed BEFORE the provider is contacted", async () => {
+  const { deps, calls } = makeDeps();
+  const order = [];
+  const originalReserve = deps.reservePayout;
+  deps.reservePayout = async (r) => { order.push("reserve"); return originalReserve(r); };
+  deps.requestPayout = async () => { order.push("provider"); return { statusCode: 202 }; };
+  const result = await initiatePayout(BASE_INPUT, deps);
+  assert.ok(result.ok);
+  assert.deepEqual(order, ["reserve", "provider"], "the claim must come first, unconditionally");
+  assert.equal(calls.reserves.length, 1);
+  // The claim is not a payment: it carries a non-final status.
+  assert.equal(calls.reserves[0].status, "PAYOUT_RESERVED");
+});
+
+test("reserve: a losing concurrent claimant never reaches the provider", async () => {
+  // The whole defect in one test. Two callers race; the second must be refused by the claim and
+  // must not ask the provider to move money.
+  const { deps, calls } = makeDeps({ alreadyReserved: true });
+  const result = await initiatePayout(BASE_INPUT, deps);
+  assert.ok(!result.ok);
+  assert.equal(result.error.code, "already_pending");
+  assert.equal(calls.request, 0, "a refused claim must never pay");
+});
+
+test("reserve: the claim is given the job snapshot the payout was VALIDATED against", async () => {
+  // AUDIT-R39b: the claim re-checks the job inside its transaction. If the double is handed nothing
+  // -- or the live read rather than the validated snapshot -- that check compares a document with
+  // itself and cannot fail. This asserts the initiator's own snapshot is what reaches the claim.
+  const { deps, calls } = makeDeps();
+  const job = fundedJob();
+  await initiatePayout(BASE_INPUT, { ...deps, getJob: async () => ({ ...job }) });
+  assert.equal(calls.reserveJobs.length, 1);
+  const pinned = calls.reserveJobs[0];
+  assert.equal(pinned.status, job.status, "the pinned status must be the validated one");
+  assert.equal(pinned.escrowStatus, job.escrowStatus);
+  assert.equal(pinned.assignedWorkerId, job.assignedWorkerId);
+});
+
+test("reserve: a job that changed mid-flight is refused and nothing is sent", async () => {
+  // The window AUDIT-R39b closes: validate, then the job is cancelled or released by something else,
+  // then the payout would have been sent against a state that no longer authorises it.
+  const { deps, calls } = makeDeps({ jobChanged: true });
+  const result = await initiatePayout(BASE_INPUT, deps);
+  assert.ok(!result.ok);
+  assert.equal(result.error.code, "invalid_job_state");
+  assert.equal(calls.request, 0, "a changed job must not reach the provider");
+});
+
+test("reserve: a definite provider refusal releases the claim", async () => {
+  const { deps, calls } = makeDeps({ providerStatus: 500 });
+  await initiatePayout(BASE_INPUT, deps);
+  assert.deepEqual(calls.releases, [calls.reserves[0].payoutId],
+    "no money moved, so the claim must be dropped for a later attempt");
+});
+
+test("reserve: a network refusal (not a timeout) releases the claim", async () => {
+  const { deps, calls } = makeDeps({ providerStatus: "network" });
+  await initiatePayout(BASE_INPUT, deps);
+  assert.equal(calls.releases.length, 1);
+  assert.equal(calls.persists[0].status, "PAYOUT_FAILED");
+});
+
+test("reserve: a successful request keeps the claim and lands on PAYOUT_PENDING", async () => {
+  const { deps, calls } = makeDeps({ providerStatus: 202 });
+  const result = await initiatePayout(BASE_INPUT, deps);
+  assert.ok(result.ok);
+  assert.deepEqual(calls.releases, [], "a funded payout must not release its claim");
+  assert.equal(calls.persists.at(-1).status, "PAYOUT_PENDING");
+});
+
+test("message: the uncertain states say so, and never claim a payment did or did not happen", () => {
+  // A payout message is what a resident or worker acts on. "Unknown payout status" -- the default
+  // branch -- reached BOTH of these before they had cases, and a person told "unknown" about their
+  // own money retries, which is how a second payment happens.
+  const unknown = payoutMessageFor("PAYOUT_UNKNOWN");
+  assert.match(unknown, /not known whether/i);
+  assert.match(unknown, /do not retry/i);
+  assert.doesNotMatch(unknown, /nothing was funded|has been paid|was successful/i);
+
+  const reserved = payoutMessageFor("PAYOUT_RESERVED");
+  assert.match(reserved, /has not been sent/i);
+  assert.doesNotMatch(reserved, /has been paid|was successful/i);
+});
+
+test("vocabulary: a reservation is not terminal, so a crashed attempt can be retried", () => {
+  // If PAYOUT_RESERVED were terminal, a crash between claiming and paying would block the job
+  // forever; if PAYOUT_UNKNOWN were terminal, a reconciliation could never resolve it.
+  assert.ok(!TERMINAL_PAYOUT_STATUSES.includes("PAYOUT_RESERVED"));
+  assert.ok(!TERMINAL_PAYOUT_STATUSES.includes("PAYOUT_UNKNOWN"));
+});

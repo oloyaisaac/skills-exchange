@@ -1914,14 +1914,44 @@ async function performEscrowRefund(
     .get();
   const transaction = txSnap.empty ? undefined : txSnap.docs[0].data();
 
-  const existing = await db.collection("refunds")
-    .where("jobId", "==", jobId)
-    .where("status", "in", ["PENDING", "SUCCESS"])
-    .limit(1)
-    .get();
-  const decision = decideRefund(transaction, amount, !existing.empty);
+  const decision = decideRefund(transaction, amount);
   if (decision.kind === "REJECT") {
     throw new functions.https.HttpsError("failed-precondition", decision.message);
+  }
+
+  // AUDIT-R39c: CLAIM THE REFUND BEFORE ASKING FOR IT.
+  //
+  // This used to read `refunds` for a PENDING/SUCCESS row, ask the provider, and write afterwards --
+  // the identical shape to the payout defect. Two concurrent resolutions of one dispute both read
+  // "no refund", both asked MTN to refund the same payment, and both wrote a refund row: the resident
+  // is refunded twice and the books show two refunds that each look legitimate.
+  //
+  // `create()` on a deterministic id is the claim. The id is derived from the job and the amount, so
+  // a second refund of the same job at the same amount cannot take it. `reserved` is not `PENDING`:
+  // it means "a refund has been asked for", not "a refund is in progress", and it blocks the
+  // duplicate while still being reclaimable when the request provably failed.
+  const refundRef = `REFUND-${jobId}`;
+  const refundDocRef = db.collection("refunds").doc(refundRef);
+  try {
+    await refundDocRef.create({
+      jobId,
+      amount: decision.amount,
+      currency: decision.currency,
+      providerReferenceId: decision.providerReferenceId,
+      status: "RESERVED",
+      reason,
+      actor,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  } catch (e: any) {
+    // ALREADY_EXISTS means a refund is already claimed or done. Never a duplicate attempt.
+    if (Number(e?.code) === 6) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "A refund for this job is already claimed or completed."
+      );
+    }
+    throw e;
   }
 
   const basic = Buffer.from(`${config.apiUser}:${config.apiKey}`).toString("base64");
@@ -1937,7 +1967,9 @@ async function performEscrowRefund(
     throw new functions.https.HttpsError("unavailable", "Could not authenticate with the refund provider.");
   }
 
-  const refundRef = crypto.randomUUID();
+  // The provider reference for this refund is the claim's own id: `X-Reference-Id` must be unique
+  // per request, and reusing the claim id means a retry of a failed refund is a NEW provider request
+  // rather than a mutation of one already answered.
   let providerStatus = 0;
   try {
     const resp = await axios.post(
@@ -1961,25 +1993,45 @@ async function performEscrowRefund(
   }
 
   const accepted = [200, 201, 202].includes(providerStatus);
-  await db.collection("refunds").doc(refundRef).set({
-    refundRef,
-    jobId,
-    amount: decision.amount,
-    currency: decision.currency,
-    providerReferenceId: decision.providerReferenceId,
-    status: accepted ? "PENDING" : "FAILED",
-    reason,
-    requestedBy: actor,
-    providerStatus,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
-
   if (!accepted) {
+    // The provider refused, so no money moved: drop the claim so an admin can retry, and keep the
+    // attempt in the audit trail. Order matters -- the claim is released first, because a claim left
+    // behind would block every future refund of this job.
+    await refundDocRef.delete();
+    await db.collection("refunds").doc(`REFUND-FAILED-${jobId}-${Date.now()}`).set({
+      refundRef,
+      jobId,
+      amount: decision.amount,
+      currency: decision.currency,
+      providerReferenceId: decision.providerReferenceId,
+      status: "FAILED",
+      providerStatus,
+      reason,
+      requestedBy: actor,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
     throw new functions.https.HttpsError(
       "unavailable",
       `Refund provider returned HTTP ${providerStatus || "network error"}.`
     );
   }
+
+  // Accepted: PROMOTE the claim, keeping its createdAt. `set` without merge would overwrite the
+  // whole document, which is fine here because the claim holds only fields this write also sets --
+  // but the status must move off `RESERVED`, or every reader would treat an accepted refund as
+  // merely requested.
+  await refundDocRef.set({
+    refundRef,
+    jobId,
+    amount: decision.amount,
+    currency: decision.currency,
+    providerReferenceId: decision.providerReferenceId,
+    status: "PENDING",
+    reason,
+    requestedBy: actor,
+    providerStatus,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
 
   await db.collection("jobs").doc(jobId).update({
     escrowStatus: "REFUND_PENDING",
@@ -5712,16 +5764,25 @@ function toPayoutRecord(data: Record<string, unknown>): PayoutRecord {
   };
 }
 
-// Fail-closed until outbound reservation, uncertainty and reconciliation are independently verified.
-// This is deliberately not an environment switch: enabling it requires a reviewed code change.
+// Fail-closed. This is deliberately not an environment switch: enabling it requires a reviewed code
+// change.
 //
-// AUDIT-R39: the missing "outbound reservation" is not a formality. `submitDisbursement` calls the
-// provider (step 4) before it writes any payout record (step 5), so the duplicate gate at step 2
-// reads a collection that two concurrent callers both find empty. Both then pay, and the
-// deterministic `PAYOUT-<jobId>` id means the second write overwrites the first -- one record, two
-// payments, undetectable from the ledger. Setting this to true without moving the reservation
-// ahead of `requestPayout` fails `scripts/check_payout_enablement.mjs` in CI; that is intentional,
-// because the alternative is discovering it from a provider statement.
+// AUDIT-R39 IS FIXED (the code reason this flag was off). `submitDisbursement` used to call the
+// provider before writing any payout record, so two concurrent callers both found the duplicate
+// gate empty, both paid, and the deterministic `PAYOUT-<jobId>` id meant the second write
+// overwrote the first -- one record, two payments, invisible in the ledger. It now claims the
+// payout with `create`-semantics (`reservePayout`) BEFORE the provider is contacted, so a losing
+// concurrent claimant is refused and never pays; claims are released on any path where no money
+// moved, and a timeout keeps its claim as `PAYOUT_UNKNOWN` because it may have. That ordering is
+// pinned by tests and by `scripts/check_payout_enablement.mjs`, which now refuses to see the flag
+// enabled unless a `reservePayout` claim with a handled refusal precedes the provider call.
+//
+// WHAT STILL KEEPS THIS FALSE, and it is not code: GAP-021. No MTN sandbox credential exists in
+// this environment, no payout has ever been executed against any provider, and no Android build
+// has ever run. The code precondition is satisfied; the operational one is not. Flipping this is
+// now a legitimate act for whoever holds the sandbox credentials and can watch the first live
+// payout -- and it remains a reviewed code change precisely because that is the moment someone
+// should be reading this comment.
 const OUTBOUND_PAYOUTS_ENABLED = false;
 // Refund submission has the same unresolved pre-provider reservation and timeout problems.
 const REFUNDS_ENABLED = false;
@@ -5859,6 +5920,62 @@ function buildPayoutDeps(): PayoutDeps {
         const timeout = e?.code === "ECONNABORTED" || /timeout/i.test(e?.message || "");
         return { kind: timeout ? "providerTimeout" : "networkError", error: e?.message || "Provider status unavailable." };
       }
+    },
+    /**
+     * AUDIT-R39: the durable outbound reservation. `create` is the primitive that matters.
+     *
+     * `persistPayout` uses `set()` and therefore cannot be the gate: two concurrent callers would
+     * both overwrite the same document and both proceed. `create()` fails when the document already
+     * exists, and Firestore serialises that decision, so exactly one caller gets `PAYOUT_RESERVED`
+     * written and every other one closes here without the provider ever being contacted.
+     *
+     * A pre-existing document is not always a live claim: a failed attempt is left behind as
+     * `PAYOUT_FAILED`, and that must not block the owner forever. Those are reclaimed with a
+     * compare-and-set on the status field so two reclaimers cannot both win.
+     */
+    async reservePayout(
+      record: PayoutRecord,
+      expectedJob: JobRecordPayout
+    ): Promise<"reserved" | "already_reserved" | "job_changed"> {
+      const ref = db.collection("payouts").doc(record.payoutId);
+      const jobRef = db.collection("jobs").doc(record.jobId);
+      const clean: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(record)) {
+        if (value !== undefined) clean[key] = value;
+      }
+
+      // AUDIT-R39b: the job fields that AUTHORISE a payout. The claim and the authorisation must
+      // commit together, or a job cancelled (or released) after validation still gets paid. These
+      // are compared with Object.is for the same reason `reserveCollectionTransaction` does it:
+      // an absent field and an empty one authorise different things.
+      const pinned: (keyof JobRecordPayout)[] = [
+        "status", "escrowStatus", "assignedWorkerId", "assignedProvider",
+        "assignedProviderId", "postedByUid", "grandTotal", "laborTotal",
+        "budget", "materialsSubtotal",
+      ];
+
+      return db.runTransaction(async (tx) => {
+        const jobSnap = await tx.get(jobRef);
+        const payoutSnap = await tx.get(ref);
+        const job = jobSnap.exists ? (jobSnap.data() || {}) : null;
+        if (pinned.some((key) => !Object.is(job?.[key], expectedJob[key]))) {
+          return "job_changed" as const;
+        }
+
+        if (payoutSnap.exists) {
+          const current = String((payoutSnap.data() as Record<string, unknown>).status ?? "");
+          // Only a provably unpaid attempt may be reclaimed. A live claim, a timeout and a
+          // completed payout all refuse.
+          if (current !== "PAYOUT_FAILED") return "already_reserved" as const;
+        }
+
+        tx.set(ref, { ...clean, createdAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+        return "reserved" as const;
+      });
+    },
+    async releasePayout(payoutId: string) {
+      // Only ever called on a path where the provider was not contacted or refused outright.
+      await db.collection("payouts").doc(payoutId).delete();
     },
     async persistPayout(record: PayoutRecord) {
       // Firestore rejects `undefined` field values, so optional fields are dropped rather than

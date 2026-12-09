@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1399" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1409" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -569,6 +569,11 @@ jobs:
       # passed, correctly and uselessly.
       - run: node scripts/check_state_is_rendered.mjs --selftest
       - run: node scripts/check_state_is_rendered.mjs
+      # AUDIT-R39: `PayoutDeps` grew two members and its test fixture did not, and all 31 tests
+      # stayed green because the suite is .mjs and tsc never reads it. This catches an interface
+      # that grows without its doubles.
+      - run: node scripts/check_test_doubles_are_complete.mjs --selftest
+      - run: node scripts/check_test_doubles_are_complete.mjs
       # REM-056: localisation is half-done -- strings.xml and a Swahili locale exist, and 196
       # user-facing literals are still inline in Text(...). This is a ratchet, not a fix: the count
       # only goes down. Migrating 196 strings by hand across 23 composables cannot show its work in
@@ -788,6 +793,8 @@ jobs:
       # both pass the duplicate gate and both pay. Enabling payouts now requires the fix.
       - run: node scripts/check_payout_enablement.mjs --selftest
       - run: node scripts/check_payout_enablement.mjs
+      - run: node scripts/check_money_moves_are_claimed.mjs --selftest
+      - run: node scripts/check_money_moves_are_claimed.mjs
       # AUDIT-R39: `worker_kyc` has two status vocabularies; the rules gate reads the one nothing
       # writes. Both half-fixes are wrong, so the split is pinned rather than quietly renamed.
       - run: node scripts/check_kyc_vocabulary.mjs --selftest

@@ -46,8 +46,16 @@ function fundedJob(overrides = {}) {
   };
 }
 
-function makeDeps({ job = fundedJob(), pending = null, providerStatus = 202, tokenFails = false } = {}) {
-  const calls = { token: 0, request: 0, persists: [], findPending: [] };
+/**
+ * Build a `PayoutDeps` fake.
+ *
+ * Naming the interface here is load-bearing, not decoration: `check_test_doubles_are_complete.mjs`
+ * finds the fixtures for an interface by that name, and this file did not name it. That is how this
+ * fake sat two required members short of `PayoutDeps` while the guard reported OK — it was looking
+ * at the other fixture file and never at this one.
+ */
+function makeDeps({ job = fundedJob(), pending = null, providerStatus = 202, tokenFails = false, alreadyReserved = false, jobChanged = false } = {}) {
+  const calls = { token: 0, request: 0, persists: [], findPending: [], reserves: [], reserveJobs: [], releases: [] };
   return {
     calls,
     deps: {
@@ -74,6 +82,17 @@ function makeDeps({ job = fundedJob(), pending = null, providerStatus = 202, tok
       },
       async queryProviderPayoutStatus() {
         return { kind: "ok", status: "PENDING" };
+      },
+      // AUDIT-R39: the reservation is required, and its absence here was invisible -- this file's
+      // five core tests stayed green until the first one tried to reach the provider.
+      async reservePayout(record, expectedJob) {
+        calls.reserves.push(record);
+        calls.reserveJobs.push(expectedJob);
+        if (jobChanged) return "job_changed";
+        return alreadyReserved ? "already_reserved" : "reserved";
+      },
+      async releasePayout(payoutId) {
+        calls.releases.push(payoutId);
       },
       async persistPayout(record) {
         calls.persists.push(record);
@@ -212,8 +231,10 @@ test("core: 202 becomes PAYOUT_PENDING with a real reference, never success", as
   assert.equal(calls.persists[0].payoutKind, "CASHOUT");
 });
 
-test("historical fake: a non-202 or network failure records FAILED", async () => {
-  for (const providerStatus of [500, 400, "network", "timeout"]) {
+test("historical fake: a definite refusal records FAILED and releases the claim", async () => {
+  // A 4xx/5xx or a refused connection means the provider did NOT pay. Only that case is FAILED,
+  // because FAILED is terminal and blocks a retry -- correct here, wrong for a timeout.
+  for (const providerStatus of [500, 400, "network"]) {
     const { deps, calls } = makeDeps({ providerStatus });
     const result = await submitDisbursement(
       { payoutId: "P-1", jobId: "job-1", externalId: "job-1", workerId: WORKER_ID, workerMomoNumber: WORKER_MSISDN, clientUid: OWNER_UID, amountUgx: 5000, env: SANDBOX_ENV },
@@ -222,7 +243,22 @@ test("historical fake: a non-202 or network failure records FAILED", async () =>
     assert.equal(result.ok, false);
     assert.equal(calls.persists.length, 1);
     assert.equal(calls.persists[0].status, "PAYOUT_FAILED");
+    assert.deepEqual(calls.releases, ["P-1"], "no money moved, so the claim is dropped");
   }
+});
+
+test("historical fake: a timeout records UNKNOWN and KEEPS the claim", async () => {
+  // AUDIT-R39: this case used to sit in the loop above and assert FAILED alongside the refusals.
+  // A timeout is the one outcome where money may have moved, so it must not be recorded as a
+  // failure and must not release its claim -- releasing it is how a retry pays twice.
+  const { deps, calls } = makeDeps({ providerStatus: "timeout" });
+  const result = await submitDisbursement(
+    { payoutId: "P-1", jobId: "job-1", externalId: "job-1", workerId: WORKER_ID, workerMomoNumber: WORKER_MSISDN, clientUid: OWNER_UID, amountUgx: 5000, env: SANDBOX_ENV },
+    deps
+  );
+  assert.equal(result.ok, false);
+  assert.equal(calls.persists[0].status, "PAYOUT_UNKNOWN");
+  assert.deepEqual(calls.releases, [], "a timed-out payout must never release its claim");
 });
 
 // ------------------------------------------------------------- cashouts
