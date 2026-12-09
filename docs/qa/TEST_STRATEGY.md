@@ -54,11 +54,17 @@ A gate is a command that fails the pull request. The following are blocking toda
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
    (1314 pure-core tests only), and `npm run test:callables` (85, pinned) as its own gate.
 2. `functions-handlers`: the 150 handler tests on the Firestore emulator; the step asserts
-   `# pass 98` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
-3. `rules`: 138 emulator tests (128 executed, 10 gated) asserted `# tests 138`, `# pass 128` and
+   `# pass 150` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
+3. `rules`: 146 emulator tests (136 executed, 10 gated) asserted `# tests 146`, `# pass 136` and
    `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite
    prints it twice; both pins are checked, because a guard that reads one of two tripwires cannot be
    right about the pair.
+
+   These figures were wrong here while the workflow was right: this paragraph said `# pass 98` for
+   handlers and 138/128 for rules, and `check_suite_counts` pins 150 and 146/136. Both sets were once
+   true, so nothing looked broken -- the document simply stopped tracking the workflow. The guard now
+   reads the pins from `ci.yml`, which is why this paragraph and the workflow cannot drift again
+   without a failure.
 4. `android`: `:app:compileDebugKotlin`, `:app:testDebugUnitTest`, then
    `:app:jacocoTestCoverageVerification`.
 5. `documentation`: link integrity, document map, traceability, README claims, architecture guards,

@@ -639,3 +639,43 @@ function reads like the authority on escrow and is not). Ten are real gaps where
 the missing feature: no review is rendered anywhere (so `getUserRatings` has no screen and
 `reportReview` has nowhere to attach), KYC submission and phone change have backend callables and no UI
 entry point, and the browse feed's rate filter has no control.
+
+---
+
+## What "production ready" means here, measured
+
+This file is long. The short version is below, and every line of it is checkable rather than a feeling
+about the codebase.
+
+### 1. Closed by code, this branch
+
+- The three safety callables are reachable: drawer → `SafetyIncidentSheet` → view model → repository →
+  callable. The consequence sentence shown is the server's own `immediateAction`.
+- Two reachability guards with selftests, wired into CI: registered callables must have a call site, and
+  public view-model functions must be reachable from a composable. The second found and removed a fake
+  sign-in (`loginUserWithPhone`) and four dead functions.
+- 1,399 backend tests, 150 handler tests, 136 rules tests, and 93 of 94 static guards pass in CI.
+
+That is the part a commit can do, and it is done.
+
+### 2. Not closeable by a commit — these are the blockers
+
+| Blocker | What it needs | Consequence today |
+|---|---|---|
+| Deploy (`GAP-001`) | A `FIREBASE_SERVICE_ACCOUNT` repo secret | Nothing has ever been deployed. The rules in this repo are **not live**. |
+| Release signing (`GAP-018`) | A keystore and owner decision | No signed release build exists. |
+| Device pilot (`GAP-019`) | A phone and a person | **No Android code in this project has ever run.** Everything is compiled and read, never used. |
+| Screen-reader pass (`GAP-020`) | TalkBack on a device | Accessibility is reasoned about, not experienced. |
+| MoMo sandbox (`GAP-021`) | MTN sandbox credentials | No live payment has ever been made. The cashout/collection path is stubbed off pending exactly this review. |
+| Terms (`GAP-024`) | A Ugandan lawyer | The agreement text and `RETENTION_CATALOGUE` statutory periods are placeholders. |
+| Retention purge (`dataRights`) | The same legal review | A purge built on placeholder law would delete real identity documents. |
+
+### 3. The honest summary
+
+The code side is in better shape than the numbers suggest and the product side is in worse shape than
+the test suite suggests. A green CI on this project means "the parts that can be checked without running
+the app are correct". It does not mean a person can sign up, get hired, be paid and be made safe — that
+chain has never been walked end to end by anyone, on any device.
+
+**`NOT READY FOR PRODUCTION` is not a stale label.** It is the accurate description of a codebase whose
+entire evidence base is static.
