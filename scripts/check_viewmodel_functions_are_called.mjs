@@ -39,17 +39,16 @@ export const UNCALLED_VM_FUNCTIONS = new Map([
   // --- superseded by a live path; dead duplicates that look authoritative -------------------
   [
     "getUserRatings",
-    "REAL GAP. Nothing renders a review anywhere in the app, so there is no review row to report or " +
-      "display. This is the reason reportReview still has no screen."
-  ],
-  [
-    "getUserDisputes",
-    "No screen lists a user's own disputes; the admin arbitration console reads the admin queue instead."
+    "REAL GAP, and now the only thing standing between a review and a reader. submitRating writes " +
+      "worker_stats/{uid}, and the browse cards now display it -- but a worker's individual written " +
+      "reviews have no screen. The repository call is a straight passthrough to ratingsForUser."
   ],
   [
     "setRateRange",
-    "The browse feed's rate filter. N3 fixed the permanently-empty feed partly by widening the band, but " +
-      "no control exists to change it -- so no user can widen it themselves."
+    "REAL GAP. minRate/maxRate drive the browse filter (every provider is checked against them) and " +
+      "NOTHING IN THE UI SETS THEM. N3 widened the band to 0..10,000,000 so the feed is no longer empty, " +
+      "but that fixed the symptom: a user who wants \"under 200,000\" still cannot ask for it, because " +
+      "no slider or field anywhere touches filterState's rate bounds. This needs a control, not deletion."
   ],]);
 
   // --- a recurring-proposal pair with no UI -----------------------------------------------------

@@ -3613,11 +3613,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         disputeSubmissionState.value = DisputeSubmissionState.Idle
     }
 
-    fun getUserDisputes(): Flow<List<DisputeEntity>> {
-        // C2-2 Fix #3 (F7): the caller's own disputes are keyed by the authenticated uid.
-        val userId = currentAuthenticatedUid() ?: return flowOf(emptyList())
-        return repository.getDisputesForUser(userId)
-    }
 
     // ==================== AUTH-001: Phone Authentication Methods ====================
 
