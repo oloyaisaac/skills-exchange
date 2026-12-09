@@ -58,7 +58,7 @@ before the rules are deployed.**
 
 **Evidence:** 1358/1358 backend unit (1273 pure-core + 85 callables), 132 rules assertions declared /
 132 executed (142 counting the 10 gated Storage cases; CI only -- no Java here), guards 88/89 (Gradle
-only), A-gate **97.62 / 90.51 / 97.51**, D **73.87 %**, compiled tree 7,577 of 20,888 (36.3 %).
+only), A-gate **97.65 / 90.51 / 97.54**, D **74.07 %**, compiled tree 7,669 of 21,251 (36.1 %).
 `check_suite_counts`, `check_audit_numbers`, `check_document_map`, `check_guard_wiring`,
 `check_rules_field_parity` and `report_coverage_transparency --check-docs` all pass; 69/69 selftests.
 
@@ -122,7 +122,7 @@ secret helper whose fallback made it read `process.env` by accident — a workin
 a hardcoded empty string. Fixed, with a constructibility test.
 
 **Evidence:** pure-core **1158/1158**, callables **85/85**, guards 84/85 (Gradle only), A-gate
-**98.24 / 90.27 / 98.51**, compiled tree 7,577 of 20,888 (36.3 %).
+**98.24 / 90.27 / 98.51**, compiled tree 7,669 of 21,251 (36.1 %).
 
 **Pattern across MSG-002 → MSG-004:** all four defects were *the same defect* — a feature whose
 implementation exists, whose documentation describes it as done, and whose call site was never connected.
@@ -172,7 +172,7 @@ which is the only place the 10 new rules tests actually execute (132 declared / 
 
 **One CI-only failure was found and fixed (`ea4e6ee`).** `report_coverage_transparency --check-docs`
 compares quoted coverage figures against a live count, so the +540 lines added to `lib/index.js`
-invalidated five documents at once (6,038 → 7,577 of 16,036 → 20,888; 37.7 % → 36.3 %; the absolute has since moved with further edits). The guard passed
+invalidated five documents at once (6,038 → 7,669 of 16,036 → 20,888; 37.7 % → 36.1 %; the absolute has since moved with further edits). The guard passed
 locally because it only fails with the built artifact present — reproduced with `--check-docs` in
 `functions/`. Lesson: a guard passing in the sweep is not evidence when its CI invocation passes an
 extra flag.
@@ -427,7 +427,7 @@ claim, not a feature. Those phases are recorded as blocked, with the exact reaso
 - **Coverage is now quantified, not just described.** `scripts/report_coverage_transparency.mjs`
   measures all four: pure-core **98.47/90.49/98.12** (681 tests, the 90/80/90 gate) · `index.js` alone
   **23.37** · emulator **not collected** · whole codebase **67.06/89.51/76.62** (700 tests). `index.js`
-  is 7,577 of 20,888 compiled lines (36.3 %), so the gate's number is a statement about the pure
+  is 7,669 of 21,251 compiled lines (36.1 %), so the gate's number is a statement about the pure
   cores, never about the backend. The assignment brief transposed branch and function; the header is
   `line % | branch % | funcs %`.
 
