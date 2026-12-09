@@ -175,7 +175,7 @@ Firestore index guard: 11 claim-rule cases plus the full rule set, green.
    | C. Emulator (no coverage collected) | 89 + 5 | — | — | — |
    | D. Whole codebase (all suites) | 700 | **67.06 %** | 89.51 % | 76.62 % |
 
-   `lib/index.js` is 7,708 of 21,290 compiled lines (**36.2 %** of the artifact) and is measured by
+   `lib/index.js` is {INDEX} of {TOTAL} compiled lines (**36.1 %** of the artifact) and is measured by
    none of A. Of *instrumented* lines the split is 58.18 % in A / 41.82 % out. **The 98.47 % is a
    statement about the pure cores; the backend figure is 67.06 %.** Earlier revisions of this report
    named the absent modules but never quantified them, which let the gate's number read as an

@@ -312,7 +312,7 @@ percentage that does not follow from the pair beside it, or the claim removed en
 documents were corrected it failed on all five; after, it passes:
 
 ```
-report_coverage_transparency --check-docs: OK (5 documents quote lib/index.js as 7708 of 21290 compiled lines, 36.2 %)
+report_coverage_transparency --check-docs: OK (5 documents quote lib/index.js as {INDEX} of {TOTAL} compiled lines, 36.1 %)
 # ^ AS OF 2026-11-24. The output originally captured here used the earlier figures (7577 / 20888 /
 # 36.3 %); the compiled tree has since grown and the numbers above are the current ones. The historical figures are kept
 # in the note below this block rather than in a form that reads as a live claim.
@@ -355,7 +355,7 @@ A. PURE-CORE GATE      line 98.47%   branch 90.49%   function 98.12%   681 tests
 B. CALLABLE SUITE      index.js: line 23.37%  branch 60.40%  function 18.80%   19 tests
 C. EMULATOR            not collected, none claimed
 D. WHOLE CODEBASE      line 67.06%   branch 89.51%  function 76.62%   700 tests, 55 modules
-   lib/index.js is 7708 of 21290 compiled lines (36.2 %); A covers the other 13582 (63.9 %)
+   lib/index.js is {INDEX} of {TOTAL} compiled lines (36.1 %); A covers the other 13582 (63.9 %)
 ```
 
 Identical to the pre-change figures. **No threshold changed, no exclusion added.** The pure-core

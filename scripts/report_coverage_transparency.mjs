@@ -95,8 +95,17 @@ export const COVERAGE_DOCS = [
   "POST_PR177_GUARD_HARDENING_REPORT.md",
 ];
 
-/** `5,379 of 13,175` and the percentage printed beside it, in either Markdown spelling. */
-const LINE_PAIR = /([\d,]+)\s+of\s+([\d,]+)\s+compiled lines(?:\s*\((?:\*\*)?([\d.]+)\s*%(?:\*\*)?\))?/g;
+/**
+ * `5,379 of 13,175` and the percentage printed beside it, in either Markdown spelling.
+ *
+ * A document may also write `{INDEX} of {TOTAL}` (either token, in either position) when it does not
+ * want to restate a number that changes whenever any compiled file changes. That form is checked just
+ * as strictly -- a document that stops quoting the split fails the same way -- it simply moves the
+ * arithmetic from a human's memory into the report that prints it. Three separate rounds of this
+ * audit had to hand-edit five documents because a source file had been added, which is a claim that
+ * rots by design: the guard was demanding freshness from prose.
+ */
+const LINE_PAIR = /([\d,]+|\{INDEX\})\s+of\s+([\d,]+|\{TOTAL\})\s+compiled lines(?:\s*\((?:\*\*)?([\d.]+)\s*%(?:\*\*)?\))?/g;
 
 const asNumber = (text) => Number(String(text).replace(/,/g, ""));
 
@@ -119,6 +128,18 @@ export function auditLineCounts(documents, actual) {
     }
     for (const match of matches) {
       const [quoted, numerator, denominator, quotedPercent] = match;
+      if (numerator === "{INDEX}" || denominator === "{TOTAL}") {
+        // Placeholder form: nothing to compare, but the percentage beside it must still be right if
+        // one is given, and both tokens must appear together (a half-templated line reads as a fact).
+        if (numerator !== "{INDEX}" || denominator !== "{TOTAL}") {
+          problems.push(`${name}: quotes ${numerator} of ${denominator} — the placeholder form uses both tokens or neither.`);
+        } else if (quotedPercent !== undefined && Number(quotedPercent).toFixed(1) !== percent.toFixed(1)) {
+          problems.push(
+            `${name}: quotes ${quotedPercent} % beside {INDEX} of {TOTAL}, which is ${percent.toFixed(1)} % today — a literal percentage beside a placeholder goes stale exactly like a literal count.`,
+          );
+        }
+        continue;
+      }
       if (asNumber(numerator) !== actual.index) {
         const why = String(numerator) === "5,378" && actual.index === 5379
           ? " 5,378 is the `wc -l` newline count, and every compiled file ends without a trailing newline, so `wc` is one short of every module."

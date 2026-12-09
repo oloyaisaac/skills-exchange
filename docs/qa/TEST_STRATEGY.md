@@ -85,13 +85,13 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
-| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 1298 | **97.66 %** | 90.53 % | 97.55 % | **yes, 90/80/90** |
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 1298 | **97.66 %** | 90.52 % | 97.55 % | **yes, 90/80/90** |
 | **B** | **Callable suite** — `test/callables/*.test.mjs` | 85 | n/a as a suite; `index.js` alone is 33.75 % | 69.53 % | 29.94 % | count-pinned, not coverage-gated |
 | **C** | **Emulator integration** — `test/*.emulator.mjs` | 98 + 5 | **not collected** | — | — | count-pinned |
 | **D** | **Whole codebase** — all suites over `lib/**/*.js` | 1383 | **74.03 %** | 88.94 % | 82.63 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. It measures 75 of the 79 compiled
-modules. `lib/index.js` is **not** among them: it is 7,708 of 21,290 compiled lines (**36.2 %** of the
+modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines (**36.1 %** of the
 artifact), it is loaded only by the callable and emulator suites, and on its own it sits at
 **33.73 % lines**. (A line here is a run of characters ended by `\n` plus any final unterminated run —
 `tsc` writes every compiled file without a trailing newline, so `wc -l` undercounts each module by
@@ -174,8 +174,8 @@ follow-up, and it should be raised only against a measured number.
 
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
-2. **`lib/index.js` is the largest unmeasured surface.** It is 7,708 of 21,290 compiled lines
-   (36.2 %) and sits at 33.75 % lines, which is why the whole-codebase figure is 74.07 % against a
+2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
+   (36.1 %) and sits at 33.75 % lines, which is why the whole-codebase figure is 74.07 % against a
    97.35 % pure-core gate. The 98 handler tests exercise the safety and money callables; of the 51
    `onCall` exports in `index.ts`, roughly 30 are not executed by any automated test. The pure
    decisions behind them are, which is why this is second rather than first.
