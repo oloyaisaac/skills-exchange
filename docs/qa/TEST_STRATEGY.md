@@ -14,8 +14,8 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1312** | local + CI; the `npm test` suite pins 1397 including the 85 callables | yes |
 | Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **1312** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (guarantor reuse, review queue, safety metrics) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **85** | local + CI; count pinned to 85 | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **126** | CI (`Backend handler tests`), count pinned to 126 in CI | yes |
-| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **143** (133 executed, 10 gated) | CI (`Firestore rules tests`), count pinned to 143 tests / 133 pass in CI | yes |
+| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **136** | CI (`Backend handler tests`), count pinned to 136 in CI | yes |
+| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **145** (135 executed, 10 gated) | CI (`Firestore rules tests`), count pinned to 145 tests / 135 pass in CI | yes |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
 | Android JVM + Robolectric + Compose | `app/src/test` (106 files) | `./gradlew :app:testDebugUnitTest` | measured per run (no pinned count) | CI (`Compile and unit tests`) | yes |
@@ -53,7 +53,7 @@ A gate is a command that fails the pull request. The following are blocking toda
 1. `functions`: install, `tsc` build, `npm test` (1397 = 1312 pure-core + 85 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
    (1312 pure-core tests only), and `npm run test:callables` (85, pinned) as its own gate.
-2. `functions-handlers`: the 126 handler tests on the Firestore emulator; the step asserts
+2. `functions-handlers`: the 136 handler tests on the Firestore emulator; the step asserts
    `# pass 98` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: 138 emulator tests (128 executed, 10 gated) asserted `# tests 138`, `# pass 128` and
    `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite

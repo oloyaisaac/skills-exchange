@@ -306,6 +306,13 @@ import {
   SETTLEMENT_BLOCKED_REASONS,
 } from "./disputeWorkflow.js";
 import {
+  fileIncident,
+  SAFETY_POLICY_REF,
+  type IncidentSeverity,
+  type IncidentType,
+} from "./incidentReporting.js";
+import { buildEnforcement } from "./enforcement.js";
+import {
   FRESH_AUTH_WINDOW_SECONDS,
   ASSIGNED_JOB_FIELD,
   ERASURE_STEPS,
@@ -4965,6 +4972,145 @@ export const getSosDispatchStatus = functions.runWith(callable()).https.onCall(a
     ...description,
     chatMessage: dispatchChatMessage(description, new Date().toISOString().slice(11, 16)),
     incidentId,
+  };
+});
+
+/**
+ * INCIDENT-01: file a safety incident. This is the entry point the policy module never had.
+ *
+ * `incidentReporting.ts` decides what a report is, which severity freezes an account, and how a
+ * triage SLA is set. It had a passing test file and no caller, and `firestore.rules` made `reports`
+ * client-read-only (`allow write: if false`) with no callable writing it -- so in the shipped product
+ * there was NO WAY to report a safety incident at all. A person who felt unsafe had the SOS button
+ * (which pages a contact) and nothing else: no record, no triage, no SLA, no freeze.
+ *
+ * That gap is not symmetric. `IMMEDIATE_ACTION_BY_SEVERITY` says a HIGH report freezes the account and
+ * a CRITICAL one also pages the safety officer -- a promise the product made in its policy and could
+ * not keep, because nothing ever created the enforcement record the freeze is read from.
+ *
+ * So this callable does three things, in the order that matters to the person filing it:
+ *
+ *   1. validates and writes the report (the policy does the validation, so there is one copy of it);
+ *   2. when the severity calls for it, writes the enforcement record that actually freezes the
+ *      reported account -- built through `buildEnforcement`, so the capability matrix is the one
+ *      from `enforcement.ts` and not a second opinion here;
+ *   3. when it is CRITICAL, writes to `sms_admin_alerts`, which is the same channel the escrow and
+ *      safety monitors already page through.
+ *
+ * The reporter learns their own reference and nothing about the subject.
+ */
+export const reportIncident = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to report an incident.");
+  }
+  const reporterUid = context.auth.uid;
+  const {
+    type,
+    severity,
+    narrative,
+    subjectUid,
+    jobId,
+    evidenceRefs,
+  } = (data || {}) as {
+    type?: IncidentType;
+    severity?: IncidentSeverity;
+    narrative?: string;
+    subjectUid?: string;
+    jobId?: string;
+    evidenceRefs?: string[];
+  };
+
+  // The id is generated here, never supplied: a caller that chose it could overwrite another report.
+  const incidentId = db.collection("reports").doc().id;
+  const now = Date.now();
+
+  let filed;
+  try {
+    filed = fileIncident({
+      incidentId,
+      reporterUid,
+      subjectUid: subjectUid || undefined,
+      jobId: jobId || undefined,
+      type: type as IncidentType,
+      severity: severity as IncidentSeverity,
+      narrative: narrative || "",
+      evidenceRefs: Array.isArray(evidenceRefs) ? evidenceRefs.slice(0, 20) : [],
+      createdAt: now,
+    });
+  } catch (e: any) {
+    // The policy's sentence is written for a person, so it is the one shown.
+    throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
+  }
+
+  const { report, immediateAction } = filed;
+
+  // A subject is required to freeze anyone, and the policy already refuses a report that names its
+  // own author, so a self-report can never lock the reporter out of their own account.
+  let enforcementRef: string | undefined;
+  if (immediateAction !== "NONE" && report.subjectUid) {
+    // Both freeze levels are a SUSPENSION: the difference is whether a human is paged, not how much
+    // the account loses. Writing one value through the same branch keeps the two from diverging.
+    const action = "SUSPENSION" as const;
+    const record = buildEnforcement({
+      enforcementRef: `SAFETY-${incidentId}`,
+      targetUid: report.subjectUid,
+      action,
+      policyRef: SAFETY_POLICY_REF,
+      evidenceRef: incidentId,
+      // The reporter is not an administrator and must not be recorded as one. The person who made the
+      // enforceable decision is the incident pipeline itself, at intake, acting on the policy -- so the
+      // actor is the system, and the report id is the evidence the decision rests on.
+      actorUid: "system:safety-intake",
+      issuedAt: now,
+      // An intake freeze is temporary: it stops the reported account accepting work while a human
+      // looks. Without an end date `buildEnforcement` refuses, which is the correct pressure -- an
+      // automatic freeze with no expiry is a permanent ban decided by an algorithm.
+      expiresAt: now + 72 * 3_600_000,
+      // §18(1): the frozen person must be able to challenge it.
+      appealable: true,
+    });
+    enforcementRef = record.enforcementRef;
+    await db.collection("enforcement_records").doc(record.enforcementRef).set({
+      ...record,
+      sourceIncidentId: incidentId,
+    });
+  }
+
+  await db.collection("reports").doc(incidentId).set({
+    ...report,
+    enforcementRef,
+    immediateAction,
+    // The reporter's own copy of the reference, so the screen can quote it back to them.
+    publicRef: incidentId,
+  });
+
+  // The paging channel the escrow and safety monitors already use. A CRITICAL incident must not wait
+  // for someone to open a dashboard.
+  if (immediateAction === "FREEZE_AND_PAGE_SAFETY_OFFICER") {
+    await db.collection("sms_admin_alerts").add({
+      kind: "SAFETY_INCIDENT_CRITICAL",
+      incidentId,
+      // No narrative: this text goes to an SMS. The id is enough to open the case, and a report may
+      // name a person who has not been told they are the subject.
+      message: `CRITICAL safety incident ${incidentId} was filed. Open the safety queue now.`,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
+  // Back to the reporter: their reference, the immediate action, and the subject's PUBLIC view only
+  // when they are the subject. The reporter does not get the subject's report.
+  return {
+    success: true,
+    incidentId,
+    reference: incidentId,
+    immediateAction,
+    // A sentence, because "FREEZE_ACCOUNT" is not something to show a frightened person.
+    message:
+      immediateAction === "FREEZE_AND_PAGE_SAFETY_OFFICER"
+        ? `Your report is recorded as ${incidentId}. Because you marked it critical, our safety officer has been paged and the account you named cannot accept new work while it is reviewed.`
+        : immediateAction === "FREEZE_ACCOUNT"
+          ? `Your report is recorded as ${incidentId}. The account you named cannot accept new work while it is reviewed.`
+          : `Your report is recorded as ${incidentId}. Our safety team will review it and contact you.`,
   };
 });
 

@@ -2062,3 +2062,98 @@ test("the owner attaches posting photos only while the job is open", async () =>
     })
   );
 });
+
+/**
+ * INCIDENT-01: a safety report is not a document anyone can write, and not one the subject can read.
+ *
+ * Before this, `reports` was `allow write: if false` with no callable writing it, so there was no way
+ * to file a safety incident at all. The callable now writes it with the Admin SDK, which bypasses
+ * these rules -- so what these tests hold is the boundary around that: a client still cannot forge a
+ * report, and the person a report names cannot read it.
+ *
+ * The subject's exclusion is the point. A report may name someone who has not been told they are the
+ * subject; letting them read it would turn a confidential safety channel into an accusation with no
+ * investigation behind it. They learn only when an enforcement record exists for them, which is a
+ * separate document with a separate rule.
+ */
+test("a client cannot forge a safety report, and its subject cannot read one", async () => {
+  // Written the way the callable writes it, with rules disabled, so the tests below are about read
+  // and write permission rather than about who could create the fixture.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "reports", "inc_1"), {
+      reporterUid: OWNER,
+      subjectUid: WORKER,
+      type: "assault_or_threat",
+      severity: "CRITICAL",
+      narrative: "something happened that this test does not need to restate",
+      status: "REPORTED",
+      enforcementRef: "SAFETY-inc_1",
+      createdAt: 1_700_000_000_000,
+    });
+  });
+
+  // The reporter may read their own report back.
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "reports", "inc_1")));
+  // An admin may read it, because they have to investigate it.
+  await assertSucceeds(getDoc(doc(as(ADMIN, { admin: true }), "reports", "inc_1")));
+
+  // The SUBJECT may not: a report about somebody is not their document to read.
+  await assertFails(getDoc(doc(as(WORKER, freshAuth()), "reports", "inc_1")));
+  // Nor may an unrelated account.
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "reports", "inc_1")));
+  // Nor an anonymous one.
+  await assertFails(getDoc(doc(anon(), "reports", "inc_1")));
+
+  // Nobody writes a report from a client, not even its own author: the callable is the only path,
+  // because it is what runs the severity policy and creates the freeze.
+  await assertFails(
+    setDoc(doc(as(OWNER, freshAuth()), "reports", "inc_forged"), {
+      reporterUid: OWNER,
+      subjectUid: STRANGER,
+      type: "fraud_or_scam",
+      severity: "CRITICAL",
+      narrative: "a forged report that would freeze an innocent account",
+      status: "REPORTED",
+    })
+  );
+  // And the author cannot edit their own report after filing -- a safety record must be immutable.
+  await assertFails(
+    updateDoc(doc(as(OWNER, freshAuth()), "reports", "inc_1"), { severity: "LOW" })
+  );
+});
+
+test("an enforcement record is server-written and readable only by its target and admins", async () => {
+  // This is what `enforcement.isRestrictedAt` reads to decide whether an account is frozen. A client
+  // that could write here could lift its own suspension by deleting the record.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "enforcement_records", "SAFETY-inc_1"), {
+      enforcementRef: "SAFETY-inc_1",
+      targetUid: WORKER,
+      action: "SUSPENSION",
+      policyRef: "SAFETY_INCIDENT",
+      actorUid: "system:safety-intake",
+      issuedAt: 1_700_000_000_000,
+      expiresAt: 1_700_259_200_000,
+      appealable: true,
+      revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
+    });
+  });
+
+  // §18(2): the restricted account must be able to see what was restricted and appeal it.
+  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "enforcement_records", "SAFETY-inc_1")));
+  await assertSucceeds(getDoc(doc(as(ADMIN, { admin: true }), "enforcement_records", "SAFETY-inc_1")));
+
+  // Everyone else is refused.
+  await assertFails(getDoc(doc(as(OWNER, freshAuth()), "enforcement_records", "SAFETY-inc_1")));
+  await assertFails(getDoc(doc(anon(), "enforcement_records", "SAFETY-inc_1")));
+
+  // And the frozen account cannot lift its own suspension.
+  await assertFails(
+    deleteDoc(doc(as(WORKER, freshAuth()), "enforcement_records", "SAFETY-inc_1"))
+  );
+  await assertFails(
+    updateDoc(doc(as(WORKER, freshAuth()), "enforcement_records", "SAFETY-inc_1"), {
+      expiresAt: 1,
+    })
+  );
+});

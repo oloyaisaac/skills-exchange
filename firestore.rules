@@ -346,9 +346,26 @@ service cloud.firestore {
     // category, the size, the SLA and the priority ladder); triage is admin-only through
     // `resolveReport`. The reporter may read the outcome of their own report; nobody may rewrite the
     // history of a triaged report from a client.
+    // INCIDENT-01: safety reports are written ONLY by the `reportIncident` callable, and read only by
+    // their author and admins. The author field is `reporterUid` (what the callable writes) rather
+    // than `reportedBy`, which was a guess from a document shape nothing ever produced.
+    //
+    // The subject of a report must NOT be able to read it: a report may name someone who has not
+    // been told they are the subject, and exposing it would turn a safety channel into an accusation
+    // with no investigation behind it. They learn from the enforcement record only when one exists.
     match /reports/{reportId} {
       allow read: if isAuthenticated() && (
-        isAdmin() || resource.data.reportedBy == request.auth.uid
+        isAdmin() || resource.data.reporterUid == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // INCIDENT-01: the enforcement records the safety intake writes. Server-only, admins may read.
+    // These are what `enforcement.isRestrictedAt` reads to decide whether an account is frozen, so a
+    // client that could write here could lift its own suspension by deleting the record.
+    match /enforcement_records/{enforcementRef} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || resource.data.targetUid == request.auth.uid
       );
       allow write: if false;
     }

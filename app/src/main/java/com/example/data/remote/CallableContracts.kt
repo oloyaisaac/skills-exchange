@@ -79,6 +79,22 @@ object CallableContracts {
             required = mapOf("audioBase64" to CallableValueType.STRING),
             optional = mapOf("mimeType" to CallableValueType.STRING)
         ),
+        // INCIDENT-01: a safety report is filed on the server, because the server is what applies the
+        // severity policy and creates the account freeze the policy requires. `evidenceRefs` is a LIST
+        // of storage references, not URLs: the callable never dereferences them.
+        CallableContract(
+            name = "reportIncident",
+            required = mapOf(
+                "type" to CallableValueType.STRING,
+                "severity" to CallableValueType.STRING,
+                "narrative" to CallableValueType.STRING
+            ),
+            optional = mapOf(
+                "subjectUid" to CallableValueType.STRING,
+                "jobId" to CallableValueType.STRING,
+                "evidenceRefs" to CallableValueType.LIST
+            )
+        ),
         // REM-027: cancellation is a server decision, so it goes through a typed contract like every
         // other callable. The server refuses a caller who is neither the job's owner nor its assigned
         // worker, and it refuses a second cancellation of the same job.
