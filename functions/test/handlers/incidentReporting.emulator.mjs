@@ -2,7 +2,9 @@
  * INCIDENT-01: filing a safety incident, against the real Firestore emulator.
  *
  * `incidentReporting.ts` decided which severities freeze an account and what SLA a triage owes, and
- * `firestore.rules` made `reports` client-read-only with no callable writing it. So in the shipped
+ * nothing imported it. (`reports` has its own shipped pipeline in `fileReport`/`reports.ts`; an
+ * incident is a different record -- it carries a severity that freezes an account -- so it lives in
+ * `safety_incidents`.) So in the shipped
  * product there was no way to report a safety incident at all: the SOS button paged a personal
  * contact, and everything the safety policy promised -- a record, a triage, a freeze, a page to the
  * safety officer -- had no entry point. Every test in `incidentReporting.test.mjs` passed the whole
@@ -45,7 +47,7 @@ const report = (callerUid, data) =>
   });
 
 async function reset(db) {
-  for (const name of ["reports", "enforcement_records", "sms_admin_alerts"]) {
+  for (const name of ["safety_incidents", "enforcement_records", "sms_admin_alerts"]) {
     const snap = await db.collection(name).get().catch(() => ({ docs: [] }));
     await Promise.all(snap.docs.map((doc) => doc.ref.delete()));
   }
@@ -66,7 +68,7 @@ test("a valid report is written, attributed to the reporter, and returns a refer
   assert.equal(result.success, true);
   assert.ok(result.reference, "the reporter needs a reference to quote back");
 
-  const doc = (await db.collection("reports").doc(result.incidentId).get()).data();
+  const doc = (await db.collection("safety_incidents").doc(result.incidentId).get()).data();
   assert.equal(doc.reporterUid, REPORTER);
   assert.equal(doc.status, "REPORTED");
   assert.equal(doc.type, "assault_or_threat");
@@ -96,7 +98,7 @@ test("a report cannot name its own author, so it cannot lock the reporter out", 
     (error) => error.code === "invalid-argument" && /its own author/i.test(String(error.message)),
   );
 
-  const docs = await db.collection("reports").get();
+  const docs = await db.collection("safety_incidents").get();
   assert.equal(docs.size, 0, "a refused report must write nothing");
 });
 
@@ -145,7 +147,7 @@ test("a HIGH report freezes the named account with the capability list from enfo
   assert.equal(record.sourceIncidentId, result.incidentId);
 
   // And the report records the freeze it caused.
-  const doc = (await db.collection("reports").doc(result.incidentId).get()).data();
+  const doc = (await db.collection("safety_incidents").doc(result.incidentId).get()).data();
   assert.equal(doc.enforcementRef, record.enforcementRef);
 });
 
@@ -207,9 +209,9 @@ test("the incident id is generated, never chosen by the caller", async () => {
   });
   assert.notEqual(first.incidentId, "my-chosen-id");
 
-  const doc = (await db.collection("reports").doc(first.incidentId).get()).data();
+  const doc = (await db.collection("safety_incidents").doc(first.incidentId).get()).data();
   assert.equal(doc.reporterUid, REPORTER);
-  const hijack = await db.collection("reports").doc("my-chosen-id").get();
+  const hijack = await db.collection("safety_incidents").doc("my-chosen-id").get();
   assert.equal(hijack.exists, false, "the supplied id must not be used");
 });
 
@@ -220,7 +222,7 @@ test("an unknown incident type is refused before anything is written", async () 
     () => report(REPORTER, { type: "not_a_real_type", severity: "HIGH", narrative, subjectUid: SUBJECT }),
     (error) => error.code === "invalid-argument",
   );
-  assert.equal((await db.collection("reports").get()).size, 0);
+  assert.equal((await db.collection("safety_incidents").get()).size, 0);
   assert.equal((await db.collection("enforcement_records").get()).size, 0);
 });
 

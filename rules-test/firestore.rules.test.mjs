@@ -2064,10 +2064,10 @@ test("the owner attaches posting photos only while the job is open", async () =>
 });
 
 /**
- * INCIDENT-01: a safety report is not a document anyone can write, and not one the subject can read.
+ * INCIDENT-01: a safety incident is not a document anyone can write, and not one the subject can read.
  *
- * Before this, `reports` was `allow write: if false` with no callable writing it, so there was no way
- * to file a safety incident at all. The callable now writes it with the Admin SDK, which bypasses
+ * `reports` already has a shipped pipeline (`fileReport`); an incident is a different record because
+ * it carries a severity that freezes an account, so it lives in its own collection. The callable now writes it with the Admin SDK, which bypasses
  * these rules -- so what these tests hold is the boundary around that: a client still cannot forge a
  * report, and the person a report names cannot read it.
  *
@@ -2080,7 +2080,7 @@ test("a client cannot forge a safety report, and its subject cannot read one", a
   // Written the way the callable writes it, with rules disabled, so the tests below are about read
   // and write permission rather than about who could create the fixture.
   await env.withSecurityRulesDisabled(async (ctx) => {
-    await setDoc(doc(ctx.firestore(), "reports", "inc_1"), {
+    await setDoc(doc(ctx.firestore(), "safety_incidents", "inc_1"), {
       reporterUid: OWNER,
       subjectUid: WORKER,
       type: "assault_or_threat",
@@ -2093,21 +2093,21 @@ test("a client cannot forge a safety report, and its subject cannot read one", a
   });
 
   // The reporter may read their own report back.
-  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "reports", "inc_1")));
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "safety_incidents", "inc_1")));
   // An admin may read it, because they have to investigate it.
-  await assertSucceeds(getDoc(doc(as(ADMIN, { admin: true }), "reports", "inc_1")));
+  await assertSucceeds(getDoc(doc(as(ADMIN, { admin: true }), "safety_incidents", "inc_1")));
 
   // The SUBJECT may not: a report about somebody is not their document to read.
-  await assertFails(getDoc(doc(as(WORKER, freshAuth()), "reports", "inc_1")));
+  await assertFails(getDoc(doc(as(WORKER, freshAuth()), "safety_incidents", "inc_1")));
   // Nor may an unrelated account.
-  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "reports", "inc_1")));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "safety_incidents", "inc_1")));
   // Nor an anonymous one.
-  await assertFails(getDoc(doc(anon(), "reports", "inc_1")));
+  await assertFails(getDoc(doc(anon(), "safety_incidents", "inc_1")));
 
   // Nobody writes a report from a client, not even its own author: the callable is the only path,
   // because it is what runs the severity policy and creates the freeze.
   await assertFails(
-    setDoc(doc(as(OWNER, freshAuth()), "reports", "inc_forged"), {
+    setDoc(doc(as(OWNER, freshAuth()), "safety_incidents", "inc_forged"), {
       reporterUid: OWNER,
       subjectUid: STRANGER,
       type: "fraud_or_scam",
@@ -2118,7 +2118,7 @@ test("a client cannot forge a safety report, and its subject cannot read one", a
   );
   // And the author cannot edit their own report after filing -- a safety record must be immutable.
   await assertFails(
-    updateDoc(doc(as(OWNER, freshAuth()), "reports", "inc_1"), { severity: "LOW" })
+    updateDoc(doc(as(OWNER, freshAuth()), "safety_incidents", "inc_1"), { severity: "LOW" })
   );
 });
 

@@ -4985,6 +4985,25 @@ export const getSosDispatchStatus = functions.runWith(callable()).https.onCall(a
 });
 
 /**
+ * Drop keys whose value is `undefined`, so an optional field that was not supplied is ABSENT rather
+ * than present-and-undefined.
+ *
+ * Firestore refuses `undefined` values outright, and the policy modules here legitimately produce
+ * them: `fileIncident` echoes `subjectUid: input.subjectUid`, which is undefined for a report about a
+ * place rather than a person. Writing that object directly failed the whole call with
+ * `Cannot use "undefined" as a Firestore value` -- so "report an unsafe place" was broken while
+ * "report a person" worked. The distinction between absent and undefined matters here: a field that
+ * is absent says "not supplied", which is what a later reader should see.
+ */
+function withoutUndefined<T extends object>(value: T): Partial<T> {
+  const out: Partial<T> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== undefined) (out as Record<string, unknown>)[key] = entry;
+  }
+  return out;
+}
+
+/**
  * INCIDENT-01: file a safety incident. This is the entry point the policy module never had.
  *
  * `incidentReporting.ts` decides what a report is, which severity freezes an account, and how a
@@ -5030,7 +5049,7 @@ export const reportIncident = functions.runWith(callable()).https.onCall(async (
   };
 
   // The id is generated here, never supplied: a caller that chose it could overwrite another report.
-  const incidentId = db.collection("reports").doc().id;
+  const incidentId = db.collection("safety_incidents").doc().id;
   const now = Date.now();
 
   let filed;
@@ -5085,13 +5104,15 @@ export const reportIncident = functions.runWith(callable()).https.onCall(async (
     });
   }
 
-  await db.collection("reports").doc(incidentId).set({
-    ...report,
-    enforcementRef,
-    immediateAction,
-    // The reporter's own copy of the reference, so the screen can quote it back to them.
-    publicRef: incidentId,
-  });
+  await db.collection("safety_incidents").doc(incidentId).set(
+    withoutUndefined({
+      ...report,
+      enforcementRef,
+      immediateAction,
+      // The reporter's own copy of the reference, so the screen can quote it back to them.
+      publicRef: incidentId,
+    })
+  );
 
   // The paging channel the escrow and safety monitors already use. A CRITICAL incident must not wait
   // for someone to open a dashboard.
@@ -5190,7 +5211,9 @@ export const reportReview = functions.runWith(callable()).https.onCall(async (da
     throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
   }
 
-  await db.collection("review_reports").doc(reportId).set(report);
+  // `evidenceRef` is undefined for the self-evident reasons, so the same absent-not-undefined rule
+  // applies: a straight write failed the whole report with "Cannot use undefined as a Firestore value".
+  await db.collection("review_reports").doc(reportId).set(withoutUndefined(report));
   return {
     success: true,
     reportId,
@@ -5367,11 +5390,15 @@ export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async
   // one. (The console renders the error instead of a reassuring zero -- the same principle as the
   // comment below.)
   const SAFETY_METRICS_ROW_CAP = 5000;
-  const [incidents, reports] = await Promise.all([
+  const [incidents, reports, safetyIncidents] = await Promise.all([
     db.collection("sosIncidents").where("raisedAt", ">=", from).orderBy("raisedAt", "desc").limit(SAFETY_METRICS_ROW_CAP).get(),
     db.collection("reports").where("createdAt", ">=", from).orderBy("createdAt", "desc").limit(SAFETY_METRICS_ROW_CAP).get(),
+    // INCIDENT-01: the severity-graded incidents are a third channel and belong in the same picture.
+    // Leaving them out would mean a CRITICAL incident that paged a safety officer at 2am was invisible
+    // to the dashboard that exists to show whether the desk is keeping up.
+    db.collection("safety_incidents").where("createdAt", ">=", from).orderBy("createdAt", "desc").limit(SAFETY_METRICS_ROW_CAP).get(),
   ]);
-  if (incidents.size >= SAFETY_METRICS_ROW_CAP || reports.size >= SAFETY_METRICS_ROW_CAP) {
+  if (incidents.size >= SAFETY_METRICS_ROW_CAP || reports.size >= SAFETY_METRICS_ROW_CAP || safetyIncidents.size >= SAFETY_METRICS_ROW_CAP) {
     throw new functions.https.HttpsError(
       "failed-precondition",
       `More than ${SAFETY_METRICS_ROW_CAP} safety records in this window. Narrow the window; ` +
@@ -5389,15 +5416,30 @@ export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async
       acknowledgedAt: Number(doc.get("acknowledgedAt") || 0) || undefined,
       dispatchStatus: String((doc.get("dispatch") || {}).status || ""),
     })),
-    reports: reports.docs.map((doc) => ({
-      id: doc.id,
-      category: String(doc.get("category") || ""),
-      priority: String(doc.get("priority") || ""),
-      status: String(doc.get("status") || ""),
-      createdAt: Number(doc.get("createdAt") || 0),
-      slaDueAt: Number(doc.get("slaDueAt") || 0),
-      triagedAt: Number(doc.get("triagedAt") || 0) || undefined,
-    })),
+    reports: [
+      ...reports.docs.map((doc) => ({
+        id: doc.id,
+        category: String(doc.get("category") || ""),
+        priority: String(doc.get("priority") || ""),
+        status: String(doc.get("status") || ""),
+        createdAt: Number(doc.get("createdAt") || 0),
+        slaDueAt: Number(doc.get("slaDueAt") || 0),
+        triagedAt: Number(doc.get("triagedAt") || 0) || undefined,
+      })),
+      // Incidents mapped into the report summary so the SLA arithmetic and the open/closed counts work
+      // unchanged: severity becomes the priority, and `dueAt` (set by triage) the deadline. An incident
+      // with no triage deadline is due immediately, which is the honest reading of "nobody has picked
+      // this up yet".
+      ...safetyIncidents.docs.map((doc) => ({
+        id: doc.id,
+        category: String(doc.get("type") || ""),
+        priority: String(doc.get("severity") || ""),
+        status: String(doc.get("status") || ""),
+        createdAt: Number(doc.get("createdAt") || 0),
+        slaDueAt: Number(doc.get("dueAt") || 0) || Number(doc.get("createdAt") || 0),
+        triagedAt: Number(doc.get("triagedAt") || 0) || undefined,
+      })),
+    ],
   });
 
   // R10-P2-07: the console shows the server's own line, so a desk that cannot be read never renders
