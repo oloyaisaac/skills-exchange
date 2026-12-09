@@ -74,7 +74,10 @@ const SUITES = [
   },
   {
     name: "Backend handlers (emulator)",
-    source: "functions/test/handlers.emulator.mjs",
+    // A LIST, not one file. `test:handlers` runs `test/handlers/*.emulator.mjs` as well, and a guard
+    // that only counts the first file reports a number the suite does not produce -- which is how the
+    // escrow-sweep tests were briefly invisible to it.
+    sources: ["functions/test/handlers.emulator.mjs", "functions/test/handlers/escrowSweep.emulator.mjs"],
     testPattern: /^\s*test\(/gm,
     ciPattern: /grep -qx "# pass (\d+)" "\$RUNNER_TEMP\/handlers\.log"/,
   },

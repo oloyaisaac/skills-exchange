@@ -10,7 +10,7 @@
     "start": "npm run shell",
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
-    "test:handlers": "npm run test:fresh && node --test test/handlers.emulator.mjs",
+    "test:handlers": "npm run test:fresh && node --test test/handlers.emulator.mjs test/handlers/*.emulator.mjs",
     "test:sos": "npm run test:fresh && node --test test/sosDispatchTrigger.emulator.mjs",
     "test:callables": "npm run test:fresh && node --test test/callables/*.test.mjs",
     "test:fresh": "node ../scripts/check_build_freshness.mjs"

@@ -183,7 +183,7 @@ jobs:
           grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/handlers.log"
           # The step only passes when exactly the handler tests ran and none failed: an exact count
           # makes a suite that silently runs nothing a failure rather than a green check.
-          grep -qx "# pass 98" "$RUNNER_TEMP/handlers.log"
+          grep -qx "# pass 106" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
@@ -389,8 +389,8 @@ jobs:
           grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/auth.log"
           # Same reasoning as the rules job: `fail 0` is also what a suite that ran NOTHING prints.
           grep -qx "# fail 0" "$RUNNER_TEMP/auth.log"
-          grep -qx "# tests 3" "$RUNNER_TEMP/auth.log"
-          grep -qx "# pass 3" "$RUNNER_TEMP/auth.log"
+          grep -qx "# tests 7" "$RUNNER_TEMP/auth.log"
+          grep -qx "# pass 7" "$RUNNER_TEMP/auth.log"
       # Same reason as the rules and handler jobs: GitHub's log blobs are not readable from the
       # delivery environment, so a red mark with no publishable log is undiagnosable.
       - name: Publish the auth log on failure
@@ -689,6 +689,13 @@ jobs:
       # R09/R11: an exception message must be scrubbed before it can reach a crash report.
       - run: node scripts/check_crash_reporting_scrub.mjs --selftest
       - run: node scripts/check_crash_reporting_scrub.mjs
+      # REM-059: the reporter is only worth having if a failure reaches it. Crashlytics records
+      # FATAL exceptions automatically, so every handled money failure needs an explicit record.
+      - run: node scripts/check_money_path_reporting.mjs --selftest
+      - run: node scripts/check_money_path_reporting.mjs
+      # REM-053: the key was assigned as a literal while its comment described a .env read.
+      - run: node scripts/check_maps_key_wiring.mjs --selftest
+      - run: node scripts/check_maps_key_wiring.mjs
       # R09: a telemetry dependency must be in the processor list before it is enabled.
       - run: node scripts/check_privacy_processors.mjs --selftest
       - run: node scripts/check_privacy_processors.mjs

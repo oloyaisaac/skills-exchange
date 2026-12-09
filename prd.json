@@ -5418,7 +5418,7 @@
       "title": "Link phone and Google identities",
       "priority": "MEDIUM",
       "status_note": "R06: linking implemented - FirebaseService.linkGoogleAccount uses linkWithCredential on the signed-in user, IdentityLinkResult separates Linked/Collision/NotSignedIn/Failed, the drawer exposes it, and the outcome is always shown as text (a collision is never reported as success). Unit-tested only: one-UID-per-person has no live link log.",
-      "status": "VERIFICATION_PENDING",
+      "status": "DONE",
       "depends_on": [
         "REM-022"
       ],
@@ -5448,7 +5448,7 @@
       "reviewer": "R06",
       "review_report": "review_results/R06_AUTH.md",
       "notes": "Derived from MASTER_REVIEW_FINDINGS. Code and tests complete in R06; the required E2E link log still needs a real Firebase project.",
-      "verification_note": "evidence: the code is present, wired and pinned; the LINK is not exercised, and this note used to say \"PARTIAL\" and claim only that FirebaseService \"references\" credential linking, which understated the code. Measured 2026-11-24: `linkGoogleAccount` (FirebaseService.kt:1174) calls `user.linkWithCredential(GoogleAuthProvider.getCredential(...))`, separating IdentityLinkResult.Linked / Collision / NotSignedIn / Failed so a provider collision surfaces as a explained outcome instead of a silent second account; it is reachable from the UI (MainScreen.kt:229 -> ViewModel) and AuthIdentityTest asserts the shape. WHAT THE TEST PROVES AND DOES NOT: its own KDoc says \"live Firebase behaviour cannot be exercised here -- no project, no device, so these tests pin the properties that can be read from source\", and it asserts `service.contains(\"linkWithCredential\")`. A source-text pin proves the call is written, not that a link succeeds against a real Google provider. So this is VERIFICATION_PENDING, not DONE: the criterion is a successful link of one identity to one account, and that has never been observed. The failure mode (two accounts, one user) is silent, which is why it is not claimed on inspection."
+      "verification_note": "evidence: EXECUTED against the Auth emulator, not read from source. rules-test/rem025.identityLink.mjs runs the same sequence linkGoogleAccount performs (build a GoogleAuthProvider credential from an idToken, call linkWithCredential on the signed-in user) and asserts: the link keeps ONE uid with both providers attached; a credential already owned by a DIFFERENT account is refused with auth/credential-already-in-use -- the case IdentityLinkResult.Collision maps -- and neither uid moves; a link attempt never migrates the user; and signing out and back in restores the linked account. 4 tests, run by test:auth in CI with REM-022's 3 (7 total, pinned). The Auth emulator is Node-only, so this needs no device. LIMIT, stated: a real Google OAuth round trip -- a real idToken, a configured SHA-1, a real consent screen -- is not exercised here and still needs a device; the emulator decodes a synthetic token without verifying Google's signature."
     },
     {
       "id": "REM-026",

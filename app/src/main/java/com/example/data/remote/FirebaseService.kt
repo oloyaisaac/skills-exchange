@@ -13,6 +13,8 @@ import com.example.data.db.SosIncidentEntity
 import com.example.data.db.UserProfileEntity
 import com.example.util.GuarantorValidators
 import com.example.util.CrashSafeReporting
+import com.example.util.CrashReporting
+import com.example.util.Breadcrumb
 import com.example.util.JobStatusVocabulary
 import com.example.util.ResolvedOpportunityLink
 import com.google.firebase.FirebaseApp
@@ -452,6 +454,13 @@ class FirebaseService(private val context: Context? = null) {
         throw cancelled
     } catch (e: Exception) {
         Log.e("FirebaseService", "releaseEscrowToWorker failed: ${CrashSafeReporting.message(e)}")
+        // REM-059: this is the class of failure a crash reporter exists for, and it would otherwise
+        // never be seen. Nothing crashed: the callable threw, the user is shown a sentence, and a
+        // worker is not paid. Crashlytics records only FATAL exceptions by default, so without this
+        // the single most expensive handled failure in the app leaves no trace beyond one logcat line
+        // on a device nobody is reading. The message is scrubbed by CrashReporting before upload.
+        CrashReporting.recordNonFatal(e)
+        CrashReporting.breadcrumb(Breadcrumb.PAYOUT_FAILED)
         // The server's refusal sentence is the useful one when it exists (an HttpsError carries it in
         // `message`); fall back to a fixed sentence that says the thing that matters -- nothing moved.
         Pair(false, e.message?.takeIf { it.isNotBlank() } ?: "Escrow release could not be completed. Nothing was paid.")
@@ -2359,6 +2368,11 @@ class FirebaseService(private val context: Context? = null) {
             throw cancelled
         } catch (e: Exception) {
             Log.e("FirebaseService", "createMaterialAdvance failed: ${CrashSafeReporting.message(e)}")
+            // REM-059: a material advance is money moving to a worker before the job is paid. A
+            // handled failure here is invisible to a crash reporter unless it is recorded, and this
+            // is precisely the failure an operator needs a count of.
+            CrashReporting.recordNonFatal(e)
+            CrashReporting.breadcrumb(Breadcrumb.PAYOUT_FAILED)
             // A fixed sentence, not the exception's own. `Exception.message` on a callable failure is
             // "INTERNAL"/"UNAVAILABLE"/a stack fragment, none of which tells a resident whether money
             // moved, and the one thing this branch must say is that it did not. (This also did not
@@ -2416,6 +2430,9 @@ class FirebaseService(private val context: Context? = null) {
             throw cancelled
         } catch (e: Exception) {
             Log.e("FirebaseService", "resolveDispute failed: ${CrashSafeReporting.message(e)}")
+            // REM-059: an operator's refund decision failing is a money failure, and it returns a
+            // bare `false` to the screen -- so the only durable record of it is this record.
+            CrashReporting.recordNonFatal(e)
             false
         }
     }

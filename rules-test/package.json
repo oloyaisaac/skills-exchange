@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "test:auth": "node --test rem022.auth.mjs"
+    "test:auth": "node --test rem022.auth.mjs rem025.identityLink.mjs"
   },
   "devDependencies": {
     "@firebase/auth": "^1.10.8",

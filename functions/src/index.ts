@@ -2069,27 +2069,63 @@ export const monitorStuckEscrow = functions.pubsub.schedule("every 60 minutes").
 
   // Query by escrowStatus rather than scanning: the four funded states are the only ones where
   // money is held, and `in` keeps the read bounded to rows that can possibly be at risk.
+  //
+  // PAGINATED, and deliberately ordered by document id rather than by `escrowLockedAt`. Both parts
+  // matter and both were wrong in the first draft:
+  //
+  //  - A single `.limit(500).get()` silently ignores every funded job past the limit, and Firestore
+  //    returns them in an unspecified order, so WHICH jobs were dropped was arbitrary. A monitor that
+  //    covers an arbitrary 500 of 20,000 rows is worse than no monitor: it reports "checked=500
+  //    ok=500" and reads as health.
+  //  - Ordering by `escrowLockedAt` would have dropped exactly the rows this monitor exists to catch.
+  //    Firestore omits documents missing an orderBy field, and a job with no `escrowLockedAt` is the
+  //    one whose age is unknowable. The module grades those `UNREADABLE` deliberately, so that an
+  //    operator can see how many jobs they are blind to -- and an orderBy would have made that count
+  //    permanently zero. Ordering by `__name__` keeps every document in scope.
   const fundedStates = ["FUNDS_LOCKED_IN_ESCROW", "WORK_IN_PROGRESS", "PROOF_SUBMITTED", "REFUND_PENDING"];
-  const snap = await db.collection("jobs")
-    .where("escrowStatus", "in", fundedStates)
-    .limit(500)
-    .get();
-
-  const jobs: EscrowJobView[] = snap.docs.map((doc) => {
-    const data = doc.data() as Record<string, unknown>;
-    return {
-      jobId: doc.id,
-      escrowStatus: data.escrowStatus,
-      status: data.status,
-      escrowLockedAt: data.escrowLockedAt,
-      grandTotal: data.grandTotal,
-      escrowAmount: data.escrowAmount,
-      disputeId: data.disputeId,
-      disputeStatus: data.disputeStatus,
-    };
-  });
+  const PAGE = 500;
+  const MAX_PAGES = 40; // 20,000 funded jobs; past that the monitor is the wrong tool and says so.
+  const jobs: EscrowJobView[] = [];
+  let cursor: FirebaseFirestore.QueryDocumentSnapshot | undefined;
+  let pages = 0;
+  let truncated = false;
+  for (;;) {
+    let query = db.collection("jobs")
+      .where("escrowStatus", "in", fundedStates)
+      .orderBy(admin.firestore.FieldPath.documentId())
+      .limit(PAGE);
+    if (cursor) query = query.startAfter(cursor);
+    const page = await query.get();
+    for (const doc of page.docs) {
+      const data = doc.data() as Record<string, unknown>;
+      jobs.push({
+        jobId: doc.id,
+        escrowStatus: data.escrowStatus,
+        status: data.status,
+        escrowLockedAt: data.escrowLockedAt,
+        grandTotal: data.grandTotal,
+        escrowAmount: data.escrowAmount,
+        disputeId: data.disputeId,
+        disputeStatus: data.disputeStatus,
+      });
+    }
+    pages += 1;
+    if (page.size < PAGE) break;
+    cursor = page.docs[page.docs.length - 1];
+    if (pages >= MAX_PAGES) { truncated = true; break; }
+  }
 
   const report = gradeEscrowSweep(jobs, now);
+
+  // If the page cap was hit, say so rather than reporting a clean sweep. A truncated scan that
+  // reports "ok" is the failure this whole module is written against.
+  if (truncated) {
+    console.error(
+      `escrow sweep truncated at ${MAX_PAGES} pages (${jobs.length} funded jobs); the remaining ` +
+        "jobs were NOT checked. This monitor needs a cheaper query (an index on escrowLockedAt plus " +
+        "a bounded second pass for rows missing it) before it can cover this volume."
+    );
+  }
 
   // The summary is written even when nothing is wrong: an operator who sees a daily
   // `escrow sweep: checked=120 ok=120 ...` line can tell silence from a dead monitor.
