@@ -339,6 +339,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         // R05-P2-02: the topic is only a fallback; the real address is this device's token stored
         // server-side under the authenticated uid. Registered on every sign-in and app start.
         com.example.data.remote.PushTokenRegistrar.registerCurrentToken(viewModelScope)
+        // AUTH-002: and keep a local copy so `restoreSession` can show the device's own address
+        // before the network answers. This used to live only in an uncalled `onFcmTokenRefreshed`,
+        // so nothing ever wrote it while a live read at the top of this class waited for it.
+        com.example.data.remote.SkillsExchangeMessagingService.getToken { token ->
+            if (token != null) {
+                viewModelScope.launch { sessionManager.saveFcmToken(token) }
+            }
+        }
     }
 
     init {

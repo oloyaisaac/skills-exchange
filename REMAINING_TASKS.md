@@ -618,9 +618,20 @@ wrong answer*:
 **Deleted rather than registered (4):** `loginUserWithPhone`, `initFcm`, `onFcmTokenRefreshed`,
 `clearFcmToken`. All four had no caller, and none was neutral. `loginUserWithPhone` set
 `isAuthenticated = true` and `authState = SignedIn` from a raw string with **no server verification** —
-a fake sign-in one caller away. The other three duplicated push registration that already runs on every
-sign-in (`syncPushTopic` → `registerCurrentToken`) and on token refresh (`onNewToken`); a second
-implementation of "register the token and save it" that omits the save is a defect waiting for a caller.
+a fake sign-in one caller away.
+
+**The push-token deletion was wrong on the first attempt, and the correction is the point.** The
+reasoning was that `onFcmTokenRefreshed` duplicated work already done by `syncPushTopic` →
+`registerCurrentToken` and by `onNewToken`. That is true of *network* registration and false of
+*persistence*: the deleted function was the only thing that called `SessionManager.saveFcmToken`, and
+`restoreSession` reads `sessionManager.fcmToken.first()` on every launch. Deleting it would have left a
+live read of a value nothing writes — not a crash, just a silently empty restore path, which is exactly
+the class of defect this branch keeps finding. The write is now on the live path (`syncPushTopic`, which
+runs on every sign-in), where it belongs.
+
+The lesson is narrower than "check before deleting": a function can be redundant for one of its effects
+and sole owner of another. `onFcmTokenRefreshed` did two things, one duplicated and one not, and reading
+its body for "does something else do this" answers the wrong question unless you ask it per effect.
 
 **The 15 registered** fall in two groups. Five are superseded duplicates that look authoritative
 (`transitionJobState` can set an arbitrary `escrowStatus`; the rules refuse a forged transition, but the
