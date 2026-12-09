@@ -10,6 +10,7 @@ is published so consent is informed; it must be updated before a new processor i
 | MTN MoMo | Mobile money collection, payout and settlement | Phone number, amount, transaction reference, job reference | Uganda | MTN merchant/API agreement |
 | Google Gemini API | Voice transcription and map grounding | Audio recording, short text prompt | Google Cloud (API) | Google API terms; no training on submitted content per paid tier |
 | Google Maps Platform | Address search and map display | Approximate location, search text | Google Cloud | Google Maps Platform terms |
+| Google Firebase Crashlytics | Crash and non-fatal error diagnosis | Exception type, scrubbed message, stack trace, app version, SDK-generated install id. **Not** user id, phone number, NIN, or free text — the client has no API to send them | Google Cloud (United States) | Google Cloud Data Processing Addendum |
 
 ## Not processors
 

@@ -23,6 +23,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import com.example.data.remote.FirebaseService
+import com.example.util.Breadcrumb
+import com.example.util.CrashReporting
 import com.example.ui.components.AppIntro
 import com.example.ui.screens.MainScreen
 import com.example.ui.screens.OnboardingScreen
@@ -37,6 +39,16 @@ class MainActivity : ComponentActivity() {
     // fallback. Registering here is what allows real SMS code verification to run instead of
     // the previous placeholder that accepted any six-digit code.
     FirebaseService.attachPhoneAuthActivity(this)
+    // REM-059: enable crash collection before anything else can fail.
+    //
+    // Crashlytics is off until this is called on a first run, so a build that never reaches here
+    // ships no crash data -- which is the silent version of "we have crash reporting". Collection
+    // is enabled for release only: a debug crash is the developer's own and carries their test data.
+    //
+    // `recordNonFatal` and `breadcrumb` are no-ops until Firebase is initialised, so this is safe
+    // to call on a device with no `google-services.json`, and safe in unit tests.
+    CrashReporting.setCollectionEnabled(!BuildConfig.DEBUG)
+    CrashReporting.breadcrumb(Breadcrumb.APP_START)
     enableEdgeToEdge()
     setContent {
       var showIntro by rememberSaveable { mutableStateOf(true) }

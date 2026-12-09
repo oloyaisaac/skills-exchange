@@ -1,3 +1,50 @@
+## 2026-11-24 — eighth pass: four of the four "blocked" rows now have code
+
+The six rows had been sitting as "needs a device", "needs a key", "needs a deploy target". Re-read, four
+of them needed *code* first, and only then a device, a key or a project. That distinction had been
+collapsed, and collapsing it is why work stalled behind things that were not actually blocking.
+
+| Row | What was written | What is still genuinely external |
+|---|---|---|
+| **REM-032** stuck escrow | `escrowAlerting.ts` + `monitorStuckEscrow` (hourly Pub/Sub), 18 tests | none — and it is read-only with respect to money |
+| **REM-059** telemetry | Crashlytics dependency, plugin, `CrashReporting.kt`, a bypass rule in CI, and the four privacy documents the proposal required | a named approver, a device |
+| **REM-053** Maps key | `mapsApiKey()` resolver; the placeholder was assigned unconditionally, so a provisioned key would have been ignored | a provisioned key |
+| **REM-009** staging | `.firebaserc` aliases, `deploy.yml` environment input, `check_staging_configuration.mjs` (10 cases) | the staging project itself |
+
+REM-025 needed no code — the gap is a device and a real Google account — and it stays
+`VERIFICATION_PENDING` rather than being promoted for having a plausible-looking function. REM-066 was
+already done; `verification/reports/VERIFICATION_05.md` is its artefact for these six rows.
+
+### The guard that caught the honest mistake
+
+Adding Crashlytics violated an ordering the privacy proposal had written down: scrub, decide, document,
+*then* add the dependency. `check_privacy_processors.mjs` refused the build because the processor table
+did not name a processor that was now in it. The dependency is not the interesting part; the fact that
+the guard fired before the repository could claim a compliance property it had not earned is.
+
+The correction is in the order the document required: `PROCESSORS.md` names it, `ROPA.md` gains an
+inventory row, `RETENTION.md` a window (with a note that retention is a console setting this repo cannot
+enforce), `DSAR.md` a subject-rights answer. `D-2026-11-24-34` records the one thing a coding pass
+cannot supply: **no named person has approved the data flow**, and the status line at the top of
+`CRASH_REPORTING.md` says exactly that rather than letting the implementation imply the authorisation.
+
+### Figures that were wrong and are now measured
+
+- `TEST_STRATEGY.md` coverage: I first wrote 97.62/97.51 from the branch's previous shape. Measured:
+  **97.65 / 90.51 / 97.54** for the pure-core gate, **74.07 / 88.92 / 82.59** whole-codebase.
+- Suite counts: 1273 → **1291** pure-core, 1358 → **1376** total; the `ci.yml` pass pin moved with them.
+- Guards: 90 → **91** (this pass added one), in both documents that quote the number.
+
+### Verification
+
+Backend **1376/1376**; guards **86/87** locally (`check_lint_report` needs a Gradle artefact — CI only);
+`check_guard_wiring` confirms all 91 are invoked by a workflow; `check_story_status` passes with the
+cross-check that was repaired last pass now actually running.
+
+`TASKS.md` **50 DONE / 14 IN_PROGRESS / 9 VERIFICATION_PENDING** of 73. `prd.json` **168 of 256**.
+Still **NOT READY FOR PRODUCTION**, and nothing in this pass changes that: not one of these six rows is
+exercised or provisioned.
+
 ## 2026-11-24 — seventh pass: the cross-check that was not running
 
 Asked to verify six rows rather than trust them, I found two of my own verdicts wrong. Then I found

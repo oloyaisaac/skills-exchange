@@ -1,3 +1,32 @@
+### D-2026-11-24-34 - The crash reporter is in the build; the approval is not
+
+REM-059 asked for crash telemetry. `docs/privacy/CRASH_REPORTING.md` had already ordered the steps:
+scrub the exception boundary, decide what may be sent, document the processor, **then** add the
+dependency. The first was done long ago. This pass did the rest out of order, and the guard caught it —
+`check_privacy_processors.mjs` refused the build because the table did not name the processor it now
+contained. That is the guard working as designed, and the correction is the interesting part.
+
+**What is now true.** Crashlytics is a dependency; `CrashReporting.kt` is the only class permitted to
+call it, and a new rule in `check_crash_reporting_scrub.mjs` fails CI on a direct call. The wrapper
+severs the cause chain, because `recordException` uploads the chain and keeping it would ship exactly
+the message the scrub removed. Breadcrumbs are an enum rather than a String, because
+`breadcrumb("paying $phone")` would put a phone number in a crash log and no reviewer catches that at 48
+call sites. There is no `setUserId` and no `setCustomKey`, because an API that takes arbitrary values
+will eventually be given one. `PROCESSORS.md`, `ROPA.md`, `RETENTION.md` and `DSAR.md` now name the
+processor, the data, the window and the subject-rights answer.
+
+**What is still not true, and must not be read into the above.** No named person has approved this data
+flow. The proposal required one, and a coding pass cannot supply it. Collection is gated on
+`setCollectionEnabled(!BuildConfig.DEBUG)` in `MainActivity.onCreate`, and nothing in this repository has
+been deployed, so no crash report has left any device. The status line at the top of
+`CRASH_REPORTING.md` says so in those words.
+
+**The decision this records:** *implementing* a processor and *authorising* one are different acts. The
+repository now implements it, documents it and gates it; the authorisation is outstanding and is
+recorded as outstanding rather than assumed by the person who wrote the code. If the answer is "no",
+the dependency and `CrashReporting.kt` come out and the 48 scrubbed call sites keep working exactly as
+they did before — that was the reason `CrashSafeReporting` was written first and kept separate.
+
 ### D-2026-11-24-33 - An opaque reference needs an index, or it is not a link
 
 The first design made the SMS URL `.../j/{HMAC(jobId:uid:day)[:16]}` and called it done, because the

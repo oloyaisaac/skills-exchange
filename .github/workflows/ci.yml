@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1358" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1376" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -622,6 +622,9 @@ jobs:
       # refuse each broken half.
       - run: node scripts/check_deploy_configuration.mjs --selftest
       - run: node scripts/check_deploy_configuration.mjs
+      # REM-009: staging must be a different project, and a deploy must be able to select it.
+      - run: node scripts/check_staging_configuration.mjs --selftest
+      - run: node scripts/check_staging_configuration.mjs
       # AUDIT-R30: the audit's own progress line must match its own table.
       - run: node scripts/check_review_progress.mjs --selftest
       - run: node scripts/check_review_progress.mjs

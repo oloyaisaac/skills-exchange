@@ -72,6 +72,7 @@ const PROVIDES = {
   "com.google.firebase:firebase-appcheck-recaptcha": ["com.google.firebase.appcheck.recaptcha"],
   "com.google.firebase:firebase-appcheck-playintegrity": ["com.google.firebase.appcheck.playintegrity"],
   "com.google.firebase:firebase-appcheck-debug": ["com.google.firebase.appcheck.debug"],
+  "com.google.firebase:firebase-crashlytics": ["com.google.firebase.crashlytics"],
   "com.google.android.gms:play-services-maps": ["com.google.android.gms.maps"],
   "com.google.android.gms:play-services-auth": ["com.google.android.gms.auth"],
   "com.google.android.libraries.identity.googleid:googleid": ["com.google.android.libraries.identity.googleid"],

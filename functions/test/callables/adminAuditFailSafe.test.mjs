@@ -390,9 +390,14 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // sits above every audited call site). Equal delta on all five, so no audited call site was added,
   // removed or reordered; and each was walked with `enclosingTry` and still returned null, which is the
   // property this test exists to prove.
+  // Re-verified after REM-032 added the stuck-escrow monitor (+103: the `escrowAlerting` import line
+  // and the `monitorStuckEscrow` function, both above every audited call site). Equal delta on all
+  // five again -- 103 on every one -- so no audited call site was added, removed or reordered, and
+  // each was walked with `enclosingTry` and still returned null. The monitor writes to
+  // `sms_admin_alerts` and never records an admin decision, so it has no audited call site of its own.
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [2947, 3154, 3296, 3725, 3783],
+    [3050, 3257, 3399, 3828, 3886],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 

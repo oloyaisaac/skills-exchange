@@ -224,6 +224,7 @@ import { isFreshAuth, buildRevocationRecord } from "./session";
 import { isTokenRevoked, REVOKED_MESSAGE } from "./sessionRevocation";
 import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
 import { decideEscrowRelease } from "./escrowRelease";
+import { gradeEscrowSweep, escrowSweepLine, type EscrowJobView } from "./escrowAlerting";
 import {
   earningEntry,
   cashoutEntry,
@@ -2041,6 +2042,108 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
 });
 
 /** Hourly: sweep pending refunds so a rejected refund cannot stay pending for ever. */
+/**
+ * REM-032: the escrow monitor.
+ *
+ * `reconcileRefunds` watches refunds that were *attempted*. Nothing watched escrow that was
+ * *funded and then stopped*: a resident who never confirms, a worker who never asks for release,
+ * a refund the provider accepted and never settled. In every one of those the customer's money is
+ * frozen, and no screen anywhere said so. `monitorSmsWallet` is the shape this copies for the same
+ * reason -- a grade that nobody is told about is not a monitor.
+ *
+ * Runs hourly, because the windows it grades are measured in days and an alert storm is worse than
+ * a delay. The decision of what counts as aging, stuck or stalled is the pure `gradeEscrowJob`, so
+ * the quiet-by-design parts (terminal escrow never alerts, an unreadable age is reported rather
+ * than guessed, a live dispute is left to the dispute queue) are unit-tested rather than argued
+ * about.
+ *
+ * Writes to the same `sms_admin_alerts` collection the admin overview already reads, so this needs
+ * no new screen. Ids are `(day, grade, jobId)`, so an hourly sweep files one reminder a day rather
+ * than twenty-four copies of the same alert.
+ *
+ * Deliberately read-only with respect to money: this function never releases, refunds or mutates a
+ * job. It reports. An automatic release on a timeout would pay a worker for work nobody confirmed.
+ */
+export const monitorStuckEscrow = functions.pubsub.schedule("every 60 minutes").onRun(async () => {
+  const now = Date.now();
+
+  // Query by escrowStatus rather than scanning: the four funded states are the only ones where
+  // money is held, and `in` keeps the read bounded to rows that can possibly be at risk.
+  const fundedStates = ["FUNDS_LOCKED_IN_ESCROW", "WORK_IN_PROGRESS", "PROOF_SUBMITTED", "REFUND_PENDING"];
+  const snap = await db.collection("jobs")
+    .where("escrowStatus", "in", fundedStates)
+    .limit(500)
+    .get();
+
+  const jobs: EscrowJobView[] = snap.docs.map((doc) => {
+    const data = doc.data() as Record<string, unknown>;
+    return {
+      jobId: doc.id,
+      escrowStatus: data.escrowStatus,
+      status: data.status,
+      escrowLockedAt: data.escrowLockedAt,
+      grandTotal: data.grandTotal,
+      escrowAmount: data.escrowAmount,
+      disputeId: data.disputeId,
+      disputeStatus: data.disputeStatus,
+    };
+  });
+
+  const report = gradeEscrowSweep(jobs, now);
+
+  // The summary is written even when nothing is wrong: an operator who sees a daily
+  // `escrow sweep: checked=120 ok=120 ...` line can tell silence from a dead monitor.
+  await db.collection("reconciliation_reports").add({
+    kind: "ESCROW",
+    generatedAt: now,
+    checked: report.checked,
+    settled: 0,
+    flagged: report.aging + report.stuck + report.stalledRefund,
+    unchanged: report.ok,
+    unreadable: report.unreadable,
+    creditedUgx: 0,
+    atRiskUgx: report.atRiskUgx,
+    items: report.alerts.map((alert) => ({
+      jobId: alert.jobId,
+      action: alert.grade,
+      note: alert.overdueAction ?? "age or amount could not be read",
+    })),
+  });
+
+  // One alert document per (day, grade, job). `set(..., true)` merges, so a row that stays stuck
+  // keeps one live document that is refreshed daily rather than a growing pile.
+  for (const alert of report.alerts) {
+    if (!alert.alertId) continue;
+    if (alert.grade === "UNREADABLE") {
+      // Rule 3 in the module: a blind spot is visible as a count in the report, not as a page.
+      continue;
+    }
+    await db.collection("sms_admin_alerts").doc(alert.alertId).set(
+      {
+        kind: "stuck_escrow",
+        severity: alert.severity ?? "warning",
+        title:
+          alert.grade === "STALLED_REFUND"
+            ? "Escrow refund has not settled"
+            : `Escrow held for ${alert.ageHours} hours`,
+        body:
+          `UGX ${alert.amountUgx ?? 0} is held on job ${alert.jobId}. ` +
+          (alert.overdueAction ?? ""),
+        jobId: alert.jobId,
+        grade: alert.grade,
+        amountUgx: alert.amountUgx ?? 0,
+        ageHours: alert.ageHours ?? 0,
+        createdAt: now,
+        acknowledgedAt: null,
+      },
+      { merge: true }
+    );
+  }
+
+  console.info(escrowSweepLine(report));
+  return null;
+});
+
 export const reconcileRefunds = functions.pubsub.schedule("every 60 minutes").onRun(async () => {
   const snap = await db.collection("refunds")
     .where("status", "==", "PENDING")
