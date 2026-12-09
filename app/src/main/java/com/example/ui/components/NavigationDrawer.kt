@@ -102,7 +102,10 @@ fun AppNavigationDrawer(
     /** R10-P2-02: opens the safety desk (report triage). UI visibility only — the
      * `getReportsQueue` / `resolveReport` callables require the admin claim.
      */
-    onOpenSafetyDesk: () -> Unit = {}
+    onOpenSafetyDesk: () -> Unit = {},
+    /** INCIDENT-01: report that someone is unsafe. NOT admin-gated — this is the ordinary user's
+     *  door, and it must be reachable by the person who is frightened, not only by an operator. */
+    onOpenSafetyIncident: () -> Unit = {}
 ) {
     if (!isOpen) return
 
@@ -444,6 +447,19 @@ fun AppNavigationDrawer(
                             color = Slate500,
                             letterSpacing = 0.8.sp,
                             modifier = Modifier.padding(bottom = 4.dp)
+                        )
+
+                        // INCIDENT-01: the safety door, above the wallet and outside the admin
+                        // section. Someone who has just been threatened should not have to find an
+                        // operator console to reach a human.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Shield,
+                            title = stringResource(R.string.drawer_incident_title),
+                            subtitle = stringResource(R.string.drawer_incident_sub),
+                            onClick = {
+                                onDismiss()
+                                onOpenSafetyIncident()
+                            }
                         )
 
                         DrawerMenuItem(

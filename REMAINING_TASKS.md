@@ -78,7 +78,7 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 
 | # | Task | Status | Evidence |
 |---|---|---|---|
-| 17 | Fix unauthorized database access | **DONE** | Comprehensive ruleset (36 blocks). Both known holes are closed: `worker_kyc` create is now field-allowlisted (F-4.1, N5), and `worker_training` — whose `status` the activation callable gates on — is **no longer owner-writable** (F-4.2), so a worker can no longer self-certify the training that unlocks a paid, activated account. The sibling `users/{uid}/verification` bucket, which had no consumer and no field guard, is admin-only. A further pass found three more: `providers/{uid}` was owner-writable with no field guard, so a worker could set `isActivated: true` and undo a suspension (owner writes are now allowlisted to exactly the fields the client syncs); `syncProviderToFirestore` used a full `set()`, which deleted the server-owned `isActivated`/`kycStatus` on every client sync; and the whole `sosIncidents` rule block was nested inside `match /jobs/{jobId}`, so the top-level collection the client writes had **no rule at all** and every SOS mirror was denied and retried forever. All of it is **executed** by the emulator suite rather than read from source. | `firestore.rules`; `rules-test/` `rules-test/firestore.rules.test.mjs` (133 tests) |
+| 17 | Fix unauthorized database access | **DONE** | Comprehensive ruleset (36 blocks). Both known holes are closed: `worker_kyc` create is now field-allowlisted (F-4.1, N5), and `worker_training` — whose `status` the activation callable gates on — is **no longer owner-writable** (F-4.2), so a worker can no longer self-certify the training that unlocks a paid, activated account. The sibling `users/{uid}/verification` bucket, which had no consumer and no field guard, is admin-only. A further pass found three more: `providers/{uid}` was owner-writable with no field guard, so a worker could set `isActivated: true` and undo a suspension (owner writes are now allowlisted to exactly the fields the client syncs); `syncProviderToFirestore` used a full `set()`, which deleted the server-owned `isActivated`/`kycStatus` on every client sync; and the whole `sosIncidents` rule block was nested inside `match /jobs/{jobId}`, so the top-level collection the client writes had **no rule at all** and every SOS mirror was denied and retried forever. All of it is **executed** by the emulator suite rather than read from source. | `firestore.rules`; `rules-test/` `rules-test/firestore.rules.test.mjs` (136 tests) |
 | 18 | Verify real payment transaction security | **PARTIALLY DONE — cannot complete** | Verified by reading source: webhook treats the body as untrusted and re-queries the provider (`index.ts:1795-1815`); `authorizeWebhook()` exists in `functions/src/webhookAuth.ts` and is called at `index.ts:1819`; `wallet_entries` is `allow write: if false` (`firestore.rules:335`). **Cannot complete**: the task requires an MTN sandbox E2E and a doorstep brute-force test. Neither is possible here. |
 | 19 | Complete Google authentication configuration | **IMPLEMENTED — cannot verify** | `app/google-services.json` exists and contains a real `oauth_client` (`420248329042-...apps.googleusercontent.com`). The previous file also flagged that an **invalid root `google-services.json`** breaks CI — that file is still tracked and still fails `check_repo_hygiene.mjs`. **Cannot verify**: signing in requires a device. |
 
@@ -191,7 +191,7 @@ run, because the service account does not exist yet.
 | 1, 2 (test verification) | No JDK in this environment |
 | 18 (payment E2E) | Needs an MTN MoMo sandbox credential |
 | 19 (Google sign-in) | Needs a device or emulator |
-| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 133 tests on every PR. |
+| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 136 tests on every PR. |
 
 ### To go to production, in order
 
@@ -446,7 +446,7 @@ Measured state:
 | Fact | Evidence |
 |---|---|
 | The 10 % is still hardcoded, in **two** places | `pricing.ts:6` (`PLATFORM_FEE_RATE = 0.1`) and `pricing.ts:43`; `momoCollection.ts:247` recomputes the same formula independently |
-| The auditable replacement never runs | `commission.ts` is imported by **nothing** |
+| The auditable replacement never runs | `commission.ts` is imported by **nothing** (still true; it delegates its rounding to `platformFee.ts`, so the arithmetic is shared, but nothing calls `resolveFeePolicy`) |
 | No job records which rate priced it | no `feePolicyVersion` / `pricingPolicyVersion` field on any job |
 | The two computations can drift | duplicated arithmetic, not a shared call |
 
@@ -455,6 +455,26 @@ code change and a deploy, and an old job cannot be shown which policy priced it.
 GAP-026 asks for and exactly what is missing. This is the highest-value unfixed item the audit has found
 that does not require a device or a credential.
 
+### Orphan modules: 7 left, and what blocks each one
+
+The count was **17** on 2026-11-24; a corrected reachability scan (the resolver had been unable to map
+`.js` specifiers to their `.ts` sources, so it resolved nothing) and this session's wiring brought it to
+**7**. What remains is not "nobody got round to it" -- each one needs a decision that is not a
+developer's to make:
+
+| Module | Why it is still unwired |
+|---|---|
+| `commission.ts` | Needs a real `feePolicyVersion` stamped on every job and an owner decision on the rate. `resolveFeePolicy` is pure and tested; without a version on the document there is nothing to resolve against, and inventing one would silently re-price live jobs. |
+| `workerDeductedQuote.ts` | Encodes the **worker-deducted** fee model. The live model is customer-surcharge (`grandTotal` = what the resident pays, `laborTotal` = what the worker is owed). Which one ships is a business decision, and wiring the wrong one changes who pays the fee. |
+| `reconciliation.ts` | `PayoutView`-based payout reconciliation. Needs the provider's settlement feed to reconcile against; wiring it without one would produce a report that always balances because it has nothing to compare. |
+| `dataRights.ts` | DSAR (data-subject access) fulfilment: export and erasure. `RETENTION_CATALOGUE` states in its own header that the `statutory: true` periods are **placeholders requiring a Ugandan legal review**, not asserted as correct. Wiring `planDeletion` against them would purge real identity documents and payment records on unverified periods. `deleteMyAccount` currently deletes with no retention check at all, so the gap is real -- but the fix is a legal decision before it is a call site. |
+| `consentLedger.ts` | Consent versioning and re-consent. Needs the actual consent text and its versions from the business, and a decision on what happens to an account that declines a re-consent. |
+| `locationPrivacy.ts` | Rounding/cell coarsening for stored coordinates. Changing it retroactively would alter every stored location; it needs a migration decision, not just a call site. |
+| `jobAgreement.ts` | The 17-item §11 agreement with content hashing. Its money model (`servicePrice + materials + additionalCharges`) is a **third** shape alongside `grandTotal`/`laborTotal`; wiring it as an authority requires reconciling those, and wiring it as a record-only side document would produce an agreement nobody enforces. |
+
+Each is a product/business decision dressed as a coding task. Recording them here as decisions rather
+than as unfinished code is the honest state.
+
 ### Other `GAP-` rows verified absent (not merely unwired)
 
 | Story | Check |
@@ -462,7 +482,7 @@ that does not require a device or a credential.
 | GAP-007 a user can block another user | no block field on the profile schema, no block collection, no callable |
 | GAP-008 age confirmation at registration | no date-of-birth or age field anywhere in the schema |
 | GAP-011 payment receipts | `PAYMENT_RECEIPT` exists only as a **notification type**; there is no receipt document, no renderer, no download |
-| GAP-015 dispute appeals | implemented in `enforcement.ts` (appeals separated from decisions, one outcome per round) — and **orphaned**, so unreachable |
+| GAP-015 dispute appeals | the appeal lifecycle exists in `enforcement.ts` and is now reachable, because `reportIncident` writes the enforcement records and freezes an account. The `submitAppeal`/`decideAppeal` half still has no callable: an enforcement record is appealable but nothing yet accepts the appeal |
 | GAP-022 escrow legal characterisation | documented as a legal question, no code |
 | GAP-023 DPIA / data-collector registration | no artefact in the repository |
 
@@ -509,3 +529,53 @@ project stays `NOT READY FOR PRODUCTION`.
 
 **The pattern worth remembering:** every Kind-1 story reads as NOT_STARTED and every Kind-1 module reads as
 DONE-and-tested. Both are true, and the gap between them is where the unfinished work lives.
+
+## Audit note, 2026-11-24 (sixth pass) — the same defect one layer up: 16 callables no screen could reach
+
+The Kind-1 pattern above is "written, tested, unreachable" at the level of *server modules*. This pass
+found the identical defect one layer out: **callables registered in the client's `CallableContracts` that
+the app never invokes.** The server implementation is complete, the handler tests are green, the contract
+is registered and type-checked — and no user can reach it, because no screen calls it.
+
+That is not hypothetical. Three of the callables built in this session — `reportIncident`, `reportReview`,
+`decideReviewReport` — were fully implemented, audited and emulator-tested, and had **zero call sites** in
+`app/src/main/java`. The safety pipeline was correct end to end and unreachable end to end.
+
+**Why it survived review:** `CallableContractTest.kt` asserts only that every *invoked* callable is
+*registered*. That is one direction, and it is the direction that catches a typo. The other direction —
+every *registered* callable is *invoked* — was asserted nowhere, so an uninvoked callable was not a
+failure but simply an absence.
+
+**What was added.** `scripts/check_contracts_are_called.mjs` scans `app/src/main/java` for all four
+ways this codebase calls a callable — `getHttpsCallable("x")`, the `val callable = "x"` variable form
+(four of them in `FirebaseService.kt`), the typed `CallableContracts.payload("x"` form, and the local
+`call("x")` wrapper in `ServerWalletService.kt` — and fails when a registered contract is in none of
+them. It is a blocking CI step with a `--selftest`.
+
+Getting the scan right mattered more than getting it strict: a literal-only version reported **13**
+violations, of which four were false positives from the variable and wrapper forms. A guard that cries
+wolf gets deleted. The version that ships reports **6**, and all six are deliberate:
+
+| Callable | Why it is registered but uncalled |
+|---|---|
+| `createMoMoCollection`, `getMoMoCollectionStatus`, `requestWalletCashout`, `cancelWalletCashout` | The client wrapper is a stub returning `FAILED_PRECONDITION` pending the payment-safety review. The callable stays deployed; re-enabling is deleting a stub. |
+| `getRefundStatus` | No wrapper exists; parked behind the same review. |
+| `getWorkerAvailability` | A booking-time check for one worker read by another caller. Availability today is read from the worker's own profile document; this belongs to the scheduling flow. |
+
+Each is recorded in `ALLOWED_UNCALLED` **with the reason naming the stub**, and the guard fails if an
+excepted callable ever gains a call site — an exception list that cannot go stale is the difference
+between a decision and a hiding place.
+
+**What was wired this pass.** The three safety callables now have a full path: `FirebaseService` method
+→ typed outcome in `SafetyOutcomes.kt` → `SkillsExchangeRepository` → a `*UiState` flow and function in
+`SkillsExchangeViewModel`. The outcomes keep "the server accepted it", "the server refused it" and "we
+never reached the server" distinct, because the screen may only tell someone their report was filed when
+the server said so. `IncidentUiState.Filed` carries the server's own `immediateAction` rather than a
+sentence the app composed: "we froze their account" and "we queued it" are different promises.
+
+**Still open.** The three safety flows and the admin moderation action have a **view-model entry point
+and no composable**. A `ReportDialog` exists in `ProviderDetailSheet.kt` for complaints about a person;
+it files through `reportUser`/`fileReport`, which is the older reports path, not `reportIncident`. An
+incident is not a complaint about work quality — the server freezes an account at intake — so it should
+not be folded into that dialog. Building the safety screen is UI work that needs a device to review, and
+it is the remaining step between "reachable in code" and "reachable by a person".

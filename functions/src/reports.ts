@@ -207,6 +207,18 @@ export interface SafetyReportSummary {
   createdAt: number;
   slaDueAt: number;
   triagedAt?: number;
+  /**
+   * Which vocabulary `status` belongs to.
+   *
+   * A `reports` record uses OPEN/TRIAGING/ACTIONED/DISMISSED; a `safety_incidents` record uses
+   * REPORTED/TRIAGED/INVESTIGATING/ACTION_TAKEN/CLOSED/REJECTED. The counts below used to test only
+   * the first vocabulary, so an incident awaiting triage matched neither "open" nor "closed" and
+   * disappeared from the dashboard entirely -- an untriaged CRITICAL incident, the one case the page
+   * exists for, was invisible to the numbers.
+   *
+   * Optional so existing callers keep working; absent means the report vocabulary.
+   */
+  vocabulary?: "REPORT" | "INCIDENT";
 }
 
 export interface SafetyMetrics {
@@ -259,12 +271,13 @@ export function safetyMetrics(input: {
     .map((incident) => Math.round(((incident.acknowledgedAt as number) - incident.raisedAt) / 1000));
   const unacknowledged = incidents.filter((incident) => !((incident.acknowledgedAt ?? 0) > incident.raisedAt));
 
-  const openReports = reports.filter(
-    (report) => report.status === "OPEN" || report.status === "TRIAGING"
-  );
-  const closed = reports.filter(
-    (report) => report.status === "ACTIONED" || report.status === "DISMISSED"
-  );
+  // Every non-terminal status counts as open, in whichever vocabulary the record uses. Terminal means
+  // the desk is finished with it: ACTIONED/DISMISSED for a report, ACTION_TAKEN/CLOSED/REJECTED for an
+  // incident. Anything else is still the desk's responsibility, and a record that is nobody's
+  // responsibility is the definition of one that gets forgotten.
+  const TERMINAL = new Set(["ACTIONED", "DISMISSED", "ACTION_TAKEN", "CLOSED", "REJECTED"]);
+  const openReports = reports.filter((report) => !TERMINAL.has(report.status));
+  const closed = reports.filter((report) => TERMINAL.has(report.status));
   const firstResponse = closed
     .filter((report) => (report.triagedAt ?? 0) > report.createdAt)
     .map((report) => Math.round(((report.triagedAt as number) - report.createdAt) / 1000));

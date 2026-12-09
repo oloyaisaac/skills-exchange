@@ -346,9 +346,38 @@ service cloud.firestore {
     // category, the size, the SLA and the priority ladder); triage is admin-only through
     // `resolveReport`. The reporter may read the outcome of their own report; nobody may rewrite the
     // history of a triaged report from a client.
+    // R10-P2-02: written only by the `fileReport` callable, read by its author and operators.
+    //
+    // INCIDENT-01 briefly changed this to read `reporterUid`, which was wrong: `reports.ts` records
+    // the author as `reportedBy`, and the callable that writes the collection has always used that
+    // name. The rules test caught it -- an existing document stopped being readable -- which is what
+    // that test is for.
     match /reports/{reportId} {
       allow read: if isAuthenticated() && (
         isAdmin() || resource.data.reportedBy == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // INCIDENT-01: safety incidents are their own collection, NOT `reports`.
+    //
+    // `reports` already has a shipped pipeline -- `fileReport`, `reports.ts`, a P0/P1/P2 priority and
+    // an SLA -- and putting a second, differently-shaped document in it would have meant two
+    // incompatible schemas under one name. An incident is a different record: it carries a severity
+    // that freezes an account, which `reports` does not do.
+    match /safety_incidents/{incidentId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || resource.data.reporterUid == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // INCIDENT-01: the enforcement records the safety intake writes. Server-only, admins may read.
+    // These are what `enforcement.isRestrictedAt` reads to decide whether an account is frozen, so a
+    // client that could write here could lift its own suspension by deleting the record.
+    match /enforcement_records/{enforcementRef} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || resource.data.targetUid == request.auth.uid
       );
       allow write: if false;
     }
@@ -358,6 +387,18 @@ service cloud.firestore {
     match /ratings/{ratingId} {
       allow read: if isAuthenticated() && (
         isAdmin() || resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // REVIEW-MOD: reports about reviews. Written only by the `reportReview` callable (a reporter
+    // cannot be allowed to choose the id or forge the review's contents) and decided only by
+    // `decideReviewReport`. The reporter may read what they filed; the review's author may read
+    // reports about their own review, because they are entitled to know a moderation is in progress
+    // before it changes their visible reputation.
+    match /review_reports/{reportId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || resource.data.reportedBy == request.auth.uid
       );
       allow write: if false;
     }

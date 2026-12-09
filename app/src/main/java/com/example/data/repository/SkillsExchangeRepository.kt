@@ -11,6 +11,9 @@ import com.example.data.remote.DoorstepPinRules
 import com.example.data.remote.ConsentVersions
 import com.example.data.remote.FirebaseService
 import com.example.data.remote.GuarantorSubmissionOutcome
+import com.example.data.remote.IncidentSubmissionOutcome
+import com.example.data.remote.ReviewModerationOutcome
+import com.example.data.remote.ReviewReportOutcome
 import com.example.data.remote.MaterialAdvanceResult
 import com.example.data.remote.RatingSubmissionOutcome
 import com.example.data.remote.ReportCategories
@@ -3336,6 +3339,56 @@ class SkillsExchangeRepository(
         }
         return outcome
     }
+
+    /**
+     * INCIDENT-01: file a safety incident where the safety team sees it.
+     *
+     * A separate door from [reportUser] on purpose. A report is a complaint about a person's work; an
+     * incident is a claim that someone is unsafe, and the server treats them differently — an incident
+     * with a HIGH severity freezes the named account at intake and a CRITICAL one also pages the safety
+     * officer. The two must not be collapsed into one form, because the consequence differs.
+     *
+     * No local row is written: the incident lives on the server, and a device copy of a safety case
+     * would outlive the account it describes.
+     */
+    suspend fun reportSafetyIncident(
+        type: String,
+        severity: String,
+        narrative: String,
+        subjectUid: String? = null,
+        jobId: String? = null
+    ): IncidentSubmissionOutcome = firebaseService.reportIncident(
+        type = type,
+        severity = severity,
+        narrative = narrative,
+        subjectUid = subjectUid,
+        jobId = jobId
+    )
+
+    /**
+     * REVIEW-MOD: report a review that should not be public.
+     *
+     * Filing hides nothing — a moderator who is not a party decides later — so the caller must not
+     * treat [ReviewReportOutcome.Filed] as "the review is gone".
+     */
+    suspend fun reportReviewForModeration(reviewId: String, reason: String): ReviewReportOutcome =
+        firebaseService.reportReview(reviewId = reviewId, reason = reason)
+
+    /**
+     * REVIEW-MOD: decide a review report. Admin-only; the server refuses anyone else.
+     *
+     * `outcome` is HIDE, RESTORE or DISMISS, and `rationale` is mandatory on the server: a moderation
+     * that cannot be explained afterwards is not allowed to happen.
+     */
+    suspend fun decideReviewModeration(
+        reportId: String,
+        outcome: String,
+        rationale: String
+    ): ReviewModerationOutcome = firebaseService.decideReviewReport(
+        reportId = reportId,
+        outcome = outcome,
+        rationale = rationale
+    )
 
     suspend fun getPendingReports(): List<ReportEntity> {
         return db.reportDao().getReportsByStatus("PENDING")

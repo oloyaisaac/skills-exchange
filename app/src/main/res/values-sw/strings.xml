@@ -14,6 +14,33 @@
     <string name="safety_desk_title">Dawati la usalama</string>
     <string name="safety_desk_empty">Hakuna ripoti inayosubiri kuchunguzwa kwa sasa.</string>
 
+    <string name="incident_title">Ripoti tukio la usalama</string>
+    <string name="incident_subtitle">Tumia hii kutuambia kuwa mtu yuko hatarini. Ikiwa kuna mtu aliye katika hatari ya haraka, mpigie polisi kwanza.</string>
+    <string name="incident_type_heading">Nini kilitokea?</string>
+    <string name="incident_type_assault_or_threat">Shambulizi au tishio</string>
+    <string name="incident_type_harassment">Unyanyasaji</string>
+    <string name="incident_type_theft_or_property_damage">Wizi au uharibifu wa mali</string>
+    <string name="incident_type_fraud_or_scam">Ulaghai au hila</string>
+    <string name="incident_type_unsafe_conditions">Mazingira ya kazi yasiyo salama</string>
+    <string name="incident_type_discrimination">Ubaguzi</string>
+    <string name="incident_type_privacy_breach">Ukiukaji wa faragha</string>
+    <string name="incident_type_other">Kitu kingine</string>
+    <string name="incident_severity_heading">Ni mbaya kwa kiwango gani?</string>
+    <string name="incident_severity_low">Chini — hakuna aliye hatarini sasa hivi</string>
+    <string name="incident_severity_medium">Kati — inahitaji uangalizi hivi karibuni</string>
+    <string name="incident_severity_high">Juu — mtu anaweza kuwa hatarini</string>
+    <string name="incident_severity_critical">Hatari sana — mtu yuko hatarini sasa hivi</string>
+    <string name="incident_narrative_label">Nini kilitokea? (angalau sentensi moja)</string>
+    <string name="incident_submit">Tuma kwa timu ya usalama</string>
+    <string name="incident_sending">Inatuma…</string>
+    <string name="incident_cancel">Ghairi</string>
+    <string name="incident_high_warning">Ripoti ya Juu inazuia akaunti unayoitaja wakati inachunguzwa. Ripoti ya Hatari sana pia inamwita afisa wa usalama aliye zamu.</string>
+
+    <string name="incident_action_none">Ripoti yako imerekodiwa na imepangwa kwa timu ya usalama. Hakuna akaunti iliyozuiwa.</string>
+    <string name="incident_action_freeze_account">Ripoti yako imerekodiwa na akaunti uliyoitaja imezuiwa wakati inachunguzwa. Hawawezi kupokea kazi.</string>
+    <string name="incident_action_freeze_and_page_safety_officer">Ripoti yako imerekodiwa, akaunti uliyoitaja imezuiwa, na afisa wa usalama aliye zamu ameitwa.</string>
+
+
     <string name="escrow_release_action">Idhinisha na Toa (%1$s)</string>
     <string name="escrow_releasing">Inatoa kwa seva...</string>
     <string name="escrow_release_failed">Utoaji umeshindikana: %1$s</string>
@@ -109,6 +136,8 @@
     <string name="sos_desk_title">DAWATI LA USALAMA • SOS INAYOENDELEA</string>
     <string name="drawer_dispute_title">Usuluhishi wa Migogoro</string>
     <string name="drawer_dispute_sub">Kagua migogoro, ushahidi na maazimio yaliyotolewa</string>
+    <string name="drawer_incident_title">Ripoti tukio la usalama</string>
+    <string name="drawer_incident_sub">Tuambie kuwa mtu yuko hatarini — hii inafikia timu ya usalama, sio foleni tu</string>
     <string name="drawer_desk_title">Dawati la Usalama</string>
     <string name="drawer_desk_sub">Panga ripoti za usalama, udanganyifu na unyanyasaji kwa muda wao</string>
     <string name="drawer_backup_title">Uhamishaji wa Data na Nakala Rudufu</string>
