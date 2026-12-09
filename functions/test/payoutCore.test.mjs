@@ -46,6 +46,14 @@ function fundedJob(overrides = {}) {
   };
 }
 
+/**
+ * Build a `PayoutDeps` fake.
+ *
+ * Naming the interface here is load-bearing, not decoration: `check_test_doubles_are_complete.mjs`
+ * finds the fixtures for an interface by that name, and this file did not name it. That is how this
+ * fake sat two required members short of `PayoutDeps` while the guard reported OK — it was looking
+ * at the other fixture file and never at this one.
+ */
 function makeDeps({ job = fundedJob(), pending = null, providerStatus = 202, tokenFails = false, alreadyReserved = false } = {}) {
   const calls = { token: 0, request: 0, persists: [], findPending: [], reserves: [], releases: [] };
   return {

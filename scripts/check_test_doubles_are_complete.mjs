@@ -46,9 +46,16 @@ export function requiredDepsMembers(source) {
     const body = source.slice(start, i - 1);
     const members = [];
     for (const line of body.split("\n")) {
-      // `name: (...) => ...;` or `name: (...) => Promise<...>;` -- optional members end with `?`
-      const mm = line.match(/^\s{2}([A-Za-z_][A-Za-z0-9_]*)(\??)\s*:/);
-      if (mm && mm[2] !== "?") members.push(mm[1]);
+      // Two shapes, and missing the second one is why this guard silently covered only one of the
+      // three `*Deps` interfaces in the tree when it was written:
+      //   property:  `name: (a: string) => Promise<void>;`
+      //   method:    `name(a: string): Promise<void>;`
+      // `CollectionDeps` and `ConfirmationDeps` are written in method form, so every one of their
+      // members was invisible and the guard reported OK over two interfaces it never read.
+      const property = line.match(/^\s{2}([A-Za-z_][A-Za-z0-9_]*)(\??)\s*:/);
+      const method = line.match(/^\s{2}([A-Za-z_][A-Za-z0-9_]*)\??\s*\(/);
+      if (property && property[2] !== "?") members.push(property[1]);
+      else if (method) members.push(method[1]);
     }
     if (members.length) found.set(name, members);
   }
@@ -100,15 +107,20 @@ export function check(root = ".") {
 
   const problems = [];
   for (const [name, { members, file }] of interfaces) {
-    // Which test files build a double for this interface? The ones that set `outboundEnabled` are
-    // exactly the PayoutDeps-shaped ones; this is deliberately interface-agnostic by using the
-    // FIRST required member as the marker of "this file constructs the object".
-    const marker = members[0];
-    const builders = testFiles.filter((f) => definesMember(fs.readFileSync(f, "utf8"), marker));
+    // Which test files build a double for THIS interface? By naming it, not by guessing from a
+    // member: the first version used the interface's first required member as the marker, and
+    // because that member was `now` it matched six unrelated suites that happen to have a `now()`
+    // clock helper. Thirty-two false failures -- which is its own kind of broken guard, because a
+    // guard that cries wolf gets switched off. Every real fixture here names the interface in the
+    // comment above it, so that is the signal, and a fixture that names nothing is found by the
+    // "no builder" branch below rather than silently skipped.
+    const builders = testFiles.filter((f) =>
+      new RegExp(`\\b${name}\\b`).test(fs.readFileSync(f, "utf8"))
+    );
     if (builders.length === 0) {
       problems.push(
-        `${name} (${path.relative(root, file)}) has required member \`${marker}\` which no test file ` +
-          `defines. Either the double is missing entirely or it was renamed.`
+        `${name} (${path.relative(root, file)}) is not named in any test file. Either its double ` +
+          `does not exist or it was renamed — no test exercises this interface.`
       );
       continue;
     }
@@ -135,6 +147,7 @@ export function selftest() {
     "  required: () => void;",
     "  optional?: () => void;",
     "  alsoRequired: (a: string) => Promise<void>;",
+    "  methodForm(a: string): Promise<void>;",
     "}",
   ].join("\n");
   const found = requiredDepsMembers(iface).get("ThingDeps");
@@ -142,6 +155,7 @@ export function selftest() {
   else {
     if (!found.includes("required")) problems.push("missed a required member");
     if (!found.includes("alsoRequired")) problems.push("missed a required member with parameters");
+    if (!found.includes("methodForm")) problems.push("missed a member declared in METHOD form");
     if (found.includes("optional")) problems.push("treated an optional member as required");
   }
   return problems;
