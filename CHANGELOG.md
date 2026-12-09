@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-11-24 (fifth pass) — the last eleven rows measured; six more were already done
+
+Finished measuring every remaining `IN_PROGRESS` row in `TASKS.md`. **Six more were already done** and had
+never been marked; four are genuinely partial, now described precisely; one is unverifiable from a
+repository.
+
+| Row | Verdict |
+|---|---|
+| REM-029 fees/totals server-authoritative | **DONE** — server recomputes the fee, compares to `job.platformFee`, refuses `amount_mismatch`; trusted total is `job.grandTotal`, never the request |
+| REM-030 escrow transitions server-side | **DONE** — `decideEscrowRelease` refuses unfunded/illegal/already-released; rules restrict which `escrowStatus` a client may set at all |
+| REM-060 offline replay | **DONE for three action types** — SOS, job-post and dispute mirrors all have producers, a single-flight drain, retry caps and dead-lettering. **Not** a general offline mode |
+| REM-011 committed SMS/OTP key | **Removed; rotation unverifiable** — all keys are `defineSecret`, `secret_scan` passes; the tracked Firebase key is a client identifier and needs GCP restriction, a console setting |
+| REM-009 predeploy/staging/rollback | **Predeploy done; no staging, no rollback** |
+| REM-063 retries/circuit breaking/SLOs | **Retries done** (transient-only, 3 attempts, deliberately not wrapping money callables); **no circuit breaker, no SLOs** |
+| REM-058 UI test hooks/screenshots | **Essentially absent** — one template instrumented test, one screenshot test of the template greeting, no screen above Robolectric |
+
+`TASKS.md`: **45 → 48 DONE**, **20 → 17 IN_PROGRESS**.
+
+### The largest remaining gap, stated plainly
+
+**No composable is exercised as rendered UI.** The 873-test suite is JVM-only: it covers logic, cores and
+repository behaviour through Robolectric, which is real coverage of real decisions — but not one of them
+renders a screen. `androidTest` contains a single 22-line Compose template file, and the one screenshot
+test captures the template's `Greeting`, not a product surface. Every claim that a screen "works" rests on
+reading it, not on running it.
+
+That is worth naming because it bounds everything else in this audit: a defect that only appears in
+rendered Compose — a layout that collapses, a state the UI never shows — would be invisible to every check
+in this repository, including the ones added today.
+
 ## 2026-11-24 (fourth pass) — five tracker claims measured, three of them wrong in the tracker's favour
 
 Continuing the audit of `TASKS.md`'s `IN_PROGRESS` rows. Each was measured against the tree rather than
