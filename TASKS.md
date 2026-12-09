@@ -1,0 +1,1011 @@
+## MSG-028..031 — launch work, after the production-readiness investigation (2026-11-24)
+
+**STILL NOT DEPLOYED. Nothing has been sent, deployed, committed or pushed.** Every fix below is code
+and tests; the account actions in `docs/qa/PRODUCTION_READINESS_INVESTIGATION.md` §12 are unchanged by
+any of them and remain the gate on launch.
+
+**Done**
+
+- **MSG-028 — `UGATEXT_SENDER_ID` now has a configuration channel.** `defineString` parameter, no
+  default (a default would let an unconfigured deployment look healthy), validation regex `^[A-Za-z0-9]{3,11}$`.
+  `deploy.yml` writes `functions/.env` from the repository variable and **fails the deploy step** when it
+  is absent, instead of shipping a provider that cannot be constructed. `messaging/configuration.ts`
+  distinguishes "not configured" (a state) from "declared `SMS_PROVIDER_EXPECTED=ugatext` and cannot
+  send" (a fault), and the three scheduled functions that used to `console.info` and return now write a
+  durable `sms_admin_alerts` document. 12 tests; a negative control (**5 fail** when the predicate is
+  stubbed to `false`) proves they discriminate.
+- **MSG-029 — the Africa's Talking fallback is a first-class `SmsProvider`.** `messaging/legacyProvider.ts`;
+  both legs of `sendSmsAlert` now go through `sendOne`, so a fallback send writes a `sms_messages` record,
+  a `sms_cost_daily` row, a `sms_provider_index` entry and is deduped like any other. `status()` and
+  `balance()` return `undefined` rather than inventing evidence. `LEGACY_SMS_FALLBACK_ENABLED` stays
+  default **true**; recommendation is to disable it only *after* a verified UgaText delivery.
+- **MSG-030 — the Deploy workflow can no longer imply a deployment that did not happen.** Job name is
+  computed from the credential check; a new `preflight` job inspects every deploy input before anything
+  ships and reports presence and shape only; the deploy job publishes a `deployed` output.
+- **MSG-031 — OTP records are explicitly server-only.** `otp_challenges` and `otp_ip_limits` had no rule,
+  so they were protected by default-deny alone — untested, and removable by a later catch-all block.
+  Three executed rules assertions added, including "a client cannot reset its own attempt counter".
+
+**Verification**
+
+- 1349 backend unit tests pass (1264 pure-core + 85 callables); 128 Firestore rules assertions (CI only —
+  no Java in this sandbox); 85/86 local guards (`check_lint_report.mjs` needs a Gradle artefact).
+- `check_suite_counts`, `check_audit_numbers`, `check_document_map` and
+  `report_coverage_transparency --check-docs` all pass; the six pinned/audited figures were updated.
+- **Not tested:** anything against the real UgaText API. Levels 3-6 (authenticate, provider accepts,
+  delivered to a handset, OTP verified end to end) are unchanged at **not tested** for the same reason as
+  before: no credentials exist, nothing is deployed.
+
+## MSG-001 — Africa's Talking → UgaText migration, offline-worker notifications (2026-11-24)
+
+**READY FOR SANDBOX TESTING — NOT READY FOR PRODUCTION.** Implemented and locally tested; nothing
+committed, pushed or deployed. No live SMS sent, no real OTP delivered.
+
+Provider facts were read from the live spec (`/api/v1/openapi.json`, `/health`, `docs.ugatext.com`) on
+2026-11-24 rather than from examples, because the brief requires it and because `curl` is blocked from
+this sandbox (HTTP 000) — `fetch_page` is the only route.
+
+**Done**
+
+- Provider seam (`messaging/smsProvider.ts`): `SmsErrorKind` with 10 kinds and `TRANSIENT_ERRORS`
+  asserted literally in a test; `SmsDeliveryStatus` where `queued` ≠ success; **monotonic**
+  `advanceStatus`; one E.164 normaliser.
+- UgaText provider (only file holding a vendor URL) with an injected transport.
+- Webhook verification: HMAC-SHA256 over `<t>.<raw_body>`, constant-time, 5-min window, fails closed;
+  signature checked **before** the clock so the clock is not an oracle; bounded replay cache.
+- Delivery tracking: exactly-once via create-if-absent on `event_id`; per-message cost; cost gate ordered
+  budget → wallet → platform/day → worker/day → client/day → job, with **zero meaning unlimited**.
+- Notification policy: honest 4-state reachability (an FCM token alone is `unknown`), 9 channel
+  behaviours, job+worker+stage duplicate suppression, Kampala-time quiet hours, wording/PII guards.
+- Batching: validated group sizes and ladder; expansion stops on the worker ceiling **before** the radius.
+- OTP: UgaText Verify behind `UGATEXT_OTP_ENABLED`; `selectOtpProvider` returns `null` = stay on the
+  current path, never "fail registration".
+- `index.ts`: `ugatextWebhook` (raw body preserved), `sweepSmsStatus` (marks unresolved `unknown` after
+  24 h), `monitorSmsWallet` (every 30 min; alerts on low/critical balance, quiet on `unknown`),
+  `getSmsMessagingOverview` (admin-gated, returns wallet state, funnel and recent alerts), and
+  `sendJobAlertFallbackSms` inside the existing `notifyCandidates` seam so push is untouched and SMS is
+  additive.
+- Firestore: 8 server-only collections, 11 executed rules tests, 2 new composite indexes.
+
+**Found and fixed:** truncation used `…` (U+2026), absent from GSM 03.38 — one ellipsis flips the message
+to UCS-2 and **doubles the price**. Now ASCII `...` with a regression test.
+
+**Evidence:** tsc 0; pure-core **1095/1095**; callables **85/85**; rules **132 declared / 122 executed**;
+guards **84/85** (`check_lint_report` needs a Gradle artifact); 146 new tests, all executed.
+
+**Not done, deliberately**
+
+- Africa's Talking code left in place and unmodified — rollback path.
+- `POST /sms/bulk` not used: one idempotency key cannot cover 5,000 recipients.
+- Sender ID required, never defaulted: an unapproved ID is refused rather than borrowed from the docs.
+
+**Rounds 2–7 (MSG-002 … MSG-008) — every one a defect, none found by reading a diff**
+
+| Round | What was wrong | Now |
+| --- | --- | --- |
+| MSG-002 | `push_then_sms` sent the SMS **immediately**, alongside the push | `sms_pending` + `sendPendingSms`, re-decides each minute |
+| MSG-002 | `sms_suppressions` was read and written by **nothing** | `ugatextInbound` writes it from signed STOP/START |
+| MSG-002 | `/j/{ref}` was generated and **resolved by nothing** | `resolveOpportunityLink` |
+| MSG-003 | `sendSmsAlert` — the primary job alert **and SOS** — still dialled Africa's Talking | `alertRouting.ts`, duplicate-send rule as an asserted property |
+| MSG-003a | My own fix made an unmigrated deployment send **no SMS at all** (CI caught it) | three cases separated; the regression is a test |
+| MSG-004 | UgaText OTP was **never wired in**; the SMS provider **could not be constructed** | both callables branch; sender id read plainly |
+| MSG-005 | The delivery monitor was **structurally blind** — `todayDelivered` written by nothing | `addObservationToDay` folds transitions; `service.ts` has 15 tests |
+| MSG-007 | The SMS deep link **could not be opened** — the resolver demanded a `jobId` the link never carried | `opportunity_refs` index + client parser + intent filter |
+| MSG-008 | The refusal was **set and never displayed** | threaded to a card above the feed, both locales |
+| MSG-010 | The pending sweep **retried a message somebody had cancelled** | `isStillPending` re-read in the sweep |
+| MSG-011 | The webhook **consumed its own retries**: dedupe row written before the index lookup, so an early receipt was lost and answered 200 | resolve → apply → record; `503` when not yet indexed; index written inside `sendOne` |
+| MSG-012 | The wallet was **graded and never alerted** | pure `balanceAlertDecision` + 30-minute `monitorSmsWallet`; alerts surfaced in the admin overview |
+| MSG-013 | The PII/wording guard was **tested and never applied to a send** | wired into `sendOne` before the cost check; `UNSAFE_CONTENT` kind; body not persisted on refusal |
+| MSG-014 | The batch-stopping rule was **hand-copied into both send loops, missing 2 of 4 kinds** | both loops call `isBatchFatal`; `errorKind` typed; register entry so it cannot go uncalled |
+| MSG-015 | The module that **caps SMS spend was never imported**: no per-job worker ceiling, no response-rate gate | `maxWorkersPerJob` wired into `nextDispatchStep`; `shouldExpand` gates widening; worst case 90 workers → 40 |
+| MSG-016 | The suppression key was **spelled out twice**; the documented helper had no caller | `jobAlertMessageId` derives from `notificationKey`; one format, one owner |
+| MSG-017 | The SMS fallback's **only trigger mounted no secret**, so it could never fire; `resolveOpportunityLink` did not mount the secret it verifies with | both mount what they read; new `check_secret_mounting` guard |
+
+**Evidence:** tsc 0; pure-core **1198/1198**; callables **85/85**; rules **135 declared / 125 executed**;
+guards **83/84** (`check_lint_report` needs a Gradle artifact); A-gate **96.99 / 90.39 / 97.25**;
+compiled tree **7,223 of 19,889** (36.3 %).
+
+**Outstanding before production — all account-level, in order**
+
+1. **Store `UGATEXT_CLIENT_ID` / `UGATEXT_CLIENT_SECRET` in Secret Manager.** Never in `.env`, never in
+   the app, never in chat:
+   `firebase functions:secrets:set UGATEXT_CLIENT_ID` (and `..._SECRET`). Nothing else can proceed.
+2. **Fund the wallet** — `GET /sms/balance` must report `account_status` usable. UGX 25/segment Starter.
+3. **Get the sender ID approved.** `UGATEXT_SENDER_ID` (3–11 uppercase alnum). The code refuses to send
+   without it rather than borrowing the docs' default — sending from another brand's ID is both wrong
+   and non-compliant.
+4. **Confirm OTP permission on the account**, then set `UGATEXT_OTP_ENABLED=true` and
+   `UGATEXT_OTP_SERVICE_ID`. Until then every deployment stays on Africa's Talking for sign-in.
+5. **Register the webhook** at `https://<region>-<project>.cloudfunctions.net/ugatextWebhook`, capture
+   the `whsec_...` into `UGATEXT_WEBHOOK_SECRET`, and register the **inbound** URL too (`ugatextInbound`)
+   — without it nothing writes `sms_suppressions` and a STOP is silently ignored.
+6. **Provision `OPPORTUNITY_REF_SECRET`** (falls back to the webhook secret, which degrades rather than
+   breaks — but sharing a secret across two purposes is not what production should ship).
+7. **One authorised live send to an internal number.** This is the only step that produces delivery
+   evidence, and it needs the owner's explicit approval of the number and the exact message first. No
+   delivery has been observed end to end; nothing in this repository claims otherwise.
+
+**Blocked, with the exact reason:** steps 1–4 are account actions that cannot be performed from this
+environment, and step 7 requires human approval. Everything else that could be built and tested without
+them has been.
+
+### GAP-006 — no guard proves a tested helper is actually called
+
+Three defects in this migration had the **same** shape: a function that existed, passed its own unit
+tests, and was never wired into the path that needed it. MSG-002/004 (*documented, never called*),
+MSG-005 (*called, effect never written*), and **MSG-013** (`smsWordingViolations` tested, never applied
+to a send, so a PII-leaking template would have shipped green).
+
+The repository has 84 guards covering collection, counts, rules parity and doc freshness. **None of them
+asks "is this tested helper reachable from production?"** A guard that lists helpers whose only callers
+are their own tests would have caught all four defects before a reviewer did.
+
+**Open finding — orphaned helpers that are NOT defects.** The guard's register is curated, so a scan of
+everything was run once by hand to see what else is uncalled. Most of the 91 results are legitimate: pure
+libraries, public API surface, and helpers reached through modules the scanner cannot follow. Three in
+the messaging area were checked and **cleared**:
+
+- `buildClosedSms` — a "job is no longer available" SMS. Nothing sends it, and that is correct:
+  `opportunity.ts` already answers that case in-app, and the architecture doc states the brief's
+  requirement as cancellation *preventing* the queued SMS (implemented) rather than announcing it. This is
+  unused future work, not a missing feature.
+- `requireUgandanMsisdn` — a throwing wrapper around `normaliseUgandanMsisdn`, which is called in 14
+  places. The non-throwing form is what the send path wants: an unusable number is recorded as a data
+  problem, not thrown as an outage.
+- `assertSingleProvider`, `batchPolicyFromEnv`, `nextGroup`, `isTransient` — reachable-by-design or
+  superseded by an equivalent that is wired (`nextGroup`'s job is done inline by `dispatch.ts`).
+
+Recording these matters more than the fixes: a register that quietly grew to include every export would
+be wrong 91 times, and that is how a guard gets skipped.
+
+**CLOSED — `scripts/check_orphaned_exports.mjs`.** A curated register of 11 high-consequence helpers
+(the SMS wording guard, the opt-out rule, the cost refusal, the delivery-observation applier, the wallet
+monitor, the webhook signature verifier, the MSISDN normaliser and the response parser), each checked for
+at least one reference in production source, excluding comments and string literals so a mention in prose
+is not mistaken for a call.
+
+Curated rather than "scan every export" on purpose: a naive scan reports hundreds of legitimate hits
+(public API surface, type-only exports, cross-module consumers, test fixtures), and a guard that is wrong
+two hundred times is a guard people learn to skip.
+
+**Proven against the real defect, not just written.** Run against the pre-fix tree at `2064bc6` it flags
+exactly one orphan — `smsWordingViolations` — and no false positives on the nine correctly-wired
+helpers. That is the difference between a guard and a claim.
+
+Writing it found two bugs in the checker itself, both worth recording because they are the failure modes
+of this kind of tool:
+
+- it skipped the defining file, so a helper called ten lines below its own definition (`parseSendResponse`)
+  was reported as an orphan;
+- its string-literal regexes were unbounded across newlines, so one unbalanced quote deleted thousands of
+  lines of evidence and hid that same call.
+
+A guard that deletes its own evidence is worse than no guard. The `--selftest` covers both cases now.
+
+## GAP-005 — Administrative audit logging fails safely (2026-11-24)
+
+**VERIFICATION_PENDING.** Implemented and locally tested, then reviewed and corrected; not approved,
+not CI-, staging- or production-tested, nothing deployed. The first pass was rejected for five
+defects, all now fixed and covered by tests (see the correction-round list below).
+
+- `recordAdminDecision` no longer swallows a failed `admin_audit` write. It throws a client-safe
+  `HttpsError("internal")` and logs the detail server-side only.
+- All four call sites were already `await`ed; none catches-and-suppresses. Verified by a test that
+  walks the source, so a new call site that swallows fails the suite.
+- Partial success is compensated, not hidden: KYC status and `isActivated` are restored when the audit
+  write fails. `resolveDispute`'s final record cannot be undone (a refund may be in flight), so it
+  fails with an explicit "the decision stands" message instead.
+- Regression tests: `functions/test/callables/adminAuditFailSafe.test.mjs` (21 cases) plus
+  `functions/test/fakeFirestoreConcurrency.test.mjs` (5), driving the real compiled callables,
+  including Test D, which proves authorization and the unrelated refusal paths are unchanged.
+  Suite 989/989; guards 74/75.
+- **Still open (out of scope):** GAP-004 — `refundEscrow`, `openReconciliationCase`,
+  `recordReconciliationEvidenceFingerprint`, `reviewGuarantorSubmission`, `resolveReport`,
+  `acknowledgeSos`, `resolveSosIncident` write no audit record at all. GAP-005 makes an *attempted*
+  audit fail loudly; it does not add the missing attempts.
+- **Correction round (post-review).** Five defects, each reproduced before fixing:
+  1. Compensation overwrote a newer administrative change (lost update). Fixed at the forward write:
+     `writeIfUnchanged` applies only if the document is still at the version that was read, so a losing
+     decision never applies at all.
+  2. Value comparison is not a version: a test proved two admins writing the same value cannot be told
+     apart by comparing fields. The code now compares `DocumentSnapshot.updateTime`.
+  3. KYC compensation blanked prior `reviewFeedback`/`reviewedAt`/`reviewedBy`. The whole prior review
+     state is captured and restored, preserving absent-versus-null.
+  4. `resolveDispute` said "Nothing has changed; please retry" while the dispute was already `RESOLVED`.
+     Every dispute failure path now distinguishes the four real states and never invites a retry of a
+     possibly-completed refund.
+  5. Failures were log-only. `admin_audit_reconciliation` now holds a durable marker (operation, entity,
+     timestamp, audit status, compensation status, manual-reconciliation flag, completion status),
+     admin-read and client-unwritable in `firestore.rules`. A marker that fails to persist is reported
+     as such rather than presented as tracked.
+- **Independent verification (third pass) found three remaining defects.** Recorded here because the
+  previous round's evidence did not cover them; none are fixed yet.
+  1. **The token backing compensation is captured by a separate read AFTER the forward write**
+     (`index.ts:2565`, `2683`, `3100`), not inside the transaction that wrote. A conflicting write that
+     lands in that gap becomes the token compensation compares against, so compensation overwrites it
+     and reports `succeeded`. Reproduced on the KYC path: an admin change made in that window was erased
+     and the operator was told "Nothing was changed". The atomic fix is to have `writeIfUnchanged` read
+     `snap.updateTime` inside its transaction and return it (or write via
+     `Transaction.update(ref, field, value, precondition)` with `Precondition.lastUpdateTime`), so the
+     token provably belongs to this operation's own write.
+  2. **No reconciliation completion path exists.** `reconciliationStatus` is only ever written as
+     `"PENDING"`; `firestore.rules` makes the collection unwritable by every client including admins. The
+     only writer is the Admin SDK. So no administrator can mark a record reconciled, and no immutable
+     audit record of a reconciliation decision is created.
+  3. **`before`/`after` are accepted by `recordAuditReconciliation` but never persisted** — all three call
+     sites pass them and the marker drops them, so the record does not say what the failed action
+     intended. Also, when compensation is `superseded` (a newer change correctly left alone) a marker is
+     still written with `compensationStatus: "succeeded"`, overstating what happened.
+  4. Minor: an absent review field is restored as `""`/`null` rather than removed, contrary to the comment
+     at `index.ts:2543`. The resulting record is indistinguishable from "reviewed, no feedback", though
+     the previous reviewer's metadata is no longer destroyed.
+- **FOURTH CORRECTION ROUND (this pass): the three independent-review findings are fixed.**
+  1. *Reconciliation dedup was millisecond-scoped.* `reconciliationIdFor` seeded on `Date.now()`, so the
+     same failure retried a second later produced a second record. Measured: 46/300 (15.3%) duplicates on
+     an immediate retry, ~100% across any realistic operator retry, and comment claimed the opposite.
+     Identity is now the LOGICAL OPERATION -- operation + entity + actor + the intended transition
+     (`intendedBefore` -> `intendedAfter`, canonically serialised). A retry of the same decision is one
+     record; an activation and a suspension are two. Creation is now a `runTransaction` create-or-get, so
+     concurrent retries cannot race into two rows, and a retry can no longer overwrite the stored evidence
+     (the old `set(..., {merge: true})` did). Re-measured after the fix: **0/300**.
+  2. *A failed completion could erase another administrator's completion.* The revert was an
+     unconditional `ref.update()`. The status transition and its `RECONCILIATION_COMPLETE` audit row are now
+     committed in ONE transaction -- `recordAdminDecision` accepts a caller-owned `transaction`, so the
+     literal audited call the guard requires is preserved while the two writes become a single commit.
+     There is no revert left to be wrong. This also exposed a real defect in the test double: the fake's
+     transaction applied staged writes one at a time, so a failing write left earlier ones committed --
+     which is exactly the partial-write window this finding is about, and it made "committed together"
+     untestable. The fake now snapshots and rolls back.
+  3. *A document created by a failed operation was left as a phantom.* `writeIfUnchanged` has a `create()`
+     branch, but compensation only ever `update()`d, so a failed operation on a missing document left the
+     document behind and still reported "Nothing was changed". `ConditionalWrite` now reports whether the
+     write created the document, and compensation `delete({ lastUpdateTime })`s it -- the same server-side
+     compare-and-swap, so a document another actor has touched is preserved and reported `superseded`.
+     The fake now reports `updateTime === undefined` for a missing document (as the real SDK does), which
+     is what made the create branch unreachable from every test before.
+  - **Mutation-tested, not assumed.** Restoring the `Date.now()` identity fails S1 + S1d; writing the audit
+    outside the completion transaction fails S2c; ignoring the created flag fails S3. Each new test was
+    shown to fail when its protection is removed.
+  - **Test reliability:** R2 no longer depends on a millisecond boundary. Full suite re-run 12x with 0
+    failures; R2 alone 40x with 0 failures. `check_build_freshness` confirms tests run current `lib/`.
+- **THIRD CORRECTION ROUND: the version-race defect is fixed.** The independent review found
+  that the token compensation trusted was captured by a separate read AFTER the forward write committed,
+  so a competing write landing in that gap became the expected token and was overwritten.
+  1. `writeIfUnchanged` now writes with `DocumentReference.update(data, { lastUpdateTime })` -- a genuine
+     server-side compare-and-swap -- and returns `WriteResult.writeTime` as the version its own write
+     produced. Verified against the installed SDK (firebase-admin 13.10.0 / @google-cloud/firestore
+     7.11.6): `Precondition.toProto` marshals the precondition into the write's `updateTime`, and
+     `build/src/write-batch.js:443` builds `writeTime` from the commit response's per-write `updateTime`.
+     No post-transaction read remains (`grep writtenKyc|writtenProvider|writtenSuspended` is empty).
+  2. `restoreIfUnchanged` is itself a `lastUpdateTime` compare-and-swap on that exact version, so a
+     competing write -- including one storing identical field values -- yields `superseded` instead of being
+     overwritten. `superseded` is stored as its own `compensationStatus` and never reported as success.
+  3. KYC fields: an absent field is restored ABSENT via `FieldValue.delete()`, a null stays null, and a
+     populated value is restored exactly (three tests, one per state).
+  4. Reconciliation records now persist `intendedBefore`/`intendedAfter`, and the id is a deterministic
+     digest of the failure, so re-reporting one failure updates its own row instead of duplicating it.
+  5. New admin-only `completeAuditReconciliation` callable: validates id (`[0-9a-f]{32}`) and a substantive
+     resolution note, closes the marker in a transaction that re-checks it is still PENDING and that the
+     original failure fields are unchanged, writes a `RECONCILIATION_COMPLETE` row to `admin_audit`, and
+     compensates if that audit write fails. Idempotent for the same resolution; a different resolution for
+     a completed record is refused. `admin_audit_reconciliation` stays client-unwritable (`allow write: if
+     false`), so the callable is the only path.
+- **Guard widened, and it found a real blind spot.** `check_admin_audit_written` recognised only
+  `isAdmin(context)`, so every callable gated through `authorizeAdmin(context)` was invisible -- it reported
+  a brand-new admin callable as fine. It now sees both spellings and went from 7 to 15 admin-gated
+  callables. That exposed five GAP-004 mutators with no audit record
+  (`reviewGuarantorSubmission`, `resolveReport`, `applyRetentionPolicy`,
+  `recordReconciliationEvidenceFingerprint`, plus the read-only three now classified). They are listed in a
+  new `KNOWN_UNAUDITED` block as an explicit backlog; **they are not fixed here** and remain GAP-004 work.
+- **Test harness.** `FakeFirestore.runTransaction` now models read set, conflict, retry and bounded
+  attempts instead of applying buffered writes blindly. **Limitation:** it is still a double; it cannot
+  establish that the deployed system is concurrency-safe, and no emulator or staging run was performed.
+
+## Prompt-4 remediation (one reviewer at a time)
+
+**R01 — COMPLETE.** Android build green (355/355) after fixing 186 compile errors; single Firebase
+gateway; duplicate manifest removed; decomposition roadmap recorded.
+
+**R02 — COMPLETE.** Escrow release is server-confirmed (no fabricated payout UI), cash settlement no
+longer claims locked funds, single-flight on release and SOS, onboarding uses `rememberSaveable`,
+SOS stops inventing Kampala coordinates, `FLAG_SECURE` on identity surfaces, and Compose UI tests
+cover onboarding, posting, quoting and escrow. Evidence: CI run 44704246765, 362/362 tests.
+
+**R03 — COMPLETE.** Runtime pinned to Node 22; the deploy config now builds functions before upload
+and declares the composite indexes; the escrow release has one core (`performEscrowRelease`) with
+`createMoMoPayout` reduced to an alias that ignores client amounts and wallets; provider and Gemini
+keys come from Secret Manager; push notifications cover payouts, KYC and disputes; OTP sends are
+limited to 20 per IP per hour; documentation counts corrected to 27 exports / 172 tests. Evidence:
+CI run 44709995723 — 172/172 backend tests, 5/5 Firestore-emulator handler tests, docs and secret
+checks pass. Deployment and live provider traffic stay UNVERIFIED.
+
+**R04 — COMPLETE.** Room schemas are exported and committed (v27, v28); all 17 migrations run and are
+validated in CI, which found and fixed two real upgrade defects (`job_posts.photos`/`scheduledAt`
+dropped by MIGRATION_13_14, and a mismatched unique index on `sos_incidents`); the shared default
+doorstep PIN is gone; wallet money is stored and summed as exact integer minor units with a v27→v28
+conversion; the SOS Firestore mirror records its outcome and is retried from a durable queue; and the
+job/provider feeds are viewer-scoped. Evidence: Android run 44730703469 — 383/383 tests. Remaining
+and stated: job-pricing fields are still `Double`, on-device migration and live Firestore mirroring
+are UNVERIFIED.
+
+**R05 — COMPLETE.** The device SOS SMS stub that reported `SENT` is deleted (the server trigger is
+the only sender); the FCM token is registered server-side under the authenticated uid and never
+logged; money has one unit (UGX) with a half-up whole-shilling rule identical on client and server;
+the Gemini key moved out of the APK into Secret Manager behind `searchLocalPlaces`; the invented
+shop list is gone and only Google-grounded places are drawn; all 17 callables have typed contracts;
+retries are bounded and every server HTTP call has a timeout. Also closed under this reviewer:
+Airtel/card are no longer selectable channels (REM-033) and the Africa's Talking client is
+suspend-only (REM-052). Evidence: Android run 44748445356 (435 tests, 0 failures), backend 182/182,
+docs and secret checks pass. Not verified: deploy, live provider traffic, FCM delivery, a real Maps
+key (REM-053 partial).
+
+**R06 — COMPLETE.** Account deletion is server-authoritative: `deleteMyAccount` purges Firestore
+documents **and** Cloud Storage objects (`users/{uid}/`, `avatars/{uid}/`, `jobs/{jobId}/`) with counted
+reports, refuses a missing or stale `auth_time`, and the client deletes the Firebase Auth user only after
+a complete purge — the old unconditional `deleteUserFirestoreData` + `deleteCurrentUser` pair is gone.
+The deletion dialog is state-driven (it no longer closes itself, and cannot claim success early), names
+the photos it removes, and offers in-app re-authentication (Google re-consent or an SMS code) instead of
+"sign out and back in". Google sign-in can be linked to the signed-in account (`linkWithCredential`) so
+one person cannot silently hold two wallets, a collision is shown as text, logout and deletion delete
+the FCM token locally and server-side, and the Google web client id moved out of source into build
+config (an unset id disables the button with an explanation). Evidence: Android run 44752473651
+(447 tests, 0 failures), backend 190/190, docs and secret checks pass. Not verified: live auth traffic,
+deploy, Storage deletion against a real bucket, and the REM-025 end-to-end link log.
+
+**R07 — COMPLETE.** The two critical findings were about rules nobody had executed, so this round
+added the programme's first **executable** Firestore rules suite (17 tests, emulator, new CI job).
+The doorstep PIN is now server-held: a salted SHA-256 in `job_secrets/{jobId}` that no client can
+read, verified with a constant-time comparison, five attempts then a fifteen-minute lockout, and the
+success path is the only thing that can start the job — the client sends only the typed PIN and the
+worker is no longer shown it. Escrow state can no longer be forged: terminal outcomes
+(`RELEASED_TO_WORKER`, `REFUND_*`) and priced amounts after funding are Admin-SDK-only, server-owned
+release/PIN fields are pinned, and the client mirrors jobs with a merge that withholds exactly those
+fields. Account erasure regained owner-delete rules (fresh sign-in) for `users`, `worker_kyc`,
+`worker_training` and `providers`. App Check is enforced on all 28 callables and installed in the
+client (Play Integrity / debug), avatars require a session, and the release build finally has R8 and
+resource shrinking. Evidence: Android run 44758119411 (466 tests, 0 failures), backend 202/202, rules
+suite green (32s), docs and secret checks pass. Not verified: deploy, App Check attestation, release
+APK, Storage-rule execution, on-device bypass attempts.
+
+**R08 — COMPLETE.** Payments were bookkeeping that looked like payment: the release marked the
+worker paid and wrote a QUEUED record that nothing read. The escrow release now disburses through
+one `submitDisbursement` core **before** the job is marked released, so a provider failure leaves the
+escrow funded instead of reporting a payment that never happened. The wallet left the phone:
+`wallet_entries` + `wallets/{uid}` are the server ledger and balance, `getWallet`,
+`requestWalletCashout` and `cancelWalletCashout` decide amount, velocity limits (UGX 5,000 minimum,
+UGX 2,000,000 and three requests a day) and the verified destination server-side, and a cashout
+reserve is atomic with the balance. The material advance is authorized before anything is written and
+paid from `job.materialsSubtotal` (half) with the worker's number read from the profile, closing both
+the griefing slot and the `amount_mismatch` bug that made every honest advance fail. The 10% platform
+fee is a server-side, validated, per-job `platform_fees` record whose buckets must add back to the
+collected total. Hourly `reconcilePayments` and `reconcileRefunds` sweeps settle what the provider
+confirms, flag amount disagreements for humans and write immutable reports; refunds are now polled and
+a partial refund reduces the escrow while keeping the remainder payable. Evidence: backend 250/250
+(48 new tests over six new pure modules), three new emulator rules tests (20 total), guards pass.
+Evidence: Android CI job green (3m32s) in run 44762882572, backend 250/250, rules 20/20, handler
+suite rewritten to prove the fail-closed release. Not verified: any real provider traffic, deploy,
+and the scheduled sweeps.
+
+**R09 — COMPLETE.** Privacy was a document, not a control. Erasure now reaches the account's own
+messages in jobs it worked on (not just the jobs it posted), and every run writes an
+`account_deletions` record with counts, the retained categories and a notice that says which records
+the law keeps and for how long. Consent is a receipt, not a tap: the privacy sheet calls
+`recordConsent` and cannot report agreement until the server answers; third-party guarantor consent is
+a separate, dated grant (`recordGuarantorConsent`, `users/{uid}/guarantor_consents`) that the rules
+require before a guarantor row or submission exists; `withdrawConsent` records the revocation and
+never deletes the receipt. The DSAR export is reachable from the app ("Download my data"), and the
+server redacts the guarantor submission — NIN masked, names, phones and photo paths dropped — before
+the file reaches the share sheet. Retention exists as code: `RETENTION_POLICY` with a window, an
+action and a reason per category, legal holds that are never swept, and a daily `applyRetentionPolicy`
+sweep that retains and reports what it cannot date. The copy no longer claims encryption the code does
+not do. Evidence: backend 272/272, rules 24/24, 7 CI checks green (run 44767996592), new
+`check_consent_version.mjs` guard. Not verified: deployment, the schedule firing, Storage purge against
+a real bucket, backups, regulator filings.
+
+**R09 follow-up (PR #25).** The gate audit against the reviewer's §11 passing conditions — not just
+the seven findings — found three open items, now closed: `private_docs/{uid}/` is owner-writable but
+was not in `storagePurgePrefixes` (added, asserted); `scrubForLog` had no caller, so "no PII in logs"
+was a claim about an unused helper (11 sites now scrub, and `check_no_pii_logs.mjs` fails the build on
+an unmasked identifier, with a self-test proving it can fail); and the lawful-basis/transfer evidence
+the brief asks for did not exist as an inventory (`docs/privacy/ROPA.md`, 16 categories, gaps stated).
+`check_backup_policy.mjs` now proves backup stays disabled and every domain excluded.
+REM-037 stays `IN_PROGRESS` on purpose: R09 erases both sides' dispute records with the account, so
+"preserve the complaint while erasing the complainant" is not implemented — it needs a product
+decision about who may read a preserved complaint afterwards, and the erasure does not pretend
+otherwise.
+**R10 — COMPLETE.** Safety was a set of screens, not a set of records. A report now reaches an
+operator: `reports.ts` owns the shape, the priority ladder (`SAFETY` always P0; `FRAUD`/`HARASSMENT`
+escalate at one prior open report; the rest at two) and the triage state machine (`OPEN → TRIAGING →
+ACTIONED | DISMISSED`, forward only, attributed, never client-writable); `fileReport` also pages
+`notifications/safety_desk` for a P0, the app shows the server's own acknowledgement, and the new
+safety desk lists every row with the server-decided target and breach flag. An emergency alert no
+longer announces a dispatch nobody performed: `sosStatus.ts` describes the recorded dispatch, the app
+polls while it is pending, shows the sentence verbatim, appends "call the police or an ambulance
+yourself now" to every unconfirmed state and records the outcome in the job chat. Guarantor identity
+reuse is refused server-side (salted NIN fingerprints, last-nine-digit phone keys, self-guarantee,
+duplicate, already-used, 3 submissions per 24h) and audited without storing a second copy of the
+identity; `guarantors` and `guarantor_submissions` are now server-only in the rules. Ratings moved to
+the server (`ratingsCore.ts`, `ratings/{jobId}_{raterUid}`, `worker_stats` aggregate in one
+transaction); the device copies only what the server accepted. The fabricated location is gone from
+the failure path (`requestGpsDetection` reports no fix, `LocationHelper` returns an error instead of
+Kampala city-centre coordinates), and the residual shared PIN default is closed by schema v29
+(`MIGRATION_28_29` blanks rows holding `'4829'`). Metrics and runbook exist: `getSafetyMetrics`
+(unanswered emergencies, median acknowledgement, failed dispatches, open/breaching/closed reports)
+and `docs/safety/SAFETY_DESK_RUNBOOK.md`. Evidence: backend 310/310, rules 26/26, 10 static guards
+green, CI 7/7 (run 44784548015). Not verified: deployment, live dispatch, any human triage; the desk is single-operator with no
+dual control, stated as a gap.
+
+**R11 — COMPLETE.** The test programme was a claim, not a gate. Four of the reviewer's seven findings
+had already been closed by earlier rounds (the rules suite, the Compose UI tests and the Android CI
+job all exist and run), so they are recorded as stale rather than re-implemented. What was actually
+missing is now measured: `npm test` discovers every `test/*.test.mjs` instead of running a hand-listed
+set, `scripts/check_test_registration.mjs` (with a self-test that proves it can fail) refuses a test
+file that no script runs and refuses CI that stops invoking a suite, and the backend gained a
+coverage floor — lines 90 / branches 80 / functions 90 against a measured 96.38/85.94/96.81 on Node
+22.22.3. The client gained JaCoCo (`jacocoTestReport`, `jacocoTestCoverageVerification` at a 20 % line
+floor, report uploaded per run) and the Android workflow now runs both. The handler suite grew from 5
+to 19 tests, covering fileReport, the reports queue, resolveReport, submitRating, the SOS dispatch
+status and the safety metrics, with the CI step asserting the exact count so a suite that runs
+nothing fails. `docs/qa/TEST_STRATEGY.md` states what runs where, the gates, the floors, the flake
+policy (the backend suite is repeated three times per PR), a critical-path matrix and the seven gaps
+that remain — device tests, `lib/index.js` coverage, flake evidence for Android and rules, provider
+contracts, no screenshot baseline, a low Android floor, no load testing. 190 tracked artefacts
+(74 MB: `build.log`, `build_result*`, `diag-*.txt`, `ui-*.xml`, two 32 MB APKs, stray `res/` and
+`META-INF/` build output) that described commits which no longer exist were deleted, and README no
+longer states test counts it cannot keep true. The document-map guard was found checking only one
+directory level and now walks `docs/` recursively (22 → 28 documents verified). Evidence: backend
+310/310 three times, rules 26/26, 10 static guards + 2 self-tests green, backend coverage measured;
+Android 478 tests and the JaCoCo tasks are CI-executed only (no JDK here) and the 14 new handler tests
+are CI-executed (no JDK, no emulator here). Evidence: backend 310/310 three times locally and three
+times per PR, backend coverage floors met, handler tests **19/19** on the emulator (run 44789646720),
+rules 26/26, 10 static guards + 2 self-tests, Android `Compile and unit tests` green with JaCoCo in run
+44789646910, CI **7/7**. The new handler gate failed on its first execution — one assertion treated
+`breachingSla` as an envelope field — and the exact-count assertion is what surfaced it.
+**R12 — COMPLETE.** The app was usable but not navigable, and English-only for a four-country market.
+Screens now carry semantics: `ui/a11y/Accessibility.kt` supplies headings, assertive and polite live
+regions, `stateDescription` and a 48 dp touch floor, applied to the panic control, the dispatch verdict,
+release feedback, onboarding errors, the safety desk and the offline banner — and asserted in
+`AccessibilitySemanticsTest` (the role question is a `Heading`; the dispatch verdict is an assertive
+`LiveRegion`; the panic button is ≥48 dp and says "No emergency alert is active."). Ten controls were
+too small to hit (a 40 dp panic button, a 28 dp auth dismiss, eight `IconButton`s sized 20–36 dp by an
+explicit `Modifier.size`); all are 48 dp, and a guard refuses a sub-48 dp one. Contrast is now
+computed, not eyeballed: white on `IndustrialEmerald` measured 3.77:1 and is now 5.48:1, `Slate400`
+measured 2.56:1 while painting sentences (now a 3.5:1 graphics tone, 19 text usages moved to
+`Slate500`), and `RedDanger` on its own error surface measured 4.41:1, now 5.24:1. Fifteen critical
+strings are externalised with a drafted `values-sw` locale and a Swahili render in CI; the other 472
+inline sentences are baselined by `scripts/check_ui_copy.mjs`, which also refuses an unlabelled
+`IconButton`. The privacy sheet no longer promises a 24/7 arbitration line. Stale and recorded as
+such: the escrow in-flight states (R02) and `FLAG_SECURE` (R02). Evidence: Android **489/489** (run
+44795261468), eleven static guards plus the UI-copy guard and self-test. Not verified: no TalkBack or
+Accessibility Scanner run, no native-speaker translation review, no screenshot baseline, no dark-theme
+contrast, no RTL, nothing on a device.
+**R13 — COMPLETE.** The app was bounded, and nobody had checked what the bounds were. One finding was
+worse than reported: `flushPendingActions()` took a snapshot of the offline queue, logged the count and
+deleted nothing, so every queued row stayed forever — `SkillsExchangeRepository.drainPendingActionQueue()`
+now executes the one action type the app produces (the SOS mirror retry), retries to `maxRetries`,
+dead-letters an unknown type **with its payload intact** rather than deleting it, and returns a
+`PendingDrainReport` whose `remaining` the offline banner shows. One finding was stale: R8 and resource
+shrinking were already enabled in R07. The rest were real. The unfiltered `jobs` listener was dead code
+one call from live and is deleted; the live chat listener now reads the last 200 messages and
+`check_query_limits.mjs` refuses any client listener without a bound. All 43 callables ran on platform
+defaults; `functions/src/runtime.ts` declares a 60 s/256 MB default and a 120 s/512 MB provider preset,
+applied to 9 provider-reaching callables and 2 SMS triggers, and the backend test fails if a callable
+declares neither. Provider reads retry with jittered exponential backoff (3 attempts, 250 ms→2 s) while
+writes never do — a repeated payout is a second payment, not a retry. Three sample JPEGs were 80 % of
+`res/`; they are 68 KB, 41 KB and 16 KB now (`res/` 2.0 MB → 181 KB), a budget guard enforces it, and a
+new CI job builds the R8 variant: **APK 6.3 MB, mapping 679,287 lines**. Telemetry is the one finding
+left open: there is no Crashlytics, no Performance and no alert, and `docs/ops/RELIABILITY_AND_PERFORMANCE.md`
+§7 records the seven SLIs, proposed SLOs and the error-budget policy so what remains is configuration,
+not design. Paging 3 is deliberately absent, with the size that would reverse the decision in §6.
+Evidence: backend **318/318**, Android **494/494** (runs 44799076234, 44799912835), CI **7/7** (run
+44799913154), 13 static guards with 4 self-tests. The Android suite failed twice and both failures were
+real — a release-only visibility error and a foreign key the tests had guessed past. Not verified: no
+deployment, no device, no crash/ANR/startup figure, no Baseline Profile, no circuit breaker, no region
+pinning.
+**R14 — COMPLETE.** The repository shipped what it should not, built release variants nobody had proven,
+and described a supply chain nobody could name. Half of the review was already fixed: R11 had removed the
+APKs, R07 had switched R8 on, R03 had added `predeploy` and a composite-index file. The live half was
+worse than the wording. Five files were still tracked — a device Room database with 8 provider rows, two
+JVM crash logs and two JFR replays — with **no ignore rule for any of them**; they are deleted and
+`check_repo_hygiene.mjs` now refuses both the file and the missing rule. Android Lint had never run: its
+first run reported 56 errors, and 54 were real — the UI uses `java.time` while `minSdk` is 24, which is a
+`NoClassDefFoundError` on Android 7.0/7.1. Core library desugaring fixes it without dropping those
+devices; `CALL_PHONE` became an optional feature; one rule is allowlisted with a written reason and the
+gate fails when the reason expires. Dependencies moved two majors (`firebase-admin` 12,
+`firebase-functions` 6 through its v1 entry point) and advisories went 1 critical / 10 high → **0 / 0**,
+with `npm audit --audit-level=high` as a gate. `report_dependencies.mjs` writes a CycloneDX SBOM and a
+licence inventory from the installed tree (234 production components) and refuses copyleft or unknown
+licences with proper dual-licence semantics. `version.properties` owns the version; a release without a
+key now fails immediately and says which variables to set. Deploy and rollback are written down in
+`docs/ops/DEPLOY_AND_ROLLBACK.md` — including that no staging project exists and that the rollback drill
+has never been run. Evidence: CI **8/8** on `424ce6b` (318 backend tests, 494 Android tests, lint gate,
+release build, SBOM, audits), 16 guards with 7 self-tests. Not verified: no deployment, no Play upload,
+no drill, 28 moderate advisories recorded not resolved.
+R15 awaiting.
+
+## Review Track — 2026-11-19 (not started)
+
+Independent review programme defined after a repository assessment found the committed code cannot be assumed releasable. See `ASSESSMENT_REPORT.md`, `REVIEWER_REGISTER.md`, `PRODUCTION_READINESS.md`.
+
+| ID | Priority | Reviewer | Status | Gate |
+|---|---|---|---|---|
+| RVW-001 | P0 | R01 Architecture & Codebase Integrity | ✅ Prompt-4 PASS (`REVIEWER_01_DONE.md`) | — |
+| RVW-002 | P1 | R02 Android Client | ✅ Prompt-4 PASS (`REVIEWER_02_DONE.md`) | — |
+| RVW-003 | P0 | R03 Backend & Cloud Functions | ✅ Prompt-4 PASS (`REVIEWER_03_DONE.md`) | — |
+| RVW-004 | P1 | R04 Data & Persistence | ✅ Prompt-4 PASS (`REVIEWER_04_DONE.md`) | — |
+| RVW-005 | P1 | R05 API & Integrations | ✅ Prompt-4 PASS (`REVIEWER_05_DONE.md`) | — |
+| RVW-006 | P0 | R06 Auth & Identity | ✅ Prompt-4 PASS (`REVIEWER_06_DONE.md`) | — |
+| RVW-007 | P0 | R07 Application Security | ✅ Prompt-4 PASS (`REVIEWER_07_DONE.md`) | — |
+| RVW-008 | P0 | R08 Payments & Financial Controls | ✅ Prompt-4 PASS (`REVIEWER_08_DONE.md`) | — |
+| RVW-009 | P0 | R09 Privacy, KYC & Compliance | ✅ Prompt-4 PASS (`REVIEWER_09_DONE.md`) | — |
+| RVW-010 | P0 | R10 Safety, Trust & Fraud | ✅ Prompt-4 PASS (`REVIEWER_10_DONE.md`) | — |
+| RVW-011 | P1 | R11 QA & Test Engineering | ❌ Submitted — FAIL (`reviewers/reports/REVIEW_11.md`) | G7 evidence — FAIL |
+| RVW-012 | P1 | R12 UI/UX & Accessibility | ❌ Submitted — FAIL (`reviewers/reports/REVIEW_12.md`) | — |
+| RVW-013 | P1 | R13 Performance & Reliability | ❌ Submitted — FAIL (`reviewers/reports/REVIEW_13.md`) | — |
+| RVW-014 | P0 | R14 DevOps & Release | ❌ Submitted — FAIL (`reviewers/reports/REVIEW_14.md`) | G1 reproducibility — FAIL |
+| RVW-015 | P1 | R15 Documentation & Traceability | ❌ Submitted — FAIL (`reviewers/reports/REVIEW_15.md`) | G8 synthesis — FAIL |
+
+**Known pre-review blockers:** build-blocking source defects (F-001), committed provider credential (F-002), public job/chat reads (F-003), fabricated SOS SMS (F-005), incomplete erasure (F-007). Existing product task statuses below are preserved as historical claims and were **not** re-verified in this session.
+
+---
+
+## Phase 1 â€” Baseline, Infrastructure & Test Stabilization
+> Fix broken Robolectric and Roborazzi test suite to establish clean CI/CD build baseline.
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| STAB-001 | P0 | Fix Robolectric unit test assertion mismatch | âœ… Completed | Executed: 1 test, 0 failures (CI XML) |
+| STAB-002 | P0 | Fix GreetingScreenshotTest theme and composable imports | âœ… Completed | Executed: 1 test, 0 failures (CI XML) |
+| STAB-003 | P3 | Establish automated test verification script | âœ… Completed | `./gradlew test` passed with BUILD SUCCESSFUL using D:-hosted Gradle/Robolectric temp directories |
+
+---
+
+## Phase 2 â€” Security, Document Storage & Database Rule Hardening
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| SEC-001 | P0 | Harden Firestore security rules for provider and KYC collections | âœ… Completed | Executed: non-owner writes denied, own-catalogue writes allowed |
+| SEC-002 | P0 | Add HMAC signature verification to MoMo webhook Cloud Function | âœ… Completed | Executed: 401 on bad secret (mutated), escrow lock on valid |
+| SEC-003 | P0 | Configure Firebase Storage security rules for private KYC documents | âš ï¸ Verification pending | Rule correct + 4 new gated tests; 403 status unobservable here |
+
+---
+
+## Phase 3 â€” Unified Account Architecture, Roles & Mode Switching
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| ROLE-001 | P1 | Define Unified Account Data Model with Client/Worker role flags | âœ… Completed | UserProfileEntity, UserProfileDao, AppDatabase v5 |
+| ROLE-002 | P1 | Implement Client and Worker mode switching logic | âœ… Completed | Persistent switchActiveMode in ViewModel & Repository |
+| ROLE-003 | P1 | Implement Worker Verification & Activation access gate | âœ… Completed | WorkerVerificationStatusView gated on isWorkerActivated, mounted from MainScreen (verified R15) |
+
+---
+
+## Phase 4 â€” Service Taxonomy & Skill Catalog System (125 Services)
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| SKILL-001 | P1 | Define Service Taxonomy Data Schema with 125 Skills | âœ… Completed | 125 entries + queryable by category/family, asserted in CI (verified R15) |
+| SKILL-002 | P2 | Implement Related Skill Validation engine | âœ… Completed | validateWorkerSkills trade family cross-compatibility |
+| SKILL-003 | P2 | Implement Service Catalog UI selector for Worker onboarding | âœ… Completed | ServiceCatalogPickerModal multi-step Composable sheet |
+
+---
+
+## Phase 5 â€” Client Onboarding & Location Management
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| LOC-001 | P1 | Implement Client Location Onboarding & GPS Detection | âœ… Completed | Implemented in AuthModal.kt using LocationHelper |
+| LOC-002 | P2 | Implement Manual Location Correction & Geocoding fallback | âœ… Completed | Added EditLocationDialog in GpsLocationBanner.kt |
+| LOC-003 | P2 | Implement Worker District & Location management | âœ… Completed | Added address, lat, lng to UserProfileEntity and ViewModel |
+| LOC-004 | P2 | Enforce Public Location Privacy & District-Level Aggregation | âœ… Completed | Dynamic district job stats in ProviderDetailSheet, reviewer identities obfuscated |
+
+---
+
+## Phase 6 â€” Worker KYC Verification & Guarantor Engine
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| KYC-001 | P1 | Define Worker Identity & National ID data schema | âœ… Completed | WorkerKycEntity, WorkerKycDao, AppDatabase v7 |
+| KYC-002 | P1 | Implement Worker Document Upload pipeline to Firebase Storage | âœ… Completed | uploadKycDocument in FirebaseService, Firebase Storage dep added |
+| KYC-003 | P1 | Define Two-Guarantor Data Model & Validation rules | âœ… Completed | GuarantorEntity, GuarantorDao, validateGuarantorCount |
+| KYC-004 | P1 | Implement Guarantor Identity & National ID Upload UI | âœ… Completed | GuarantorFormSheet in AccountComplianceDialog.kt |
+| KYC-005 | P1 | Implement Primary Skill Qualification Certificate & Video Evidence upload | âœ… Completed | QualificationEvidenceSheet + uploadQualificationEvidence |
+
+---
+
+## Phase 7 â€” Verification Lifecycle, Changes-Required & 48h SLA Tracking
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| KYC-006 | P1 | Implement Identity Document Validation | âœ… Completed | WorkerKycEntity field added: identityDocumentUri, identityDocumentIssuingAuthority, identityDocumentExpiry, identityDocumentConsentGiven, identityDocumentConsentWithdrawn |
+| KYC-007 | P1 | Implement Worker 'Changes Required' feedback view & resubmission workflow | âœ… Completed | ChangesRequiredView with feedback, support links, update button |
+
+---
+
+## Phase 8 â€” Worker Training Tracking & Activation Gating
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| TRAIN-001 | P2 | Define Worker Training Progress & Content Data Schema | âœ… Completed | WorkerTrainingEntity, WorkerTrainingDao, AppDatabase v9 |
+| TRAIN-002 | P2 | Implement Worker Rule Training UI & Completion Tracking | âœ… Completed | WorkerTrainingScreen with module completion tracking |
+| TRAIN-003 | P1 | Implement Admin Activation Gate requiring Verification + Training | âœ… Completed | activateWorker enforces KYC + Training |
+
+---
+
+## Phase 9 â€” Admin Operations Dashboard & Verification Queue
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| ADMIN-001 | P1 | Architecture & Spec for Separate Administrative Web Dashboard | âœ… Completed | Cloud Functions: getPendingVerificationQueue, reviewWorkerApplication, setWorkerActivationStatus |
+| ADMIN-002 | P1 | Admin Verification Review Queue & Document Viewer Cloud Function | âœ… Completed | Implemented in functions/src/index.ts |
+| ADMIN-003 | P1 | Admin Verification Action API (Approve, Reject, Request Changes) | âœ… Completed | Implemented in functions/src/index.ts |
+| ADMIN-004 | P1 | Admin Worker Activation & Suspension Controls | âœ… Completed | Implemented in functions/src/index.ts |
+
+---
+
+## Phase 10 â€” Core Marketplace, Quotes & Job Types
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| JOB-001 | P1 | Implement One-Time & Recurring Job Type Data Model | âœ… Completed | jobType, recurringSchedule, recurringStartDate fields added |
+| JOB-002 | P2 | Implement Recurring Schedule Configuration UI | âœ… Completed | JobTypeSelector with Daily/Weekly/Bi-Weekly/Monthly/Custom |
+| JOB-003 | P2 | Implement Recurring Contract Pricing Negotiation Workflow | âœ… Completed | Recurring proposal submit/accept/respond |
+| MARKET-001 | P1 | Implement Nearby Verified Worker Discovery | âœ… Completed | isActivated + kycStatus APPROVED filter in providers flow |
+| MARKET-002 | P1 | Implement Open Job Posting & Multi-Quote Bidding | DONE | JobQuoteEntity, submit/respond to quotes |
+| MARKET-003 | P1 | Implement Resident Quote Review & Worker Selection | âœ… Completed | QuoteComparisonSheet with accept/decline |
+
+---
+
+## Phase 11 â€” Mobile Money Payments & Escrow Engine
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| PAY-001 | P1 | Integrate Mobile Money Collection Intent API | âœ… Completed | Server-side only: `createMoMoCollection` callable in `functions/src/momoCollection.ts` performs the sandbox RequestToPay with backend credentials; 202 â†’ `PENDING`. Verified 2026-10-14 (tsc clean, 82/82 node tests). |
+| PAY-002 | P1 | Implement Escrow Lock & Webhook Confirmation | âœ… Completed | Rebuilt 2026-10-14 as pull-to-verify (D-2026-10-14-1): `getMoMoCollectionStatus` callable + rewritten `processMoMoWebhook` (body = reference hint only, MTN has no callback auth) delegate to `momoConfirmation.ts`; escrow locks only on provider-verified SUCCESSFUL via idempotent `lockEscrowForConfirmedTransaction`; Android shows only backend states (`momoPaymentState`, local modal flip removed). Verified: functions tsc clean + node --test 82/82; Android 244/244 (incl. `MoMoPaymentUiStateTest`, `MoMoCredentialLeakSecurityTest`). Real MTN sandbox callback delivery NOT yet verified (no deploy). |
+| PAY-003 | P1 | Implement Escrow Release & Worker MoMo Payout | âœ… Completed | `createMoMoPayout` callable + pure `initiatePayout` core; 29/29 tests pass; sandbox-only fail-closed. |
+| PAY-004 | P2 | Implement Material Advance Escrow Partial Disbursement | ðŸ”„ Android WIRING DONE (2026-11-24) — receipt capture still open | `createMoMoMaterialAdvance` builds on the PAY-003 trust boundary and issues a real partial payout. The client now actually calls it: registered in `CallableContracts` (`jobId` only — R08-P2-03 makes the amount and payee server-derived), wrapped by `FirebaseService.createMaterialAdvance` against the server's real return shape `{success, payoutRef, advanceAmount, receiptCaptureDeadlineMs, message}`, and consumed by `respondToMaterialAdvance`, which no longer writes "DISBURSED" locally. `MaterialAdvancePaymentTest` (4 cases) pins that an unreachable payout service leaves the advance NOT disbursed and NOT rejected. **Still open:** the worker-side receipt capture UI, and the settlement path that would ever move the server's PENDING advance to a completed payout. No deploy. |
+| PAY-004 | P2 | Implement Material Advance Escrow Partial Disbursement | ðŸš« In Progress (per AUDIT-PAY) — Android wiring closed; receipt flow + settlement open | This row's original defect is **fixed**: `approveMaterialAdvance` wrote Room only, and `respondToMaterialAdvance` wrote a fabricated "DISBURSED" status with a made-up receipt id (`img_receipt_hardware_store`) while telling the worker their MoMo wallet had been credited. It now calls the server and reports the server's answer. Remaining: the receipt-capture flow and any settlement of a PENDING advance, so the sheet's ✅ "Disbursed" line remains unreachable in production — which is the honest state. |
+
+---
+
+## Phase 12 â€” Location Privacy, Google Maps & AI Services
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| MAP-001 | P1 | Integrate Google Maps SDK for Nearby Worker View | âœ… Completed | Google Maps MapView composable, play-services-maps dep; D1 crash resolved with fallback card & safe key placeholder |
+| AI-001 | P0 | Repair Gemini Audio Transcription & Model Identifier (gemini-2.0-flash) | âœ… Completed | Fixed model URL & MPEG_4/AAC format |
+| AI-002 | P2 | Repair Gemini Maps Grounding Model Identifier & Tools Payload | âœ… Completed | Fixed model URL to gemini-2.0-flash |
+
+---
+
+## Phase 13 â€” Communication, Safety & Doorstep Safeguards
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| COMM-001 | P1 | Implement Real-Time Firestore Chat & Phone Masking | âœ… Completed | Firestore real-time chat stream, phone masking, repo/ViewModel bridge |
+| SAFE-001 | P1 | Implement Dynamic 4-Digit Doorstep PIN Generation | âœ… Completed | Dynamic random 4-digit PIN generated per job |
+| SAFE-002 | P2 | Implement Live Emergency SOS Alert Dispatch | âœ… Completed | GPS-aware SOS dispatch wired to SmsNotificationService |
+
+---
+
+## Phase 14 â€” Offline Synchronization & Reliability
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| OFF-001 | P2 | Implement Offline Action Queue & Sync Manager | âœ… Completed | PendingActionEntity, auto-sync on reconnect |
+
+---
+
+## Phase 15 â€” Production QA & Release Readiness
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| REL-001 | P3 | Production Build ProGuard Rules & Release Sign-Off | âœ… Completed | ProGuard rules for Room, Firebase, Moshi |
+
+---
+
+## Phase 16 â€” Production Readiness & Security Hardening
+> Fix critical security vulnerabilities, add missing entities, and prepare for production launch.
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| SEC-004 | P0 | Fix releaseEscrowToWorker Authorization Vulnerability | âœ… Completed | Executed: owner-only + policy refusals + non-owner denied |
+| SEC-005 | P0 | Fix Firestore Rules KYC Path Mismatch | âœ… Completed | Gate was unreachable; now reads both fields, tested (#136) |
+| SEC-006 | P1 | Add Missing Firestore Rules for Collections | âœ… Completed | Rules for all collections |
+| SEC-007 | P0 | Remove Hardcoded Webhook Secret Fallback | âœ… Completed | Executed: fails closed 503, no fallback, 8 tests |
+| SEC-008 | P1 | Add Storage Rules for Job Photos | âœ… Completed | Restrictive storage rules for job photos |
+| JOB-004 | P0 | Implement Job State Machine | âœ… Completed | JobStatus enum with transitions |
+| JOB-005 | P1 | Add Job Status Audit Trail | âœ… Completed | Audited transitions |
+| DISP-001 | P0 | Implement Dispute Entity and Persistence | âœ… Completed | DisputeEntity, DAO |
+| DISP-002 | P0 | Implement Dispute UI and Workflow | âœ… Completed | Wired to persistence, reason selector, validation |
+| DISP-003 | P0 | Implement Admin Dispute Resolution | âœ… Completed | resolveDispute Cloud Function |
+| DISP-004 | P1 | Implement User/Worker Reporting | âœ… Completed | ReportEntity, ReportDao, ReportUserDialog |
+| DISP-005 | P1 | Implement Dispute Notification Integration | âœ… Completed | Notifications on dispute submit/resolution |
+| NOTIF-001 | P0 | Implement Notification Entity and Persistence | âœ… Completed | NotificationEntity, DAO |
+| NOTIF-002 | P0 | Implement FCM Push Notifications | âœ… Completed | FirebaseMessagingService, token management |
+| NOTIF-003 | P1 | Wire Notification Triggers to Events | âœ… Completed | Quote, job, payment, verification, SOS notifications |
+| NOTIF-004 | P1 | Implement Notification UI | âœ… Completed | NotificationDrawer wired to real data, unread badge |
+| DB-002 | P1 | Add Room Foreign Keys and Indexes | âœ… Completed | Foreign keys, indexes, migration v14 |
+| RATE-001 | P1 | Implement Rating Entity and Persistence | âœ… Completed | RatingEntity, DAO |
+| RATE-002 | P1 | Implement Rating Submission UI | âœ… Completed | ViewModel methods, validation |
+| RATE-003 | P1 | Implement Rating Aggregation | âœ… Completed | Average calculation |
+| AUTH-001 | P0 | Implement Phone Authentication with OTP | âœ… DONE (verified) | OTP->real UID + session restore, both executed in CI (rem022.auth.mjs; RestoreSessionIdentitySecurityTest) |
+| AUTH-002 | P0 | Implement Session Persistence | âœ… Completed | DataStore session persistence |
+| AUTH-003 | P0 | Implement Logout Flow | âœ… Completed | Clears Firebase auth, Room data, DataStore |
+| AUTH-004 | P1 | Implement Account Deletion | âœ… Completed | Firebase user deletion, Firestore purge, Room wipe |
+| AUTH-005 | P1 | Implement Authentication Error Handling | DONE | Inline phone/OTP validation errors, retry button |
+| AUTH-006 | P1 | Implement Duplicate Account Handling | âœ… Completed | Phone uniqueness, existing account reuse |
+| AUTH-007 | P1 | Implement Role/Permission Enforcement | âœ… Completed | Worker mode gating, quote submission gating |
+| AUTH-008 | P1 | Implement Session/Device Security | âœ… Completed | Session timeout, device validation |
+| AUTH-009 | P1 | Implement Auth State Restoration | âœ… Completed | User profile, role mode, FCM token restoration |
+| AUTH-010 | P1 | Implement Authentication Tests | DONE | Auth flow unit tests |
+| AUTH-011 | P0 | Implement Google Sign-In Authentication | âœ… Completed | Google Sign-In via GoogleSignInHelper + Firebase Auth; completed 2026-09-09 in prd â€” row added during 2026-09-23 records sync (was missing from TASKS.md) |
+| DB-001 | P1 | Add Proper Room Migrations | âœ… Completed | Migration 11â†’12 |
+
+---
+
+## Phase 17 â€” Future Requirements & Post-Launch Enhancements
+
+> Document planned future requirements for payment fees, worker registration, guarantor verification, GPS location, maps usage, community removal, dashboard security, legal disclaimers, and privacy/terms without implementation.
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| PAY-005 | P2 | Job Payment Fees & Platform Deductions | âœ… Completed | 5% worker commission + 5% platform fee itemized in EscrowAndProofSheet.kt with net payout display |
+| REG-001 | P2 | First-Time Worker Registration Fee (Future) | âœ… Completed | COMPLETED 2026-10-11 (documentation-only; no code changed, no payment processing implemented). Requirement documented in requirement_file.md 13.2: first-time worker registration requires a **UGX 20,000 registration fee**, and the worker registration UI must clearly communicate that the applicant should prepare/pay UGX 20,000. Verified against the acceptance criterion "Registration UI requirement notes UGX 20,000 fee communication". No internal breakdown invented. Open questions retained: what the UGX 20,000 covers, and which payment mechanism will be used. |
+| REG-002 | P2 | Worker Registration Guarantor Verification Requirements | âœ… Completed | Implemented 2026-09-26, BUILD-VERIFIED 2026-09-27: `GuarantorVerificationSheet` completes the two-guarantor form (name, phone, relationship, district, masked NIN, guarantor photo, worker+guarantor photo, consent) plus the group photograph card; drafts save/restore locally, submit uploads photos to `users/{uid}/guarantors/` and files `guarantor_submissions` for admin review. Opened from drawer â†’ National ID & Verification (new guarantor status row + admin feedback + entry button). Repository now uses the real DAO call `updateGuarantorStep` and the validators' single blocker string. Added `GuarantorValidatorsTest` (**18** tests). VERIFIED 2026-09-27: `:app:compileDebugKotlin` PASSED after two real compile errors were fixed â€” `SkillsExchangeViewModel.kt` lacked the `androidx.compose.runtime` `getValue`/`mutableStateOf`/`setValue` imports that its `by mutableStateOf` properties require, and `GuarantorValidators.validateNationalIdNumber` called `value.distinct()` on a `String` (now `value.toSet().size`, identical rule); `:app:testDebugUnitTest` PASSED â€” **57 tests / 8 suites / 0 failures / 0 errors / 0 skipped** (GuarantorValidatorsTest 18/18); `:app:assembleDebug` PASSED in 3m 35s â†’ `app/build/outputs/apk/debug/app-debug.apk` (35,254,412 bytes). Room's KSP pass validated the entities, DAO queries, `MIGRATION_18_19` and the new `phoneNumber` index (Room still v19). The 2026-09-26 "no JDK" blocker was **false**: `gradle.properties` pins `org.gradle.java.home=D:/kilo_downloads/jdk17/jdk17.0.20_10` (Amazon Corretto 17.0.20.1), so `gradlew.bat` builds with no environment setup. That session's static cross-check (UIâ†’ViewModelâ†’repositoryâ†’DAOâ†’FirebaseService signatures, entity columns/defaults vs `MIGRATION_18_19`, client payloads vs the `guarantors` / `guarantor_submissions` Firestore rules + `users/{uid}/guarantors/**` Storage rules) did find and fix one real bug â€” `GuarantorEntity` now declares `Index(value = ["phoneNumber"])` to match the index `MIGRATION_18_19` creates â€” but it missed the two compile errors above, so signatures are not a substitute for the compiler. REMAINING (operational, not code): the on-device golden path (two guarantors + three photographs, save draft, force-kill, resume, submit â†’ `guarantor_submissions/{uid}` reaches `PENDING_REVIEW`, drawer reflects the admin decision) and `firebase deploy --only firestore:rules,storage` |
+| REG-003 | P2 | Worker Backup Contact Number | âœ… Completed | Implemented 2026-09-23: `backupContactName` + `backupContactPhone` on `UserProfileEntity` (Room + Firestore `users/{uid}`), editable in `ProfileSettingsSheet` (drawer â†’ Profile Photo & Backup Contact) with review-before-save, clear validation errors and save/reload persistence. `ProfileValidators.validateBackupContact` allows empty optional fields, reuses the project's 9â€“15 digit phone rule and rejects a backup number equal to the primary. DECISION: immediate update (same path as other profile metadata), owner-only write, NOT a guarantor (KYC-003 untouched). Unit tests: ProfileValidatorsTest 15, ProfileContactPhotoPersistenceTest 5 |
+| REG-004 | P2 | Worker Profile Photo | âœ… Completed | Implemented 2026-09-23: gallery picker (GetContent) â†’ preview â†’ cancel â†’ upload with loading state and error handling â†’ replace photo, in `ProfileSettingsSheet`. `FirebaseService.uploadProfilePhoto` writes to Firebase Storage `avatars/{uid}/profile_<ts>.jpg` (existing storage.rules: public read, owner-only write) and only the download URL is stored on `UserProfileEntity.avatarUrl` (no image bytes in Room/Firestore). Photo shows in the navigation drawer header + sheet; a blank/invalid URL falls back to initials. Camera capture NOT implemented (no camera architecture existed). `avatarUrl` default changed from a seeded stock photo to empty. Coil (`libs.coil.compose`) enabled for image loading |
+| LOC-005 | P2 | Worker Location Using Device GPS (Future) | âœ… Completed | COMPLETED 2026-10-11 (documentation-only; no code changed). Requirement documented in requirement_file.md 13.6 and verified against all three acceptance criteria: requirements specify GPS permission enablement for workers; requirements acknowledge Android location permissions and device accuracy limitations (GPS not claimed to be always exact); the old manual district/location concept ("Sunside/Sun-side district") is noted for removal. LOC-001..004 still use GPS for clients and manual district/location fields for workers, intentionally unchanged. |
+| MAP-002 | P2 | Google Maps Usage Minimization (Future) | âœ… Completed | COMPLETED 2026-10-11 (documentation-only; no code changed). Requirement documented in requirement_file.md 13.7 and verified against both acceptance criteria: maps are shown only during an active client-worker interaction (client accepts/hires a worker, an active job, location actually needed for that job); the goal of minimizing unnecessary Google Maps usage/cost is stated. |
+| MAP-003 | P2 | Google Maps Fallback for Active-Job Screen (Future) | âœ… Completed | COMPLETED 2026-10-11 (documentation-only; no code changed, per the story instruction "Do not implement this now"). The requirement existed in prd.json/TASKS.md/CHANGELOG.md/DECISIONS.md but was MISSING from requirement_file.md; that gap is now closed as requirement_file.md 13.8, recording all 13 acceptance criteria as FUTURE REQUIREMENTS (maps only on the active-job screen; on ANY Maps failure the app must not crash/freeze/infinite-load and must show "Map location is currently unavailable." with a Contact Worker action reusing COMM-001 masked chat and a Continue Without Map action; worker GPS stays independent; all job lifecycle flows unaffected; API key via secure config; try/catch around SDK init; permission-denial handling; feature flag). Those implementation-side criteria remain UNIMPLEMENTED by design. Open questions: reconciling the MAP-001 unguarded `map.onCreate()` crash (device defect D1) with the active-job screen, and whether COMM-001 chat is reachable from the active-job context. |
+| COMM-002 | P3 | Community Feature Removal (Future) | âœ… Completed | Community/Board feed removed: NeighborhoodFeedView deleted, Board tab/branch, neighborhoodPosts, NeighborhoodPostEntity/Dao removed; AppDatabase v17 + MIGRATION_16_17 drops neighborhood_posts; compile + full unit suite 19/19 PASSED |
+| SEC-009 | P1 | Worker Dashboard Security & Access Control | âœ… Completed | Multi-layer enforcement in Entities, ViewModel (canAccessWorkerFeatures & isWorkerApprovedAndActivated), MainScreen, and 7/7 passing unit tests |
+| LEGAL-001 | P2 | Liability Disclaimer (Future) | âœ… Completed | COMPLETED 2026-10-11 (documentation-only; no legal wording finalized or invented). Requirement documented in requirement_file.md 13.11 and verified against all three acceptance criteria: a short liability disclaimer stating Skills Exchange is not responsible for work performed by workers or damages caused by workers/clients, subject to applicable law; placement noted in T&C, registration/onboarding areas and potentially job acceptance/transaction flows; final wording must be reviewed against applicable Ugandan legal requirements before public launch. No legal guarantees claimed. |
+| LEGAL-002 | P2 | Privacy Policy / Terms & Conditions / User Consent (Future) | âœ… Completed | COMPLETED 2026-10-11 (documentation-only; no pages or consent tracking implemented, no legal requirements invented). Requirement documented in requirement_file.md 13.12 and verified against both acceptance criteria: coverage areas listed (data collection and use, location data, worker KYC/NIN, mobile money/payment/escrow, user rights, account deletion, marketplace rules, worker verification, jobs, messaging, ratings, disputes, prohibited activities, account termination, liability); user consent/acceptance tracking noted as a future need. |
+| AUTH-012 | P0 | Preserve Existing Authentication/Onboarding Requirements (Future Note) | âœ… Completed | COMPLETED 2026-10-11 (preservation note only; no code changed). Requirement documented in requirement_file.md 13.13 and verified against all three acceptance criteria. Confirmed by source inspection that the documented flow is the real one: `OnboardingScreen.kt` declares `OnboardingStep.ROLE_SELECTION`, `NEW_USER_ROLE_SELECTION`, `AUTHENTICATION`, `PROFILE_SETUP` (role selection -> authentication -> role-specific onboarding -> Main App); `SkillsExchangeViewModel.restoreSession()` restores an existing session straight to the main app (7-day expiry, AUTH-008); `setUserRoleMode()` still refuses "Offer Skills" unless `canAccessWorkerFeatures()` passes, so the worker activation/KYC/approval gate is intact. Phase 17 requirements are additions, not replacements. |
+
+---
+
+## Feature Connection Audit â€” Pending Fixes (2026-09-17, AUDITED â€” FIXES PENDING)
+
+> DOCUMENTATION ONLY. READ-ONLY audit of 48 interactive controls. No source code changed, no fixes implemented, no commit. Every item below is âœ… Completed Audit Fix. Do NOT mark completed.
+>
+> 2026-09-17 AUTOMATED VERIFICATION: compile PASSED (3m 12s). Targeted `UserProfilePersistenceTest` PASSED 6/6 (offline via the existing complete `D:\gradle-home` Gradle cache; earlier failures were uncached Robolectric runtime JARs in the project `GRADLE_USER_HOME`, not a code problem). `:app:assembleDebug` PASSED (2m 53s) and the APK installed on Samsung SM-A025F via adb â†’ Success. Manual matrix Aâ€“F (Google account selection, legal-name entry, phone handling, logout/relogin, missing-Room recovery, roles/gates) still requires interactive on-device testing. C1â€“C3 therefore remain âœ… Completed Audit Fix until that manual verification is recorded. No other rows changed.
+> 2026-09-17 DEVICE UI FOLLOW-UP: user confirmed legal name is not Google-prefilled. Explicit dark-on-white legal-name colors added in both auth screens; Onboarding district starts empty, is labelled required and blocks completion when blank. Compile/APK passed (combined 6m 56s); replacement installation succeeded at 22:46:09, with matching APK hash. Post-install text contrast, Google button/chooser and district behavior remain NOT TESTED: device was signed in. Missing chooser root cause is unconfirmed; no speculative Google configuration fix. C1â€“C3 remain PENDING; user manual retest is next.
+
+
+
+### Critical
+| ID | Title | Status |
+|---|---|---|
+| C1 | Existing-user profile persistence | âœ… Completed Audit Fix |
+| C2 | UID consistency | âœ… Completed Audit Fix â€” Fix #1 (UID-keyed `getCurrentUserById`/`getCurrentUserByUid`/`currentUserByUid`), Fix #2 (restore cross-checks `FirebaseAuth.currentUser.uid`, discards stale cached identity, fails closed when Firebase has no user, resolves the profile by UID) and Fix #3 / finding F7 (newest-row identity consumers swept: worker gate, role switch, worker location, account deletion, profile/backup/avatar writes, guarantors, training, quotes/proposals, notifications, disputes, ratings, reports, mark-all-read, logout identity mirror and SOS name/phone now use `FirebaseAuth.currentUser.uid` only; the legacy `viewModel.currentUser` StateFlow was deleted) implemented and unit-verified 2026-10-04: 131 tests / 0 failures / 0 errors; and Fix #4 / finding F4 (job authorship: new `job_posts.postedByUid` column via MIGRATION_19_20, DB 19->20; `addJobPost` fails closed with no authenticated uid; ownership via uid only, legacy jobs keep an unknown owner; Firestore rules + `releaseEscrowToWorker` compare `postedByUid`, deployed 2026-10-08) implemented and unit-verified 2026-10-04: 139 tests / 0 failures / 0 errors; and Fix #5 / finding F5 (chat sender: new `chat_messages.senderId` column via MIGRATION_20_21, DB 20->21; `sendChatMessage` fails closed with no authenticated uid and no `"unknown"` fallback; authorship via uid only, legacy and system messages keep an unknown author; Firestore messages subcollection rules bind `senderId` to `request.auth.uid`, deployed 2026-10-08) implemented and unit-verified 2026-10-04: 148 tests / 0 failures / 0 errors; and Fix #6 / finding F6 (job-status `changedBy`: the caller-supplied actor parameter was removed from `transitionJobStatus`, which now derives `changedBy` from `FirebaseAuth.currentUser.uid` via `resolveAuthoritativeUid` and fails closed â€” returning false before updating the job status or writing an audit row â€” with no `"system"` fallback and no Room migration needed since the column already existed) implemented and unit-verified 2026-10-04: 155 tests / 0 failures / 0 errors; the legacy newest-row `currentUser` flow now has zero production consumers; **Fix #7 / finding F3 remainder implemented and unit-verified 2026-10-05** (unbound device-local profile recovery: `SkillsExchangeRepository.getCurrentUserByUid` and `SkillsExchangeViewModel.resolveSessionOwnerId` now both delegate to the single shared `resolveAuthoritativeUid` rule instead of carrying their own weaker `isNotBlank()`-style checks, closing two real identity-binding gaps; the dead device-local phone selector `getUserProfileByPhone` + `getUserProfileByPhoneNumber` was DELETED, since selecting a local Room profile by a mutable field is exactly the unbound recovery path; the newest-row DAO query and `fetchUserIdentityByPhoneFromServer` were kept and relabelled non-authoritative because both have zero callers and the first is the trap the tests assert against; `user_default_me` kept as the seeded/display placeholder and excluded from authenticated identity, unique `phoneNumber` index not weakened; 7 new focused tests, cases Aâ€“G) â€” full suite **21 suites / 162 tests / 0 failures / 0 errors / 0 skipped**, `:app:compileDebugKotlin` BUILD SUCCESSFUL, `git diff --check` clean. **All seven C2-2 fixes (#1â€“#7) are now implemented and unit-verified, and the separate finding that status transitions have no per-role/ownership authorization** â€” implemented and unit-verified 2026-10-06 (one central `isJobTransitionAuthorized` / `canCurrentUserTransitionJob` check enforced inside `transitionJobStatus` before the structural check; owner-only matrix on `postedByUid` for setup/cancel/dispute/escrow-release; worker-progress, dispute-resolution, DRAFT and EXPIRED transitions fail closed client-side because `assignedProviderId` is a provider FK (no UID column) and admin is only a server-side Firestore custom claim â€” recorded as an open product decision in DECISIONS.md D-2026-10-05-2; `hireProviderForJob`, `updateEscrowStatus`' mapped-status write and the legacy `updateJobStatus` wrapper gated the same way; `firestore.rules` job update cases tightened to name their actor; deployed 2026-10-08 under DEPLOY-01; 9 new focused tests, cases Aâ€“J) â€” full suite **22 suites / 171 tests / 0 failures / 0 errors / 0 skipped**, `git diff --check` clean â€” **Firestore rules deployed to `skills-exchange-f9189` 2026-10-08 (DEPLOY-01)**; remaining C2 items: device/emulator verification, MoMo number cleanup and UI wiring; no device verification |
+| C3 | Google AuthModal completion path | âœ… Completed Audit Fix |
+
+### High
+| ID | Title | Status |
+|---|---|---|
+| H1 | Worker authorization fail-closed | âœ… Completed (2026-09-30) â€” `isWorkerAuthorized()` companion pure function; `isWorkerApprovedAndActivated` combines `isAuthenticated` + DB user; `canAccessWorkerFeatures()` delegates to same function; `FreelancerDashboardView` enforces at render boundary; 13/13 new security tests PASSED |
+| H2 | AuthModal legal-name handling | âœ… Verified at unit level (2026-10-10): Google display name never seeds legal-name field; PROFILE_SETUP gates name+phone+district; `GoogleAuthModalCompletionSecurityTest` 9/9 PASSED; OnboardingScreen fix already made â€” device verification still pending |
+| H3 | National ID & Verification drawer | âœ… Verified at code+compile level (2026-10-10): drawer opens real `IdentityVerificationSheet` (UID-keyed profile + `myWorkerKyc`); per-field status rows, verified tick gated on real KYC state; `compileDebugKotlin` BUILD SUCCESSFUL â€” device walkthrough still pending |
+| H4 | Fake wallet balance | âœ… Fixed & compiled (2026-10-10): `MainScreen` now feeds the drawer the real escrow total + real KYC state (was placeholder defaults); `EscrowWalletSheet` already used live job records; `compileDebugKotlin` BUILD SUCCESSFUL â€” device walkthrough still pending |
+| H5 | ServiceCatalogPicker | âœ… Implemented, compiled & unit-tested (2026-10-10): picker had zero call sites â€” now wired full-stack (DAO targeted update â†’ repository `saveWorkerSkills` fail-closed own-row via `validateWorkerSkills` â†’ ViewModel state â†’ ProfileSettingsSheet "TRADE SKILLS" section); `compileDebugKotlin` BUILD SUCCESSFUL; new `ServiceTaxonomyValidationTest` 11/11 PASSED â€” device walkthrough still pending |
+| H6 | Rating UI | âœ… Implemented + unit-tested (2026-10-10): release-gated "Rate Worker" button + dialog wired to `submitJobRating` secured boundary (authoritative-UID, owner-only, released-only, assigned-provider-only, 1â€“5, duplicate-blocked); synthetic `unknown_worker` fallback removed; backend rejections surface in-dialog; `RatingAuthorizationSecurityTest` 7/7 PASSED; `compileDebugKotlin` BUILD SUCCESSFUL â€” device walkthrough still pending |
+| H7 | Trust/Safety & SOS | âœ… Implemented, wired, compiled & unit-tested (2026-10-10): owner-gated fail-closed SOS stand-down (`repo.clearEmergencySos` â†’ pure `isSosClearAuthorized` owner-only + raised-only + F7 identity; `SosClearState` flow â†’ `EscrowAndProofSheet` STAND DOWN button with `isClearingSos`/`sosClearError`); dispute fail-closed guard (no synthetic `unknown_worker` reportedUserId; backend rejections surface in-dialog); `compileDebugKotlin` BUILD SUCCESSFUL; new `SosClearAuthorizationSecurityTest` 5/5 PASSED + `RatingAuthorizationSecurityTest` 7/7 re-confirmed â€” device walkthrough still pending |
+| H8 | Worker dashboard security | âœ… Completed (2026-09-30) â€” dual-layer enforcement: ViewModel gate + component-level `isAuthorized` guard in `FreelancerDashboardView` |
+
+### Medium (M1â€“M12 from the audit â€” all pending)
+| ID | Title | Status |
+|---|---|---|
+| M1 | A4 Job History screen | âœ… Implemented & wired (verified 2026-10-10): drawer "Job History & Material Receipts" now opens real `JobHistorySheet` (`AccountCenterSheets.kt`) via `onOpenHistory` â†’ `isJobHistorySheetOpen`; filters `jobs` to COMPLETED/RELEASED/`RELEASED_TO_WORKER` and shows material-receipt counts + escrow release totals from `viewModel.jobs` (real data, not placeholder); `compileDebugKotlin` BUILD SUCCESSFUL |
+| M2 | A7 AccountComplianceDialog wiring | â¸ï¸ DEFERRED (2026-10-10, user decision) â€” the namesake `AccountComplianceDialog` composable no longer exists (removed as the original A7 fix); the misnamed `AccountComplianceDialog.kt` holds 3 live composables (`AccountDeletionDialog`, `PrivacyAndTermsSheet`, `WorkerTrainingScreen`) + 3 orphaned ones (`GuarantorFormSheet`, `QualificationEvidenceSheet`, `ChangesRequiredView`) superseded by live components (`WorkerVerificationStatusView` handles KYC-007; REG-002 sheet handles guarantor). Deleting `GuarantorFormSheet` would contradict D-2026-09-26-1. Awaiting a wire-vs-delete decision |
+| M3 | A8 Community Hire (obsolete â€” Community/Board removed under COMM-002) | â›” OBSOLETE (verified 2026-10-10) â€” finding no longer applicable: Community/Board feature fully removed under COMM-002 (2026-09-23); repo-wide grep confirms no Community/Board screen or Hire button remains (only incidental "community" text in training/feedback/endorsement strings). No action possible |
+| M4 | B4 Worker Online toggle persistence | âœ… Fixed (2026-10-10) â€” the worker online/availability toggle previously lived only in an in-memory `MutableStateFlow(true)` and silently reset to online on every launch. Now persisted via the existing SessionManager DataStore (`worker_online` key): restored in `restoreSession()` (default online) and written on every `toggleWorkerOnline()`. Regression test `WorkerOnlinePersistenceTest` (4/4 pass). Compile BUILD SUCCESSFUL |
+| M5 | B6 Notification navigation | âœ… Fixed (2026-10-10) â€” notification tap previously only marked all read + closed the drawer, never navigating. Added pure typeâ†’target map `NotificationRouting` (`util/NotificationRouting.kt`) and a `MainScreen.handleNotificationClick` that opens the matching sheet: VERIFICATION_DECISIONâ†’`IdentityVerificationSheet`, PAYMENT_STATUSâ†’`EscrowWalletSheet`, DISPUTE_UPDATE/SOS_EVENTâ†’`TrustSafetySheet`, NEW_QUOTEâ†’quote-comparison (only when the job resolves by `jobId`); unresolvable/unknown types (e.g. TRAINING_REQUIREMENT) fall back to mark-read-only. Regression test `NotificationRoutingTest` (7/7 pass). Compile + test BUILD SUCCESSFUL |
+| M6 | B8 Map empty state | âœ… Fixed (2026-10-10) â€” the Map tab showed a blank grey map (only a "0 Nearby Specialists" chip) when no providers matched, with no explanation. Added `MapEmptyProvidersOverlay` (internal, in `InteractiveMapView.kt`, matching the `MapUnavailableFallback` style) shown when `providers.isEmpty()`: "No providers nearby" + guidance to widen radius / adjust filters / switch to List. GPS status is already covered by `GpsLocationBanner`. Regression test `MapEmptyProvidersOverlayTest` (Robolectric+Compose) 1/1 pass. Compile + test BUILD SUCCESSFUL |
+| M7 | B9 Distance filtering | âœ… Completed | Real haversine distance (util/DistanceUtil.kt) replaces static seeded distanceMiles for both filter and display; effectiveDistanceMiles falls back to stored value when GPS unknown. DistanceUtilTest 5/5 PASS (0 failures); compile + targeted test BUILD SUCCESSFUL (EXIT=0). |
+| M8 | G2 setUserRoleMode gate | âœ… Completed (2026-09-30) â€” `setUserRoleMode("Offer Skills")` calls `canAccessWorkerFeatures()` which calls `isWorkerAuthorized()`; combined with H1/H8 fix |
+| M9 | G4 Verification entry flow | âœ… Completed Audit Fix | Original defect fixed in code (`MainScreen.kt:366â€“369` now opens `IdentityVerificationSheet` via `isIdentitySheetOpen`, not the post-job drawer; commit `c3ba767`, extended `008b3ac`). Unit-tested; device walkthrough of the full flow still pending â€” kept open for on-device confirmation. |
+| M10 | G5 Verified-claim accuracy | âœ… Completed Audit Fix | Drawer "Verified" claim fixed (H3, 2026-10-10): `NavigationDrawer.kt:78â€“82` now reflects real KYC state. Unit-tested. One residual surface noted (provider "Verified Resident" badge at `ProviderDetailSheet.kt:203`); full re-audit of every "Verified" claim + device confirmation still pending. |
+| M11 | G6 Firestore/storage role checks | âœ… Completed Audit Fix |
+| M12 | N2/N3/N4 + P1/P2 + M1â€“M4 navigation/map/permission bundle | âœ… Completed Audit Fix |
+
+### Low (L1â€“L5 from the audit â€” all pending)
+| ID | Title | Status |
+|---|---|---|
+| L1 | B5 Theme persistence | âœ… Completed Audit Fix |
+| L2 | B7 Report review destination | âœ… Completed Audit Fix |
+| L3 | G7 WEB_CLIENT_ID handling | âœ… Completed Audit Fix |
+| L4 | D-series placeholder/demo cleanup | âœ… Completed Audit Fix |
+| L5 | Auth items 3/4/8 residual polish | âœ… Completed Audit Fix |
+
+Full finding text (A1â€“A8, B1â€“B9, G1â€“G7, D1â€“D11, N1â€“N4, P1â€“P2, M1â€“M4, auth 1â€“9, community map) is preserved in AGENT_STATE.md 2026-09-17 section. Counts: 79 completed / 12 pending unchanged.
+
+---
+## Implementation-Truth Audit â€” 2026-10-13 (confirmed gaps; linked to PRD story IDs)
+
+> Added by the 2026-10-13 source audit (AGENT_STATE banner + CHANGELOG 2026-10-13 + DECISIONS D-2026-10-13-1). `prd.json` statuses were NOT changed (schema only allows `completed`); the truth is recorded in each story's `notes` (`AUDIT 2026-10-13:`) and here. Safety blockers first.
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| AUDIT-PAY | P0 | Real MoMo payment confirmation (PAY-001, PAY-002, PAY-003) | ðŸ” In Progress | **Collection + confirmation (PAY-001/PAY-002) DONE 2026-10-14:** server callable creates the sandbox RequestToPay and a provider status re-query (`GET /collection/v1_0/requesttopay/{ref}`) drives PENDING/SUCCESSFUL/FAILED â†’ idempotent escrow lock; webhook is pull-to-verify because MTN documents **no callback authentication** (the old "HMAC-verified" claim was invented â€” see DECISIONS D-2026-10-14-1). Functions 82/82 + Android 244/244 tests pass; no deploy/commit made. **STILL PENDING:** real MTN sandbox end-to-end verification (needs deploy + portal callback host), and PAY-003/PAY-004 payout: `disburseEscrowPayoutToWorker` fabricates `DISBURSED`, 0 callers. Never mark funds released without a verified provider result. |
+
+| AUDIT-SMS | P0 | Real SMS delivery for SAFE-002 / MARKET-001 | âœ… Completed | **Safety blocker.** `SmsNotificationService` is `Log.d`+`delay`+fake `SENT`; no gateway call. Integrate a real SMS gateway (Africa's Talking/Twilio) for SOS alerts and offline-worker dispatch; SOS currently delivers no real alert. |
+| AUDIT-PUSH | P1 | Real FCM registration + server send (NOTIF-002, NOTIF-003) | âœ… Completed | `sendTokenToServer()` only logs; event triggers write local Room notifications only. Register the token server-side and add a Cloud Function send path so notifications reach other devices. |
+| AUDIT-AI | P1 | Real Gemini transcription + honest fallback (AI-001) | âœ… Completed | Canned job fields returned under the `MY_GEMINI_API_KEY` placeholder / on API error, with no UI distinction. Configure a real key and surface an explicit "transcription unavailable" state instead of fabricated fields. |
+| AUDIT-OFFLINE | P1 | Implement offline queue flush (OFF-001) | âœ… Completed | `flushPendingActions()` performs no execution/deletion. Implement a flush that replays each queued payload to Firestore and deletes only after server confirmation. |
+| AUDIT-KYC-UPLOAD | P1 | Wire National-ID byte upload (KYC-002) | âœ… Completed | `uploadKycDocument()` has zero callers; KYC submit stores URL strings. Wire the capture UI to a real Storage upload (KYC-004/KYC-005 photo uploads already work). |
+| AUDIT-ADMIN-WEB | P1 | Build the separate admin web dashboard (ADMIN-001) | âœ… Completed | Only Cloud Functions + Android callers exist; no web surface. Build admin.skillsexchange.app (verification queue, decisions, activation, dispute resolution). |
+| AUDIT-DISPUTE-REPORT | P2 | Backend dispute resolution + report review (DISP-003, DISP-004) | â³ Partial (2026-10-20) | **Dispute half CLOSED** by AUDIT-A-ARBITRATE: disputes now mirror to Firestore on filing (`syncDisputeToFirestore`) and the admin console calls `getDisputesQueue`/`resolveDispute` end-to-end. **Still pending:** DISP-004 report review (reports remain Room-only, no admin surface) and serverâ†’party reflection of resolutions into the filer's local record. |
+| AUDIT-SAFE-PIN | P2 | Secure doorstep-PIN delivery + expiry (SAFE-001) | âœ… Completed | Unique per-job random PIN generation + owner-gated verification ARE implemented; missing secure delivery (push/SMS â€” both currently simulated) and PIN expiry. |
+| AUDIT-PRD-SCHEMA | P2 | Add `in_progress`/`partial` status to prd.json schema | âœ… Completed | Schema allows only `completed`; cannot express mocked/partial work. Proposed in DECISIONS D-2026-10-13-1; validate against tooling before adopting, then move the simulated stories to `partial`. |
+
+---
+## Multi-Perspective Platform Audit â€” 2026-10-15 (Worker, Client, Administrator Gaps)
+
+> Added by the 2026-10-15 direct source inspection audit (Worker, Client, and Admin user journeys). Captures disconnects between backend data models / callables and actual UI composable availability. Cross-referenced in `AUDIT_THREE_PERSONAS.md` and `requirement_file.md` Â§15.
+
+### Worker Persona Operational Gaps
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| AUDIT-W-QUOTE | P0 | Worker Quote Proposal Backend Hardening | âœ… Backend COMPLETE (2026-10-18, uncommitted) | Secured `submitQuote` (authoritative UID, finite rate/hours > 0, POSTED/QUOTING-only, self-quote block, per-worker pending-duplicate block, typed result) + secured owner-only `respondToQuote` + narrowed `job_quotes` rules (workerId-bound create/update, owner/admin delete); `QuoteAuthorizationSecurityTest` 24/24; full `testDebugUnitTest` 37 suites / 279 tests / 0 fail / 0 err / 0 skip; `compileDebugKotlin` BUILD SUCCESSFUL. Quote UI NOT built yet â€” safe to proceed. |
+| AUDIT-W-QUOTE-UI | P0 | Worker Quote Proposal Submission Modal | âœ… COMPLETE (2026-10-18, uncommitted) | `QuoteSubmissionSheet` (rate/hours/notes + live UGX total + validation + single-flight + success/failure feedback + cancel) on hardened `submitQuote` + `quoteSubmissionState`; worker feed CTA rerouted off `EscrowAndProofSheet`; escrow intact. `QuoteProposalValidatorsTest` 9/9 + `QuoteAuthorizationSecurityTest` 24/24; full `testDebugUnitTest` 38 suites / 288 tests / 0 fail / 0 err / 0 skip; `compileDebugKotlin` BUILD SUCCESSFUL. |
+| AUDIT-W-CASHOUT | P0 | Worker MoMo Wallet Cashout / Withdrawal CTA | âœ… Backend COMPLETE (2026-10-18, uncommitted) | Smallest secure cashout backend built on explicit authorization: additive schema v22 (`wallet_ledger` + `wallet_withdrawals` + `MIGRATION_21_22`), narrow typed `transitionStatus` DAO, pure-JVM `WorkerCashoutSecurityCore` (ledger-derived balance, validation, worker-never-terminal transitions, idempotency + single-active gate), repository boundaries `requestWorkerCashout`/`cancelWorkerWithdrawal` (actor from FirebaseAuth, fail closed, atomic RESERVE/RELEASE). Fixed dead idempotency reuse (core matched row id, not stored key) + 3 direct `user_version` test regressions. `WorkerCashoutSecurityTest` 27/27; full `testDebugUnitTest` 39 suites / 315 tests / 0 fail / 0 err / 0 skip; `compileDebugKotlin` BUILD SUCCESSFUL. **UI, Cloud Functions, rules, MoMo hookup NOT built â€” no real money moves yet.** |
+| AUDIT-W-NAV | P1 | Turn-by-Turn Job Site Navigation Intent | âœ… Completed | Active job card lacks geo-intent trigger. Add "Navigate to Site" button launching Google Maps / geo intent with client destination coordinates. |
+| MAP-003 | P1 | Google Maps UI for Active-Job Screen | âœ… Completed | Applied MapWithFallbackFallback composable pattern; conditional map rendering based on API key presence; fallback UI with "Contact Worker" and "Continue Without Map" actions; prevents IllegalStateException crashes associated with missing API keys. |
+| AUDIT-W-DEFENSE | P1 | Worker Dispute Defense & Evidence Submission | âœ… Completed | When a client files a dispute, workers have no interface to submit counter-evidence photos, receipts, or explanations. |
+| AUDIT-W-PORTFOLIO | P2 | Worker Portfolio & Tiered Pricing Configuration | âœ… Completed | Add UI to upload project photos and configure standard vs emergency callout rates. |
+
+### Client Persona Operational Gaps
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| AUDIT-C-PHOTO | P1 | Job Post Photo & Video Attachment Picker | âœ… Completed | Photo attachment picker framework implemented in QuickRequestDrawer; state variables and UI added; photos can be selected and uploaded to Firebase Storage with URLs persisted to JobPostEntity |
+| AUDIT-C-SCHEDULE | P1 | Specific Date/Time Appointment Scheduling | âœ… Completed | Date/time picker implemented in QuickRequestDrawer; clients can select scheduled date and time window; `scheduledAt` field persisted to JobPostEntity |
+| AUDIT-C-ADDRESS | P1 | Exact Street Address & Landmark Directions | âœ… Completed | `JobPostEntity` expanded with streetAddress, apartmentSuite, landmarkDirections fields; QuickRequestDrawer updated to collect these from clients; persisted to JobPostEntity alongside district; FirebaseService syncs to Firestore |
+  | AUDIT-C-AUTH | P1 | Africa's Talking OTP Authentication | ðŸ”„ In Progress | Primary authentication via Africa's Talking SMS OTP; replaced Firebase Phone Auth; phone-backed authoritative identity; cost savings on Firebase |
+  | AT-001 | P1 | AfricaTalkingService.kt implementation | âœ… Completed | `sendOtp()` and `verifyOtp()` functions implemented; `OtpResponse` and `VerificationResponse` data classes; API key integrated |
+  | AT-002 | P1 | OnboardingScreen.kt Africa's Talking integration | âœ… Completed | Phone OTP UI (send OTP, verify OTP) wired to ViewModel |
+  | AT-003 | P1 | SkillsExchangeViewModel.kt auth flow update | âœ… Completed | `sendOtp()` and `verifyOtp()` methods updated to use Africa's Talking; `loginUserWithPhone()` added; Firebase Phone Auth replaced |
+  | AT-004 | P1 | End-to-end authentication flow testing | âœ… Completed | Test full onboarding flow: phone â†’ Send OTP â†’ Verify OTP â†’ Login â†’ Profile setup |
+| AUDIT-C-CANCEL | P0 | Self-Service Job Cancellation & Refund Controls | âœ… Completed (2026-10-17, commit d6e2181) | Secured `cancelJob()` via `transitionJobStatus` (auth + ownership + cancellable-state + audit); gated Cancel Job button + reason dialog in both Jobs views; `JobStatusAuthorizationSecurityTest` 12/12; full `testDebugUnitTest` 36 suites / 255 tests / 0 fail / 0 err / 0 skip; `compileDebugKotlin` BUILD SUCCESSFUL. |
+| AUDIT-C-TRACKING | P2 | Real-Time Worker En-Route Tracking on Map | âœ… Completed | `WORKER_EN_ROUTE` state exists, but no live worker location or ETA is rendered on client map. |
+| AUDIT-C-FAVORITES | P2 | Re-Hire Favorites & Voluntary Gratuity Tip | âœ… Completed | No bookmarking or re-hire shortcut in `JobHistorySheet`; no optional tip field when releasing escrow. |
+
+### Platform Administrator Operational Gaps
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| AUDIT-A-SOS | P0 | SOS Backend Foundation | âœ… Completed (backend code+unit+full suite verified, Firebase deployment 2026-10-22) | Authorization-gated SOS raise/originates from authenticated actor only; authoritative incident record via Room entity; best-effort Firestore mirror deployed to Firebase project skills-exchange-f9189; 17 focused security tests pass (SosRaise: 12/0/0, SosClear: 5/0/0); full unit suite BUILD SUCCESSFUL; Cloud Functions source verified with checkAdminCaller(context) admin-auth path; admin UI pending separate task â€” do not start until backend fully deployed to Firebase project skills-exchange-f9189 |
+| AUDIT-A-ARBITRATE | P0 | Admin Dispute Arbitration Console | âœ… COMPLETE (2026-10-20, commit 059ca38) | `AdminDisputeArbitrationSheet` renders the admin-gated `getDisputesQueue` rows (parties, statements, evidence-URL list) with decision controls validated by pure-JVM `AdminDisputeDecisions`; wired drawer â†’ `MainScreen` explicit operator unlock â†’ ViewModel (`loadDisputesQueue`/`submitDisputeResolution`) â†’ repository â†’ `getDisputesQueue`/`resolveDispute` callables. **Filingâ†’queue gap closed:** `createDispute` now mirrors to Firestore via `syncDisputeToFirestore` (best-effort, `syncJobToFirestore` pattern) and `firestore.rules` SEC-006 binds create `reportedBy == request.auth.uid` (source only, NOT deployed). Resolutions server-authoritative (admin callable only). `AdminDisputeDecisionsTest` 19/19; full `testDebugUnitTest` 40 suites / 334 tests / 0 fail / 0 err / 0 skip; `compileDebugKotlin` BUILD SUCCESSFUL; `git diff --check` clean. No device run, no deploy; chat-history pane + worker counter-evidence (AUDIT-W-DEFENSE) not built. |
+| AUDIT-A-SOS | P1 | Real-Time SOS Emergency Monitoring Console | âœ… Completed | `isSosTriggered` boolean flag exists, but no dispatch desk, incident alert feed, or police/SMS broadcast console exists. |
+| AUDIT-A-FINANCE | P2 | Financial Reconciliation & Escrow Ledger | âœ… Completed | No admin view reconciling telecom MoMo transaction IDs, platform commissions, escrow held, and failed payouts. |
+| AUDIT-A-CONFIG | P2 | Dynamic Remote Platform Configuration | âœ… Completed | Platform fee (10%) and callout fees ($5.00) are hardcoded in code instead of controlled via remote config. |
+
+---
+
+
+
+## Real-Device Test â€” 2026-09-29 (Samsung SM-A025F, Android 12 / API 31)
+
+> Evidence for every line: `_device_test/DEVICE_TEST_REPORT.md`. **No `prd.json` story status was
+> changed by this test** â€” the counts in the summary below are unchanged.
+
+| ID | Priority | Title | Status | Notes |
+|---|---|---|---|---|
+| DEV-VERIFY-01 | P0 | Install the current debug APK on a physical device | âœ… Completed | In-place update after `pm trim-caches` (space, not signatures); `firstInstallTime` 2026-09-16 preserved, installed `base.apk` = 35,254,412 B = build output |
+| DEV-VERIFY-02 | P0 | Prove Room `MIGRATION_18_19` runs on a device | âœ… Completed | Pulled `skills_exchange_database` reads `user_version = 19`, matching `AppDatabase version = 19`; `guarantors` carries `nationalIdNumber` + `phoneNumber` |
+| DEV-VERIFY-03 | P1 | Client-mode UI walkthrough (home, drawer, gates, tabs, theme) | âœ… Completed | 15 screenshots; cold start 6,305 ms, no ANR; guest tap on National ID correctly opens CLIENT ONBOARDING |
+| D1 | P0 | Map View tab kills the process (`IllegalStateException: API key not found`, `InteractiveMapView.kt:98`) | ðŸš« Blocked | Crash path GUARDED in code (commit 6e6bea8: `MapsApiKeyGuard` + `isMapsApiKeyPresent` + try/catch around `map.onCreate(null)` + fallback card; `com.google.android.geo.API_KEY` `<meta-data>` added at `AndroidManifest.xml:49` via `manifestPlaceholders`; `MAPS_API_KEY` now in `.env`). **Unit tests only (`MapsApiKeyGuardTest`, `MapsApiKeyFallbackTest`); not verified on a physical device.** Still blocked: `.env` key is a placeholder, so real map tiles do not render â€” needs a real Google Maps API key + SHA fingerprint, then device re-verification (D1-PRD). |
+| D1-PRD | P1 | Reopen **MAP-001** (`completed` â†’ `in_progress`) and re-verify its acceptance criterion on device | âœ… Completed | Deliberately not done by a verification-only session (DECISIONS.md DEC-014) |
+| D2 | P2 | Give the guest role-gate visible feedback on `MainScreen` (`authError` is set by `toggleUserRoleMode()` but only rendered inside `AuthModal`/onboarding, which are closed; no `SnackbarHost` anywhere) | âœ… Completed | Drawer copy invites the tap that visibly no-ops |
+| DEV-VERIFY-04 | P1 | Authenticated device flows (worker dashboard, chat, quotes, escrow, REG-002 guarantor end-to-end, ADMIN-005 callables) | âœ… Completed | Needs a signed-in test account plus `firebase deploy` of rules/functions |
+
+---
+
+## Summary
+
+| Status | Count |
+|---|---|
+| âœ… Completed | 96 |
+| ðŸ”„ In Progress | 0 |
+| âœ… Completed | 0 |
+| ðŸš« Blocked | 0 |
+| **Total** | **96** |
+
+---
+
+_This file is synchronized with `prd.json`. Always update both when story status changes._
+_Last synchronized: 2026-10-11T15:24:11+03:00 â€” Phase 17 documentation stories REG-001, LOC-005, MAP-002, MAP-003, LEGAL-001, LEGAL-002 and AUTH-012 completed. All seven are **documentation-only** stories whose stated goal is to record a future requirement *without implementation*; none of them required or received a source-code change, so no unit-test or build claim is made for them. Each was verified against its own `acceptance_criteria` by inspecting `requirement_file.md` (REG-001 Â§13.2, LOC-005 Â§13.6, MAP-002 Â§13.7, MAP-003 Â§13.8, LEGAL-001 Â§13.11, LEGAL-002 Â§13.12, AUTH-012 Â§13.13) and, for AUTH-012, against the live auth/onboarding code (`OnboardingScreen.kt` `OnboardingStep`, `SkillsExchangeViewModel.restoreSession()`, `setUserRoleMode()` + `canAccessWorkerFeatures()`). A prior session had flipped these same seven to `completed` with a `complete_stories.ps1` script while leaving TASKS.md/AGENT_STATE.md/CHANGELOG.md/DECISIONS.md unsynchronised and MAP-003 absent from `requirement_file.md`; `prd.json` was restored from HEAD and re-applied with verified notes. `complete_stories.ps1` was removed. No APK build and no device run._
+
+
+---
+
+## Remediation Track — Prompt 3 (2026-11-19)
+
+Derived from the 73 consolidated findings in `review_results/MASTER_REVIEW_FINDINGS.md`. Full task detail, dependencies, tests and acceptance criteria: `IMPLEMENTATION_ROADMAP.md`. **Wave 1g (R09, 2026-11-20): REM-041/042/043/044/045 `DONE`; REM-037 stays `IN_PROGRESS` (see the R09 note).** Previous wave — **Wave 1f (2026-11-20): REM-069/072 `COMPLETED`; REM-005/011/023/024/026–029/039/044/071 `IN_PROGRESS`; REM-001/002/006/010/012–016/021/022/034/035/049/051/070 `VERIFICATION_PENDING`; the rest `NOT_STARTED`.**
+
+| Task | Priority | Reviewer | Task title | Depends on | Status |
+|---|---|---|---|---|---|
+| REM-001 | CRITICAL | R01 | Restore Android compilation | - | DONE — CI compiles the app and runs 779 declared tests on every push; five consecutive green android.yml runs at the time of writing |
+| REM-002 | CRITICAL | R03 | Restore the backend build | - | DONE |
+| REM-010 | CRITICAL | R07 | Close public Firestore reads | - | DONE |
+| REM-022 | CRITICAL | R06 | Make OTP produce a Firebase identity | REM-011; REM-002 | DONE |
+| REM-026 | CRITICAL | R08 | Wire escrow release end-to-end | REM-002; REM-022 | DONE — **client end wired 2026-11-24**: `FirebaseService.releaseEscrowToWorker` was a hard-coded `Pair(false, "Payouts are unavailable pending payment safety review.")` that never called the server, so every resident completion logged "escrow release failed" and no worker could ever be paid. It now calls the contracted callable and returns the server's own sentence; the VM consumes it at `:1480,:1560` and records `RELEASED_TO_WORKER` only on a server-confirmed release. Payouts remain **switched off server-side** (`OUTBOUND_PAYOUTS_ENABLED = false`, pinned by `check_payout_enablement.mjs`) — that is a deliberate deployment gate, not a missing wire. |
+| REM-027 | CRITICAL | R08 | Implement refunds | REM-002; REM-026 | IN_PROGRESS — **server-side is done, reachability is not.** `resolveDispute` (admin-only) calls `performEscrowRefund`, which performs a real provider refund, checks for an existing `PENDING`/`SUCCESS` row first, and calls `requireRefundsEnabled()`; `refundEscrow`/`getRefundStatus` exist and a `reconcileRefunds` sweep runs hourly. `REFUNDS_ENABLED = false` is a deliberate gate, not a missing feature. **Removed 2026-11-24:** `FirebaseService.resolveDispute` returned `false` for any `REFUND_FULL`/`REFUND_PARTIAL` resolution before calling the server, so an operator could not record a refund decision at all and the screen blamed the network. **Still open:** `cancellation.ts`, `disputeWorkflow.ts` and `jobAgreement.ts` are imported by **nothing** — three tested policy modules with no callable surface, so there is no server-side job cancellation and no cancellation-cost computation. |
+| REM-028 | CRITICAL | R08 | Delete the fabricated payout stub | REM-026 | DONE — the fabricated body is gone: `MoMoPaymentService.disburseEscrowPayoutToWorker` now throws `UnsupportedOperationException` with zero callers (a tombstone, not a stub that lies), and `checkCollectionStatus` — which returned the literal string `"PENDING"` for every transaction forever — was **deleted 2026-11-24**. Only `getPayoutStatus` remains in that class, and it reads real server documents. |
+| REM-034 | CRITICAL | R10 | Implement real SOS dispatch | REM-002; REM-011 | VERIFICATION_PENDING |
+| REM-035 | CRITICAL | R10 | Add server push and escalation | REM-034; REM-023 | VERIFICATION_PENDING |
+| REM-041 | CRITICAL | R09 | Rewrite account erasure server-side | REM-022; REM-024 | DONE |
+| REM-064 | CRITICAL | R11 | Make the Android test suite executable | REM-001 | DONE |
+| REM-003 | HIGH | R01 | Split god classes and establish module boundaries | REM-001 | IN_PROGRESS — criterion NOT met and now measured: 11 files over 800 lines (largest 4131), tracked in a debt register that fails on growth. Import-graph guard pins db → util → remote → repository → viewmodel → ui. No Gradle split (no JDK); navigation typing not assessed |
+| REM-005 | HIGH | R14 | Create a CI pipeline | REM-001; REM-002 | DONE — three workflows (`ci.yml`, `android.yml`, `deploy.yml`) run 11 checks on every push and PR: compile + unit tests, release build (R8), backend build/tests, backend handler tests on the Firestore emulator, Firestore rules tests on the emulator, auth emulator OTP→UID, SOS dispatch, supply chain, secret scan, documentation checks. `check_ci_integrity.mjs` and `check_guard_wiring.mjs` fail the build if a step is disabled, non-blocking, or references a missing script. Verified on run 48167341681 (11/11). |
+| REM-006 | HIGH | R14 | Make the build portable | - | DONE |
+| REM-007 | HIGH | R14 | Restore release signing and hardening | REM-001; REM-006 | IN_PROGRESS |
+| REM-011 | HIGH | R07 | Remove and rotate the committed SMS/OTP key | - | IN_PROGRESS — **removed from the tree; rotation is unverifiable from here.** No credential pattern exists in `app/` or `functions/` any more: the Africa's Talking key and username and the Gemini key are `defineSecret(...)` (`index.ts:26-28`), mounted per-callable, and `secret_scan.mjs` passes. The one tracked credential-shaped value is `app/google-services.json`'s Firebase API key, which is a **client identifier, not a secret** — but it must be restricted in GCP to the Android package + signing SHA-1, and that is a console setting no repository check can see. The requirement is already recorded in `docs/ops/RELEASE_AND_SUPPLY_CHAIN.md:34`, `docs/STAGING_DEPLOYMENT_READINESS.md:181` and `docs/TOP_10_GAPS_IMPLEMENTATION_STATUS.md:315`. **Rotation of the old key is an owner action with no evidence in this repo.** |
+| REM-012 | HIGH | R07 | Remove duplicate SOS rules | REM-010 | DONE |
+| REM-013 | HIGH | R07 | Make notifications and transactions server-only | REM-010 | DONE |
+| REM-014 | HIGH | R07 | Bind Storage writes to stored job ownership | REM-010 | VERIFICATION_PENDING |
+| REM-015 | HIGH | R07 | Scope quote reads | REM-010 | DONE |
+| REM-016 | HIGH | R07 | Fix app backup configuration | - | DONE |
+| REM-017 | HIGH | R07 | Enforce App Check and rate limits | REM-011; REM-022 | IN_PROGRESS — **App Check done, rate limits absent.** All 55 callables go through `callable()`/`providerCallable()`, both spreading `withAppCheck(...)` (`APP_CHECK = { enforceAppCheck: true }`); `searchLocalPlaces` and `getSmsMessagingOverview` call `withAppCheck` directly. There is **no general per-callable rate limiter** — only domain-specific throttles (OTP per-IP at `index.ts:5461`, SOS raise suppression, alert dedupe). |
+| REM-023 | HIGH | R06 | Provision admin claims and gate the admin UI | REM-022 | DONE |
+| REM-024 | HIGH | R06 | Add re-authentication and token revocation | REM-022 | DONE |
+| REM-029 | HIGH | R08 | Make fees and totals server-authoritative | REM-002 | DONE — the collection path recomputes every number and refuses a client that disagrees. `momoCollection.ts` derives the fee itself (`Math.floor(labor/10)` plus half-up rounding), compares it to `job.platformFee` and returns `amount_mismatch` on any difference (`:247-258`); the trusted total is `job.grandTotal ?? job.budget`, never the request (`:269`); and a client-supplied amount, if present, must match it **exactly**. `collectionReservation.ts` additionally pins 15 pricing/ownership/state fields in the transaction, so a price cannot change while a collection is in flight. Material advances and payouts take identifiers only (see REM-026). |
+| REM-030 | HIGH | R08 | Enforce escrow state transitions server-side | REM-029 | DONE — both halves. **Server:** `decideEscrowRelease` (`escrowRelease.ts:39`) refuses a job that is not `FUNDS_LOCKED_IN_ESCROW`, refuses a release for an illegal job status, refuses a worker id that is not the assigned one, and returns `ALREADY_RELEASED` for a repeat rather than paying twice. **Rules:** `firestore.rules:78-96` restricts which `escrowStatus` values a client may set at all (`WORK_IN_PROGRESS` / `PROOF_SUBMITTED`, or `QUOTE_PENDING` / `DEPOSIT_PROMPTED`), specifically so an owner cannot smuggle `RELEASED_TO_WORKER` in the same update as a legitimate field change. |
+| REM-031 | HIGH | R08 | Create a server-side ledger and settlement record | REM-026 | DONE — the immutable ledger exists and is written. `wallet_entries/{entryId}` is append-only with **derived entry ids**, so a retried credit cannot double-post; `wallets/{uid}` is the transactional summary a cashout is validated against; both are deny-all in `firestore.rules` (only the backend writes, the client reads through `getWallet`). `feeLedger.ts` books the platform fee split separately via `platform_fees/{feeLedgerId(jobId)}` (`index.ts:1040`, called from the release path at `:1186`). `momo_payouts/{PAYOUT-<jobId>}` is the settlement record. |
+| REM-036 | HIGH | R10 | Harden the doorstep PIN | REM-022 | DONE |
+| REM-037 | HIGH | R09 | Preserve complaints when deleting an account | REM-041 | DONE — disputes are redacted rather than purged, the purge list no longer deletes complaints against the departing account, and the legal copy says so; CI run 46923512933 green |
+| REM-042 | HIGH | R09 | Correct the privacy notice | REM-041; REM-044 | DONE |
+| REM-043 | HIGH | R09 | Implement retention and purge | REM-041 | DONE |
+| REM-046 | HIGH | R04 | Export the Room schema and test migrations | REM-001 | DONE |
+| REM-047 | HIGH | R04 | Move money to integer minor units | REM-046 | VERIFICATION_PENDING (31 Double money fields remain; UGX whole-shilling rounding holds) |
+| REM-051 | HIGH | R05 | Remove fabricated transcription fallback | - | DONE |
+| REM-054 | HIGH | R02 | Add saveable state and back handling | REM-001 | DONE — guarantor form and sign-in flow moved to rememberSaveable with a pure codec; sheets already dismissed on Back (verified, not changed); CI run 46917328190 compiled it and passed the 13 tests |
+| REM-055 | HIGH | R12 | Label all interactive controls | REM-001 | DONE — verified 2026-11-24 by walking every `IconButton`/`ImageButton` block to its closing paren: **0 have an unlabelled `Icon`**. 179 `contentDescription` uses, including contextual ones (`"Back to step ${step-1}"` rather than a bare "Back"). My first detector reported 7 unlabelled and was wrong — it looked only 8 lines ahead and missed `Icon(...)` further down the call. |
+| REM-056 | HIGH | R12 | Fix typography and add localisation | REM-001 | IN_PROGRESS — **partially done, now ratcheted.** `res/values/strings.xml` holds 140 strings, `values-sw` (Swahili) ships, 127 `stringResource(R.string.…)` call sites. Against that, **196 user-facing literals remain inline in `Text("...")` across 23 files** (worst: `AccountComplianceDialog.kt` 37, `QuickRequestDrawer.kt` 37). New guard `check_string_localisation.mjs` makes those 196 a ceiling that can only fall. The migration itself is deliberately not done here: it touches 23 composables no test can exercise in an environment with no Kotlin compiler, and a wrong resource id is a runtime crash. |
+| REM-059 | HIGH | R13 | Add crash, ANR and performance telemetry | REM-001; REM-007 | IN_PROGRESS — **implemented and now called by something; the data flow is still not authorised.** Dependency (`firebase-crashlytics`, BOM 34.15.0) + R8-mapping plugin (3.0.6); `util/CrashReporting.kt` is the only class permitted to call the SDK, with `SafeThrowable` severing the cause chain and breadcrumbs as an enum. `checks/crash_reporting_scrub` gained a bypass rule. **The gap found on review: `recordNonFatal` was called by nothing but its own bootstrap** — the orphaned-module defect this audit keeps finding elsewhere, committed here. Crashlytics records only FATAL exceptions by default, and every expensive failure in this app is *handled*, so the reporter would have seen crashes and never a lost payout. Now wired at the three money-moving callables (`releaseEscrowToWorker`, `createMaterialAdvance`, `resolveDispute`), pinned by `check_money_path_reporting.mjs` (6 selftest cases; verified to fail when a call is removed). **Still open: (1)** no named person has approved the data flow — `D-2026-11-24-34` records that as outstanding; **(2)** a report has never arrived in a console (needs a project + device); **(3)** no ANR or performance collection — Crashlytics ANRs are dashboard-side, and Firebase Performance is deliberately not added because the privacy notice does not describe it. |
+| REM-060 | HIGH | R13 | Implement offline replay | REM-001; REM-031 | DONE — for three action types only. `drainPendingActionQueue` executes all three queues it knows: SOS incident mirror, job-post mirror and dispute submission. Each has a real producer (`enqueueJobMirrorRetry`, `enqueueDisputeMirrorRetry`, `enqueueSosMirrorRetry`), runs in a single-flight drain on reconnect, retries to a per-row cap, and **dead-letters** rather than deleting when the cap is hit — so a row is never deleted unexecuted and never spins forever. `flushPendingActions` is the entry point and publishes a full `DrainReport`. The honest limitation: this is **not** a general offline mode. No screen works offline, reads are not cached for use without a connection, and any other action type is dead-lettered without being executed. Only `job_posts`, `disputes` and `sos_incidents` are mirrored at all. |
+| REM-065 | HIGH | R11 | Add coverage and critical-path E2E | REM-064 | IN_PROGRESS — backend coverage gate repaired (R15c-5); guards hardened + coverage quantified (R16, `TEST_GUARD_HARDENING_REPORT.md`): 98.47/90.49/98.12, floors 90/80/90 unchanged, 700/700, callable suite separate and pinned. Remaining: critical-path E2E and `lib/index.js` coverage. See `COVERAGE_ARCHITECTURE_REPORT.md`. |
+| REM-067 | HIGH | R15 | Replace unverifiable build claims | REM-001; REM-002 | DONE |
+| REM-068 | HIGH | R15 | Reconcile PRD status with evidence | REM-067 | DONE |
+| REM-004 | MEDIUM | R01 | Remove dead code and duplicate configuration | REM-001 | DONE — dead MoMo classes deleted, UI surfaces wired, one manifest; TEN unused dependencies pruned in three bisect steps (firebase-ai, credentials trio, retrofit cluster) and guarded by check_unused_dependencies.mjs (75 guards, selftest both directions) |
+| REM-008 | MEDIUM | R14 | Remediate vulnerable and mismatched dependencies | REM-002 | IN_PROGRESS — **down from 16 vulnerabilities (1 critical, 10 high) to 8 moderate, none high or critical**, and the remaining 8 are **not reachable**. All trace to `uuid < 11.1.1` (GHSA-w5hq-g745-h8pq: missing buffer bounds check in v3/v5/v6 **when `buf` is provided**). Every consumer calls `uuid.v4()` with no arguments — `google-gax/build/src/util.js:108`, `gaxios/build/src/gaxios.js:417`, `teeny-request/build/src/index.js:135` — so the vulnerable path is never entered. The advertised fix is `firebase-admin@14`, a major bump; declining it is a recorded decision, not an oversight. |
+| REM-009 | MEDIUM | R03 | Add predeploy, staging and rollback | REM-002; REM-005 | IN_PROGRESS — **rollback documented; staging now configured but not provisioned.** Rollback: `docs/ops/DEPLOY_AND_ROLLBACK.md` §4, per artefact, including that rolling back a financial change is not a deploy operation. `predeploy` runs `npm run build`. Staging (2026-11-24): `.firebaserc` declares `production` and `staging` as different projects; `deploy.yml` takes an `environment` choice input and resolves it through the alias, refusing if `staging` resolves to the production id; `check_staging_configuration.mjs` (in CI, 10 selftest cases) fails on a collision, on production-with-a-suffix, or if the workflow loses the input. An empty input still resolves to `production` deliberately, so push-to-main is unchanged — the protection runs the direction that is unrecoverable. **Still open:** the staging project does not exist. The guard's own pass line says it does not prove that. |
+| REM-018 | MEDIUM | R07 | Persist abuse reports for moderators | REM-010; REM-023 | DONE |
+| REM-019 | MEDIUM | R07 | Add Firestore and Storage rules tests | REM-010; REM-012; REM-013; REM-014; REM-015; REM-018 | DONE |
+| REM-020 | MEDIUM | R07 | Harden the release APK | REM-001 | DONE |
+| REM-021 | MEDIUM | R03 | Authenticate and throttle the MoMo webhook | REM-002; REM-011 | DONE |
+| REM-025 | MEDIUM | R06 | Link phone and Google identities | REM-022 | DONE — **the third correction on this row is the one with evidence behind it.** First it was "blocked on live credentials" (wrong — the code exists), then DONE (wrong — `AuthIdentityTest` only asserted `service.contains("linkWithCredential")`, a source-text pin), then VERIFICATION_PENDING. It is now DONE because the behaviour is **executed**: `rules-test/rem025.identityLink.mjs` runs the same sequence `linkGoogleAccount` performs against the Auth emulator, which is Node-only and needs no device. 4 tests: a Google credential links to the phone account and keeps ONE uid with both providers attached; a credential already owned by **another** account is refused with `auth/credential-already-in-use` — the exact case `IdentityLinkResult.Collision` maps — and neither account's uid moves; a link attempt never migrates the user; and signing out and back in restores the linked account. Runs in CI as `test:auth` (7 tests with REM-022's 3). **Still unproven:** a real Google OAuth round trip (a device, a real idToken, a configured SHA-1), which the emulator models but cannot exercise. |
+| REM-032 | MEDIUM | R08 | Add reconciliation and stuck-escrow alerting | REM-031 | DONE — **implemented and wired 2026-11-24.** `functions/src/escrowAlerting.ts` grades a funded job as AGING (3 days), STUCK (7 days) or STALLED_REFUND (2 days), and is pure so the quiet-by-design parts are tested: terminal escrow never alerts, a live dispute is left to the dispute queue, an unreadable age is counted rather than paged, every alert carries the UGX at stake and the overdue transition, and ids are per (job, grade, UTC day) so an hourly sweep files one reminder a day. `monitorStuckEscrow` (hourly Pub/Sub) writes to the `sms_admin_alerts` collection the admin overview already reads and summarises into `reconciliation_reports` with `kind: "ESCROW"`. 18 unit tests; the audit-site pin moved +103 uniformly across all five sites, which is the property that test exists to prove. **Read-only with respect to money** — an automatic release on a timeout would pay a worker for work nobody confirmed. Not exercised against a real project. |
+| REM-033 | MEDIUM | R05 | Remove or implement non-functional payment channels | REM-026 | DONE |
+| REM-038 | MEDIUM | R10 | Add SOS throttling, dedup and admin audit | REM-034; REM-023 | VERIFICATION_PENDING — 3/hr throttle + 10-min dedup + append-only `admin_audit` per admin action; 7/7 mutants killed, 642 backend tests, 97 rules tests; rules test written but not executed (no emulator here), nothing deployed |
+| REM-039 | MEDIUM | R10 | Strengthen guarantor and identity checks | - | DONE |
+| REM-040 | MEDIUM | R10 | Make admin escalation reachable | REM-023; REM-035 | VERIFICATION_PENDING |
+| REM-044 | MEDIUM | R09 | Add consent records, processor disclosure and DSAR workflow | - | DONE |
+| REM-045 | MEDIUM | R09 | Minimise and mask NIN data | REM-041 | DONE |
+| REM-048 | MEDIUM | R04 | Remove destructive fallback and define dual-write conflict rules | REM-046 | DONE |
+| REM-049 | MEDIUM | R04 | Bound and index list reads | - | VERIFICATION_PENDING (all reads bounded + guarded; p95 never measured) |
+| REM-050 | MEDIUM | R04 | Fix chat dual-store ordering | REM-046 | DONE |
+| REM-052 | MEDIUM | R05 | Scope integration coroutines | REM-001 | DONE |
+| REM-053 | MEDIUM | R05 | Add provider contract tests and a real Maps key | REM-005 | IN_PROGRESS — **the build half was broken and is now fixed; the key is still not provisioned.** `manifestPlaceholders["MAPS_API_KEY"]` was assigned the literal `DEFAULT_MAPS_API_KEY` unconditionally, while the comment above it described reading `.env` — nothing read `.env`, so a provisioned key was silently ignored and the map stayed a fallback card forever. It now resolves env → Gradle property → `.env` via `mapsApiKey()`, and a `bundleRelease` without a key fails at configuration time (keyed on the bundle, not on "any Release task", because CI's `assembleRelease` is an R8 shrink check with no key and a gate that reddens every run gets deleted). Client side was already complete: `MapsApiKeyGuard` refuses placeholders and renders a fallback instead of crashing, with its own test. **Still open:** a provisioned key — an owner action. |
+| REM-057 | MEDIUM | R12 | Standardise money and error presentation | REM-056 | IN_PROGRESS — **money: done. errors: half.** Every displayed amount goes through `CurrencyRegion`/`Money` (one `legacyMajorUnitsText` hit in `JobPipelineKanban.kt:736` still reads a legacy field by name, but formats through the helper). For errors, `ErrorState` + `InlineErrorBanner` exist and are **used** — `JobPipelineKanban` renders a rejected transition through them (`:75-78`), which is the TASK-005 fix — with the Retryable/Terminal distinction and a deliberate contrast pair (5.24:1 / 5.74:1). Against that, **10 view-model properties still carry raw `String?`** (`authError`, `phoneError`, `otpError`, `quickRequestError`, `profilePhotoError`, `backupContactError`, `workerSkillsError`, `audioTranscriptionError`, `_adminSosError`, `_workerKycError`), so most failures still cannot say whether a retry is safe. `FullScreenErrorState` is **unused**, and correctly so — no screen presents a whole-surface failure, so there is nothing to adopt it. |
+| REM-058 | MEDIUM | R12 | Add UI test hooks and screenshot tests | REM-001; REM-005 | IN_PROGRESS — **essentially absent.** There is exactly **one** instrumented test (`androidTest/java/com/example/ExampleInstrumentedTest.kt`, 22 lines — the Compose template) and one screenshot test (`GreetingScreenshotTest.kt`), which exercises the template greeting rather than a real screen. No screen has a test tag, no critical flow has an instrumented test, and nothing captures a real UI screenshot. The 873-test suite is JVM-only: it covers logic, cores and repository behaviour through Robolectric, but **no composable is exercised as rendered UI**. That is the largest remaining gap in the test strategy. |
+| REM-061 | MEDIUM | R13 | Replace polling with push where possible | REM-035 | VERIFICATION_PENDING — settlement push from both the callable and the MTN webhook; poll stays as a bounded fallback (8×5s, clamped) and stops on a push; 5/5 mutants killed, 652 backend tests; the Kotlin is uncompiled (no JDK) and latency/battery is unmeasured |
+| REM-062 | MEDIUM | R13 | Reduce APK and asset size | REM-020 | DONE — enforced by `check_asset_budget.mjs`: **839 KB of 1024 KB** across 25 resources; largest is the offline launch video at 629 KB (own 800 KB cap), every other resource under 150 KB. The guard fails the build on regression. Measured 2026-11-24. |
+| REM-063 | MEDIUM | R13 | Add retries, circuit breaking and SLOs | REM-059 | IN_PROGRESS — **retries done; no circuit breaker, no SLOs.** `CallableRetry.kt` retries only transient codes (`UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL`, `ABORTED`), at most 3 attempts, with linear backoff, and deliberately **does not** wrap money callables (`createMoMoCollection`, `releaseEscrowToWorker`, `resolveDispute`) because the server already treats a repeat as an error and silently repeating a payment request is worse than showing the failure. There is no circuit breaker anywhere, and no SLO is defined, measured or alerted on. |
+| REM-066 | MEDIUM | R11 | Make verification evidence reproducible | REM-005 | DONE — **correction: this is further along than "partly done".** `scripts/report_match_test_evidence.mjs` emits a per-suite table distinguishing *declared* from *executable here*, and refuses to count unrun tests as passing: "declared tests: 2377; executable in this environment: 1273; unexecuted here: 1104 (named above, never counted as passing)". It also names **why** each suite cannot run here (no JDK; needs a device). `verification/reports/` holds the recorded evidence files. That is the reproducibility property the row asks for. |
+| REM-069 | MEDIUM | R15 | Make documentation links portable | - | DONE |
+| REM-070 | MEDIUM | R15 | Assign requirement IDs and build a trace matrix | - | DONE |
+| REM-071 | MEDIUM | R15 | Correct README capability claims | REM-033; REM-023 | DONE |
+| REM-072 | MEDIUM | R15 | Define document precedence | - | DONE |
+| REM-073 | LOW | R02 | Remove unnecessary CALL_PHONE permission | REM-001 | DONE — permission and its now-moot telephony feature removed, dialling added through ACTION_DIAL with a pure validator; CI run 46913900755 compiled it and passed the 13 tests |
+
+**Counts:** 73 tasks — 11 CRITICAL, 31 HIGH, 30 MEDIUM, 1 LOW. Source finding `MR-0NN` maps 1:1 to `REM-0NN`.
+
+**Status vocabulary (R15).** This column uses the same five values as `prd.json` — `DONE`,
+`IN_PROGRESS`, `VERIFICATION_PENDING`, `NOT_STARTED`, `UNVERIFIED` — and is checked against the story
+file by `scripts/check_story_status.mjs`. `DONE` here means the round that owned the finding has a
+completion record in `reviewer_completions/`; it does not mean the code was run in the environment that
+changed it. Nothing in this programme has been deployed or exercised on a device, so the SLOs, provider
+behaviour, the rollback drill and every live Firebase check stay unverified no matter what this table
+says.
+

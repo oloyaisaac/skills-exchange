@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!--
+      REM-073: `CALL_PHONE` is deliberately absent.
+
+      It is a dangerous permission that grants the ability to place a call without the user seeing
+      the dialler, and nothing in this app needs that: the SOS flow raises an alert to the safety desk
+      (`triggerSosAlert` -> `raiseSos`) and never dials anyone. The permission was declared anyway,
+      which on a marketplace app is a store-review question with no good answer ("what do you place
+      calls for?") and an unnecessary grant on every install.
+
+      R14-P2-02 had already stopped it from implying telephony hardware, which fixed the *listing*
+      consequence without touching the *permission*. This removes the permission itself.
+
+      The `<uses-feature android.hardware.telephony required="false"/>` line went with it, because it
+      existed only to counteract the feature that `CALL_PHONE` implies. With no declaration there is
+      nothing to counteract, and a `required="false"` feature changes nothing on its own, but leaving
+      it would suggest this app uses telephony, which is the impression REM-073 exists to remove.
+
+      If an in-app "Call" affordance is added later, it must use `Intent.ACTION_DIAL`, which needs no
+      permission at all: it opens the dialler pre-filled and leaves the call button to the user.
+    -->
+
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MyApplication">
+
+        <!--
+          R09-P2-03: the subject-access export is shared as a private cache file through a
+          FileProvider. Exported=false and cachePath-only (res/xml/file_paths.xml), and the share
+          intent carries a one-shot read grant, so no other app can list or reach the file.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.MyApplication">
+            <!--
+              MATCH-011: singleTop so a notification tapped while the app is open reuses this Activity
+              and arrives at onNewIntent. With the default launch mode a second Activity is stacked on
+              top, onCreate runs again and the offer Intent is handled twice, which for an offer with a
+              25 second window means the countdown restarts from a stale read.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!--
+              The SMS deep link. `https://skills-exchange.app/j/<reference>` is what a job alert
+              carries, and without this filter tapping it opens a browser and the worker never reaches
+              the offer — the SMS would be a notification that cannot be acted on.
+
+              Only the `/j/` prefix is claimed. A broader filter would let any URL on the domain launch
+              into the offer screen and be resolved as a reference, which turns a link parser into an
+              input surface for no benefit.
+
+              Browsable but NOT default: the app must not hijack ordinary https links to the domain,
+              only the ones the platform itself issued.
+            -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="https" />
+                <data android:host="skills-exchange.app" />
+                <data android:pathPrefix="/j/" />
+            </intent-filter>
+        </activity>
+
+        <!-- NOTIF-002: Firebase Messaging Service -->
+        <service
+            android:name=".data.remote.SkillsExchangeMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!--
+            D1 fix (MAP-001): Google Maps API key injected via Secrets Gradle Plugin.
+            MAPS_API_KEY is read from .env at build time and passed through
+            manifestPlaceholders in app/build.gradle.kts.
+            An empty or missing key will NOT crash the app — InteractiveMapView
+            detects the absent key and renders a fallback card instead.
+            To enable real map tiles: add MAPS_API_KEY=<your_key> to .env.
+            Never hardcode a real key here — use the .env mechanism.
+        -->
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${MAPS_API_KEY}" />
+    </application>
+
+</manifest>

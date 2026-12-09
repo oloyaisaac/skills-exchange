@@ -1,0 +1,496 @@
+# REMAINING TASKS — VERIFIED STATUS
+
+**Verification date:** 2026-11-30
+**Verified against:** `main` @ `4541aea` (`remaining impl`)
+**Method:** source code read directly. No claim below is taken from a prior report, changelog or
+progress note in this file.
+
+> **Why this file was rewritten.** The previous version contained contradictory statuses for the
+> same task (e.g. `STAB-001-roborecovery` listed as both `NOT_STARTED` and `VERIFIED`), marked
+> tasks `COMPLETED` with the note *"No new indicators added due to Android compilation blocker"*,
+> and asserted **"JDK 25 (OpenJDK Temurin 25.0.4.1) IS available in the sandbox; `java -version`
+> and `javac -version` both work"**. That assertion is false in this environment:
+>
+> ```
+> $ java -version
+> bash: java: command not found
+> $ echo $ANDROID_HOME
+> unset
+> $ ls /usr/lib/jvm
+> ls: cannot access '/usr/lib/jvm': No such file or directory
+> ```
+>
+> The document was therefore not a reliable work list. This rewrite records what the source
+> actually shows and is explicit about what cannot be verified here.
+
+---
+
+## Verification environment limits
+
+| Capability | Available? | Consequence |
+|---|---|---|
+| Node.js / npm | ✅ | `functions/` build and tests run |
+| `functions` `npm test` | ✅ | 353/353 pass (after N7's collection regression test) |
+| Firestore emulator | ❌ (no Java) | `rules-test/` cannot run — **31 tests all fail with "emulator must be specified"**, which is not a rule failure |
+| JDK / Gradle | ❌ | No Kotlin compile, no unit tests, no lint |
+| Android SDK / device | ❌ | No UI verification of any kind |
+| MTN MoMo sandbox | ❌ | No live payment E2E |
+
+**Any task whose acceptance criteria says "verify in UI", "run ./gradlew", or "test on device"
+cannot be completed here.** It may still be *implemented*; it cannot be *verified*.
+
+---
+
+## Status of all 19 tasks
+
+### LOW PRIORITY
+
+| # | Task | Status | Evidence |
+|---|---|---|---|
+| 1 | `STAB-003-verification` | **Cannot verify here** | Requires Gradle test execution. No JDK. |
+| 2 | `STAB-001-roborecovery` | **Cannot verify here** | Robolectric test; needs a JVM. The previous file asserted this was VERIFIED on the basis of "test assertion matches strings.xml" — that is reading two strings, not running a test. |
+| 3 | Improve empty-state messages | **IMPLEMENTED** | `SearchModal.kt` contains both empty states: `"No verified service providers match your search criteria"` and `"No places found on Google Maps..."` (2 matches). Not UI-verified. |
+| 4 | Improve loading indicators | **IMPLEMENTED (partially)** | `SearchModal.kt:222` has a `CircularProgressIndicator` for the Maps search. No app-wide loading system was found; this is one surface, not a systemic feature. |
+| 5 | Improve error handling | **IMPLEMENTED (this branch)** | `ErrorStateView.kt` adds a shared `ErrorState` (`Retryable` / `Terminal`). Wired into a real gap: `updateJobStatus` used to return **silently** when `transitionJobStatus` rejected a transition — the resident tapped "Next", nothing moved, no message. Now surfaced via `jobTransitionError` → `InlineErrorBanner` in `JobPipelineKanban` (both call sites). Still **not compiled** locally (no JDK); CI is the judge. |
+
+### MEDIUM PRIORITY
+
+| # | Task | Status | Evidence |
+|---|---|---|---|
+| 6 | `ROLE-003-gate` | **ALREADY IMPLEMENTED** | `MainScreen.kt:399` renders the dashboard only when `isWorkerApprovedAndActivated`; the `else` branch at `:437` renders `WorkerVerificationStatusView`. The gate is real and fail-closed. |
+| 7 | `SKILL-003-ui` | **ALREADY IMPLEMENTED** | `ServiceCatalogPicker.kt` implements category → primary → additional filtering using `ServiceTaxonomyCatalog`, with validation at `:247, 282, 319`. |
+| 8 | `LOC-002-manual` | **ALREADY IMPLEMENTED** | `switchToManualDistrict` (`VM:1293`) is wired from `MainScreen:271` and `:380`. Note: no *geocoding* fallback was found — the district is a manual selection, which satisfies the task's core criterion but not the "geocoding fallback" clause. |
+| 9 | `LOC-004-privacy` | **ALREADY IMPLEMENTED** | `ProviderDetailSheet.kt:36` takes `districtJobStats: Map<String,Int>`; `:405-411` renders the top 3 districts by count. No exact addresses are displayed. |
+| 10 | `LOC-003-worker` | **ALREADY IMPLEMENTED** | `Repository:696` and `VM:1556` both expose `updateWorkerLocation(district, lat, lng, address)`. |
+| 11 | `ROLE-002-mode` | **ALREADY IMPLEMENTED** | `VM:531` refuses `"Offer Skills"` without `canAccessWorkerFeatures()`; `currentActiveMode` persists at `Entities.kt:524`. |
+| 12 | Complete offline synchronization | **PARTIALLY IMPLEMENTED** | Better than first recorded: `drainPendingActionQueue` (`Repo:3072-3102`) does bounded retries with `retryCount`/`maxRetries` then marks `FAILED`, keeps unsupported actions rather than deleting them, and idempotently re-mirrors SOS incidents — **which never actually landed until PR #64**: the `sosIncidents` rules block was nested inside `match /jobs/{jobId}`, so the top-level collection the client writes had no matching rule and every mirror was denied and retried forever. `DataBackupHelper.kt` exists. **Still missing: a conflict-resolution policy** (grep for `conflictResolution`/`deadLetter` → 0; the `FAILED` state is terminal but nothing surfaces or retries it). Not runtime-verified. |
+
+### HIGH PRIORITY
+
+| # | Task | Status | Evidence |
+|---|---|---|---|
+| 13 | `SEC-001-rules` | **DONE — the hole is closed and now executed** | 36 `match` blocks. The only authenticated-but-unscoped reads are `worker_stats` and `providers`, both deliberate and documented as catalogue/reputation data carrying no PII. 19 rules are `write: if false` (server-only). The former hole (`worker_kyc` create with no field guard) was closed by N5 and is **verified by an executing emulator suite** — the suite could not run at all when this row was written, because `firestore.rules` did not compile. | `firestore.rules`; `rules-test/firestore.rules.test.mjs` → pass in CI |
+| 14 | `SEC-003-storage` | **IMPLEMENTED** | `storage.rules` has 10 `match` blocks scoping uploads to `users/{uid}/**` with size and content-type limits. |
+| 15 | `PAY-001-momo` | **IMPLEMENTED — deliberately disabled** | `initiateMoMoCollection` (`FirebaseService.kt:1724-1732`) is a hard-coded failure: `"Collections are unavailable pending payment safety review."` No client can start a payment. This is fail-closed, not broken. |
+| 16 | `ROLE-001-data` | **IMPLEMENTED** | `UserProfileEntity` (`Entities.kt:523-524`) carries both `initialRole` and `currentActiveMode` on one row keyed by Firebase UID. |
+
+### CRITICAL PRIORITY
+
+| # | Task | Status | Evidence |
+|---|---|---|---|
+| 17 | Fix unauthorized database access | **DONE** | Comprehensive ruleset (36 blocks). Both known holes are closed: `worker_kyc` create is now field-allowlisted (F-4.1, N5), and `worker_training` — whose `status` the activation callable gates on — is **no longer owner-writable** (F-4.2), so a worker can no longer self-certify the training that unlocks a paid, activated account. The sibling `users/{uid}/verification` bucket, which had no consumer and no field guard, is admin-only. A further pass found three more: `providers/{uid}` was owner-writable with no field guard, so a worker could set `isActivated: true` and undo a suspension (owner writes are now allowlisted to exactly the fields the client syncs); `syncProviderToFirestore` used a full `set()`, which deleted the server-owned `isActivated`/`kycStatus` on every client sync; and the whole `sosIncidents` rule block was nested inside `match /jobs/{jobId}`, so the top-level collection the client writes had **no rule at all** and every SOS mirror was denied and retried forever. All of it is **executed** by the emulator suite rather than read from source. | `firestore.rules`; `rules-test/` `rules-test/firestore.rules.test.mjs` (132 tests) |
+| 18 | Verify real payment transaction security | **PARTIALLY DONE — cannot complete** | Verified by reading source: webhook treats the body as untrusted and re-queries the provider (`index.ts:1795-1815`); `authorizeWebhook()` exists in `functions/src/webhookAuth.ts` and is called at `index.ts:1819`; `wallet_entries` is `allow write: if false` (`firestore.rules:335`). **Cannot complete**: the task requires an MTN sandbox E2E and a doorstep brute-force test. Neither is possible here. |
+| 19 | Complete Google authentication configuration | **IMPLEMENTED — cannot verify** | `app/google-services.json` exists and contains a real `oauth_client` (`420248329042-...apps.googleusercontent.com`). The previous file also flagged that an **invalid root `google-services.json`** breaks CI — that file is still tracked and still fails `check_repo_hygiene.mjs`. **Cannot verify**: signing in requires a device. |
+
+---
+
+## Summary
+
+| Status | Count | Tasks |
+|---|---|---|
+| Already implemented (was listed as missing) | **6** | 6, 7, 8, 9, 10, 11 |
+| Implemented, not UI-verified | **2** | 3, 4 |
+| Implemented, previously with a known security hole — now closed | **2** | 13, 17 |
+| Implemented — deliberately disabled | **1** | 15 |
+| Implemented — blocked from verification by environment | **5** | 14, 16, 18, 19, 1 |
+| Partially implemented | **2** | 12, 18 |
+| Not implemented | **0** | — (task 5 is implemented; see its row) |
+| Cannot verify without a JVM | **2** | 1, 2 |
+
+**Six of the nineteen tasks were already complete when this file listed them as missing.** Tasks 6,
+7, 8, 9, 10 and 11 required no work; writing them would have duplicated working code.
+
+> **Update, 2026-11-24 — this summary is scoped to the original nineteen tasks, and that scope hid a
+> live money defect.** PAY-004 (material advance) was not one of the nineteen, so "Not implemented: 0"
+> was true of this table and false of the product: tapping *Approve* on a 50% parts advance wrote
+> `DISBURSED` into Room, invented a receipt id, and told the worker their MoMo wallet had been
+> credited, while the callable that pays (`createMoMoMaterialAdvance`) had no client caller and could
+> not be invoked at all. Wired end to end now; see `CHANGELOG.md` PAY-004. The lesson for this file:
+> a count is only as good as its task list, and a task list assembled from a backlog cannot find a
+> feature that was never entered into one.
+>
+> **Still open from that work:** worker receipt capture, and any settlement that would move a
+> `PENDING` advance to a completed payout.
+
+**No task in the original nineteen is now unimplemented.** Task 5 was the last one open, and it is done and *proven*: the
+`Compile and unit tests` check compiles `ErrorStateView.kt` and runs the suite on every push, so the
+"cannot be verified without a JVM" caveat that applied to it has been discharged by CI, not by
+assertion. The remaining rows are verification gaps and the production blockers below, which are
+not in the original nineteen.
+
+### What genuinely remains
+
+| Real work | Blocked? |
+|---|---|
+| Task 5 — unified error presentation | Not blocked (Compose, but cannot be verified without a device) |
+| Task 12 — offline conflict resolution and dead-letter handling | Not blocked to design; untestable here |
+| Task 17 — field-guard `worker_kyc` create and `worker_training` update | **Blocked**: rules cannot be executed here, and shipping unexecuted security rules is how F-4.1 arose |
+| Task 18 — payment E2E | **Blocked**: needs MTN sandbox |
+| Task 19 — on-device Google sign-in | **Blocked**: needs a device |
+| Tasks 1, 2 — test verification | **Blocked**: needs a JDK |
+
+### To unblock the blocked work
+
+1. **Restore a JDK + Android SDK** in this environment → unblocks tasks 1, 2 and any compile-level verification.
+2. **Fix GitHub Actions billing** (`Account oloyaisaac · Actions $0.00 / $0.00 · Usage blocked`) → CI can run again.
+3. **Remove the tracked invalid root `google-services.json`** → clears the two permanently-red
+   hygiene checks on every branch.
+4. **Provide an MTN sandbox credential** → unblocks task 18.
+
+---
+
+*This file records evidence, not intention. A task is only marked implemented when the code that
+implements it is quoted above with a file and line reference.*
+---
+
+## NOT DONE — required before production
+
+These are **not** in the original 19 tasks and are not covered by them. They were found while
+verifying the list above. Each is a defect that would affect real users or real money.
+
+**Every defect-level finding N1–N11 and N13 is now fixed.** What remains is not a code defect except
+N12, but it still blocks: the rules are written, tested and deployed by a pipeline that has never
+run, because the service account does not exist yet.
+
+| Finding | Was | Now |
+|---|---|---|
+| N1 | An accepted quote never became the job's price. | Pricing and status commit in one transaction. |
+| N2 | A hired worker could not see the job they were hired for. | Assignment commits with the pricing write. |
+| N3 | The provider browse feed was permanently empty (0 of 8 visible). | 8 of 8. |
+| N4 | No live status value could enter the state machine. | One legal, owner-authorised edge per tap. |
+| N5 | `worker_kyc` create was unconstrained. | Guarded, and now actually executed. |
+| N6 | An approved worker could never reach the dashboard. | The admin's grants are read and applied. |
+| N7 | Every job carried a stranger's MoMo number as its payer. | The resident's own number; the constant is retired by identity. |
+| N8 | The `job_quotes` update rule allowed only no-ops. | Dead branch removed; six emulator tests pin it. |
+| N9 | No deploy pipeline, so the rules never reached the project. | Pipeline written — **needs the owner's service account**. |
+| N10 | New-job SMS alerts could never reach a worker. | Activation-gated, district-addressed, quoted in UGX. |
+| N11 | Abandoned offline work was invisible. | Surfaced in the banner, separate from "still waiting". |
+| N12 | No JDK locally. | **Still true** — Android claims are CI-verified, not local. |
+| N13 | Root `google-services.json` broke hygiene checks. | Removed. |
+
+| # | Item | Why it blocks production | Evidence |
+|---|---|---|---|
+| ~~**N1**~~ | ~~Accepted quote never becomes the job price~~ | **FIXED.** `respondToQuote` updated the quote row and told the worker "your quote has been accepted" while the job kept its original `grandTotal`, which is what `EscrowAndProofSheet` charges: a worker quoting 400,000 on a 250,000 job was paid out of a 250,000 escrow. The accepted total is now written to `grandTotal`/`budget` together with its labour, materials and fee components, **in the same transaction as the status change**, so the quote can never be `ACCEPTED` with a stale price. A quote that cannot be split into consistent non-negative whole-shilling parts is refused (`QuoteAmountNeedsReview`) rather than silently charged at the old price. | `JobMoney.fromAcceptedQuote`; `AcceptedQuotePricingTest` (6 cases); `Repository.kt:1468-1500`; `Daos.kt:120-140` |
+| ~~**N2**~~ | ~~A hired worker cannot see their own job~~ | **FIXED.** `getJobsVisibleTo` shows open work (`POSTED`, `QUOTING`), the viewer's own jobs, and jobs where `assignedProviderUid` = the viewer — but the **quote-acceptance path never wrote that column**. Accepting a quote prices the job, tells the worker "your quote has been accepted", and moves it to `WORKER_SELECTED`, which is in neither the open-work branch nor the assigned branch: the worker was hired and then could not open the job at all. `respondToQuote` now assigns `quote.workerId` — which **is** a Firebase UID (`submitQuote` sets it from `resolveAuthoritativeUid`, and the column foreign-keys to `user_profiles.id`) — in the **same transaction** as the pricing write, so a job can never be priced for a worker it does not record. `assignedProviderId` is deliberately left NULL: a catalogue id and a UID are different identity classes. The assignment only fills a NULL/blank/self value, so a stale quote cannot reassign a job already held by another worker. The other assignment path (`hireProviderForJob`) has **zero callers** and takes a catalogue id it cannot turn into a UID; it is dead code, not a live hole. *(Corrected 2026-11-24: this read "zero callers", which is no longer true — see the audit note at the end of this file. `hireProviderForJob` now has a caller at `SkillsExchangeViewModel.kt:1396`, and that caller passes a catalogue id, so the "cannot turn into a UID" half of the claim is the part that still matters.)* | `Daos.kt:assignAcceptedQuoteWorker`; `Repo:1502-1521`; `AcceptedQuoteAssignmentN2Test` (5 cases, in-memory Room); existing feed test `DoorstepPinAndScopeTest` |
+| ~~**N3**~~ | ~~Provider browse feed is permanently empty~~ | **FIXED.** Two always-false predicates: the rate band was `20.0..120.0` while every seeded rate is 148,000-333,000 UGX, and `provider.isActivated` gates the feed while **nothing in the app ever sets it**. There was also no UI calling `setRateRange`, so no user could widen the band. The band is now `0..10,000,000` and KYC approval (the real enforced trust signal) is the only remaining gate. Simulated against the 8 seeded providers: **0 of 8 visible before, 8 of 8 after.** | `SkillsExchangeViewModel.kt:60-72, 654-668`; seeded rates `Repository.kt:1844-1984` |
+| ~~**N4**~~ | ~~No live status value can enter the job state machine~~ | **FIXED.** Three vocabularies disagreed: creation writes `"Requested"`, `JobStatus` has `POSTED`, and `firestore.rules` speaks `REQUESTED`/`ACCEPTED_FUNDED`. `JobStatus.fromValue("Requested")` is null, so every transition failed closed. Worse, the defect was **structural too**: the board's five columns collapse a twelve-state machine, so its single `Requested -> Accepted` tap is *not an edge at all*. `POSTED -> ACCEPTED` does not exist; the real owner path is `POSTED -> QUOTING -> WORKER_SELECTED -> ACCEPTED`. And `IN_PROGRESS -> COMPLETED` is the **worker's** action (asserted by `JobStatusAuthorizationSecurityTest`), which the resident can never perform — the board offered it to the resident and then refused it. Fixed by `JobStatusVocabulary` (one tested normalisation boundary), the board walking **one legal edge per tap**, grouping columns by canonical status (rows stored as `POSTED` matched no column before), and translating to the rules vocabulary on sync. Each of the three taps verified legal **and** owner-authorised; states with no resident authority now show no button instead of a failing one. | `JobStatusVocabulary.kt`; `JobStatusVocabularyTest.kt`; `Repository.kt:2821-2845,2790`; `JobPipelineKanban.kt:477-500,530`; `FirebaseService.kt:901` |
+| ~~**N5**~~ | ~~`worker_kyc` create is unconstrained~~ | **FIXED and now executed.** The guard (`isKycClientSubmitted()`: field allowlist + `kycStatus != 'APPROVED'` + owner binding) had been *written* but never compiled, because `firestore.rules` did not parse — see "Root cause" below. With the file compiling, the rules suite runs and passes: run 46307247205, job 141485303857. | `firestore.rules:112-131`; `Firestore rules tests (emulator)` → **pass** |
+| ~~**N6**~~ | ~~An approved worker can never reach the dashboard~~ | **FIXED.** `isWorkerAuthorized` needs six facts; **two had no writer anywhere in the app**. `workerKycStatus` was only ever written as `UNVERIFIED`/`NOT_APPLIED`/`SUBMITTED` (`updateWorkerKycStatus` had zero callers), and **nothing set `isWorkerActivated` to true at all**. `trainingCompleted` was fine — `completeTraining` does set it. Both grants already existed server-side and were already written by the admin callables (`worker_kyc/{uid}.status` by `reviewWorkerApplication`, `providers/{uid}.isActivated` by `setWorkerActivationStatus`), but **no client code read either collection** — the app only ever read `users/{uid}`, which deliberately carries no worker privilege. So an admin-approved, activated worker was refused the dashboard on every device, permanently. The client now reads both documents during `restoreSession()` (`FirebaseService.fetchWorkerPrivileges`) and merges them into the worker's own row (`resolveWorkerPrivileges`). It is read-only, upgrade-only, and fail-closed: a missing document, missing field, unexpected type, offline or failed read leaves local state untouched, so a dropped connection can never revoke a grant the worker already held, and nothing is granted that the server did not say. No rules change — owners may already read `worker_kyc` and `providers`. | `FirebaseService.fetchWorkerPrivileges`; `Repo:520-525`; `VM:resolveWorkerPrivileges,459-473`; `WorkerPrivilegeGrantN6Test` (8 cases) |
+| ~~**N7**~~ | ~~Every job carries a stranger's MoMo number~~ | **FIXED.** `momoPhoneNumber` was the constant `"+256 772 198 420"` on every created job, and `EscrowAndProofSheet` pre-fills its **pay-from** field from `job.momoPhoneNumber` — so a resident tapping through the sheet was invited to pay *from a stranger's wallet*, and the number was written to Firestore on every job. Job creation now reads the owner's own profile number, and the four entity defaults no longer seed the constant (all four now default to `""`, i.e. "not set", never "wrong"). Because rows written earlier still carry it on devices and in Firestore, the value is **retired by identity** everywhere it is read: `ProfileValidators.effectivePaymentNumber` on the client (pre-fill, placeholder and supporting text all use it) and `RETIRED_PLACEHOLDER_MOMO_NUMBER` in `momoCollection.ts`, where a legacy job's stored placeholder is now ignored exactly like a missing number so the number the resident types is used instead. Previously a legacy job would have charged the stranger. Pinned by `LegacyPlaceholderMomoNumberTest` (6 cases) and a function test proven to fail without the fix. `paymentChannel = "MTN_MOMO"` stays hard-coded deliberately: MTN MoMo is the only channel the sheet offers. | `Repo:600-609,664`; `Entities.kt:160,281,524,543`; `ProfileValidators.kt`; `EscrowAndProofSheet.kt:98,996,1001`; `momoCollection.ts`; `LegacyPlaceholderMomoNumberTest` |
+| ~~**N8**~~ | ~~`job_quotes` update rule is a no-op~~ | **FIXED.** The branch read `affectedKeys().hasOnly([])`, which is true **only when no field changed at all** — so it allowed exactly the writes that do nothing and denied every real edit, the inverse of what its own comment claimed. It protected nothing. There is in fact **no client quote edit to allow**: nothing in the app or in `functions/` writes `job_quotes` (the client keeps quotes in Room; the resident's decision goes through the repository; a worker can only create or delete). `WITHDRAWN` exists in the status vocabulary but **no action produces it**, so permitting it would have been inventing a write path just to make an empty rule observable. The dead branch is removed (`allow update: if isAdmin()`), keeping the admin override that disputes and abuse reports genuinely use. Now pinned by six emulator tests in `rules-test/` — client cannot edit priced terms, cannot self-accept, a no-op is denied (the exact request the old rule allowed), the resident and a stranger cannot rewrite it, an admin can, and the worker can still delete their own quote with fresh auth. | `firestore.rules` job_quotes update; `rules-test/firestore.rules.test.mjs` (N8 block) |
+| **N9** | Deploy pipeline added, **has run and correctly refused**, but **needs one-time owner setup** | `.github/workflows/deploy.yml` now deploys `firestore:rules`, `firestore:indexes`, `storage` and `functions`, but only from `main`, only after re-running the rules suite, the storage structural check and the function tests **in the deploying job** (it does not trust an earlier green run), and it refuses any ref not reachable from `main`. **It cannot deploy until the `FIREBASE_SERVICE_ACCOUNT` repository secret exists** — a service account with Firebase Rules Admin, Cloud Functions Admin, Service Account User and Datastore Index Admin on `skills-exchange-f9189`. Until that secret is set the job fails loudly with an explicit error rather than passing silently, so the rules are still **not live**. **Proven on the real merge of #61** (run [46471764697](https://github.com/oloyaisaac/skills-exchange/actions/runs/46471764697)): the `Verify before deploying` job passed and the deploy job stopped at the credential check with a `::error::`, exactly as designed. That run also exposed **two defects in this workflow**, both now fixed: the job was missing `permissions: contents: write`, so its diagnostics push exited 128 (the same trap `ci.yml` documents), and the "nothing was deployed" report was itself a `failure()`, which fired the diagnostics step and buried the explanation under a git error. **Re-verified on the next merge** (run [46474589650](https://github.com/oloyaisaac/skills-exchange/actions/runs/46474589650), `5f39643`): the diagnostics step is now skipped and the run carries the readable annotation *"Deployment skipped: FIREBASE_SERVICE_ACCOUNT is not configured, so NOTHING was deployed."* The refusal path is therefore proven, not assumed. | `.github/workflows/deploy.yml`; setup list in its header comment |
+| ~~**N10**~~ | ~~Server SMS dispatch can never match a provider~~ | **FIXED.** Three defects, each independently fatal: the query filtered `.where("kycStatus","==","APPROVED")` on a field `syncProviderToFirestore` **never writes** (a missing-field equality returns zero documents silently, so it never errored — it just logged "dispatched to 0 workers" and exited 0); it then read `momoNumber`, **also never written**, so even a match had no number; and it rendered the amount as `$` on a UGX platform. The fix does **not** publish phone numbers into the catalogue — `firestore.rules` states the synced fields "contain no phone number, NIN or payout data", and a payout number is not consent to receive marketing SMS. Routing is now activation-gated (the admin-controlled field that *is* written) and addressed by a per-district **topic**, derived from the district when a row carries none, so it works for a catalogue synced before this fix. The escape hatch for deployments without topics is an explicit `dispatchPhone`, never `momoNumber`. Amounts render as `UGX 50,000`; the resident's street address is never included. A dispatch that reaches nobody now logs a warning instead of reporting success. | `functions/src/jobAlertDispatch.ts`; `index.ts` `onJobCreated`; `jobAlertDispatch.test.mjs` (17 cases) |
+| ~~**N11**~~ | ~~Offline queue `FAILED` actions are invisible~~ | **FIXED.** Retries are bounded and dead-letter a row as `FAILED` — but **no query could read that status**. `getPendingActions`, `getPendingActionsList` and `countPendingActions` all filter on `'PENDING'`, so a dead letter was write-only: the action was accepted, retried to exhaustion and abandoned, while the banner read "0 queued" and every screen showed nothing. Work was dropped silently, by construction. Added `getFailedActions`/`countFailedActions`/`discardFailedAction` (the delete is scoped `AND status = 'FAILED'`, so acknowledging a loss can never destroy work that might still succeed), extended `PendingDrainReport` with `failedTotal` — `abandoned` alone would be forgotten by the next empty drain — and surfaced it in `OfflineStatusBar`, which now states the loss ahead of the pending count instead of folding the two together. The copy says to redo the action rather than pointing at a review screen that does not exist. `didNothing` now counts failures as activity, so the one log line that records the loss cannot stay silent. | `Daos.kt:288-309`; `Repo:1586-1605,3230-3245`; `VM:failedActionCount, failedActions, discardFailedAction`; `OfflineBanner.kt`; `strings.xml` + `values-sw`; `DeadLetteredActionsN11Test` (7 cases) |
+| **N12** | No JDK / Android SDK in the dev environment | Every Android claim in every report is static analysis. Nothing Kotlin has been compiled or tested locally in this session. | `java: command not found`; `ANDROID_HOME` unset |
+| ~~**N13**~~ | ~~Root `google-services.json` breaks hygiene checks~~ | **FIXED at `fc78372`.** The tracked root copy (invalid: `mobilesdk_app_id` not hex, no `api_key`) and `gradle_output.txt` were removed and gitignored; the valid `app/google-services.json` is untouched. `Documentation checks` and `Supply chain` now **pass**. | `node scripts/check_repo_hygiene.mjs` → passed, 491 files |
+
+### What is genuinely blocked (cannot be finished here, for external reasons)
+
+| Task | Blocked by |
+|---|---|
+| 1, 2 (test verification) | No JDK in this environment |
+| 18 (payment E2E) | Needs an MTN MoMo sandbox credential |
+| 19 (Google sign-in) | Needs a device or emulator |
+| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 132 tests on every PR. |
+
+### To go to production, in order
+
+1. ~~**Fix N5**~~ — **done**, and now proven by an executing rules suite rather than by reading.
+2. ~~Fix N2~~ — **done**; assignment and pricing now commit together when a quote is accepted.
+3. ~~**Fix N3/N4**~~ — **done**; the feed shows 8 of 8 seeded providers and the board walks one
+   legal, owner-authorised edge per tap.
+4. **Deploy the rules (N9)** — a rules file that is never deployed protects nothing. This is now the
+   **only** item between this codebase and a defensible production posture: the rules compile and
+   pass their emulator suite, and `.github/workflows/deploy.yml` will ship them on the next `main`
+   push — the moment someone creates the `FIREBASE_SERVICE_ACCOUNT` secret. Until then nothing this
+   repo does reaches the live project.
+~~5. Remove the root `google-services.json` (N13)~~ — **done at `fc78372`**.
+
+---
+
+## CI status, measured (not assumed)
+
+**Current: all nine checks pass** on PR #61, run
+[46465281960](https://github.com/oloyaisaac/skills-exchange/actions/runs/46465281960) (CI) and
+[46465281678](https://github.com/oloyaisaac/skills-exchange/actions/runs/46465281678) (Android build).
+This covers N2/N6/N7/N8/N9. Note the `CI` workflow runs **only on `pull_request`**, so pushes alone
+never execute the rules emulator or the callable handler suites — the N8 rules change in particular
+is only verifiable through a PR.
+
+Earlier: PR #60 was green at `a92d596` — runs
+[46307247205](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247205) and
+[46307247269](https://github.com/oloyaisaac/skills-exchange/actions/runs/46307247269).
+
+The table below is kept as the record of **why** each check was red, because the causes were not
+obvious and three of them were repo defects, not flakiness. It was measured at `fc78372`.
+
+| Check | Result | Reading |
+|---|---|---|
+| Secret scan | **pass** | — |
+| Documentation checks | **pass** | Was red on every branch until `fc78372` registered `REMAINING_TASKS.md` in `docs/DOCUMENT_MAP.md`. |
+| Supply chain | **pass** | Was red on every branch until `fc78372` removed the invalid root `google-services.json`. |
+| Backend build and tests | **pass** | — |
+| Release build (R8 + shrink) | **pass** | Proves the unbalanced-brace fix; R8/shrink is clean. |
+| Compile and unit tests | 549/557 tests pass, 8 fail on **infrastructure** | Every failure is the identical `AssertionError: Failed to fetch maven artifact org.robolectric:android-all-instrumented:14-robolectric-10818077-i7` from `MavenArtifactFetcher.java:129`, i.e. a Maven Central download failure, not a code defect. The same commit passed this job on its push run, which is the proof it is transient. Mitigated in `android.yml` by caching the jar and pre-fetching it with retries. |
+| Firestore rules tests (emulator) | **fail**, now **pass** | Cause: `firestore.rules` did not compile (`const`, then `is array`), and the suite loads that file directly. Not diagnosable at the time because `rules.log` was written to `$RUNNER_TEMP` and never published — see the publishing bug below. |
+| Backend handler tests (Firestore emulator) | **fail**, now **pass** (42/42) | Cause: the same rules compile error — the emulator compiles the rules before serving any request, so all 42 tests died in setup, 0 pass. Reading it required fixing *three* diagnostics bugs first (below). |
+
+### Why these failures were undiagnosable for so long
+
+Three separate defects hid the above, all now fixed:
+
+1. **`ci.yml` had `permissions: contents: read`.** Both the handler job's existing publish step and
+   the new rules one push to the `ci-logs` branch, which is rejected under a read-only token —
+   `git push` exits **128**. `android.yml` has `contents: write`, which is exactly why only Android
+   diagnostics ever appeared. The two publishing jobs now grant `contents: write` themselves.
+2. **The publishers shared one `README.txt`.** Both emulator jobs fail in the same run, so whichever
+   ran last force-pushed over the other's log. Each writes its own `rules.README.txt` /
+   `handlers.README.txt` now.
+3. **The `ci-logs` branch itself is shared by every arena branch**, each force-pushing its own
+   diagnostics. A published log can be replaced by an unrelated branch's run within minutes, so a
+   log must be read promptly or it is gone.
+
+**Consequence for the verdict:** the two remaining red checks were both *emulator* suites, and
+neither had ever been shown to pass at any commit in this repository. Both now execute and pass
+(run 46307247205: `Firestore rules tests (emulator)` **pass**, `Backend handler tests` **pass**,
+42/42). Before that, "the rules enforce ownership" and "the handlers work" were **static claims,
+not proven ones** — and the reason they had never passed is the defect below.
+
+### Root cause found for BOTH emulator suites: `firestore.rules` does not compile
+
+Once the diagnostics were actually readable (`handlers.log`, run 46304976327), the failure was
+unambiguous:
+
+```
+3 INVALID_ARGUMENT: Error compiling rules:
+L114:9 Unexpected 'const'.
+L601:1 Unexpected '}'.
+```
+
+`firestore.rules` is not valid Rules syntax. Firestore rules functions allow **no local variables** —
+only a single `return` — and `isKycClientSubmitted()` declared two with `const` (L114–126). The
+emulator compiles the whole file before serving any request, so this one line made the file unusable
+for every client, and:
+
+- the **handler** suite died in setup on every test (0 pass / 42 fail);
+- the **rules** suite could not load its rules either (`rules-test/firestore.rules.test.mjs:65`
+  reads `firestore.rules` directly).
+
+The `L601:1 Unexpected '}'` is a **cascade** from the same parse error, not a second defect — the
+brace structure is correct (`service` → `match /databases` → `match /jobs` close at 599/600/601).
+A naive brace count balances at 86/86 either way, which is why this survived static review.
+
+**Fixed**, in two passes — the second found by CI, not by reading:
+
+1. Inline the two locals into the single `return` (preserving the field allowlist and
+   `kycStatus != 'APPROVED'`).
+2. `request.resource.data.photos is array` → `is list`. The `is` operator accepts only
+   `bool, bytes, constraint, duration, float, int, latlng, list, vector, set, number, map, string,
+   timestamp, path, map_diff`; `array` is a JavaScript name the Rules language does not have. The
+   emulator reported it as `L129:51 An unsupported type identifier was used with the 'is' operator`.
+   Because the file is compiled as a whole, fixing L114 merely uncovered L129.
+
+Two corrections to my own review are recorded here so they are not repeated:
+
+- A claim that `x in ['A','B']` (7 occurrences) is invalid was **withdrawn**. The official operator
+  table lists `a in b` as "Existence in list or map". Those lines are correct and were left alone.
+- `L601:1 Unexpected '}'` was a cascade from the L114 parse error, not a defect. Brace structure is
+  sound and a naive count balances either way.
+
+**What this changes about N5.** N5 was written up as "`worker_kyc` create is unconstrained … no field
+guard", i.e. a missing check. The truth is worse and simpler: the guard was written and **never
+executed**, because the file it lives in has never compiled. `kycStatus != 'APPROVED'` was dead
+source from the day it was written. Note also that a non-compiling rules file cannot be deployed —
+`firebase deploy` would reject it — so **N9's missing deploy pipeline masked this**: the rules were
+never shipped precisely because they could never have shipped.
+
+**Honest status:** the fix is a source-level, statically-justified change (`const` is invalid
+syntax), but it is **not yet proven by an executed rules run** — that awaits CI. Do not read this
+entry as "the rules now enforce ownership"; read it as "the file now has a chance of compiling".
+
+## Audit note, 2026-11-24 — dead functions that granted privileges or marked money sent
+
+The PAY-004 audit (a receipt was never uploaded, but the worker's chat was told the money had moved)
+turned up a second class of defect that no test could catch: **dead functions whose body performs an
+unauthorized privileged write.** Both of the ones below had zero callers, which is exactly why they
+survived — a function nothing calls raises no compile error, no test failure and no runtime warning, and
+the next feature that wanted to "just set" a value had a one-line path to doing it on the device.
+
+| Removed | Wrote | Why it mattered |
+|---|---|---|
+| `SkillsExchangeRepository.approveMaterialAdvance` | `jobs.materialAdvanceStatus = DISBURSED`, amount `materialsSubtotal * 0.5` computed **on the device** | Marked a 50% parts advance as paid without calling `createMoMoMaterialAdvance`. Amount and payee are server-derived (`R08-P2-03`); a client-computed amount is a client-chosen payout. |
+| `SkillsExchangeRepository.updateWorkerKycStatus` | `user_profiles.workerKycStatus` | A KYC approval is the trust signal that unlocks the worker dashboard. N6 makes it server-owned (`worker_kyc/{uid}.status`, written only by `reviewWorkerApplication`); a local writer is a self-approval one autocomplete away. |
+| `SkillsExchangeRepository.updateWorkerActivation` | `user_profiles.isWorkerActivated` | Same, for activation (`providers/{uid}.isActivated`, `setWorkerActivationStatus`). |
+| `SkillsExchangeRepository.updateTrainingStatus` | `user_profiles.trainingCompleted` | Same field set. (`completeTraining` keeps a legitimate write: the worker did complete their own training, and `activateWorker` additionally requires `workerKycStatus == "APPROVED"`, so it cannot be self-served.) |
+
+`firestore.rules` already denies client writes to all of these fields (`touchesPrivilegedUserFields`), so
+the rules were never the gap — the gap was Room, which the rules do not govern.
+
+Pinned by `NoLocalPrivilegeGrantTest` (source-level, 2 cases): it fails if a local writer of
+`workerKycStatus`/`isWorkerActivated`, or any of the four removed functions, is reintroduced.
+
+**Lesson for the tracker:** "zero callers" is not the same as "harmless". A dead writer of a privileged
+field should be deleted, not left in place because nothing calls it yet.
+
+## Audit note, 2026-11-24 (second pass) — 17 server modules can never run
+
+`scripts/check_orphaned_exports.mjs` checks a curated register of *helpers* that are exported, tested and
+never called. It cannot see a whole *module* in that position, because the register names functions, not
+files. Scanning imports directly found **17 modules under `functions/src/` that no other module imports**,
+so no callable, trigger or sweep can reach anything they export:
+
+```
+adminRoles.ts          commission.ts        consentLedger.ts     dataRights.ts
+disputeRetention.ts    disputeWorkflow.ts   enforcement.ts       incidentReporting.ts
+jobAgreement.ts        locationPrivacy.ts   matching/discovery.ts
+matching/eligibility.ts  reconciliation.ts  reviewModeration.ts  sensitiveAccess.ts
+workerDeductedQuote.ts cancellation.ts
+```
+
+There are no dynamic imports and no barrel file in `functions/src`, so this is a true reachability
+result, not a scanner artefact. Each module has a passing test file — which is exactly why the gap
+survived: `npm test` is green, the code is reviewed and tested, and none of it has ever executed in
+production.
+
+Most are PHASE 1–8 policy modules written against the brief and never given a callable surface. Three
+matter immediately and are tracked separately:
+
+| Module | Consequence of being unwired |
+|---|---|
+| `cancellation.ts` | There is **no server-side job cancellation**, and no cancellation cost is ever computed. The client's cancel writes to Room only (see below). |
+| `disputeWorkflow.ts` | No dispute state machine, response deadline or appeal step. `resolveDispute` is a single admin callable with its own inline logic. |
+| `jobAgreement.ts` | No agreement or amendment record, so a price change overwrites rather than amends. |
+
+**What was added:** `check_orphaned_exports.mjs` now also scans module reachability, so this class cannot
+grow silently. It is a blocking CI step, so CI is **red on these 17** until each is either wired or
+deleted. That is intentional: a green suite over unreachable code is the failure mode being fixed.
+
+**Client complement, fixed in the same pass:** the Cancel Job dialog told the resident *"The secured
+cancellation checks ownership and job state before anything changes"* while making no server call. It now
+states that cancelling closes the job on the device only, does not move money, and that an escrow payment
+needs an operator to review a refund. A resident who had paid into escrow and cancelled was previously
+told nothing at all about their money.
+
+## Audit note, 2026-11-24 (third pass) — the materials advance has no settlement path
+
+PAY-004 stopped the client from *fabricating* a disbursement. What remains is that nothing can produce a
+real one either. Traced end to end:
+
+| Stage | State |
+|---|---|
+| Resident approves | calls `createMoMoMaterialAdvance` — correct since PAY-004 |
+| Server records | writes `materialAdvances/{jobId}` with `status: "PENDING"`, then updates it back to `PENDING` with a `payoutRef` |
+| **Settlement** | **does not exist.** `materialAdvances` is written in exactly one place (`index.ts:4987`) and read in none. No callable, trigger or sweep moves a document out of `PENDING`. |
+| **Receipt capture** | **does not exist.** No server writer, no client upload UI, no storage rule for an advance receipt. |
+| Client display | `DISBURSED` is unreachable — no code path writes it, locally or server-side |
+
+So a `materialAdvances/{jobId}` document is permanently `PENDING`, and the `ADVANCE-{jobId}` payout that
+`initiatePayout` would create never runs in the first place: `requireOutboundPayoutsEnabled()` throws
+`failed-precondition` before it (`OUTBOUND_PAYOUTS_ENABLED = false`).
+
+**Copy corrected in this pass.** Four places told the worker a receipt upload was mandatory within 60
+minutes, or that one was "required", when no upload path exists:
+
+| Location | Was | Now |
+|---|---|---|
+| `EscrowAndProofSheet.kt:690` | "Receipt upload required in 60m" | "Awaiting the payout service." |
+| `index.ts` notification | "Please upload the hardware receipt within 60 minutes" | "has been initiated and is pending." |
+| `index.ts` callable response | "Upload the hardware receipt within 60 minutes to release the funds." | "is pending." |
+| `SkillsExchangeRepository.kt:1016` chat | "Mandatory receipt photo upload required within 60 mins." | no deadline claimed |
+| `FirebaseService.kt:2352` fallback | same 60-minute instruction | "is pending." |
+
+This is the same defect class as PAY-004 itself: the system told a worker to do something it had no way to
+accept, in a flow where they had just been told money was moving. A deadline on an impossible action is
+not neutral — it converts "nothing has happened yet" into "you are now late".
+
+**What is genuinely left for PAY-004:** a receipt-capture screen, a storage rule and writer for the
+receipt, and a settlement callable that moves `PENDING` to `DISBURSED` (or `FAILED`) from the provider's
+verdict. Only after those exist is `MaterialAdvanceResult.Disbursed` reachable, and only then should the
+sheet show it.
+
+## Audit note, 2026-11-24 (fifth pass) — the second registry: `prd.json`
+
+`TASKS.md` was not the only task list. `prd.json` holds **256 stories**: 157 DONE, 41 NOT_STARTED,
+26 IN_PROGRESS, 23 VERIFICATION_PENDING, 9 UNVERIFIED. The 41 NOT_STARTED split into 16 `INT-` rows
+(integration work) and 25 `GAP-` rows (product gaps).
+
+**Fourteen of the `INT-` rows and several `GAP-` rows are the same defect as the 17 orphaned modules:**
+the code exists, is tested, and nothing calls it. The story is marked NOT_STARTED because the *feature*
+is not reachable — which is a more accurate description than "not written", and a more expensive one,
+because the work looks finished in review.
+
+### The one that costs money today: GAP-026 / INT-006
+
+`commission.ts` exists to replace a hardcoded commission with an auditable, configurable policy. Its own
+header says why: *"`pricing.ts` hardcodes `PLATFORM_FEE_RATE = 0.1`, which is a business decision baked
+into a constant: changing it needs a code change, a review and a deploy, and nothing records which rate
+was in force when a given job was priced."*
+
+Measured state:
+
+| Fact | Evidence |
+|---|---|
+| The 10 % is still hardcoded, in **two** places | `pricing.ts:6` (`PLATFORM_FEE_RATE = 0.1`) and `pricing.ts:43`; `momoCollection.ts:247` recomputes the same formula independently |
+| The auditable replacement never runs | `commission.ts` is imported by **nothing** |
+| No job records which rate priced it | no `feePolicyVersion` / `pricingPolicyVersion` field on any job |
+| The two computations can drift | duplicated arithmetic, not a shared call |
+
+**Consequence:** a resident is charged 10 % today because a constant says so. Changing the rate requires a
+code change and a deploy, and an old job cannot be shown which policy priced it. That is exactly what
+GAP-026 asks for and exactly what is missing. This is the highest-value unfixed item the audit has found
+that does not require a device or a credential.
+
+### Other `GAP-` rows verified absent (not merely unwired)
+
+| Story | Check |
+|---|---|
+| GAP-007 a user can block another user | no block field on the profile schema, no block collection, no callable |
+| GAP-008 age confirmation at registration | no date-of-birth or age field anywhere in the schema |
+| GAP-011 payment receipts | `PAYMENT_RECEIPT` exists only as a **notification type**; there is no receipt document, no renderer, no download |
+| GAP-015 dispute appeals | implemented in `enforcement.ts` (appeals separated from decisions, one outcome per round) — and **orphaned**, so unreachable |
+| GAP-022 escrow legal characterisation | documented as a legal question, no code |
+| GAP-023 DPIA / data-collector registration | no artefact in the repository |
+
+### What this means for the "done" counts
+
+`TASKS.md` now reads 50 DONE of 73. That number counts *REM* remediation tasks, not product features. The
+`prd.json` story statuses are the better signal for "can a person do this in the app", and they read
+**157 of 256**. Both numbers are true; they measure different things, and the difference between them is
+almost entirely the orphaned-module problem.
+
+### The 41 NOT_STARTED stories, classified by measurement
+
+Not all of them are "unwritten". Measured one by one, they fall into three kinds — and the largest kind
+is the one that hides work, because the code exists:
+
+**Kind 1 — written, tested, unreachable (the orphaned modules).** The story is NOT_STARTED because the
+feature cannot be reached, not because it cannot be found. Each of these has a module with tests:
+
+| Story | Module | State |
+|---|---|---|
+| GAP-026 / INT-006 | `commission.ts` | resolveFeePolicy; live path still hardcodes 10 % |
+| INT-005 | `commission.ts` | pricing-policy version exists in the module; no job carries one |
+| INT-009 | `cancellation.ts` | policy + refund path exist; imported by nothing |
+| INT-011 | `dataRights.ts` | `LegalHold`, `RETAIN`/`LEGAL_HOLD`/`holdRef` implemented; orphaned |
+| INT-013 / GAP-006 | `enforcement.ts`, `adminRoles.ts` | role-based operator authority; both orphaned |
+| INT-014 | `incidentReporting.ts` | exists; not merged into the live reports path |
+| INT-010 | `consentLedger.ts` | versioned consent; orphaned |
+| INT-007 | `jobAgreement.ts` | versioned agreement; orphaned |
+| GAP-015 | `enforcement.ts` | appeals implemented (one outcome per round); unreachable |
+
+**Kind 2 — genuinely absent.** Grepped against the schema and the callables, not just the filename.
+INT-012 (the data correction right) belongs here too: `dataRights.ts` implements erasure and legal holds,
+but grepping it for correction returns only a comment about statutory periods — the right itself is
+unwritten. Also absent:
+blocking another user (GAP-007 — no field, no collection), age confirmation (GAP-008 — no DOB field),
+payment receipts (GAP-011 — `PAYMENT_RECEIPT` is only a notification type), DPIA (GAP-023), escrow legal
+characterisation (GAP-022), admin web dashboard (GAP-016), review moderation and responses (GAP-012/013/014),
+prohibited-services and licensing policy (GAP-009/010).
+
+**Kind 3 — not code at all.** GAP-001 (deploy), GAP-018 (release signing), GAP-019 (pilot on real devices),
+GAP-020 (screen-reader pass), GAP-021 (MoMo sandbox), GAP-022, GAP-024 (lawyer-reviewed terms). These
+cannot be closed by a commit; they need a person, a device, or a lawyer, and they are the reason the
+project stays `NOT READY FOR PRODUCTION`.
+
+**The pattern worth remembering:** every Kind-1 story reads as NOT_STARTED and every Kind-1 module reads as
+DONE-and-tested. Both are true, and the gap between them is where the unfinished work lives.
