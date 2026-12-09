@@ -799,6 +799,37 @@ Two guards were also wrong in opposite directions and both were caught by trying
 and `check_payout_enablement`'s refund detector did the same -- found only by flipping the switch on
 *correct* code and watching it complain. A guard that cries wolf on correct code gets switched off.
 
+### 2d. A guard I did not read, and eleven indexes that were never missing
+
+The most instructive mistake of this audit, recorded because the failure mode is a live risk for
+anyone continuing here.
+
+I decided eleven Firestore queries were missing composite indexes and added nine. Both halves were
+wrong. Firestore serves compound **equality** filters by merging single-field indexes — the docs list
+`where("state","==","CO").where("name","==","Denver")` under "Queries supported by single-field
+indexes" and state that "`in` and `==` clauses use the same index". Every case I flagged was
+equality-and-`in` with no `orderBy` and no range.
+
+The damage would have been real and invisible: Firestore **refuses** an unnecessary composite with
+HTTP 400 and aborts the whole `firebase deploy`. Nine bogus indexes would have broken every deploy,
+while the CI check I wrote to justify them kept passing — because it measured my wrong belief instead
+of the rule.
+
+And `scripts/check_firestore_indexes.mjs` already existed: 439 lines, a selftest, wired into CI, and
+it reported "12 queries need a composite index, all covered; 12 declared, all needed" **before** I
+touched anything. It even encoded the rejection direction I had not thought about. I overwrote it
+without running it, which is how a 439-line guard with two halves became a 171-line guard with one.
+
+The lesson is not "be more careful". It is that a repository dense with guards makes it easy to assume
+a missing guard is a missing check, when the check may exist and may already be right. Read the guard
+that covers the file you are about to change — and run it against your hypothesis before writing code
+that assumes the hypothesis is true.
+
+Everything above is reverted; the tree is byte-identical to the commit before the mistake. The one
+real residue is a harmless imprecision: the guard reads `in` as an equality. For every shape this
+repository uses that resolves correctly, and no query here combines two `in` filters, so it is
+documented and left alone rather than "fixed" by editing the part that was right.
+
 ### 3. The honest summary
 
 The code side is in better shape than the numbers suggest and the product side is in worse shape than
