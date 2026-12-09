@@ -5102,6 +5102,32 @@ export const reportIncident = functions.runWith(callable()).https.onCall(async (
       ...record,
       sourceIncidentId: incidentId,
     });
+
+    // The record alone freezes NOTHING. `enforcement.isRestrictedAt` reads a list of records, and the
+    // only caller that ever asked it was a helper in `incidentReporting` -- which itself had no
+    // caller. Meanwhile the dispatcher builds candidates from `providers/{uid}` and honours
+    // `isActivated`, and the `suspended` flag `eligibility.exclusionReason` checks is a field NOTHING
+    // in this codebase writes. So a safety freeze would have been a document in a collection no code
+    // reads, and the paged safety officer would have been the only thing that happened.
+    //
+    // The freeze is therefore written where the dispatcher actually looks. It is deliberately the
+    // SAME field `setWorkerActivationStatus` writes, so there is one notion of "cannot accept work"
+    // rather than two that can disagree -- the failure mode `incidentReporting.isFrozenForSafety`
+    // warns about in its own comment.
+    //
+    // Only for accounts that HAVE a provider profile: a resident has no bidding access to revoke, and
+    // creating a provider document for them would invent a worker record out of a safety report.
+    const providerRef = db.collection("providers").doc(report.subjectUid);
+    const providerDoc = await providerRef.get();
+    if (providerDoc.exists && providerDoc.get("isActivated") === true) {
+      await providerRef.update({
+        isActivated: false,
+        // Recorded so an appeal answers "why can this person not work?" from the document itself,
+        // rather than requiring a join across two collections during an appeal.
+        suspendedByIncident: incidentId,
+        suspendedAt: now,
+      });
+    }
   }
 
   await db.collection("safety_incidents").doc(incidentId).set(

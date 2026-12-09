@@ -47,7 +47,7 @@ const report = (callerUid, data) =>
   });
 
 async function reset(db) {
-  for (const name of ["safety_incidents", "enforcement_records", "sms_admin_alerts"]) {
+  for (const name of ["safety_incidents", "enforcement_records", "sms_admin_alerts", "providers"]) {
     const snap = await db.collection(name).get().catch(() => ({ docs: [] }));
     await Promise.all(snap.docs.map((doc) => doc.ref.delete()));
   }
@@ -149,6 +149,51 @@ test("a HIGH report freezes the named account with the capability list from enfo
   // And the report records the freeze it caused.
   const doc = (await db.collection("safety_incidents").doc(result.incidentId).get()).data();
   assert.equal(doc.enforcementRef, record.enforcementRef);
+});
+
+test("a HIGH report actually stops the worker accepting work, not just records a freeze", async () => {
+  // The record alone freezes nothing. `eligibility.exclusionReason` checks `providers/{uid}.suspended`,
+  // a field NOTHING in this codebase writes, and the dispatcher's real gate is `isActivated`. So the
+  // freeze has to land on the field the dispatcher honours, or the whole mechanism is a document in a
+  // collection nobody reads.
+  const db = admin.firestore();
+  await reset(db);
+  await db.collection("providers").doc(SUBJECT).set({
+    userId: SUBJECT,
+    isActivated: true,
+    category: "plumbing",
+  });
+
+  await report(REPORTER, {
+    type: "assault_or_threat",
+    severity: "HIGH",
+    narrative,
+    subjectUid: SUBJECT,
+  });
+
+  const provider = (await db.collection("providers").doc(SUBJECT).get()).data();
+  assert.equal(provider.isActivated, false, "a frozen worker must lose the flag the dispatcher reads");
+  assert.ok(provider.suspendedByIncident, "the provider record must say which incident froze it");
+});
+
+test("a HIGH report does not invent a provider record for a resident", async () => {
+  // A resident has no bidding access to revoke. Creating a provider document for them would turn a
+  // safety report into a worker profile.
+  const db = admin.firestore();
+  await reset(db);
+
+  await report(REPORTER, {
+    type: "harassment",
+    severity: "HIGH",
+    narrative,
+    subjectUid: SUBJECT,
+  });
+
+  const provider = await db.collection("providers").doc(SUBJECT).get();
+  assert.equal(provider.exists, false, "a report must not create a provider document");
+  // The enforcement record is still written: the freeze is recorded even when there is nothing to
+  // suspend, so a later activation can be checked against it.
+  assert.equal((await db.collection("enforcement_records").get()).size, 1);
 });
 
 test("a CRITICAL report also pages the safety officer", async () => {
