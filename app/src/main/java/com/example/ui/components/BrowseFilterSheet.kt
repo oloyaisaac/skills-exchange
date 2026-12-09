@@ -37,7 +37,6 @@ import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate900
 import com.example.util.CurrencyRegion
-import com.example.util.CurrencyUtils
 
 /**
  * REG-007: the browse filter sheet.
@@ -120,7 +119,7 @@ fun BrowseFilterSheet(
                             // number on this slider is the number on the provider cards it filters.
                             stringResource(
                                 R.string.filter_rate_label,
-                                CurrencyUtils.format(draftMax, activeRegion)
+                                CurrencyRegion.format(draftMax, activeRegion)
                             )
                         },
                         fontSize = 14.sp,
@@ -179,5 +178,12 @@ fun BrowseFilterSheet(
  */
 private const val RATE_CEILING_UGX = 10_000_000.0
 
-/** The slider step. 10,000 UGX is smaller than any seeded hourly rate gap. */
-private const val RATE_STEP_UGX = 10_000.0
+/**
+ * The slider step: 50,000 UGX, giving 199 discrete positions across the band.
+ *
+ * 10,000 was the first value and it is wrong for a thumb: 999 steps means a one-pixel drag jumps
+ * several thousand shillings and the number under the thumb is unreadable while moving. 50,000 is
+ * coarser than the gap between any two seeded rates, so it cannot exclude a provider a finer step
+ * would have admitted, while landing on figures a person says out loud.
+ */
+private const val RATE_STEP_UGX = 50_000.0

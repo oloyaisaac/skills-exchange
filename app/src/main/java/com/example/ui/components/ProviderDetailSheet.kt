@@ -676,7 +676,7 @@ private fun ReviewRow(review: com.example.data.db.RatingEntity, onReport: () -> 
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, Slate200),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {

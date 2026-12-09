@@ -710,11 +710,11 @@ fun MainScreen(
                 viewModel.reportReviewForModeration(reviewId, reason)
             },
             reviewReportMessage = when (val rr = reviewReportState) {
-                is ReviewReportUiState.Filed -> rr.message
-                is ReviewReportUiState.Failed -> rr.message
+                is com.example.ui.viewmodel.ReviewReportUiState.Filed -> rr.message
+                is com.example.ui.viewmodel.ReviewReportUiState.Failed -> rr.message
                 else -> null
             },
-            reviewReportIsError = reviewReportState is ReviewReportUiState.Failed,
+            reviewReportIsError = reviewReportState is com.example.ui.viewmodel.ReviewReportUiState.Failed,
             onDismissReviewReport = { viewModel.resetReviewReportState() },
             districtJobStats = districtJobStats,
             onEndorseSkill = { skill -> viewModel.endorseSkill(selectedProvider!!.id, skill) },
