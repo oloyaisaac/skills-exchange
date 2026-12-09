@@ -233,6 +233,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     // Africa's Talking OTP authentication state
     private val africaService = AfricaTalkingService()
     var africaStoredRequestId: String? = null
+    private var phoneNumberFromUi by mutableStateOf("")
 
     val selectedProvider = MutableStateFlow<ServiceProviderEntity?>(null)
     val selectedJob = MutableStateFlow<JobPostEntity?>(null)
