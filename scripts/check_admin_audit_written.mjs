@@ -50,10 +50,27 @@ const KNOWN_UNAUDITED = [
   "recordReconciliationEvidenceFingerprint",
 ];
 
-/** Admin-gated callables that only READ. Listed so the set is closed and reviewed. */
+/**
+ * Admin-gated callables that DISCLOSE another person's private data and must therefore record the
+ * READ itself.
+ *
+ * This category exists because the exemption below was wrong in a way nobody could see: a read-only
+ * callable "changes nothing, so there is nothing to attribute" is true of a COUNT and false of
+ * KYC documents, private messages, dispute statements and payment records. `getDisputesQueue` returned
+ * all of those to any holder of the `admin` claim with no purpose recorded and no trail, while every
+ * admin mutation wrote `admin_audit` -- so the most sensitive operation in the product was the one
+ * with no log, and this guard's READ_ONLY list is what certified it as fine.
+ *
+ * A name here must call the sensitive-read recorder. A new admin callable that returns other people's
+ * records fails the build until its author decides which of the three categories it belongs to.
+ */
+const MUST_AUDIT_READ = [
+  "getDisputesQueue",
+];
+
+/** Admin-gated callables that only READ, and disclose nothing private. Listed so the set is closed. */
 const READ_ONLY = [
   "getPendingVerificationQueue",
-  "getDisputesQueue",
   "getSosQueue",
   // Reads one incident's dispatch status for the SOS console; writes nothing.
   "getSosDispatchStatus",
@@ -132,10 +149,11 @@ for (const match of index.matchAll(/export const (\w+)\s*=[\s\S]*?https\.onCall\
 }
 
 for (const name of gated) {
-  if (!MUST_AUDIT.includes(name) && !READ_ONLY.includes(name) && !KNOWN_UNAUDITED.includes(name)) {
+  if (!MUST_AUDIT.includes(name) && !MUST_AUDIT_READ.includes(name) && !READ_ONLY.includes(name) && !KNOWN_UNAUDITED.includes(name)) {
     errors.push(
       `${name} is admin-gated but unclassified. Add it to MUST_AUDIT (if it changes anything) or ` +
-        `READ_ONLY, so its attribution is a decision rather than an omission.`
+        `READ_ONLY, or MUST_AUDIT_READ (if it discloses private data), so its attribution is a decision ` +
+        `rather than an omission.`
     );
   }
 }
@@ -151,6 +169,25 @@ for (const name of MUST_AUDIT) {
     errors.push(
       `\`${name}\` does not call \`recordAdminDecision(...)\`. An operator's decision would leave no ` +
         `trace of who made it or why.`
+    );
+  }
+}
+
+// Each disclosing callable must actually record the read, on both the grant and the refusal path.
+for (const name of MUST_AUDIT_READ) {
+  const body = callableBody(index, name);
+  if (!body) {
+    errors.push(`could not locate the disclosing callable \`${name}\` -- the guard would pass vacuously`);
+    continue;
+  }
+  if (!/\brecordSensitiveRead\(/.test(body)) {
+    errors.push(`\`${name}\` discloses private data but does not call recordSensitiveRead.`);
+    continue;
+  }
+  const calls = (body.match(/\brecordSensitiveRead\(/g) || []).length;
+  if (calls < 2) {
+    errors.push(
+      `\`${name}\` records ${calls} sensitive read(s). A refusal is as important as a grant: record both.`,
     );
   }
 }
@@ -266,5 +303,5 @@ if (errors.length) {
 
 console.log(
   `check_admin_audit_written: OK (${MUST_AUDIT.length} mutating admin callable(s) write an audit ` +
-    `record; ${READ_ONLY.length} read-only callable(s) classified; ${gated.size} admin-gated total)`
+    `record; ${MUST_AUDIT_READ.length} disclosing callable(s) that record their reads; ${READ_ONLY.length} read-only callable(s) classified; ${gated.size} admin-gated total)`
 );
