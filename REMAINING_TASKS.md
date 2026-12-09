@@ -446,7 +446,7 @@ Measured state:
 | Fact | Evidence |
 |---|---|
 | The 10 % is still hardcoded, in **two** places | `pricing.ts:6` (`PLATFORM_FEE_RATE = 0.1`) and `pricing.ts:43`; `momoCollection.ts:247` recomputes the same formula independently |
-| The auditable replacement never runs | `commission.ts` is imported by **nothing** |
+| The auditable replacement never runs | `commission.ts` is imported by **nothing** (still true; it delegates its rounding to `platformFee.ts`, so the arithmetic is shared, but nothing calls `resolveFeePolicy`) |
 | No job records which rate priced it | no `feePolicyVersion` / `pricingPolicyVersion` field on any job |
 | The two computations can drift | duplicated arithmetic, not a shared call |
 
@@ -455,6 +455,26 @@ code change and a deploy, and an old job cannot be shown which policy priced it.
 GAP-026 asks for and exactly what is missing. This is the highest-value unfixed item the audit has found
 that does not require a device or a credential.
 
+### Orphan modules: 7 left, and what blocks each one
+
+The count was **17** on 2026-11-24; a corrected reachability scan (the resolver had been unable to map
+`.js` specifiers to their `.ts` sources, so it resolved nothing) and this session's wiring brought it to
+**7**. What remains is not "nobody got round to it" -- each one needs a decision that is not a
+developer's to make:
+
+| Module | Why it is still unwired |
+|---|---|
+| `commission.ts` | Needs a real `feePolicyVersion` stamped on every job and an owner decision on the rate. `resolveFeePolicy` is pure and tested; without a version on the document there is nothing to resolve against, and inventing one would silently re-price live jobs. |
+| `workerDeductedQuote.ts` | Encodes the **worker-deducted** fee model. The live model is customer-surcharge (`grandTotal` = what the resident pays, `laborTotal` = what the worker is owed). Which one ships is a business decision, and wiring the wrong one changes who pays the fee. |
+| `reconciliation.ts` | `PayoutView`-based payout reconciliation. Needs the provider's settlement feed to reconcile against; wiring it without one would produce a report that always balances because it has nothing to compare. |
+| `dataRights.ts` | DSAR (data-subject access) fulfilment: export and erasure. `RETENTION_CATALOGUE` states in its own header that the `statutory: true` periods are **placeholders requiring a Ugandan legal review**, not asserted as correct. Wiring `planDeletion` against them would purge real identity documents and payment records on unverified periods. `deleteMyAccount` currently deletes with no retention check at all, so the gap is real -- but the fix is a legal decision before it is a call site. |
+| `consentLedger.ts` | Consent versioning and re-consent. Needs the actual consent text and its versions from the business, and a decision on what happens to an account that declines a re-consent. |
+| `locationPrivacy.ts` | Rounding/cell coarsening for stored coordinates. Changing it retroactively would alter every stored location; it needs a migration decision, not just a call site. |
+| `jobAgreement.ts` | The 17-item §11 agreement with content hashing. Its money model (`servicePrice + materials + additionalCharges`) is a **third** shape alongside `grandTotal`/`laborTotal`; wiring it as an authority requires reconciling those, and wiring it as a record-only side document would produce an agreement nobody enforces. |
+
+Each is a product/business decision dressed as a coding task. Recording them here as decisions rather
+than as unfinished code is the honest state.
+
 ### Other `GAP-` rows verified absent (not merely unwired)
 
 | Story | Check |
@@ -462,7 +482,7 @@ that does not require a device or a credential.
 | GAP-007 a user can block another user | no block field on the profile schema, no block collection, no callable |
 | GAP-008 age confirmation at registration | no date-of-birth or age field anywhere in the schema |
 | GAP-011 payment receipts | `PAYMENT_RECEIPT` exists only as a **notification type**; there is no receipt document, no renderer, no download |
-| GAP-015 dispute appeals | implemented in `enforcement.ts` (appeals separated from decisions, one outcome per round) — and **orphaned**, so unreachable |
+| GAP-015 dispute appeals | the appeal lifecycle exists in `enforcement.ts` and is now reachable, because `reportIncident` writes the enforcement records and freezes an account. The `submitAppeal`/`decideAppeal` half still has no callable: an enforcement record is appealable but nothing yet accepts the appeal |
 | GAP-022 escrow legal characterisation | documented as a legal question, no code |
 | GAP-023 DPIA / data-collector registration | no artefact in the repository |
 
