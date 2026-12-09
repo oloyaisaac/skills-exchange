@@ -562,6 +562,21 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // PHASE 2 / §8: the hash-chained record of administrators reading other people's private data.
+    //
+    // Same trust boundary as `/admin_audit`: the Admin SDK writes it (bypassing these rules), an
+    // administrator may read it, and NO client may write it -- including an administrator, because a
+    // client that could append could also fabricate a read that never happened, or start a fresh chain
+    // after deleting an inconvenient one.
+    //
+    // Stated rather than implied: Firestore rules cannot make a field immutable, so "append-only" is a
+    // property of the writing function, not of this rule. What the rule guarantees is that no client
+    // and no compromised app can write here at all.
+    match /sensitive_access_ledger/{ledgerId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     // GAP-005: a durable marker for an administrative decision whose mandatory audit record could not
     // be written. It exists so reconciliation does not depend on someone reading Cloud Logging.
     //

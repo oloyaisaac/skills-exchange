@@ -133,6 +133,7 @@ import {
   buildGuarantorNinUpdate,
   GUARANTOR_REVIEWABLE_STATUSES
 } from "./guarantorReview";
+import { appendAudit, type AuditEntry } from "./sensitiveAccess";
 import {
   loadMomoConfig,
   initiateCollection,
@@ -2823,6 +2824,81 @@ export const onSosIncidentCreated = functions.runWith({
   });
 
 /**
+ * PHASE 2 / §8: record one read of another person's private data.
+ *
+ * `sensitiveAccess.ts` implements a hash-chained trail -- each entry's hash covers its content plus the
+ * previous entry's hash -- so editing or deleting a line in the middle breaks `verifyChain` from that
+ * point on. This writes through that implementation rather than inventing a second format, so an
+ * existing or future `verifyChain` reader can verify what this writes.
+ *
+ * Scope, stated because the alternative is a false impression: this records the DISCLOSURE, not an
+ * authorization decision. The live admin gate is the single `admin` claim; `adminRoles`' per-role
+ * capabilities need a role model that does not exist on the callable path yet. A purpose reference is
+ * required, which is the part of that model which needs no migration.
+ *
+ * Best-effort on the write, deliberate on the consequence: a failed audit write is logged as an
+ * `AUDIT_WRITE_FAILED` line and never turns a granted read into an exception, because failing the read
+ * would not restore the confidentiality that was already lost -- but the trail gap is never silent.
+ */
+async function recordSensitiveRead(input: {
+  actorUid: string;
+  outcome: "GRANTED" | "DENIED";
+  purposeRef: string;
+  denialReason?: string;
+  resultCount: number;
+}): Promise<void> {
+  const now = Date.now();
+  try {
+    if (typeof input.actorUid !== "string" || input.actorUid.trim() === "") {
+      throw new Error("a sensitive read must name the actor");
+    }
+    // The chain is per-actor-day: a fixed prefix plus the day, so each document stays a small,
+    // independently verifiable chain and a reader does not have to load the whole history at once.
+    const day = new Date(now).toISOString().slice(0, 10);
+    const ledgerId = `${input.actorUid}_${day}`;
+    const ledgerRef = db.collection("sensitive_access_ledger").doc(ledgerId);
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ledgerRef);
+      const existing = (snap.exists ? (snap.get("entries") as AuditEntry[] | undefined) : undefined) ?? [];
+      const ledger = appendAudit(existing, {
+        actorUid: input.actorUid,
+        action: "READ_SENSITIVE_RECORD",
+        recordType: "dispute_evidence",
+        subjectUid: "", // the queue discloses a set, not one subject
+        // The ledger refuses a blank purpose outright, which is right for a grant and impossible for a
+        // denial -- the whole point of a refused read is that no purpose was given. `sensitiveAccess`
+        // already has a convention for this ("(none supplied)"), and the denial reason carries the
+        // actual refusal; matching the module beats inventing a second spelling of "no purpose".
+        purposeRef: input.purposeRef.trim() || "(none supplied)",
+        outcome: input.outcome,
+        ...(input.denialReason ? { denialReason: input.denialReason } : {}),
+        at: now,
+      });
+      const head = ledger[ledger.length - 1];
+      tx.set(
+        ledgerRef,
+        {
+          actorUid: input.actorUid,
+          day,
+          entries: ledger,
+          headHash: head.hash,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    });
+  } catch (error) {
+    console.error("AUDIT_WRITE_FAILED sensitive read", {
+      actorUid: input.actorUid,
+      outcome: input.outcome,
+      purposeRef: input.purposeRef,
+      resultCount: input.resultCount,
+      error: scrubForLog((error as Error).message),
+    });
+  }
+}
+
+/**
  * ADMIN-001: Helper to verify caller has admin custom claim.
  *
  * ADMIN-005: the one implementation of this decision now lives in
@@ -4033,6 +4109,38 @@ export const getDisputesQueue = functions.runWith(callable()).https.onCall(async
     );
   }
 
+  // PHASE 2 / §8: reading other people's dispute evidence is a SENSITIVE READ, and it is now recorded.
+  //
+  // What this callable did: returned every dispute -- both parties' statements, evidence references and
+  // payment records -- to any administrator, with no purpose recorded and no trail at all. Every admin
+  // MUTATION wrote `admin_audit`; the most sensitive READ in the product wrote nothing, because
+  // `check_admin_audit_written.mjs` exempts read-only callables. `sensitiveAccess.ts` had a
+  // hash-chained, tamper-evident implementation of exactly this and was imported by nothing.
+  //
+  // What this does NOT do, and must not be read as doing: it does not enforce per-role capabilities.
+  // `adminRoles.canAccessEvidence` needs an `AdminActor` with roles, and the live gate is the single
+  // `admin` claim with no role list behind it -- wiring roles is a separate change with its own
+  // migration, and pretending otherwise here would have meant passing a fabricated actor. So this
+  // adds the two things that need no new model: a purpose reference (`NO_PURPOSE` is refused, so
+  // "just browsing" leaves a mark) and an audit line for both the grant and the refusal.
+  const purposeRef = typeof data?.purposeRef === "string" ? data.purposeRef.trim() : "";
+  const actorUid = context.auth?.uid ?? "";
+  if (purposeRef.length === 0) {
+    // A refusal is recorded too: a pattern of refusals is what an insider-threat review looks for, and
+    // an unlogged refusal is the same blind spot as an unlogged read. Recording is best-effort -- a
+    // failed audit write must not turn a clear refusal into a confusing error -- but it is logged.
+    await recordSensitiveRead({
+      actorUid,
+      outcome: "DENIED",
+      denialReason: "NO_PURPOSE",
+      purposeRef: "",
+      resultCount: 0,
+    });
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "A purpose reference is required to open the disputes queue. It is written to the audit trail."
+    );
+  }
   const { status } = data;
   let query = db.collection("disputes").orderBy("createdAt", "desc");
 
@@ -4045,6 +4153,16 @@ export const getDisputesQueue = functions.runWith(callable()).https.onCall(async
     id: doc.id,
     ...doc.data()
   }));
+
+  // The record says how much was disclosed, not just that a read happened: "read 50 disputes" and
+  // "read 1" are different events to a reviewer, and the count is the only part of the content that
+  // belongs in a trail.
+  await recordSensitiveRead({
+    actorUid,
+    outcome: "GRANTED",
+    purposeRef,
+    resultCount: disputes.length,
+  });
 
   return { success: true, disputes };
 });

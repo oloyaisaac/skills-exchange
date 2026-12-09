@@ -390,7 +390,9 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // sits above every audited call site). Equal delta on all five, so no audited call site was added,
   // removed or reordered; and each was walked with `enclosingTry` and still returned null, which is the
   // property this test exists to prove.
-  // Re-verified after REM-032's sweep gained pagination (+36, uniform on all five). The first version
+  // Re-verified after the disputes queue gained a sensitive-read audit (+72, uniform on all five: the
+  // `recordSensitiveRead` helper, which sits above the first audited call site, and no call site moved).
+  // Re-verified before that after REM-032's sweep gained pagination (+36, uniform on all five). The first version
   // of that sweep used a single `.limit(500)`, which silently ignored every funded job past the limit
   // in an unspecified order; the fix walks a `__name__` cursor and reports truncation. All of it sits
   // above the first audited call site, which is why the deltas are equal and no call site moved.
@@ -401,7 +403,7 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // `sms_admin_alerts` and never records an admin decision, so it has no audited call site of its own.
   assert.deepEqual(
     callLines.map((entry) => entry.number),
-    [3086, 3293, 3435, 3864, 3922],
+    [3162, 3369, 3511, 3940, 3998],
     "the audited call sites moved: re-verify each new one still propagates rather than assuming"
   );
 
