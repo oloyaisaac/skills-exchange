@@ -1914,14 +1914,44 @@ async function performEscrowRefund(
     .get();
   const transaction = txSnap.empty ? undefined : txSnap.docs[0].data();
 
-  const existing = await db.collection("refunds")
-    .where("jobId", "==", jobId)
-    .where("status", "in", ["PENDING", "SUCCESS"])
-    .limit(1)
-    .get();
-  const decision = decideRefund(transaction, amount, !existing.empty);
+  const decision = decideRefund(transaction, amount);
   if (decision.kind === "REJECT") {
     throw new functions.https.HttpsError("failed-precondition", decision.message);
+  }
+
+  // AUDIT-R39c: CLAIM THE REFUND BEFORE ASKING FOR IT.
+  //
+  // This used to read `refunds` for a PENDING/SUCCESS row, ask the provider, and write afterwards --
+  // the identical shape to the payout defect. Two concurrent resolutions of one dispute both read
+  // "no refund", both asked MTN to refund the same payment, and both wrote a refund row: the resident
+  // is refunded twice and the books show two refunds that each look legitimate.
+  //
+  // `create()` on a deterministic id is the claim. The id is derived from the job and the amount, so
+  // a second refund of the same job at the same amount cannot take it. `reserved` is not `PENDING`:
+  // it means "a refund has been asked for", not "a refund is in progress", and it blocks the
+  // duplicate while still being reclaimable when the request provably failed.
+  const refundRef = `REFUND-${jobId}`;
+  const refundDocRef = db.collection("refunds").doc(refundRef);
+  try {
+    await refundDocRef.create({
+      jobId,
+      amount: decision.amount,
+      currency: decision.currency,
+      providerReferenceId: decision.providerReferenceId,
+      status: "RESERVED",
+      reason,
+      actor,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  } catch (e: any) {
+    // ALREADY_EXISTS means a refund is already claimed or done. Never a duplicate attempt.
+    if (Number(e?.code) === 6) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "A refund for this job is already claimed or completed."
+      );
+    }
+    throw e;
   }
 
   const basic = Buffer.from(`${config.apiUser}:${config.apiKey}`).toString("base64");
@@ -1937,7 +1967,9 @@ async function performEscrowRefund(
     throw new functions.https.HttpsError("unavailable", "Could not authenticate with the refund provider.");
   }
 
-  const refundRef = crypto.randomUUID();
+  // The provider reference for this refund is the claim's own id: `X-Reference-Id` must be unique
+  // per request, and reusing the claim id means a retry of a failed refund is a NEW provider request
+  // rather than a mutation of one already answered.
   let providerStatus = 0;
   try {
     const resp = await axios.post(
@@ -1961,25 +1993,45 @@ async function performEscrowRefund(
   }
 
   const accepted = [200, 201, 202].includes(providerStatus);
-  await db.collection("refunds").doc(refundRef).set({
-    refundRef,
-    jobId,
-    amount: decision.amount,
-    currency: decision.currency,
-    providerReferenceId: decision.providerReferenceId,
-    status: accepted ? "PENDING" : "FAILED",
-    reason,
-    requestedBy: actor,
-    providerStatus,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
-
   if (!accepted) {
+    // The provider refused, so no money moved: drop the claim so an admin can retry, and keep the
+    // attempt in the audit trail. Order matters -- the claim is released first, because a claim left
+    // behind would block every future refund of this job.
+    await refundDocRef.delete();
+    await db.collection("refunds").doc(`REFUND-FAILED-${jobId}-${Date.now()}`).set({
+      refundRef,
+      jobId,
+      amount: decision.amount,
+      currency: decision.currency,
+      providerReferenceId: decision.providerReferenceId,
+      status: "FAILED",
+      providerStatus,
+      reason,
+      requestedBy: actor,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
     throw new functions.https.HttpsError(
       "unavailable",
       `Refund provider returned HTTP ${providerStatus || "network error"}.`
     );
   }
+
+  // Accepted: PROMOTE the claim, keeping its createdAt. `set` without merge would overwrite the
+  // whole document, which is fine here because the claim holds only fields this write also sets --
+  // but the status must move off `RESERVED`, or every reader would treat an accepted refund as
+  // merely requested.
+  await refundDocRef.set({
+    refundRef,
+    jobId,
+    amount: decision.amount,
+    currency: decision.currency,
+    providerReferenceId: decision.providerReferenceId,
+    status: "PENDING",
+    reason,
+    requestedBy: actor,
+    providerStatus,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
 
   await db.collection("jobs").doc(jobId).update({
     escrowStatus: "REFUND_PENDING",

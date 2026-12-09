@@ -35,6 +35,27 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export const FLAG = "OUTBOUND_PAYOUTS_ENABLED";
+/**
+ * AUDIT-R39c: the refund switch is the same class and had NO guard at all.
+ *
+ * `REFUNDS_ENABLED` gates `performEscrowRefund`, which used to read `refunds`, ask MTN to refund,
+ * and write afterwards -- the identical check-then-act shape. The guard checked only the payout flag,
+ * so that path could have been enabled unexamined. It is claimed with `create()` now, and this
+ * function asserts the claim precedes the provider call in the same file.
+ */
+export const REFUND_FLAG = "REFUNDS_ENABLED";
+
+/** Does the refund claim precede the provider call? Same reasoning as the payout check. */
+export function refundsReserveBeforeProvider(indexSource) {
+  const providerAt = indexSource.indexOf("/refund`");
+  // If the provider call is not where we think it is, the refund path has been rewritten and this
+  // assertion is no longer measuring it. Returning true there (the first version did) makes the
+  // guard pass on ANY file that does not contain the string -- including one where someone deleted
+  // the claim. Refuse instead: a guard that cannot find its subject must say so.
+  if (providerAt < 0) return false;
+  const before = indexSource.slice(0, providerAt);
+  return /\.create\(\s*\{/.test(before) && /REFUND-\$\{jobId\}/.test(before);
+}
 
 /** Is the fail-closed switch on? Absent means off; only an explicit `= true` enables it. */
 export function payoutsEnabled(source) {
@@ -69,10 +90,25 @@ export function check(rootDir) {
   for (const file of [indexFile, disbursementFile]) {
     if (!fs.existsSync(file)) return [`cannot verify payouts: ${path.relative(rootDir, file)} is missing`];
   }
-  const enabled = payoutsEnabled(fs.readFileSync(indexFile, "utf8"));
-  if (!enabled) return problems; // fail-closed; nothing to enforce
+  const indexSource = fs.readFileSync(indexFile, "utf8");
+  const enabled = payoutsEnabled(indexSource);
+  const refundsEnabled = new RegExp(`const\\s+${REFUND_FLAG}\\s*=\\s*true`).test(indexSource);
 
-  if (!reservesBeforeProvider(fs.readFileSync(disbursementFile, "utf8"))) {
+  // The two switches are independent, and the first version of this refactor was not: it returned
+  // early when the PAYOUT flag was off, so the refund assertion never ran at all. Enabling refunds
+  // on its own would have skipped the guard entirely -- a guard with a hole exactly where the
+  // unguarded switch was. Verified by flipping REFUNDS_ENABLED alone and watching it stay silent.
+  if (refundsEnabled && !refundsReserveBeforeProvider(indexSource)) {
+    problems.push(
+      `${REFUND_FLAG} is true but \`performEscrowRefund\` asks the provider for a refund before ` +
+        `claiming one. Two concurrent resolutions of one dispute both read "no refund exists", both ` +
+        `ask MTN, and both write a refund row — the resident is refunded twice and each row looks ` +
+        `legitimate. Claim the refund with a \`create()\` on a job-derived id before the provider ` +
+        `call, or set ${REFUND_FLAG} back to false.`
+    );
+  }
+
+  if (enabled && !reservesBeforeProvider(fs.readFileSync(disbursementFile, "utf8"))) {
     problems.push(
       `${FLAG} is true but \`submitDisbursement\` asks the provider to pay before committing any ` +
         `payout record. Two concurrent releases for one job both pass the duplicate gate and both ` +
@@ -93,11 +129,12 @@ function main() {
     for (const problem of problems) console.error(`  - ${problem}`);
     process.exit(1);
   }
-  const enabled = payoutsEnabled(fs.readFileSync(path.join(root, "functions/src/index.ts"), "utf8"));
+  const indexSource = fs.readFileSync(path.join(root, "functions/src/index.ts"), "utf8");
+  const enabled = payoutsEnabled(indexSource);
+  const refundsEnabled = new RegExp(`const\\s+${REFUND_FLAG}\\s*=\\s*true`).test(indexSource);
   console.log(
-    enabled
-      ? "check_payout_enablement: OK (outbound payouts enabled and the provider call is preceded by a reservation)"
-      : "check_payout_enablement: OK (outbound payouts are fail-closed; nothing to enforce)"
+    `check_payout_enablement: OK (payouts ${enabled ? "ENABLED, claim precedes provider call" : "fail-closed"}; ` +
+      `refunds ${refundsEnabled ? "ENABLED, claim precedes provider call" : "fail-closed"})`
   );
 }
 
@@ -150,6 +187,27 @@ function runSelfTest() {
     `await deps.persistPayout(record);\nconst x = await deps.requestPayout(...);`
   );
   unreachable("enabled + overwrite masquerading as a reservation", check(tmp).length, 1);
+
+  // 3c. AUDIT-R39c: the refund switch is independent of the payout switch. The first version of
+  //     this check returned early when PAYOUTS were off, so flipping REFUNDS alone was unguarded.
+  //     These two cases pin the independence in both directions.
+  fs.writeFileSync(index, `const ${FLAG} = false;
+const ${REFUND_FLAG} = true;`);
+  fs.writeFileSync(disb, `const x = await deps.requestPayout(...);`);
+  unreachable("refunds enabled alone + no claim must still fail", check(tmp).length, 1);
+
+  fs.writeFileSync(
+    index,
+    `const ${FLAG} = false;
+const ${REFUND_FLAG} = true;
+` +
+      `const refundRef = \`REFUND-\${jobId}\`;\nawait refundDocRef.create({ status: "RESERVED" });\n` +
+      `await axios.post(\`\${config.baseUrl}/collection/v1_0/requesttopay/x/refund\`, {});`
+  );
+  unreachable("refunds enabled alone + claim present", check(tmp), []);
+
+  // restore a payout-off, refund-off index for the remaining payout cases
+  fs.writeFileSync(index, `const ${FLAG} = true;\nconst ${REFUND_FLAG} = false;`);
 
   // 4. A reservation AFTER the provider call is the bug, not the fix.
   fs.writeFileSync(
