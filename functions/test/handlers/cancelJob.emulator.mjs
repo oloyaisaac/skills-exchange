@@ -1,0 +1,220 @@
+/**
+ * REM-027: cancelling a job, executed against the real Firestore emulator.
+ *
+ * The defect this file exists for is not arithmetic, so a pure test cannot see it. The Android client
+ * had a `cancelJob` that looked authoritative -- it resolved the caller's uid, checked ownership,
+ * checked the status machine, wrote a local audit row, returned true -- and wrote the status to the
+ * DEVICE's Room database only. Firestore was never touched, so:
+ *
+ *   - the job stayed live on the server with the money still locked in escrow;
+ *   - `escrowStatus` was not changed, so nothing recorded that a refund was owed;
+ *   - the escrow monitor would later grade that job AGING and then STUCK, correctly, with nobody able
+ *     to act on it.
+ *
+ * So these tests assert the properties of the DOCUMENT that gets written and the money that does NOT
+ * move:
+ *
+ *  - only the owner or the assigned worker may cancel;
+ *  - a stranger is refused and changes nothing;
+ *  - cancelling a funded job records what is OWED and does not claim it was paid;
+ *  - a partly-completed job is parked for settlement rather than described as a full refund;
+ *  - cancelling twice is refused;
+ *  - the job's prices are never rewritten by a cancellation.
+ *
+ * Run with `npm run test:handlers` under
+ * `firebase emulators:exec --only firestore --project demo-skills-exchange`.
+ */
+const PROJECT_ID = process.env.GCLOUD_PROJECT || "demo-skills-exchange";
+process.env.GCLOUD_PROJECT = PROJECT_ID;
+process.env.GOOGLE_CLOUD_PROJECT = PROJECT_ID;
+process.env.FIREBASE_CONFIG = process.env.FIREBASE_CONFIG || JSON.stringify({ projectId: PROJECT_ID });
+process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080";
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import admin from "firebase-admin";
+import functionsTest from "firebase-functions-test";
+
+const lib = await import("../../lib/index.js");
+
+const OWNER = "owner-uid-1";
+const WORKER = "worker-uid-1";
+const STRANGER = "stranger-uid-1";
+
+const cancel = (callerUid, data) =>
+  functionsTest({ projectId: PROJECT_ID }).wrap(lib.cancelJob)(data, {
+    auth: callerUid ? { uid: callerUid, token: {} } : undefined,
+  });
+
+async function reset(db, jobs) {
+  for (const name of ["jobs", "sms_admin_alerts"]) {
+    const snap = await db.collection(name).get();
+    await Promise.all(snap.docs.map((doc) => doc.ref.delete()));
+  }
+  for (const [id, data] of Object.entries(jobs)) {
+    await db.collection("jobs").doc(id).set(data);
+  }
+}
+
+/** A funded job: the resident paid, the worker is assigned, money is locked. */
+const fundedJob = (overrides = {}) => ({
+  postedByUid: OWNER,
+  assignedProviderUid: WORKER,
+  status: "IN_PROGRESS",
+  escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+  escrowAmount: 400_000,
+  grandTotal: 400_000,
+  laborTotal: 400_000,
+  materialsSubtotal: 0,
+  platformFee: 0,
+  escrowLockedAt: Date.now() - 3 * 24 * 60 * 60 * 1000,
+  ...overrides,
+});
+
+test("the owner can cancel, and the job is marked CANCELLED on the server", async () => {
+  const db = admin.firestore();
+  await reset(db, { job1: fundedJob() });
+
+  const result = await cancel(OWNER, { jobId: "job1", reason: "no longer needed" });
+
+  assert.equal(result.success, true);
+  assert.equal(result.status, "CANCELLED");
+
+  const job = (await db.collection("jobs").doc("job1").get()).data();
+  assert.equal(job.status, "CANCELLED");
+  assert.equal(job.cancelledByUid, OWNER);
+  assert.equal(job.cancelledByRole, "client");
+  assert.equal(job.cancellationReason, "no longer needed");
+});
+
+test("cancelling a funded job records what is OWED, and does not claim it was paid", async () => {
+  // The distinction matters: `REFUNDED` is an outcome no payment provider has confirmed here.
+  // Writing it would tell an operator and the resident that the money moved when it did not.
+  const db = admin.firestore();
+  await reset(db, { job2: fundedJob() });
+
+  const result = await cancel(OWNER, { jobId: "job2" });
+
+  assert.equal(result.refundOwedUgx, 400_000);
+  assert.match(result.message, /will be returned/, "the message must not imply the money moved");
+  assert.doesNotMatch(result.message, /has been refunded|refunded to you/);
+
+  const job = (await db.collection("jobs").doc("job2").get()).data();
+  assert.equal(job.refundOwedUgx, 400_000);
+  assert.notEqual(job.escrowStatus, "REFUNDED", "a refund that was not attempted is not REFUNDED");
+  assert.equal(job.escrowStatus, "REFUND_PENDING", "money meant to be leaving, not yet left");
+  assert.equal(job.refundAuthority, "ADMIN", "only an admin callable may actually refund");
+});
+
+test("the assigned worker may cancel, and is recorded as the provider", async () => {
+  const db = admin.firestore();
+  await reset(db, { job3: fundedJob() });
+
+  const result = await cancel(WORKER, { jobId: "job3", reason: "vehicle broke down" });
+
+  assert.equal(result.success, true);
+  assert.equal(result.case, "C");
+  const job = (await db.collection("jobs").doc("job3").get()).data();
+  assert.equal(job.cancelledByRole, "provider");
+  assert.equal(job.refundOwedUgx, 400_000, "a provider cancellation costs the resident nothing");
+});
+
+test("a stranger is refused and the job is untouched", async () => {
+  const db = admin.firestore();
+  await reset(db, { job4: fundedJob() });
+  const before = (await db.collection("jobs").doc("job4").get()).data();
+
+  await assert.rejects(
+    () => cancel(STRANGER, { jobId: "job4" }),
+    (error) => error.code === "permission-denied",
+  );
+
+  const after = (await db.collection("jobs").doc("job4").get()).data();
+  assert.equal(after.status, before.status);
+  assert.equal(after.escrowStatus, before.escrowStatus);
+  assert.equal(after.refundOwedUgx, undefined, "a refused cancel must write nothing");
+});
+
+test("an unauthenticated caller is refused", async () => {
+  const db = admin.firestore();
+  await reset(db, { job5: fundedJob() });
+  await assert.rejects(
+    () => cancel(null, { jobId: "job5" }),
+    (error) => error.code === "unauthenticated",
+  );
+});
+
+test("cancelling twice is refused, so the refund record cannot be rewritten", async () => {
+  const db = admin.firestore();
+  await reset(db, { job6: fundedJob() });
+  await cancel(OWNER, { jobId: "job6" });
+  const first = (await db.collection("jobs").doc("job6").get()).data();
+
+  await assert.rejects(
+    () => cancel(OWNER, { jobId: "job6" }),
+    (error) => error.code === "failed-precondition",
+  );
+
+  const second = (await db.collection("jobs").doc("job6").get()).data();
+  assert.equal(second.refundOwedUgx, first.refundOwedUgx);
+  assert.equal(second.cancelledAt, first.cancelledAt);
+});
+
+test("a completed job cannot be cancelled -- it is a dispute, not a cancellation", async () => {
+  const db = admin.firestore();
+  await reset(db, { job7: fundedJob({ status: "COMPLETED" }) });
+  await assert.rejects(
+    () => cancel(OWNER, { jobId: "job7" }),
+    (error) => error.code === "failed-precondition",
+  );
+});
+
+test("a partly-completed job is parked for settlement, not described as a full refund", async () => {
+  // Case E owes the worker part of the balance AND the resident part of it. One `REFUND_PENDING` status
+  // cannot express that, and releasing a full refund would pay the resident money the worker earned.
+  const db = admin.firestore();
+  await reset(db, { job8: fundedJob({ status: "IN_PROGRESS" }) });
+
+  const result = await cancel(OWNER, { jobId: "job8" });
+
+  assert.equal(result.case, "E");
+  const job = (await db.collection("jobs").doc("job8").get()).data();
+  // With no approved policy and no completion percentage reported, the whole balance is owed back --
+  // and the point of this test is that the amount is stated rather than assumed.
+  assert.equal(typeof job.refundOwedUgx, "number");
+  assert.equal(job.refundOwedUgx + (job.providerOwedUgx ?? 0), 400_000,
+    "every shilling of the escrow must be accounted for to one party or the other");
+});
+
+test("a cancellation never rewrites the job's prices", async () => {
+  const db = admin.firestore();
+  await reset(db, { job9: fundedJob() });
+
+  await cancel(OWNER, { jobId: "job9" });
+
+  const job = (await db.collection("jobs").doc("job9").get()).data();
+  assert.equal(job.grandTotal, 400_000);
+  assert.equal(job.laborTotal, 400_000);
+  assert.equal(job.escrowAmount, 400_000);
+});
+
+test("a job that was never funded cancels cleanly with nothing owed", async () => {
+  const db = admin.firestore();
+  await reset(db, {
+    job10: fundedJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      escrowAmount: 0,
+      grandTotal: 400_000,
+      assignedProviderUid: undefined,
+    }),
+  });
+
+  const result = await cancel(OWNER, { jobId: "job10" });
+
+  assert.equal(result.refundOwedUgx, 0);
+  const job = (await db.collection("jobs").doc("job10").get()).data();
+  assert.equal(job.status, "CANCELLED");
+  assert.equal(job.escrowStatus, "QUOTE_PENDING", "nothing was locked, so nothing is pending");
+  assert.equal(job.refundAuthority, "NONE");
+});

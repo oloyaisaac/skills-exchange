@@ -1512,10 +1512,24 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     fun cancelJob(jobId: String, reason: String = "") {
         viewModelScope.launch {
             val canceled = repository.cancelJob(jobId, reason)
+            // REM-027: the server's sentence is the only one that can say what is owed. On success it
+            // may be "UGX 400,000 will be returned to you; an operator releases refunds" -- a refund
+            // that has NOT happened -- and on failure it says why. The previous version returned
+            // silently on failure, so a resident whose cancellation was refused saw the button do
+            // nothing at all and had no way to know whether anything had been cancelled.
+            cancellationMessage.value = repository.lastCancellationMessage
             if (!canceled) return@launch
             val updatedJob = repository.jobs.first().find { it.id == jobId }
             selectedJob.value = updatedJob
         }
+    }
+
+    /** REM-027: what the server said about the last cancellation attempt; null until one is made. */
+    val cancellationMessage = MutableStateFlow<String?>(null)
+
+    /** Called by the screen once it has shown the sentence, so a rotation does not repeat it. */
+    fun clearCancellationMessage() {
+        cancellationMessage.value = null
     }
 
     // JOB-005: Get audit trail for a job

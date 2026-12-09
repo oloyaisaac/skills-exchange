@@ -3217,9 +3217,51 @@ class SkillsExchangeRepository(
      *  CANCELLED was written. Fail-closed: no authoritative uid, no owner, or a
      *  non-cancellable status aborts with nothing persisted. */
     suspend fun cancelJob(jobId: String, reason: String = ""): Boolean {
-        val currentJob = db.jobPostDao().getJobById(jobId) ?: return false
-        return transitionJobStatus(jobId, currentJob.status, JobStatus.CANCELLED.value, reason)
+        // REM-027: this used to call `transitionJobStatus`, which writes the DEVICE's Room row and
+        // nothing else. The comment above claimed the secured transition boundary made cancellation
+        // safe; it made it safe against a malformed client and did nothing at all on the server. A
+        // resident could cancel a funded job, be told it succeeded, and leave UGX 400,000 locked in
+        // escrow with the job still live -- and the escrow monitor would then report it STUCK.
+        //
+        // The server is now the authority. It decides the case, the amount owed and who may release it.
+        // The local row is updated only AFTER the server agrees, so the two cannot disagree, and a
+        // failed call leaves the local status exactly as it was rather than inventing a cancellation
+        // the server never accepted.
+        val outcome = firebaseService.cancelJob(jobId, reason)
+        if (!outcome.ok) {
+            lastCancellationMessage = outcome.message
+            return false
+        }
+        lastCancellationMessage = outcome.message
+        val currentJob = db.jobPostDao().getJobById(jobId)
+        if (currentJob != null) {
+            // Mirror only the status; every money field on the server copy is authoritative and the
+            // next sync overwrites this row. The audit entry carries the server's sentence so the
+            // device log explains what is owed rather than implying a refund already happened.
+            db.jobPostDao().updateJobStatus(jobId, JobStatus.CANCELLED.value)
+            db.jobStatusAuditDao().insertAuditEntry(
+                JobStatusAuditEntity(
+                    id = newLocalId("audit"),
+                    jobId = jobId,
+                    fromStatus = currentJob.status,
+                    toStatus = JobStatus.CANCELLED.value,
+                    changedBy = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid) ?: "unknown",
+                    reason = reason
+                )
+            )
+        }
+        return true
     }
+
+    /**
+     * REM-027: the server's sentence for the last cancellation, so the screen can say what is owed.
+     *
+     * A cancellation is not always "you are refunded": an unapproved policy means an operator still has
+     * to release the money, and a partly-completed job owes the worker part of it. The client shows the
+     * server's words rather than composing a claim about money it cannot see.
+     */
+    var lastCancellationMessage: String? = null
+        private set
 
     suspend fun getJobAuditTrail(jobId: String): List<JobStatusAuditEntity> {
         return db.jobStatusAuditDao().getAuditTrailForJob(jobId)

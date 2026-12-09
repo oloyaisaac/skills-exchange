@@ -50,6 +50,21 @@
 export const ESCROW_TERMINAL = ["RELEASED_TO_WORKER", "REFUNDED"] as const;
 
 /** Funded states where money is held and something is owed to somebody. */
+/**
+ * Statuses that hold money but are not part of the confirm/release cycle above.
+ *
+ * `SETTLEMENT_REVIEW` is written by `cancelJob` when a cancellation owes BOTH the worker and the
+ * resident, so the balance cannot be expressed as one refund. It must be watched: nobody settles it
+ * automatically, and both parties are waiting on an operator.
+ */
+const FUNDED_BY_NAME = ["SETTLEMENT_REVIEW", "REFUND_PENDING"];
+
+/**
+ * Statuses known to hold no money. Anything else with a non-zero amount is treated as possibly
+ * funded, because the alternative is a monitor that trusts its own ignorance.
+ */
+const KNOWN_EMPTY = ["", "QUOTE_PENDING", "DEPOSIT_PROMPTED", "REQUESTED", "ACCEPTED"];
+
 const AWAITING_RESIDENT_CONFIRMATION = ["FUNDS_LOCKED_IN_ESCROW", "WORK_IN_PROGRESS"];
 const AWAITING_RELEASE = ["PROOF_SUBMITTED"];
 
@@ -160,7 +175,36 @@ export function gradeEscrowJob(
     escrowStatus === "REFUND_PENDING";
   if (!funded) {
     // QUOTE_PENDING / DEPOSIT_PROMPTED hold no money, so there is nothing to freeze.
-    return { jobId: job.jobId, grade: "OK" };
+    //
+    // But this branch is reached by EVERY status the list above does not name, and treating an
+    // unknown status as "holds no money" is a fail-open default: a status written by a newer client,
+    // a half-finished migration or a typo in a refund path would be silently graded OK and its money
+    // never watched. That is the same class of failure as a monitor that only watches the states
+    // someone remembered to list.
+    //
+    // `SETTLEMENT_REVIEW` is the case that proved it: a cancelled job needing a split payout was
+    // graded OK, so neither the worker's share nor the resident's refund would ever page anyone. It
+    // is now named as holding money, and so is any status that cannot be shown to hold none while
+    // the job carries a non-zero amount.
+    const holdsMoneyByName =
+      FUNDED_BY_NAME.includes(escrowStatus) ||
+      (escrowStatus.length > 0 &&
+        whole(job.grandTotal) !== undefined &&
+        (whole(job.grandTotal) ?? 0) > 0 &&
+        !KNOWN_EMPTY.includes(escrowStatus));
+    if (!holdsMoneyByName) {
+      return { jobId: job.jobId, grade: "OK" };
+    }
+    // Falls through to the age/amount rules below, which report an unreadable row rather than a
+    // healthy one. An unknown state is reported, never alerted as if its age were known.
+    if (epochMs(job.escrowLockedAt) === undefined) {
+      const unknownAmount = whole(job.grandTotal) ?? whole(job.escrowAmount);
+      return {
+        jobId: job.jobId,
+        grade: "UNREADABLE",
+        ...(unknownAmount !== undefined ? { amountUgx: unknownAmount } : {}),
+      };
+    }
   }
 
   const amount = whole(job.grandTotal) ?? whole(job.escrowAmount);

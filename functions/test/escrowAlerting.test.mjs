@@ -34,10 +34,35 @@ test("a terminal escrow is never stuck, however old", () => {
 });
 
 test("an unfunded job holds no money, so there is nothing to freeze", () => {
-  for (const escrowStatus of ["QUOTE_PENDING", "DEPOSIT_PROMPTED", "", "SOMETHING_NEW"]) {
+  for (const escrowStatus of ["QUOTE_PENDING", "DEPOSIT_PROMPTED", ""]) {
     const alert = gradeEscrowJob(job({ escrowStatus }), NOW);
-    assert.equal(alert.grade, "OK");
+    assert.equal(alert.grade, "OK", `${escrowStatus} holds nothing and must stay quiet`);
   }
+});
+
+test("an unrecognised escrow status is REPORTED, not graded healthy", () => {
+  // This test previously asserted the opposite, and it was wrong. It listed "SOMETHING_NEW" among the
+  // statuses that hold no money -- on a fixture whose grandTotal is 132,000 -- so the suite certified
+  // that a job with money in it and a status the monitor did not recognise was fine. That is the
+  // fail-open default: a status written by a newer client or a half-finished migration would be
+  // silently unwatched, which is the same class of bug as a monitor that only watches the states
+  // someone remembered to list.
+  //
+  // `SETTLEMENT_REVIEW` is the concrete case that surfaced it: a cancelled job owing the worker part
+  // of the balance and the resident the rest was graded OK, so neither party's money would ever page.
+  for (const escrowStatus of ["SOMETHING_NEW", "SETTLEMENT_REVIEW"]) {
+    const alert = gradeEscrowJob(job({ escrowStatus }), NOW);
+    assert.equal(alert.grade, "STUCK", `${escrowStatus} with money in it must not grade OK`);
+    assert.equal(alert.amountUgx, 132_000);
+  }
+  // An unknown status with NO amount and NO lock time is unreadable rather than alerting: the monitor
+  // cannot say money is at risk when it cannot read an amount, and alerting on it would be crying
+  // wolf on a row that may be empty.
+  const unreadable = gradeEscrowJob(job({ escrowStatus: "SOMETHING_NEW", escrowLockedAt: undefined }), NOW);
+  assert.equal(unreadable.grade, "UNREADABLE");
+  // And an unknown status carrying no money stays quiet -- the rule is about money, not about names.
+  const empty = gradeEscrowJob(job({ escrowStatus: "SOMETHING_NEW", grandTotal: 0 }), NOW);
+  assert.equal(empty.grade, "OK");
 });
 
 test("a job inside its window is silent -- an alert per sweep is an alert nobody reads", () => {

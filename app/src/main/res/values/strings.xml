@@ -184,4 +184,8 @@
     <string name="opportunity_link_job_closed">That job is no longer available. Here are others near you.</string>
     <string name="opportunity_link_invalid">That link has expired or is not valid. Open the app to see jobs near you.</string>
     <string name="opportunity_link_dismiss">Dismiss</string>
+    <!-- REM-027: a cancellation always ends in a sentence the server composed, because only the server
+         knows whether money is owed and whether an operator still has to release it. -->
+    <string name="cancel_job_dialog_title">Job Cancellation</string>
+    <string name="cancel_job_dialog_ok">OK</string>
 </resources>

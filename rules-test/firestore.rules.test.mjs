@@ -405,6 +405,43 @@ test("a client cannot create or change collection reservations or alter a reserv
   ]) await assertFails(updateDoc(doc(owner, "jobs", "reserved_job"), patch));
 });
 
+test("a client cannot write the cancellation money fields that decide what it is owed", async () => {
+  // REM-027: `cancelJob` computes `refundOwedUgx` and `providerOwedUgx` server-side. Those are amounts
+  // an operator will pay out, so a client that could write them could ask to be refunded any figure it
+  // liked -- the same class of forgery R07-P2-03 closed for `escrowStatus` and the priced amounts.
+  //
+  // The owner CAN still cancel their own job (Case 5), which is asserted here too: this test is about
+  // the amounts travelling with the cancellation, not about taking the cancel button away.
+  const owner = as(OWNER, freshAuth());
+  await env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), "jobs", "cancellable_job"), baseJob({
+      status: "ACCEPTED_FUNDED",
+      escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+      grandTotal: 400_000,
+      escrowAmount: 400_000,
+      escrowLockedAt: 1_700_000_000_000,
+      escrowLockedByTransactionId: "MOMO-real",
+      activeCollectionId: "MOMO-real",
+    }));
+  });
+  const ref = doc(owner, "jobs", "cancellable_job");
+
+  for (const patch of [
+    { status: "CANCELLED", refundOwedUgx: 999_999 },
+    { status: "CANCELLED", providerOwedUgx: 999_999 },
+    { status: "CANCELLED", refundAuthority: "CLIENT" },
+    { status: "CANCELLED", splitSettlementRequired: false },
+    { status: "CANCELLED", cancelledByUid: "someone-else" },
+    { status: "CANCELLED", cancellationPolicyVersion: "approved-0-fee" },
+    { refundOwedUgx: 999_999 },
+  ]) {
+    await assertFails(updateDoc(ref, patch));
+  }
+
+  // The honest cancellation still works: the status alone, written by the owner.
+  await assertSucceeds(updateDoc(ref, { status: "CANCELLED" }));
+});
+
 test("a recorded escrow lock allows normal transitions but not money or assignment changes", async () => {
   const owner = as(OWNER, freshAuth());
   await assertFails(setDoc(doc(owner, "jobs", "forged_locked_marker"), baseJob({

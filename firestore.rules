@@ -58,7 +58,15 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys()
         .hasAny(['releasedAt', 'releasedBy', 'payoutAmountUgx', 'platformFeeUgx',
                  'doorstepPin', 'doorstepPinHash', 'doorstepPinAttempts', 'doorstepPinLockedUntil',
-                 'doorstepPinVerifiedAt', 'doorstepPinVerifiedBy', 'escrowLockedAt', 'escrowLockedByTransactionId', 'activeCollectionId']);
+                 'doorstepPinVerifiedAt', 'doorstepPinVerifiedBy', 'escrowLockedAt', 'escrowLockedByTransactionId', 'activeCollectionId',
+                 // REM-027: a cancellation is a money decision made by `cancelJob`, never by the client.
+                 // These names are new, and `serverOwnedJobFieldsTouched` enumerates fields rather than
+                 // patterns -- so a field added tomorrow is client-writable until somebody remembers to
+                 // list it here. `refundOwedUgx` in particular is an amount an operator will pay out:
+                 // a client that could write it could ask to be refunded any figure it liked.
+                 'refundOwedUgx', 'providerOwedUgx', 'refundAuthority', 'splitSettlementRequired',
+                 'cancelledAt', 'cancelledByUid', 'cancelledByRole', 'cancellationCase',
+                 'cancellationPolicyVersion', 'cancellationReason']);
     }
 
 

@@ -59,6 +59,20 @@ private const val WITHDRAWAL_FAILURE =
 private const val CHAT_STREAM_LIMIT = 200L
 
 /**
+ * REM-027: what the server said about a cancellation.
+ *
+ * `refundOwedUgx` is deliberately nullable and distinct from `ok`: a cancellation can succeed while
+ * owing nothing (an unfunded job), and the screen must not render "0 UGX refunded" as if a refund had
+ * been attempted. `message` is the server's sentence -- the client does not compose one, because the
+ * client cannot know whether an operator still has to release the money.
+ */
+data class CancellationOutcome(
+    val ok: Boolean,
+    val refundOwedUgx: Long?,
+    val message: String
+)
+
+/**
  * MATCH-011: the attempt document as the opportunity screen needs it.
  *
  * Read-only and deliberately narrow: the deadline and this worker's own response. The candidate list
@@ -464,6 +478,54 @@ class FirebaseService(private val context: Context? = null) {
         // The server's refusal sentence is the useful one when it exists (an HttpsError carries it in
         // `message`); fall back to a fixed sentence that says the thing that matters -- nothing moved.
         Pair(false, e.message?.takeIf { it.isNotBlank() } ?: "Escrow release could not be completed. Nothing was paid.")
+    }
+
+    /**
+     * REM-027: cancel a job on the SERVER, and find out what it costs.
+     *
+     * The bug this replaces: `SkillsExchangeRepository.cancelJob` wrote the status to the device's Room
+     * database and never to Firestore, so the server kept the job live with the money still locked in
+     * escrow. A resident with UGX 400,000 in escrow could tap Cancel, be told it worked, and have no
+     * way to get the money back -- and the escrow monitor would then (correctly) report the job as
+     * STUCK with nobody able to act on it.
+     *
+     * The server decides the case, the amount owed and who may release it. This returns the sentence
+     * to show the user rather than inventing one, because the client cannot know whether a refund is
+     * owed or whether an operator must release it.
+     */
+    suspend fun cancelJob(jobId: String, reason: String = ""): CancellationOutcome {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        return try {
+            val result = functions
+                .getHttpsCallable("cancelJob")
+                .call(mapOf("jobId" to jobId, "reason" to reason))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any> ?: emptyMap()
+            val succeeded = data["success"] as? Boolean ?: false
+            if (!succeeded) {
+                CancellationOutcome(false, null, "The job could not be cancelled.")
+            } else {
+                CancellationOutcome(
+                    ok = true,
+                    refundOwedUgx = (data["refundOwedUgx"] as? Number)?.toLong(),
+                    message = data["message"] as? String ?: "The job was cancelled."
+                )
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "cancelJob failed: ${CrashSafeReporting.message(e)}")
+            // A handled failure on a money-adjacent path: nothing moved, and without this the only
+            // record would be one logcat line on a device nobody is reading.
+            CrashReporting.recordNonFatal(e)
+            CancellationOutcome(
+                ok = false,
+                refundOwedUgx = null,
+                message = e.message?.takeIf { it.isNotBlank() }
+                    ?: "The cancellation did not reach the server. Nothing has been refunded or released."
+            )
+        }
     }
 
     /**

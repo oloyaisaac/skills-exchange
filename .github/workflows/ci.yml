@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1388" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1389" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -298,8 +298,8 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 142" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 132" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 143" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 133" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
@@ -644,6 +644,10 @@ jobs:
       # one that keeps running -- and CallableRetry would have retried it.
       - run: node scripts/check_cancellation_propagated.mjs --selftest
       - run: node scripts/check_cancellation_propagated.mjs
+      # REM-027: cancellation must reach the server. The shipped cancelJob wrote the device Room row
+      # only, so a funded job stayed live in Firestore with the money locked and no refund recorded.
+      - run: node scripts/check_cancel_reaches_server.mjs --selftest
+      - run: node scripts/check_cancel_reaches_server.mjs
       # AUDIT-R27: no flow collected inside another collector. A StateFlow never completes, so each
       # emission started another live query that nothing cancelled.
       - run: node scripts/check_nested_collect.mjs --selftest

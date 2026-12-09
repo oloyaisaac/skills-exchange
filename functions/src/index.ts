@@ -134,6 +134,7 @@ import {
   GUARANTOR_REVIEWABLE_STATUSES
 } from "./guarantorReview";
 import { appendAudit, type AuditEntry } from "./sensitiveAccess";
+import { cancelJob as cancelJobDecision, policyUsableInProduction } from "./cancellation";
 import {
   loadMomoConfig,
   initiateCollection,
@@ -1223,6 +1224,184 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
     message: `Escrow released. UGX ${amountUgx} payout pending with ${provider || "MTN_MOMO"} for ${maskMsisdn(workerMomoNumber)}.`
   };
 }
+
+/**
+ * REM-027 / PHASE 6: a client or provider cancels a job, and the SERVER decides what that costs.
+ *
+ * The defect this replaces is not a missing feature, it is a live money bug. The Android client has a
+ * `cancelJob` that looked authoritative -- it resolves the caller's uid, checks ownership, checks the
+ * status machine, writes a local audit row and returns true. It writes the job's status to the DEVICE
+ * Room database and never to Firestore, and it does not touch `escrowStatus` at all. So a resident with
+ * UGX 400,000 in escrow could tap Cancel, be told it succeeded, keep the money locked on the server
+ * with the job still REQUESTED, and have no way to ask for it back. The escrow monitor would then
+ * report that job as AGING and eventually STUCK -- correctly, and with nobody able to act on it.
+ *
+ * What this callable does: computes the outcome through `cancellation.cancelJob` (the tested pure
+ * core, cases A-G), then MOVES NO MONEY. It records the decision and the amount owed, and parks the
+ * job for a human.
+ *
+ * Why it does not refund: `performEscrowRefund` requires the `admin` claim, and refunds are gated
+ * behind `REFUNDS_ENABLED`. Bypassing that here would let any client drain an escrow with a crafted
+ * call, which is a worse bug than the one being fixed. The honest behaviour is to say "cancelled,
+ * refund owed, an operator must release it" rather than to claim a refund happened.
+ *
+ * Why policy is not applied yet: no cancellation policy has been approved (`policyUsableInProduction`
+ * exists precisely to say so). Until one is, the outcome is REVIEW with the full amount owed back and
+ * NO fee, because charging a fee under an unpriced policy is the exact thing D-2026-11-19-3 forbids.
+ */
+export const cancelJob = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in before cancelling a job.");
+  }
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  const reason = typeof data?.reason === "string" ? data.reason.trim().slice(0, 500) : "";
+  if (jobId.length === 0) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: jobId.");
+  }
+
+  const callerUid = context.auth.uid;
+  const jobRef = db.collection("jobs").doc(jobId);
+  const jobDoc = await jobRef.get();
+  if (!jobDoc.exists) {
+    throw new functions.https.HttpsError("not-found", "Job not found.");
+  }
+  const job = jobDoc.data() as Record<string, unknown>;
+
+  // Who is cancelling is derived from the document, never from the request. The client sends a job id
+  // and a sentence; it does not get to choose whether it is the client, the provider or the system.
+  const ownerUid = String(job.postedByUid ?? "");
+  const workerUid = String(job.assignedProviderUid ?? job.workerId ?? "");
+  let cancelledBy: "client" | "provider";
+  if (callerUid === ownerUid) cancelledBy = "client";
+  else if (workerUid.length > 0 && callerUid === workerUid) cancelledBy = "provider";
+  else {
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "Only the resident who posted this job or the worker assigned to it can cancel it."
+    );
+  }
+
+  const status = String(job.status ?? "");
+  if (status === "COMPLETED" || status === "CANCELLED") {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      status === "CANCELLED" ? "This job is already cancelled." : "A completed job cannot be cancelled; open a dispute."
+    );
+  }
+
+  // Collected money and labour come from the document. `grandTotal` is what the resident was charged
+  // (customer-surcharge model), `laborTotal` is what the worker is owed.
+  const collectedUgx = Math.round(Number(job.escrowAmount ?? job.grandTotal ?? 0)) || 0;
+  const laborTotalUgx = Math.round(Number(job.laborTotal ?? job.escrowAmount ?? job.grandTotal ?? 0)) || 0;
+  const workStarted = status === "IN_PROGRESS" || status === "WORK_IN_PROGRESS";
+
+  // Case selection, using the brief's seven cases, from measured facts rather than a client claim:
+  //   A  client cancels before any provider accepted
+  //   B  client cancels after acceptance, before work starts
+  //   C  provider cancels
+  //   E  work had started
+  const scenario: "A" | "B" | "C" | "E" =
+    cancelledBy === "provider" ? "C" : workStarted ? "E" : workerUid.length > 0 ? "B" : "A";
+
+  const facts = {
+    cancelledBy,
+    scenario,
+    collectedUgx,
+    laborTotalUgx,
+    agreedNonRefundableCostsUgx: 0,
+    workStarted,
+    completedBps: 0,
+  } as const;
+
+  // An UNAPPROVED policy: no fee, everything owed back, flagged for review. `policyUsableInProduction`
+  // is the module's own gate, and it is consulted rather than assumed.
+  const policy = {
+    policyVersion: "unapproved-default",
+    approvedForProduction: false,
+    clientLateCancellationBps: 0,
+    providerNoShowCompensationBps: 0,
+    platformMayRetainCancellationFee: false,
+  } as const;
+  const usable = policyUsableInProduction(policy);
+  const outcome = cancelJobDecision(facts, policy);
+  if (usable.ok || outcome.platformRetainsUgx !== 0) {
+    // If a policy ever becomes approved, or a fee is ever retained, this callable must be revisited
+    // rather than silently starting to charge. Refusing is the safe direction.
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Cancellation policy changed; this callable must be reviewed before it applies a fee."
+    );
+  }
+
+  const refundOwedUgx = collectedUgx > 0 ? Math.min(collectedUgx, outcome.refundUgx) : 0;
+  const providerOwedUgx = Math.max(0, Math.min(collectedUgx, outcome.providerReceivesUgx));
+  const escrowStatus = String(job.escrowStatus ?? "");
+  const moneyLocked = escrowStatus === "FUNDS_LOCKED_IN_ESCROW" || escrowStatus === "WORK_IN_PROGRESS";
+
+  // A SPLIT outcome cannot be expressed as one escrow status, so it is not expressed as one. Case E
+  // (work partly done) owes the worker part of the money AND the resident part of it; parking the job
+  // at `REFUND_PENDING` would tell an operator the whole balance is leaving, and releasing it would
+  // then pay out a worker who was never meant to receive it. A split is parked for settlement review
+  // with the exact two amounts recorded, and the escrow status is left for the operator to settle
+  // against the payment provider's view of the money. Moving no money and saying so is the safe
+  // direction; inventing a status that implies "everything is being refunded" is not.
+  const splitOutcome = providerOwedUgx > 0 && refundOwedUgx > 0;
+  const nextEscrowStatus = !moneyLocked
+    ? escrowStatus
+    : splitOutcome
+      ? "SETTLEMENT_REVIEW"
+      : refundOwedUgx > 0
+        ? "REFUND_PENDING"
+        : escrowStatus;
+
+  await db.runTransaction(async (tx) => {
+    const fresh = await tx.get(jobRef);
+    const current = fresh.data() ?? {};
+    const currentStatus = String(current.status ?? "");
+    if (currentStatus === "COMPLETED" || currentStatus === "CANCELLED") {
+      throw new functions.https.HttpsError("failed-precondition", "This job is no longer cancellable.");
+    }
+    tx.update(jobRef, {
+      status: "CANCELLED",
+      cancelledAt: Date.now(),
+      cancelledByUid: callerUid,
+      cancelledByRole: cancelledBy,
+      cancellationCase: scenario,
+      cancellationPolicyVersion: policy.policyVersion,
+      cancellationReason: reason,
+      // What is OWED, not what was paid. `REFUND_PENDING` says money is meant to be leaving and has
+      // not -- which is exactly the state the escrow monitor grades as STALLED_REFUND so an operator
+      // sees it. Writing `REFUNDED` here would be a claim that no payment provider has confirmed.
+      refundOwedUgx,
+      providerOwedUgx,
+      splitSettlementRequired: splitOutcome,
+      escrowStatus: nextEscrowStatus,
+      refundAuthority: moneyLocked && (refundOwedUgx > 0 || providerOwedUgx > 0) ? "ADMIN" : "NONE",
+    });
+  });
+
+  console.info("job cancelled", {
+    jobId,
+    scenario,
+    cancelledBy,
+    refundOwedUgx,
+    moneyLocked,
+  });
+
+  return {
+    success: true,
+    status: "CANCELLED",
+    case: scenario,
+    refundOwedUgx,
+    providerOwedUgx,
+    // The sentence a screen can show verbatim, and it must not imply money moved.
+    message: splitOutcome
+      ? `The job was cancelled. UGX ${providerOwedUgx} is payable to the worker and UGX ${refundOwedUgx} to you; an operator settles both.`
+      : refundOwedUgx > 0
+        ? `The job was cancelled. UGX ${refundOwedUgx} will be returned to you; an operator releases refunds.`
+        : "The job was cancelled.",
+  };
+});
 
 export const releaseEscrowToWorker = functions.runWith(providerCallable()).https.onCall(async (data, context) => {
   if (!context.auth) {
