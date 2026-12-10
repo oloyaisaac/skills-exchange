@@ -398,7 +398,7 @@ import {
   type LocationFailure,
 } from "./matching/availability";
 import { MAX_CELLS } from "./matching/geohash";
-import { runDispatchTick, type DispatchPorts } from "./matching/dispatchRunner";
+import { runDispatchTick, DISPATCHABLE_STATUS_LIST, type DispatchPorts } from "./matching/dispatchRunner";
 import { type SmsProvider } from "./messaging/smsProvider";
 import {
   createUgaTextProvider,
@@ -11499,13 +11499,25 @@ export const sweepDispatchWindows = functions
       if (jobId) jobIds.add(jobId);
     }
 
-    // (2) Opted-in jobs that have not started. `POSTED` is the job awaiting workers; the runner
-    // re-checks the status anyway, so a job that moved on between the read and the tick is skipped
-    // there rather than dispatched on stale data.
+    // (2) Opted-in jobs that have not started.
+    //
+    // REM-103: this asked for `POSTED` alone while the runner's own allowlist was
+    // `{"POSTED", "QUOTING"}`. The two were written independently and the set was private to the
+    // runner, so nothing could keep them in step -- and a job that had received a quote stopped being
+    // matched to workers, at exactly the moment more quotes are wanted. It looked like a quiet
+    // marketplace rather than a bug.
+    //
+    // The filter is now DERIVED from that allowlist. `where("status", "in", ...)` needs at least one
+    // value and Firestore allows at most 30, so the length is checked rather than assumed: a future
+    // status added to the set cannot silently produce an invalid query.
+    const dispatchableStatuses = DISPATCHABLE_STATUS_LIST.slice(0, 30);
+    if (dispatchableStatuses.length === 0) {
+      throw new Error("no dispatchable job statuses are configured; refusing to dispatch nothing");
+    }
     const newJobs = await db
       .collection("jobs")
       .where("dispatchEnabled", "==", true)
-      .where("status", "==", "POSTED")
+      .where("status", "in", dispatchableStatuses)
       .limit(50)
       .get();
     for (const doc of newJobs.docs) {

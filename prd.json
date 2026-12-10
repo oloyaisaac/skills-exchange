@@ -10036,6 +10036,145 @@
       "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
       "notes": "GAP-006 is closed as WIRED with the operator half explicitly NOT done: a token carrying admin: true and no role list still resolves to LEGACY_ADMIN_ROLES (every capability). Saying 'closed' without that would repeat the overstatement this story exists to correct, in the other direction. A guard extension to catch this class automatically (a BROKEN row naming a check_*.mjs that now passes) was written and then REMOVED: with a default empty argument it could never fire, and a dead check with an authoritative name is worse than no check.",
       "verification_note": "evidence: check_admin_audit_written prints '7 mutating admin callable(s) write an audit record; 2 disclosing ... 9 read-only ... 23 admin-gated total' (matches the new GAP-005 row); check_capability_enforcement prints '20 callables gated on 11 capabilities ... 0 admin callables still on the flat claim' (matches GAP-006); grep 'dispatchEnabled' in app/src/main/java shows the write at FirebaseService.kt:1649 (matches INT-002); platformFeePolicyVersion appears 5 times in pricing.ts (matches INT-005). Battery 114/115 (check_lint_report only, no JDK)."
+    },
+    {
+      "id": "REM-103",
+      "phase": 20,
+      "title": "A job stopped being dispatched the moment a worker quoted on it",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-102"
+      ],
+      "description": "Investigating INT-001 ('job status bridge REQUESTED<->POSTED not implemented') showed there was never a REQUESTED status to bridge: the app's state machine starts at DRAFT and moves to POSTED. But underneath the wrong finding was a real one. matching/dispatchRunner.ts defines DISPATCHABLE_STATUSES = {'POSTED','QUOTING'} and comments that QUOTING is 'the same job while quotes arrive'. index.ts then selected candidate jobs with .where('status','==','POSTED'), so the dispatcher never fetched a job in QUOTING. A job moves POSTED -> QUOTING as quotes arrive, which means a job stopped being matched to workers THE MOMENT a worker quoted on it -- exactly when competition between workers is the point. Nothing failed and nothing logged; it presented as a quiet marketplace rather than a bug.",
+      "goal": "The query that finds dispatchable jobs and the runner's allowlist are one vocabulary, so the two halves cannot drift",
+      "scope": {
+        "include": [
+          "functions/src/matching/dispatchRunner.ts",
+          "functions/src/index.ts",
+          "functions/test/matchingDispatchRunner.test.mjs",
+          "scripts/check_dispatch_status_agreement.mjs",
+          ".github/workflows/ci.yml",
+          "docs/SKILLS_EXCHANGE_REMAINING_WORK.md"
+        ],
+        "exclude": [
+          "proving end-to-end against the emulator -- that is INT-004, still open"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/matching/dispatchRunner.ts",
+        "functions/src/index.ts",
+        "scripts/check_dispatch_status_agreement.mjs"
+      ],
+      "acceptance_criteria": [
+        "DISPATCHABLE_STATUSES and a list form are exported so the query can derive its filter",
+        "the dispatch query uses where('status','in',dispatchableStatuses), not a literal",
+        "the query refuses to run on an empty status list and caps at Firestore's 30-value limit for 'in'",
+        "a literal status filter alongside the derived one is refused by the guard",
+        "the runner still refuses a status outside the allowlist -- deriving the query must not widen it"
+      ],
+      "implementation": [
+        "dispatchRunner.ts: DISPATCHABLE_STATUSES exported, DISPATCHABLE_STATUS_LIST added with the reasoning",
+        "index.ts: the dispatch query derives its status filter; import added",
+        "matchingDispatchRunner.test.mjs: 3 tests (list agreement, QUOTING dispatchable, out-of-allowlist refused)",
+        "scripts/check_dispatch_status_agreement.mjs: source guard with a four-case selftest, registered in the Documentation checks job"
+      ],
+      "verification": "3 pure tests plus a source guard whose selftest drives the historical defect",
+      "evidence_required": "Reverting the query to a POSTED literal must fail the guard; the tests alone do not catch it",
+      "source_finding": "INT-001 in docs/SKILLS_EXCHANGE_REMAINING_WORK.md named the symptom (a status bridge) but not the defect",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "The tests were written first and the probe showed they were worthless for this defect: reverting the query to where('status','==','POSTED') left all 1551 green, because the query lives in index.ts and the pure suite never imports it (importing the entry point drags its whole graph into the coverage denominator). What the tests DO prove is that the runner accepts QUOTING -- which was never in doubt. So the guard was written as a source check that the filter is DERIVED rather than repeated, and its selftest drives three failure modes plus the faithful tree. This is the same lesson as REM-098/099: a test that cannot see the bug it is named for is worse than none, and only the probe reveals which is which.",
+      "verification_note": "evidence: matchingDispatchRunner.test.mjs 33/33. Suite 1551 = 1409 pure-core + 142 callable, 0 fail. Probe A (decisive): index.ts query reverted to where('status','==','POSTED') -> check_dispatch_status_agreement FAILS with both the missing derived filter and the duplicate literal, exit 1; restored -> OK. Probe B (the reason for the guard): the same revert leaves the whole node:test suite at 1551/1551, so no pure test can see it. Guard selftest exercises: faithful tree passes, literal POSTED refused, duplicate literal refused, private allowlist refused. Registered in the Documentation checks job; check_guard_wiring reports 117 guard scripts all invoked."
+    },
+    {
+      "id": "REM-104",
+      "phase": 20,
+      "title": "The matching pipeline had 223 unit tests and no proof that an electrical job reaches only electricians",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-103"
+      ],
+      "description": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md carried INT-004 as P0, 'NOT IMPLEMENTED -- no E2E test', with the acceptance written out: electrician job -> electrician only. Eleven matching test files held 223 tests and not one ran a job through discovery, eligibility, ranking and the runner as a single path. Each stage was proven against fixtures the stage below it would never see. The specific failure that allowed: a plumber contacted about an electrical job, which every unit test can miss if category is compared in one place and skillsCsv in another, or if the geohash cells are widened between discovery and eligibility.",
+      "goal": "One test runs a job end to end through the real modules and proves the trade isolation, the geography guard and the contract guards on the composed path",
+      "scope": {
+        "include": [
+          "functions/test/matchingEndToEnd.test.mjs"
+        ],
+        "exclude": [
+          "the emulator run -- INT-004 asked for a proof of the pipeline, which is pure composition once the Firestore port is substituted"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/test/matchingEndToEnd.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "an electrical job contacts the three electricians and none of the three plumbers in the same cells",
+        "the composed discovery->eligibility->rank path agrees with what the runner does",
+        "exclusions carry a reason, so a quiet result is diagnosable",
+        "a job with no coordinates contacts nobody",
+        "suspended, unapproved and unactivated providers are never contacted",
+        "a radius past the precision divergence point still finds workers (REM-105)"
+      ],
+      "implementation": [
+        "functions/test/matchingEndToEnd.test.mjs: 7 tests, Firestore port substituted with an in-memory list keyed by the real geohash module"
+      ],
+      "verification": "7 tests, one of which fails against the pre-REM-105 precision behaviour",
+      "evidence_required": "The wide-radius test must fail with the production symptom when the precision fix is reverted",
+      "source_finding": "INT-004 in docs/SKILLS_EXCHANGE_REMAINING_WORK.md asked for exactly this proof and named the acceptance criterion",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "Four of the five original tests passed on the first corrected run and none of them could see the precision defect, because 10 km resolves to precision 4 whether the precision comes from the radius or from the write side. The test that catches it had to use a 60 km radius -- past the divergence point AND past the 30-value query cap, so it exercises the chunking too. That is the same lesson as REM-098/099/103: the first test that passes is not evidence until something is broken on purpose.",
+      "verification_note": "evidence: functions/test/matchingEndToEnd.test.mjs 7/7; suite 1558 = 1416 pure-core + 142 callable, 0 fail. Probe: coveringCellChunks reverted to radius-derived precision -> 'REM-105: a radius wider than one cell still finds workers' fails with 'no worker found at 60 km: no eligible worker in any configured radius', which is the exact production symptom; restored, 7/7. The earlier five tests pass under BOTH behaviours, which is recorded because it is why the defect survived 223 unit tests."
+    },
+    {
+      "id": "REM-105",
+      "phase": 20,
+      "title": "A wide dispatch radius queried coarser cells than providers are stored at, and found nobody",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-104"
+      ],
+      "description": "Writing the end-to-end matching proof (REM-104) surfaced a real defect underneath it. Providers are written at GEOHASH_PRECISION = 4 by buildLocationPatch, but coveringCells chose its own precision from the radius via precisionForRadius. Below 40 km they agree by coincidence -- the shipped 5/10/15 km ladder all resolves to 4 -- and at 40 km and above precisionForRadius chose 3, because growing the ring past the 30-value Firestore `in` cap made it fall back to a coarser cell. A precision-3 string is a PREFIX of a precision-4 one, so where('geohash','in',['kxy']) matches no stored 's8p1': the query returns nothing and discovery reports 'no eligible worker in any configured radius' in a city full of workers. It is indistinguishable from an empty service area, which is why it would have been diagnosed as a supply problem rather than a bug.",
+      "goal": "Discovery always queries at the precision providers are stored at, and a radius too wide for one query is chunked rather than coarsened",
+      "scope": {
+        "include": [
+          "functions/src/matching/geohash.ts",
+          "functions/src/matching/availability.ts",
+          "functions/src/matching/discovery.ts",
+          "functions/test/matchingEndToEnd.test.mjs",
+          "functions/test/matchingDiscovery.test.mjs"
+        ],
+        "exclude": [
+          "changing GEOHASH_PRECISION -- 4 is the right index precision for the service area; the query was what moved"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/matching/geohash.ts",
+        "functions/src/matching/discovery.ts"
+      ],
+      "acceptance_criteria": [
+        "GEOHASH_PRECISION lives where both the write side and the query side read it",
+        "precisionForRadius never returns a precision finer than the stored one",
+        "coveringCellChunks returns the full ring at the stored precision, in chunks that each fit the 30-value cap",
+        "discovery fetches every chunk and distance-filters the union, so a wide radius is complete rather than silently empty",
+        "duplicatesRemoved still means 'indexed in several cells', not 'fetched in two chunks'",
+        "a 60 km radius finds workers within it"
+      ],
+      "implementation": [
+        "geohash.ts: GEOHASH_PRECISION moved here; precisionForRadius takes a maxPrecision; coveringCellChunks added; coveringCells kept as the first chunk for small radii",
+        "availability.ts: re-exports GEOHASH_PRECISION from geohash.ts instead of defining a second copy",
+        "discovery.ts: fetches every chunk"
+      ],
+      "verification": "7 matchingEndToEnd tests plus the 11 existing matchingDiscovery tests still pass",
+      "evidence_required": "Reverting to radius-derived precision must fail the wide-radius test with the production symptom",
+      "source_finding": "REM-104's end-to-end test, which is what the roadmap's INT-004 asked for",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "The first attempt at this fix was wrong in an instructive way: I wrote coveringCellChunks to keep the ring and skip the 30-value check, assuming chunking was already handled. The check showed precision was still 3 at 40 km, because the BUDGET was what forced the coarser cell -- the chunking had to happen at the query layer, not in the cell math. Two measurements caught it (the cell length at 60 km, and the 1-chunk/49-cell output) and neither would have come from reading the code. The existing discovery test that failed initially was also right and I was wrong: it asserted duplicatesRemoved counts cell duplicates, and my chunk-level dedupe had changed what that counter means.",
+      "verification_note": "evidence: suite 1558 = 1416 pure-core + 142 callable, 0 fail. matchingDiscovery 11/11, matchingEndToEnd 7/7. Probe (decisive): coveringCellChunks reverted to precisionForRadius -> cells at 50 km are length 3 instead of 4, and 'REM-105: a radius wider than one cell still finds workers' fails with 'no worker found at 60 km: no eligible worker in any configured radius' -- the exact symptom a real operator would see; restored, 7/7. Measured after the fix: 5/10/15 km -> 1 chunk of 9 cells; 40/50 km -> 2 chunks of 49; 80 km -> 5 chunks of 121; every cell length 4 and the stored geohash is always in the set."
     }
   ],
   "current_story": "MSG-001",

@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1548" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1558" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -704,6 +704,12 @@ jobs:
       # reported as missing.
       - run: node scripts/check_stale_doc_claims.mjs --selftest
       - run: node scripts/check_stale_doc_claims.mjs
+      # REM-103: the dispatch query asked for POSTED alone while the runner accepted POSTED and
+      # QUOTING, so a job stopped being matched the moment a worker quoted on it. A pure test cannot
+      # see this -- the query lives in index.ts, which the pure suite never imports -- so it is a
+      # source guard, and it refuses a literal because deriving the filter is what stops the drift.
+      - run: node scripts/check_dispatch_status_agreement.mjs --selftest
+      - run: node scripts/check_dispatch_status_agreement.mjs
       # AUDIT-R26: a bounded-guess secret must count its attempts inside a transaction.
       - run: node scripts/check_doorstep_pin_atomic.mjs --selftest
       - run: node scripts/check_doorstep_pin_atomic.mjs

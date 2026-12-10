@@ -115,7 +115,21 @@ export interface DispatchJob {
  * about a job. `POSTED` is the job awaiting workers; `QUOTING` is the same job while quotes arrive.
  * Once any worker is selected the job is no longer open to a dispatcher.
  */
-const DISPATCHABLE_STATUSES = new Set(["POSTED", "QUOTING"]);
+export const DISPATCHABLE_STATUSES: ReadonlySet<string> = new Set(["POSTED", "QUOTING"]);
+
+/**
+ * The same allowlist as a LIST, for the Firestore query that selects candidate jobs.
+ *
+ * REM-103: the runner accepted `QUOTING` and the query that finds jobs to dispatch only asked for
+ * `POSTED`. The two were written independently, the set was private to this module so nothing could
+ * share it, and the result was that a job which received a quote stopped being matched to workers --
+ * exactly the moment more quotes are wanted. A job that quietly stops being dispatched looks like a
+ * quiet marketplace, not like a bug.
+ *
+ * Exported so the query DERIVES its filter from this list instead of repeating it. Duplicating a
+ * vocabulary in two places is how the two halves of this feature came to disagree.
+ */
+export const DISPATCHABLE_STATUS_LIST: readonly string[] = [...DISPATCHABLE_STATUSES];
 
 export interface DispatchTickResult {
   jobId: string;
