@@ -11,9 +11,9 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1378** | local + CI; the `npm test` suite pins 1468 including the 90 callables | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1378** | local + CI; the `npm test` suite pins 1470 including the 92 callables | yes |
 | Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **1378** | CI, same job; thresholds 90/80/90 | yes |
-| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **90** | local + CI; count pinned to 90 | yes |
+| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **92** | local + CI; count pinned to 92 | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **207** | CI (`Backend handler tests`), count pinned to 207 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **150** (140 executed, 10 gated) | CI (`Firestore rules tests`), count pinned to 150 tests / 140 pass in CI | yes |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
@@ -50,7 +50,7 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (1468 = 1378 pure-core + 90 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (1470 = 1378 pure-core + 92 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
    (1314 pure-core tests only), and `npm run test:callables` (85, pinned) as its own gate.
 2. `functions-handlers`: the 207 handler tests on the Firestore emulator; the step asserts

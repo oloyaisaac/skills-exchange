@@ -9391,6 +9391,46 @@
       "review_report": "docs/qa/TEST_STRATEGY.md",
       "notes": "The failure was invisible locally because three earlier runs of `npm run test:coverage ... | tail` reported the exit code of `tail`. The gate was red the whole time.",
       "verification_note": "evidence: before the move, npm run test:coverage >file; echo $? -> 1 with '# Error: 66.67% line coverage does not meet threshold of 90%'. After moving four tests to test/callables/retentionSweep.test.mjs: exit 0, 97.71% lines / 90.53% branches / 97.62% functions, 1378 pure-core pass. npm test 1468/1468; test:callables 90/90. Guard check_pure_suite_isolation.mjs: clean run passes 86 files, appending a loadBackendWithFakeFirestore call to test/retention.test.mjs exits 1 naming the file, restoring exits 0. check_guard_wiring 112."
+    },
+    {
+      "id": "REM-089",
+      "phase": 19,
+      "title": "The chat-message sweep ran twice per document and counted it twice",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-086"
+      ],
+      "description": "chat_messages is the only collectionGroup:true retention category, and FakeFirestore had no collectionGroup, so the sweep reported 'db.collectionGroup is not a function' inside its own report and the category did nothing -- untested, in the category whose blankFields are the message bodies. Adding collectionGroup to the fake exposed a second, production defect: planSweep collects bare document IDS, and an id is unique only within a collection, so jobs/j1/messages/msg_1 and jobs/j2/messages/msg_1 both contribute 'msg_1'. The sweep iterated that list and, for each duplicate, re-visited EVERY ref with that id: two documents written four times, entry.anonymised reporting 4. The purge loop is worse in kind -- recordRetentionDeletion uses a deterministic id and swallows ALREADY_EXISTS as success, and delete() succeeds silently against an absent document, so the duplicate is invisible.",
+      "goal": "The collection-group category actually runs under test, and each swept document is acted on exactly once however many candidates share its id",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "functions/test/support/fakeFirestore.mjs",
+          "functions/test/callables/retentionSweep.test.mjs"
+        ],
+        "exclude": [
+          "Making document ids globally unique -- they are not, and the fix must not assume they are"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "functions/test/support/fakeFirestore.mjs"
+      ],
+      "acceptance_criteria": [
+        "FakeFirestore implements collectionGroup with Firestore's last-path-segment matching rule",
+        "A chained collection-group query stays a group query (where/orderBy/limit do not lose the group)",
+        "Two jobs' messages with the same id are both anonymised, and both exactly once",
+        "retention_reports says anonymised: 2, not 4",
+        "A deeper collection named differently is not swept by the group"
+      ],
+      "verification": "Two callables tests driving the real sweep; reverting the dedup fails with expected 2 actual 4; unbinding collectionGroup fails the group tests",
+      "evidence_required": "anonymised=2 after the fix and 4 before it; reactions collection untouched",
+      "source_finding": "REM-088 follow-up: the known FakeFirestore collectionGroup gap",
+      "reviewer": "R09",
+      "review_report": "functions/test/callables/retentionSweep.test.mjs",
+      "notes": "The fake hid the feature and also hid a defect the feature would have exposed. Both were one root cause: an untested path is an unmeasured one.",
+      "verification_note": "evidence: chat_messages sweep over jobs/j1/messages msg_1 and jobs/j2/messages msg_1 (500 days old) -- with the dedup reverted, retention_reports records anonymised 4 and the test fails 'expected: 2, actual: 4'; with new Set(plan.anonymiseIds) it records 2. Unbinding collectionGroup from the fake fails the group tests (1 pass 1 fail). jobs/j1/messages/msg_1/reactions keeps emoji 'wave' and note 'keep me'. Suite 1470 total = 1378 pure-core + 92 callable; coverage 97.71/90.53/97.62 exit 0."
     }
   ],
   "current_story": "MSG-001",
