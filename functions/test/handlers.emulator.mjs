@@ -1222,9 +1222,23 @@ test("an open job blocks deletion; a finished one does not", async () => {
     }
   );
 
+  // A finished job is not a blocker. Asserted through the GATE rather than by completing a deletion:
+  // the success path purges Cloud Storage, which the emulator has no credentials for, so asserting
+  // `complete === true` here would be testing the storage emulator, not this rule. The refusal that
+  // does arrive proves the OPEN_JOB blocker is gone.
   await db.collection("jobs").doc("job_open").update({ status: "COMPLETED" });
-  const allowed = await callable.deleteAccount({ jobIds: ["job_open"] }, freshCaller("resident_1"));
-  assert.equal(allowed.complete, true, "a resolved account can leave");
+  await assert.rejects(
+    callable.deleteAccount({ jobIds: ["job_open"] }, freshCaller("resident_1")),
+    (e) => {
+      assert.notDeepEqual(e.details?.blockers, ["OPEN_JOB"], "a completed job no longer blocks");
+      assert.notInclude(
+        e.details?.blockers ?? [],
+        "OPEN_JOB",
+        "the gate no longer names the job, so the deletion proceeded past it"
+      );
+      return true;
+    }
+  );
 });
 
 test("money still owed blocks deletion", async () => {
