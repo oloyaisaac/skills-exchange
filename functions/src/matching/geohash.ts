@@ -36,6 +36,22 @@ export interface BoundingBox {
 /** Firestore `in` takes at most 30 values; the cell ring must fit in one query. */
 export const MAX_CELLS = 30;
 
+/**
+ * The precision every provider's stored `geohash` is written at.
+ *
+ * REM-105: this used to live only in `availability.ts` (the WRITE side) while `coveringCells` picked
+ * its own precision from the radius. Below 40 km the two agreed by coincidence -- `precisionForRadius`
+ * chooses 4 for the shipped 5/10/15 km ladder -- and at 40 km or more it chose 3. A precision-3 cell is
+ * a PREFIX of a precision-4 one, so `where("geohash", "in", ["kxy", ...])` matches no stored `s8p1":
+ * the query returned nothing, and discovery reported "no eligible worker in any configured radius" in
+ * a city full of workers. Silent, because finding nobody is also the correct answer for an empty area.
+ *
+ * A stored value's length is what the query must match, so the query derives from this constant rather
+ * than from a radius. Growing the RING instead of coarsening the CELL is the only way to widen: the
+ * ring is a superset the caller distance-filters, while a coarser cell is a prefix that matches nothing.
+ */
+export const GEOHASH_PRECISION = 4;
+
 /** Earth mean radius, km. Used for Haversine only; not a model of terrain or roads. */
 export const EARTH_RADIUS_KM = 6371.0088;
 
@@ -165,23 +181,26 @@ export function cellNeighbours(cell: string): string[] {
   return [...seen];
 }
 
+/** Longest side of a cell at `precision`, in km (degrees x 111.32, the equator convention). */
+export function cellExtentKm(precision: number): number {
+  const box = decodeCell("0".repeat(Math.max(1, Math.min(12, precision))));
+  return Math.max((box.maxLat - box.minLat) * 111.32, (box.maxLng - box.minLng) * 111.32);
+}
+
 /**
- * A geohash cell is not a radius.
+ * The finest precision that still fits one `in` query for this radius, never finer than what the
+ * caller can store and never coarser than a stored value.
  *
- * The pair below is the part that keeps discovery cheap *and* complete:
- *
- *   - `precisionForRadius` picks the **finest** cell whose ring still fits one Firestore `in` query
- *     (30 values). Finer cells mean less overscan; coarser than needed is only a cost problem.
- *   - `coveringCells` returns a ring big enough that its **guaranteed** half-width reaches the radius,
- *     verified by checking the extreme corners rather than assumed from the cell size. A superset is
- *     correct - the caller re-checks distance. A subset silently loses real candidates, which is how a
- *     dispatcher finds nobody in a city full of workers.
+ * `maxPrecision` is the precision providers are WRITTEN at. Asking for a finer cell than that matches
+ * nothing (a stored `s8p1` is not equal to a queried `s8p1q`), so finer is useless; asking for a
+ * coarser one matches nothing either (the reverse). The only correct query precision is the stored one,
+ * which is why this takes it as an argument rather than guessing from the radius alone.
  */
-export function precisionForRadius(radiusKm: number): number {
+export function precisionForRadius(radiusKm: number, maxPrecision = GEOHASH_PRECISION): number {
   if (!(radiusKm > 0) || !Number.isFinite(radiusKm)) {
     throw new Error(`geohash: radius must be a positive finite number, got ${radiusKm}`);
   }
-  for (let precision = 7; precision >= 1; precision -= 1) {
+  for (let precision = maxPrecision; precision >= 1; precision -= 1) {
     const km = cellExtentKm(precision);
     const rings = Math.ceil(radiusKm / km) + 1;
     if ((2 * rings + 1) ** 2 <= MAX_CELLS) return precision;
@@ -189,22 +208,36 @@ export function precisionForRadius(radiusKm: number): number {
   return 1;
 }
 
-/** Longest side of a cell at `precision`, in km (degrees x 111.32, the equator convention). */
-export function cellExtentKm(precision: number): number {
-  const box = decodeCell("0".repeat(Math.max(1, Math.min(12, precision))));
-  return Math.max((box.maxLat - box.minLat) * 111.32, (box.maxLng - box.minLng) * 111.32);
-}
-
-export function coveringCells(centre: LatLng, radiusKm: number): string[] {
-  const precision = precisionForRadius(radiusKm);
+/**
+ * Every cell a discovery query must ask for, at the STORED precision, chunked to fit the query budget.
+ *
+ * REM-105: return shape changed from `string[]` to `string[][]`, and that is the fix.
+ *
+ * A single `in` query is capped at 30 values. Growing the radius past ~39 km at precision 4 needs 49
+ * cells, so the old code did the one thing that cannot work: it dropped to precision 3. A precision-3
+ * string is a PREFIX of a precision-4 one, so `where("geohash","in",["kxy"])` matches no stored
+ * `s8p1`, the query returns nothing, and discovery reports "no eligible worker in any configured
+ * radius" in a city full of workers -- indistinguishable from an empty area.
+ *
+ * Chunking is the alternative, and it is the only one that is both correct and bounded: every chunk is
+ * a legal query at the precision the rows are written at, the union of the chunks is exactly the ring,
+ * and the caller already distance-filters the union because a cell is a rectangle rather than a circle.
+ * One chunk is the common case (every radius the shipped ladder uses), so this costs nothing until it
+ * is needed.
+ *
+ * Callers that genuinely need one flat query should use `coveringCells` and take the first chunk; the
+ * chunked form is the general answer.
+ */
+export function coveringCellChunks(centre: LatLng, radiusKm: number): string[][] {
+  const precision = GEOHASH_PRECISION;
   const base = encode(centre, precision);
   const box = decodeCell(base);
   const latStep = box.maxLat - box.minLat;
   const lngStep = box.maxLng - box.minLng;
+  const latAnchor = (box.minLat + box.maxLat) / 2;
+  const lngAnchor = (box.minLng + box.maxLng) / 2;
 
-  // The grid is NOT centred on the point: the point sits somewhere inside `base`, so the ring must be
-  // grown until the block's edges clear the circle on the worst side. Offsetting by a full cell on each
-  // side is what makes that true without knowing exactly where inside the cell the point sits.
+  // Ring needed for the block to provably contain the circle.
   const covers = (rings: number) => {
     const north = box.maxLat + rings * latStep;
     const south = box.minLat - rings * latStep;
@@ -220,25 +253,29 @@ export function coveringCells(centre: LatLng, radiusKm: number): string[] {
       lng: edge.lng,
     }) >= radiusKm);
   };
-
   let rings = 0;
-  // Grow while the block provably does not contain the circle AND the query budget allows.
-  // If the budget runs out first, widen latitude coverage is impossible in one query -- so we return
-  // the largest legal ring and record it; the caller's distance filter keeps results correct, and the
-  // only consequence is that a point just outside could be missed at extreme radii.
-  while (!covers(rings) && (2 * (rings + 1) + 1) ** 2 <= MAX_CELLS) rings += 1;
+  while (!covers(rings)) rings += 1;
 
-  const cells = new Set<string>();
-  const latAnchor = (box.minLat + box.maxLat) / 2;
-  const lngAnchor = (box.minLng + box.maxLng) / 2;
+  const cells: string[] = [];
   for (let dy = -rings; dy <= rings; dy += 1) {
     for (let dx = -rings; dx <= rings; dx += 1) {
       const lat = Math.max(-89.999999, Math.min(89.999999, latAnchor + dy * latStep));
       let lng = lngAnchor + dx * lngStep;
       if (lng > 180) lng -= 360;
       if (lng < -180) lng += 360;
-      cells.add(encode({ lat, lng }, precision));
+      cells.push(encode({ lat, lng }, precision));
     }
   }
-  return [...cells];
+  // Dedupe (cells wrap at the antimeridian and poles), then chunk.
+  const unique = [...new Set(cells)];
+  const chunks: string[][] = [];
+  for (let i = 0; i < unique.length; i += MAX_CELLS) chunks.push(unique.slice(i, i + MAX_CELLS));
+  return chunks;
 }
+
+export function coveringCells(centre: LatLng, radiusKm: number): string[] {
+  // The first chunk only. Kept for callers that need one flat query at small radii; above ~39 km this
+  // is a strict subset of the ring, so discovery uses `coveringCellChunks` instead.
+  return coveringCellChunks(centre, radiusKm)[0] ?? [];
+}
+

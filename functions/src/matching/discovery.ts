@@ -17,7 +17,7 @@
  * Kept pure and dependency-injected so the backend suite can prove it without Firestore.
  */
 
-import { coveringCells, haversineKm, MAX_CELLS, type LatLng } from "./geohash.js";
+import { coveringCellChunks, haversineKm, MAX_CELLS, type LatLng } from "./geohash.js";
 import type { Candidate } from "./eligibility.js";
 
 /** Fetches provider documents whose `geohash` equals any of the given cells. */
@@ -67,10 +67,21 @@ export async function discoverInRadius(
     throw new Error(`discovery: invalid centre ${centre.lat},${centre.lng}`);
   }
 
-  const cellsQueried = coveringCells(centre, radiusKm);
-  assertWithinCellBudget(cellsQueried);
+  // REM-105: CHUNKED, not capped. A single `in` query holds 30 values; past ~39 km at the stored
+  // precision the ring needs more than that, and the old code responded by coarsening the cell -- a
+  // precision-3 string is a PREFIX of a precision-4 one, so the query matched nothing and discovery
+  // reported an empty city. Every chunk here is a legal query at the precision providers are written
+  // at, and their union is the ring. The distance filter below already handles the overscan.
+  const chunks = coveringCellChunks(centre, radiusKm);
+  assertWithinCellBudget(chunks[0] ?? []);
 
-  const rows = await fetchByCells(cellsQueried);
+  // Every chunk is concatenated and the existing dedupe below owns the collapse. Deduping here would
+  // make `duplicatesRemoved` mean "appeared in two chunks" instead of "indexed in several cells", and
+  // that counter is what tells an operator a worker's serving area is wide.
+  const rows: Candidate[] = [];
+  for (const chunk of chunks) {
+    for (const row of await fetchByCells(chunk)) rows.push(row);
+  }
 
   const seen = new Set<string>();
   const candidates: Candidate[] = [];
@@ -106,7 +117,8 @@ export async function discoverInRadius(
 
   return {
     candidates,
-    cellsQueried,
+    // The flat union, which is what a caller logging "how much did we ask for" needs.
+    cellsQueried: chunks.flat(),
     documentsScanned: rows.length,
     duplicatesRemoved,
     outsideRadiusRemoved,
