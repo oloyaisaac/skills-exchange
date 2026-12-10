@@ -9775,6 +9775,74 @@
       "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
       "notes": "Two test-harness defects were fixed on the way, both of the same kind: a fake that was less capable than Firestore. transaction.getAll did not exist, so recordReconciliationEvidenceFingerprint threw 'tx.getAll is not a function' and the feature was unreachable from the callable suite; and three of my own requireCapability injections had been written onto the same line as the following statement -- valid TypeScript, correct behaviour, invisible to every test, and misleading to a reviewer. The guard now refuses a gate that shares its line.",
       "verification_note": "evidence: 5/5 in test/callables/reconciliationCapability.test.mjs. Probes: (a) swap all three gates to audit.read -> fails tests 1, 2 and 3 (reader roles admitted) while test 4 (super_admin) still passes; (b) remove openReconciliationCase's gate alone -> fails tests 1 and 3; (c) remove recordReconciliationEvidenceFingerprint's or completeAuditReconciliation's alone -> each fails test 2. Two fixture errors of mine were caught by the callables' own validators (a non-UUID id, a prose reason, a missing targetUid) -- the code was right each time. Measured after: 20 callables gated on 11 of 22 capabilities, 0 flat, 3 party-scoped. Row 2 of the gap matrix moved from PARTLY WIRED to WIRED, with the operator migration named as the one thing still outstanding. Suite 1519 = 1387 pure-core + 132 callable."
+    },
+    {
+      "id": "REM-098",
+      "phase": 20,
+      "title": "The live consent path could not record an optional purpose, so marketing had no consent to check",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-044",
+        "REM-097"
+      ],
+      "description": "docs/TRUST_SAFETY_GAP_MATRIX.md section 3 had said since the matrix was written that consentLedger.ts's required/optional separation was 'still missing from the wired path', and scripts/check_consent_claims.mjs existed to stop the compliance table claiming otherwise. What the wired path actually did: buildConsentRecord accepted exactly {version, grants} with three REQUIRED keys (terms, privacy, dataProcessing) and no optional purpose at all, so no callable could record a marketing grant OR a marketing refusal. Nothing unlawful shipped, because no code sends marketing -- but the first marketing message would have found no consent to consult, and the only place to add one would have been the required set, which section 7 forbids.",
+      "goal": "The live path records an optional purpose as a decision (grant or refusal), refuses an unknown purpose instead of dropping it, and lets a person stop marketing without giving up their account standing",
+      "scope": {
+        "include": [
+          "functions/src/compliance.ts",
+          "functions/src/index.ts",
+          "functions/test/compliance.test.mjs",
+          "functions/test/callables/optionalConsent.test.mjs",
+          "functions/test/support/fakeFirestore.mjs",
+          "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+          "app/src/main/java/com/example/data/remote/ConsentVersions.kt",
+          "app/src/main/java/com/example/data/remote/CallableContracts.kt",
+          "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+          "app/src/main/java/com/example/ui/components/AccountComplianceDialog.kt",
+          "app/src/main/java/com/example/ui/screens/MainScreen.kt",
+          "app/src/main/res/values/strings.xml",
+          "app/src/main/res/values-sw/strings.xml",
+          "docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md",
+          "docs/TRUST_SAFETY_GAP_MATRIX.md",
+          "docs/privacy/ROPA.md",
+          "docs/qa/TEST_STRATEGY.md",
+          "audit/REVIEWER_30.md"
+        ],
+        "exclude": [
+          "sending a marketing message -- no code does, and the ROPA section says what would have to happen first"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/compliance.ts",
+        "functions/src/index.ts",
+        "functions/test/support/fakeFirestore.mjs"
+      ],
+      "verification": "22 tests (12 pure-core + 10 callable), two probes (whole-map write; callable drops data.optional), and the consent-claims guard",
+      "evidence_required": "Writing each optional purpose as one object instead of a dotted path fails exactly the test named 'a consent write does not erase an optional decision it did not name', and nothing else -- which is the proof the granular write is necessary rather than decorative",
+      "source_finding": "the gap matrix's own section 3 had recorded the required/optional separation as missing from the wired path since it was written",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "Two harness defects were fixed on the way, both the same kind as REM-097's: a fake less capable than Firestore. It stored 'optional.marketing' as a literal key, so doc.get('optional.marketing') returned undefined; and its merge was {...existing, ...expanded}, which replaces existing.optional wholesale -- the exact bug under test. The first version of the merge test was vacuous and is worth recording: with one live purpose the wrong implementation destroys nothing, so the test passed against both. Seeding a second decision made the probe fail exactly that test. The compliance row that says IMPLEMENTED also had to be earned: it carries what is NOT yet exercised (nothing sends marketing) rather than implying the feature is in use.",
+      "verification_note": "evidence: 22 tests (12 pure-core in compliance.test.mjs, 10 callable in callables/optionalConsent.test.mjs), suite 1541 = 1399 pure-core + 142 callable, 0 fail. Probes: (a) recordConsent writes `record` instead of per-purpose dotted paths -> fails exactly 'a consent write does not erase an optional decision it did not name' and nothing else; (b) the callable omits data.optional -> fails 4 tests (grant, refusal, merge, unknown-purpose). Guards green: check_consent_claims (row flips to IMPLEMENTED and fails if it overstates), check_suite_counts (1541/142 pinned), check_audit_numbers (205 strings / 171 sites), check_ui_copy (607/607), check_string_localisation (196/196), check_contracts_are_called (54 contracts, 48 invoked). Not exercised end to end: no marketing message is sent, so nothing calls optionalGranted() in production yet.",
+      "acceptance_criteria": [
+        "compliance.ts has OPTIONAL_CONSENT_KEYS separate from REQUIRED_CONSENT_KEYS; no optional purpose can satisfy a required check",
+        "recordConsent accepts an 'optional' map; a refusal is stored as {granted:false,decidedAt} and is distinguishable from 'never asked' (absent)",
+        "an unknown optional purpose and a non-boolean value are refused with invalid-argument, not silently dropped",
+        "optionalGranted() returns false for refused, absent and undefined alike",
+        "each purpose is written on its own dotted field path so a write cannot erase a decision it did not name (proven by probe: whole-map write fails exactly that test)",
+        "withdrawOptionalConsent stops one optional purpose and leaves the required consent, the grants and the account intact; a required purpose through that path is refused",
+        "the privacy sheet offers 'Stop marketing messages' as a separate control from 'Withdraw my consent', using string resources in both locales",
+        "docs: the status row says IMPLEMENTED with accurate evidence, the gap matrix records the partial adoption, and ROPA states what is now collectable while claiming no marketing processing activity"
+      ],
+      "implementation": [
+        "functions/src/compliance.ts: OPTIONAL_CONSENT_KEYS, OptionalDecision, ConsentRecord.optional, optional validation in buildConsentRecord, optionalGranted, buildOptionalWithdrawal",
+        "functions/src/index.ts: recordConsent passes data.optional and writes each purpose as a dotted path; new withdrawOptionalConsent callable",
+        "functions/test/support/fakeFirestore.mjs: setFieldPath/getFieldPath -- the fake stored dotted keys literally and merged too shallowly, so the merge property was untestable",
+        "functions/test/compliance.test.mjs: 12 pure-core tests; functions/test/callables/optionalConsent.test.mjs: 10 callable tests",
+        "app: FirebaseService.withdrawOptionalConsent, SkillsExchangeViewModel.withdrawOptionalConsent, ConsentVersions.MARKETING_PURPOSE, PrivacyAndTermsSheet control + 2 strings in values and values-sw, CallableContracts entry with a real call site"
+      ],
+      "evidence": "1541 unit tests (1399 pure-core + 142 callable), 0 fail. Probes: (a) whole-map write instead of dotted -- fails exactly 'a consent write does not erase an optional decision it did not name'; (b) callable drops data.optional -- fails 4 tests. check_consent_claims, check_suite_counts, check_audit_numbers, check_ui_copy, check_string_localisation, check_contracts_are_called all pass."
     }
   ],
   "current_story": "MSG-001",

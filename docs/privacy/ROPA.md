@@ -60,7 +60,15 @@ record, not legal advice, and no filing, notification or DPA signature is claime
 4. **Cross-border transfer instruments.** `PROCESSORS.md` names each processor and its contract
    status; no signed DPA is claimed, and the project region is a deployment choice that this
    repository does not pin.
-5. **Consent for analytics or marketing.** None is collected, so none is listed.
+5. **Consent for analytics or marketing.** No analytics consent is collected, and **no marketing message
+   is sent by any code**, so there is no marketing processing activity to list. Marketing consent *can*
+   now be recorded (REM-098): the privacy sheet offers "Stop marketing messages", `recordConsent`
+   accepts an optional `marketing` purpose and stores a grant or a refusal per purpose, and
+   `withdrawOptionalConsent` stops it without touching the required consent. The record is kept as
+   evidence of the decision — including a refusal, which is what makes a later decision not to send
+   demonstrable. **If a marketing send is ever added, this section must gain a row before it ships**:
+   the consent exists, but a ROPA entry needs an actual purpose and lawful basis, and neither is
+   claimed here while nothing is sent.
 
 ## 4. Keeping this honest
 

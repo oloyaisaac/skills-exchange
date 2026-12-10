@@ -285,4 +285,7 @@
     <string name="review_report_ok">Report received</string>
     <string name="review_report_failed">Report not filed</string>
     <string name="review_report_dismiss">Dismiss</string>
+    <!-- REM-098: the optional consent purpose, offered separately from the required agreement. -->
+    <string name="consent_stop_marketing">Stop marketing messages</string>
+    <string name="consent_stop_marketing_note">This does not affect your account or your agreement to the terms.</string>
 </resources>

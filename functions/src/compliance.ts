@@ -28,6 +28,24 @@ export function requireCurrentConsentVersion(version: string): void {
 }
 
 export const REQUIRED_CONSENT_KEYS = ["terms", "privacy", "dataProcessing"] as const;
+
+/**
+ * REM-098: the OPTIONAL purposes the live consent path can now record.
+ *
+ * `consentLedger.ts` has modelled required and optional purposes separately since it was written, and
+ * `docs/TRUST_SAFETY_GAP_MATRIX.md` §3 has said ever since that the separation is *missing from the wired
+ * path*: `buildConsentRecord` accepted exactly `terms`, `privacy` and `dataProcessing`, all required, and
+ * no callable could record a marketing grant or a marketing refusal. Nothing unlawful shipped, because
+ * no code sends marketing — but the first marketing message would have found no consent to check, and
+ * the only place to add one would have been the required set, which §7 forbids.
+ *
+ * Kept deliberately separate from REQUIRED_CONSENT_KEYS rather than merged into one map with a flag:
+ * the property that matters is that `requiredSatisfied`-equivalent logic cannot see these at all, and
+ * a single map with a boolean is one refactor away from being consulted by accident.
+ */
+export const OPTIONAL_CONSENT_KEYS = ["marketing"] as const;
+
+export type OptionalConsentKey = (typeof OPTIONAL_CONSENT_KEYS)[number];
 export const DSAR_SLA_DAYS = 30;
 export const CONSENT_VERSION_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -57,13 +75,28 @@ export function consentSourceFor(context: { app?: unknown } | null | undefined):
 export interface ConsentInput {
   version?: unknown;
   grants?: Record<string, unknown>;
+  /** REM-098: optional purposes. Absent means "not asked", which is not the same as "refused". */
+  optional?: Record<string, unknown>;
 }
+
+/**
+ * What the person decided about one optional purpose.
+ *
+ * Three states, not two. `undefined` — the key is absent — means the question was never put to them,
+ * and a system that treats "never asked" as "refused" understates consent while one that treats it as
+ * "granted" invents it. `granted: false` is a real decision and is recorded as one, because the
+ * evidence that you may NOT send marketing is as much a part of the lawful basis as the evidence that
+ * you may.
+ */
+export type OptionalDecision = { granted: boolean; decidedAt: number };
 
 export interface ConsentRecord {
   version: string;
   acceptedAt: number;
   grants: Record<ConsentKey, true>;
   source: ConsentSource;
+  /** Present only for the optional purposes the person actually decided. */
+  optional?: Partial<Record<OptionalConsentKey, OptionalDecision>>;
 }
 
 export function buildConsentRecord(
@@ -82,12 +115,48 @@ export function buildConsentRecord(
       throw new Error(`consent for '${key}' is required`);
     }
   }
+
+  // REM-098: optional purposes, validated separately and never folded into `grants`.
+  //
+  // The refusal that matters is an unknown key: accepting `{ marketing: true, tracking: true }` and
+  // storing only `marketing` would let a client believe it had recorded a consent the server silently
+  // dropped -- the worst possible failure for a consent record, because the platform would then rely on
+  // a grant it cannot evidence, and the client would have no reason to ask again.
+  const optionalInput = input?.optional;
+  if (optionalInput !== undefined && (optionalInput === null || typeof optionalInput !== "object" || Array.isArray(optionalInput))) {
+    throw new Error("optional consent must be an object of purpose -> boolean");
+  }
+  const optional: Partial<Record<OptionalConsentKey, OptionalDecision>> = {};
+  for (const [key, value] of Object.entries((optionalInput ?? {}) as Record<string, unknown>)) {
+    if (!(OPTIONAL_CONSENT_KEYS as readonly string[]).includes(key)) {
+      throw new Error(`unknown optional consent purpose: '${key}'`);
+    }
+    if (typeof value !== "boolean") {
+      throw new Error(`optional consent for '${key}' must be true or false`);
+    }
+    optional[key as OptionalConsentKey] = { granted: value, decidedAt: now };
+  }
+
   return {
     version,
     acceptedAt: now,
     grants: { terms: true, privacy: true, dataProcessing: true },
     source,
+    // Absent rather than `{}` when nothing optional was decided: an empty object in a legal record
+    // reads as "the question was asked and answered with nothing", which is a different claim.
+    ...(Object.keys(optional).length > 0 ? { optional } : {}),
   };
+}
+
+/**
+ * Whether an optional purpose is currently granted.
+ *
+ * Returns false for "never asked" and for "refused" alike, because the only safe default for a purpose
+ * that may never be a condition of service is to send nothing. Callers that need to distinguish the two
+ * read `record.optional` directly.
+ */
+export function optionalGranted(record: ConsentRecord | undefined, purpose: OptionalConsentKey): boolean {
+  return record?.optional?.[purpose]?.granted === true;
 }
 
 export interface GuarantorExportRow {
@@ -195,6 +264,38 @@ export function buildGuarantorConsentRecord(
  * A consent receipt that can be deleted proves nothing; the record keeps the original grant and adds
  * the revocation, so the platform can show it stopped relying on the grant from a given moment.
  */
+/**
+ * REM-098: withdraw ONE optional purpose without touching the required consent.
+ *
+ * The existing `withdrawConsent` callable revokes the whole record, which is the right shape for a
+ * required consent (it ends the lawful basis for the service) and the wrong shape for marketing.
+ * Someone who wants to stop receiving marketing should not have to withdraw their acceptance of the
+ * terms to do it -- under §7 that is a coerced withdrawal, and it would also take away their access to
+ * the marketplace for exercising a right they are entitled to.
+ *
+ * Returns the patch to merge onto `users/{uid}/consents/{version}`, so the grant is recorded as
+ * `granted: false` rather than deleted: the record must show that a decision was made, and when.
+ */
+export function buildOptionalWithdrawal(
+  input: { version?: unknown; purpose?: unknown } | undefined,
+  now: number
+): { version: string; purpose: OptionalConsentKey; decision: OptionalDecision } {
+  const version = typeof input?.version === "string" ? input.version.trim() : "";
+  if (!CONSENT_VERSION_PATTERN.test(version)) {
+    throw new Error("a dated policy version is required");
+  }
+  const purpose = typeof input?.purpose === "string" ? input.purpose.trim() : "";
+  if (!(OPTIONAL_CONSENT_KEYS as readonly string[]).includes(purpose)) {
+    // Fails closed and names the refusal. A required purpose reaching this path is the important case:
+    // `service_delivery` is not something a person may switch off while still using the marketplace,
+    // and silently treating it as an unknown key would give the wrong explanation.
+    throw new Error(
+      `'${purpose}' is not an optional consent purpose. Optional purposes are: ${OPTIONAL_CONSENT_KEYS.join(", ")}`
+    );
+  }
+  return { version, purpose: purpose as OptionalConsentKey, decision: { granted: false, decidedAt: now } };
+}
+
 export function buildConsentWithdrawal(
   input: { version?: unknown; reason?: unknown } | undefined,
   now: number

@@ -55,6 +55,10 @@ private const val CONSENT_FAILURE =
 private const val WITHDRAWAL_FAILURE =
     "We could not record the withdrawal. Nothing changed; please try again."
 
+/** REM-098: shown when an optional-purpose decision could not be recorded — nothing changed. */
+private const val OPTIONAL_WITHDRAWAL_FAILURE =
+    "We could not record your marketing choice. Nothing changed; please try again."
+
 /** R13-P2-03: bound on the live chat tail. Documented in docs/ops/RELIABILITY_AND_PERFORMANCE.md. */
 private const val CHAT_STREAM_LIMIT = 200L
 
@@ -2435,6 +2439,42 @@ class FirebaseService(private val context: Context? = null) {
         } catch (e: Exception) {
             Log.e("FirebaseService", "withdrawConsent failed: ${e.javaClass.simpleName}")
             ConsentOutcome.Failed(WITHDRAWAL_FAILURE)
+        }
+    }
+
+    /**
+     * REM-098: stop ONE optional purpose (marketing) without revoking the whole consent.
+     *
+     * Deliberately not `withdrawConsent`: that one ends the lawful basis for the service, and a person
+     * who does not want marketing must not have to give up their account's standing to get it. The
+     * server writes `{ granted: false, decidedAt }` on that one purpose and leaves the required
+     * consents -- and every other optional purpose -- untouched.
+     */
+    suspend fun withdrawOptionalConsent(version: String, purpose: String): ConsentOutcome {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable("withdrawOptionalConsent")
+                .call(
+                    CallableContracts.payload(
+                        "withdrawOptionalConsent",
+                        "version" to version,
+                        "purpose" to purpose
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *> ?: return ConsentOutcome.Failed(OPTIONAL_WITHDRAWAL_FAILURE)
+            ConsentOutcome.Recorded(
+                version = data["version"] as? String ?: version,
+                // The server does not return a timestamp for this one; the record it wrote carries its
+                // own `decidedAt`, and the client only needs a receipt to show.
+                recordedAtMillis = System.currentTimeMillis(),
+                currentVersion = version
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "withdrawOptionalConsent failed: ${e.javaClass.simpleName}")
+            ConsentOutcome.Failed(OPTIONAL_WITHDRAWAL_FAILURE)
         }
     }
 

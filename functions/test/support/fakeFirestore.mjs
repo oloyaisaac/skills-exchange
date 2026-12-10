@@ -94,6 +94,39 @@ function isDeleteSentinel(value) {
  * field identical, so "the fields match what I read" is still true even though the document has been
  * written since. Production `writeIfUnchanged`/`restoreIfUnchanged` therefore compare this token.
  */
+/**
+ * Apply a write the way real Firestore does: a key containing a dot is a FIELD PATH, not a field name.
+ *
+ * This stand-in stored `"optional.marketing"` as a literal key, so `doc.get("optional.marketing")`
+ * returned `undefined` for a document the SDK would have nested, and the merge semantics REM-098 relies
+ * on were untestable -- `set({"optional.marketing": x}, {merge:true})` has to leave `optional.promotional`
+ * alone, and that property cannot be observed on a fake that has no nesting.
+ *
+ * Same class of defect as the missing `transaction.getAll` and the always-present `updateTime`: a fake
+ * that is less capable than the thing it stands in for does not make tests stricter, it makes working
+ * code look broken -- or, worse, lets a data-loss bug pass.
+ */
+function setFieldPath(target, dottedKey, value) {
+  const parts = dottedKey.split(".");
+  let node = target;
+  for (const part of parts.slice(0, -1)) {
+    const next = node[part];
+    // A missing intermediate is created. A non-object intermediate is REPLACED, which matches the SDK:
+    // writing `a.b` over `a: 3` produces `a: {b: ...}`.
+    node = node[part] = next !== null && typeof next === "object" && !Array.isArray(next) ? { ...next } : {};
+  }
+  node[parts[parts.length - 1]] = value;
+}
+
+function getFieldPath(data, dottedPath) {
+  let node = data;
+  for (const part of dottedPath.split(".")) {
+    if (node === null || typeof node !== "object") return undefined;
+    node = node[part];
+  }
+  return node;
+}
+
 function makeDocSnap(id, value, version = 0, path = id, ref) {
   const exists = value !== undefined && value !== null;
   const data = exists ? value : undefined;
@@ -125,7 +158,12 @@ function makeDocSnap(id, value, version = 0, path = id, ref) {
         }
       : undefined,
     data: () => (exists ? { ...data } : undefined),
-    get: (field) => (exists ? data[field] : undefined),
+    get: (field) =>
+      exists
+        ? typeof field === "string" && field.includes(".")
+          ? getFieldPath(data, field)
+          : data[field]
+        : undefined,
   };
 }
 
@@ -361,10 +399,19 @@ class DocRef {
     // and no `status`, no `jobId`, no `raisedAt` -- a record that looks anonymised and is actually
     // destroyed. A fake that is less capable than the real thing does not make tests stricter; it makes
     // a data-loss bug look like a passing anonymisation.
-    const merged = options?.merge === true && this.store.collections.has(this.collectionPath) &&
-      this.store.collections.get(this.collectionPath).has(this.id)
-      ? { ...this.store.collections.get(this.collectionPath).get(this.id), ...value }
-      : { ...value };
+    // Field paths are applied ONTO the document, which is what the SDK does and the reason REM-098
+    // works at all: `set({"optional.marketing": x}, {merge:true})` must patch that one nested decision
+    // and leave `optional.promotional` alone.
+    //
+    // Expanding the paths into an object and then shallow-merging that object is NOT equivalent, and
+    // the difference is a data-loss bug: `{...existing, ...expanded}` replaces `existing.optional`
+    // wholesale with `{marketing}`. A test written against that fake passes on a correct
+    // implementation and fails on it again the moment a second purpose exists -- which is exactly how
+    // this was found.
+    const existing = this.store.collections.get(this.collectionPath);
+    const merged =
+      options?.merge === true && existing?.has(this.id) ? { ...existing.get(this.id) } : {};
+    for (const [field, fieldValue] of Object.entries(value)) setFieldPath(merged, field, fieldValue);
     this.store.ensure(this.collectionPath).set(this.id, merged);
     const version = this.store.bumpVersion(this.collectionPath, this.id);
     this.store.writes.push({ collection: this.collectionPath, id: this.id, value });
