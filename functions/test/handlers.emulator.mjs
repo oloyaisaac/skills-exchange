@@ -330,10 +330,10 @@ const RESET_COLLECTIONS = [
  * `users/{uid}`, so clearing `users` left every token behind and a later test counting tokens saw the
  * previous test's. This is the sixth time this file has needed the same correction, and the only
  * reason it is written as a separate list is that the mechanism is different from RESET_COLLECTIONS:
- * one deletes documents, this one has to walk a path.
+ * one deletes documents at a known path, the other has to find documents by collection id alone.
  */
 const RESET_SUBCOLLECTIONS = [
-  ["users", "push_tokens"],
+  "push_tokens",
 ];
 
 async function deleteDocuments(refs) {
@@ -347,14 +347,15 @@ async function deleteDocuments(refs) {
 }
 
 async function reset() {
-  for (const [parent, sub] of RESET_SUBCOLLECTIONS) {
-    const parents = await db.collection(parent).get();
-    const refs = [];
-    for (const doc of parents.docs) {
-      const children = await doc.ref.collection(sub).get();
-      children.docs.forEach((child) => refs.push(child.ref));
-    }
-    await deleteDocuments(refs);
+  for (const sub of RESET_SUBCOLLECTIONS) {
+    // A COLLECTION-GROUP query, not a walk from the parent. Walking needs a parent document to exist
+    // under it, and `registerPushToken` writes only the subcollection -- there is often no
+    // `users/{uid}` document at all, so the walk found no parents and cleared nothing. The first run
+    // of these tests failed on exactly that: a token left by the previous test made `createdAt` read
+    // 100ms older than the write that had just happened, and the next test found a token it had
+    // never registered. A collection group matches the documents wherever they live, parent or not.
+    const orphans = await db.collectionGroup(sub).get();
+    await deleteDocuments(orphans.docs.map((doc) => doc.ref));
   }
   for (const name of RESET_COLLECTIONS) {
     const snap = await db.collection(name).get();
@@ -2151,6 +2152,9 @@ test("a push token is filed under the caller, never under a uid the caller suppl
   await reset();
   const token = "fcm_token_0123456789abcdefghijklmnop";
 
+  // The account exists in every real case; `registerPushToken` itself writes only the subcollection.
+  await db.collection("users").doc("resident_1").set({ id: "resident_1" });
+
   await assert.rejects(callable.registerPushToken({ token }, {}), (error) => {
     assert.equal(error.code, "unauthenticated");
     return true;
@@ -2174,6 +2178,7 @@ test("re-registering a device keeps the date it first registered", async () => {
   await reset();
   const token = "fcm_token_0123456789abcdefghijklmnop";
   const caller_ = { auth: { uid: "resident_1", token: {} } };
+  await db.collection("users").doc("resident_1").set({ id: "resident_1" });
 
   await callable.registerPushToken({ token, platform: "android" }, caller_);
   const ref = db.collection("users").doc("resident_1").collection("push_tokens").doc(encodeURIComponent(token));
@@ -2194,6 +2199,7 @@ test("re-registering a device keeps the date it first registered", async () => {
 
 test("a token too short to be an FCM token is refused", async () => {
   await reset();
+  await db.collection("users").doc("resident_1").set({ id: "resident_1" });
   await assert.rejects(
     callable.registerPushToken({ token: "short" }, { auth: { uid: "resident_1", token: {} } }),
     (error) => {
