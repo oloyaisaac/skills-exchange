@@ -149,35 +149,49 @@ class Query {
   }
 
   where(field, op, value) {
-    return new Query(
-      this.store,
-      this.collectionPath,
-      [...this.filters, { field, op, value }],
-      this.limitCount,
-      this.order
-    );
+    return this._derive([...this.filters, { field, op, value }], this.limitCount, this.order);
   }
 
   limit(n) {
-    return new Query(this.store, this.collectionPath, this.filters, n, this.order);
+    return this._derive(this.filters, n, this.order);
   }
 
   orderBy(field, direction = "asc") {
     if (direction !== "asc" && direction !== "desc") {
       throw new Error(`FakeFirestore: unsupported orderBy direction ${direction}`);
     }
-    return new Query(this.store, this.collectionPath, this.filters, this.limitCount, [
-      ...this.order,
-      { field, direction },
-    ]);
+    return this._derive(this.filters, this.limitCount, [...this.order, { field, direction }]);
+  }
+
+  /**
+   * A new query of the SAME kind with different constraints.
+   *
+   * Subclasses override this. Without it, `CollectionGroup.where(...)` would return a plain `Query`
+   * over `collectionPath`, and the group-ness would be silently lost at the first chained call -- the
+   * query would then read one literal collection instead of every collection with that name. That is
+   * a fake returning a plausible wrong answer, which is worse than throwing.
+   */
+  _derive(filters, limitCount, order) {
+    return new Query(this.store, this.collectionPath, filters, limitCount, order);
+  }
+
+  /**
+   * Every (collectionPath, id, data) this query can see.
+   *
+   * A single-collection query sees exactly one collection. A collection-group query sees every
+   * collection with the requested name at ANY depth. Split out so neither has to know about the
+   * other, and so `get()` can build a correct `DocumentReference` for whichever it got.
+   */
+  _sources() {
+    const rows = this.store.collections.get(this.collectionPath) ?? new Map();
+    return [...rows].map(([id, value]) => ({ collectionPath: this.collectionPath, id, value }));
   }
 
   _matchingEntries() {
-    const rows = this.store.collections.get(this.collectionPath) ?? new Map();
     const matched = [];
-    for (const [id, value] of rows) {
+    for (const { collectionPath, id, value } of this._sources()) {
       const data = { ...value, __id: id };
-      if (this.filters.every((f) => matchesFilter(data, f))) matched.push({ id, data });
+      if (this.filters.every((f) => matchesFilter(data, f))) matched.push({ collectionPath, id, data });
     }
 
     // Ordering is applied BEFORE the limit, as Firestore does. Getting this backwards would make the
@@ -192,8 +206,7 @@ class Query {
       });
     }
 
-    const ids = matched.map((entry) => entry.id);
-    return this.limitCount === null ? ids : ids.slice(0, this.limitCount);
+    return this.limitCount === null ? matched : matched.slice(0, this.limitCount);
   }
 
   async get() {
@@ -203,8 +216,8 @@ class Query {
       limit: this.limitCount,
       order: this.order,
     });
-    const ids = this._matchingEntries();
-    const docs = ids.map((id) => {
+    const entries = this._matchingEntries();
+    const docs = entries.map(({ collectionPath, id }) => {
       this.store.queriedDocIds.add(id);
       // A real `DocumentReference`, not a `{ id }` object. Production code legitimately calls
       // `snap.ref.delete()`, `.set()` and `.update()` eleven times across `index.ts` -- and every one of
@@ -213,13 +226,61 @@ class Query {
       // the whole feature looked broken while the bug was in the fake.
       return makeDocSnap(
         id,
-        { ...this.store.collections.get(this.collectionPath).get(id) },
-        this.store.versionOf({ collectionPath: this.collectionPath, id }),
-        `${this.collectionPath}/${id}`,
-        new DocRef(this.store, this.collectionPath, id)
+        { ...this.store.collections.get(collectionPath).get(id) },
+        this.store.versionOf({ collectionPath, id }),
+        `${collectionPath}/${id}`,
+        new DocRef(this.store, collectionPath, id)
       );
     });
     return makeQuerySnap(docs);
+  }
+}
+
+/**
+ * `db.collectionGroup(name)` -- every collection with that name at any depth.
+ *
+ * This exists because the retention sweep has a `collectionGroup: true` category (`messages`, the
+ * chat threads under every job) and the fake had no `collectionGroup` at all. Driving the sweep
+ * against the fake therefore reported, inside its own report:
+ *
+ *     "error": "db.collectionGroup is not a function"
+ *
+ * and the category did nothing. Chat is the category whose `blankFields` are the MESSAGE BODIES, so
+ * the one sweep that removes the words of a year-old conversation from the data store was the one
+ * with no test behind it -- and the failure was invisible, because a sweep that reports an error for
+ * one category is still a sweep that mostly works.
+ *
+ * Matching rule: a real collection group sees every collection whose last path segment equals the
+ * group id. `jobs/{jobId}/messages` matches `messages`; `jobs/{jobId}/messages/{id}/reactions` does
+ * not. Document ids are only unique WITHIN a collection, so two jobs can hold `msg_1` -- which is
+ * exactly why `retention.groupCandidatesById` and the `AUDIT-R28` comment in `index.ts` exist.
+ */
+class CollectionGroup extends Query {
+  constructor(store, groupId) {
+    super(store, groupId, [], null, []);
+    this.groupId = groupId;
+  }
+
+  _derive(filters, limitCount, order) {
+    const next = new CollectionGroup(this.store, this.groupId);
+    next.filters = filters;
+    next.limitCount = limitCount;
+    next.order = order;
+    return next;
+  }
+
+  _sources() {
+    const matches = [];
+    for (const [collectionPath, rows] of this.store.collections) {
+      const segments = collectionPath.split("/");
+      // Even length + last segment equal to the group id: `messages` (1 segment, no) vs
+      // `jobs/j1/messages` (3 segments, yes). A real collection group never matches a root
+      // collection of the same name unless it is literally that path -- requiring depth is the part
+      // that matters, so the check is "last segment", not "contains".
+      if (segments[segments.length - 1] !== this.groupId) continue;
+      for (const [id, value] of rows) matches.push({ collectionPath, id, value });
+    }
+    return matches;
   }
 }
 
@@ -389,6 +450,10 @@ export class FakeFirestore {
 
   collection(path) {
     return new CollectionRef(this, path);
+  }
+
+  collectionGroup(groupId) {
+    return new CollectionGroup(this, groupId);
   }
 
   doc(path) {
@@ -615,6 +680,7 @@ export async function loadBackendWithFakeFirestore(fake) {
 
   const fakeDb = {
     collection: (path) => activeFake.collection(path),
+    collectionGroup: (groupId) => activeFake.collectionGroup(groupId),
     doc: (path) => activeFake.doc(path),
     batch: () => activeFake.batch(),
     getAll: (...refs) => activeFake.getAll(...refs),

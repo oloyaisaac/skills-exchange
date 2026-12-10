@@ -2586,7 +2586,18 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
       // the policy row that justified it. Copying the document into the audit trail would recreate the
       // personal data the sweep exists to remove, and put it in a collection with a 400-day retention of
       // its own. Collected before deletion because after it there is nothing left to name.
-      for (const id of plan.purgeIds) {
+      // AUDIT-R28b: `plan.purgeIds` / `plan.anonymiseIds` are document IDS, and an id is unique only
+      // within a collection. `chat_messages` is a collection-group sweep where two jobs can both hold
+      // `msg_1`, so the plan legitimately contains that id twice -- once per candidate. Iterating the
+      // list as given then visits EVERY ref with that id on EACH occurrence: two documents written
+      // four times, and `entry.anonymised` reporting 4 for a sweep that minimised 2. The purge loop is
+      // worse in kind: `recordRetentionDeletion` uses a deterministic id and treats ALREADY_EXISTS as
+      // success, so the duplicate write is swallowed rather than noticed, and the double `delete()`
+      // succeeds silently against an already-absent document.
+      //
+      // `byId` already holds every ref for an id, so the id has to be visited exactly once. Set
+      // preserves insertion order, so the sweep acts in the same order it planned.
+      for (const id of new Set(plan.purgeIds)) {
         for (const ref of byId.get(id) ?? []) {
           if (heldIds.has(ref.path)) {
             entry.retained += 1;
@@ -2607,7 +2618,7 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
         }
       }
       const patch = anonymisePatch(category.id);
-      for (const id of plan.anonymiseIds) {
+      for (const id of new Set(plan.anonymiseIds)) {
         for (const ref of byId.get(id) ?? []) {
           if (heldIds.has(ref.path)) {
             entry.retained += 1;

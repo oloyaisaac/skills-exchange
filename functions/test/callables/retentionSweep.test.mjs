@@ -163,3 +163,63 @@ test("every swept category filters on a field the product actually writes", asyn
     "anonymisation is recorded on the document, not in the deletion ledger"
   );
 });
+
+// ---------------------------------------------------------------------------------------------
+// REM-089: the collection-group sweep, and the duplicate id it has to survive.
+// ---------------------------------------------------------------------------------------------
+
+test("chat messages under every job are anonymised, and each one exactly once", async () => {
+  // `chat_messages` is the only `collectionGroup: true` category, and it was unreachable from any
+  // test until the fake grew a `collectionGroup`, because the sweep reported
+  // "db.collectionGroup is not a function" INSIDE ITS OWN REPORT and the category simply did
+  // nothing. The category whose blankFields are the message bodies had no test behind it at all.
+  //
+  // The ids here are deliberately equal across two jobs: a document id is unique only within a
+  // collection, so `msg_1` in j1 and `msg_1` in j2 are different documents. The plan therefore
+  // contains `msg_1` twice, and an implementation that iterates the plan as given visits both refs
+  // on each occurrence -- four writes for two documents, reported as "anonymised: 4".
+  const { FakeFirestore, loadBackendWithFakeFirestore } = await import("../support/fakeFirestore.mjs");
+  const DAY = 86_400_000;
+  const old = Date.now() - 500 * DAY;
+
+  const fake = new FakeFirestore({
+    "jobs/j1/messages": { msg_1: { body: "gate code 1234", senderName: "Alice", timestamp: old } },
+    "jobs/j2/messages": { msg_1: { body: "a different household", senderName: "Bob", timestamp: old } },
+  });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+  await lib.applyRetentionPolicy.run({});
+
+  const j1 = fake.collections.get("jobs/j1/messages").get("msg_1");
+  const j2 = fake.collections.get("jobs/j2/messages").get("msg_1");
+  assert.equal(j1.body, "", "an old message's words must be gone");
+  assert.equal(j2.body, "", "and the other job's, which shares its id");
+  assert.equal(j1.senderName, "");
+  assert.equal(j2.senderName, "");
+  assert.equal(j1.redactedBy, "retention_policy");
+
+  const entry = [...fake.rows("retention_reports").values()]
+    .find((row) => row.categories)
+    .categories.find((category) => category.id === "chat_messages");
+  assert.equal(entry.error, undefined, "the category must run, not report that it cannot");
+  assert.equal(entry.anonymised, 2, "two documents, counted twice -- not one id visited twice" );
+});
+
+test("a collection-group sweep does not reach a deeper collection of a different name", async () => {
+  // A real collection group matches collections whose LAST path segment is the group id.
+  // `jobs/j1/messages/msg_1/reactions` is a `reactions` collection, not a `messages` one, and must
+  // not be swept by the chat category even though its path contains the word `messages`.
+  const { FakeFirestore, loadBackendWithFakeFirestore } = await import("../support/fakeFirestore.mjs");
+  const DAY = 86_400_000;
+  const old = Date.now() - 500 * DAY;
+
+  const fake = new FakeFirestore({
+    "jobs/j1/messages": { msg_1: { body: "hi", timestamp: old } },
+    "jobs/j1/messages/msg_1/reactions": { r1: { emoji: "wave", note: "keep me", timestamp: old } },
+  });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+  await lib.applyRetentionPolicy.run({});
+
+  const reaction = fake.collections.get("jobs/j1/messages/msg_1/reactions").get("r1");
+  assert.equal(reaction.emoji, "wave", "a `reactions` collection is not a `messages` collection");
+  assert.equal(reaction.note, "keep me");
+});
