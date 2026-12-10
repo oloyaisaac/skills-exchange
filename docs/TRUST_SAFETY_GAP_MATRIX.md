@@ -325,8 +325,32 @@ done in this pass without violating the "no unverified change" rule.
    `retention_deletions` (immutable, one line per destroyed document — REM-085), `otp_challenges` and
    `otp_ip_limits` (unreadable by any client, including an admin — REM-086), and `consent_ledger`. The
    `Firestore rules tests (emulator)` job runs them on every push.
-3. **A migration path for the fee rate.** A commission policy must replace the hardcoded `0.1` in the
-   callable that charges, with a stored `policyVersion` on every job so an old job keeps its old rate.
+3. **A migration path for the fee rate.** **PARTLY DONE (REM-099) — and the part that was called
+   "not a coding exercise" turned out to be one.** The business decision (what the rate should be) is
+   still the owner's, and the constant is still `0.1`. What no longer has to wait for it is the
+   migration *mechanism*, which is what "so an old job keeps its old rate" actually needs:
+
+   * `pricing.computeStampedQuote` prices a new job and writes `platformFeePolicyVersion` +
+     `platformFeeBps` onto the quote, so the rate is a fact recorded with the numbers it explains.
+   * `validateStoredQuote` now **honours the stamp** instead of re-deriving the fee from the constant
+     in force today. That was a live bug, not a missing feature: the day an approved rate replaced
+     10%, every in-flight job priced under 10% would have failed validation with "platform fee
+     mismatch", and `recordPlatformFee` **skips** a failed validation — so those fees would have
+     silently never been recorded. The reconciliation report would have shown missing fees with no
+     error anywhere.
+   * A quote that carries a stamp **without** a rate is refused rather than resolved against the
+     current constant, because falling back is precisely the re-pricing the stamp exists to prevent.
+   * An unstamped quote (every job created before this change) still validates against the legacy
+     constant, so nothing that works today stops working.
+
+   What remains, stated plainly: choosing a rate, **and** calling `computeStampedQuote` at the point a
+   job is created — which needs the approved policy (`commission.policyUsableInProduction` already
+   refuses to charge without one). `computeStampedQuote` currently has no caller, so no job created
+   today carries a stamp; the stamp path is tested but not yet taken. What is live now is the half that
+   was a bug: **any** quoted job — stamped or not — is no longer re-priced by a later rate change,
+   because a stamp is honoured when present and the fallback is the legacy constant that produced the
+   existing numbers. So the mechanism no longer waits on the number, and the dangerous direction (a
+   rate change invalidating sold jobs) is closed; adopting the stamp is one call at job creation.
 4. ~~**Persist the audit chain.**~~ **DONE (REM-090).** The ledger was already persisted to
    `sensitive_access_ledger`, admin-read-only and unwritable by any client — this line was stale on
    that point. What was genuinely missing was the periodic verifier, and that now exists:

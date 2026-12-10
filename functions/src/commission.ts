@@ -1,10 +1,21 @@
 // PHASE 5 / brief §13: "Do not hardcode a commission percentage without an approved business
 // decision." `pricing.ts` hardcodes `PLATFORM_FEE_RATE = 0.1`, which is a business decision baked
-// into a constant: changing it needs a code change, a review and a deploy, and nothing records which
-// rate was in force when a given job was priced.
+// into a constant: changing it needs a code change, a review and a deploy.
 //
 // This module is the configurable, auditable replacement. It is pure (no Firestore, no clock) so the
 // policy can be executed and tested here; the caller supplies the effective date.
+//
+// REM-099 changed what remains true of the original complaint. "Nothing records which rate was in force
+// when a given job was priced" was true when this header was written and is no longer: `pricing.ts` now
+// has `computeStampedQuote`, which writes `platformFeePolicyVersion` and `platformFeeBps` onto the quote
+// itself, and `validateStoredQuote` honours that stamp instead of re-deriving the fee from the constant
+// in force today. So a job priced under any rate remains valid when the rate changes.
+//
+// What is still true, and is why this module remains UNWIRED: no stored fee POLICY wins over that stamp.
+// The stamp records the rate a job was priced at; this module is what would let an operator PUBLISH a
+// new rate with an effective date and an approval. Until a rate is approved, `pricing.ts` prices every
+// job at the legacy constant and stamps it as such, so there is exactly one rate in force and nothing
+// for a policy resolver to choose between.
 //
 // Design rules, each chosen to prevent a specific failure:
 //
