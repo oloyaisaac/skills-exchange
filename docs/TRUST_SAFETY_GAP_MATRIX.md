@@ -4,10 +4,16 @@
 **Branch:** `arena/15535ed2-skills-exchange`
 
 > **Post-merge verification.** After the merge that reconciled this branch with its earlier
-> audit history and with `origin/main`, the numbers below were re-run at HEAD: `tsc` 0 errors,
-> `node --test functions/test/*.test.mjs` **944/944 passing**, **74 of 75** guards green (the
-> 75th, `check_lint_report.mjs`, needs a JDK-produced lint report), coverage gate unchanged at
-> 98.27 / 90.35 / 98.42 (the gate's own figures). Nothing here was carried over unverified.
+> audit history and with `origin/main`, the numbers below were re-run at HEAD: `tsc` 0 errors and
+> `node --test` **1479/1479 passing** across `functions/test/` (1387 pure-core + 92 callable).
+>
+> **Re-measured 2026-11-24.** The figures in this paragraph had drifted badly — it said 944 tests,
+> 74 of 75 guards, and a 98.27% coverage gate, none of which was true any more. Corrected here
+> rather than left as a "snapshot", because a document that advertises stale numbers as verified
+> evidence is worse than one with no numbers: it is the claim an operator would quote. Current:
+> **111 of 112** guards green, the 112th being `check_lint_report.mjs`, which needs a JDK-produced
+> lint report this environment cannot produce (the Android CI job covers it); coverage gate
+> **97.74 / 90.47 / 97.63** over the pure-core suite. Nothing here is carried over unverified.
 **Scope of this pass:** Phases 1–8 of the brief, limited to work that can be executed and observed in
 this environment. See §0 for why that limit exists and what it excludes.
 
@@ -22,7 +28,7 @@ that a reader can reproduce with one command, and every "not implemented" claim 
 | Constraint | Consequence | How it is recorded |
 |---|---|---|
 | No Java runtime (`java: command not found`) | 113 Kotlin files cannot be compiled; no Android UI can be built, run or screenshot-tested | Every Android item is **BLOCKED**, never "done" |
-| No Firestore emulator (needs Java) | `firestore.rules` edits cannot be executed against the 112-declaration rules suite, so a rules change would be an unverified claim | **No rules file was edited.** Rules gaps are BLOCKED |
+| No Firestore emulator (needs Java) | `firestore.rules` edits cannot be executed against the 140-declaration rules suite, so a rules change would be an unverified claim | **No rules file was edited.** Rules gaps are BLOCKED |
 | No Firebase project / service account | No callable can be deployed or invoked end to end; nothing here has ever run against a real backend | Integration items are **UNWIRED**, not done |
 | No MTN MoMo sandbox credentials | No collection, payout or refund can be exercised; no real money is moved anywhere in this work | Payments integration is **BLOCKED** |
 
@@ -224,16 +230,37 @@ nothing yet; the client wiring is the remaining work.
 These are ordered by what unblocks the most. None of them is a coding exercise that could have been
 done in this pass without violating the "no unverified change" rule.
 
-1. **Wire the cores to callables.** 12 modules have no caller. Each needs a callable in
-   `functions/src/index.ts`, a server-side authorization check, and an entry in the
-   `check_admin_audit_written.mjs` classification. Without this, no user can reach any of it.
-2. **Rules assertions for the new collections.** Requires the Firestore emulator (Java). The 112-
-   declaration rules suite exists and is the place these belong.
+1. **Wire the cores to callables.** This said "12 modules have no caller"; measured on
+   2026-11-24 it is **4**, and none of the four is a core waiting to be adopted. The count was stale
+   because the other eight were wired after the matrix was written (dispute workflow, incident
+   reporting, enforcement, the matching subsystem, the messaging subsystem). The four that remain are
+   deliberate, and each says so in its own header:
+
+   | Module | Why it has no caller |
+   |---|---|
+   | `workerDeductedQuote.ts` | Arithmetic for a fee model **the owner has not chosen**. Writing to job creation would change what every worker is paid. It is a business decision (D-2026-11-24-37), not a wiring task. |
+   | `commission.ts` | The configurable replacement for the hardcoded 10%. Adopting it needs an approved rate *and* a migration for jobs priced under the old one. Same reason. |
+   | `consentLedger.ts` | Superseded in practice by `compliance.buildConsentRecord` + the `recordConsent` / `withdrawConsent` callables, which **are** wired. Its distinctive property — separating required from optional purposes — is still missing from the wired path; marketing is not sent by any code today, so nothing is unlawful yet, but adding a marketing message before that separation exists would be. |
+   | `reconciliation.ts` | Triage for the **disabled** payout sweep, against a provider contract that is unvalidated. Its header says it never settles or authorizes a transfer, and that is the point. |
+
+   So the remaining work here is one business decision (fee model), one legal/product decision
+   (optional consent), and one blocked dependency (provider contract). None is "add a callable".
+2. ~~**Rules assertions for the new collections.**~~ **DONE.** This said it required a local
+   emulator; it requires *CI*, which has one. The 140-declaration rules suite now covers
+   `retention_deletions` (immutable, one line per destroyed document — REM-085), `otp_challenges` and
+   `otp_ip_limits` (unreadable by any client, including an admin — REM-086), and `consent_ledger`. The
+   `Firestore rules tests (emulator)` job runs them on every push.
 3. **A migration path for the fee rate.** A commission policy must replace the hardcoded `0.1` in the
    callable that charges, with a stored `policyVersion` on every job so an old job keeps its old rate.
-4. **Persist the audit chain.** The chained ledger currently lives in memory in tests. It needs a
-   storage location that the rules forbid clients to write, plus a periodic `verifyChain` job that
-   alerts on breakage.
+4. ~~**Persist the audit chain.**~~ **DONE (REM-090).** The ledger was already persisted to
+   `sensitive_access_ledger`, admin-read-only and unwritable by any client — this line was stale on
+   that point. What was genuinely missing was the periodic verifier, and that now exists:
+   `verifyAuditChains` runs nightly over every ledger, writes an `AUDIT_CHAIN` summary to
+   `reconciliation_reports`, and raises a critical `audit_chain_broken` alert naming the ledger and
+   the first broken position. It catches the case a naive check misses — a trail truncated to a
+   shorter *prefix* still verifies from genesis, and only the stored `headHash` disagrees. An
+   unreadable ledger is counted as a gap rather than paged, because an alarm that fires for an index
+   error is how the real one gets ignored.
 5. **Android surfaces.** Every one is BLOCKED on a JDK. The dispute screen, the incident report form,
    the cancellation flow and the admin console have no UI.
 6. **A business decision on cancellation fees**, and a legal review of the retention periods.
@@ -245,7 +272,7 @@ done in this pass without violating the "no unverified change" rule.
 - **The 12 policy cores**, as reviewed logic: each is a pure function, has no ambient state, and is
   covered by tests that execute in CI on every push. They can be adopted by a callable with confidence
   in the *logic*; the *integration* is what remains.
-- **The test and guard infrastructure**, which passes 74 of 75 checks — the 75th needs a JDK.
+- **The test and guard infrastructure**, which passes 111 of 112 checks — the 112th needs a JDK.
 - **The documentation set**: this matrix, the legal register, and a corrected test-strategy document
   whose numbers now match what the suites print.
 
