@@ -14,6 +14,8 @@ import com.example.data.remote.GuarantorSubmissionOutcome
 import com.example.data.remote.IncidentSubmissionOutcome
 import com.example.data.remote.ReviewModerationOutcome
 import com.example.data.remote.ReviewReportOutcome
+import com.example.data.remote.DisputeFiledResult
+import com.example.util.DisputeCategories
 import com.example.data.remote.MaterialAdvanceResult
 import com.example.data.remote.RatingSubmissionOutcome
 import com.example.data.remote.ReportCategories
@@ -2737,6 +2739,50 @@ class SkillsExchangeRepository(
     suspend fun createDispute(dispute: DisputeEntity): Boolean {
         db.disputeDao().insertDispute(dispute)
         return firebaseService.syncDisputeToFirestore(dispute)
+    }
+
+    /**
+     * REM-027: file a dispute through the server, then record it locally.
+     *
+     * The order matters and is the opposite of [createDispute]'s. That method writes Room first and
+     * mirrors afterwards, which is right for a local record that must survive a network failure --
+     * but a dispute is not only the filer's record. It freezes a worker's settlement
+     * (`settlementPermitted` refuses while a dispute is open), so a dispute that exists only on the
+     * device is a stuck payment that no operator can see and no administrator can resolve.
+     *
+     * So: server first. If the server refuses, nothing is written locally and the refusal sentence goes
+     * back to the screen. Only a `Filed` result produces a Room row, and it carries the id and deadline
+     * the server chose rather than ones this client invented.
+     */
+    suspend fun fileDispute(jobId: String, category: String, description: String, raisedBy: String, respondentUid: String): DisputeFiledResult {
+        val outcome = firebaseService.fileDispute(jobId, DisputeCategories.toServer(category), description)
+        if (outcome is DisputeFiledResult.Filed) {
+            val now = System.currentTimeMillis()
+            // insertDisputeIfAbsent, not insertDispute: the server has just confirmed this dispute is
+            // new, so a local row with the same id can only be a leftover from a previous attempt that
+            // the server rejected. Overwriting it with the server's version is correct; surfacing a
+            // "needs reconciliation" failure for a dispute that exists is not.
+            db.disputeDao().insertDisputeIfAbsent(
+                DisputeEntity(
+                    id = outcome.disputeId,
+                    jobId = jobId,
+                    reportedBy = raisedBy,
+                    reportedUserId = respondentUid,
+                    disputeReason = category,
+                    description = description,
+                    evidenceUrlsCsv = "",
+                    status = "AWAITING_RESPONSE",
+                    adminNotes = "",
+                    resolutionType = "",
+                    resolutionAmountMinor = 0L,
+                    createdAt = now,
+                    updatedAt = now,
+                    resolvedAt = 0L,
+                    resolvedBy = ""
+                )
+            )
+        }
+        return outcome
     }
 
     suspend fun updateDisputeStatus(disputeId: String, status: String, adminNotes: String = "", resolutionType: String = "", amount: Double = 0.0, resolvedBy: String = "") {

@@ -34,6 +34,7 @@ const {
   refundEscrow,
   getRefundStatus,
   resolveDispute,
+  fileDispute,
   // GAP-005: the three admin callables the compensation and reconciliation work lives in. They were
   // never imported here, so the emulator suite exercised `resolveDispute`'s suspension branch but not
   // its sibling paths -- `setWorkerActivationStatus` and `reviewWorkerApplication` were fake-only.
@@ -82,6 +83,7 @@ const callable = {
   refund: ft.wrap(refundEscrow),
   refundStatus: ft.wrap(getRefundStatus),
   dispute: ft.wrap(resolveDispute),
+  fileDispute: ft.wrap(fileDispute),
   // R11-P2-06: the safety callables are exercised through their real handlers too, so the path that
   // runs in production (auth context, Firestore reads and writes, the pure core) is what is tested.
   fileReport: ft.wrap(fileReport),
@@ -1145,6 +1147,112 @@ async function seedCompletedJob(overrides = {}) {
     ...overrides,
   });
 }
+
+// ============================================================================
+// REM-027: filing a dispute. `disputeWorkflow.ts` had 31 passing tests and no caller, so the only
+// way a dispute existed was a client writing straight into `disputes` against a rule that checked
+// exactly one field. These exercise the callable that closes that.
+// ============================================================================
+
+async function seedDisputableJob(overrides = {}) {
+  await db.collection("jobs").doc("job_d1").set({
+    postedByUid: "resident_1",
+    assignedProviderUid: "worker_1",
+    status: "COMPLETED",
+    escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    ...overrides,
+  });
+}
+
+test("a party can file a dispute and the respondent is told", async () => {
+  await reset();
+  await seedDisputableJob();
+  const result = await callable.fileDispute(
+    { jobId: "job_d1", category: "non_completion", description: "The worker did not finish the gate and left." },
+    { auth: { uid: "resident_1" } }
+  );
+  assert.ok(result.disputeId, "a dispute id is returned");
+  assert.equal(result.status, "AWAITING_RESPONSE");
+  assert.ok(result.responseDeadline > Date.now(), "the deadline is in the future and set by the server");
+
+  const stored = (await db.collection("disputes").doc(result.disputeId).get()).data();
+  assert.equal(stored.reportedBy, "resident_1", "the filer is the authenticated uid, not a claim");
+  assert.equal(stored.reportedUserId, "worker_1", "the respondent is derived from the JOB, not the request");
+  assert.equal(stored.jobId, "job_d1");
+  assert.equal(stored.status, "AWAITING_RESPONSE");
+
+  const notices = await db.collection("notifications").where("userId", "==", "worker_1").get();
+  assert.equal(notices.size, 1, "the respondent is told, or they cannot answer before the deadline");
+  assert.equal(notices.docs[0].get("type"), "DISPUTE_FILED");
+});
+
+test("the respondent may also file, and the roles invert from the job", async () => {
+  await reset();
+  await seedDisputableJob();
+  const result = await callable.fileDispute(
+    { jobId: "job_d1", category: "no_show", description: "I finished the work and the payment was never released." },
+    { auth: { uid: "worker_1" } }
+  );
+  const stored = (await db.collection("disputes").doc(result.disputeId).get()).data();
+  assert.equal(stored.reportedBy, "worker_1");
+  assert.equal(stored.reportedUserId, "resident_1", "the resident is the respondent when the worker files");
+});
+
+test("a stranger cannot dispute a job", async () => {
+  await reset();
+  await seedDisputableJob();
+  await assert.rejects(
+    callable.fileDispute(
+      { jobId: "job_d1", category: "non_completion", description: "I am not a party to this job at all." },
+      { auth: { uid: "stranger_1" } }
+    ),
+    (e) => { assert.equal(e.code, "permission-denied"); return true; }
+  );
+  assert.equal((await db.collection("disputes").get()).size, 0);
+});
+
+test("the tested policy core is the gate, not the rules", async () => {
+  // Every one of these would have been ACCEPTED by the old direct-write rule, which checked only
+  // `reportedBy == request.auth.uid`. That is the whole point of routing filing through the server.
+  await reset();
+  await seedDisputableJob();
+  const cases = [
+    ["an unknown category", { category: "NOT_A_CATEGORY", description: "A description long enough to pass." }],
+    ["a two-word description", { category: "non_completion", description: "bad work" }],
+  ];
+  for (const [label, body] of cases) {
+    await assert.rejects(
+      callable.fileDispute({ jobId: "job_d1", ...body }, { auth: { uid: "resident_1" } }),
+      (e) => { assert.equal(e.code, "invalid-argument", label); return true; },
+      label
+    );
+  }
+  assert.equal((await db.collection("disputes").get()).size, 0, "nothing invalid is stored");
+});
+
+test("one live dispute per job per raiser, so a filing cannot freeze payment indefinitely", async () => {
+  // `settlementPermitted` refuses while any dispute is open on the job. Unlimited filings would be a
+  // way to hold a worker's money forever without ever losing an argument.
+  await reset();
+  await seedDisputableJob();
+  const body = { jobId: "job_d1", category: "non_completion", description: "The first filing, long enough to pass." };
+  await callable.fileDispute(body, { auth: { uid: "resident_1" } });
+  await assert.rejects(
+    callable.fileDispute({ ...body, description: "A second filing while the first is still open." }, { auth: { uid: "resident_1" } }),
+    (e) => { assert.equal(e.code, "already-exists"); return true; }
+  );
+  assert.equal((await db.collection("disputes").get()).size, 1, "only the first filing exists");
+});
+
+test("an unauthenticated caller cannot file a dispute", async () => {
+  await reset();
+  await seedDisputableJob();
+  await assert.rejects(
+    callable.fileDispute({ jobId: "job_d1", category: "non_completion", description: "Long enough description here." }, {}),
+    (e) => { assert.equal(e.code, "unauthenticated"); return true; }
+  );
+  assert.equal((await db.collection("disputes").get()).size, 0);
+});
 
 test("an unauthenticated caller cannot file a report", async () => {
   await reset();

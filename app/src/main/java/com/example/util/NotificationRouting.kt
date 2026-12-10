@@ -44,7 +44,7 @@ object NotificationRouting {
         "WITHDRAWAL_PENDING", "REFUND_COMPLETED", "REFUND_PARTIAL" -> NotificationTarget.WALLET
 
         // Disputes, safety reports and emergencies share the trust & safety sheet.
-        "DISPUTE_UPDATE", "DISPUTE_RESOLVED", "SOS_EVENT", "SAFETY_REPORT" ->
+        "DISPUTE_UPDATE", "DISPUTE_RESOLVED", "DISPUTE_FILED", "SOS_EVENT", "SAFETY_REPORT" ->
             NotificationTarget.TRUST_SAFETY
 
         // Quote activity opens the comparison sheet for the linked job.

@@ -304,6 +304,7 @@ import {
 import { redactDisputeForDeletion } from "./disputeRetention.js";
 import {
   fromLiveDisputeDoc,
+  openDispute,
   settlementPermitted,
   SETTLEMENT_BLOCKED_REASONS,
 } from "./disputeWorkflow.js";
@@ -4129,6 +4130,153 @@ export const reviewGuarantorSubmission = functions.runWith(callable()).https.onC
  * DISP-003: Resolve Dispute
  * Admin-only function to resolve disputes with optional refund.
  */
+/**
+ * REM-027 (dispute filing): let a party to a job RAISE a dispute, through the tested policy core.
+ *
+ * `disputeWorkflow.ts` has been in this tree for a long time with 31 passing tests and **no caller**.
+ * A dispute could be resolved by an administrator (`resolveDispute`, below) but never opened, so the
+ * only way one existed was a client writing straight into `disputes`. The rules for that write check
+ * exactly one thing -- `reportedBy == request.auth.uid` -- which means every rule in the tested core
+ * was bypassable by a modified APK:
+ *
+ *   - a category outside `DISPUTE_CATEGORIES`;
+ *   - a one-character description (the core requires 20, because a dispute that says "bad" cannot
+ *     be arbitrated);
+ *   - a dispute raised against yourself;
+ *   - a `responseDeadline` in the past, or absent entirely -- the core sets it up front, §14 step 7,
+ *     precisely so the window is not decided after the fact by whoever holds the document.
+ *
+ * The callable derives the respondent from the JOB, not from the request. A caller cannot choose who
+ * they are disputing any more than `cancelJob` lets them choose who is cancelling: the client sends a
+ * job id, a category and a sentence.
+ *
+ * It records and notifies nothing else. It moves no money -- a resolution is `resolveDispute`'s job,
+ * and that remains admin-gated and gated again by `REFUNDS_ENABLED`.
+ */
+export const fileDispute = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in before filing a dispute.");
+  }
+  const callerUid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  if (!jobId) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: jobId.");
+  }
+  const category = typeof data?.category === "string" ? data.category.trim() : "";
+  const description = typeof data?.description === "string" ? data.description : "";
+
+  const jobDoc = await db.collection("jobs").doc(jobId).get();
+  if (!jobDoc.exists) {
+    throw new functions.https.HttpsError("not-found", "Job not found.");
+  }
+  const job = jobDoc.data() as Record<string, unknown>;
+
+  // Both parties, read from the document. `assignedProviderUid` is the canonical worker identity;
+  // `postedByUid` is the resident. Anything else is a stranger.
+  const ownerUid = String(job.postedByUid ?? "").trim();
+  const workerUid = String(job.assignedProviderUid ?? job.workerId ?? "").trim();
+  let respondentUid: string;
+  if (ownerUid && callerUid === ownerUid) respondentUid = workerUid;
+  else if (workerUid && callerUid === workerUid) respondentUid = ownerUid;
+  else {
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "Only the resident who posted this job or the worker assigned to it can dispute it."
+    );
+  }
+  if (!respondentUid) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "This job has no other party to dispute against."
+    );
+  }
+
+  // One live dispute per job per raiser. Without this a caller can file unlimited disputes on one
+  // job, and `settlementPermitted` treats any open dispute as a reason not to settle -- so filing
+  // repeatedly is a way to freeze a worker's money indefinitely.
+  const live = await db
+    .collection("disputes")
+    .where("jobId", "==", jobId)
+    .where("reportedBy", "==", callerUid)
+    .where("status", "in", ["OPEN", "AWAITING_RESPONSE", "UNDER_REVIEW", "EVIDENCE"])
+    .limit(1)
+    .get();
+  if (!live.empty) {
+    throw new functions.https.HttpsError(
+      "already-exists",
+      "You already have an open dispute on this job. Add evidence to it instead."
+    );
+  }
+
+  const disputeRef = db.collection("disputes").doc();
+  const submittedAt = Date.now();
+  // DISPUTE_RESPONSE_WINDOW_MS: a respondent gets a stated window to answer before an administrator
+  // may decide. 72 hours is long enough for a worker on site and short enough that a resident's money
+  // is not frozen for a week by one filing.
+  const responseWindowMs = 72 * 60 * 60 * 1000;
+
+  let record: ReturnType<typeof openDispute>;
+  try {
+    record = openDispute({
+      disputeRef: disputeRef.id,
+      jobRef: jobId,
+      raisedBy: callerUid,
+      respondentUid,
+      category: category as never,
+      description,
+      submittedAt,
+      responseWindowMs,
+    });
+  } catch (e: any) {
+    // The policy core's messages are written for a person ("a dispute description must say what
+    // happened (at least 20 characters)"), so they are surfaced rather than replaced with a generic
+    // failure. They never echo the description back.
+    throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
+  }
+
+  // The stored shape is the LIVE document shape the rest of the backend reads -- `fromLiveDisputeDoc`
+  // and the rules both key on `jobId`/`reportedBy`/`reportedUserId`/`status` -- plus the fields the
+  // lifecycle added (category, description, the pre-recorded deadline). Writing the workflow record
+  // verbatim would produce a document the settlement gate could not read.
+  await disputeRef.create({
+    jobId,
+    reportedBy: callerUid,
+    reportedUserId: respondentUid,
+    status: "AWAITING_RESPONSE",
+    category: record.category,
+    description: record.description,
+    responseDeadline: record.responseDeadline,
+    submittedAt: record.submittedAt,
+    evidence: [],
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  // Tell the respondent. Best-effort and after the write: a notification failure must not lose a
+  // dispute that has already been recorded, and must not be reported to the filer as a failure to
+  // file.
+  try {
+    await db.collection("notifications").add({
+      userId: respondentUid,
+      type: "DISPUTE_FILED",
+      title: "A dispute was filed about a job",
+      body: "Open the job to respond before the deadline.",
+      jobId,
+      disputeId: disputeRef.id,
+      read: false,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  } catch (e: any) {
+    console.warn(`fileDispute: notification to ${respondentUid} failed`, e?.message || e);
+  }
+
+  return {
+    disputeId: disputeRef.id,
+    status: "AWAITING_RESPONSE",
+    responseDeadline: record.responseDeadline,
+  };
+});
+
 export const resolveDispute = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!isAdmin(context)) {
     throw new functions.https.HttpsError(

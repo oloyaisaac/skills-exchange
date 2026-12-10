@@ -2735,6 +2735,69 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
+    /**
+     * REM-027 (dispute filing): raise a dispute through the server, not by writing to Firestore.
+     *
+     * The direct write this replaces was validated by exactly one rule -- `reportedBy ==
+     * request.auth.uid` -- so a modified client could file a dispute with an unknown category, a
+     * one-word description, or against itself, and could leave `responseDeadline` unset so the
+     * response window was decided after the fact. `disputeWorkflow.openDispute` has enforced all of
+     * that correctly for a long time with no caller; `fileDispute` is the caller.
+     *
+     * The respondent is derived server-side from the job document. The client sends a job id, a
+     * category and a sentence -- it does not get to name who it is disputing.
+     *
+     * Returns the dispute id and the deadline the server recorded, or a failure the caller can
+     * render. A refusal here means nothing was filed, so the local record must not claim otherwise.
+     */
+    suspend fun fileDispute(jobId: String, category: String, description: String): DisputeFiledResult {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("fileDispute")
+                .call(
+                    CallableContracts.payload(
+                        "fileDispute",
+                        "jobId" to jobId,
+                        "category" to category,
+                        "description" to description
+                    )
+                )
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any> ?: emptyMap()
+            val disputeId = data["disputeId"] as? String
+            if (disputeId.isNullOrBlank()) {
+                DisputeFiledResult.Failed("The server did not return a dispute id.")
+            } else {
+                DisputeFiledResult.Filed(
+                    disputeId = disputeId,
+                    responseDeadline = (data["responseDeadline"] as? Number)?.toLong()
+                )
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "fileDispute failed: ${CrashSafeReporting.message(e)}")
+            // The message, not the stack, is what a person can act on: the server's refusals are
+            // written for a human ("a dispute description must say what happened"). A fixed
+            // sentence is used only when there is nothing better to show.
+            DisputeFiledResult.Failed(disputeRefusalMessage(e))
+        }
+    }
+
+    /**
+     * The server's own refusal sentence, when it has one.
+     *
+     * `FirebaseFunctionsException.message` carries what the callable threw. Showing it is the
+     * difference between "Something went wrong" and "a dispute description must say what happened
+     * (at least 20 characters)" -- and the second one tells the person what to fix.
+     */
+    private fun disputeRefusalMessage(e: Exception): String {
+        val detail = (e as? com.google.firebase.functions.FirebaseFunctionsException)?.message
+        return if (!detail.isNullOrBlank()) detail else "The dispute could not be filed. Nothing was recorded."
+    }
+
     /** Collection initiation is disabled, including when connected to an older server. */
     suspend fun initiateMoMoCollection(
         jobId: String,
