@@ -471,7 +471,7 @@ implemented; **NI** = not implemented; **BED** = blocked by external dependency;
 | # | Area | Status | Evidence |
 |---|---|---|---|
 | 1 | Auth / Google sign-in | **INV** | `FirebaseService.kt:1002,1058,1076` credential flows; auth emulator job ran **[CI]**. Sign-in never exercised on a device. |
-| 2 | Phone OTP | **PI** | OTP path + `sms.ts` transport present; **AT-004 is `UNVERIFIED`, "NOT covered"** in `prd.json`; no live provider call. |
+| 2 | Phone OTP | **PI** | OTP path + `sms.ts` transport present. **AT-004's "NOT covered" is stale**: the `Auth emulator (OTP -> real UID)` job mints a server-side token and proves it resolves to a real UID, pinned at 7 tests / 7 pass / 0 fail. That is the server half of phone -> OTP -> session. The app-UI half on a device is not run (GAP-019), and there is still no live SMS provider call (GAP-021), which is why this stays `PI`. |
 | 3 | Firebase config / rules | **IV** | `firestore.rules`, `storage.rules`, `firestore.indexes.json`, `firebase.json`; rules suite pinned at **112** and green **[CI]**; index guard *"9 declared, all needed"* **[EXEC]**. Not *deployed* (§6.2). |
 | 4 | Registration | **PI** | REG-001/REG-004 `UNVERIFIED`; code exists; no end-to-end run. |
 | 5 | KYC | **PI** | Two-vocabulary defect has a dedicated guard; `storage.rules:40` restricts `/users/{uid}/kyc/**` to owner/admin; **SEC-003 `VERIFICATION_PENDING`**. The #170 ordering fix *is* present (§3.3). |
@@ -489,7 +489,7 @@ implemented; **NI** = not implemented; **BED** = blocked by external dependency;
 | 17 | Data protection | **IV** | `retention.ts`, `accountDeletion.ts`, `pii.ts`, `disputeRetention.ts`; `check_no_pii_logs`, `check_privacy_processors`, `check_dispute_retention` green **[EXEC]**. |
 | 18 | Android signing / release | **BED** | R8/shrink real and **green [CI]**, but signed with a throwaway `ci-throwaway` key; `signingConfigs.release` applies only `if (keystoreFile.exists())`; no key in repo. **No Play-signable artifact exists.** REM-007 `IN_PROGRESS`. |
 | 19 | Backup / recovery | **PI** | `check_backup_policy.mjs` exists (runbook reference valid); runbook says **"Rollback drill — not run"** and *"a targeted restore … has no runbook yet"*. |
-| 20 | Monitoring | **NI** | **Crashlytics is not a dependency** — absent from `app/build.gradle.kts` and `gradle/libs.versions.toml`; no crash/ANR telemetry. REM-059 `IN_PROGRESS`. |
+| 20 | Monitoring | **INV** | **This row was `NI` and is now stale.** Crashlytics *is* a dependency (`app/build.gradle.kts:12,282`; `libs.versions.toml` BOM, gradle plugin 3.0.6), and `util/CrashReporting.kt` is the only class permitted to call the SDK, with `SafeThrowable` severing cause chains. Non-fatals are recorded at the three money-moving callables and pinned by `check_money_path_reporting.mjs`. Still not live: no named approver for the data flow (`D-2026-11-24-34`), no report ever received in a console, and no ANR/performance collection. REM-059 `IN_PROGRESS` for those reasons, not for absence of code. |
 | 21 | Production deploy config | **PI** | `deploy.yml` correct and self-reporting, gate present (§5.1 caveat), `workflow_dispatch` enabled; **no credential** ⇒ has never deployed. REM-009 `IN_PROGRESS`. |
 
 **Read this table with §5.3 and §6.2 in mind.** "Green" here means *verified by test and by guard*, and never

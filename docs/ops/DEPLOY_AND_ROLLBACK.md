@@ -170,11 +170,42 @@ as a pipeline. The configuration being ready is not the same as the environment 
 | Cloud Functions | redeploy the previous commit: `git revert` → PR → merge → `firebase deploy --only functions` | one CI cycle plus deploy | a gen-1 deploy replaces the function atomically; in-flight invocations finish on the old code |
 | Firestore rules | `firebase deploy --only firestore:rules` from the reverted commit | minutes | rules are versioned by Cloud Storage; the console lists prior versions |
 | Firestore indexes | redeploy the previous `firestore.indexes.json` | an index build is minutes to hours on a large collection | **a removed index cannot be un-built for free**: existing queries relying on it start failing as soon as the rules deploy lands |
-| Data | Firestore export from the backup schedule (`docs/`, `check_backup_policy.mjs`) | hours | restoring a whole database overwrites later writes; a targeted restore is the only safe path and has no runbook yet |
+| Data | **No scheduled export exists.** `check_backup_policy.mjs` was cited here and does not support this row: it asserts that Android *device* backup excludes personal data (`allowBackup="false"` + the two XML policies) and contains no reference to Firestore at all. There is no export bucket, no schedule and no retention policy in this repository. See §4a for the procedure to put in place, and treat this cell as an open gap rather than a capability. | unknown until a schedule exists | restoring a whole database overwrites later writes, so only a targeted restore is safe; the procedure is in §4a |
 | Client | Play staged rollout halt; the previous APK can be re-promoted | minutes | versionCode must still increase for any new upload |
 
 Rollback of a **financial** change is not a deploy operation: a payout that already left the provider
 is reversed by the refund path (`refundEscrow`), not by redeploying an older function.
+
+## 4a. Targeted restore — the procedure (never executed)
+
+This section exists because the table above used to imply a backup schedule and a restore path that the
+repository does not contain. Writing the steps down does not create the capability; it makes the first
+operator's job mechanical instead of improvised. **No step below has been run against a real project**,
+because no project exists — the same reason §5's drill has never happened.
+
+The safe shape is *export once, read selectively, write back by document id*. Never import a full export
+over a live database: it reintroduces every write that happened after the export, including wallet
+balances and escrow state that a later transaction has already moved.
+
+1. **Create the export destination once.** A Cloud Storage bucket that is not the default app bucket, so a
+   compromised function credential cannot rewrite history:
+   `gcloud storage buckets create gs://<project>-firestore-backups --location=<region>`
+2. **Schedule a daily export.** Cloud Scheduler calling the Firestore managed export (the Admin SDK
+   `exportDocuments` operation) with `collectionIds` limited to the collections that change, and a
+   `outputUriPrefix` carrying the date. Keep more than one generation: a corrupted export discovered on
+   day N is worthless if day N-1 was overwritten.
+3. **To restore one document.** Import into a *scratch* project or a scratch collection, never in place:
+   `gcloud firestore import gs://<bucket>/<prefix> --collection-ids=<collection>` with
+   `--database=(default)` pointed at the scratch project. Read the document back, then write it into the
+   real collection by id with an admin console action or a one-off script that logs the before/after value.
+4. **Money documents are not restorable by copying.** `wallets`, `momo_payouts` and `refunds` are moved by
+   provider events; restoring an old copy of one would claim a balance the provider does not agree with.
+   Reconcile those through `refreshRefundStatus` / the reconciliation path, not by restore.
+5. **Record the timings** into §4's table, which is the only thing that turns this from a plan into a
+   control.
+
+Step 3 is the one the table refers to as "a targeted restore". Until steps 1 and 2 exist there is nothing
+to target, which is why this remains a gap rather than a documented capability.
 
 ## 5. Rollback drill — not run
 

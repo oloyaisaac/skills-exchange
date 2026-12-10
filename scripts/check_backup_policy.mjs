@@ -63,6 +63,32 @@ for (const section of ["cloud-backup", "device-transfer"]) {
   }
 }
 
+// A doc that cites THIS guard as evidence of a server-side backup is citing the wrong thing: this script
+// never mentions Firestore and never will -- it is about what an Android device may send to Google's
+// servers. `DEPLOY_AND_ROLLBACK.md` did exactly that, claiming "Firestore export from the backup
+// schedule (check_backup_policy.mjs)" while the repository has no export bucket, schedule or retention
+// policy. The claim asserted a capability the code does not have.
+for (const doc of ["docs/ops/DEPLOY_AND_ROLLBACK.md", "docs/STAGING_DEPLOYMENT_READINESS.md"]) {
+  let text;
+  try {
+    text = read(doc);
+  } catch {
+    continue;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.includes("check_backup_policy")) continue;
+    const claimsServerBackup = /firestore/i.test(line) || /\bexport\b/i.test(line);
+    const admitsGap = /no scheduled export exists|does not support this row|no reference to firestore|open gap/i.test(line);
+    if (claimsServerBackup && !admitsGap) {
+      errors.push(
+        `${doc}: cites check_backup_policy.mjs as evidence of a server-side backup ` +
+          `("${line.trim().slice(0, 100)}"). That guard only checks Android device-backup exclusion; ` +
+          `describe the real gap instead of citing it.`
+      );
+    }
+  }
+}
+
 if (errors.length > 0) {
   console.error("Backup policy guard failed:");
   for (const error of errors) console.error(`  - ${error}`);
