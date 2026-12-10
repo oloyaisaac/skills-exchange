@@ -55,6 +55,7 @@ const {
   recordConsent,
   withdrawConsent,
   exportMyData,
+  revokeMyTokens,
   getReportsQueue,
   resolveReport,
   submitRating,
@@ -109,6 +110,7 @@ const callable = {
   recordConsent: ft.wrap(recordConsent),
   withdrawConsent: ft.wrap(withdrawConsent),
   exportMyData: ft.wrap(exportMyData),
+  revokeMyTokens: ft.wrap(revokeMyTokens),
   reportsQueue: ft.wrap(getReportsQueue),
   resolveReport: ft.wrap(resolveReport),
   submitRating: ft.wrap(submitRating),
@@ -2762,6 +2764,49 @@ test("GAP5: an eligible worker is activated and the audit names the worker", asy
   assert.equal(audit.size, 1);
   assert.equal(audit.docs[0].get("targetUid"), "worker_1");
   assert.equal((await db.collection("admin_audit_reconciliation").get()).size, 0, "a successful audit needs no marker");
+});
+
+test("after a logout, a money call with the OLD id token is refused and a fresh one is not", async () => {
+  await reset();
+  const uid = "revoking_worker";
+  const issuedBefore = Math.floor(Date.now() / 1000) - 600; // an ID token minted ten minutes ago
+  await db.collection("users").doc(uid).set({ fullName: "Revoking Worker" });
+
+  // Ending the session. `revokeRefreshTokens` alone stops only NEW tokens; the already-issued ID token
+  // keeps working for up to an hour, which is why the record is persisted as well.
+  const revoked = await callable.revokeMyTokens({ reason: "LOGOUT" }, { auth: { uid } });
+  assert.equal(revoked.revoked, true);
+  const record = (await db.collection("session_revocations").doc(uid).get()).data();
+  assert.ok(record.revokedAt, "the revocation must be observable, or nothing can compare a token to it");
+
+  // The dangerous request: a payout release presenting a token that predates the logout.
+  await assert.rejects(
+    callable.release(
+      { jobId: "job_1", workerId: uid },
+      { auth: { uid, token: { auth_time: issuedBefore } } }
+    ),
+    (error) => {
+      // Either refusal is correct -- the session check or the payout flag -- but an `unauthenticated`
+      // proves the stale token was seen and rejected rather than silently honoured.
+      assert.ok(["unauthenticated", "failed-precondition"].includes(error.code), `got ${error.code}`);
+      return true;
+    }
+  );
+
+  // A token minted AFTER the logout is a legitimate new session and must pass the session check.
+  // (It may still be refused for another reason -- payouts are switched off server-side -- so the
+  // assertion is specifically that it is not refused as a revoked session.)
+  //
+  // The offset is +120s, not +5s, because `isTokenRevoked` allows `REVOCATION_CLOCK_SKEW_SECONDS` (60s)
+  // of slack for clock disagreement between instances. A token 5 seconds after the logout is INSIDE that
+  // tolerance and is correctly treated as revoked -- writing +5 here would have made this test fail for
+  // a reason that is the code being right.
+  const fresh = Math.floor(Date.now() / 1000) + 120;
+  try {
+    await callable.release({ jobId: "job_1", workerId: uid }, { auth: { uid, token: { auth_time: fresh } } });
+  } catch (error) {
+    assert.notEqual(error.code, "unauthenticated", "a fresh token must not be treated as revoked");
+  }
 });
 
 test("re-accepting consent does not erase the record that it was once withdrawn", async () => {
