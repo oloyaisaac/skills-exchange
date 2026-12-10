@@ -10175,6 +10175,52 @@
       "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
       "notes": "The first attempt at this fix was wrong in an instructive way: I wrote coveringCellChunks to keep the ring and skip the 30-value check, assuming chunking was already handled. The check showed precision was still 3 at 40 km, because the BUDGET was what forced the coarser cell -- the chunking had to happen at the query layer, not in the cell math. Two measurements caught it (the cell length at 60 km, and the 1-chunk/49-cell output) and neither would have come from reading the code. The existing discovery test that failed initially was also right and I was wrong: it asserted duplicatesRemoved counts cell duplicates, and my chunk-level dedupe had changed what that counter means.",
       "verification_note": "evidence: suite 1558 = 1416 pure-core + 142 callable, 0 fail. matchingDiscovery 11/11, matchingEndToEnd 7/7. Probe (decisive): coveringCellChunks reverted to precisionForRadius -> cells at 50 km are length 3 instead of 4, and 'REM-105: a radius wider than one cell still finds workers' fails with 'no worker found at 60 km: no eligible worker in any configured radius' -- the exact symptom a real operator would see; restored, 7/7. Measured after the fix: 5/10/15 km -> 1 chunk of 9 cells; 40/50 km -> 2 chunks of 49; 80 km -> 5 chunks of 121; every cell length 4 and the stored geohash is always in the set."
+    },
+    {
+      "id": "REM-106",
+      "phase": 20,
+      "title": "A consent receipt recorded a version label and nothing that pinned the wording behind it",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-098"
+      ],
+      "description": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md carried INT-010 as PARTIALLY IMPLEMENTED, 'No content hash'. The consent receipt written by recordConsent recorded a policy version and a timestamp and no digest of the text, so the receipt evidenced WHEN someone agreed and to WHICH LABEL, but not to WHAT THEY READ. A version string is a claim the publisher makes about their own document and nothing checks it: correct a typo, clarify a clause, republish the same version, and every acceptance already on file silently becomes an acceptance of text the person never saw -- with a version number that still matches, so no runtime check can tell the difference. consentLedger.ConsentRecord has required a contentHash and refused receipts without one since it was written, but the WIRED path (compliance.buildConsentRecord) never supplied it, so the ledger's requirement was enforced on a code path no callable used.",
+      "goal": "Every consent receipt carries the SHA-256 of the wording accepted, the current version cannot be accepted until its text is pinned, and a republish under the same version is a failing build",
+      "scope": {
+        "include": [
+          "functions/src/compliance.ts",
+          "functions/test/compliance.test.mjs",
+          "scripts/check_consent_content_hash.mjs",
+          ".github/workflows/ci.yml"
+        ],
+        "exclude": [
+          "computing the digest from a bundled copy of the text at runtime -- that proves only that the file can be read; a hand-typed value that must be edited alongside the text is what fails the build when the two drift"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/compliance.ts",
+        "scripts/check_consent_content_hash.mjs"
+      ],
+      "acceptance_criteria": [
+        "a consent receipt carries a 64-character lower-case SHA-256 digest of the accepted wording",
+        "buildConsentRecord refuses a version with no published digest",
+        "every published digest is well-formed and the current version is always present",
+        "a well-formed but superseded version is refused for the PUBLICATION reason, not the ISO-day pattern",
+        "re-publishing text under the same version is a failing build",
+        "a legitimate re-pin of the digest still passes, so the check does not force a version bump for a correct fix"
+      ],
+      "implementation": [
+        "compliance.ts: CONSENT_CONTENT_HASHES with literal dated keys, contentHashForVersion(), the digest recorded in ConsentRecord and required before an acceptance is built",
+        "scripts/check_consent_content_hash.mjs: source guard, 4 selftest cases"
+      ],
+      "verification": "29 compliance tests; the guard fails on a computed key and passes on a legitimate re-pin",
+      "evidence_required": "Bumping CONSENT_VERSION without pinning its text must fail, and re-pinning a digest must not",
+      "source_finding": "INT-010 in docs/SKILLS_EXCHANGE_REMAINING_WORK.md said 'PARTIALLY IMPLEMENTED -- no content hash'",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "My FIRST version of this fix could not fail. I keyed the map with [CONSENT_VERSION], so bumping the constant re-keyed the map in the same move: the new version 'had' a hash without anyone pinning its text. The probe stayed green, which is the only reason I caught it. The second lesson came from the source guard's first run, where it failed the LIVE tree on its own doc comment -- the comment quotes the bad [CONSENT_VERSION] form to explain the hazard, and the regex could not tell code from prose about code. Both are the same shape as the earlier REM-098/099/103 incidents: the check is only worth what it does when something is broken on purpose. A third, smaller one: the selftest originally mutated the map by matching a hardcoded digest prefix, so a legitimate re-pin broke the selftest itself -- mutations are now derived by pattern from the live text.",
+      "verification_note": "evidence: suite 1562 = 1420 pure-core + 142 callable, 0 fail; compliance 29/29. Probe A (computed key [CONSENT_VERSION]) -> check_consent_content_hash exit 1 with 'uses a COMPUTED key'; restored -> exit 0. Probe B (digest removed for the current version) -> refused with 'the CURRENT policy version (2026-11-19) has no published content hash, so buildConsentRecord refuses every acceptance and nobody can consent at all'. Probe C (CONSENT_VERSION bumped to 2027-03-01 without pinning) -> buildConsentRecord throws 'no published content hash for the current policy version (2027-03-01); an acceptance that cannot be tied to its wording cannot be evidenced' and 4 compliance tests fail. CONTROL (digest legitimately re-pinned for the same version) -> guard exit 0, so the check forces a version bump only when the TEXT is not pinned, never merely because a digest was corrected."
     }
   ],
   "current_story": "MSG-001",

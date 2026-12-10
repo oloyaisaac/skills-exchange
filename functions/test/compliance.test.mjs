@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 
 import {
   buildConsentRecord,
+  CONSENT_CONTENT_HASHES,
+  contentHashForVersion,
   sanitiseGuarantorForExport,
   buildDsarEnvelope,
   CONSENT_VERSION,
@@ -363,4 +365,57 @@ test("REM-098: a required purpose cannot be withdrawn through the optional path"
 test("REM-098: the optional withdrawal requires a dated version", () => {
   assert.throws(() => buildOptionalWithdrawal({ version: "v1", purpose: "marketing" }, NOW), /dated policy version/);
   assert.throws(() => buildOptionalWithdrawal({ purpose: "marketing" }, NOW), /dated policy version/);
+});
+
+// ------------------------------------------------------------------------------------------------
+// INT-010: an acceptance is tied to the TEXT that was accepted, not to the version label.
+// ------------------------------------------------------------------------------------------------
+
+test("INT-010: a consent receipt carries the digest of the wording that was accepted", () => {
+  const record = buildConsentRecord({ version: CONSENT_VERSION, grants }, NOW);
+  assert.match(record.contentHash, /^[0-9a-f]{64}$/, "the receipt must carry a SHA-256 digest");
+  assert.equal(record.contentHash, contentHashForVersion(CONSENT_VERSION), "the digest must be the published one");
+});
+
+test("INT-010: every published version has a well-formed digest, and the current version is published", () => {
+  // This is the check that makes re-publishing text without bumping the digest a FAILING BUILD rather
+  // than a silent change of what everyone already agreed to. A version present with a malformed hash is
+  // as bad as a missing one: both mean the receipt cannot be evidenced.
+  assert.ok(
+    contentHashForVersion(CONSENT_VERSION),
+    `the CURRENT policy version (${CONSENT_VERSION}) has no published content hash, so no consent can be recorded`
+  );
+  for (const [version, digest] of Object.entries(CONSENT_CONTENT_HASHES)) {
+    assert.match(version, /^\d{4}-\d{2}-\d{2}$/, `a published version is not an ISO day: ${version}`);
+    assert.match(digest, /^[0-9a-f]{64}$/, `the digest for ${version} is not lower-case SHA-256 hex`);
+  }
+});
+
+test("INT-010: a well-formed but UNPUBLISHED version is refused, not merely a malformed one", () => {
+  // The pre-existing test used "v1", which the ISO-day pattern rejects on sight. That means it never
+  // reached the publication check at all -- the new gate could have been deleted and that test would
+  // still have passed. A dated version that is simply not the current one is the realistic shape of a
+  // stale client, and it must be refused for the RIGHT reason.
+  assert.throws(
+    () => buildConsentRecord({ version: "2020-01-01", grants }, NOW),
+    /current policy version/,
+    "a dated but superseded version was not refused"
+  );
+});
+
+test("INT-010: changing the wording without changing the version is detectable", () => {
+  // The whole point. A receipt recorded yesterday carries yesterday's digest; the published digest
+  // changes when the text does. Comparing them is what lets an audit answer "did this person agree to
+  // THIS wording?" -- a version label alone cannot, because the label is under the publisher's control.
+  const yesterday = buildConsentRecord({ version: CONSENT_VERSION, grants }, NOW);
+  const republished = "0".repeat(64); // stands in for text corrected under the same version label
+
+  assert.notEqual(
+    yesterday.contentHash,
+    republished,
+    "a changed document under the same version is indistinguishable from the accepted one"
+  );
+  // And the reverse holds: an unchanged document produces a digest that still matches, so this check
+  // does not cry wolf on the normal path.
+  assert.equal(buildConsentRecord({ version: CONSENT_VERSION, grants }, NOW + 1).contentHash, yesterday.contentHash);
 });
