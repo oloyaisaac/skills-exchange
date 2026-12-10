@@ -48,6 +48,7 @@ const {
   setWorkerActivationStatus,
   completeAuditReconciliation,
   fileReport,
+  reportIncident,
   getReportsQueue,
   resolveReport,
   submitRating,
@@ -98,6 +99,7 @@ const callable = {
   // R11-P2-06: the safety callables are exercised through their real handlers too, so the path that
   // runs in production (auth context, Firestore reads and writes, the pure core) is what is tested.
   fileReport: ft.wrap(fileReport),
+  reportIncident: ft.wrap(reportIncident),
   reportsQueue: ft.wrap(getReportsQueue),
   resolveReport: ft.wrap(resolveReport),
   submitRating: ft.wrap(submitRating),
@@ -257,6 +259,14 @@ const RESET_COLLECTIONS = [
   // behind, and the NEXT test's first call is charged against it. That is not a flaky test; it is a test
   // that silently starts measuring the previous test's traffic.
   "callable_rate_limits",
+  // The safety-intake path. Omitted at first, and this is the FIFTH time this list has needed the same
+  // correction: a CRITICAL-incident test leaves a frozen provider, a paged alert and an audit entry
+  // behind, and the next test that counts `sms_admin_alerts` sees the previous one. The frozen provider
+  // is the worse leak -- it would make a later "a LOW report does not freeze" test pass or fail
+  // depending on which test ran before it.
+  "safety_incidents",
+  "enforcement_records",
+  "sms_admin_alerts",
   // §11: the same failure again, for the fourth time in this list. Without this, the first agreement
   // test's document survived into the second, so "a stranger cannot set the terms" found version 1
   // already present and every subsequent assertion read the wrong document. Caught by the five
@@ -2743,6 +2753,71 @@ test("GAP5: an eligible worker is activated and the audit names the worker", asy
   assert.equal(audit.size, 1);
   assert.equal(audit.docs[0].get("targetUid"), "worker_1");
   assert.equal((await db.collection("admin_audit_reconciliation").get()).size, 0, "a successful audit needs no marker");
+});
+
+test("a CRITICAL safety incident freezes the worker AND pages a safety officer", async () => {
+  await reset();
+  // A provider document is what the dispatcher reads to decide who may accept work. The freeze has to be
+  // written here, not only into `enforcement_records`: this callable's own comment records that the
+  // enforcement record alone froze nothing, because `isRestrictedAt` had no caller in the dispatch path.
+  await db.collection("providers").doc("worker_1").set({
+    isActivated: true,
+    kycStatus: "APPROVED",
+    rating: 4.5,
+  });
+  await db.collection("users").doc("worker_1").set({ fullName: "Worker One", currentActiveMode: "WORKER" });
+
+  const result = await callable.reportIncident(
+    {
+      type: "assault_or_threat",
+      severity: "CRITICAL",
+      narrative: "They threatened me at the door and would not leave when I asked.",
+      subjectUid: "worker_1",
+    },
+    { auth: { uid: "resident_1" } }
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(result.immediateAction, "FREEZE_AND_PAGE_SAFETY_OFFICER");
+  assert.ok(result.incidentId, "the reporter must get a reference to quote back");
+
+  // 1. The freeze is visible where dispatch looks.
+  const provider = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(provider.isActivated, false, "a CRITICAL report must stop the account accepting work");
+  assert.equal(provider.suspendedByIncident, result.incidentId);
+
+  // 2. The page exists, and it carries the id and NOT the narrative -- the narrative goes to an SMS and
+  // may name a person who has not been told they are the subject.
+  const alerts = await db.collection("sms_admin_alerts").where("incidentId", "==", result.incidentId).get();
+  assert.equal(alerts.size, 1, "a CRITICAL incident pages exactly one safety officer alert");
+  const page = alerts.docs[0].data();
+  assert.equal(page.kind, "SAFETY_INCIDENT_CRITICAL");
+  assert.equal(page.narrative, undefined, "the page must not carry the narrative to an SMS channel");
+
+  // 3. The incident is recorded, and the suspension is attributed to the system rather than to the
+  //    person who filed the report.
+  const incident = (await db.collection("safety_incidents").doc(result.incidentId).get()).data();
+  assert.equal(incident.severity, "CRITICAL");
+  assert.equal(incident.reporterUid, "resident_1");
+  const audit = await db.collection("admin_audit").where("action", "==", "WORKER_SUSPEND").get();
+  const entry = audit.docs.map((d) => d.data()).find((r) => r.targetUid === "worker_1");
+  assert.ok(entry, "the freeze must be attributed in the audit trail");
+  assert.equal(entry.actor, "system:safety-intake", "the reporter did not suspend anyone");
+});
+
+test("a LOW safety incident records the report without freezing or paging anyone", async () => {
+  await reset();
+  await db.collection("providers").doc("worker_2").set({ isActivated: true, kycStatus: "APPROVED" });
+  const result = await callable.reportIncident(
+    { type: "other", severity: "LOW", narrative: "A mildly rude message after the job was done.", subjectUid: "worker_2" },
+    { auth: { uid: "resident_2" } }
+  );
+  assert.equal(result.success, true);
+  // The severity decides the action; a low-severity report must not take away anyone's livelihood.
+  const provider = (await db.collection("providers").doc("worker_2").get()).data();
+  assert.equal(provider.isActivated, true, "a LOW report must not freeze the account");
+  const alerts = await db.collection("sms_admin_alerts").where("incidentId", "==", result.incidentId).get();
+  assert.equal(alerts.size, 0, "a LOW report must not page anyone");
 });
 
 test("REM-017: the rate limiter refuses the call past the limit, and a refusal is not charged twice", async () => {
