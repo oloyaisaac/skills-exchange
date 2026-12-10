@@ -341,4 +341,16 @@ test("every swept category filters on a field the product actually writes", asyn
   // Still countable, which is the stated basis: incidents stay in the record, the identifying parts go.
   assert.equal(row.status, "CLEARED");
   assert.equal(row.redactedBy, "retention_policy", "the document says why it was minimised");
+  assert.ok(typeof row.redactedAt === "number", "and when -- the provenance travels with the document");
+
+  // RETENTION.md states the split explicitly: PURGE writes a `retention_deletions` line per path, and
+  // ANONYMISE does not -- it records provenance on the document instead. That sentence is what tells a
+  // regulator how to enumerate redactions, so it is asserted rather than trusted. If anonymisation ever
+  // starts writing a ledger line, or the document ever stops carrying `redactedBy`, this fails and the
+  // paragraph has to be corrected with it.
+  assert.equal(
+    fake.rows("retention_deletions").size,
+    0,
+    "anonymisation is recorded on the document, not in the deletion ledger"
+  );
 });

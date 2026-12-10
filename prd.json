@@ -9309,6 +9309,46 @@
       "review_report": "docs/privacy/RETENTION.md",
       "notes": "The guard's own parser read 7 of 9 rows then 8 of 9 before it was correct -- the same smaller-green-set failure it exists to catch.",
       "verification_note": "evidence: a fake Firestore incident with raisedAt 500 days old and latitude 0.3476; after the sweep latitude=='' and redactedBy=='retention_policy'. Reverting raisedAt->createdAt fails 'every swept category filters on a field the product actually writes'. Guard probe on collection otp_rate_limits gives 'no production source outside retention.ts writes'."
+    },
+    {
+      "id": "REM-087",
+      "phase": 19,
+      "title": "RETENTION.md described the sweep's audit record backwards",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-085",
+        "REM-086"
+      ],
+      "description": "The RETENTION.md paragraph answering 'what can this can and cannot answer' said 'Anonymisation is not recorded per document; only destruction is.' That is the reverse of the code. anonymisePatch() stamps redactedBy:'retention_policy' and redactedAt on the document it blanks, so every anonymised record carries its own provenance. What is actually absent is a central ledger line for anonymisation: PURGE writes a retention_deletions row per path (REM-085) and ANONYMISE writes none, because the record travels with the document.",
+      "goal": "The retention document states, correctly and testably, how each action is recorded, so an operator handling a subject access request knows where to look",
+      "scope": {
+        "include": [
+          "docs/privacy/RETENTION.md",
+          "functions/test/retention.test.mjs"
+        ],
+        "exclude": [
+          "Any change to retention.ts behaviour -- the code was right and the document was wrong",
+          "Adding an anonymisation ledger line"
+        ]
+      },
+      "files_likely_affected": [
+        "docs/privacy/RETENTION.md",
+        "functions/test/retention.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "RETENTION.md no longer claims anonymisation is unrecorded",
+        "RETENTION.md states that PURGE writes per-path retention_deletions rows and ANONYMISE does not",
+        "RETENTION.md states where anonymisation IS recorded (redactedBy/redactedAt on the document) and how to enumerate it",
+        "A test fails if anonymisation starts writing a ledger line, or if the document stops carrying redactedBy/redactedAt"
+      ],
+      "verification": "Assertions added to the existing 500-day sos_incidents sweep test; probe adding a ledger write to the anonymise loop turns it red",
+      "evidence_required": "test red under the probe and green without it, with the source restored byte for byte",
+      "source_finding": "Carried open from REM-086 documentation review",
+      "reviewer": "R09",
+      "review_report": "docs/privacy/RETENTION.md",
+      "notes": "The defect is a documentation claim contradicting the code, and the fix is a test that binds the sentence to the behaviour -- otherwise the paragraph drifts again the next time the sweep changes.",
+      "verification_note": "evidence: the claim was checked against index.ts: the purge loop awaits recordRetentionDeletion() before ref.delete(), and the anonymise loop calls only ref.set(anonymisePatch(...), {merge:true}) with no ledger write. retention.test.mjs now asserts redactedAt is a number and that retention_deletions has 0 rows after an anonymisation. Probe: inserting a recordRetentionDeletion call into the anonymise loop makes the test report 'expected: 0, actual: 1' and exit 1; restoring src/index.ts from backup and rebuilding returns 1468/1468 green."
     }
   ],
   "current_story": "MSG-001",

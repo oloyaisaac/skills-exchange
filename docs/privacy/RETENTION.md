@@ -84,8 +84,18 @@ read protects nothing, but refusing a delete prevents an irreversible loss.
 
 **What this can and cannot answer.** A regulator asking "was this person's data destroyed, and under
 which rule" can now be answered from `retention_deletions` for as long as that collection is retained
-(itself a `retention_reports`-style entry is not yet defined — see "What is not covered"). Anonymisation
-is **not** recorded per document; only destruction is. That is a gap stated rather than papered over.
+(itself a `retention_reports`-style entry is not yet defined — see "What is not covered").
+
+Anonymisation is recorded differently, and the difference matters when answering a subject access
+request. It writes **no** `retention_deletions` line, so a central ledger cannot list the documents that
+were redacted. Instead each anonymised document carries its own provenance, stamped in the same write
+that blanks the fields: `redactedBy: "retention_policy"` and `redactedAt` (epoch millis). So the record
+exists per document and survives for as long as the document does — it is just only discoverable from
+the document, not from `retention_deletions`. The per-run `retention_reports` entry adds a count
+(`anonymised`), not a list of paths. The consequence to state plainly: for PURGE the sweep can say
+*which* records were destroyed; for ANONYMISE it can say *that* a document was redacted and under what
+policy, but enumerating every anonymised record means querying each swept collection for
+`redactedBy == "retention_policy"`.
 
 ## What is not covered
 
