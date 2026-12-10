@@ -364,10 +364,36 @@ function moduleReachabilityProblems(files) {
  * pass. What this list guarantees is that the number can only go **down**: removing an entry without
  * wiring the module turns CI red, and adding a new orphan requires naming it here.
  */
+/**
+ * Modules that are unwired ON PURPOSE, each for a stated reason.
+ *
+ * Five modules left this list in the 2026-12 pass by being wired: `jobAgreement` (§11 agreements),
+ * `locationPrivacy` (§9 whereabouts), `dataRights` (§8 deletion gate), `disputeWorkflow` (dispute
+ * filing) and `cancellation`. Those were defects — tested policy the product never called.
+ *
+ * These four are not. Every one of them is blocked on the SAME open business decision, and wiring any
+ * of them now would be choosing an answer to it in code:
+ *
+ *   * `commission.ts`        a configurable, dated fee-policy resolution. Writing it into the live path
+ *                            means deciding the rate schedule.
+ *   * `workerDeductedQuote.ts` the owner's WORKER-DEDUCTED arithmetic, which pays a worker 90,000 of a
+ *                            100,000 labour job where the shipped surcharge pays 100,000. `feeLedger`
+ *                            records the model now, so the two populations are distinguishable and the
+ *                            switch is a decision plus a migration rather than a guess.
+ *   * `reconciliation.ts`    historical payout triage. Its own header says it "is not wired to the
+ *                            disabled sweep and never settles or authorizes transfers" -- correct while
+ *                            `OUTBOUND_PAYOUTS_ENABLED` is false, because there are no payouts to
+ *                            reconcile.
+ *   * `consentLedger.ts`     per-PURPOSE consent. The product has one consent bundle and no marketing
+ *                            surface, so a purpose split would govern nothing today. It becomes live
+ *                            with the first optional purpose, not before.
+ *
+ * Kept on the list rather than deleted from it: deleting a tested policy module is a product decision,
+ * and the guard's contract is that the number can only go DOWN by wiring.
+ */
 const KNOWN_UNWIRED_MODULES = [
   "commission.ts",
   "consentLedger.ts",
-  "dataRights.ts",
   "reconciliation.ts",
   "workerDeductedQuote.ts",
 ];

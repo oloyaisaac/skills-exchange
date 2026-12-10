@@ -39,12 +39,51 @@ class ServerWalletService(
         ))
     }
 
-    /** Older servers can mistake a collection for a refund and mutate escrow on a status read. */
+    /**
+     * Refused on purpose, and NOT because of an old server's behaviour.
+     *
+     * The obvious reading of a "get status" callable is that it reads. This one does not:
+     * `getRefundStatus` (`functions/src/index.ts`) calls `refreshRefundStatus`, which queries the
+     * provider and, on a provider-confirmed SETTLE, calls `applyRefundEffect` -- it moves escrow. It
+     * is a mutation reachable by a GET-shaped name, so a client that polled it would be asking to
+     * settle a refund, not asking what happened to one.
+     *
+     * `REFUNDS_ENABLED` is false, which makes the refresh short-circuit to `NEEDS_RECONCILIATION`
+     * before the provider is contacted. That is what makes the callable safe *today*, and it is
+     * precisely why the client must not call it: the protection is a flag, and this stub would
+     * become a settlement trigger the moment the flag flips. The invariant has to hold beyond the
+     * flag. `IntegrationHygieneTest` pins it.
+     *
+     * The consequence is a real gap, recorded rather than papered over: `cancelJob` tells a resident
+     * money "will be returned to you", and `refunds` is admin-readable only, so there is no way for
+     * them to check. Closing that needs a read-only callable on the server -- one that returns the
+     * stored document and never refreshes -- not a client change.
+     */
     suspend fun fetchRefundStatus(refundRef: String): Result<ServerRefundStatus> {
         require(refundRef.isNotBlank()) { "refundRef is required" }
         return Result.failure(ServerWalletException(
             "Refund status is unavailable; existing refunds need reconciliation.", "FAILED_PRECONDITION"
         ))
+    }
+
+    /**
+     * What the refund document SAYS -- without asking the provider and without moving escrow.
+     *
+     * This is the answer the refusal above was standing in front of. `cancelJob` tells a resident money
+     * "will be returned to you" and the rules make `refunds` admin-readable only, so without this the
+     * promise was unverifiable by the person it was made to.
+     *
+     * Safe to call as often as a screen likes: `readRefundStatus` performs no provider call, no
+     * `refreshRefundStatus`, no `applyRefundEffect`, and no write. It reports the stored status, so a
+     * refund that nobody has confirmed reads as pending rather than as success -- which is the honest
+     * answer, and the reason this is a separate callable from `getRefundStatus`.
+     */
+    suspend fun readRefundStatus(refundRef: String): Result<ServerRefundStatus> {
+        require(refundRef.isNotBlank()) { "refundRef is required" }
+        return call("readRefundStatus", "refundRef" to refundRef) { data ->
+            ServerWalletParser.parseRefund(data)
+                ?: throw IllegalStateException("The refund status response could not be read.")
+        }
     }
 
     /**

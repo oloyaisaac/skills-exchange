@@ -75,6 +75,9 @@ fun MainScreen(
     // REM-027: what the server said about the last cancellation -- a refund that has NOT happened
     // yet must not be shown as if it had, and a refused cancellation must not look like a no-op.
     val cancellationMessage by viewModel.cancellationMessage.collectAsStateWithLifecycle()
+    // Null means "not asked, or the lookup failed" -- never "no refund". The dialog omits the line
+    // rather than telling somebody nothing is coming back.
+    val pendingRefundStatus by viewModel.pendingRefundStatus.collectAsStateWithLifecycle()
     val opportunityResponsePending by viewModel.opportunityResponsePending.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(liveOpportunity) {
         if (liveOpportunity == null) return@LaunchedEffect
@@ -1344,11 +1347,32 @@ fun MainScreen(
     // whether an operator still has to release it; the screen must not imply either.
     if (cancellationMessage != null) {
         AlertDialog(
-            onDismissRequest = { viewModel.clearCancellationMessage() },
+            onDismissRequest = {
+                viewModel.clearCancellationMessage()
+                viewModel.clearPendingRefundStatus()
+            },
             title = { Text(stringResource(R.string.cancel_job_dialog_title), fontWeight = FontWeight.Bold) },
-            text = { Text(cancellationMessage!!, fontSize = 13.sp) },
+            text = {
+                Column {
+                    Text(cancellationMessage!!, fontSize = 13.sp)
+                    // The sentence above says money "will be returned". This is the only place the
+                    // app can tell them what the refund document actually says, and it stays silent
+                    // when the lookup has not returned.
+                    val refund = pendingRefundStatus
+                    if (refund != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.cancel_job_refund_status, refund.message),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
             confirmButton = {
-                TextButton(onClick = { viewModel.clearCancellationMessage() }) {
+                TextButton(onClick = {
+                    viewModel.clearCancellationMessage()
+                    viewModel.clearPendingRefundStatus()
+                }) {
                     Text(stringResource(R.string.cancel_job_dialog_ok))
                 }
             }

@@ -189,6 +189,7 @@
     <string name="opportunity_link_dismiss">Ondoa</string>
     <string name="cancel_job_dialog_title">Kughairi Kazi</string>
     <string name="cancel_job_dialog_ok">Sawa</string>
+    <string name="cancel_job_refund_status">Kufuna ssente: %1$s</string>
     <!-- REG-002: the identity-document submission control. -->
     <string name="kyc_submit_documents">Wasilisha picha za kitambulisho kwa ukaguzi</string>
     <string name="kyc_submitting_documents">Inawasilisha…</string>

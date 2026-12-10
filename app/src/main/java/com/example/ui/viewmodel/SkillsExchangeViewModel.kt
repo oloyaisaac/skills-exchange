@@ -20,6 +20,7 @@ import com.example.data.db.JobPostEntity
 import com.example.data.db.ServiceProviderEntity
 import com.example.data.db.SkillEndorsementEntity
 import com.example.data.db.UserProfileEntity
+import com.example.data.remote.ServerRefundStatus
 import com.example.data.remote.AccountDeletionOutcome
 import com.example.data.remote.ConsentOutcome
 import com.example.data.remote.MaterialAdvanceResult
@@ -1455,11 +1456,33 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             if (!canceled) return@launch
             val updatedJob = repository.jobs.first().find { it.id == jobId }
             selectedJob.value = updatedJob
+
+            // That sentence says money "will be returned". Until now a resident had no way to check:
+            // `refunds` is admin-readable only and the refreshing callable is deliberately unwired
+            // (it can settle escrow -- see ServerWalletService.fetchRefundStatus). `readRefundStatus`
+            // only reads, so it is safe to ask here and safe for a screen to poll.
+            //
+            // Asked after the cancellation succeeded, so the answer sits beside the promise. A failed
+            // lookup leaves this null and must NOT clear the sentence: the cancellation DID happen.
+            pendingRefundStatus.value = repository.readRefundStatusForJob(jobId).getOrNull()
         }
     }
 
     /** REM-027: what the server said about the last cancellation attempt; null until one is made. */
     val cancellationMessage = MutableStateFlow<String?>(null)
+
+    /**
+     * What the refund document says, once the server has answered.
+     *
+     * Null means "not asked, or the lookup failed" -- never "no refund". A screen must not render
+     * null as "nothing is coming back": those are different facts and only one of them is true here.
+     */
+    val pendingRefundStatus = MutableStateFlow<ServerRefundStatus?>(null)
+
+    /** Cleared when the screen has shown it, so a rotation does not re-announce an old refund. */
+    fun clearPendingRefundStatus() {
+        pendingRefundStatus.value = null
+    }
 
     /** Called by the screen once it has shown the sentence, so a rotation does not repeat it. */
     fun clearCancellationMessage() {
@@ -2417,6 +2440,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     accountDeletionMessage.value = AccountDeletionRules.progressLabel(DeletionStep.REAUTH)
                 }
                 is AccountDeletionOutcome.Incomplete -> {
+                    accountDeletionStep.value = DeletionStep.FAILED
+                    accountDeletionMessage.value = outcome.message
+                }
+                is AccountDeletionOutcome.Blocked -> {
+                    // §8: not a failure to retry. Retrying changes nothing until the job, dispute,
+                    // payout or refund is resolved, so the screen says which one and stays put.
                     accountDeletionStep.value = DeletionStep.FAILED
                     accountDeletionMessage.value = outcome.message
                 }

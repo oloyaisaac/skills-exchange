@@ -226,6 +226,10 @@
          knows whether money is owed and whether an operator still has to release it. -->
     <string name="cancel_job_dialog_title">Job Cancellation</string>
     <string name="cancel_job_dialog_ok">OK</string>
+    <!-- REM-027: a cancellation tells the resident money will be returned. This is the answer to
+         "did it?". %1$s is the server's own sentence, which is the only text allowed to claim an
+         outcome; the app never decides whether a refund succeeded. -->
+    <string name="cancel_job_refund_status">Refund: %1$s</string>
     <!-- REG-002: the identity-document submission control. Before this existed the app never wrote
          `worker_kyc`, so no worker could file KYC and the review queue could never contain one. -->
     <string name="kyc_submit_documents">Submit ID documents for review</string>

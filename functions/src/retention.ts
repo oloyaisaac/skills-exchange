@@ -316,3 +316,52 @@ export function retentionReportLine(report: RetentionReport): string {
     `categories=${report.categories.length}`
   );
 }
+
+/**
+ * Which of a sweep's candidates a live dispute is relying on, by document path.
+ *
+ * The sweep used to decide by AGE ALONE. That is right for a notification and wrong for the chat
+ * thread of a job whose dispute is open right now: `chat_messages` anonymises at 365 days, while
+ * `dispute_evidence` is retained 1,095 days precisely because an investigation may still be running.
+ * A job disputed on day 400 had its words removed on day 400-and-one, and the arbitrator inherited an
+ * empty thread.
+ *
+ * `dataRights.retentionDecision` encoded the rule -- "a hold is checked before the clock, so a hold
+ * created five minutes before a nightly job runs still prevents deletion" -- and nothing called it.
+ * This is the piece of it the sweep needs, expressed over the documents it actually holds rather than
+ * over a per-user model the sweep does not have.
+ *
+ * The `holdJobIds` set is supplied by the caller because finding it means a Firestore query, and this
+ * function stays pure so the rule can be executed in a unit test instead of argued about.
+ *
+ * Deliberately NOT held: a candidate that names no job. Holding everything would make the sweep a
+ * no-op and turn "we delete after a year" into a claim the code does not honour.
+ */
+export function heldDocumentPaths(
+  candidates: readonly { id: string; path: string; data: Record<string, unknown> }[],
+  holdJobIds: ReadonlySet<string>,
+): Set<string> {
+  const held = new Set<string>();
+  if (holdJobIds.size === 0) return held;
+  for (const candidate of candidates) {
+    const jobId = jobIdOf(candidate);
+    if (jobId && holdJobIds.has(jobId)) held.add(candidate.path);
+  }
+  return held;
+}
+
+/**
+ * The job a swept document belongs to, or null.
+ *
+ * Two shapes exist: documents that carry `jobId` (`momo_transactions`, `disputes`), and documents
+ * whose path says so (`jobs/{jobId}/messages/{id}`, swept as a collection group and carrying no
+ * `jobId` field at all).
+ */
+export function jobIdOf(candidate: { id: string; path: string; data: Record<string, unknown> }): string | null {
+  const explicit = candidate.data.jobId;
+  if (typeof explicit === "string" && explicit.trim() !== "") return explicit.trim();
+  // Path form: <collection>/<jobId>/<sub>/<id> -- one job segment above the swept document's parent.
+  const segments = candidate.path.split("/");
+  if (segments.length === 4 && segments[0] === "jobs") return segments[1];
+  return null;
+}

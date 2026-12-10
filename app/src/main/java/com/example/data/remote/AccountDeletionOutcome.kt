@@ -24,6 +24,18 @@ sealed class AccountDeletionOutcome {
         val firestorePending: Int
     ) : AccountDeletionOutcome()
 
+    /**
+     * §8: the account may not be deleted yet because something is unresolved.
+     *
+     * Distinct from [Failed] because the answer is not "try again" -- retrying changes nothing. The
+     * person has to finish a job, close a dispute, or wait for a payout, and [message] says which.
+     * The blockers travel separately so the screen can list them rather than parse a sentence.
+     */
+    data class Blocked(
+        val message: String,
+        val blockers: List<String> = emptyList()
+    ) : AccountDeletionOutcome()
+
     /** The request never reached a decision (offline, unauthenticated, blocked by rules). */
     data class Failed(val message: String) : AccountDeletionOutcome()
 
@@ -42,6 +54,7 @@ object AccountDeletionRules {
 
     const val REAUTH_CODE = "REAUTH_REQUIRED"
     const val INCOMPLETE_CODE = "PURGE_INCOMPLETE"
+    const val BLOCKED_CODE = "DELETION_BLOCKED"
 
     fun outcomeOf(
         errorCode: String?,
@@ -52,6 +65,10 @@ object AccountDeletionRules {
         val text = message?.trim().orEmpty()
         return when {
             serverCode == REAUTH_CODE -> AccountDeletionOutcome.ReauthRequired
+            serverCode == BLOCKED_CODE -> AccountDeletionOutcome.Blocked(
+                message = text.ifBlank { "Your account cannot be deleted yet." },
+                blockers = (details["blockers"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            )
             serverCode == INCOMPLETE_CODE -> AccountDeletionOutcome.Incomplete(
                 message = text.ifBlank { "Some of your data could not be removed, so your account was kept." },
                 storagePending = (details["storagePending"] as? Number)?.toInt() ?: 0,

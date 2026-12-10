@@ -314,7 +314,10 @@ import {
   refusalMessage,
 } from "./doorstepPin";
 import { redactDisputeForDeletion } from "./disputeRetention.js";
+import { heldDocumentPaths, jobIdOf } from "./retention.js";
+import { deletionPermitted, type DeletionBlocker } from "./dataRights.js";
 import {
+  DISPUTE_STATUSES,
   fromLiveDisputeDoc,
   openDispute,
   settlementPermitted,
@@ -2215,6 +2218,66 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
   }).catch(() => undefined);
 }
 
+/**
+ * Read a refund the caller is allowed to see, WITHOUT refreshing it.
+ *
+ * `getRefundStatus` above is named like a read and is not one: it calls `refreshRefundStatus`, which
+ * asks the provider and, on a confirmed SETTLE, moves escrow through `applyRefundEffect`. A client
+ * that polls it is asking to settle, not asking what happened. `IntegrationHygieneTest` pins that no
+ * client wrapper calls it, and that pin must survive `REFUNDS_ENABLED` flipping -- a status poll
+ * becoming a settlement trigger is exactly the regression that flag is hiding today.
+ *
+ * The gap that pin leaves: `cancelJob` answers "UGX X will be returned to you", `refunds` is
+ * admin-readable only in the rules, and with no read-only entry point a resident had no way to check
+ * whether the money came back. This callable is that entry point, and it is deliberately incapable of
+ * changing anything: no provider call, no `refreshRefundStatus`, no `applyRefundEffect`, no write. It
+ * reports the stored document exactly as it stands, including `NEEDS_RECONCILIATION`, which is an
+ * honest answer to "where is my refund" and not a promise that it landed.
+ *
+ * The authorization is the same predicate as the refreshing callable: administrator, the requester,
+ * or the job's owner.
+ */
+export const readRefundStatus = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to check a refund.");
+  }
+  const { refundRef } = data || {};
+  if (!refundRef) throw new functions.https.HttpsError("invalid-argument", "refundRef is required.");
+
+  const refundSnap = await db.collection("refunds").doc(refundRef).get();
+  if (!refundSnap.exists) throw new functions.https.HttpsError("not-found", "Refund not found.");
+  const refund = refundSnap.data() as Record<string, unknown>;
+
+  const callerUid = context.auth.uid;
+  let allowed = hasAdminClaim(context.auth.token) || String(refund.requestedBy || "") === callerUid;
+  if (!allowed && refund.jobId) {
+    const jobSnap = await db.collection("jobs").doc(String(refund.jobId)).get();
+    allowed = jobSnap.exists && String(jobSnap.get("postedByUid") || "") === callerUid;
+  }
+  if (!allowed) {
+    throw new functions.https.HttpsError("permission-denied", "You may not view this refund.");
+  }
+
+  const stored = String(refund.status || "PENDING");
+  return {
+    refundRef,
+    status: stored,
+    amount: Number(refund.amount || 0),
+    currency: String(refund.currency || "UGX"),
+    jobId: refund.jobId || null,
+    // The sentence is chosen from the STORED status alone. A `PENDING` that the provider never
+    // confirmed is reported as pending, never as succeeded -- this callable cannot know more than
+    // the document says, and must not imply otherwise.
+    message: stored === "SUCCESS"
+      ? "The refund was confirmed by the payment provider."
+      : stored === "FAILED"
+        ? "The payment provider rejected the refund; the escrow is unchanged."
+        : stored === "NEEDS_RECONCILIATION"
+          ? "The refund status needs manual reconciliation; do not assume it succeeded or failed."
+          : "The refund is recorded and still pending with the payment provider.",
+  };
+});
+
 /** Poll a refund the caller is allowed to see (the job's owner, an administrator, or the requester). */
 export const getRefundStatus = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -2264,6 +2327,19 @@ export const getRefundStatus = functions.runWith(callable()).https.onCall(async 
 // test sees is the plan the sweep executes.
 // =====================================================================================
 
+/**
+ * Dispute states in which a job's records are still evidence.
+ *
+ * Derived from the canonical list rather than restated: `disputeWorkflow.DISPUTE_STATUSES` has seven
+ * values and only `RESOLVED` and `WITHDRAWN` are terminal. Writing the five live ones out by hand is
+ * how `UNDER_REVIEW` (which does not exist -- the value is `UNDER_INVESTIGATION`) got into this file
+ * on the first attempt; a new state added to the policy core would otherwise default to "not live"
+ * and its evidence would be purged while the dispute was open.
+ */
+const LIVE_DISPUTE_STATUSES = DISPUTE_STATUSES.filter(
+  (status) => status !== "RESOLVED" && status !== "WITHDRAWN"
+);
+
 /** How many documents one category may act on in a single run. */
 const RETENTION_BATCH_SIZE = 200;
 
@@ -2283,6 +2359,50 @@ async function readRetentionCandidates(
     .limit(RETENTION_BATCH_SIZE)
     .get();
   return snapshot.docs.map((doc) => ({ id: doc.id, ref: doc.ref, data: doc.data() as Record<string, unknown> }));
+}
+
+/**
+ * Documents a live dispute is relying on, keyed by full document path.
+ *
+ * The decision is `retention.heldDocumentPaths`, which is pure and unit-tested; this supplies it with
+ * the one thing it cannot compute itself -- which jobs have a dispute that has not reached a terminal
+ * state.
+ *
+ * Read failures hold the whole batch rather than nothing: a Firestore blip must not become
+ * irreversible anonymisation.
+ */
+async function idsUnderActiveDispute(
+  candidates: Array<{ id: string; ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown> }>
+): Promise<Set<string>> {
+  const shaped = candidates.map((c) => ({ id: c.id, path: c.ref.path, data: c.data }));
+  const jobIds = new Set<string>();
+  for (const candidate of shaped) {
+    const jobId = jobIdOf(candidate);
+    if (jobId) jobIds.add(jobId);
+  }
+  if (jobIds.size === 0) return new Set();
+
+  const live = new Set<string>();
+  const ids = [...jobIds];
+  try {
+    // `in` takes at most 30 values per query.
+    for (let i = 0; i < ids.length; i += 30) {
+      const chunk = ids.slice(i, i + 30);
+      const snap = await db
+        .collection("disputes")
+        .where("jobId", "in", chunk)
+        .where("status", "in", LIVE_DISPUTE_STATUSES)
+        .get();
+      for (const doc of snap.docs) {
+        const jobId = String(doc.get("jobId") ?? "").trim();
+        if (jobId) live.add(jobId);
+      }
+    }
+  } catch (error) {
+    console.warn(`retention: dispute lookup failed, holding the batch: ${scrubForLog((error as Error).message)}`);
+    return new Set(shaped.map((c) => c.path));
+  }
+  return heldDocumentPaths(shaped, live);
 }
 
 /**
@@ -2318,6 +2438,15 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
     };
     try {
       const candidates = await readRetentionCandidates(category.id);
+      // §8 / §13 / §23: an open dispute is a legal hold on its own evidence, and the hold is checked
+      // BEFORE the clock -- a hold created five minutes before this runs still prevents the deletion.
+      //
+      // `dataRights.retentionDecision` stated that ordering and was called by nothing, so the nightly
+      // job destroyed chat a live dispute depended on: `chat_messages` anonymises at 365 days and
+      // `dispute_evidence` is kept 1,095 days for exactly the reason that an investigation is still
+      // running. A retention job more eager than the dispute system is a data-loss bug wearing a
+      // compliance hat.
+      const heldIds = await idsUnderActiveDispute(candidates);
       const plan = planRetentionSweep({
         categoryId: category.id,
         now,
@@ -2332,6 +2461,10 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
       const byId = groupCandidatesById(candidates);
       for (const id of plan.purgeIds) {
         for (const ref of byId.get(id) ?? []) {
+          if (heldIds.has(ref.path)) {
+            entry.retained += 1;
+            continue;
+          }
           await ref.delete();
           entry.purged += 1;
         }
@@ -2339,11 +2472,15 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
       const patch = anonymisePatch(category.id);
       for (const id of plan.anonymiseIds) {
         for (const ref of byId.get(id) ?? []) {
+          if (heldIds.has(ref.path)) {
+            entry.retained += 1;
+            continue;
+          }
           await ref.set(patch, { merge: true });
           entry.anonymised += 1;
         }
       }
-      entry.retained = plan.retained;
+      entry.retained += plan.retained;
       entry.undated = plan.undatedIds.length;
     } catch (error) {
       // R09-P2-05: a provider error body can echo a phone number or a URL; the report is
@@ -7307,8 +7444,15 @@ export const ugatextInbound = functions.runWith({ secrets: UGATEXT_WEBHOOK_SECRE
 
     await store.set(path, row, false);
 
-    // Consent is a ledger entry, not just a flag: `consentLedger` already owns the audit shape, so the
-    // opt-out is recorded there too and shows up wherever other consent changes are reviewed.
+    // Consent is a ledger entry, not just a flag, so the opt-out is written to `consent_ledger` beside
+    // the suppression row that does the work.
+    //
+    // NOTE: this shape is NOT `consentLedger.ConsentRecord` and cannot be. That record keys consent to
+    // a `uid`, a `documentType`, a `documentVersion` and a `contentHash` -- an in-app acceptance of a
+    // versioned document. An SMS opt-out has no account, no document and no version: it identifies a
+    // phone number, and the "method" is that the person texted STOP. Forcing it into that type would
+    // mean inventing a uid and a document version, which is exactly the kind of fabricated record this
+    // project refuses elsewhere. Two shapes, one collection, and this comment is the reason.
     try {
       await db.collection("consent_ledger").add({
         kind: row.active ? "sms_opt_out" : "sms_opt_in",
@@ -8887,6 +9031,80 @@ async function purgeStoragePrefix(
   return { deleted, pending };
 }
 
+/**
+ * The §8 blockers standing between this account and deletion.
+ *
+ * Four queries rather than one join, because they are four different questions and a single "is there
+ * anything?" would tell the person nothing about what to resolve. Each is scoped by uid and by a live
+ * state; a terminal one (a COMPLETED job, a RESOLVED dispute) does not block.
+ *
+ * Query failures are treated as a blocker rather than as "nothing found": deleting an account because
+ * a read errored is irreversible.
+ */
+async function accountDeletionBlockers(uid: string): Promise<DeletionBlocker[]> {
+  const blockers: DeletionBlocker[] = [];
+  const jobs = db.collection("jobs");
+  const openJobStatuses = ["POSTED", "QUOTING", "WORKER_SELECTED", "ACCEPTED", "WORKER_EN_ROUTE", "ARRIVED", "IN_PROGRESS"];
+  try {
+    const [posted, working] = await Promise.all([
+      jobs.where("postedByUid", "==", uid).where("status", "in", openJobStatuses).limit(1).get(),
+      jobs.where("assignedProviderUid", "==", uid).where("status", "in", openJobStatuses).limit(1).get(),
+    ]);
+    if (!posted.empty || !working.empty) blockers.push("OPEN_JOB");
+  } catch {
+    blockers.push("OPEN_JOB");
+  }
+
+  try {
+    const [reported, reportedAgainst] = await Promise.all([
+      db.collection("disputes").where("reportedBy", "==", uid).where("status", "in", LIVE_DISPUTE_STATUSES).limit(1).get(),
+      db.collection("disputes").where("reportedUserId", "==", uid).where("status", "in", LIVE_DISPUTE_STATUSES).limit(1).get(),
+    ]);
+    if (!reported.empty || !reportedAgainst.empty) blockers.push("OPEN_DISPUTE");
+  } catch {
+    blockers.push("OPEN_DISPUTE");
+  }
+
+  try {
+    // Money that has been collected but not yet paid out or refunded. The wallet balance is the
+    // simplest true statement of "you are still owed something"; a pending payout is a second.
+    const [wallet, payouts] = await Promise.all([
+      db.collection("wallets").doc(uid).get(),
+      db.collection("momo_payouts").where("workerId", "==", uid).where("status", "in", ["PENDING", "PROCESSING"]).limit(1).get(),
+    ]);
+    const balance = Number(wallet.data()?.balanceUgx ?? 0);
+    if ((Number.isFinite(balance) && balance > 0) || !payouts.empty) blockers.push("PENDING_PAYMENT");
+  } catch {
+    blockers.push("PENDING_PAYMENT");
+  }
+
+  try {
+    const refunds = await db
+      .collection("refunds")
+      .where("requestedBy", "==", uid)
+      .where("status", "in", ["PENDING", "PROCESSING"])
+      .limit(1)
+      .get();
+    if (!refunds.empty) blockers.push("OUTSTANDING_REFUND");
+  } catch {
+    blockers.push("OUTSTANDING_REFUND");
+  }
+
+  return blockers;
+}
+
+/** What to tell the person, per blocker. §8 requires that the user is told what must be resolved. */
+function deletionBlockerSentence(blockers: readonly DeletionBlocker[]): string {
+  const sentences: Record<DeletionBlocker, string> = {
+    OPEN_JOB: "You have a job in progress. Finish or cancel it first.",
+    PENDING_PAYMENT: "You have money held or a payout in progress. Resolve it first.",
+    OPEN_DISPUTE: "You are part of a dispute that has not been decided. It must be resolved first.",
+    ACTIVE_INVESTIGATION: "There is an investigation involving this account.",
+    OUTSTANDING_REFUND: "You have a refund in progress. It must complete first.",
+  };
+  return blockers.map((b) => sentences[b]).join(" ");
+}
+
 export const deleteMyAccount = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to delete your account.");
@@ -8903,6 +9121,35 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
   }
 
   const uid = context.auth.uid;
+
+  // §8 step 4: refuse while there is something to resolve, and SAY what it is.
+  //
+  // `dataRights.deletionPermitted` expresses exactly this gate — OPEN_JOB, PENDING_PAYMENT,
+  // OPEN_DISPUTE, ACTIVE_INVESTIGATION, OUTSTANDING_REFUND — and was called by nothing, so an account
+  // could be deleted mid-dispute. The consequence was not theoretical: the other party's complaint
+  // would lose the respondent's side of the story, and any money held in escrow for a job that account
+  // posted became a record pointing at a uid that no longer existed.
+  //
+  // Checked BEFORE anything is removed. A deletion that starts and then discovers a blocker has
+  // already destroyed data, which is the one failure a gate exists to prevent.
+  const blockers = await accountDeletionBlockers(uid);
+  // `deletionPermitted` is the policy; this file only supplies what it cannot know (which blockers
+  // are present). Keeping the decision in the core means the "a statutory retention category does not
+  // block deletion, because the plan already records it" distinction has one home.
+  const permitted = deletionPermitted({
+    uid,
+    requestedAt: Date.now(),
+    blockers,
+    plan: [],
+  });
+  if (!permitted.ok) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      deletionBlockerSentence(permitted.blockers),
+      { code: "DELETION_BLOCKED", blockers: permitted.blockers }
+    );
+  }
+
   const requestedJobIds: string[] = Array.isArray(data?.jobIds)
     ? data.jobIds.filter((id: unknown): id is string => typeof id === "string" && id.trim().length > 0)
     : [];
