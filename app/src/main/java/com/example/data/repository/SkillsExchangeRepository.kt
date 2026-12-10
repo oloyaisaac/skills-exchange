@@ -17,6 +17,7 @@ import com.example.data.remote.ReviewReportOutcome
 import com.example.data.remote.AgreementAcceptanceResult
 import com.example.data.remote.AgreementProposalResult
 import com.example.data.remote.DisputeFiledResult
+import com.example.data.remote.Whereabouts
 import com.example.util.DisputeCategories
 import com.example.data.remote.MaterialAdvanceResult
 import com.example.data.remote.RatingSubmissionOutcome
@@ -2756,6 +2757,14 @@ class SkillsExchangeRepository(
      * back to the screen. Only a `Filed` result produces a Room row, and it carries the id and deadline
      * the server chose rather than ones this client invented.
      */
+    /**
+     * PHASE 2 / §9: what the server is willing to say about where the assigned worker is.
+     *
+     * No local cache and no fallback coordinate: a position is meaningful only while it is current, so
+     * a stored one would be a worse answer than "Location not available".
+     */
+    suspend fun getWorkerWhereabouts(jobId: String): Whereabouts = firebaseService.getWorkerWhereabouts(jobId)
+
     /**
      * PHASE 4 / §11: propose the terms of a job, or amend the current version.
      *

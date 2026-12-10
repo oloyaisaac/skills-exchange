@@ -2787,6 +2787,32 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * PHASE 2 / §9: ask the server where the assigned worker is.
+     *
+     * The question is "what may I be told", not "give me a position": the server reads the job, checks
+     * that the caller is one of its two parties, checks that the worker is actually travelling or on
+     * site, checks how old the last fix is, and answers with a sentence plus coordinates only when all
+     * of that permits it. Nothing here decides any of that.
+     */
+    suspend fun getWorkerWhereabouts(jobId: String): Whereabouts {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("getWorkerWhereabouts")
+            .call(CallableContracts.payload("getWorkerWhereabouts", "jobId" to jobId))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        return Whereabouts(
+            // A missing sentence is not a reason to show nothing: §9 requires that a person is told
+            // something honest rather than left with a blank panel.
+            text = data["text"] as? String ?: "Location not available",
+            showsExact = data["showsExact"] as? Boolean ?: false,
+            latitude = (data["latitude"] as? Number)?.toDouble(),
+            longitude = (data["longitude"] as? Number)?.toDouble(),
+        )
+    }
+
+    /**
      * PHASE 4 / §11: propose the terms of a job, or amend an existing version.
      *
      * `terms` is passed through as the seventeen fields §11 requires; the SERVER validates them (whole

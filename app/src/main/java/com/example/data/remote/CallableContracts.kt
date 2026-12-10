@@ -316,6 +316,12 @@ object CallableContracts {
         // validates, so it is typed as a map here rather than flattened: the contract's job is the
         // shape of the envelope, and duplicating seventeen field types would be a second copy of
         // `AgreementTerms` to keep in step.
+        // PHASE 2 / §9. One required field; the server decides what may be revealed, so there is
+        // nothing else to send and no way to ask for coordinates directly.
+        CallableContract(
+            name = "getWorkerWhereabouts",
+            required = mapOf("jobId" to CallableValueType.STRING)
+        ),
         CallableContract(
             name = "proposeJobAgreement",
             required = mapOf(

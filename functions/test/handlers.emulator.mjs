@@ -37,6 +37,7 @@ const {
   fileDispute,
   proposeJobAgreement,
   acceptJobAgreement,
+  getWorkerWhereabouts,
   // GAP-005: the three admin callables the compensation and reconciliation work lives in. They were
   // never imported here, so the emulator suite exercised `resolveDispute`'s suspension branch but not
   // its sibling paths -- `setWorkerActivationStatus` and `reviewWorkerApplication` were fake-only.
@@ -88,6 +89,7 @@ const callable = {
   fileDispute: ft.wrap(fileDispute),
   proposeJobAgreement: ft.wrap(proposeJobAgreement),
   acceptJobAgreement: ft.wrap(acceptJobAgreement),
+  getWorkerWhereabouts: ft.wrap(getWorkerWhereabouts),
   // R11-P2-06: the safety callables are exercised through their real handlers too, so the path that
   // runs in production (auth context, Firestore reads and writes, the pure core) is what is tested.
   fileReport: ft.wrap(fileReport),
@@ -1156,6 +1158,95 @@ async function seedCompletedJob(overrides = {}) {
     ...overrides,
   });
 }
+
+// ============================================================================
+// PHASE 2 / §9: where a worker is, and who may be told.
+//
+// `firestore.rules` closed the provider row to everybody but its owner and admins, because it carries
+// a live GPS fix and rules cannot hide one field. The comment there promised "a callable that reveals
+// the address only at the authorised stage" -- and nothing implemented it, so the authorised stage was
+// defined and unreachable: a resident could never learn where their worker was.
+// ============================================================================
+
+async function seedLocatedJob({ status = "WORKER_EN_ROUTE", enRoute = true, capturedAt = Date.now() } = {}) {
+  await db.collection("jobs").doc("job_l1").set({
+    postedByUid: "resident_1",
+    assignedProviderUid: "worker_1",
+    status,
+    providerEnRoute: enRoute,
+  });
+  await db.collection("providers").doc("worker_1").set({
+    uid: "worker_1",
+    latitude: 0.3476,
+    longitude: 32.5825,
+    lastLocationAt: capturedAt,
+  });
+}
+
+test("a resident is given their worker's position while the worker is travelling", async () => {
+  await reset();
+  await seedLocatedJob();
+  const result = await callable.getWorkerWhereabouts({ jobId: "job_l1" }, { auth: { uid: "resident_1" } });
+  assert.equal(result.showsExact, true, "a binding job with the worker en route is the authorised stage");
+  assert.equal(result.latitude, 0.3476);
+  assert.equal(result.longitude, 32.5825);
+  assert.match(result.text, /location/i);
+});
+
+test("nobody outside the job is told anything, not even whether a position exists", async () => {
+  // This is the boundary the rules change was made for. A callable that answered here would undo it.
+  await reset();
+  await seedLocatedJob();
+  await assert.rejects(
+    callable.getWorkerWhereabouts({ jobId: "job_l1" }, { auth: { uid: "stranger_1" } }),
+    (e) => { assert.equal(e.code, "permission-denied"); return true; }
+  );
+  await assert.rejects(
+    callable.getWorkerWhereabouts({ jobId: "job_l1" }, {}),
+    (e) => { assert.equal(e.code, "unauthenticated"); return true; }
+  );
+});
+
+test("before the worker sets off the resident gets a sentence, not coordinates", async () => {
+  // §9: the position is shared once the visit is being coordinated, not from the moment a worker is
+  // selected. Otherwise "I have been chosen for a job" would publish a home address.
+  await reset();
+  await seedLocatedJob({ status: "ACCEPTED", enRoute: false });
+  const result = await callable.getWorkerWhereabouts({ jobId: "job_l1" }, { auth: { uid: "resident_1" } });
+  assert.equal(result.showsExact, false);
+  assert.equal(result.latitude, null, "no coordinates before the authorised stage");
+  assert.equal(result.longitude, null);
+});
+
+test("a stale fix is reported as aged, not as a current position", async () => {
+  // §9: "do not claim exact distances when only approximate location data is available". A fix from
+  // an hour ago plotted as live is a wrong answer that looks like a right one.
+  await reset();
+  await seedLocatedJob({ capturedAt: Date.now() - 60 * 60_000 });
+  const result = await callable.getWorkerWhereabouts({ jobId: "job_l1" }, { auth: { uid: "resident_1" } });
+  assert.equal(result.showsExact, false);
+  assert.equal(result.latitude, null, "an hour-old fix is not a live position");
+  assert.match(result.text, /minutes ago/i, "and it says how old it is");
+});
+
+test("a completed job no longer publishes the worker's position", async () => {
+  await reset();
+  await seedLocatedJob({ status: "COMPLETED", enRoute: true });
+  const result = await callable.getWorkerWhereabouts({ jobId: "job_l1" }, { auth: { uid: "resident_1" } });
+  assert.equal(result.showsExact, false, "the visit is over; the last known position is not owed");
+});
+
+test("the worker can see their own position, and a job with no worker assigned says so", async () => {
+  await reset();
+  await seedLocatedJob();
+  const own = await callable.getWorkerWhereabouts({ jobId: "job_l1" }, { auth: { uid: "worker_1" } });
+  assert.equal(own.showsExact, true);
+
+  await db.collection("jobs").doc("job_l2").set({ postedByUid: "resident_1", status: "POSTED" });
+  const empty = await callable.getWorkerWhereabouts({ jobId: "job_l2" }, { auth: { uid: "resident_1" } });
+  assert.equal(empty.showsExact, false);
+  assert.match(empty.text, /no worker/i);
+});
 
 // ============================================================================
 // PHASE 4 / §11: the digital job agreement. `jobAgreement.ts` had 21 passing tests and no caller, so

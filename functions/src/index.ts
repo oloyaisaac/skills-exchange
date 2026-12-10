@@ -1,6 +1,7 @@
 import { reserveCollectionTransaction } from "./collectionReservation";
 import { reservePayoutTransaction } from "./payoutReservation";
 import { claimRefund, releaseRefundClaim, refundFailureId } from "./refundReservation";
+import { whereaboutsDisclosure, type Coordinate, type ViewerContext } from "./locationPrivacy";
 import {
   createAgreement,
   amendAgreement,
@@ -9374,6 +9375,92 @@ export const setWorkerAvailability = functions.runWith(callable()).https.onCall(
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
   return { success: true, isAvailable: true, locationErased: false };
+});
+
+/**
+ * PHASE 2 / §9: where is my worker, and am I allowed to be told?
+ *
+ * There was no way for a resident to learn this. `firestore.rules` makes a provider row readable only
+ * by its owner and admins -- deliberately, because the row carries a live GPS fix and rules cannot
+ * hide fields inside a document -- and the comment there says "any screen that showed one worker's
+ * live position to a customer must go through a callable that reveals the address only at the
+ * authorised stage". That callable did not exist, so the authorised stage was defined and unreachable
+ * and the answer to "where is my worker" was always nothing.
+ *
+ * `locationPrivacy.maySeeExactLocation` already states the whole policy: the client may see the
+ * provider's precise position only while a job binds them AND the provider is travelling or on site
+ * (`providerEnRoute`). This exposes it rather than restating it, so the rule has one implementation.
+ *
+ * What this deliberately does NOT do:
+ *   * It does not return a position outside those states. A resident asking about a worker they have
+ *     not hired gets a sentence about the service area, and no coordinates at all.
+ *   * It does not return a STALE fix as if it were current (§9: "do not claim exact distances when
+ *     only approximate location data is available"). A fix older than `STALE_AFTER_MS.exact` yields
+ *     the last-updated sentence and no coordinates.
+ *   * It does not reveal the worker's position to anybody but the job's own client. `maySeeExactLocation`
+ *     refuses a non-party before any branch that could return a number.
+ */
+export const getWorkerWhereabouts = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to see this.");
+  }
+  const viewerUid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  if (!jobId) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: jobId.");
+  }
+
+  const jobSnap = await db.collection("jobs").doc(jobId).get();
+  if (!jobSnap.exists) {
+    throw new functions.https.HttpsError("not-found", "Job not found.");
+  }
+  const job = jobSnap.data() as Record<string, unknown>;
+  const clientUid = String(job.postedByUid ?? "").trim();
+  const providerUid = String(job.assignedProviderUid ?? job.workerId ?? "").trim();
+  if (viewerUid !== clientUid && viewerUid !== providerUid) {
+    // Not a party: this refusal is the privacy boundary, not an inconvenience. A callable that
+    // returned coordinates here would undo the rules change that made the provider row private.
+    throw new functions.https.HttpsError("permission-denied", "Only the two parties to a job can see this.");
+  }
+  if (!providerUid) {
+    return { text: "No worker is assigned yet", showsExact: false, latitude: null, longitude: null };
+  }
+
+  const viewer: ViewerContext = {
+    viewerUid,
+    job: {
+      jobRef: jobId,
+      clientUid,
+      providerUid,
+      status: String(job.status ?? ""),
+      providerEnRoute: job.providerEnRoute === true,
+    },
+  };
+
+  const providerSnap = await db.collection("providers").doc(providerUid).get();
+  const row = providerSnap.exists ? (providerSnap.data() as Record<string, unknown>) : {};
+  const lat = typeof row.latitude === "number" ? row.latitude : null;
+  const lng = typeof row.longitude === "number" ? row.longitude : null;
+  const capturedAt =
+    typeof row.lastLocationAt === "number"
+      ? row.lastLocationAt
+      : (row.lastLocationAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? null;
+
+  const coordinate: Coordinate | undefined =
+    lat !== null && lng !== null && capturedAt !== null
+      ? { latitude: lat, longitude: lng, capturedAt, precision: "exact" }
+      : undefined;
+
+  const disclosure = whereaboutsDisclosure(viewer, providerUid, coordinate, Date.now());
+  // The coordinates travel ONLY when the disclosure says the viewer may see them. The sentence and
+  // the numbers come from one decision, so they cannot disagree -- a client that rendered the text
+  // and ignored `showsExact` would still have nothing to plot.
+  return {
+    text: disclosure.text,
+    showsExact: disclosure.showsExact,
+    latitude: disclosure.showsExact ? coordinate?.latitude ?? null : null,
+    longitude: disclosure.showsExact ? coordinate?.longitude ?? null : null,
+  };
 });
 
 export const publishWorkerLocation = functions.runWith(callable()).https.onCall(async (data, context) => {

@@ -368,7 +368,6 @@ const KNOWN_UNWIRED_MODULES = [
   "commission.ts",
   "consentLedger.ts",
   "dataRights.ts",
-  "locationPrivacy.ts",
   "reconciliation.ts",
   "workerDeductedQuote.ts",
 ];
