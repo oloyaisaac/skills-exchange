@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1489" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1497" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -120,7 +120,7 @@ jobs:
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 102" "/tmp/callables.log"
+          grep -qx "# pass 110" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)
@@ -686,6 +686,10 @@ jobs:
       - run: node scripts/check_revocation_enforced.mjs
       # AUDIT-R24: every mutating admin callable must leave an attributable audit record.
       - run: node scripts/check_admin_audit_written.mjs
+      # REM-093: the capability matrix must be enforced at least as widely as the docs claim. Pins the
+      # callable-to-capability pairing and the number of admin callables still on the flat claim.
+      - run: node scripts/check_capability_enforcement.mjs --selftest
+      - run: node scripts/check_capability_enforcement.mjs
       # AUDIT-R25: the exact pass counts pinned by the emulator jobs must match the tests present.
       - run: node scripts/check_suite_counts.mjs
       # AUDIT-R26: a bounded-guess secret must count its attempts inside a transaction.

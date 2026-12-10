@@ -54,19 +54,30 @@ document.
 **Row 2, measured rather than asserted.** This table said "WIRED", and a reader would have taken it
 to mean administrators are held to their roles. What is actually true on 2026-11-24:
 
-- `requireCapability` exists and works, but it is enforced at **3** call sites, for **2** of the 21
-  declared capabilities (`dispute.decide`, `payment.refund`). The other **15** admin callables still
-  authorise on the flat `admin: true` claim, so a support officer can still release escrow.
+- `requireCapability` exists and works, but it is enforced at **7** call sites, for **5** of the 21
+  declared capabilities (`dispute.decide`, `payment.refund`, `role.assign`, `incident.read`,
+  `incident.investigate`). The other **16** admin callables still authorise on the flat `admin: true`
+  claim, so a support officer can still refund a payment and approve a worker's KYC.
 - There was **no callable that assigns roles at all** — `canChangeRoles`, which encodes
   "no self-edit, only a super_admin confers super_admin", was tested and called by nothing. Roles
   could only be created by hand in the Firebase console, with no audit row.
 
-REM-092 closes the second bullet: `assignAdminRole` is gated on `role.assign`, enforces the tested
-policy, and audits before it writes. The first bullet remains open and is the honest state of this
-row: **wiring the remaining 15 is mechanical but must be done per callable**, because each needs the
-right capability chosen deliberately — mapping `getSafetyMetrics` to `incident.read` is a decision,
-not a rename, and guessing it would be how a support officer loses access to something they need at
-3am. That work is listed in §3.
+REM-092 closed the second bullet: `assignAdminRole` is gated on `role.assign`, enforces the tested
+policy, and audits before it writes. REM-093 closed the first bullet for the emergency surface, which
+was the worst place to leave it open: `getSosQueue`, `getSafetyMetrics`, `acknowledgeSos` and
+`resolveSosIncident` were reachable by any holder of the flat claim — including a
+`payment_administrator`, whose role has no incident capability at all — and the queue returns the
+precise GPS of a person who has just pressed SOS. All four now require the capability the grant matrix
+already named (`incident.read` to look, `incident.investigate` to act), and
+`test/callables/incidentCapability.test.mjs` fails if that gate is removed while a `safety_officer`
+and a pre-migration `admin: true` token still work. The remaining 16 are still open and are still a
+per-callable judgement: mapping `getSafetyMetrics` to `incident.read` is a decision, not a rename, and
+guessing it would be how a support officer loses access to something they need at 3am. That work is
+listed in §3.
+
+These numbers are not prose. `scripts/check_capability_enforcement.mjs` measures the file, pins the
+callable-to-capability pairing, and refuses the build if the sets here and in the code disagree —
+including the count of callables still on the flat claim.
 | 7 | Dispute lifecycle and settlement freeze | **WIRED** (`settlementPermitted` gates `resolveDispute`) | `functions/src/disputeWorkflow.ts` | 39 |
 | 8 | Cancellation, cases A-G | **WIRED** (`cancelJob`) | `functions/src/cancellation.ts` | 22 |
 | 9 | Retention by category and legal holds | **WIRED** (`deletionPermitted` gates `deleteMyAccount`; retention holds in `index.ts`) | `functions/src/dataRights.ts` | 18 |

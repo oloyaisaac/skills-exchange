@@ -6681,7 +6681,9 @@ function millisOf(value: unknown): number {
 }
 
 export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async (data, context) => {
-  authorizeAdmin(context);
+  // REM-093: `incident.read`. Aggregate counts, but they are counts OF emergencies and they carry
+  // the per-incident rows this desk works from.
+  requireCapability(context, "incident.read");
   const requestedDays = Number(data?.windowDays);
   const windowDays =
     Number.isFinite(requestedDays) && requestedDays > 0 && requestedDays <= 365 ? Math.floor(requestedDays) : 30;
@@ -6765,12 +6767,12 @@ export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async
  * Admin-only function to retrieve SOS incidents for the dispatch desk.
  */
 export const getSosQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
-  if (!isAdmin(context)) {
-    throw new functions.https.HttpsError(
-      "permission-denied",
-      "Admin access required."
-    );
-  }
+  // REM-093: `incident.read`. This returns every live emergency with precise coordinates, so it was
+  // the worst surface to leave on the flat claim: any administrator -- including a
+  // `payment_administrator`, whose role has no incident capability at all -- could read the location
+  // of a person who pressed SOS. The read itself is already recorded (see `recordSensitiveRead`
+  // below); recording it was never the same as restricting it.
+  requireCapability(context, "incident.read");
 
   // PHASE 2: the SOS queue is a SENSITIVE READ and it is now recorded, for the same reason the dispute
   // queue is.
@@ -6882,6 +6884,18 @@ async function writeSosAudit(input: {
  * ACK is the review step, not a closing one: `resolveSosIncident` accepts an incident that is ACTIVE
  * or already ACKNOWLEDGED, so the two operator actions form a sequence rather than competing. */
 export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (data, context) => {
+  // REM-093: `incident.investigate`, not merely "is an administrator".
+  //
+  // This was the flat `admin: true` claim, so a support officer -- whose role deliberately excludes
+  // every incident capability -- could acknowledge and clear an emergency, and a payment
+  // administrator could too. The grant matrix gives `incident.investigate` to `safety_officer` (and
+  // to `super_admin` through its wildcard) and to nobody else; that sentence was documentation until
+  // the callable read it.
+  //
+  // The ordering is deliberate: `requireCapability` runs `authorizeAdmin` first, so a caller holding
+  // no admin claim at all still gets the same `permission-denied` this handler used to raise itself.
+  // Nobody's existing refusal changes reason; a role-holding administrator's allowed set narrows.
+  requireCapability(context, "incident.investigate");
   const caller = checkAdminCaller(context);
   if (!caller.ok) {
     throw new functions.https.HttpsError(caller.code, caller.message);
@@ -6932,6 +6946,10 @@ export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (
 /** AUDIT-A-SOS: resolve an incident as complete, from ACTIVE or ACKNOWLEDGED. Admin-only -- caller
  * must hold the verified `admin` claim from a verified ID token (never a client-supplied role). */
 export const resolveSosIncident = functions.runWith(callable()).https.onCall(async (data, context) => {
+  // REM-093: same capability as acknowledging. Closing an emergency is not a lesser act than
+  // opening one on the desk's behalf, and a role granted one without the other could acknowledge an
+  // incident it can never clear -- a queue that only ever grows.
+  requireCapability(context, "incident.investigate");
   const caller = checkAdminCaller(context);
   if (!caller.ok) {
     throw new functions.https.HttpsError(caller.code, caller.message);

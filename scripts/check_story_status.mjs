@@ -125,6 +125,27 @@ export function auditTaskTable(text, statusById) {
     }
   }
 
+  // The other direction, for the family this table is responsible for.
+  //
+  // This check used to walk TASKS.md only, so a story added to `prd.json` and never given a row
+  // passed -- and the pass message still claimed "TASKS.md agrees row for row", which is the sentence
+  // a reader would trust. REM-093 was registered exactly that way: 276 stories, 275 rows, green.
+  //
+  // The obligation is scoped to REM-* on purpose. TASKS.md's `| ID |` table is the remediation
+  // tracker; the brief-derived families (MATCH, SAFETY, INT, GAP and the feature stories) are tracked
+  // in the PRD and their own documents, not here. Requiring a row for all 276 would demand 183 rows
+  // nobody intends to write and would fail for ever, which is how a guard gets deleted.
+  const tracked = new Set(rows.map((row) => row.split("|")[1].trim()));
+  for (const id of statusById.keys()) {
+    if (!/^REM-\d{3}$/.test(id)) continue;
+    if (!tracked.has(id)) {
+      problems.push(
+        `${id} has a story in prd.json and no row in TASKS.md. A remediation story the tracker omits ` +
+          `is indistinguishable from one that was never registered -- which is how REM-093 first landed.`
+      );
+    }
+  }
+
   return problems;
 }
 
@@ -205,12 +226,22 @@ function selftest() {
   if (!phantom.some((problem) => problem.includes("no story in prd.json"))) {
     throw new Error("selftest: a task row with no story was not reported");
   }
+  // The direction that let REM-093 land untracked: the story exists, the row does not.
+  const untracked = auditTaskTable("| REM-001 | HIGH | R01 | one | - | DONE |", statusById);
+  if (!untracked.some((problem) => problem.includes("REM-002 has a story in prd.json and no row"))) {
+    throw new Error(`selftest: an untracked remediation story was not reported: ${JSON.stringify(untracked)}`);
+  }
+  // ...and the obligation is scoped to REM-*, so a brief-derived family with no row is not an error.
+  const briefOnly = new Map(statusById).set("MATCH-001", "DONE");
+  if (auditTaskTable(table, briefOnly).some((problem) => problem.includes("MATCH-001"))) {
+    throw new Error("selftest: a non-REM story was wrongly required in the task table");
+  }
 
   const counts = histogram(ok);
   if (counts.DONE !== 1 || counts.UNVERIFIED !== 1) throw new Error("selftest: the histogram is wrong");
 
   console.log(
-    "Story-status selftest passed: vocabulary, evidence, UNVERIFIED-note, duplicate-id and task-table drift refusals all fire."
+    "Story-status selftest passed: vocabulary, evidence, UNVERIFIED-note, duplicate-id, task-table drift, phantom-row and untracked-story refusals all fire."
   );
 }
 

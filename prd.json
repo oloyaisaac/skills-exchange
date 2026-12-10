@@ -9546,6 +9546,53 @@
       "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
       "notes": "A full revoke MUST clear admin, not just adminRoles: a token with admin true and no roles resolves to LEGACY_ADMIN_ROLES, which would silently re-grant everything to the person just revoked. That is asserted.",
       "verification_note": "evidence: 10/10 in test/callables/assignAdminRole.test.mjs. Refusals are attributed: support_officer -> one REFUSED row with after.roles ['support_officer'] and refusalReason NOT_GRANTED; self-edit -> REFUSED/SELF_EDIT carrying the attempted roles rather than an empty REVOKE. The claims rule is a pure function, buildAdminClaims, because the handler job runs only the firestore emulator -- admin.auth() there reaches real Google identity and three emulator tests failed in CI for that reason; they were replaced by pure tests. Probe: changing `admin: nextRoles.length > 0` to preserve the existing admin flag fails 'a revoked administrator must not resolve back to a legacy admin', and restoring returns 10/10. Suite 1489 = 1387 pure-core + 102 callable; handlers 207 (restored); coverage 97.74/90.47/97.63."
+    },
+    {
+      "id": "REM-093",
+      "phase": 20,
+      "title": "The emergency desk was open to every administrator, including roles with no incident capability",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-092"
+      ],
+      "description": "adminRoles.ts declares 21 capabilities and a grant matrix that gives incident.read and incident.investigate to safety_officer (and super_admin's wildcard) and NO incident capability to support_officer or payment_administrator. Until this change that matrix was documentation: getSosQueue, getSafetyMetrics, acknowledgeSos and resolveSosIncident all authorised on the flat admin:true claim, so a payment administrator could read the live SOS queue -- precise GPS of a person who had just pressed the alarm -- and could acknowledge or clear the incident. The queue's sensitive-read ledger recorded who looked, which is not the same as restricting who may look. The gap matrix also quoted the coverage as 3 call sites for 2 capabilities, a number nothing recomputed.",
+      "goal": "The four incident callables require the capability the grant matrix already names, and the measured coverage cannot drift from the document",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "functions/test/callables/incidentCapability.test.mjs",
+          "scripts/check_capability_enforcement.mjs",
+          "docs/TRUST_SAFETY_GAP_MATRIX.md"
+        ],
+        "exclude": [
+          "The other 16 flat-gated admin callables -- each needs its capability chosen deliberately, per callable",
+          "getSosDispatchStatus -- party-scoped (postedByUid/assignedProviderUid/admin), not a pure admin surface",
+          "Migrating deployed administrators onto adminRoles claims -- an operator rollout, not a code change"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "scripts/check_capability_enforcement.mjs",
+        "docs/TRUST_SAFETY_GAP_MATRIX.md"
+      ],
+      "acceptance_criteria": [
+        "getSosQueue and getSafetyMetrics require incident.read",
+        "acknowledgeSos and resolveSosIncident require incident.investigate",
+        "A support_officer, payment_administrator and read_only_auditor are refused, and the refusal names the capability",
+        "A refused caller leaves no sosIncidents write and no admin_audit row",
+        "A safety_officer can acknowledge then clear the same incident",
+        "A pre-migration token carrying admin:true and no adminRoles still passes every gate",
+        "A caller with no admin claim still gets permission-denied, unchanged",
+        "scripts/check_capability_enforcement.mjs pins the callable-to-capability pairing and the flat-gated count, and is wired into CI with its selftest"
+      ],
+      "verification": "8 callable tests driving the compiled callables (functions/test/callables/incidentCapability.test.mjs) plus a 5-case selftest and live probes for the new guard",
+      "evidence_required": "Removing the four gates makes exactly the three over-privilege tests fail while every legitimate caller still passes; guard probes fail on a removed gate, a swapped capability and a stale document figure",
+      "source_finding": "gap matrix row 2 again quoted 3 call sites / 2 capabilities; a payment_administrator could read the live SOS queue",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "getSafetyMetrics reads counts OF emergencies, and its per-incident rows -- incident.read, the same capability the sos_incident sensitive record maps to. acknowledgeSos keeps its flat checkAdminCaller call after the capability gate so the non-admin refusal reason stays identical.",
+      "verification_note": "evidence: 8/8 in test/callables/incidentCapability.test.mjs. Probe (fail-before): restoring the pre-REM-093 flat checks makes exactly tests 1-3 fail -- support_officer acknowledges, payment_administrator reads/acknowledges/clears/reads metrics, read_only_auditor reads the queue -- while a safety_officer, a legacy admin token and a worker all behave identically before and after, so the tests report the privilege change and nothing else. Guard probes: deleting getSafetyMetrics' gate, swapping acknowledgeSos to incident.read, and reverting the matrix to '3 call sites / 2 of the 21' each fail check_capability_enforcement with the specific reason. Coverage was measured, not assumed: 7 callables gated on 5 capabilities, 16 admin callables still flat. Suite 1497 = 1387 pure-core + 110 callable; guards 114 (91 with --selftest); coverage unchanged at 97.74/90.47/97.63."
     }
   ],
   "current_story": "MSG-001",
