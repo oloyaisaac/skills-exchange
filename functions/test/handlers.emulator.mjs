@@ -38,6 +38,7 @@ const {
   proposeJobAgreement,
   acceptJobAgreement,
   getWorkerWhereabouts,
+  deleteMyAccount,
   // GAP-005: the three admin callables the compensation and reconciliation work lives in. They were
   // never imported here, so the emulator suite exercised `resolveDispute`'s suspension branch but not
   // its sibling paths -- `setWorkerActivationStatus` and `reviewWorkerApplication` were fake-only.
@@ -90,6 +91,7 @@ const callable = {
   proposeJobAgreement: ft.wrap(proposeJobAgreement),
   acceptJobAgreement: ft.wrap(acceptJobAgreement),
   getWorkerWhereabouts: ft.wrap(getWorkerWhereabouts),
+  deleteAccount: ft.wrap(deleteMyAccount),
   // R11-P2-06: the safety callables are exercised through their real handlers too, so the path that
   // runs in production (auth context, Firestore reads and writes, the pure core) is what is tested.
   fileReport: ft.wrap(fileReport),
@@ -1158,6 +1160,104 @@ async function seedCompletedJob(overrides = {}) {
     ...overrides,
   });
 }
+
+// ============================================================================
+// §8: an account with something unresolved cannot be deleted.
+//
+// `dataRights.deletionPermitted` expressed the gate — OPEN_JOB, PENDING_PAYMENT, OPEN_DISPUTE,
+// ACTIVE_INVESTIGATION, OUTSTANDING_REFUND — and nothing called it. The consequence was not
+// theoretical: a respondent could delete mid-dispute, and the other party's complaint lost the only
+// account that could answer it.
+// ============================================================================
+
+function freshCaller(uid) {
+  return { auth: { uid, token: { auth_time: Math.floor(Date.now() / 1000) } } };
+}
+
+test("an account in an open dispute cannot be deleted, and nothing is destroyed", async () => {
+  await reset();
+  await db.collection("users").doc("resident_1").set({ fullName: "Resident", phoneNumber: "+256700000001" });
+  await db.collection("jobs").doc("job_del").set({ postedByUid: "resident_1", status: "COMPLETED" });
+  await db.collection("disputes").doc("disp_del").set({
+    jobId: "job_del", reportedBy: "resident_1", reportedUserId: "worker_1", status: "UNDER_INVESTIGATION",
+  });
+
+  await assert.rejects(
+    callable.deleteAccount({ jobIds: ["job_del"] }, freshCaller("resident_1")),
+    (e) => {
+      assert.equal(e.code, "failed-precondition");
+      assert.deepEqual(e.details?.blockers, ["OPEN_DISPUTE"]);
+      assert.match(e.message, /dispute/i, "the person is told what to resolve");
+      return true;
+    }
+  );
+  assert.equal((await db.collection("users").doc("resident_1").get()).exists, true, "the account survives");
+  assert.equal((await db.collection("jobs").doc("job_del").get()).exists, true, "and so does the disputed job");
+});
+
+test("a respondent to a dispute is blocked too, not just the reporter", async () => {
+  // The asymmetry that would matter most: the account being complained ABOUT is the one whose side of
+  // the story an arbitrator needs.
+  await reset();
+  await db.collection("users").doc("worker_1").set({ fullName: "Worker" });
+  await db.collection("disputes").doc("disp_del").set({
+    jobId: "job_del", reportedBy: "resident_1", reportedUserId: "worker_1", status: "AWAITING_RESPONSE",
+  });
+  await assert.rejects(
+    callable.deleteAccount({}, freshCaller("worker_1")),
+    (e) => { assert.equal(e.code, "failed-precondition"); return true; }
+  );
+});
+
+test("an open job blocks deletion; a finished one does not", async () => {
+  await reset();
+  await db.collection("users").doc("resident_1").set({ fullName: "Resident" });
+  await db.collection("jobs").doc("job_open").set({ postedByUid: "resident_1", status: "IN_PROGRESS" });
+  await assert.rejects(
+    callable.deleteAccount({}, freshCaller("resident_1")),
+    (e) => {
+      assert.equal(e.code, "failed-precondition");
+      assert.deepEqual(e.details?.blockers, ["OPEN_JOB"]);
+      return true;
+    }
+  );
+
+  await db.collection("jobs").doc("job_open").update({ status: "COMPLETED" });
+  const allowed = await callable.deleteAccount({ jobIds: ["job_open"] }, freshCaller("resident_1"));
+  assert.equal(allowed.complete, true, "a resolved account can leave");
+});
+
+test("money still owed blocks deletion", async () => {
+  await reset();
+  await db.collection("users").doc("worker_1").set({ fullName: "Worker" });
+  await db.collection("wallets").doc("worker_1").set({ uid: "worker_1", balanceUgx: 25000 });
+  await assert.rejects(
+    callable.deleteAccount({}, freshCaller("worker_1")),
+    (e) => {
+      assert.equal(e.code, "failed-precondition");
+      assert.deepEqual(e.details?.blockers, ["PENDING_PAYMENT"]);
+      return true;
+    }
+  );
+});
+
+test("several blockers are all reported, not just the first", async () => {
+  // §8 step 4 requires the person be told what to resolve. Reporting one at a time would make them
+  // attempt deletion repeatedly to discover the list.
+  await reset();
+  await db.collection("users").doc("resident_1").set({ fullName: "Resident" });
+  await db.collection("jobs").doc("job_open").set({ postedByUid: "resident_1", status: "POSTED" });
+  await db.collection("disputes").doc("disp_del").set({
+    jobId: "job_other", reportedBy: "resident_1", reportedUserId: "worker_1", status: "APPEALED",
+  });
+  await assert.rejects(
+    callable.deleteAccount({}, freshCaller("resident_1")),
+    (e) => {
+      assert.deepEqual(e.details?.blockers.sort(), ["OPEN_DISPUTE", "OPEN_JOB"]);
+      return true;
+    }
+  );
+});
 
 // ============================================================================
 // PHASE 2 / §9: where a worker is, and who may be told.

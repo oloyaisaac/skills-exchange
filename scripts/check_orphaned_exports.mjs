@@ -367,7 +367,6 @@ function moduleReachabilityProblems(files) {
 const KNOWN_UNWIRED_MODULES = [
   "commission.ts",
   "consentLedger.ts",
-  "dataRights.ts",
   "reconciliation.ts",
   "workerDeductedQuote.ts",
 ];

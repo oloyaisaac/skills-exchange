@@ -164,3 +164,44 @@ test("every grouped ref is distinct so no document can be lost", () => {
   assert.equal(byId.get("1").length, 2);
   assert.equal(new Set(byId.get("1")).size, 2, "the two jobs' messages stay separate");
 });
+
+// §8 / §13 / §23: a live dispute is a legal hold on its own evidence, and the hold is checked BEFORE
+// the clock.
+//
+// The sweep decided by age alone, so a chat thread from 400 days ago on a job being arbitrated RIGHT
+// NOW was anonymised by the nightly job -- `chat_messages` expires at 365 days while
+// `dispute_evidence` is kept 1,095 days for exactly the reason that an investigation is still running.
+// `dataRights.retentionDecision` stated the ordering and was called by nothing.
+
+import { heldDocumentPaths, jobIdOf } from "../lib/retention.js";
+
+test("retention: a document under an open dispute is held, however old it is", () => {
+  const candidates = [
+    { id: "m1", path: "jobs/job_open/messages/m1", data: {} },
+    { id: "m2", path: "jobs/job_closed/messages/m2", data: {} },
+  ];
+  const held = heldDocumentPaths(candidates, new Set(["job_open"]));
+  assert.deepEqual([...held], ["jobs/job_open/messages/m1"]);
+});
+
+test("retention: no live dispute holds nothing, so the sweep still sweeps", () => {
+  // The control. A hold rule that held everything would silently make retention a no-op and turn
+  // "we delete after a year" into a promise the code does not keep.
+  const candidates = [{ id: "m1", path: "jobs/job_1/messages/m1", data: {} }];
+  assert.equal(heldDocumentPaths(candidates, new Set()).size, 0);
+  assert.equal(heldDocumentPaths(candidates, new Set(["some_other_job"])).size, 0);
+});
+
+test("retention: the job is found from the path when the document carries no jobId", () => {
+  // `messages` is swept as a COLLECTION GROUP, so those documents have a path `jobs/<id>/messages/<id>`
+  // and no `jobId` field at all. Reading only `data.jobId` would find nothing and hold nothing -- the
+  // exact shape the sweep actually processes.
+  assert.equal(jobIdOf({ id: "m1", path: "jobs/job_9/messages/m1", data: {} }), "job_9");
+  assert.equal(jobIdOf({ id: "t1", path: "momo_transactions/t1", data: { jobId: "job_9" } }), "job_9");
+  assert.equal(jobIdOf({ id: "x", path: "some_collection/x", data: {} }), null, "an unrelated document names no job");
+});
+
+test("retention: an explicit jobId wins over the path", () => {
+  // A document that names its job is authoritative; guessing from the path would be a second answer.
+  assert.equal(jobIdOf({ id: "d1", path: "jobs/other/messages/d1", data: { jobId: "job_real" } }), "job_real");
+});

@@ -2420,6 +2420,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     accountDeletionStep.value = DeletionStep.FAILED
                     accountDeletionMessage.value = outcome.message
                 }
+                is AccountDeletionOutcome.Blocked -> {
+                    // §8: not a failure to retry. Retrying changes nothing until the job, dispute,
+                    // payout or refund is resolved, so the screen says which one and stays put.
+                    accountDeletionStep.value = DeletionStep.FAILED
+                    accountDeletionMessage.value = outcome.message
+                }
                 is AccountDeletionOutcome.Failed -> {
                     accountDeletionStep.value = DeletionStep.FAILED
                     accountDeletionMessage.value = outcome.message

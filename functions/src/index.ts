@@ -314,7 +314,10 @@ import {
   refusalMessage,
 } from "./doorstepPin";
 import { redactDisputeForDeletion } from "./disputeRetention.js";
+import { heldDocumentPaths, jobIdOf } from "./retention.js";
+import { deletionPermitted, type DeletionBlocker } from "./dataRights.js";
 import {
+  DISPUTE_STATUSES,
   fromLiveDisputeDoc,
   openDispute,
   settlementPermitted,
@@ -2264,6 +2267,19 @@ export const getRefundStatus = functions.runWith(callable()).https.onCall(async 
 // test sees is the plan the sweep executes.
 // =====================================================================================
 
+/**
+ * Dispute states in which a job's records are still evidence.
+ *
+ * Derived from the canonical list rather than restated: `disputeWorkflow.DISPUTE_STATUSES` has seven
+ * values and only `RESOLVED` and `WITHDRAWN` are terminal. Writing the five live ones out by hand is
+ * how `UNDER_REVIEW` (which does not exist -- the value is `UNDER_INVESTIGATION`) got into this file
+ * on the first attempt; a new state added to the policy core would otherwise default to "not live"
+ * and its evidence would be purged while the dispute was open.
+ */
+const LIVE_DISPUTE_STATUSES = DISPUTE_STATUSES.filter(
+  (status) => status !== "RESOLVED" && status !== "WITHDRAWN"
+);
+
 /** How many documents one category may act on in a single run. */
 const RETENTION_BATCH_SIZE = 200;
 
@@ -2283,6 +2299,50 @@ async function readRetentionCandidates(
     .limit(RETENTION_BATCH_SIZE)
     .get();
   return snapshot.docs.map((doc) => ({ id: doc.id, ref: doc.ref, data: doc.data() as Record<string, unknown> }));
+}
+
+/**
+ * Documents a live dispute is relying on, keyed by full document path.
+ *
+ * The decision is `retention.heldDocumentPaths`, which is pure and unit-tested; this supplies it with
+ * the one thing it cannot compute itself -- which jobs have a dispute that has not reached a terminal
+ * state.
+ *
+ * Read failures hold the whole batch rather than nothing: a Firestore blip must not become
+ * irreversible anonymisation.
+ */
+async function idsUnderActiveDispute(
+  candidates: Array<{ id: string; ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown> }>
+): Promise<Set<string>> {
+  const shaped = candidates.map((c) => ({ id: c.id, path: c.ref.path, data: c.data }));
+  const jobIds = new Set<string>();
+  for (const candidate of shaped) {
+    const jobId = jobIdOf(candidate);
+    if (jobId) jobIds.add(jobId);
+  }
+  if (jobIds.size === 0) return new Set();
+
+  const live = new Set<string>();
+  const ids = [...jobIds];
+  try {
+    // `in` takes at most 30 values per query.
+    for (let i = 0; i < ids.length; i += 30) {
+      const chunk = ids.slice(i, i + 30);
+      const snap = await db
+        .collection("disputes")
+        .where("jobId", "in", chunk)
+        .where("status", "in", LIVE_DISPUTE_STATUSES)
+        .get();
+      for (const doc of snap.docs) {
+        const jobId = String(doc.get("jobId") ?? "").trim();
+        if (jobId) live.add(jobId);
+      }
+    }
+  } catch (error) {
+    console.warn(`retention: dispute lookup failed, holding the batch: ${scrubForLog((error as Error).message)}`);
+    return new Set(shaped.map((c) => c.path));
+  }
+  return heldDocumentPaths(shaped, live);
 }
 
 /**
@@ -2318,6 +2378,15 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
     };
     try {
       const candidates = await readRetentionCandidates(category.id);
+      // §8 / §13 / §23: an open dispute is a legal hold on its own evidence, and the hold is checked
+      // BEFORE the clock -- a hold created five minutes before this runs still prevents the deletion.
+      //
+      // `dataRights.retentionDecision` stated that ordering and was called by nothing, so the nightly
+      // job destroyed chat a live dispute depended on: `chat_messages` anonymises at 365 days and
+      // `dispute_evidence` is kept 1,095 days for exactly the reason that an investigation is still
+      // running. A retention job more eager than the dispute system is a data-loss bug wearing a
+      // compliance hat.
+      const heldIds = await idsUnderActiveDispute(candidates);
       const plan = planRetentionSweep({
         categoryId: category.id,
         now,
@@ -2332,6 +2401,10 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
       const byId = groupCandidatesById(candidates);
       for (const id of plan.purgeIds) {
         for (const ref of byId.get(id) ?? []) {
+          if (heldIds.has(ref.path)) {
+            entry.retained += 1;
+            continue;
+          }
           await ref.delete();
           entry.purged += 1;
         }
@@ -2339,11 +2412,15 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
       const patch = anonymisePatch(category.id);
       for (const id of plan.anonymiseIds) {
         for (const ref of byId.get(id) ?? []) {
+          if (heldIds.has(ref.path)) {
+            entry.retained += 1;
+            continue;
+          }
           await ref.set(patch, { merge: true });
           entry.anonymised += 1;
         }
       }
-      entry.retained = plan.retained;
+      entry.retained += plan.retained;
       entry.undated = plan.undatedIds.length;
     } catch (error) {
       // R09-P2-05: a provider error body can echo a phone number or a URL; the report is
@@ -8887,6 +8964,80 @@ async function purgeStoragePrefix(
   return { deleted, pending };
 }
 
+/**
+ * The §8 blockers standing between this account and deletion.
+ *
+ * Four queries rather than one join, because they are four different questions and a single "is there
+ * anything?" would tell the person nothing about what to resolve. Each is scoped by uid and by a live
+ * state; a terminal one (a COMPLETED job, a RESOLVED dispute) does not block.
+ *
+ * Query failures are treated as a blocker rather than as "nothing found": deleting an account because
+ * a read errored is irreversible.
+ */
+async function accountDeletionBlockers(uid: string): Promise<DeletionBlocker[]> {
+  const blockers: DeletionBlocker[] = [];
+  const jobs = db.collection("jobs");
+  const openJobStatuses = ["POSTED", "QUOTING", "WORKER_SELECTED", "ACCEPTED", "WORKER_EN_ROUTE", "ARRIVED", "IN_PROGRESS"];
+  try {
+    const [posted, working] = await Promise.all([
+      jobs.where("postedByUid", "==", uid).where("status", "in", openJobStatuses).limit(1).get(),
+      jobs.where("assignedProviderUid", "==", uid).where("status", "in", openJobStatuses).limit(1).get(),
+    ]);
+    if (!posted.empty || !working.empty) blockers.push("OPEN_JOB");
+  } catch {
+    blockers.push("OPEN_JOB");
+  }
+
+  try {
+    const [reported, reportedAgainst] = await Promise.all([
+      db.collection("disputes").where("reportedBy", "==", uid).where("status", "in", LIVE_DISPUTE_STATUSES).limit(1).get(),
+      db.collection("disputes").where("reportedUserId", "==", uid).where("status", "in", LIVE_DISPUTE_STATUSES).limit(1).get(),
+    ]);
+    if (!reported.empty || !reportedAgainst.empty) blockers.push("OPEN_DISPUTE");
+  } catch {
+    blockers.push("OPEN_DISPUTE");
+  }
+
+  try {
+    // Money that has been collected but not yet paid out or refunded. The wallet balance is the
+    // simplest true statement of "you are still owed something"; a pending payout is a second.
+    const [wallet, payouts] = await Promise.all([
+      db.collection("wallets").doc(uid).get(),
+      db.collection("momo_payouts").where("workerId", "==", uid).where("status", "in", ["PENDING", "PROCESSING"]).limit(1).get(),
+    ]);
+    const balance = Number(wallet.data()?.balanceUgx ?? 0);
+    if ((Number.isFinite(balance) && balance > 0) || !payouts.empty) blockers.push("PENDING_PAYMENT");
+  } catch {
+    blockers.push("PENDING_PAYMENT");
+  }
+
+  try {
+    const refunds = await db
+      .collection("refunds")
+      .where("requestedBy", "==", uid)
+      .where("status", "in", ["PENDING", "PROCESSING"])
+      .limit(1)
+      .get();
+    if (!refunds.empty) blockers.push("OUTSTANDING_REFUND");
+  } catch {
+    blockers.push("OUTSTANDING_REFUND");
+  }
+
+  return blockers;
+}
+
+/** What to tell the person, per blocker. §8 requires that the user is told what must be resolved. */
+function deletionBlockerSentence(blockers: readonly DeletionBlocker[]): string {
+  const sentences: Record<DeletionBlocker, string> = {
+    OPEN_JOB: "You have a job in progress. Finish or cancel it first.",
+    PENDING_PAYMENT: "You have money held or a payout in progress. Resolve it first.",
+    OPEN_DISPUTE: "You are part of a dispute that has not been decided. It must be resolved first.",
+    ACTIVE_INVESTIGATION: "There is an investigation involving this account.",
+    OUTSTANDING_REFUND: "You have a refund in progress. It must complete first.",
+  };
+  return blockers.map((b) => sentences[b]).join(" ");
+}
+
 export const deleteMyAccount = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to delete your account.");
@@ -8903,6 +9054,35 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
   }
 
   const uid = context.auth.uid;
+
+  // §8 step 4: refuse while there is something to resolve, and SAY what it is.
+  //
+  // `dataRights.deletionPermitted` expresses exactly this gate — OPEN_JOB, PENDING_PAYMENT,
+  // OPEN_DISPUTE, ACTIVE_INVESTIGATION, OUTSTANDING_REFUND — and was called by nothing, so an account
+  // could be deleted mid-dispute. The consequence was not theoretical: the other party's complaint
+  // would lose the respondent's side of the story, and any money held in escrow for a job that account
+  // posted became a record pointing at a uid that no longer existed.
+  //
+  // Checked BEFORE anything is removed. A deletion that starts and then discovers a blocker has
+  // already destroyed data, which is the one failure a gate exists to prevent.
+  const blockers = await accountDeletionBlockers(uid);
+  // `deletionPermitted` is the policy; this file only supplies what it cannot know (which blockers
+  // are present). Keeping the decision in the core means the "a statutory retention category does not
+  // block deletion, because the plan already records it" distinction has one home.
+  const permitted = deletionPermitted({
+    uid,
+    requestedAt: Date.now(),
+    blockers,
+    plan: [],
+  });
+  if (!permitted.ok) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      deletionBlockerSentence(permitted.blockers),
+      { code: "DELETION_BLOCKED", blockers: permitted.blockers }
+    );
+  }
+
   const requestedJobIds: string[] = Array.isArray(data?.jobIds)
     ? data.jobIds.filter((id: unknown): id is string => typeof id === "string" && id.trim().length > 0)
     : [];
