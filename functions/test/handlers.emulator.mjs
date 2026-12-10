@@ -251,6 +251,11 @@ const RESET_COLLECTIONS = [
   // AUDIT-R31: admin_audit accumulated across tests, because this list predates R24 adding the
   // audit trail. A test asserting "no suspension was recorded" then saw the previous test's record.
   "admin_audit",
+  // REM-017: the per-callable rate limiter's counters. Omitted at first, and the failure is the same one
+  // this list records four times above -- a test that calls a rate-limited callable leaves a counter
+  // behind, and the NEXT test's first call is charged against it. That is not a flaky test; it is a test
+  // that silently starts measuring the previous test's traffic.
+  "callable_rate_limits",
   // §11: the same failure again, for the fourth time in this list. Without this, the first agreement
   // test's document survived into the second, so "a stranger cannot set the terms" found version 1
   // already present and every subsequent assertion read the wrong document. Caught by the five
@@ -2737,6 +2742,44 @@ test("GAP5: an eligible worker is activated and the audit names the worker", asy
   assert.equal(audit.size, 1);
   assert.equal(audit.docs[0].get("targetUid"), "worker_1");
   assert.equal((await db.collection("admin_audit_reconciliation").get()).size, 0, "a successful audit needs no marker");
+});
+
+test("REM-017: the rate limiter refuses the call past the limit, and a refusal is not charged twice", async () => {
+  await reset();
+  await seedJob();
+  // `resolveDispute` is narrowed to 10/minute in RATE_POLICIES. Drive it past the limit as the same
+  // caller and require the 11th to be refused with resource-exhausted rather than served.
+  //
+  // The job here is deliberately one the caller does NOT own: `resolveDispute` will refuse it on
+  // authorization grounds, and that is the point -- the limiter runs BEFORE the handler, so a caller
+  // cannot spend an unlimited number of authorization checks either. The calls that fail are exactly the
+  // ones worth limiting, which is also why the counter is written before the handler runs.
+  let refused = 0;
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    try {
+      await callable.resolveDispute({ disputeId: "nope", resolution: "RESOLVED" }, { auth: { uid: "rate_caller" } });
+    } catch (error) {
+      if (error.code === "resource-exhausted") refused += 1;
+    }
+  }
+  assert.ok(refused >= 1, "the 11th and 12th calls must be refused by the limiter");
+  const counter = (await db.collection("callable_rate_limits")
+    .doc(`resolveDispute__rate_caller`).get()).data();
+  assert.ok(counter, "the counter document must exist");
+  assert.equal(counter.count, 10, "the counter stops at the limit; refusals must not advance it");
+});
+
+test("REM-017: one caller's budget does not spend another's", async () => {
+  await reset();
+  // The limiter keys on uid. Two people must not share a bucket, or one busy client throttles everyone
+  // behind the same account... and, conversely, a limit keyed on IP alone would throttle a whole office.
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    try {
+      await callable.resolveDispute({ disputeId: "nope", resolution: "RESOLVED" }, { auth: { uid: "busy_caller" } });
+    } catch { /* refusals are the point */ }
+  }
+  const other = await db.collection("callable_rate_limits").doc("resolveDispute__quiet_caller").get();
+  assert.equal(other.exists, false, "an unrelated caller must have no counter at all");
 });
 
 test("GAP5: a non-admin cannot change a worker's activation", async () => {

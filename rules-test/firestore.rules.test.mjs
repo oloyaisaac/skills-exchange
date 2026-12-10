@@ -1654,6 +1654,25 @@ test("MSG-031: an OTP challenge is not readable by any client, including its own
   await assertFails(getDoc(doc(as(ADMIN, adminAuth()), "otp_challenges", "+256772123456")));
 });
 
+test("REM-017: no client can read or reset its own rate-limit counter", async () => {
+  // The limiter is only a limit if the limited party cannot clear it. Reading is denied too, and not
+  // for tidiness: the counter tells a caller exactly how much budget is left, which is the one number a
+  // script would probe to pace itself just under the limit.
+  const counter = { windowStart: Date.now(), count: 10 };
+  await seed("callable_rate_limits", "callable_rate_limits", "resolveDispute__uid_1", counter);
+
+  await assertFails(getDoc(doc(as(OWNER, {}), "callable_rate_limits", "resolveDispute__uid_1")));
+  await assertFails(getDoc(doc(as(WORKER, {}), "callable_rate_limits", "resolveDispute__uid_1")));
+  // Administrators included: the console and the callable reach this collection through admin rights,
+  // which bypass rules, so a rule that admits an admin claim would only widen the client surface.
+  await assertFails(getDoc(doc(as(ADMIN, adminAuth()), "callable_rate_limits", "resolveDispute__uid_1")));
+
+  // And a caller cannot reset their own counter to zero, which is the whole game.
+  await assertFails(setDoc(doc(as(OWNER, {}), "callable_rate_limits", "resolveDispute__uid_1"), { count: 0 }));
+  await assertFails(updateDoc(doc(as(OWNER, {}), "callable_rate_limits", "resolveDispute__uid_1"), { count: 0 }));
+  await assertFails(deleteDoc(doc(as(OWNER, {}), "callable_rate_limits", "resolveDispute__uid_1")));
+});
+
 test("MSG-031: no client can create or reset an OTP challenge", async () => {
   const forged = { requestId: "forged", attempts: 0, sentAt: Date.now(), verified: true };
   await assertFails(setDoc(doc(as(WORKER, {}), "otp_challenges", "+256772999999"), forged));

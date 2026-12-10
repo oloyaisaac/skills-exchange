@@ -295,6 +295,7 @@ import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
 import { decideRefund, buildRefundPayload } from "./refund";
 import { decideRefundStatus, applyRefundToEscrow } from "./refundStatus";
 import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable } from "./runtime";
+import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
 import { withAppCheck } from "./appCheck";
 import { withProviderRetry } from "./providerRetry";
 import {
@@ -473,6 +474,57 @@ import {
 admin.initializeApp();
 const db = admin.firestore();
 
+/**
+ * REM-017: the general per-callable rate limiter, backed by Firestore.
+ *
+ * One document per (callable, caller) in `callable_rate_limits`, advanced with a transaction so two
+ * concurrent invocations cannot both read "one slot left". The collection is server-only: no rule in
+ * `firestore.rules` grants a client read or write, because a caller who can reset their own counter is
+ * not being limited.
+ *
+ * The decision logic lives in `rateLimit.ts` as a pure function, so the boundaries are unit-tested and
+ * this object only does I/O.
+ */
+const callableRateStore: RateStore = {
+  async read(key) {
+    const snap = await db.collection("callable_rate_limits").doc(key).get();
+    return snap.exists ? (snap.data() as RateRecord) : undefined;
+  },
+  async write(key, record) {
+    await db.collection("callable_rate_limits").doc(key).set(record, { merge: true });
+  },
+};
+
+/**
+ * Wrap a handler so it is rate limited, preserving the callable's error contract.
+ *
+ * The wrapper rethrows the original `HttpsError` untouched when the handler refuses, so existing
+ * messages and codes are unchanged; only the limiter's own `resource-exhausted` is new.
+ */
+function rateLimited<T>(
+  name: string,
+  handler: (data: any, context: functions.https.CallableContext) => Promise<T>
+) {
+  return async (data: any, context: functions.https.CallableContext): Promise<T> => {
+    try {
+      return await enforceRate(name, context.auth?.uid, callableRateStore, Date.now(), () =>
+        handler(data, context)
+      );
+    } catch (error) {
+      const coded = error as { code?: string; details?: unknown; message?: string };
+      if (coded instanceof functions.https.HttpsError) throw error;
+      if (coded.code === "resource-exhausted") {
+        throw new functions.https.HttpsError(
+          "resource-exhausted",
+          coded.message ?? "Too many requests. Please wait and try again.",
+          coded.details
+        );
+      }
+      throw error;
+    }
+  };
+}
+
 
 /**
  * ADMIN-005: lifetime of the short-lived download links handed to an administrator for
@@ -521,7 +573,8 @@ const STORAGE_BUCKET_NAME = process.env.GS_STORAGE_BUCKET || "";
  * `amountUgx`/`phoneNumber` are hints only — the trusted `jobs/{id}` document wins, and a
  * disagreeing client amount is rejected (amount_mismatch), never overridden.
  */
-export const createMoMoCollection = functions.runWith(providerCallable()).https.onCall(async (data, context) => {
+export const createMoMoCollection = functions.runWith(providerCallable()).https.onCall(
+  rateLimited("createMoMoCollection", async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError(
       "unauthenticated",
@@ -660,7 +713,7 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
     status: result.status,
     message: `Payment request sent. The payer must approve UGX on their handset; funds are NOT yet in escrow.`,
   };
-});
+}));
 
 // ============================================================================
 // PAY-002: trusted confirmation of a MoMo collection (sandbox only).
@@ -1504,7 +1557,8 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
   };
 });
 
-export const releaseEscrowToWorker = functions.runWith(providerCallable()).https.onCall(async (data, context) => {
+export const releaseEscrowToWorker = functions.runWith(providerCallable()).https.onCall(
+  rateLimited("releaseEscrowToWorker", async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError(
       "unauthenticated",
@@ -1523,7 +1577,7 @@ export const releaseEscrowToWorker = functions.runWith(providerCallable()).https
     );
   }
   return performEscrowRelease(jobId, workerId, context.auth.uid, provider, callerAuthTime(context));
-});
+}));
 
 // =====================================================================================
 // R08-P2-02: the wallet callables.
@@ -1690,7 +1744,8 @@ export const getWallet = functions.runWith(callable()).https.onCall(async (data,
  * `requestId` is the client's idempotency key: a retried request resolves to the same withdrawal
  * document and never reserves the amount twice.
  */
-export const requestWalletCashout = functions.runWith(providerCallable()).https.onCall(async (data, context) => {
+export const requestWalletCashout = functions.runWith(providerCallable()).https.onCall(
+  rateLimited("requestWalletCashout", async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Authentication required to withdraw.");
   }
@@ -1861,7 +1916,7 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
     balanceUgx: reservedBalance,
     message: `UGX ${amountUgx} is on its way to ${maskMsisdn(destination.msisdn)}.`,
   };
-});
+}));
 
 /**
  * Check a cashout cancellation request. Historical PROCESSING records may already have reached
@@ -2051,7 +2106,8 @@ async function performEscrowRefund(
 }
 
 /** Admin-only: request a full or partial refund of a settled escrow collection. */
-export const refundEscrow = functions.runWith(providerCallable()).https.onCall(async (data, context) => {
+export const refundEscrow = functions.runWith(providerCallable()).https.onCall(
+  rateLimited("refundEscrow", async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to request a refund.");
   }
@@ -2060,7 +2116,7 @@ export const refundEscrow = functions.runWith(providerCallable()).https.onCall(a
   }
   const { jobId, amount, reason } = data || {};
   return performEscrowRefund(jobId, Number(amount), String(reason || "Admin refund"), context.auth.uid);
-});
+}));
 
 // =====================================================================================
 // R08-P2-07: refunds are polled, and a partial refund changes the escrow.
@@ -4629,7 +4685,8 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
   };
 });
 
-export const resolveDispute = functions.runWith(callable()).https.onCall(async (data, context) => {
+export const resolveDispute = functions.runWith(callable()).https.onCall(
+  rateLimited("resolveDispute", async (data, context) => {
   if (!isAdmin(context)) {
     throw new functions.https.HttpsError(
       "permission-denied",
@@ -4903,7 +4960,7 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
     resolutionType: resolutionType || "",
     resolutionAmount: resolutionAmount || 0
   };
-});
+}));
 
 /**
  * DISP-003: Get Disputes Queue

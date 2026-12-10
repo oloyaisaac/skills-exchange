@@ -125,7 +125,13 @@ function functionBodyAt(source, start) {
 
 /** The balanced body of a callable, from its `https.onCall(async (...) => {` to the matching brace. */
 function callableBody(source, name) {
-  const decl = new RegExp(`export const ${name}\\s*=[\\s\\S]*?https\\.onCall\\(async[^)]*\\)\\s*=>\\s*\\{`);
+  // REM-017 added a second legitimate handler shape: `https.onCall(rateLimited("name", async (...) => {`.
+  // Both end at the handler's opening brace, so the body extraction below is unchanged; only the
+  // locator needs to know the wrapped form exists, otherwise every rate-limited callable reads as
+  // "not found" and the audit check silently stops covering it.
+  const decl = new RegExp(
+    `export const ${name}\\s*=[\\s\\S]*?https\\.onCall\\(\\s*(?:rateLimited\\(\\s*"[^"]+"\\s*,\\s*)?async[^)]*\\)\\s*=>\\s*\\{`
+  );
   const found = decl.exec(source);
   if (!found) return null;
   const start = found.index + found[0].length;
