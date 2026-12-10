@@ -3994,9 +3994,25 @@ class SkillsExchangeRepository(
     suspend fun cancelServerWalletCashout(requestId: String): Result<Unit> =
         serverWallet.cancelCashout(requestId)
 
-    /** Refund status lookup is disabled because older servers may mutate escrow using the wrong reference. */
+    /**
+     * The refreshing refund lookup, and it is deliberately disabled.
+     *
+     * `getRefundStatus` is not a read: it calls `refreshRefundStatus`, which can settle escrow through
+     * `applyRefundEffect`. A client polling it would be asking to settle. `ServerWalletService` refuses
+     * and `IntegrationHygieneTest` pins that refusal -- do not "fix" it by letting this through.
+     */
     suspend fun getServerRefundStatus(refundRef: String): Result<ServerRefundStatus> =
         serverWallet.fetchRefundStatus(refundRef)
+
+    /**
+     * What the refund document says, without refreshing anything.
+     *
+     * This is the path a resident is allowed to use. `cancelJob` promises money will be returned and
+     * `refunds` is admin-readable only, so this is how the promise becomes checkable. The refund
+     * reference is deterministic (`REFUND-<jobId>`), so the job id is enough.
+     */
+    suspend fun readRefundStatusForJob(jobId: String): Result<ServerRefundStatus> =
+        serverWallet.readRefundStatus("REFUND-$jobId")
 
     /** Local balance is unavailable, not zero, when identity is absent or reconciliation is needed. */
     suspend fun getAvailableWalletBalance(): Double? =

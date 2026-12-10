@@ -2218,6 +2218,66 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
   }).catch(() => undefined);
 }
 
+/**
+ * Read a refund the caller is allowed to see, WITHOUT refreshing it.
+ *
+ * `getRefundStatus` above is named like a read and is not one: it calls `refreshRefundStatus`, which
+ * asks the provider and, on a confirmed SETTLE, moves escrow through `applyRefundEffect`. A client
+ * that polls it is asking to settle, not asking what happened. `IntegrationHygieneTest` pins that no
+ * client wrapper calls it, and that pin must survive `REFUNDS_ENABLED` flipping -- a status poll
+ * becoming a settlement trigger is exactly the regression that flag is hiding today.
+ *
+ * The gap that pin leaves: `cancelJob` answers "UGX X will be returned to you", `refunds` is
+ * admin-readable only in the rules, and with no read-only entry point a resident had no way to check
+ * whether the money came back. This callable is that entry point, and it is deliberately incapable of
+ * changing anything: no provider call, no `refreshRefundStatus`, no `applyRefundEffect`, no write. It
+ * reports the stored document exactly as it stands, including `NEEDS_RECONCILIATION`, which is an
+ * honest answer to "where is my refund" and not a promise that it landed.
+ *
+ * The authorization is the same predicate as the refreshing callable: administrator, the requester,
+ * or the job's owner.
+ */
+export const readRefundStatus = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to check a refund.");
+  }
+  const { refundRef } = data || {};
+  if (!refundRef) throw new functions.https.HttpsError("invalid-argument", "refundRef is required.");
+
+  const refundSnap = await db.collection("refunds").doc(refundRef).get();
+  if (!refundSnap.exists) throw new functions.https.HttpsError("not-found", "Refund not found.");
+  const refund = refundSnap.data() as Record<string, unknown>;
+
+  const callerUid = context.auth.uid;
+  let allowed = hasAdminClaim(context.auth.token) || String(refund.requestedBy || "") === callerUid;
+  if (!allowed && refund.jobId) {
+    const jobSnap = await db.collection("jobs").doc(String(refund.jobId)).get();
+    allowed = jobSnap.exists && String(jobSnap.get("postedByUid") || "") === callerUid;
+  }
+  if (!allowed) {
+    throw new functions.https.HttpsError("permission-denied", "You may not view this refund.");
+  }
+
+  const stored = String(refund.status || "PENDING");
+  return {
+    refundRef,
+    status: stored,
+    amount: Number(refund.amount || 0),
+    currency: String(refund.currency || "UGX"),
+    jobId: refund.jobId || null,
+    // The sentence is chosen from the STORED status alone. A `PENDING` that the provider never
+    // confirmed is reported as pending, never as succeeded -- this callable cannot know more than
+    // the document says, and must not imply otherwise.
+    message: stored === "SUCCESS"
+      ? "The refund was confirmed by the payment provider."
+      : stored === "FAILED"
+        ? "The payment provider rejected the refund; the escrow is unchanged."
+        : stored === "NEEDS_RECONCILIATION"
+          ? "The refund status needs manual reconciliation; do not assume it succeeded or failed."
+          : "The refund is recorded and still pending with the payment provider.",
+  };
+});
+
 /** Poll a refund the caller is allowed to see (the job's owner, an administrator, or the requester). */
 export const getRefundStatus = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {

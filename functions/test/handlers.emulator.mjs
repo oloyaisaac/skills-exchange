@@ -33,6 +33,7 @@ const {
   getMoMoCollectionStatus,
   refundEscrow,
   getRefundStatus,
+  readRefundStatus,
   resolveDispute,
   fileDispute,
   proposeJobAgreement,
@@ -86,6 +87,7 @@ const callable = {
   collectionStatus: ft.wrap(getMoMoCollectionStatus),
   refund: ft.wrap(refundEscrow),
   refundStatus: ft.wrap(getRefundStatus),
+  readRefundStatus: ft.wrap(readRefundStatus),
   dispute: ft.wrap(resolveDispute),
   fileDispute: ft.wrap(fileDispute),
   proposeJobAgreement: ft.wrap(proposeJobAgreement),
@@ -892,6 +894,40 @@ test("historical refund status does not confuse collection success with refund s
     assert.equal((await ref.get()).get("status"), status);
     assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
   }
+});
+
+test("the read-only refund status cannot settle a refund, however often it is polled", async () => {
+  await reset();
+  await seedJob();
+  // PENDING with a legacy collection reference is the most dangerous shape: a refresh would query
+  // the provider with the collection ref and could read a successful COLLECTION as a successful
+  // REFUND. The read-only handler must not query anything, so the document cannot move -- no matter
+  // how many times a resident's screen polls it.
+  const ref = db.collection("refunds").doc("refund-read-only");
+  await ref.set({ jobId: "job_1", requestedBy: "owner_1", status: "PENDING", amount: 50000,
+    currency: "UGX", providerReferenceId: "original-collection-reference" });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const result = await callable.readRefundStatus({ refundRef: ref.id }, { auth: { uid: "owner_1" } });
+    assert.equal(result.status, "PENDING");
+    assert.match(result.message, /still pending/i);
+    assert.equal(result.amount, 50000);
+  }
+  assert.equal((await ref.get()).get("status"), "PENDING");
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+});
+
+test("the read-only refund status refuses a stranger and never reports a stored FAILED as success", async () => {
+  await reset();
+  await seedJob();
+  const ref = db.collection("refunds").doc("refund-stranger");
+  await ref.set({ jobId: "job_1", requestedBy: "owner_1", status: "FAILED", amount: 50000, currency: "UGX" });
+  await assert.rejects(callable.readRefundStatus({ refundRef: ref.id }, { auth: { uid: "stranger" } }), error => {
+    assert.equal(error.code, "permission-denied");
+    return true;
+  });
+  const result = await callable.readRefundStatus({ refundRef: ref.id }, { auth: { uid: "owner_1" } });
+  assert.equal(result.status, "FAILED");
+  assert.match(result.message, /rejected/i);
 });
 
 test("disabled dispute refund leaves the dispute unmodified", async () => {

@@ -117,6 +117,29 @@ class IntegrationHygieneTest {
     }
 
     @Test
+    fun `the resident-facing refund path is the read-only callable, not the refreshing one`() {
+        // The pin above stops `getRefundStatus` being called; on its own that left a resident unable to
+        // check money they had been told would be returned. The answer is a SEPARATE callable that only
+        // reads, and the distinction is the whole safety property: `getRefundStatus` refreshes, which can
+        // settle escrow. If somebody ever merges the two, or points this back at the refreshing name,
+        // this fails.
+        val source = read("app/src/main/java/com/example/data/remote/ServerWalletService.kt")
+        assertTrue(
+            "readRefundStatus must actually call its callable",
+            Regex("call\\s*\\(\\s*\"readRefundStatus\"").containsMatchIn(source)
+        )
+        // And the read-only function must not delegate to the refreshing callable. Checked over the
+        // FUNCTION BODY only: the KDoc above it necessarily names `getRefundStatus` to explain the
+        // difference, and a source scan that cannot tell prose from code would fail on the explanation.
+        val body = source.substringAfter("suspend fun readRefundStatus", "")
+            .substringBefore("\n    }")
+        assertFalse(
+            "readRefundStatus must not delegate to the refreshing callable",
+            body.contains("getRefundStatus")
+        )
+    }
+
+    @Test
     fun `the seeded demo jobs do not claim an unsupported provider`() {
         val source = read("app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt")
         assertFalse(

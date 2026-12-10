@@ -393,6 +393,13 @@ object CallableContracts {
         CallableContract(
             name = "getRefundStatus",
             required = mapOf("refundRef" to CallableValueType.STRING)
+        ),
+        // Same payload as `getRefundStatus` and deliberately a different callable: this one only
+        // reads the stored document. `getRefundStatus` refreshes, which can settle a refund through
+        // `applyRefundEffect` -- fine for an operator, wrong for a screen that polls.
+        CallableContract(
+            name = "readRefundStatus",
+            required = mapOf("refundRef" to CallableValueType.STRING)
         )
     )
 
