@@ -67,10 +67,14 @@ const PINNED_GATES = {
   resolveReport: ["incident.investigate"],
   decideReviewReport: ["review.moderate"],
   getSmsMessagingOverview: ["audit.read"],
+  // REM-097: writing audit evidence, which `audit.read` must not imply.
+  openReconciliationCase: ["audit.reconcile"],
+  recordReconciliationEvidenceFingerprint: ["audit.reconcile"],
+  completeAuditReconciliation: ["audit.reconcile"],
 };
 
 /** Admin callables still authorising on the flat claim. Pinned so the remaining gap is a number. */
-const PINNED_FLAT_GATED_COUNT = 3;
+const PINNED_FLAT_GATED_COUNT = 0;
 
 /**
  * Callables where an admin claim is one of SEVERAL ways through the gate — recorded, not guessed.
@@ -318,6 +322,23 @@ if (invokedDirectly && process.argv.includes("--selftest")) {
     }
   }
 
+  // A gate must stand on its own line. Three of mine were injected as
+  // `requireCapability(...);  if (!isFreshAuth(...)) {` -- valid TypeScript, correct behaviour, and
+  // invisible to every test. It matters for a reason beyond tidiness: a reviewer scanning for the gate
+  // sees it glued to an unrelated condition and cannot tell whether the capability applies to the whole
+  // callable or only to that branch. This is the formatting half of the same class of bug as a gate
+  // inside a conditional that leaves another path unauthorised.
+  // `[ \t]*\S` rather than `\s*\S`: `\s` matches the newline, so the first version reported every
+  // correctly-formatted gate followed by a non-space character on the NEXT line.
+  const glued = [...index.matchAll(/requireCapability\s*\(\s*context\s*,\s*"[a-z.]+"\s*\);[ \t]*\S/g)];
+  for (const match of glued) {
+    const line = index.slice(0, match.index).split("\n").length;
+    errors.push(
+      `index.ts:${line}: a requireCapability gate shares a line with other code. Put it on its own ` +
+        `line so a reader can see whether it guards the whole callable or one branch.`
+    );
+  }
+
   const declared = declaredCapabilities(readFileSync(ROLES, "utf8"));
   // Every capability any callable requires, not just the first per callable: a split gate introduces a
   // capability no single-gate callable needs, and undercounting it would make the document's "for N of
@@ -338,11 +359,14 @@ if (invokedDirectly && process.argv.includes("--selftest")) {
   // Compared with line breaks collapsed: the paragraph is hand-wrapped, and a guard that only matches
   // an unwrapped sentence fails on a reflow that changed no claim. The first version did exactly that.
   const matrixFlat = matrix.replace(/\s+/g, " ");
-  const expectedSentence = `enforced at **${gates.size}** call sites, for **${enforced.size}** of the 21`;
+  // The denominator is MEASURED, not written into the sentence by hand. It said "of the 21" for four
+  // rounds while `ADMIN_CAPABILITIES` grew to 22 -- a hardcoded total is exactly the kind of number that
+  // stays true for a while and then quietly misleads, which is why this guard exists.
+  const expectedSentence = `enforced at **${gates.size}** call sites, for **${enforced.size}** of the ${declared.length}`;
   if (!matrixFlat.includes(expectedSentence)) {
     errors.push(
       `docs/TRUST_SAFETY_GAP_MATRIX.md row 2 must state "${expectedSentence}" -- the measured coverage ` +
-        `is now ${gates.size} callables across ${enforced.size} capabilities ` +
+        `is now ${gates.size} callables across ${enforced.size} of ${declared.length} capabilities ` +
         `(${[...enforced].sort().join(", ")}).`
     );
   }

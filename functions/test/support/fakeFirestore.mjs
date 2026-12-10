@@ -532,6 +532,26 @@ export class FakeFirestore {
             versionsSeen.set(`${ref.collectionPath}/${ref.id}`, store.versionOf(ref));
             return snap;
           },
+            /**
+             * `Transaction.getAll(...refs)` -- the batched read `recordReconciliationEvidenceFingerprint`
+             * uses to check a case and an evidence document in the same atomic step.
+             *
+             * The fake had only `get`. Production code calls `getAll` inside a transaction, so the
+             * callable threw `tx.getAll is not a function` and the feature was unreachable from this
+             * suite -- while the same stand-in reported the read as successful anywhere else. A fake
+             * that lacks a method the real SDK has does not make tests stricter; it makes an untested
+             * callable look broken, which is the same class of defect as one that makes broken code
+             * look tested. Versions are recorded for every ref, so the conflict check covers them.
+             */
+            getAll: async (...refs) => {
+              const out = [];
+              for (const ref of refs) {
+                const snap = await ref.get();
+                versionsSeen.set(`${ref.collectionPath}/${ref.id}`, store.versionOf(ref));
+                out.push(snap);
+              }
+              return out;
+            },
             set: (ref, value) => {
               staged.push({ kind: "set", ref, value });
             },

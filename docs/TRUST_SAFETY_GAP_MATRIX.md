@@ -45,20 +45,22 @@ document.
 |---|---|---|---|---|
 | 1 | Commission / platform fee policy | **IMPLEMENTED, UNWIRED** | `functions/src/commission.ts` | 24 |
 | 1a | Shared fee calculator (one rounding rule for four call sites) | **WIRED** (`pricing.ts`, `feeLedger.ts`, `momoCollection.ts`, `workerDeductedQuote.ts` all call it) | `functions/src/platformFee.ts` | 7 |
-| 2 | Administrative role matrix, least privilege | **PARTLY WIRED** (measured 2026-11-24) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 35 |
+| 2 | Administrative role matrix, least privilege | **WIRED** (`requireCapability` gates all 20 administrative callables; 0 on the flat claim, pinned by `check_capability_enforcement.mjs`) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 35 |
 | 3 | Enforcement, suspension, appeals | **WIRED** (`buildEnforcement` at `index.ts:5723`) | `functions/src/enforcement.ts` | 26 |
 | 4 | Consent ledger, versioned legal documents | **IMPLEMENTED, UNWIRED** | `functions/src/consentLedger.ts` | 19 |
 | 5 | Versioned job agreement and amendments | **WIRED** | `functions/src/jobAgreement.ts` | 21 |
 | 6 | Location privacy and public provider card | **WIRED** (`getWorkerWhereabouts`) | `functions/src/locationPrivacy.ts` | 26 |
 
-**Row 2, measured rather than asserted.** This table said "WIRED", and a reader would have taken it
-to mean administrators are held to their roles. What is actually true on 2026-11-24:
+**Row 2, measured rather than asserted.** This table said "WIRED" while almost none of it was, and a
+reader would have taken the word to mean administrators are held to their roles. The history below is
+kept because the mistakes are the useful part — each one was a plausible choice that would have been
+wrong. What is true on 2026-11-24, measured:
 
-- `requireCapability` exists and works, and it is now enforced at **17** call sites, for **10** of the
-  21 declared capabilities (`audit.read`, `dispute.decide`, `dispute.read`, `incident.investigate`,
-  `incident.read`, `payment.refund`, `review.moderate`, `role.assign`, `user.suspend`,
-  `verification.review`). **3** admin callables still authorise on the flat `admin: true` claim — the
-  three reconciliation callables — so a support officer can still open a reconciliation case.
+- `requireCapability` exists and works, and it is now enforced at **20** call sites, for **11** of the
+  22 declared capabilities (`audit.read`, `audit.reconcile`, `dispute.decide`, `dispute.read`,
+  `incident.investigate`, `incident.read`, `payment.refund`, `review.moderate`, `role.assign`,
+  `user.suspend`, `verification.review`). **0** admin callables still authorise on the flat
+  `admin: true` claim: every administrative callable now names the capability it needs.
 - Three further callables — `getRefundStatus`, `readRefundStatus`, `getSosDispatchStatus` — took the
   admin claim as **one of several admitted parties**: the requester, the job owner or the reporter can
   each read their own record. Those are not admin surfaces, and an earlier count of "15 remaining"
@@ -94,10 +96,23 @@ all: it wrote `await checkAdminCaller(context);` and discarded the result, so an
 received platform SMS spend, the provider wallet's health and the delivery funnel. `checkAdminCaller`
 returns a refusal rather than throwing, and only this callable ignored the return value.
 
-The remaining 3 are still open and are still a
-per-callable judgement: mapping `getSafetyMetrics` to `incident.read` is a decision, not a rename, and
-guessing it would be how a support officer loses access to something they need at 3am. That work is
-listed in §3.
+REM-097 closed the last three, the reconciliation callables, and the exercise found a gap in the grant
+matrix itself: there was no capability meaning "may **write** audit evidence". `audit.read` could not be
+it — `read_only_auditor` holds that capability, and its definition in this very file is "can read audit
+evidence and do nothing else", so `audit.read` would have given the read-only auditor the power to sign
+off a broken audit chain. The alternatives were `role.assign` (reserved to `super_admin`, but named for a
+different act, which would have told a future reader that reconciling a broken chain is a role change) or
+leaving the three on the flat claim. Added `audit.reconcile` for the write, held by `super_admin` alone,
+which matches how consequential the act is: a reconciliation marker is the durable record that says a
+failed audit write was examined and resolved.
+
+**What is NOT closed by any of this**, and is why the row's evidence column still points at
+`adminRoles.ts` rather than at a deployment: no deployed administrator has been migrated onto scoped
+`adminRoles` claims. A token carrying `admin: true` and no role list resolves to `LEGACY_ADMIN_ROLES` —
+every capability — so the matrix's narrower grants only bind once claims are actually scoped. That is an
+operator rollout (create a `super_admin`, assign roles, revoke the blanket claim), not a code change, and
+it is listed in §3. Claiming the row is fully closed without it would repeat the original error in the
+opposite direction.
 
 These numbers are not prose. `scripts/check_capability_enforcement.mjs` measures the file, pins the
 callable-to-capability pairing, and refuses the build if the sets here and in the code disagree —
@@ -156,14 +171,22 @@ so none has been wired, and this row stays UNWIRED until one is.
 
 **Before:** one flat `isAdmin()` boolean. Any administrator could do anything.
 
-**Now:** 7 roles against 21 capabilities. An unknown role name grants **nothing** (a typo in a
+**Now:** 7 roles against 22 capabilities. An unknown role name grants **nothing** (a typo in a
 hand-edited admin document must not grant everything, and must not fail open). A revoked actor keeps no
 capability whatever roles it still lists. Reading a sensitive record
 (`kyc_document`, `private_message`, `dispute_evidence`, `payment_record`) needs both the capability
 **and** a purpose reference, and an administrator cannot read their own record through an
 administrative path.
 
-**Not true:** no callable consults the matrix yet, so today's enforcement is still the flat check.
+**Not true any more:** this paragraph used to end "no callable consults the matrix yet, so today's
+enforcement is still the flat check". As of REM-097 that sentence is false in the other direction:
+every administrative callable consults the matrix, **0** are on the flat claim, and the coverage is
+pinned by `scripts/check_capability_enforcement.mjs` rather than asserted here. What IS still true is
+that no deployed administrator has been migrated onto `adminRoles` claims — a token carrying
+`admin: true` and no role list resolves to `LEGACY_ADMIN_ROLES`, every capability, so the matrix's
+narrower grants take effect only for callers whose claims were actually scoped. That migration is an
+operator task, not a code change, and pretending otherwise would be the same mistake this table made
+when it called least privilege WIRED while 2 of 21 capabilities were enforced.
 
 ### 2.3 Enforcement and appeals — `enforcement.ts`
 

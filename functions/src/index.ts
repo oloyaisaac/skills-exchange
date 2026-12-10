@@ -3984,6 +3984,10 @@ function authorizeAdmin(context: functions.https.CallableContext): string {
  */
 export const openReconciliationCase = functions.runWith(callable()).https.onCall(async (data, context) => {
   const actor = authorizeAdmin(context);
+
+  // REM-097: `audit.reconcile`. Opening a case starts an investigation of a reconciliation gap; it
+  // names its own author (`openedBy`) and is part of the audit record rather than a read of it.
+  requireCapability(context, "audit.reconcile");
   if (!isFreshAuth(context.auth?.token?.auth_time, Date.now())) {
     throw new functions.https.HttpsError("failed-precondition", "Recent administrator authentication required.");
   }
@@ -4013,6 +4017,10 @@ export const openReconciliationCase = functions.runWith(callable()).https.onCall
 /** Record an asserted fingerprint only. It is not verified evidence or permission to settle. */
 export const recordReconciliationEvidenceFingerprint = functions.runWith(callable()).https.onCall(async (data, context) => {
   const actor = authorizeAdmin(context);
+
+  // REM-097: `audit.reconcile`, the same capability as the case it belongs to. An evidence fingerprint
+  // is what a reconciliation is later decided on, so writing one is writing the record.
+  requireCapability(context, "audit.reconcile");
   if (!isFreshAuth(context.auth?.token?.auth_time, Date.now())) {
     throw new functions.https.HttpsError("failed-precondition", "Recent administrator authentication required.");
   }
@@ -4115,6 +4123,9 @@ export const completeAuditReconciliation = functions.runWith(callable()).https.o
   // operator's uid, which is what the completion and its audit row are attributed to.
   const actor = authorizeAdmin(context);
 
+  // REM-097: `audit.reconcile`. This is the sign-off that says a gap in the audit chain was examined and
+  // resolved; the most consequential of the three, and the one most obviously not a read.
+  requireCapability(context, "audit.reconcile");
   const reconciliationId = typeof data?.reconciliationId === "string" ? data.reconciliationId.trim() : "";
   const resolutionNote = typeof data?.resolutionNote === "string" ? data.resolutionNote.trim() : "";
 
@@ -6056,7 +6067,8 @@ export const getReportsQueue = functions.runWith(callable()).https.onCall(async 
   // REM-096: `incident.read`. This is the safety desk's queue: reports with an SLA deadline, whose
   // `breachingSla` flag is what tells a desk it is falling behind. Same capability as the SOS queue
   // because it is the same desk -- `getSafetyMetrics` already counts these rows.
-  requireCapability(context, "incident.read");  const status = typeof data?.status === "string" ? data.status : "";
+  requireCapability(context, "incident.read");
+  const status = typeof data?.status === "string" ? data.status : "";
   let query = db.collection("reports").orderBy("createdAt", "desc");
   if (status) query = query.where("status", "==", status);
   const snapshot = await query.limit(50).get();
@@ -6081,7 +6093,8 @@ export const resolveReport = functions.runWith(callable()).https.onCall(async (d
   // REM-096: `incident.investigate`, matching `acknowledgeSos`. This is the decision on a filed safety
   // report -- forward-only, attributed, recorded by `decideTriage`. A capability that reads the queue
   // is not the one that closes a report on it.
-  requireCapability(context, "incident.investigate");  const reportId = typeof data?.reportId === "string" ? data.reportId.trim() : "";
+  requireCapability(context, "incident.investigate");
+  const reportId = typeof data?.reportId === "string" ? data.reportId.trim() : "";
   const status = String(data?.status ?? "").toUpperCase() as ReportStatus;
   if (!reportId) {
     throw new functions.https.HttpsError("invalid-argument", "A report id is required.");
@@ -6586,7 +6599,8 @@ export const decideReviewReport = functions.runWith(callable()).https.onCall(asy
 
   // REM-096: `review.moderate`. This changes a review's visibility AND the subject's reputation
   // aggregate, so it is moderation rather than support.
-  requireCapability(context, "review.moderate");  const reportId = typeof data?.reportId === "string" ? data.reportId.trim() : "";
+  requireCapability(context, "review.moderate");
+  const reportId = typeof data?.reportId === "string" ? data.reportId.trim() : "";
   const outcome = String(data?.outcome || "").trim() as ModerationOutcome;
   const rationale = String(data?.rationale || "");
   if (!reportId || !outcome) {

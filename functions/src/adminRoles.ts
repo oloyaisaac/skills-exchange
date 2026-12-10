@@ -61,6 +61,16 @@ export const ADMIN_CAPABILITIES = [
   "privacy.request.read",
   "retention.manage",
   "audit.read",
+  // REM-097: WRITING audit evidence, which `audit.read` does not and must not mean.
+  //
+  // Closing an audit reconciliation is not reading a trail — it appends a resolution to a marker that
+  // records a failed audit write, and that append becomes part of the audit record. Without a
+  // separate capability the only options were `audit.read` (which every role holds, including
+  // `read_only_auditor`, whose whole definition is "can read audit evidence and do nothing else") or
+  // `role.assign` (reserved to `super_admin`, but named for a different act). Both would have been
+  // wrong: the first hands a read-only auditor the power to sign off a broken chain, the second says a
+  // reconciliation is a role change.
+  "audit.reconcile",
   "role.assign",
 ] as const;
 
