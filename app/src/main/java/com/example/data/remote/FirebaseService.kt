@@ -2787,6 +2787,111 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * PHASE 4 / §11: propose the terms of a job, or amend an existing version.
+     *
+     * `terms` is passed through as the seventeen fields §11 requires; the SERVER validates them (whole
+     * UGX, ISO dates, no completion before start, every text field non-empty) and its refusal sentence
+     * is surfaced verbatim, because it names the field that is missing.
+     *
+     * `priorVersion` non-null is what makes this an amendment. The server refuses a stale one -- a
+     * caller who thinks version 3 is current when 4 exists -- rather than silently discarding the
+     * newer version, so the caller must pass the version it actually read.
+     */
+    suspend fun proposeJobAgreement(
+        jobId: String,
+        terms: Map<String, Any>,
+        priorVersion: Int? = null,
+        reason: String? = null,
+    ): AgreementProposalResult {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            // Through `payload()` rather than a hand-built map: the contract is what refuses a field
+            // the server does not know (a typo like `priorVerion` would otherwise be silently dropped
+            // by a callable that reads only what it recognises, and the caller would see version 1
+            // again with no error).
+            val result = functions
+                .getHttpsCallable("proposeJobAgreement")
+                .call(
+                    CallableContracts.payload(
+                        "proposeJobAgreement",
+                        "jobId" to jobId,
+                        "terms" to terms,
+                        "priorVersion" to priorVersion,
+                        "reason" to if (priorVersion != null) reason.orEmpty() else null
+                    )
+                )
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any> ?: emptyMap()
+            val ref = data["agreementRef"] as? String
+            val version = (data["version"] as? Number)?.toInt()
+            if (ref.isNullOrBlank() || version == null) {
+                AgreementProposalResult.Failed("The server did not return the agreement it recorded.")
+            } else {
+                AgreementProposalResult.Proposed(
+                    agreementRef = ref,
+                    version = version,
+                    totalUgx = (data["totalUgx"] as? Number)?.toLong() ?: 0L,
+                    amended = data["amended"] as? Boolean ?: false,
+                    outstandingRoles = (data["outstanding"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+                )
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "proposeJobAgreement failed: ${CrashSafeReporting.message(e)}")
+            AgreementProposalResult.Failed(callableRefusalMessage(e, "The terms could not be recorded. Nothing was saved."))
+        }
+    }
+
+    /**
+     * PHASE 4 / §11: accept one exact version of the agreement.
+     *
+     * The version is passed rather than implied: an acceptance belongs to the content hash it was
+     * given, so accepting "the current version" after an amendment landed would sign text the person
+     * never read. `binding` in the result is the only signal that the terms are now in force.
+     */
+    suspend fun acceptJobAgreement(jobId: String, version: Int): AgreementAcceptanceResult {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("acceptJobAgreement")
+                .call(CallableContracts.payload("acceptJobAgreement", "jobId" to jobId, "version" to version))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any> ?: emptyMap()
+            val ref = data["agreementRef"] as? String
+            val acceptedVersion = (data["version"] as? Number)?.toInt()
+            if (ref.isNullOrBlank() || acceptedVersion == null) {
+                AgreementAcceptanceResult.Failed("The server did not confirm the acceptance.")
+            } else {
+                AgreementAcceptanceResult.Accepted(
+                    agreementRef = ref,
+                    version = acceptedVersion,
+                    binding = data["binding"] as? Boolean ?: false,
+                )
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "acceptJobAgreement failed: ${CrashSafeReporting.message(e)}")
+            AgreementAcceptanceResult.Failed(callableRefusalMessage(e, "The acceptance could not be recorded."))
+        }
+    }
+
+    /**
+     * A callable's own refusal sentence, when it has one.
+     *
+     * `FirebaseFunctionsException.message` carries what the callable threw, and the agreement core
+     * writes its refusals for a person -- "the amended terms are identical to the current version;
+     * nothing to amend" tells somebody what to do, where "invalid argument" does not.
+     */
+    private fun callableRefusalMessage(e: Exception, fallback: String): String {
+        val detail = (e as? com.google.firebase.functions.FirebaseFunctionsException)?.message
+        return if (!detail.isNullOrBlank()) detail else fallback
+    }
+
+    /**
      * The server's own refusal sentence, when it has one.
      *
      * `FirebaseFunctionsException.message` carries what the callable threw. Showing it is the

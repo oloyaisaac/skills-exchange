@@ -3,6 +3,25 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // Helper functions
+    /**
+     * PHASE 4 / §11: is the caller one of the two named parties on this agreement?
+     *
+     * `parties` holds exactly two entries -- the client and the provider -- so the list is indexed
+     * rather than iterated: rules cannot `map` or loop, and an unguarded index on a missing entry
+     * fails closed (which is what we want, but yields an unhelpful denial).
+     *
+     * The write path is closed entirely. Every rule in `jobAgreement.ts` -- immutable versions,
+     * content-addressed hashes, an acceptance one party cannot forge for the other -- is unenforceable
+     * in rules while the document holds both parties' acceptances in one blob, so the collection is
+     * written by the Admin SDK only.
+     */
+    function isAgreementParty() {
+      return resource.data.parties.size() == 2 && (
+        resource.data.parties[0].uid == request.auth.uid ||
+        resource.data.parties[1].uid == request.auth.uid
+      );
+    }
+
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -66,7 +85,12 @@ service cloud.firestore {
                  // a client that could write it could ask to be refunded any figure it liked.
                  'refundOwedUgx', 'providerOwedUgx', 'refundAuthority', 'splitSettlementRequired',
                  'cancelledAt', 'cancelledByUid', 'cancelledByRole', 'cancellationCase',
-                 'cancellationPolicyVersion', 'cancellationReason']);
+                 'cancellationPolicyVersion', 'cancellationReason',
+                 // PHASE 4 / §11: the total both parties accepted. Written by `acceptJobAgreement`
+                 // when the last acceptance binds. This is the figure a dispute is argued against, so
+                 // a client that could write it could name any price and then dispute the difference
+                 // -- and the comment above is exactly the warning this entry is following.
+                 'agreedTotalUgx', 'agreementBindingVersion', 'agreementContentHash']);
     }
 
 
@@ -428,6 +452,21 @@ service cloud.firestore {
       allow create: if isAuthenticated() && request.resource.data.reportedBy == request.auth.uid;
       allow update: if isAdmin();
       allow delete: if isAdmin();
+    }
+
+    // PHASE 4 / §11: the digital job agreement.
+    //
+    // Written ONLY by the Admin SDK (`proposeJobAgreement` / `acceptJobAgreement`), because every
+    // rule in `jobAgreement.ts` -- immutable versions, content-addressed hashes, per-party acceptance
+    // that one party cannot forge for the other -- is unenforceable in rules while the document is a
+    // single blob holding both parties' acceptances. A client that could write this collection could
+    // accept on somebody else's behalf, which is the exact thing §11 forbids.
+    //
+    // Readable by the two parties (and admins): both of them are named in `parties`, and the whole
+    // point of an immutable agreement is that either can download what they signed.
+    match /agreements/{agreementRef} {
+      allow read: if isAuthenticated() && (isAdmin() || isAgreementParty());
+      allow write: if false;
     }
 
     // SEC-006: Rules for momo_transactions (read-only for users)

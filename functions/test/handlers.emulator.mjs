@@ -35,6 +35,8 @@ const {
   getRefundStatus,
   resolveDispute,
   fileDispute,
+  proposeJobAgreement,
+  acceptJobAgreement,
   // GAP-005: the three admin callables the compensation and reconciliation work lives in. They were
   // never imported here, so the emulator suite exercised `resolveDispute`'s suspension branch but not
   // its sibling paths -- `setWorkerActivationStatus` and `reviewWorkerApplication` were fake-only.
@@ -84,6 +86,8 @@ const callable = {
   refundStatus: ft.wrap(getRefundStatus),
   dispute: ft.wrap(resolveDispute),
   fileDispute: ft.wrap(fileDispute),
+  proposeJobAgreement: ft.wrap(proposeJobAgreement),
+  acceptJobAgreement: ft.wrap(acceptJobAgreement),
   // R11-P2-06: the safety callables are exercised through their real handlers too, so the path that
   // runs in production (auth context, Firestore reads and writes, the pure core) is what is tested.
   fileReport: ft.wrap(fileReport),
@@ -1147,6 +1151,163 @@ async function seedCompletedJob(overrides = {}) {
     ...overrides,
   });
 }
+
+// ============================================================================
+// PHASE 4 / §11: the digital job agreement. `jobAgreement.ts` had 21 passing tests and no caller, so
+// the price a worker agreed to lived only in the last write of the job document. After any change the
+// original figure was gone, and a dispute over "what did we agree" had no answer to appeal to.
+// ============================================================================
+
+const AGREEMENT_TERMS = {
+  description: "Replace the broken gate latch and rehang the gate.",
+  scopeOfWork: "Remove the old latch, fit a new one, rehang the gate so it closes squarely.",
+  servicePrice: 80000,
+  materialsCost: 45000,
+  additionalCharges: 0,
+  jobLocation: "Kira, off the Nsasa road",
+  expectedStartDate: "2026-12-01",
+  expectedCompletionDate: "2026-12-03",
+  paymentAgreement: "Released from escrow when the resident confirms the gate closes.",
+  cancellationPolicyRef: "cancellation-policy-v3",
+  clientResponsibilities: "Provide access to the compound on the agreed days.",
+  providerResponsibilities: "Supply the latch and fittings, and leave the site clean.",
+  completionRequirements: "The gate closes and latches without lifting.",
+  safetyConditions: "No work on the gate while children are in the compound.",
+  disputeProcessRef: "dispute-process-v2",
+};
+
+test("a party can propose terms, and the server computes the total", async () => {
+  await reset();
+  await seedDisputableJob();
+  const result = await callable.proposeJobAgreement(
+    { jobId: "job_d1", terms: AGREEMENT_TERMS },
+    { auth: { uid: "resident_1" } }
+  );
+  assert.equal(result.version, 1, "the first proposal is version 1");
+  assert.equal(result.amended, false);
+  assert.equal(result.totalUgx, 125000, "service + materials + extras, computed by the server");
+  assert.deepEqual(result.outstanding.sort(), ["client", "provider"], "neither has accepted yet");
+
+  const stored = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.equal(stored.versions.length, 1);
+  assert.equal(stored.versions[0].terms.jobRef, "job_d1", "the job ref comes from the job, not the form");
+  assert.equal(stored.parties.length, 2, "both parties are named, so either can read it");
+  assert.match(stored.versions[0].contentHash, /^[0-9a-f]{64}$/, "content-addressed");
+});
+
+test("a stranger cannot set the terms of somebody else's job", async () => {
+  await reset();
+  await seedDisputableJob();
+  await assert.rejects(
+    callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "stranger_1" } }),
+    (e) => { assert.equal(e.code, "permission-denied"); return true; }
+  );
+  assert.equal((await db.collection("agreements").get()).size, 0);
+});
+
+test("terms the §11 core refuses are refused here, with the core's own sentence", async () => {
+  await reset();
+  await seedDisputableJob();
+  // §11 lists seventeen items. A missing one is not an agreement, and the core says which.
+  const { safetyConditions, ...missingOne } = AGREEMENT_TERMS;
+  await assert.rejects(
+    callable.proposeJobAgreement({ jobId: "job_d1", terms: missingOne }, { auth: { uid: "resident_1" } }),
+    (e) => { assert.equal(e.code, "invalid-argument"); assert.match(e.message, /safetyConditions/); return true; }
+  );
+  // A price of zero, and a sub-shilling amount, are both refused: whole UGX only.
+  await assert.rejects(
+    callable.proposeJobAgreement({ jobId: "job_d1", terms: { ...AGREEMENT_TERMS, servicePrice: 0 } }, { auth: { uid: "resident_1" } }),
+    (e) => { assert.equal(e.code, "invalid-argument"); return true; }
+  );
+  await assert.rejects(
+    callable.proposeJobAgreement({ jobId: "job_d1", terms: { ...AGREEMENT_TERMS, materialsCost: 1000.5 } }, { auth: { uid: "resident_1" } }),
+    (e) => { assert.equal(e.code, "invalid-argument"); return true; }
+  );
+});
+
+test("the agreement binds only when BOTH parties accept the same version", async () => {
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+
+  const first = await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  assert.equal(first.binding, false, "one acceptance is a proposal, not an agreement");
+
+  const second = await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } });
+  assert.equal(second.binding, true, "both parties accepted this exact content");
+
+  const job = (await db.collection("jobs").doc("job_d1").get()).data();
+  assert.equal(job.agreedTotalUgx, 125000, "the binding total is written where a dispute can find it");
+  assert.equal(job.agreementBindingVersion, 1);
+});
+
+test("a party cannot accept on the other party's behalf", async () => {
+  // The §11 authorization rule: "prevent one party from changing the other party's accepted
+  // agreement". A stranger is refused outright; accepting twice as the same person is idempotent
+  // rather than a second acceptance.
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await assert.rejects(
+    callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "stranger_1" } }),
+    (e) => { assert.equal(e.code, "permission-denied"); return true; }
+  );
+  const a = await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  const b = await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  assert.equal(b.alreadyAccepted, true, "a retried tap is not a second acceptance");
+  assert.equal(a.binding, b.binding);
+  const stored = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.equal(stored.acceptances.length, 1, "one acceptance from one person");
+});
+
+test("an amendment supersedes, and a stale amendment is refused rather than silently losing", async () => {
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+
+  // The price changed, so §11 requires an amendment with a reason -- not an overwrite.
+  const amended = await callable.proposeJobAgreement(
+    { jobId: "job_d1", priorVersion: 1, reason: "Latch had to be a heavier gauge.", terms: { ...AGREEMENT_TERMS, materialsCost: 60000 } },
+    { auth: { uid: "resident_1" } }
+  );
+  assert.equal(amended.version, 2);
+  assert.equal(amended.amended, true);
+  assert.equal(amended.totalUgx, 140000);
+  assert.deepEqual(amended.outstanding.sort(), ["client", "provider"], "v1's acceptances do not carry to v2");
+
+  const stored = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.equal(stored.versions.length, 2, "the original version is still there, unchanged");
+  assert.equal(stored.versions[0].terms.materialsCost, 45000, "v1 still says what was agreed");
+  assert.equal(stored.versions[1].supersedes.version, 1);
+  assert.equal(stored.versions[1].reason, "Latch had to be a heavier gauge.");
+
+  // The stale-write race: an amendment claiming to be based on v1 when v2 exists would discard v2.
+  await assert.rejects(
+    callable.proposeJobAgreement(
+      { jobId: "job_d1", priorVersion: 1, reason: "another change", terms: { ...AGREEMENT_TERMS, materialsCost: 70000 } },
+      { auth: { uid: "worker_1" } }
+    ),
+    (e) => { assert.equal(e.code, "invalid-argument"); assert.match(e.message, /stale/i); return true; }
+  );
+});
+
+test("a second original is refused, and identical amendment terms are refused", async () => {
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await assert.rejects(
+    callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } }),
+    (e) => { assert.equal(e.code, "invalid-argument"); assert.match(e.message, /amend/i); return true; }
+  );
+  await assert.rejects(
+    callable.proposeJobAgreement(
+      { jobId: "job_d1", priorVersion: 1, reason: "no change at all", terms: AGREEMENT_TERMS },
+      { auth: { uid: "resident_1" } }
+    ),
+    (e) => { assert.equal(e.code, "invalid-argument"); assert.match(e.message, /identical/i); return true; }
+  );
+});
 
 // ============================================================================
 // REM-027: filing a dispute. `disputeWorkflow.ts` had 31 passing tests and no caller, so the only

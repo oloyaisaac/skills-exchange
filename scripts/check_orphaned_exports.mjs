@@ -268,7 +268,8 @@ function referencesIn(text, name) {
  *
  *   functions/src/cancellation.ts      the cancellation cost policy, cases A-G
  *   functions/src/disputeWorkflow.ts   the dispute lifecycle
- *   functions/src/jobAgreement.ts      the job agreement and amendment rules
+ *   functions/src/jobAgreement.ts      WIRED (PHASE 4 / §11) -- `proposeJobAgreement` and
+ *                                      `acceptJobAgreement`. Was the largest orphan: 21 tests, no caller.
  *
  * Each had a passing test file. None was imported by `index.ts` or by anything else, so no callable,
  * trigger or sweep reached them: the cancellation policy could not be used to cancel anything. That is
@@ -367,7 +368,6 @@ const KNOWN_UNWIRED_MODULES = [
   "commission.ts",
   "consentLedger.ts",
   "dataRights.ts",
-  "jobAgreement.ts",
   "locationPrivacy.ts",
   "reconciliation.ts",
   "workerDeductedQuote.ts",

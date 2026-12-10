@@ -14,6 +14,8 @@ import com.example.data.remote.GuarantorSubmissionOutcome
 import com.example.data.remote.IncidentSubmissionOutcome
 import com.example.data.remote.ReviewModerationOutcome
 import com.example.data.remote.ReviewReportOutcome
+import com.example.data.remote.AgreementAcceptanceResult
+import com.example.data.remote.AgreementProposalResult
 import com.example.data.remote.DisputeFiledResult
 import com.example.util.DisputeCategories
 import com.example.data.remote.MaterialAdvanceResult
@@ -2754,6 +2756,31 @@ class SkillsExchangeRepository(
      * back to the screen. Only a `Filed` result produces a Room row, and it carries the id and deadline
      * the server chose rather than ones this client invented.
      */
+    /**
+     * PHASE 4 / §11: propose the terms of a job, or amend the current version.
+     *
+     * Server-first, like [fileDispute]: nothing is written locally until the server has accepted the
+     * terms. The reason is the same and it is not obvious -- a locally-recorded agreement that the
+     * server refused would show two parties a price that does not exist, and the discrepancy would
+     * surface only when one of them tried to enforce it.
+     */
+    suspend fun proposeJobAgreement(
+        jobId: String,
+        terms: Map<String, Any>,
+        priorVersion: Int? = null,
+        reason: String? = null,
+    ): AgreementProposalResult = firebaseService.proposeJobAgreement(jobId, terms, priorVersion, reason)
+
+    /**
+     * PHASE 4 / §11: accept one exact version.
+     *
+     * Pass the version the person actually read. Accepting "the current version" would sign whichever
+     * text happened to be latest at the moment the tap landed, which after a concurrent amendment is
+     * text they have never seen.
+     */
+    suspend fun acceptJobAgreement(jobId: String, version: Int): AgreementAcceptanceResult =
+        firebaseService.acceptJobAgreement(jobId, version)
+
     suspend fun fileDispute(jobId: String, category: String, description: String, raisedBy: String, respondentUid: String): DisputeFiledResult {
         val outcome = firebaseService.fileDispute(jobId, DisputeCategories.toServer(category), description)
         if (outcome is DisputeFiledResult.Filed) {

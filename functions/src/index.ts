@@ -1,6 +1,17 @@
 import { reserveCollectionTransaction } from "./collectionReservation";
 import { reservePayoutTransaction } from "./payoutReservation";
 import { claimRefund, releaseRefundClaim, refundFailureId } from "./refundReservation";
+import {
+  createAgreement,
+  amendAgreement,
+  acceptAgreement,
+  agreementTotal,
+  isBinding,
+  outstandingAcceptances,
+  type AgreementParty,
+  type AgreementVersion,
+  type Acceptance,
+} from "./jobAgreement";
 import { validateNewReconciliationCase, validateEvidenceFingerprint } from "./reconciliationCase";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
 import { commitSuccessfulConfirmation } from "./confirmationSuccess";
@@ -4130,6 +4141,209 @@ export const reviewGuarantorSubmission = functions.runWith(callable()).https.onC
  * DISP-003: Resolve Dispute
  * Admin-only function to resolve disputes with optional refund.
  */
+/**
+ * PHASE 4 / §11: the digital job agreement — propose a version, or amend the current one.
+ *
+ * `jobAgreement.ts` modelled §11 completely (immutable versions, content-addressed by SHA-256,
+ * per-party acceptance, stale-amendment refusal) with 21 passing tests and **no caller**. There was no
+ * `agreements` collection, no rule for one, and no callable: the price a worker agreed to lived only
+ * in the latest write of `job.grandTotal`, so after any change the original figure was gone and a
+ * dispute over "what did we agree" had no answer. §11's rule — "if price or job scope changes, create
+ * an amendment. Do not silently overwrite the original agreement" — was enforced by nothing.
+ *
+ * One callable for both operations because they are the same decision with different preconditions,
+ * and because two callables would let an amendment be written by the path that does not check the
+ * version. `priorVersion` being present is what makes it an amendment.
+ *
+ * Who may propose: either party to the job, read from the document. What that does NOT mean: that the
+ * proposal binds. A version is in force only when BOTH parties have accepted that exact content hash,
+ * and `acceptJobAgreement` is the only writer of an acceptance.
+ */
+export const proposeJobAgreement = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in before proposing an agreement.");
+  }
+  const callerUid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  if (!jobId) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: jobId.");
+  }
+
+  const jobDoc = await db.collection("jobs").doc(jobId).get();
+  if (!jobDoc.exists) {
+    throw new functions.https.HttpsError("not-found", "Job not found.");
+  }
+  const job = jobDoc.data() as Record<string, unknown>;
+  const ownerUid = String(job.postedByUid ?? "").trim();
+  const workerUid = String(job.assignedProviderUid ?? job.workerId ?? "").trim();
+  const callerRole: "client" | "provider" | null =
+    callerUid === ownerUid ? "client" : workerUid && callerUid === workerUid ? "provider" : null;
+  if (!callerRole) {
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "Only the resident who posted this job or the worker assigned to it can set its terms."
+    );
+  }
+  if (!workerUid) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "A job needs an assigned worker before its terms can be agreed."
+    );
+  }
+
+  // Terms come from the caller's form. The CORE validates them; this only ensures the shape is an
+  // object so a missing field produces the core's sentence rather than a TypeError.
+  const rawTerms = data?.terms;
+  if (!rawTerms || typeof rawTerms !== "object") {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: terms.");
+  }
+  const terms = { ...(rawTerms as Record<string, unknown>), jobRef: jobId } as never;
+
+  const agreementRef = `AGREEMENT-${jobId}`;
+  const ref = db.collection("agreements").doc(agreementRef);
+  let parts: { versions: AgreementVersion[]; acceptances: Acceptance[] };
+  let stored: { parties?: unknown[] } | undefined;
+  try {
+    const snap = await ref.get();
+    const doc = snap.exists ? (snap.data() as Record<string, unknown>) : undefined;
+    parts = {
+      versions: (doc?.versions as AgreementVersion[]) ?? [],
+      acceptances: (doc?.acceptances as Acceptance[]) ?? [],
+    };
+    stored = doc as { parties?: unknown[] } | undefined;
+  } catch (e: any) {
+    throw new functions.https.HttpsError("internal", String(e?.message || e));
+  }
+  const parties: AgreementParty[] = parts.versions.length === 0
+    ? [{ uid: ownerUid, role: "client" }, { uid: workerUid, role: "provider" }]
+    : ((stored?.parties as AgreementParty[]) ?? []);
+
+  const now = Date.now();
+  let next: AgreementVersion;
+  let amended = false;
+  try {
+    if (typeof data?.priorVersion === "number") {
+      const prior = parts.versions.find((v) => v.version === data.priorVersion);
+      if (!prior) {
+        throw new Error(`version ${data.priorVersion} does not exist on this agreement`);
+      }
+      const latest = parts.versions[parts.versions.length - 1];
+      next = amendAgreement({
+        prior,
+        latest,
+        terms,
+        reason: typeof data?.reason === "string" ? data.reason : "",
+        createdBy: callerUid,
+        createdAt: now,
+      });
+      amended = true;
+    } else {
+      if (parts.versions.length > 0) {
+        throw new Error(
+          `this agreement already has version ${parts.versions[parts.versions.length - 1].version}; ` +
+            `amend it rather than creating a second original`
+        );
+      }
+      next = createAgreement({ agreementRef, terms, createdBy: callerUid, createdAt: now });
+    }
+  } catch (e: any) {
+    // The core writes its refusals for a person ("the amended terms are identical to the current
+    // version; nothing to amend"), so they are surfaced rather than replaced.
+    throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
+  }
+
+  // An amendment supersedes the previous version, so every acceptance of that version STOPS counting
+  // -- the parties agreed to different words. They are retained for the record, not removed: "who
+  // signed which text when" is the whole point of an immutable version.
+  await ref.set(
+    {
+      agreementRef,
+      jobId,
+      parties,
+      versions: [...parts.versions, next],
+      acceptances: parts.acceptances,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  return {
+    agreementRef,
+    version: next.version,
+    contentHash: next.contentHash,
+    amended,
+    totalUgx: agreementTotal(next.terms),
+    // Who still has to accept THIS version before it binds.
+    outstanding: outstandingAcceptances(next, parts.acceptances, parties).map((p) => p.role),
+  };
+});
+
+/**
+ * §11: record one party's acceptance of one exact version.
+ *
+ * `acceptAgreement` refuses an actor who is not a party, so a caller cannot accept on somebody else's
+ * behalf — the §11 authorization rule, expressed where it can be tested. The content hash is carried
+ * through so an acceptance of v1 can never bind v2.
+ */
+export const acceptJobAgreement = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in before accepting an agreement.");
+  }
+  const callerUid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  const versionNumber = typeof data?.version === "number" ? data.version : NaN;
+  if (!jobId || !Number.isFinite(versionNumber)) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameters: jobId, version.");
+  }
+
+  const ref = db.collection("agreements").doc(`AGREEMENT-${jobId}`);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new functions.https.HttpsError("not-found", "No agreement exists for this job.");
+  }
+  const doc = snap.data() as Record<string, unknown>;
+  const versions = (doc.versions as AgreementVersion[]) ?? [];
+  const acceptances = (doc.acceptances as Acceptance[]) ?? [];
+  const parties = (doc.parties as AgreementParty[]) ?? [];
+  const version = versions.find((v) => v.version === versionNumber);
+  if (!version) {
+    throw new functions.https.HttpsError("not-found", `Version ${versionNumber} does not exist.`);
+  }
+
+  let acceptance: Acceptance;
+  try {
+    // Already accepted? Treated as success rather than an error: a retried tap should not look like a
+    // failure to a person who has already accepted.
+    const existing = acceptances.find(
+      (a) => a.uid === callerUid && a.version === version.version && a.contentHash === version.contentHash
+    );
+    if (existing) {
+      return { agreementRef: version.agreementRef, version: version.version, binding: isBinding(version, acceptances, parties), alreadyAccepted: true };
+    }
+    acceptance = acceptAgreement({ version, parties, actorUid: callerUid, acceptedAt: Date.now() });
+  } catch (e: any) {
+    throw new functions.https.HttpsError("permission-denied", String(e?.message || e));
+  }
+
+  const nextAcceptances = [...acceptances, acceptance];
+  await ref.set({ acceptances: nextAcceptances, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+
+  const binding = isBinding(version, nextAcceptances, parties);
+  // A binding agreement is the price the job is actually for. Writing it here means the number a
+  // dispute is argued against is the number both parties accepted, not the last value somebody typed
+  // into the job document.
+  if (binding) {
+    await db.collection("jobs").doc(jobId).update({
+      agreedTotalUgx: agreementTotal(version.terms),
+      agreementBindingVersion: version.version,
+      agreementContentHash: version.contentHash,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
+  return { agreementRef: version.agreementRef, version: version.version, binding, alreadyAccepted: false };
+});
+
 /**
  * REM-027 (dispute filing): let a party to a job RAISE a dispute, through the tested policy core.
  *
