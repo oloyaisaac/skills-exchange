@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1452" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1455" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -464,6 +464,10 @@ jobs:
       - run: node scripts/check_query_limits.mjs --selftest
       - run: node scripts/check_query_limits.mjs
       - run: node scripts/check_consent_version.mjs
+      # A compliance table that claims a consent capability the code does not have. The
+      # "optional marketing consent" row said IMPLEMENTED and described an UNWIRED pure core; ROPA.md
+      # said the opposite and was right.
+      - run: node scripts/check_consent_claims.mjs
       - run: node scripts/check_no_pii_logs.mjs --selftest
       - run: node scripts/check_no_pii_logs.mjs
       - run: node scripts/check_backup_policy.mjs

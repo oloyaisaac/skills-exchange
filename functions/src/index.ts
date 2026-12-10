@@ -210,6 +210,7 @@ import {
 import type { WebhookRateRecord } from "./webhookAuth";
 import {
   buildConsentRecord,
+  consentSourceFor,
   buildDsarEnvelope,
   sanitiseGuarantorForExport,
   buildGuarantorConsentRecord,
@@ -8374,7 +8375,13 @@ export const recordConsent = functions.runWith(callable()).https.onCall(async (d
   }
   let record;
   try {
-    record = buildConsentRecord({ version: data?.version, grants: data?.grants }, Date.now());
+    // The provenance is what the server can evidence, not a platform name. `context.app` is the App Check
+    // verdict; absent it, the record says "unverified_client" rather than asserting "android".
+    record = buildConsentRecord(
+      { version: data?.version, grants: data?.grants },
+      Date.now(),
+      consentSourceFor(context)
+    );
   } catch (error) {
     throw new functions.https.HttpsError("invalid-argument", (error as Error).message);
   }
@@ -8416,7 +8423,10 @@ export const recordGuarantorConsent = functions.runWith(callable()).https.onCall
   try {
     record = buildGuarantorConsentRecord(
       { version: data?.version, guarantorCount: data?.guarantorCount, confirmed: data?.confirmed },
-      Date.now()
+      Date.now(),
+      // Same provenance rule as the worker's own receipt: the third party's consent claim is at least
+      // as sensitive, so it must not state a platform the server never verified either.
+      consentSourceFor(context)
     );
   } catch (error) {
     throw new functions.https.HttpsError("invalid-argument", (error as Error).message);

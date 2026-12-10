@@ -33,6 +33,27 @@ export const CONSENT_VERSION_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export type ConsentKey = typeof REQUIRED_CONSENT_KEYS[number];
 
+/**
+ * How the acceptance reached the server, as something the SERVER can actually evidence.
+ *
+ * These records carried `source: "android"` -- a provenance claim the server never checked. It happened
+ * to be true because the only client is the Android app, but true-by-accident is the wrong basis for a
+ * field in a legal receipt: the day a web or iOS client records consent, every one of those documents
+ * would state something false about how the person agreed, and nothing would fail.
+ *
+ * `app_check` is written when the request carried an App Check token, which is the only provenance claim
+ * the server can verify. `unverified_client` says what it is: an authenticated client we could not
+ * attest. Neither is a platform name, because the platform is not evidence we have.
+ */
+export const CONSENT_SOURCE_APP_CHECK = "app_check";
+export const CONSENT_SOURCE_UNVERIFIED = "unverified_client";
+export type ConsentSource = typeof CONSENT_SOURCE_APP_CHECK | typeof CONSENT_SOURCE_UNVERIFIED;
+
+/** The provenance to record, from the only signal the server can verify. */
+export function consentSourceFor(context: { app?: unknown } | null | undefined): ConsentSource {
+  return context && context.app ? CONSENT_SOURCE_APP_CHECK : CONSENT_SOURCE_UNVERIFIED;
+}
+
 export interface ConsentInput {
   version?: unknown;
   grants?: Record<string, unknown>;
@@ -42,10 +63,14 @@ export interface ConsentRecord {
   version: string;
   acceptedAt: number;
   grants: Record<ConsentKey, true>;
-  source: "android";
+  source: ConsentSource;
 }
 
-export function buildConsentRecord(input: ConsentInput | undefined, now: number): ConsentRecord {
+export function buildConsentRecord(
+  input: ConsentInput | undefined,
+  now: number,
+  source: ConsentSource = CONSENT_SOURCE_UNVERIFIED
+): ConsentRecord {
   const version = typeof input?.version === "string" ? input.version.trim() : "";
   if (!CONSENT_VERSION_PATTERN.test(version)) {
     throw new Error("a dated policy version is required");
@@ -61,7 +86,7 @@ export function buildConsentRecord(input: ConsentInput | undefined, now: number)
     version,
     acceptedAt: now,
     grants: { terms: true, privacy: true, dataProcessing: true },
-    source: "android",
+    source,
   };
 }
 
@@ -126,7 +151,7 @@ export interface GuarantorConsentRecord {
   confirmedByWorker: true;
   /** The worker was told this is a separate, revocable grant. */
   separateGrant: true;
-  source: "android";
+  source: ConsentSource;
 }
 
 /**
@@ -137,7 +162,8 @@ export interface GuarantorConsentRecord {
  */
 export function buildGuarantorConsentRecord(
   input: { version?: unknown; guarantorCount?: unknown; confirmed?: unknown } | undefined,
-  now: number
+  now: number,
+  source: ConsentSource = CONSENT_SOURCE_UNVERIFIED
 ): GuarantorConsentRecord {
   const version = typeof input?.version === "string" ? input.version.trim() : "";
   if (!CONSENT_VERSION_PATTERN.test(version)) {
@@ -159,7 +185,7 @@ export function buildGuarantorConsentRecord(
     guarantorCount: count,
     confirmedByWorker: true,
     separateGrant: true,
-    source: "android",
+    source,
   };
 }
 

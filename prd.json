@@ -8817,6 +8817,48 @@
       "review_report": "audit/REVIEWER_21.md",
       "notes": "audit/REVIEWER_21.md section 2.3 (F-21.1) warned whoever wired the admin SOS buttons that the mirror could not accept a cleared result, and named the fix as an explicit raisedByUid plus backfill. That framing addressed who may write the mirror; the defect fixed here is upstream of it -- the incident could not reach CLEARED at all, on either side, so no mirror write was ever attempted.",
       "verification_note": "evidence: Fixed on both sides. SERVER: planAdminSosTransition accepts ACKNOWLEDGED -> CLEARED with previousStatus ACKNOWLEDGED, refuses a second acknowledge with a new `already_acknowledged` reason, and a new pure refusalForSosTransition decides the error code once instead of the duplicated nested ternary whose fall-through reported every other reason as permission-denied -- so a lost race told a verified admin they lacked admin access. CLIENT: the DAO queue query keeps ACTIVE+ACKNOWLEDGED; resolve accepts either source state and carries acknowledgedAt over instead of zeroing it; acknowledge no longer writes its actor into clearedBy, the column for the other action; and both transitions now reach the server callable and mirror the new state. NOT RUN: the Kotlin. There is no JDK in this environment, so the Robolectric tests were written and reviewed but never executed -- they run in CI. A THIRD DEFECT surfaced by the new handler test: `getSafetyMetrics` read `acknowledgedAt` with `Number()`, which for a Firestore Timestamp returns seconds plus a fraction of a second (63932492022.14 for a millisecond value of 1796895222140), not milliseconds -- so `acknowledgedAt > raisedAt` was false for every incident acknowledged through the callable, and `sosUnacknowledged` on the safety dashboard could never move. Reachable rather than theoretical: `acknowledgeSos` wrote `new Date()`, and the app's own mirror writes `acknowledgedAt` as millis from Room. Reads now go through `millisOf` (number or `toMillis()`), and both callables write Date.now(). The handler test asserts `sosUnacknowledged` goes to 0 after an acknowledgement."
+    },
+    {
+      "id": "REM-075",
+      "phase": 19,
+      "title": "A consent receipt asserted a provenance the server never checked",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-041",
+        "REM-044"
+      ],
+      "description": "buildConsentRecord and buildGuarantorConsentRecord both hardcoded source: 'android'. The server never checked it; it happened to be true because the Android app is the only client. A legal receipt may not state a platform the server cannot evidence.",
+      "goal": "Consent receipts record provenance the server can verify, and a compliance table cannot claim a consent capability the code does not have",
+      "scope": {
+        "include": [
+          "functions/src/compliance.ts",
+          "functions/src/index.ts",
+          "docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md",
+          "scripts/check_consent_claims.mjs"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/compliance.ts",
+        "functions/src/index.ts",
+        "scripts/check_consent_claims.mjs"
+      ],
+      "acceptance_criteria": [
+        "An App Check verdict is recorded as app_check; its absence is recorded as unverified_client",
+        "No receipt asserts a platform name",
+        "The marketing-consent row states what the code does and a guard keeps it honest"
+      ],
+      "verification": "3 pure-core tests plus the guard's own regression check (it fails when the false claim is restored)",
+      "evidence_required": "Test output and the guard failing on the restored claim",
+      "source_finding": "REM-041 / ROPA cross-check",
+      "reviewer": "R09",
+      "review_report": "docs/privacy/ROPA.md",
+      "notes": "ROPA.md section 5 already said 'Consent for analytics or marketing. None is collected, so none is listed.' It was correct. The implementation-status table disagreed and the table is what a compliance reader opens first.",
+      "verification_note": "evidence: consentSourceFor() returns CONSENT_SOURCE_APP_CHECK only when context.app is present and unverified_client otherwise; both callables pass it; a test asserts neither receipt equals 'android'. The false marketing row is corrected and scripts/check_consent_claims.mjs is registered in CI (guard #109) -- verified in both directions by restoring the old row and watching it fail with rc=1, then reverting. This story is about the false claim, not about the feature: marketing consent itself remains absent by design, which is the safe default, and the corrected row is how the table now states that."
     }
   ],
   "current_story": "MSG-001",

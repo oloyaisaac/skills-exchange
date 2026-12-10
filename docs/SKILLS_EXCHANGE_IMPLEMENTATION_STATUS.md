@@ -263,7 +263,7 @@ custody. Not answerable from code.
 | Liability limitation / disclaimers | **DOCUMENTATION ONLY** | copy only |
 | Acceptance before collection | **IMPLEMENTED** | `recordConsent`; `index.ts:3215` rejects a superseded version |
 | Consent timestamp + version | **IMPLEMENTED AND ENFORCED** | `CONSENT_VERSION` compared server-side; `check_consent_version.mjs` |
-| Optional marketing consent | **IMPLEMENTED** | separate purpose; cannot block service |
+| Optional marketing consent | **NOT IMPLEMENTED** (corrected 2026-11-24) | This row said IMPLEMENTED with the evidence "separate purpose; cannot block service", which described `consentLedger.ts` -- a pure core that is UNWIRED. It was not what the app does: `buildConsentRecord` accepts `{version, grants}` with exactly three REQUIRED keys (terms, privacy, dataProcessing) and no optional purpose at all, `recordConsent` is the only consent writer, and `grep -rn marketing functions/src app/src/main` finds the word only in two comments about SMS. `ROPA.md` had it right ("None is collected, so none is listed"). Nothing is wrong with the product here -- not collecting marketing consent is the safe default -- but a compliance table may not claim a capability the code does not have, so the row now says so. `scripts/check_consent_claims.mjs` fails the build if it drifts back. |
 | Data access/export | **IMPLEMENTED** | `exportMyData` |
 | **Data correction** | **NOT IMPLEMENTED** | no callable to correct stored personal data |
 | Account deletion | **IMPLEMENTED** | `deleteMyAccount` + Storage purge |
