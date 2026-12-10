@@ -185,13 +185,23 @@ export function authorize(actor: AdminActor, capability: AdminCapability): Autho
  *
  * Returns the refusal reason so the caller can log a meaningful `DENIED` audit entry.
  */
-export type SensitiveRecord = "kyc_document" | "private_message" | "dispute_evidence" | "payment_record";
+export type SensitiveRecord =
+  | "kyc_document"
+  | "private_message"
+  | "dispute_evidence"
+  | "payment_record"
+  // A live emergency: precise GPS, the district and the people involved, at the moment someone pressed
+  // SOS. Added because the access ledger could only record "dispute_evidence" -- `recordSensitiveRead`
+  // hardcoded it -- so recording an SOS read would have written a false record type into a
+  // tamper-evident trail, which is worse than the missing record it replaced.
+  | "sos_incident";
 
 const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   kyc_document: "kyc.document.read",
   private_message: "message.read",
   dispute_evidence: "evidence.read",
   payment_record: "payment.read",
+  sos_incident: "incident.read",
 };
 
 export type EvidenceAccessResult =

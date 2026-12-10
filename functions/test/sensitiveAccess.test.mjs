@@ -25,6 +25,7 @@ const event = (over = {}) => ({
   subjectUid: "user-9",
   purposeRef: "DISPUTE-441",
   outcome: "GRANTED",
+  resultCount: 1,
   at: NOW,
   ...over,
 });
@@ -205,4 +206,68 @@ test("the same event hashes identically regardless of construction", () => {
   const a = hashEntry({ ...event({ denialReason: undefined }), seq: 1, prevHash: GENESIS_HASH });
   const b = hashEntry({ ...event(), seq: 1, prevHash: GENESIS_HASH });
   assert.equal(a, b);
+});
+
+test("the number of records disclosed is stored AND covered by the chain hash", () => {
+  // REM-081 found this: `AuditEvent` had no `resultCount` field while both queue callables passed it, so
+  // TypeScript's excess-property rules dropped it. The grant path looked right at every call site and
+  // the trail recorded nothing about scale -- "read 50 disputes" and "read 1" were the same entry.
+  const ledger = appendAudit([], event({ resultCount: 50 }));
+  assert.equal(ledger[0].resultCount, 50, "the count must be stored, not dropped by the type");
+
+  // Storing it is only half the property. A field inside a hash-chained entry that the hash does not
+  // cover can be rewritten without breaking the chain -- which defeats the point of the chain. `canonical`
+  // omitted this field, so two entries differing only in count hashed identically.
+  const one = hashEntry({ ...event({ resultCount: 1 }), seq: 1, prevHash: GENESIS_HASH });
+  const fifty = hashEntry({ ...event({ resultCount: 50 }), seq: 1, prevHash: GENESIS_HASH });
+  assert.notEqual(one, fifty, "the count must change the hash, or tampering with it is undetectable");
+
+  // And an altered count must be located by verifyChain at the entry that was changed.
+  const all = appendAudit(appendAudit([], event({ resultCount: 1 })), event({ resultCount: 50 }));
+  const tampered = all.map((entry, index) => (index === 0 ? { ...entry, resultCount: 99 } : entry));
+  const verdict = verifyChain(tampered);
+  assert.equal(verdict.ok, false);
+  assert.equal(verdict.ok === false && verdict.brokenAtSeq, 1);
+});
+
+test("readSensitive counts one record by default and reports what the caller states", () => {
+  const single = readSensitive({
+    actor: admin,
+    record: "dispute_evidence",
+    subjectUid: "user-9",
+    purposeRef: "DISPUTE-441",
+    ledger: [],
+    now: NOW,
+  });
+  assert.equal(single.ok, true);
+  assert.equal(single.entry.resultCount, 1, "one subject means one record unless the caller says otherwise");
+
+  // A safety officer, not a dispute investigator: `sos_incident` maps to `incident.read`, which the
+  // dispute role does not hold. Using `admin` here was denied -- correctly -- and that is worth keeping
+  // in the test, because it shows the capability matrix is doing its job rather than merely recording.
+  const safetyOfficer = { uid: "safety-1", roles: ["safety_officer"] };
+  assert.equal(
+    readSensitive({
+      actor: admin,
+      record: "sos_incident",
+      subjectUid: "",
+      purposeRef: "dispatch live SOS",
+      ledger: [],
+      now: NOW,
+    }).ok,
+    false,
+    "a dispute investigator has no incident.read"
+  );
+
+  const set = readSensitive({
+    actor: safetyOfficer,
+    record: "sos_incident",
+    subjectUid: "",
+    purposeRef: "dispatch live SOS",
+    ledger: [],
+    now: NOW,
+    resultCount: 12,
+  });
+  assert.equal(set.ok, true);
+  assert.equal(set.entry.resultCount, 12, "a queue states the real count rather than inheriting a 1");
 });

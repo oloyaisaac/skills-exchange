@@ -11,10 +11,10 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1371** | local + CI; the `npm test` suite pins 1457 including the 86 callables | yes |
-| Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **1371** | CI, same job; thresholds 90/80/90 | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1378** | local + CI; the `npm test` suite pins 1464 including the 86 callables | yes |
+| Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **1378** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (guarantor reuse, review queue, safety metrics) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **85** | local + CI; count pinned to 85 | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **206** | CI (`Backend handler tests`), count pinned to 206 in CI | yes |
+| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **207** | CI (`Backend handler tests`), count pinned to 207 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **150** (140 executed, 10 gated) | CI (`Firestore rules tests`), count pinned to 150 tests / 140 pass in CI | yes |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
@@ -31,7 +31,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Story status and coverage | `scripts/check_story_status.mjs`, `scripts/check_story_coverage.mjs` | part of the documentation job | 185 stories, one vocabulary, 27 areas | CI (`Documentation checks`) | yes |
 | Money representation | `scripts/check_money_representation.mjs` | part of the documentation job | newest exported Room schema | CI (`Documentation checks`) | yes |
 | Onboarding docs | `scripts/check_onboarding_docs.mjs` | part of the documentation job | 3 documents | CI | yes |
-| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 109 guards (88 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
+| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 110 guards (88 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
 | Instrumented (device) tests | `app/src/androidTest` | — | 1 template | nowhere | **no** — see §7 |
 
 The supply-chain count reads **238** from a clean `functions/` install (MIT 177, Apache-2.0 35,
@@ -50,10 +50,10 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (1457 = 1371 pure-core + 86 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (1464 = 1378 pure-core + 86 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
    (1314 pure-core tests only), and `npm run test:callables` (85, pinned) as its own gate.
-2. `functions-handlers`: the 206 handler tests on the Firestore emulator; the step asserts
+2. `functions-handlers`: the 207 handler tests on the Firestore emulator; the step asserts
    `# pass 150` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: 149 emulator tests (139 executed, 10 gated) asserted `# tests 149`, `# pass 139` and
    `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite
@@ -61,7 +61,7 @@ A gate is a command that fails the pull request. The following are blocking toda
    right about the pair.
 
    These figures were wrong here while the workflow was right: this paragraph said `# pass 98` for
-   handlers and 141/131 for rules, and `check_suite_counts` pins 206 and 150/140. Both sets were once
+   handlers and 141/131 for rules, and `check_suite_counts` pins 207 and 150/140. Both sets were once
    true, so nothing looked broken -- the document simply stopped tracking the workflow. The guard now
    reads the pins from `ci.yml`, which is why this paragraph and the workflow cannot drift again
    without a failure.

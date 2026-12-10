@@ -2122,7 +2122,57 @@ export const refundEscrow = functions.runWith(providerCallable()).https.onCall(
   // handler used to raise by hand.
   requireCapability(context, "payment.refund");
   const { jobId, amount, reason } = data || {};
-  return performEscrowRefund(jobId, Number(amount), String(reason || "Admin refund"), context.auth!.uid);
+  const result = await performEscrowRefund(
+    jobId,
+    Number(amount),
+    String(reason || "Admin refund"),
+    context.auth!.uid
+  );
+
+  // GAP-004: attribute the money movement. `performEscrowRefund` runs BEFORE this, because its claim
+  // (`refunds/{id}.create()`) is what stops a duplicate refund -- auditing first would let a duplicate
+  // request take the claim and then fail, and auditing on a pre-flight read would record a refund that
+  // the claim then refused.
+  //
+  // So this is the `resolveDispute` shape, not the `reviewWorkerApplication` shape: by the time the
+  // audit can fail, MTN may already hold the request. The refund is not rolled back and is not claimed
+  // to be. `refunds/{id}` still carries `actor`, `status` and `providerReferenceId`, so the movement
+  // remains attributable through the refund record; what the failure costs is the entry in the
+  // operator's trail. The call therefore FAILS -- loudly, saying the refund stands -- and records the
+  // failed attempt, rather than returning success with no audit row.
+  const before = { status: result.status };
+  try {
+    await recordAdminDecision({
+      action: "REFUND",
+      targetUid: String(jobId),
+      actor: context.auth?.uid,
+      reason: String(reason || "Admin refund"),
+      before,
+      after: { refundRef: result.refundRef, status: result.status, amount: Number(amount) },
+    });
+  } catch (error) {
+    await recordAuditReconciliation({
+      operation: "REFUND",
+      entityType: "refunds",
+      entityId: result.refundRef,
+      actor: context.auth?.uid,
+      targetUid: String(jobId),
+      before,
+      after: { refundRef: result.refundRef, status: result.status },
+      compensation: "not_required",
+      // The provider may already hold this refund request. Saying anything else here would be a
+      // comfortable lie in the one place an auditor looks first.
+      externalEffectPossible: true,
+      auditError: error,
+    });
+    throw new functions.https.HttpsError(
+      "internal",
+      "The refund was requested from the provider, but it could not be recorded. It stands -- verify " +
+        "it in the refunds queue before retrying, so the resident is not refunded twice.",
+      { code: "AUDIT_WRITE_FAILED", refundRef: result.refundRef }
+    );
+  }
+  return result;
 }));
 
 // =====================================================================================
@@ -3363,6 +3413,11 @@ export const onSosIncidentCreated = functions.runWith({
  */
 async function recordSensitiveRead(input: {
   actorUid: string;
+  // WHICH kind of record was disclosed. This was hardcoded to `"dispute_evidence"` when the disputes
+  // queue was the only caller. Reusing the helper without parameterising it would stamp a false record
+  // type into a hash-chained trail -- an auditor reading "dispute_evidence" for an alarm raised at
+  // gunpoint has been misled by the audit itself, which is worse than the silence it replaced.
+  recordType: import("./adminRoles.js").SensitiveRecord;
   outcome: "GRANTED" | "DENIED";
   purposeRef: string;
   denialReason?: string;
@@ -3384,7 +3439,7 @@ async function recordSensitiveRead(input: {
       const ledger = appendAudit(existing, {
         actorUid: input.actorUid,
         action: "READ_SENSITIVE_RECORD",
-        recordType: "dispute_evidence",
+        recordType: input.recordType,
         subjectUid: "", // the queue discloses a set, not one subject
         // The ledger refuses a blank purpose outright, which is right for a grant and impossible for a
         // denial -- the whole point of a refused read is that no purpose was given. `sensitiveAccess`
@@ -3393,6 +3448,7 @@ async function recordSensitiveRead(input: {
         purposeRef: input.purposeRef.trim() || "(none supplied)",
         outcome: input.outcome,
         ...(input.denialReason ? { denialReason: input.denialReason } : {}),
+        resultCount: input.resultCount,
         at: now,
       });
       const head = ledger[ledger.length - 1];
@@ -5137,6 +5193,7 @@ export const getDisputesQueue = functions.runWith(callable()).https.onCall(async
     // failed audit write must not turn a clear refusal into a confusing error -- but it is logged.
     await recordSensitiveRead({
       actorUid,
+      recordType: "dispute_evidence",
       outcome: "DENIED",
       denialReason: "NO_PURPOSE",
       purposeRef: "",
@@ -5165,6 +5222,7 @@ export const getDisputesQueue = functions.runWith(callable()).https.onCall(async
   // belongs in a trail.
   await recordSensitiveRead({
     actorUid,
+    recordType: "dispute_evidence",
     outcome: "GRANTED",
     purposeRef,
     resultCount: disputes.length,
@@ -6275,6 +6333,36 @@ export const getSosQueue = functions.runWith(callable()).https.onCall(async (dat
     );
   }
 
+  // PHASE 2: the SOS queue is a SENSITIVE READ and it is now recorded, for the same reason the dispute
+  // queue is.
+  //
+  // What this returned, to any holder of the `admin` claim, with no trail: every live emergency -- the
+  // precise GPS of a person who pressed SOS, the district, and the parties involved. `recordSensitiveRead`
+  // and its hash-chained ledger existed when this was written and were wired to the dispute queue only.
+  // The repository's own comment in the client says it plainly: "the SOS queue holds live emergency
+  // incidents with their locations".
+  //
+  // A location is one of the few things that cannot be reissued. A log of who looked at an emergency,
+  // and why, is the only control that survives the disclosure.
+  const purposeRef = typeof data?.purposeRef === "string" ? data.purposeRef.trim() : "";
+  const actorUid = context.auth?.uid ?? "";
+  if (purposeRef.length === 0) {
+    // A refusal is recorded too -- a pattern of refusals is what an insider-threat review looks for.
+    // Best-effort: a failed audit write must not turn a clear refusal into a confusing error.
+    await recordSensitiveRead({
+      actorUid,
+      recordType: "sos_incident",
+      outcome: "DENIED",
+      purposeRef,
+      denialReason: "purpose_required",
+      resultCount: 0,
+    });
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "A purpose reference is required to read the emergency queue."
+    );
+  }
+
   const { status } = data;
   let query = db.collection("sosIncidents").orderBy("raisedAt", "desc");
 
@@ -6287,6 +6375,17 @@ export const getSosQueue = functions.runWith(callable()).https.onCall(async (dat
     id: doc.id,
     ...doc.data()
   }));
+
+  // How much was disclosed, not just that a read happened: "the whole live queue" and "one incident"
+  // are different events to a reviewer, and the count is the only part of the content that belongs in
+  // a trail.
+  await recordSensitiveRead({
+    actorUid,
+    recordType: "sos_incident",
+    outcome: "GRANTED",
+    purposeRef,
+    resultCount: incidents.length,
+  });
 
   return { success: true, incidents };
 });
@@ -8813,7 +8912,7 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
     /** The administrative operation that could not be audited. */
     operation: string;
     /** The kind of entity the decision changed, and its id. */
-    entityType: "worker_kyc" | "providers" | "disputes" | "guarantor_submissions";
+    entityType: "worker_kyc" | "providers" | "disputes" | "guarantor_submissions" | "refunds";
     entityId: string;
     /** What the audit record would have said. */
     actor: string | undefined;

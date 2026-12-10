@@ -64,6 +64,7 @@ const {
   resolveReport,
   submitRating,
   getSosDispatchStatus,
+  getSosQueue,
   getSafetyMetrics,
   // REM-038: the two admin desk actions. Both were referenced by the app and by nothing in this
   // suite, so the transition table and the audit write had no handler-level coverage at all -- and
@@ -128,6 +129,7 @@ const callable = {
   resolveReport: ft.wrap(resolveReport),
   submitRating: ft.wrap(submitRating),
   sosDispatch: ft.wrap(getSosDispatchStatus),
+  sosQueue: ft.wrap(getSosQueue),
   safetyMetrics: ft.wrap(getSafetyMetrics),
   acknowledgeSos: ft.wrap(acknowledgeSos),
   resolveSosIncident: ft.wrap(resolveSosIncident),
@@ -310,6 +312,9 @@ const RESET_COLLECTIONS = [
   // GAP-004: written by the guarantor review tests now that the callable audits its decision.
   "guarantor_submissions",
   "admin_audit_reconciliation",
+  // `sosIncidents` is already cleared above; the access ledger is new with REM-081 and is NOT, so a
+  // read recorded by one test would appear in the next test's assertions about how much was disclosed.
+  "sensitive_access_ledger",
   // MATCH-003: availability state must not leak between tests, or a worker left available by one
   // test becomes dispatchable in the next.
   "providers",
@@ -2242,6 +2247,49 @@ test("a rejected guarantor review needs a reason, and records it", async () => {
   const line = (await db.collection("admin_audit").get()).docs[0].data();
   assert.equal(line.action, "KYC_REJECT");
   assert.match(line.reason, /did not match/);
+});
+
+test("reading the emergency queue needs a purpose, and leaves a read record when given one", async () => {
+  await reset();
+  await db.collection("sosIncidents").doc("inc_1").set({
+    jobId: "job_1",
+    status: "OPEN",
+    raisedAt: Date.now(),
+    latitude: 0.3476,
+    longitude: 32.5825,
+    district: "Kampala",
+  });
+
+  // A live emergency's precise GPS is one of the few things that cannot be reissued. "Just browsing"
+  // must leave a mark, so an absent purpose is refused -- and the REFUSAL is recorded, because a run of
+  // refusals is exactly what an insider-threat review looks for.
+  await assert.rejects(callable.sosQueue({}, ADMIN), (error) => {
+    assert.equal(error.code, "invalid-argument");
+    return true;
+  });
+  const denied = await db.collection("sensitive_access_ledger").get();
+  assert.equal(denied.size, 1, "the refusal is on the record");
+  const deniedEntries = denied.docs[0].get("entries");
+  assert.equal(deniedEntries.at(-1).outcome, "DENIED");
+  assert.equal(deniedEntries.at(-1).recordType, "sos_incident");
+  assert.equal(deniedEntries.at(-1).action, "READ_SENSITIVE_RECORD");
+
+  const result = await callable.sosQueue({ purposeRef: "dispatch live SOS" }, ADMIN);
+  assert.equal(result.success, true);
+  assert.equal(result.incidents.length, 1);
+  // The queue still returns what the operator console needs -- this adds a record, not a redaction.
+  assert.equal(result.incidents[0].latitude, 0.3476);
+
+  const granted = await db.collection("sensitive_access_ledger").get();
+  const entries = granted.docs[0].get("entries");
+  const last = entries.at(-1);
+  assert.equal(last.outcome, "GRANTED");
+  // The record type must name what was disclosed. Before this, `recordSensitiveRead` hardcoded
+  // "dispute_evidence", so an SOS read would have been filed as a dispute record -- a false entry in a
+  // tamper-evident trail, worse than the silence it replaced.
+  assert.equal(last.recordType, "sos_incident");
+  assert.equal(last.resultCount, 1, "the trail says how much was disclosed, not merely that a read happened");
+  assert.equal(last.purposeRef, "dispatch live SOS");
 });
 
 test("signing out deletes only this account's tokens, and only the stated device when given one", async () => {

@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1457" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1464" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -193,7 +193,7 @@ jobs:
           # The step only passes when exactly the handler tests ran and none failed: an exact count
           # makes a suite that silently runs nothing a failure rather than a green check.
           [ "$status" -eq 0 ] || exit "$status"
-          grep -qx "# pass 206" "$RUNNER_TEMP/handlers.log"
+          grep -qx "# pass 207" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
@@ -468,6 +468,10 @@ jobs:
       # "optional marketing consent" row said IMPLEMENTED and described an UNWIRED pure core; ROPA.md
       # said the opposite and was right.
       - run: node scripts/check_consent_claims.mjs
+      # REM-084: a handler test that calls `callable.x` where `x` was never added to the registry. The
+      # test file reads correctly, the count goes up by one, and the test throws on its first line on
+      # the emulator -- two CI cycles were spent on exactly that. The count check cannot see it.
+      - run: node scripts/check_handler_registration.mjs
       - run: node scripts/check_no_pii_logs.mjs --selftest
       - run: node scripts/check_no_pii_logs.mjs
       - run: node scripts/check_backup_policy.mjs

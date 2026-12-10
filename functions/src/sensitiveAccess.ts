@@ -42,6 +42,17 @@ export interface AuditEvent {
   outcome: AuditOutcome;
   /** Set only for DENIED entries. */
   denialReason?: string;
+  /**
+   * How many records the read disclosed. "Read 50 disputes" and "read 1" are different events to a
+   * reviewer, and the count is the only part of the content that belongs in a trail.
+   *
+   * This field was missing from the interface while both queue callables passed it, so it was DROPPED by
+   * TypeScript's object-literal typing -- not stored, not hashed, gone. The grant path looked correct at
+   * every call site and the trail recorded nothing about scale. Added, and folded into `canonical()`
+   * below: a value inside a hash-chained entry that the hash does not cover can be altered without
+   * breaking the chain, which is the exact property the chain exists to provide.
+   */
+  resultCount: number;
   at: number;
 }
 
@@ -73,6 +84,7 @@ function canonical(event: AuditEvent & { seq: number; prevHash: string }): strin
     event.purposeRef,
     event.outcome,
     event.denialReason ?? "",
+    event.resultCount,
     event.at,
   ].join("\u0000");
 }
@@ -156,6 +168,12 @@ export function readSensitive(input: {
   ledger: readonly AuditEntry[];
   now: number;
   action?: Extract<AuditAction, "READ_SENSITIVE_RECORD" | "EXPORT_RECORD">;
+  /**
+   * How many records this read disclosed. Defaults to 1 because `readSensitive` takes a single
+   * `subjectUid`: the common case here is one person's record, and a caller reading a set (an export, a
+   * queue) states the real number instead of inheriting a 1 that would misdescribe it.
+   */
+  resultCount?: number;
 }): SensitiveReadResult {
   const decision = canAccessEvidence(input.actor, input.record, input.subjectUid, input.purposeRef);
   const base = {
@@ -164,6 +182,7 @@ export function readSensitive(input: {
     recordType: input.record,
     subjectUid: input.subjectUid,
     purposeRef: input.purposeRef?.trim() || "(none supplied)",
+    resultCount: input.resultCount ?? 1,
     at: input.now,
   } as const;
 

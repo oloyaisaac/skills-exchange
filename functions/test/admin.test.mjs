@@ -97,3 +97,26 @@ test("a reason is bounded so a runaway client cannot write an unbounded field", 
   );
   assert.ok(record.reason.length <= 500, `reason was ${record.reason.length} chars`);
 });
+
+test("REFUND is a recordable action, and the audit cannot invent a claim for it", () => {
+  // GAP-004: refundEscrow moved money out of escrow and could not record it, because the action
+  // vocabulary had KYC, activation, disputes and reconciliation -- everything except the one operation
+  // that decrements a balance.
+  const record = buildAdminAuditRecord(
+    { action: "REFUND", targetUid: "uid_123456", actor: "ops@example.com", reason: "duplicate charge" },
+    42
+  );
+  assert.equal(record.action, "REFUND");
+  assert.equal(record.reason, "duplicate charge");
+  // Only GRANT/REVOKE carry a claim. A refund that quietly asserted `{ admin: true }` would turn an
+  // audit record into a privilege statement.
+  assert.equal(record.claims, undefined);
+});
+
+test("an action outside the vocabulary is refused rather than recorded", () => {
+  assert.throws(
+    () => buildAdminAuditRecord({ action: "REFUND_MONEY_FAST", targetUid: "uid_123456", actor: "ops" }, 42),
+    /action must be one of/,
+    "a typo in an action name must fail loudly, not write an unfindable audit row"
+  );
+});

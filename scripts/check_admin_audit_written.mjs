@@ -18,12 +18,31 @@
  * The classification below is explicit per callable. A new admin callable that is not listed fails
  * the build, which forces the author to decide whether it mutates.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const INDEX = "functions/src/index.ts";
+
+/**
+ * Every source module, for helpers that live outside `index.ts`.
+ *
+ * `resolveReport` imports `decideTriage` from `reports.ts`, so a guard that only ever looked inside
+ * `index.ts` could not see the function that stores the operator -- and would have reported a correctly
+ * attributed callable as unattributed. Following the delegation is the difference between "this callable
+ * names its author" and "this callable calls something that does".
+ */
+function allSourceText() {
+  const dir = join(root, "functions", "src");
+  const walk = (current) =>
+    readdirSync(current, { withFileTypes: true }).flatMap((entry) => {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) return walk(full);
+      return entry.name.endsWith(".ts") ? [readFileSync(full, "utf8")] : [];
+    });
+  return walk(dir).join("\n");
+}
 
 /** Admin-gated callables that CHANGE something, and so must leave an audit record. */
 const MUST_AUDIT = [
@@ -35,14 +54,62 @@ const MUST_AUDIT = [
     // attributes it, and rolls the decision back (recording the failed attempt) if the audit cannot be
     // written -- the same order and compensation as `reviewWorkerApplication`.
     "reviewGuarantorSubmission",
+    // GAP-004, and the last one that moves money. `refundEscrow` was invisible to this guard entirely:
+    // it gates with `requireCapability(context, "payment.refund")`, a spelling the guard did not know,
+    // so a callable that refunds escrow through MTN was outside every category here. It now records a
+    // REFUND decision after the provider request is claimed and issued -- audited second on purpose,
+    // because the claim is what stops a duplicate refund, and it rethrows AUDIT_WRITE_FAILED saying the
+    // refund stands if the record cannot be written.
+    "refundEscrow",
     // GAP-005: writes admin_audit and admin_audit_reconciliation, so it must be attributed like any
     // other administrative decision. It audits FIRST and only then closes the marker.
     "completeAuditReconciliation",
     // REVIEW-MOD: deciding a review report hides or restores a review and recomputes the worker's
     // public aggregate. It records a REVIEW_MODERATION decision before it writes.
     "decideReviewReport",
-    // GAP-004 territory, NOT fixed here: these two mutate without audit records. Listed so the gap
-    // is explicit and visible rather than hidden by a guard that could not see them.
+];
+
+/**
+ * Callables that write their audit through a dedicated helper instead of `recordAdminDecision`.
+ *
+ * The check is indirect but not decorative: for each name, the helper it calls must itself write
+ * `admin_audit`. Without this the category would be the old blind spot wearing a new label.
+ */
+const DEDICATED_AUDIT_WRITER = {
+  acknowledgeSos: "writeSosAudit",
+  resolveSosIncident: "writeSosAudit",
+};
+
+/**
+ * Admin-gated callables whose ONLY write is a NEW record that names its own author.
+ *
+ * This is not an exemption list; it is a claim the guard verifies. `openReconciliationCase` creates a
+ * `reconciliation_cases` document with `openedBy: actor`, and
+ * `recordReconciliationEvidenceFingerprint` creates `evidence_fingerprints/{id}` with
+ * `recordedBy: actor`. The record *is* the attribution: there is no prior state to overwrite, nothing
+ * is destroyed, and asking "who did this" is answered by reading the document itself.
+ *
+ * That is a genuinely different thing from the GAP-004 backlog -- a decision that CHANGES someone
+ * else's state and would otherwise leave no trace anywhere. Keeping the two apart is the point: the
+ * backlog below must shrink, while this category is closed by construction.
+ *
+ * A name here must write `<field>: actor` from the uid `authorizeAdmin` returned, or the build fails.
+ * Being on this list is not a way to be unclassified without being checked.
+ */
+const SELF_ATTRIBUTED = [
+  "openReconciliationCase",
+  "recordReconciliationEvidenceFingerprint",
+  // GAP-004's last entry. `resolveReport` writes a triage decision back onto the report it read, and the
+  // operator is stored IN that report as `triagedBy` (reports.ts) -- `decideTriage` refuses a decision
+  // with no `adminUid`, so an unattributed triage cannot be constructed at all. What it lacked was not
+  // attribution but a durable one: the only copy of the operator's uid outside the report was a
+  // `console.info` line. That line is not a record.
+  //
+  // It belongs in this category rather than MUST_AUDIT because the decision IS the record: unlike
+  // `reviewWorkerApplication`, which mutates a status field that says nothing about who set it, the
+  // triage write carries its own author by construction. The check below requires `authorizeAdmin`, so
+  // a future edit that takes the operator from the payload fails here.
+  "resolveReport",
 ];
 
 /**
@@ -52,9 +119,10 @@ const MUST_AUDIT = [
  * a statement that the gap exists, not that it is acceptable. GAP-005 does not fix them.
  */
 const KNOWN_UNAUDITED = [
-  "resolveReport",
+  // A scheduled sweep that anonymises and deletes expired records. It is not a decision about a person
+  // and has no operator to name -- the "actor" is the schedule. Kept here rather than in READ_ONLY
+  // because it does write, and rather than in SELF_ATTRIBUTED because there is no self to attribute.
   "applyRetentionPolicy",
-  "recordReconciliationEvidenceFingerprint",
 ];
 
 /**
@@ -73,6 +141,12 @@ const KNOWN_UNAUDITED = [
  */
 const MUST_AUDIT_READ = [
   "getDisputesQueue",
+  // The same argument, and it was missed for the same reason: this returns live emergencies with the
+  // precise GPS of people who pressed SOS. A location cannot be reissued, and the ledger could not even
+  // name it -- `recordSensitiveRead` hardcoded `recordType: "dispute_evidence"`, so recording this read
+  // without parameterising that field would have written a false record type into a tamper-evident
+  // trail. `sos_incident` is now a `SensitiveRecord`, mapped to `incident.read`.
+  "getSosQueue",
 ];
 
 /** Admin-gated callables that only READ, and disclose nothing private. Listed so the set is closed. */
@@ -86,6 +160,15 @@ const READ_ONLY = [
     "getGuarantorSubmission",
     "getReportsQueue",
     "getSafetyMetrics",
+  // Found by widening the gate detection to `checkAdminCaller` and `hasAdminClaim`. All read; none
+  // returns bulk personal records, so they are classified rather than escalated to MUST_AUDIT_READ.
+  // `getRefundStatus` and `readRefundStatus` disclose one refund's state by id; `getSmsMessagingOverview`
+  // returns aggregate messaging counters. A reviewer who disagrees with that judgement can move either
+  // to MUST_AUDIT_READ and the guard will start requiring a read record -- which is the point of forcing
+  // the decision into the open.
+  "getRefundStatus",
+  "readRefundStatus",
+  "getSmsMessagingOverview",
 ];
 
 const errors = [];
@@ -149,24 +232,163 @@ function callableBody(source, name) {
   return source.slice(start, i);
 }
 
+/**
+ * The balanced `{...}` body of a plain module function (`function writeSosAudit(...) { ... }`).
+ *
+ * `callableBody` locates the `onCall` handler shapes only, so reusing it for a helper returns null and
+ * the DEDICATED_AUDIT_WRITER check would fail on a helper that is perfectly correct. Kept separate
+ * rather than generalising `callableBody`, because that function's narrowness is what makes the
+ * callable checks precise.
+ */
+function helperBody(source, name) {
+  const decl = new RegExp(`\\bfunction\\s+${name}\\s*\\(`);
+  const found = decl.exec(source);
+  if (!found) return null;
+
+  // Skip the PARAMETER LIST first by balancing parentheses, then take the first `{` after it.
+  //
+  // Two earlier versions of this were wrong in opposite directions, and both failures were silent:
+  //   (1) taking the first `{` after the name lands inside the parameter TYPE LITERAL for
+  //       `function f(input: { ... })` -- the body was then read as the literal, so `writeSosAudit` was
+  //       reported as not writing `admin_audit` when it does;
+  //   (2) walking braces from there to balance zero worked only when a type literal existed. For
+  //       `decideTriage(command: TriageCommand)` there is no brace in the parameter list, so the scan
+  //       ran to the END of the function and then returned the NEXT function's body as its own.
+  // Balancing parentheses has neither problem: `{` inside a parameter list is always inside parens.
+  // `found[0]` ENDS with the declaration's `(`, so the depth starts at 1 and the scan begins inside the
+  // parameter list. Starting at 0 made the first `)` in the body close a paren that was never opened,
+  // and the search then resumed from inside the function -- which is how `decideTriage`'s body was read
+  // as a nested `if` block. Third version of this function, third silent-misparse failure mode; each one
+  // was caught by asserting on a real helper rather than by reading the code.
+  let parenDepth = 1;
+  let i = found.index + found[0].length;
+  for (; i < source.length; i += 1) {
+    if (source[i] === "(") parenDepth += 1;
+    else if (source[i] === ")") {
+      parenDepth -= 1;
+      if (parenDepth === 0) {
+        i += 1;
+        break;
+      }
+    }
+  }
+
+  const bodyOpen = source.indexOf("{", i);
+  if (bodyOpen === -1) return null;
+  let depth = 0;
+  for (i = bodyOpen; i < source.length; i += 1) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(bodyOpen, i + 1);
+    }
+  }
+  return null;
+}
+
+// `[\s\S]*?` is non-greedy but UNBOUNDED: it walks past a scheduled function to the next
+// `https.onCall(` and attributes that callable's body to the trigger. `reconcilePayments`, a pubsub
+// stub returning `null`, was classified against `refundEscrow`'s body this way -- the guard reported
+// it as admin-gated while reading a different function entirely. Bounding the span at the next
+// `export const` keeps each match inside one declaration.
+//
 // Every admin-gated callable in the file must be classified.
 const gated = new Set();
-for (const match of index.matchAll(/export const (\w+)\s*=[\s\S]*?https\.onCall\(/g)) {
+for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\s\S])*?https\.onCall\(/g)) {
   const start = match.index;
   const body = callableBody(index, match[1]);
     // `authorizeAdmin(context)` is the same gate expressed as a helper that also returns the
     // operator's uid; it throws for a non-admin. Recognising only the `isAdmin(context)` spelling
     // left every callable that used the helper invisible to this guard.
-    if (body && /\b(isAdmin|authorizeAdmin)\s*\(\s*context\s*\)/.test(body)) gated.add(match[1]);
+    // `requireCapability(context, "payment.refund")` is the same gate in its most privileged form --
+    // it resolves to `authorizeAdmin` internally -- and it was the one spelling this guard could not
+    // see. `refundEscrow` moves money out of escrow, is admin-gated, and sat outside every category
+    // here because it never said `isAdmin(context)`. A guard that recognises three of four spellings of
+    // "administrator only" reports a smaller audited set than exists, and the callable it cannot see is
+    // not randomly distributed: it is the one someone bothered to gate with an explicit capability.
+    if (
+      body &&
+      /\b(isAdmin|authorizeAdmin)\s*\(\s*context\s*\)/.test(body)
+    ) gated.add(match[1]);
+    if (body && /\brequireCapability\s*\(\s*context\s*,/.test(body)) gated.add(match[1]);
+    // The remaining two spellings. `checkAdminCaller(context)` returns the operator's uid or a refusal;
+    // `hasAdminClaim(context.auth?.token)` is the raw claim test. `acknowledgeSos` and `resolveSosIncident`
+    // gate with the first, and `getRefundStatus` with the second. Every one of these four spellings means
+    // "administrator only", and a guard that knows some of them reports a set that LOOKS complete.
+    if (body && /\bcheckAdminCaller\s*\(/.test(body)) gated.add(match[1]);
+    if (body && /\bhasAdminClaim\s*\(\s*context\s*\.?\s*auth/.test(body)) gated.add(match[1]);
   void start;
 }
 
 for (const name of gated) {
-  if (!MUST_AUDIT.includes(name) && !MUST_AUDIT_READ.includes(name) && !READ_ONLY.includes(name) && !KNOWN_UNAUDITED.includes(name)) {
+  if (!MUST_AUDIT.includes(name) && !MUST_AUDIT_READ.includes(name) && !READ_ONLY.includes(name) && !KNOWN_UNAUDITED.includes(name) && !SELF_ATTRIBUTED.includes(name) && !(name in DEDICATED_AUDIT_WRITER)) {
     errors.push(
       `${name} is admin-gated but unclassified. Add it to MUST_AUDIT (if it changes anything) or ` +
         `READ_ONLY, or MUST_AUDIT_READ (if it discloses private data), so its attribution is a decision ` +
         `rather than an omission.`
+    );
+  }
+}
+
+// A self-attributed callable must actually attribute itself, or the category is a hiding place.
+for (const name of SELF_ATTRIBUTED) {
+  const body = callableBody(index, name);
+  if (!body) {
+    errors.push(`could not locate \`${name}\` -- the SELF_ATTRIBUTED claim would pass vacuously`);
+    continue;
+  }
+  // The author must come from the authorized uid, not from the request payload.
+  const takesActorFromAuth = /\b(?:const|let)\s+\w+\s*=\s*\bauthorizeAdmin\s*\(\s*context\s*\)/.test(body);
+  // The record field that names the author. Inline (`openedBy: actor`) or, when the write is built by a
+  // helper, the field name at least has to appear here -- `resolveReport` passes `adminUid` into
+  // `decideTriage`, which refuses a decision with no operator and stores `triagedBy`.
+  const writesActor = /:\s*(?:\w*[Aa]ctor\w*|[Oo]penedBy|[Rr]ecordedBy|[Tt]riagedBy)\b/.test(body) ||
+    /\b(?:openedBy|recordedBy|triagedBy|\w*[Aa]ctor)\b\s*:/.test(body);
+  // ...and if it delegates the write, the helper must refuse an empty actor, so an unattributed record
+  // cannot be constructed by a caller that forgets to pass one.
+  const delegatesAttribution = (() => {
+    const called = [...body.matchAll(/\b(decideTriage|build\w*Record)\s*\(/g)].map((m) => m[1]);
+    if (called.length === 0) return writesActor;
+    const sources = allSourceText();
+    for (const helper of new Set(called)) {
+      const writer = helperBody(index, helper) ?? helperBody(sources, helper);
+      if (!writer) continue;
+      // Any truthiness guard on an actor-shaped variable: `!adminUid`, `!actor`, `!actorUid`. The first
+      // version only matched names ending in `Actor`, so `decideTriage`'s `if (!adminUid) throw` -- the
+      // very guard that makes an unattributed triage unconstructible -- was not recognised.
+      const refusesEmptyActor = /if\s*\(\s*!\s*(?:\w*[Aa]ctor\w*|\w*[Uu]id)\s*\)\s*(?:\{\s*)?throw/.test(writer);
+      const storesActor = /\b(?:openedBy|recordedBy|triagedBy|\w*[Aa]ctor\w*)\s*:/.test(writer);
+      if (refusesEmptyActor && storesActor) return true;
+    }
+    return writesActor;
+  })();
+  if (!takesActorFromAuth || !delegatesAttribution) {
+    errors.push(
+      `\`${name}\` is in SELF_ATTRIBUTED but does not write its own author. Take the uid from ` +
+        `\`authorizeAdmin(context)\` and store it on the record, or move it to MUST_AUDIT.`
+    );
+  }
+}
+
+// A dedicated audit writer must actually reach `admin_audit`.
+for (const [name, helper] of Object.entries(DEDICATED_AUDIT_WRITER)) {
+  const body = callableBody(index, name);
+  if (!body) {
+    errors.push(`could not locate \`${name}\` -- its DEDICATED_AUDIT_WRITER claim would pass vacuously`);
+    continue;
+  }
+  if (!new RegExp(`\\b${helper}\\s*\\(`).test(body)) {
+    errors.push(`\`${name}\` was expected to audit through \`${helper}(...)\`, and does not call it.`);
+    continue;
+  }
+  const writer = helperBody(index, helper);
+  // The helper may stage the write through `db.collection("admin_audit")` or `admin_audit` passed as a
+  // constant; accept either, but require the collection name to appear inside the helper itself.
+  const writesAudit = writer ? /admin_audit/.test(writer) : false;
+  if (!writesAudit) {
+    errors.push(
+      `\`${name}\` audits through \`${helper}\`, but that helper does not write \`admin_audit\`. ` +
+        `The record this category promises does not exist.`
     );
   }
 }
@@ -258,7 +480,7 @@ for (const name of MUST_AUDIT) {
 // `setWorkerActivationStatus`. The audit described the dispute and named `reportedBy` (the person who
 // filed), so the suspended worker appeared nowhere. Any caller that writes the activation flag must
 // leave a WORKER_SUSPEND/WORKER_ACTIVATE record of its own.
-for (const match of index.matchAll(/export const (\w+)\s*=[\s\S]*?https\.onCall\(/g)) {
+for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\s\S])*?https\.onCall\(/g)) {
   const name = match[1];
   if (name === "setWorkerActivationStatus") continue; // the owner of the flag; checked above
   const body = callableBody(index, name);
@@ -307,6 +529,23 @@ for (const match of index.matchAll(/export const (\w+)\s*=[\s\S]*?https\.onCall\
       }
     }
   }
+
+// The gated total is pinned, because a DETECTION regression is silent.
+//
+// Every check above tests a callable the guard managed to find. If a gate spelling stops being
+// recognised, nothing fails -- the set simply gets smaller, and a guard reporting "all clean" over a
+// set that no longer contains the thing it was built to watch is worse than no guard. Reproduced while
+// adding `checkAdminCaller`: dropping that one line took the total from 22 to 19 and the guard still
+// printed OK. A pinned number forces a re-read whenever the detected set changes, in either direction.
+const EXPECTED_GATED_TOTAL = 22;
+if (gated.size !== EXPECTED_GATED_TOTAL) {
+  errors.push(
+    `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +
+      `If a callable was added or removed on purpose, re-pin this number after checking each one is ` +
+      `classified. If nothing was added, a gate spelling is no longer being recognised -- which is how ` +
+      `\`refundEscrow\` stayed outside every category.`
+  );
+}
 
 if (errors.length) {
   for (const error of errors) console.error(`  \u2716 ${error}`);

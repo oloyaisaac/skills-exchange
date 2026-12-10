@@ -38,6 +38,12 @@ export type AdminAuditAction =
   | "DISPUTE_RESOLVE"
   // GAP-005: closing out a reconciliation record whose original decision could not be audited.
   | "RECONCILIATION_COMPLETE"
+  // GAP-004: money leaving escrow. `refundEscrow` was the last unaudited admin mutation that moves
+  // value, and it had no action it could record -- the vocabulary had KYC, activation, disputes and
+  // reconciliation, but nothing for a refund. `refunds/{id}` does carry an `actor` field, so the money
+  // movement was attributable, but it was absent from the operator's `admin_audit` trail: you could not
+  // ask "what did this administrator do" and get an answer that included the refunds they issued.
+  | "REFUND"
   // REVIEW-MOD: hiding or restoring a review changes a worker's public aggregate, which is the number
   // a resident uses to decide whether to hire them.
   | "REVIEW_MODERATION";
@@ -89,6 +95,7 @@ export const ADMIN_AUDIT_ACTIONS: readonly AdminAuditAction[] = [
   "DISPUTE_RESOLVE",
   "RECONCILIATION_COMPLETE",
   "REVIEW_MODERATION",
+  "REFUND",
 ] as const;
 
 export function buildAdminAuditRecord(input: AdminAuditInput, now: number): AdminAuditRecord {

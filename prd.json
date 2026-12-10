@@ -8941,6 +8941,286 @@
       "review_report": "scripts/check_admin_audit_written.mjs",
       "notes": "Unlike resolveDispute, nothing external is committed when the audit fails, so the decision can genuinely be taken back rather than merely reported as standing.",
       "verification_note": "evidence: KNOWN_UNAUDITED lost reviewGuarantorSubmission and MUST_AUDIT gained it (6 mutating audited, was 5). B4 was proven by replacing the rollback with a no-op: not ok 7 - B4 'the decision must not stand without its audit row', then restoring to 24/24. Guard proven by renaming the call: 'reviewGuarantorSubmission does not call recordAdminDecision(...)'."
+    },
+    {
+      "id": "REM-078",
+      "phase": 19,
+      "title": "Refunded money moved out of escrow with no audit trail",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-041",
+        "REM-043",
+        "REM-077"
+      ],
+      "description": "refundEscrow refunds escrow through MTN and was invisible to check_admin_audit_written.mjs, which matched only isAdmin(context) and authorizeAdmin(context) while the callable gates with requireCapability. The audit vocabulary also had no REFUND action.",
+      "goal": "Every admin gate spelling is recognised, and money leaving escrow is attributable in the operator's audit trail",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "functions/src/admin.ts",
+          "scripts/check_admin_audit_written.mjs",
+          "functions/test/admin.test.mjs",
+          "functions/test/callables/adminAuditFailSafe.test.mjs"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "scripts/check_admin_audit_written.mjs",
+        "functions/src/admin.ts",
+        "functions/src/index.ts"
+      ],
+      "acceptance_criteria": [
+        "requireCapability is recognised as an admin gate by the guard",
+        "refundEscrow records a REFUND audit row naming actor, job, amount and refund reference",
+        "A failed refund audit fails the call saying the refund stands, and records the attempt",
+        "The matcher cannot span past a declaration into the next callable",
+        "Self-attributed callables are a checked category, not an unchecked gap"
+      ],
+      "verification": "Guard probes in both directions; admin.test.mjs REFUND contract; C2 exemption extended to both admissible shapes",
+      "evidence_required": "Guard failing on a renamed audit call and reconcilePayments reappearing under the unbounded regex",
+      "source_finding": "GAP-004 / check_admin_audit_written.mjs blind spot",
+      "reviewer": "R09",
+      "review_report": "scripts/check_admin_audit_written.mjs",
+      "notes": "refunds/{id} already carried actor, so the money was attributable; what was missing from the operator trail. stated plainly rather than calling it wholly unattributed.",
+      "verification_note": "evidence: guard 7 mutating audited (was 6), 17 gated (was 15), KNOWN_UNAUDITED 4->1. Probes: renaming the call gives 'refundEscrow does not call recordAdminDecision(...)'; reverting the bounded regex gives 'reconcilePayments is admin-gated but unclassified'. C2 pin 8->9 with both try/catch shapes required to record the attempt and throw."
+    },
+    {
+      "id": "REM-079",
+      "phase": 19,
+      "title": "The audit guard could not see the callables it was built to watch",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-041",
+        "REM-077",
+        "REM-078"
+      ],
+      "description": "check_admin_audit_written.mjs recognised 2 of 4 admin gate spellings and its callable matcher was unbounded. Every check tested only what it found, so a detection regression silently shrank the audited set while the guard printed OK.",
+      "goal": "Every admin gate spelling is recognised, the detected total is pinned, and each classification is verified rather than asserted",
+      "scope": {
+        "include": [
+          "scripts/check_admin_audit_written.mjs",
+          "docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "scripts/check_admin_audit_written.mjs"
+      ],
+      "acceptance_criteria": [
+        "checkAdminCaller and hasAdminClaim are recognised as admin gates",
+        "The detected gated total is pinned so a detection regression fails the build",
+        "Dedicated audit writers are verified to write admin_audit, not merely named",
+        "helperBody finds the body past a parameter type literal"
+      ],
+      "verification": "Guard probes: dropping a recognition line fails the pin; redirecting writeSosAudit to sos_audit fails both SOS callables",
+      "evidence_required": "The pin failing at 19 when one detection line is removed",
+      "source_finding": "REM-078 guard widening",
+      "reviewer": "R09",
+      "review_report": "scripts/check_admin_audit_written.mjs",
+      "notes": "The pinned total forces a re-read on every change in either direction; that is the point, not friction.",
+      "verification_note": "evidence: 22 gated, 7 mutating, 1 disclosing, 9 read-only, 2 self-attributed, 2 dedicated writer, 1 KNOWN_UNAUDITED. Probe removing checkAdminCaller detection -> 'the guard detects 19 admin-gated callables, but 22 were expected'. Probe redirecting writeSosAudit -> both SOS callables flagged."
+    },
+    {
+      "id": "REM-080",
+      "phase": 19,
+      "title": "The last \"unaudited\" admin mutator was attributed somewhere nobody looks",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-041",
+        "REM-079"
+      ],
+      "description": "resolveReport sat in KNOWN_UNAUDITED. It stores triagedBy on the report and decideTriage refuses an operator-less decision, so attribution existed -- but only in the report, plus a console.info line.",
+      "goal": "The guard verifies attribution including when it is delegated to a helper in another module, and every remaining KNOWN_UNAUDITED entry has no operator to name",
+      "scope": {
+        "include": [
+          "scripts/check_admin_audit_written.mjs",
+          "docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "scripts/check_admin_audit_written.mjs"
+      ],
+      "acceptance_criteria": [
+        "resolveReport is classified and the claim is verified, not asserted",
+        "helperBody parses a function whose parameter list contains a type literal and one that does not",
+        "Attribution delegated to a helper in another module is followed",
+        "KNOWN_UNAUDITED contains only callables with no operator to attribute"
+      ],
+      "verification": "Probes: payload-sourced actor fails; removing the empty-operator guard in decideTriage fails; correct code passes",
+      "evidence_required": "Both probes failing and the real code passing",
+      "source_finding": "REM-079 remaining KNOWN_UNAUDITED entry",
+      "reviewer": "R09",
+      "review_report": "scripts/check_admin_audit_written.mjs",
+      "notes": "Three successive helperBody parse failures, each silent, all found by asserting against a real helper.",
+      "verification_note": "evidence: SELF_ATTRIBUTED now has 3 names; KNOWN_UNAUDITED has 1 (applyRetentionPolicy). Probes gave 'resolveReport is in SELF_ATTRIBUTED but does not write its own author' for both regressions; restored gives OK (7 mutating, 22 gated)."
+    },
+    {
+      "id": "REM-081",
+      "phase": 19,
+      "title": "The emergency queue disclosed live GPS with no read record",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-079",
+        "REM-080"
+      ],
+      "description": "getSosQueue returned every live SOS incident with precise coordinates and parties, with no trail, and recordSensitiveRead hardcoded recordType dispute_evidence so it could not record an SOS read truthfully.",
+      "goal": "A read of live emergency locations is recorded with its true record type, and a refusal to state a purpose is recorded too",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "functions/src/adminRoles.ts",
+          "scripts/check_admin_audit_written.mjs",
+          "functions/test/handlers.emulator.mjs"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "functions/src/adminRoles.ts"
+      ],
+      "acceptance_criteria": [
+        "recordType is a required parameter of recordSensitiveRead",
+        "sos_incident is a SensitiveRecord mapped to incident.read",
+        "getSosQueue refuses an absent purpose and records the refusal",
+        "getSosQueue records the count of incidents disclosed",
+        "getSosQueue is in MUST_AUDIT_READ"
+      ],
+      "verification": "Guard probe renaming recordSensitiveRead fails naming getSosQueue; handler test asserts DENIED then GRANTED entries with recordType sos_incident",
+      "evidence_required": "The ledger entry naming sos_incident rather than dispute_evidence",
+      "source_finding": "SOS audit item 7",
+      "reviewer": "R09",
+      "review_report": "functions/src/sensitiveAccess.ts",
+      "notes": "The ledger could not name an SOS read truthfully, which is why the fix is parameterisation rather than wiring the existing helper.",
+      "verification_note": "evidence: MUST_AUDIT_READ 1->2; guard OK (2 disclosing callables). Probe: renaming recordSensitiveRead gives 'getSosQueue discloses private data but does not call recordSensitiveRead'. Handler test at handlers.emulator.mjs asserts the DENIED entry then a GRANTED entry with recordType sos_incident and resultCount 1."
+    },
+    {
+      "id": "REM-082",
+      "phase": 19,
+      "title": "The operator desk cannot see an SOS raised on someone else's phone",
+      "priority": "CRITICAL",
+      "status": "NOT_STARTED",
+      "depends_on": [
+        "REM-081"
+      ],
+      "description": "loadAdminSosQueue reads Room only. getSosQueue is the server queue that sees every incident, and no client code calls it; it is not a registered contract, which is why check_contracts_are_called passes.",
+      "goal": "An SOS raised on any device appears on an operator desk within one refresh",
+      "scope": {
+        "include": [
+          "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+          "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt",
+          "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+          "app/src/main/java/com/example/data/remote/CallableContracts.kt"
+        ],
+        "exclude": [
+          "Server-side changes already made in REM-081"
+        ]
+      },
+      "files_likely_affected": [
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt"
+      ],
+      "acceptance_criteria": [
+        "The desk merges server incidents with Room rows rather than replacing one with the other",
+        "getSosQueue is a registered callable contract",
+        "A purpose reference is supplied by the desk",
+        "Android unit tests cover the merge and the purpose"
+      ],
+      "verification": "Android unit tests plus the contract guard",
+      "evidence_required": "A test proving a server-only incident reaches the desk",
+      "source_finding": "SOS audit item 7",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "Not attempted in this pass: no JDK in the environment, the Kotlin suite cannot be compiled or run, and shipping unrun Android code to fix a life-safety path is worse than stating the gap.",
+      "status_reason": "Blocked by the environment: no JDK, so Kotlin cannot be compiled or tested here. The server side is ready."
+    },
+    {
+      "id": "REM-083",
+      "phase": 19,
+      "title": "The sensitive-access trail never stored how much was disclosed",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-081"
+      ],
+      "description": "AuditEvent had no resultCount field while both queue callables passed one, so it was dropped by TypeScript. canonical() omitted it too, so it sat outside the hash the chain verifies.",
+      "goal": "Every field inside a hash-chained entry is covered by the hash, and the disclosed count is recorded",
+      "scope": {
+        "include": [
+          "functions/src/sensitiveAccess.ts",
+          "functions/src/index.ts",
+          "functions/test/sensitiveAccess.test.mjs"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/sensitiveAccess.ts"
+      ],
+      "acceptance_criteria": [
+        "resultCount is a required AuditEvent member",
+        "canonical() includes resultCount so the hash covers it",
+        "readSensitive defaults the count to 1 and accepts a stated count",
+        "verifyChain locates a hand-edited count"
+      ],
+      "verification": "Probe removing resultCount from canonical(): 'the count must change the hash, or tampering with it is undetectable'",
+      "evidence_required": "The hash differing between counts of 1 and 50",
+      "source_finding": "CI failure on the SOS handler test",
+      "reviewer": "R09",
+      "review_report": "functions/src/sensitiveAccess.ts",
+      "notes": "Found by CI rather than review; a field passed by every caller and stored by none.",
+      "verification_note": "evidence: probe removing resultCount from canonical gives 'the count must change the hash, or tampering with it is undetectable'; restored gives 21/21 in sensitiveAccess.test.mjs. handler probe shows DENIED 0 and GRANTED 1 stored."
+    },
+    {
+      "id": "REM-084",
+      "phase": 19,
+      "title": "A test that could not run passed for a test that did",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-081"
+      ],
+      "description": "The SOS handler test used callable.getSosQueue, but the callable registry is a separate list and the edit anchored on a non-existent line, so it matched nothing. The test-count check confirmed a test existed but not that it could run.",
+      "goal": "Edits that match nothing are caught before pushing, and callable registration is verified locally",
+      "scope": {
+        "include": [
+          "functions/test/handlers.emulator.mjs"
+        ],
+        "exclude": [
+          "Unrelated refactors"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/test/handlers.emulator.mjs"
+      ],
+      "acceptance_criteria": [
+        "Every callable referenced as callable.X is registered in the callable object",
+        "The SOS test verified against the real compiled handler before pushing"
+      ],
+      "verification": "Local probe binding the real compiled handler through the fake Firestore, asserting every value the emulator test asserts",
+      "evidence_required": "The probe output showing DENIED 0 then GRANTED 1",
+      "source_finding": "CI failure log published to ci-logs-handlers",
+      "reviewer": "R09",
+      "review_report": ".github/workflows/ci.yml",
+      "notes": "Third instance on this branch of an edit that applied to nothing while looking applied.",
+      "verification_note": "evidence: probe output 'denied ok: true invalid-argument', 'after deny: DENIED sos_incident READ_SENSITIVE_RECORD 0', 'granted: true 1 0.3476', final ledger DENIED 0 then GRANTED 1. CI then reached 206 pass / 207 pinned on the following run."
     }
   ],
   "current_story": "MSG-001",
