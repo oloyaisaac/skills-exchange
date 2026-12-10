@@ -18,12 +18,31 @@
  * The classification below is explicit per callable. A new admin callable that is not listed fails
  * the build, which forces the author to decide whether it mutates.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const INDEX = "functions/src/index.ts";
+
+/**
+ * Every source module, for helpers that live outside `index.ts`.
+ *
+ * `resolveReport` imports `decideTriage` from `reports.ts`, so a guard that only ever looked inside
+ * `index.ts` could not see the function that stores the operator -- and would have reported a correctly
+ * attributed callable as unattributed. Following the delegation is the difference between "this callable
+ * names its author" and "this callable calls something that does".
+ */
+function allSourceText() {
+  const dir = join(root, "functions", "src");
+  const walk = (current) =>
+    readdirSync(current, { withFileTypes: true }).flatMap((entry) => {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) return walk(full);
+      return entry.name.endsWith(".ts") ? [readFileSync(full, "utf8")] : [];
+    });
+  return walk(dir).join("\n");
+}
 
 /** Admin-gated callables that CHANGE something, and so must leave an audit record. */
 const MUST_AUDIT = [
@@ -80,6 +99,17 @@ const DEDICATED_AUDIT_WRITER = {
 const SELF_ATTRIBUTED = [
   "openReconciliationCase",
   "recordReconciliationEvidenceFingerprint",
+  // GAP-004's last entry. `resolveReport` writes a triage decision back onto the report it read, and the
+  // operator is stored IN that report as `triagedBy` (reports.ts) -- `decideTriage` refuses a decision
+  // with no `adminUid`, so an unattributed triage cannot be constructed at all. What it lacked was not
+  // attribution but a durable one: the only copy of the operator's uid outside the report was a
+  // `console.info` line. That line is not a record.
+  //
+  // It belongs in this category rather than MUST_AUDIT because the decision IS the record: unlike
+  // `reviewWorkerApplication`, which mutates a status field that says nothing about who set it, the
+  // triage write carries its own author by construction. The check below requires `authorizeAdmin`, so
+  // a future edit that takes the operator from the payload fails here.
+  "resolveReport",
 ];
 
 /**
@@ -89,7 +119,9 @@ const SELF_ATTRIBUTED = [
  * a statement that the gap exists, not that it is acceptable. GAP-005 does not fix them.
  */
 const KNOWN_UNAUDITED = [
-  "resolveReport",
+  // A scheduled sweep that anonymises and deletes expired records. It is not a decision about a person
+  // and has no operator to name -- the "actor" is the schedule. Kept here rather than in READ_ONLY
+  // because it does write, and rather than in SELF_ATTRIBUTED because there is no self to attribute.
   "applyRetentionPolicy",
 ];
 
@@ -206,26 +238,38 @@ function helperBody(source, name) {
   const decl = new RegExp(`\\bfunction\\s+${name}\\s*\\(`);
   const found = decl.exec(source);
   if (!found) return null;
-  // The first `{` after the name opens the PARAMETER TYPE LITERAL for `function f(input: { ... })`,
-  // not the body. Walking that literal to its close and then taking the next `{` finds the body. The
-  // same mistake in reverse makes the check fail on a helper that is perfectly correct, which is how
-  // this was found -- `writeSosAudit` writes `admin_audit` and was reported as not writing it.
-  let depth = 0;
+
+  // Skip the PARAMETER LIST first by balancing parentheses, then take the first `{` after it.
+  //
+  // Two earlier versions of this were wrong in opposite directions, and both failures were silent:
+  //   (1) taking the first `{` after the name lands inside the parameter TYPE LITERAL for
+  //       `function f(input: { ... })` -- the body was then read as the literal, so `writeSosAudit` was
+  //       reported as not writing `admin_audit` when it does;
+  //   (2) walking braces from there to balance zero worked only when a type literal existed. For
+  //       `decideTriage(command: TriageCommand)` there is no brace in the parameter list, so the scan
+  //       ran to the END of the function and then returned the NEXT function's body as its own.
+  // Balancing parentheses has neither problem: `{` inside a parameter list is always inside parens.
+  // `found[0]` ENDS with the declaration's `(`, so the depth starts at 1 and the scan begins inside the
+  // parameter list. Starting at 0 made the first `)` in the body close a paren that was never opened,
+  // and the search then resumed from inside the function -- which is how `decideTriage`'s body was read
+  // as a nested `if` block. Third version of this function, third silent-misparse failure mode; each one
+  // was caught by asserting on a real helper rather than by reading the code.
+  let parenDepth = 1;
   let i = found.index + found[0].length;
-  let bodyOpen = -1;
   for (; i < source.length; i += 1) {
-    if (source[i] === "{") depth += 1;
-    else if (source[i] === "}") {
-      depth -= 1;
-      if (depth === 0) {
+    if (source[i] === "(") parenDepth += 1;
+    else if (source[i] === ")") {
+      parenDepth -= 1;
+      if (parenDepth === 0) {
         i += 1;
         break;
       }
     }
   }
-  bodyOpen = source.indexOf("{", i);
+
+  const bodyOpen = source.indexOf("{", i);
   if (bodyOpen === -1) return null;
-  depth = 0;
+  let depth = 0;
   for (i = bodyOpen; i < source.length; i += 1) {
     if (source[i] === "{") depth += 1;
     else if (source[i] === "}") {
@@ -289,10 +333,30 @@ for (const name of SELF_ATTRIBUTED) {
   }
   // The author must come from the authorized uid, not from the request payload.
   const takesActorFromAuth = /\b(?:const|let)\s+\w+\s*=\s*\bauthorizeAdmin\s*\(\s*context\s*\)/.test(body);
-  // ...and be written onto the record it creates.
-  const writesActor = /:\s*(?:\w*[Aa]ctor\w*|[Oo]penedBy|[Rr]ecordedBy)\b/.test(body) ||
-    /:\s*\w+\b/.test(body) && /\bactor\b/.test(body);
-  if (!takesActorFromAuth || !writesActor) {
+  // The record field that names the author. Inline (`openedBy: actor`) or, when the write is built by a
+  // helper, the field name at least has to appear here -- `resolveReport` passes `adminUid` into
+  // `decideTriage`, which refuses a decision with no operator and stores `triagedBy`.
+  const writesActor = /:\s*(?:\w*[Aa]ctor\w*|[Oo]penedBy|[Rr]ecordedBy|[Tt]riagedBy)\b/.test(body) ||
+    /\b(?:openedBy|recordedBy|triagedBy|\w*[Aa]ctor)\b\s*:/.test(body);
+  // ...and if it delegates the write, the helper must refuse an empty actor, so an unattributed record
+  // cannot be constructed by a caller that forgets to pass one.
+  const delegatesAttribution = (() => {
+    const called = [...body.matchAll(/\b(decideTriage|build\w*Record)\s*\(/g)].map((m) => m[1]);
+    if (called.length === 0) return writesActor;
+    const sources = allSourceText();
+    for (const helper of new Set(called)) {
+      const writer = helperBody(index, helper) ?? helperBody(sources, helper);
+      if (!writer) continue;
+      // Any truthiness guard on an actor-shaped variable: `!adminUid`, `!actor`, `!actorUid`. The first
+      // version only matched names ending in `Actor`, so `decideTriage`'s `if (!adminUid) throw` -- the
+      // very guard that makes an unattributed triage unconstructible -- was not recognised.
+      const refusesEmptyActor = /if\s*\(\s*!\s*(?:\w*[Aa]ctor\w*|\w*[Uu]id)\s*\)\s*(?:\{\s*)?throw/.test(writer);
+      const storesActor = /\b(?:openedBy|recordedBy|triagedBy|\w*[Aa]ctor\w*)\s*:/.test(writer);
+      if (refusesEmptyActor && storesActor) return true;
+    }
+    return writesActor;
+  })();
+  if (!takesActorFromAuth || !delegatesAttribution) {
     errors.push(
       `\`${name}\` is in SELF_ATTRIBUTED but does not write its own author. Take the uid from ` +
         `\`authorizeAdmin(context)\` and store it on the record, or move it to MUST_AUDIT.`

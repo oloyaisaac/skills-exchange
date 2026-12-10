@@ -9027,6 +9027,45 @@
       "review_report": "scripts/check_admin_audit_written.mjs",
       "notes": "The pinned total forces a re-read on every change in either direction; that is the point, not friction.",
       "verification_note": "evidence: 22 gated, 7 mutating, 1 disclosing, 9 read-only, 2 self-attributed, 2 dedicated writer, 1 KNOWN_UNAUDITED. Probe removing checkAdminCaller detection -> 'the guard detects 19 admin-gated callables, but 22 were expected'. Probe redirecting writeSosAudit -> both SOS callables flagged."
+    },
+    {
+      "id": "REM-080",
+      "phase": 19,
+      "title": "The last \"unaudited\" admin mutator was attributed somewhere nobody looks",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-041",
+        "REM-079"
+      ],
+      "description": "resolveReport sat in KNOWN_UNAUDITED. It stores triagedBy on the report and decideTriage refuses an operator-less decision, so attribution existed -- but only in the report, plus a console.info line.",
+      "goal": "The guard verifies attribution including when it is delegated to a helper in another module, and every remaining KNOWN_UNAUDITED entry has no operator to name",
+      "scope": {
+        "include": [
+          "scripts/check_admin_audit_written.mjs",
+          "docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "scripts/check_admin_audit_written.mjs"
+      ],
+      "acceptance_criteria": [
+        "resolveReport is classified and the claim is verified, not asserted",
+        "helperBody parses a function whose parameter list contains a type literal and one that does not",
+        "Attribution delegated to a helper in another module is followed",
+        "KNOWN_UNAUDITED contains only callables with no operator to attribute"
+      ],
+      "verification": "Probes: payload-sourced actor fails; removing the empty-operator guard in decideTriage fails; correct code passes",
+      "evidence_required": "Both probes failing and the real code passing",
+      "source_finding": "REM-079 remaining KNOWN_UNAUDITED entry",
+      "reviewer": "R09",
+      "review_report": "scripts/check_admin_audit_written.mjs",
+      "notes": "Three successive helperBody parse failures, each silent, all found by asserting against a real helper.",
+      "verification_note": "evidence: SELF_ATTRIBUTED now has 3 names; KNOWN_UNAUDITED has 1 (applyRetentionPolicy). Probes gave 'resolveReport is in SELF_ATTRIBUTED but does not write its own author' for both regressions; restored gives OK (7 mutating, 22 gated)."
     }
   ],
   "current_story": "MSG-001",

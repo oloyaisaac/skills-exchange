@@ -322,7 +322,11 @@ the closing-brace-aware probe produces and the one I trust.)
 | `reviewWorkerApplication` | `isAdmin()` | yes | yes |
 | `setWorkerActivationStatus` | `isAdmin()` | yes | yes |
 
-**Mutating and unaudited: 1** — `resolveReport`.
+**Mutating and unaudited: 0.** `resolveReport` was the last, until 2026-11-24 (REM-080): it stored the
+operator on the report itself as `triagedBy`, which `decideTriage` refuses to build without, so the
+decision was attributed — but the only copy of that uid outside the report was a `console.info` line.
+It is now a checked `SELF_ATTRIBUTED` entry, and the only name left in `KNOWN_UNAUDITED` is
+`applyRetentionPolicy`, a scheduled anonymisation sweep with no operator to name.
 
 Five became one on 2026-11-24:
 
@@ -369,8 +373,8 @@ a pubsub stub returning `null`, was reported as admin-gated this way.
 
 **Current fact:** the guard sees **22** gated callables -- it recognised four gate spellings, not the two
 this subsection names, and `checkAdminCaller(context)` was still invisible. It checks **7 mutating** and
-**1 disclosing**, classifies **9 read-only**, **2 self-attributed** and **2 with a dedicated audit
-writer**, and leaves **1** in `KNOWN_UNAUDITED` (`resolveReport`).
+**1 disclosing**, classifies **9 read-only**, **3 self-attributed** and **2 with a dedicated audit
+writer**, and leaves **1** in `KNOWN_UNAUDITED` (`applyRetentionPolicy`, which is a schedule).
 
 The detected total is now **pinned**, because a detection regression is silent: dropping one recognition
 line took the total from 22 to 19 while the guard still printed OK. Every earlier check tested what the
