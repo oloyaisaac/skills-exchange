@@ -4513,6 +4513,31 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
     );
   }
 
+  // REM-094: one callable, two different powers, so one capability would be the wrong shape.
+  //
+  // Activating is an APPROVAL -- the worker has passed KYC and training, and the decision releases
+  // their ability to bid and earn. Suspending is a SAFETY HOLD: it takes a working person's income
+  // away immediately, and the grant matrix gives it to `safety_officer` through `user.suspend`
+  // precisely because it is time-critical. Gating both on `verification.review` would have handed the
+  // verification officer -- who approves documents and has no safety role -- the authority to suspend
+  // anybody, which is a widening of their power dressed as a hardening. Gating both on `user.suspend`
+  // would be the opposite mistake: it would stop the officer who vets a worker from ever admitting
+  // one.
+  //
+  // Checked AFTER the argument validation on purpose. A malformed request is a client bug and should
+  // read as one; a capability refusal is a policy decision. Answering `permission-denied` to a caller
+  // whose request was also malformed hides the real error from whoever is debugging it.
+  //
+  // Two literal gates rather than one computed argument. `activate` is a validated boolean, so the
+  // if/else covers every path -- but a capability chosen from an expression is one no static check can
+  // read, and the guard that pins this matrix would have had to trust the call. Written out, the two
+  // branches are visible to a reviewer and to `scripts/check_capability_enforcement.mjs`.
+  if (activate) {
+    requireCapability(context, "verification.review");
+  } else {
+    requireCapability(context, "user.suspend");
+  }
+
   // TRAIN-003: Enforce activation gate - KYC approved + training completed required
   if (activate) {
     const kycDoc = await db.collection("worker_kyc").doc(userId).get();
@@ -6681,7 +6706,9 @@ function millisOf(value: unknown): number {
 }
 
 export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async (data, context) => {
-  authorizeAdmin(context);
+  // REM-093: `incident.read`. Aggregate counts, but they are counts OF emergencies and they carry
+  // the per-incident rows this desk works from.
+  requireCapability(context, "incident.read");
   const requestedDays = Number(data?.windowDays);
   const windowDays =
     Number.isFinite(requestedDays) && requestedDays > 0 && requestedDays <= 365 ? Math.floor(requestedDays) : 30;
@@ -6765,12 +6792,12 @@ export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async
  * Admin-only function to retrieve SOS incidents for the dispatch desk.
  */
 export const getSosQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
-  if (!isAdmin(context)) {
-    throw new functions.https.HttpsError(
-      "permission-denied",
-      "Admin access required."
-    );
-  }
+  // REM-093: `incident.read`. This returns every live emergency with precise coordinates, so it was
+  // the worst surface to leave on the flat claim: any administrator -- including a
+  // `payment_administrator`, whose role has no incident capability at all -- could read the location
+  // of a person who pressed SOS. The read itself is already recorded (see `recordSensitiveRead`
+  // below); recording it was never the same as restricting it.
+  requireCapability(context, "incident.read");
 
   // PHASE 2: the SOS queue is a SENSITIVE READ and it is now recorded, for the same reason the dispute
   // queue is.
@@ -6882,6 +6909,18 @@ async function writeSosAudit(input: {
  * ACK is the review step, not a closing one: `resolveSosIncident` accepts an incident that is ACTIVE
  * or already ACKNOWLEDGED, so the two operator actions form a sequence rather than competing. */
 export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (data, context) => {
+  // REM-093: `incident.investigate`, not merely "is an administrator".
+  //
+  // This was the flat `admin: true` claim, so a support officer -- whose role deliberately excludes
+  // every incident capability -- could acknowledge and clear an emergency, and a payment
+  // administrator could too. The grant matrix gives `incident.investigate` to `safety_officer` (and
+  // to `super_admin` through its wildcard) and to nobody else; that sentence was documentation until
+  // the callable read it.
+  //
+  // The ordering is deliberate: `requireCapability` runs `authorizeAdmin` first, so a caller holding
+  // no admin claim at all still gets the same `permission-denied` this handler used to raise itself.
+  // Nobody's existing refusal changes reason; a role-holding administrator's allowed set narrows.
+  requireCapability(context, "incident.investigate");
   const caller = checkAdminCaller(context);
   if (!caller.ok) {
     throw new functions.https.HttpsError(caller.code, caller.message);
@@ -6932,6 +6971,10 @@ export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (
 /** AUDIT-A-SOS: resolve an incident as complete, from ACTIVE or ACKNOWLEDGED. Admin-only -- caller
  * must hold the verified `admin` claim from a verified ID token (never a client-supplied role). */
 export const resolveSosIncident = functions.runWith(callable()).https.onCall(async (data, context) => {
+  // REM-093: same capability as acknowledging. Closing an emergency is not a lesser act than
+  // opening one on the desk's behalf, and a role granted one without the other could acknowledge an
+  // incident it can never clear -- a queue that only ever grows.
+  requireCapability(context, "incident.investigate");
   const caller = checkAdminCaller(context);
   if (!caller.ok) {
     throw new functions.https.HttpsError(caller.code, caller.message);
