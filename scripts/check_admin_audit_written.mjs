@@ -78,6 +78,8 @@ const MUST_AUDIT = [
 const DEDICATED_AUDIT_WRITER = {
   acknowledgeSos: "writeSosAudit",
   resolveSosIncident: "writeSosAudit",
+  // REM-085: a per-document record of every erasure, with the policy row that justified it.
+  applyRetentionPolicy: "recordRetentionDeletion",
 };
 
 /**
@@ -119,11 +121,24 @@ const SELF_ATTRIBUTED = [
  * a statement that the gap exists, not that it is acceptable. GAP-005 does not fix them.
  */
 const KNOWN_UNAUDITED = [
-  // A scheduled sweep that anonymises and deletes expired records. It is not a decision about a person
-  // and has no operator to name -- the "actor" is the schedule. Kept here rather than in READ_ONLY
-  // because it does write, and rather than in SELF_ATTRIBUTED because there is no self to attribute.
-  "applyRetentionPolicy",
+  // Empty since REM-085 closed the last entry, `applyRetentionPolicy`.
+  //
+  // It is worth recording WHY it looked like it belonged here and did not: a scheduled sweep has no
+  // operator, so "who did this" has no human answer -- and that made it look like a category of its own.
+  // But the question an auditor asks of an erasure is "WHICH record, under which policy row", and that
+  // answer exists and was simply never written down. `retention_reports` said "purged: 37" and the
+  // documents were gone, so which 37 was unanswerable afterwards. `sensitiveAccess.AUDIT_ACTIONS` had
+  // declared `RETENTION_DELETE` since it was written, and nothing called it.
+  //
+  // It now writes one immutable line per destroyed document to `retention_deletions`: path, policy row,
+  // and the schedule as a named actor (`system:retention`). So it moved to DEDICATED_AUDIT_WRITER, where
+  // the guard verifies the writer it names actually writes the collection.
 ];
+
+/**
+ * Callables that write their audit through the shared `recordAdminDecision` and are checked above.
+ * Kept as a separate list from MUST_AUDIT only where the guard's ordering check does not apply.
+ */
 
 /**
  * Admin-gated callables that DISCLOSE another person's private data and must therefore record the
@@ -216,8 +231,14 @@ function callableBody(source, name) {
   // Both end at the handler's opening brace, so the body extraction below is unchanged; only the
   // locator needs to know the wrapped form exists, otherwise every rate-limited callable reads as
   // "not found" and the audit check silently stops covering it.
+  // Bounded at the next `export const`, for the third time in this file. `[\s\S]*?` is non-greedy but
+  // will happily cross a declaration boundary when the named function is NOT an onCall handler: asking
+  // for `applyRetentionPolicy` (a pubsub `.onRun`) matched the NEXT onCall in the file and returned
+  // `openReconciliationCase`'s body as its own. The symptom is a check that fails a correct
+  // implementation -- and the tempting fix is to weaken the check, which is how a guard becomes
+  // decorative.
   const decl = new RegExp(
-    `export const ${name}\\s*=[\\s\\S]*?https\\.onCall\\(\\s*(?:rateLimited\\(\\s*"[^"]+"\\s*,\\s*)?async[^)]*\\)\\s*=>\\s*\\{`
+    `export const ${name}\\s*=(?:(?!export const )[\\s\\S])*?https\\.onCall\\(\\s*(?:rateLimited\\(\\s*"[^"]+"\\s*,\\s*)?async[^)]*\\)\\s*=>\\s*\\{`
   );
   const found = decl.exec(source);
   if (!found) return null;
@@ -370,9 +391,30 @@ for (const name of SELF_ATTRIBUTED) {
   }
 }
 
-// A dedicated audit writer must actually reach `admin_audit`.
+/** The body of a scheduled function (`pubsub.schedule(...).onRun(async () => { ... })`). */
+function scheduledBody(source, name) {
+  const decl = new RegExp(`export const ${name}\\s*=[\\s\\S]*?\\.onRun\\(\\s*async[^)]*\\)\\s*=>\\s*\\{`);
+  const found = decl.exec(source);
+  if (!found) return null;
+  const start = found.index + found[0].length;
+  let depth = 1;
+  for (let i = start; i < source.length; i += 1) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, i);
+    }
+  }
+  return null;
+}
+
+// A dedicated audit writer must actually reach its collection.
 for (const [name, helper] of Object.entries(DEDICATED_AUDIT_WRITER)) {
-  const body = callableBody(index, name);
+  // Scheduled writers are not `onCall` handlers, so `callableBody` -- which locates the onCall shapes
+  // and nothing else -- returns null for them and the check would fail a correct implementation. Each
+  // shape is looked up by its own form rather than widening `callableBody`, whose narrowness is what
+  // keeps the callable checks precise.
+  const body = callableBody(index, name) ?? scheduledBody(index, name);
   if (!body) {
     errors.push(`could not locate \`${name}\` -- its DEDICATED_AUDIT_WRITER claim would pass vacuously`);
     continue;
@@ -382,9 +424,14 @@ for (const [name, helper] of Object.entries(DEDICATED_AUDIT_WRITER)) {
     continue;
   }
   const writer = helperBody(index, helper);
-  // The helper may stage the write through `db.collection("admin_audit")` or `admin_audit` passed as a
-  // constant; accept either, but require the collection name to appear inside the helper itself.
-  const writesAudit = writer ? /admin_audit/.test(writer) : false;
+  // The helper may stage its write in `admin_audit` or in a collection of its own that is defined for
+  // exactly this purpose (`retention_deletions`). Either is legitimate; what must not happen is a helper
+  // that names a collection the rules do not lock down, so the collection is checked against
+  // `firestore.rules` below rather than merely appearing in the source.
+  const writesAudit = writer
+    ? /collection\(\s*["'](admin_audit|retention_deletions)["']\s*\)/.test(writer) ||
+      /admin_audit/.test(writer)
+    : false;
   if (!writesAudit) {
     errors.push(
       `\`${name}\` audits through \`${helper}\`, but that helper does not write \`admin_audit\`. ` +

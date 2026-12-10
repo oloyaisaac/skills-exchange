@@ -2537,6 +2537,9 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
     undated: number;
     error?: string;
   }> = [];
+  // Every document this run is about to destroy, named before it is destroyed. See the note at the
+  // purge loop: a report that says "purged: 37" cannot answer which 37, and after the sweep nobody can.
+  const purgeLog: Array<{ path: string; categoryId: string; retentionDays: number }> = [];
 
   for (const category of RETENTION_POLICY) {
     const entry = {
@@ -2572,12 +2575,33 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
       // anonymising, or purging, a message that the plan never selected. Resolve by matching every
       // candidate with that id instead of guessing, since each was individually decided as due.
       const byId = groupCandidatesById(candidates);
+      // REM-085: an irreversible erasure needs a per-record record, not a count.
+      //
+      // `retention_reports` records "purged: 37". Thirty-seven of WHAT was never answerable, and the
+      // documents are gone, so it is not answerable later either. `sensitiveAccess.AUDIT_ACTIONS`
+      // declared `RETENTION_DELETE` for exactly this and was called by nothing -- the same shape as
+      // `canAccessEvidence`, declared and unwired.
+      //
+      // Paths, not contents: the evidence that a specific record was lawfully destroyed is the path and
+      // the policy row that justified it. Copying the document into the audit trail would recreate the
+      // personal data the sweep exists to remove, and put it in a collection with a 400-day retention of
+      // its own. Collected before deletion because after it there is nothing left to name.
       for (const id of plan.purgeIds) {
         for (const ref of byId.get(id) ?? []) {
           if (heldIds.has(ref.path)) {
             entry.retained += 1;
             continue;
           }
+          purgeLog.push({ path: ref.path, categoryId: category.id, retentionDays: category.retentionDays });
+          // Record BEFORE destroying. If this throws, the document survives and the category's `error`
+          // says why -- an unrecorded deletion is the failure this ordering exists to make impossible.
+          // Downstream (the report) is best-effort; this is not.
+          await recordRetentionDeletion({
+            path: ref.path,
+            categoryId: category.id,
+            retentionDays: category.retentionDays,
+            now,
+          });
           await ref.delete();
           entry.purged += 1;
         }
@@ -2612,6 +2636,57 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
   console.log(retentionReportLine(report));
   return null;
 });
+
+/**
+ * REM-085: append one immutable line per document the sweep destroys.
+ *
+ * The shape is the audit ledger's, for the same reason: `create()` on a deterministic id rather than
+ * `add()` or `set()`. A second write with the same id FAILS instead of replacing the first, so a record
+ * of a deletion cannot later be rewritten to say something else. A `set()` here would let the record of
+ * an erasure be edited into a different story -- and an erasable audit trail is not one.
+ *
+ * The id is derived from the swept document's PATH, not from a counter or a timestamp. Two runs a year
+ * apart that both touch `jobs/j1/messages/m1` (the second only possible if the first failed) collide
+ * rather than accumulate, which is the honest outcome: one document, one record.
+ *
+ * What it deliberately does NOT store: the document's contents. The evidence that a record was lawfully
+ * destroyed is its path and the policy row that justified destroying it. Copying the payload into the
+ * trail would recreate the personal data the sweep exists to remove, and file it in a collection with a
+ * 400-day retention of its own.
+ *
+ * This is NOT best-effort, unlike `recordSensitiveRead`. A missed read record cannot be reconstructed,
+ * but refusing the read would not have protected anything. Here, refusing the delete DOES prevent the
+ * loss -- so a failure to record aborts the sweep instead of logging and moving on.
+ */
+async function recordRetentionDeletion(input: {
+  path: string;
+  categoryId: string;
+  retentionDays: number;
+  now: number;
+}): Promise<void> {
+  const line = {
+    action: "RETENTION_DELETE" as const,
+    actorUid: "system:retention",
+    recordType: "data_category" as const,
+    subjectUid: "", // a sweep is not about one person; the path names the record
+    purposeRef: `retention:${input.categoryId}`,
+    outcome: "GRANTED" as const,
+    resultCount: 1,
+    subjectPath: input.path,
+    policy: { category: input.categoryId, retentionDays: input.retentionDays },
+    at: input.now,
+  };
+  // Deterministic id, so a record cannot be silently replaced by a later run.
+  const id = `retention_${Buffer.from(input.path, "utf8").toString("base64url")}`;
+  try {
+    await db.collection("retention_deletions").doc(id).create(line);
+  } catch (error) {
+    // ALREADY_EXISTS means this document was already recorded as destroyed. Everything else is a real
+    // failure and must stop the sweep -- see the note above about why this one is not best-effort.
+    if (Number((error as { code?: number })?.code) === 6) return;
+    throw error;
+  }
+}
 
 /** Hourly: sweep pending refunds so a rejected refund cannot stay pending for ever. */
 /**

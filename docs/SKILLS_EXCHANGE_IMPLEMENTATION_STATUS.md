@@ -325,8 +325,14 @@ the closing-brace-aware probe produces and the one I trust.)
 **Mutating and unaudited: 0.** `resolveReport` was the last, until 2026-11-24 (REM-080): it stored the
 operator on the report itself as `triagedBy`, which `decideTriage` refuses to build without, so the
 decision was attributed — but the only copy of that uid outside the report was a `console.info` line.
-It is now a checked `SELF_ATTRIBUTED` entry, and the only name left in `KNOWN_UNAUDITED` is
-`applyRetentionPolicy`, a scheduled anonymisation sweep with no operator to name.
+It is now a checked `SELF_ATTRIBUTED` entry.
+
+`applyRetentionPolicy` was the last name in `KNOWN_UNAUDITED`, on the argument that a scheduled
+anonymisation sweep has no operator to name. That argument was half right and the half it missed is the
+one that matters: no human ordered the erasure, but an auditor asking about one is asking WHICH record and
+under which policy row, and both existed (`sensitiveAccess.AUDIT_ACTIONS` had declared `RETENTION_DELETE`
+since it was written, called by nothing). It now writes one immutable line per destroyed document to
+`retention_deletions` (REM-085), and `KNOWN_UNAUDITED` is empty.
 
 Five became one on 2026-11-24:
 
@@ -343,7 +349,7 @@ Five became one on 2026-11-24:
   name their own author (`openedBy` / `recordedBy`). They are now in a checked category rather than an
   unchecked gap.
 
-The guard moved all of them out of `KNOWN_UNAUDITED`, which now holds two entries, and
+The guard moved all of them out of `KNOWN_UNAUDITED`, which is now **empty**, and
 `check_admin_audit_written.mjs` enforces each category.
 
 A sixth apparent hit — `getDisputesQueue` — was a **false positive in my own probe**: the match was
@@ -374,7 +380,7 @@ a pubsub stub returning `null`, was reported as admin-gated this way.
 **Current fact:** the guard sees **22** gated callables -- it recognised four gate spellings, not the two
 this subsection names, and `checkAdminCaller(context)` was still invisible. It checks **7 mutating** and
 **1 disclosing**, classifies **9 read-only**, **3 self-attributed** and **2 with a dedicated audit
-writer**, and leaves **1** in `KNOWN_UNAUDITED` (`applyRetentionPolicy`, which is a schedule).
+writer**, and leaves **0** in `KNOWN_UNAUDITED`.
 
 The detected total is now **pinned**, because a detection regression is silent: dropping one recognition
 line took the total from 22 to 19 while the guard still printed OK. Every earlier check tested what the
