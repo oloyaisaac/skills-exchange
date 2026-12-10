@@ -22,7 +22,8 @@ than trusting this table.
 | `crash_reports` | Firebase Crashlytics (managed service, **not in Firestore**) | n/a — retention is set in the Crashlytics console | 90 days | PURGE — console setting; verify it, because nothing in this repo can enforce it |
 | `chat_messages` | `messages` (collection group) | `timestamp` | 365 days | ANONYMISE (`body`, `text`, `senderName`, `attachmentUrl`) |
 | `sos_incidents` | `sosIncidents` | `createdAt` | 365 days | ANONYMISE (`latitude`, `longitude`, `address`, `landmark`, `notes`) |
-| `otp_rate_limits` | `otp_rate_limits` | `updatedAt` | 2 days | PURGE |
+| `otp_challenges` | `otp_challenges` | `sentAt` | 2 days | PURGE |
+| `otp_ip_limits` | `otp_ip_limits` | `updatedAt` | 2 days | PURGE |
 | `webhook_rate_limits` | `webhook_rate_limits` | `updatedAt` | 2 days | PURGE |
 | `reconciliation_reports` | `reconciliation_reports` | `createdAt` | 400 days | PURGE |
 | `retention_reports` | `retention_reports` | `createdAt` | 400 days | PURGE |
@@ -65,10 +66,26 @@ the duration.
    account deletion, and they are not silently deleted by the sweep;
 3. applies either `delete()` (PURGE) or `anonymisePatch()` (ANONYMISE), and stops at `maxActions` so
    one run cannot exhaust the function's time budget;
-4. reports counts and errors per category into `retention_reports`, with a log line that carries
+4. records **each destroyed document** in `retention_deletions` before destroying it — an immutable line
+   naming the document's path, the retention category and window that justified it, and `system:retention`
+   as the actor. The id is derived from the path and written with `create()`, so a deletion record cannot
+   later be replaced with a different story;
+5. reports counts and errors per category into `retention_reports`, with a log line that carries
    counts only — no document ids, no sender names, no identity numbers.
 
-One category failing does not stop the others, and a failure is recorded rather than swallowed.
+Both records hold **paths and counts, never contents**. Copying a document into the audit trail would
+recreate the personal data the sweep exists to remove, and file it in a collection with a retention
+window of its own.
+
+One category failing does not stop the others, and a failure is recorded rather than swallowed. A failure
+to write a `retention_deletions` line is the one exception that *does* stop a category: the document is
+left in place and the error recorded. An erasure that cannot be recorded does not happen — refusing a
+read protects nothing, but refusing a delete prevents an irreversible loss.
+
+**What this can and cannot answer.** A regulator asking "was this person's data destroyed, and under
+which rule" can now be answered from `retention_deletions` for as long as that collection is retained
+(itself a `retention_reports`-style entry is not yet defined — see "What is not covered"). Anonymisation
+is **not** recorded per document; only destruction is. That is a gap stated rather than papered over.
 
 ## What is not covered
 

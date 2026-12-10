@@ -836,7 +836,14 @@ test("consent receipts are readable by their owner and forgeable by nobody", asy
 });
 
 test("the retention and erasure reports are admin evidence, never client data", async () => {
-  for (const [collectionName, id] of [["retention_reports", "r1"], ["account_deletions", "d1"]]) {
+  // REM-085 added `retention_deletions` to this family: an immutable per-record log of what the sweep
+  // destroyed. It belongs in the same assertion because it has the same requirement -- admin-readable,
+  // and writable by nobody, since a deletion log a client can write is not a log.
+  for (const [collectionName, id] of [
+    ["retention_reports", "r1"],
+    ["account_deletions", "d1"],
+    ["retention_deletions", "x1"],
+  ]) {
     await assertFails(getDoc(doc(as(WORKER, freshAuth()), collectionName, id)));
     await assertFails(getDoc(doc(as(OWNER, freshAuth()), collectionName, id)));
     await assertFails(getDoc(doc(anon(), collectionName, id)));

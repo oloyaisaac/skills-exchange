@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1464" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1468" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -472,6 +472,9 @@ jobs:
       # test file reads correctly, the count goes up by one, and the test throws on its first line on
       # the emulator -- two CI cycles were spent on exactly that. The count check cannot see it.
       - run: node scripts/check_handler_registration.mjs
+      # REM-086: a retention row naming a collection or timestamp field nothing writes. The sweep's query
+      # then matches nothing for ever, which is indistinguishable at runtime from "nothing is old enough".
+      - run: node scripts/check_retention_targets.mjs
       - run: node scripts/check_no_pii_logs.mjs --selftest
       - run: node scripts/check_no_pii_logs.mjs
       - run: node scripts/check_backup_policy.mjs

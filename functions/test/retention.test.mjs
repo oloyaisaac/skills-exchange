@@ -205,3 +205,140 @@ test("retention: an explicit jobId wins over the path", () => {
   // A document that names its job is authoritative; guessing from the path would be a second answer.
   assert.equal(jobIdOf({ id: "d1", path: "jobs/other/messages/d1", data: { jobId: "job_real" } }), "job_real");
 });
+
+// ---------------------------------------------------------------------------------------------
+// REM-085: the sweep must be able to answer "which record", not only "how many".
+// ---------------------------------------------------------------------------------------------
+
+test("a sweep that destroys data records each document, not just a count", async () => {
+  // Before this, `retention_reports` said "purged: 37" and the documents were gone -- so which 37 was
+  // answerable by nobody, then or later. `sensitiveAccess.AUDIT_ACTIONS` had declared RETENTION_DELETE
+  // since it was written and nothing called it: the same declared-and-unwired shape as
+  // `canAccessEvidence`.
+  const { FakeFirestore, loadBackendWithFakeFirestore } = await import("./support/fakeFirestore.mjs");
+  const DAY = 86_400_000;
+  const fake = new FakeFirestore({
+    retention_reports: { r1: { generatedAt: Date.now() - 500 * DAY, summary: "old" } },
+  });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+  await lib.applyRetentionPolicy.run({});
+
+  const logged = [...fake.rows("retention_deletions").values()];
+  assert.equal(logged.length, 1, "one line per destroyed document");
+  const line = logged[0];
+  assert.equal(line.action, "RETENTION_DELETE");
+  assert.equal(line.outcome, "GRANTED");
+  assert.equal(line.actorUid, "system:retention", "a schedule is a named actor, not an absence of one");
+  assert.equal(line.subjectPath, "retention_reports/r1", "the line names WHICH record was destroyed");
+  assert.equal(line.resultCount, 1);
+  // The policy row that justified the destruction, so the line can be defended later.
+  assert.deepEqual(line.policy, { category: "retention_reports", retentionDays: 400 });
+
+  // The document itself is gone -- the log is a record of a deletion, not a copy of the record.
+  assert.equal(fake.rows("retention_reports").has("r1"), false);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(line, "summary"),
+    false,
+    "the trail must never carry the destroyed document's contents"
+  );
+});
+
+test("a destruction that cannot be recorded does not happen", async () => {
+  // The ordering that matters, and the reason this writer is NOT best-effort like `recordSensitiveRead`:
+  // a missed read record cannot be reconstructed, but refusing the read protects nothing. Refusing the
+  // DELETE does prevent an irreversible loss -- so an unrecorded erasure must be impossible.
+  const { FakeFirestore, loadBackendWithFakeFirestore } = await import("./support/fakeFirestore.mjs");
+  const DAY = 86_400_000;
+
+  class DeletionLogUnwritable extends FakeFirestore {
+    collection(path) {
+      if (path === "retention_deletions") {
+        const refuse = () => {
+          const error = new Error("9 FAILED_PRECONDITION: retention_deletions is unavailable");
+          error.code = 9;
+          throw error;
+        };
+        return { doc: () => ({ create: refuse, set: refuse }) };
+      }
+      return super.collection(path);
+    }
+  }
+
+  const fake = new DeletionLogUnwritable({
+    retention_reports: { r1: { generatedAt: Date.now() - 500 * DAY, summary: "old" } },
+  });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+  await lib.applyRetentionPolicy.run({});
+
+  // The report says why this category stopped, and the document SURVIVED.
+  const report = [...fake.rows("retention_reports").values()].find((row) => row.categories);
+  const entry = report.categories.find((category) => category.id === "retention_reports");
+  assert.equal(entry.purged, 0, "nothing was destroyed");
+  assert.match(String(entry.error), /retention_deletions is unavailable/);
+  assert.equal(
+    fake.rows("retention_reports").has("r1"),
+    true,
+    "an erasure that could not be recorded must not have happened"
+  );
+});
+
+test("the deletion record has a deterministic id, so a record cannot be replaced", async () => {
+  // `create()` on an id derived from the swept document's PATH, not a counter or a timestamp. A second
+  // write with the same id FAILS instead of overwriting, which is the difference between a trail and a
+  // mutable field -- the same reason `writeSosAudit` uses `create()`.
+  const { FakeFirestore, loadBackendWithFakeFirestore } = await import("./support/fakeFirestore.mjs");
+  const DAY = 86_400_000;
+  const fake = new FakeFirestore({
+    retention_reports: { r1: { generatedAt: Date.now() - 500 * DAY } },
+  });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+  await lib.applyRetentionPolicy.run({});
+
+  const expected = `retention_${Buffer.from("retention_reports/r1", "utf8").toString("base64url")}`;
+  assert.deepEqual([...fake.rows("retention_deletions").keys()], [expected]);
+
+  // A second sweep finds the document already gone, so nothing is logged twice and nothing conflicts.
+  await lib.applyRetentionPolicy.run({});
+  assert.equal([...fake.rows("retention_deletions").values()].length, 1);
+});
+
+test("every swept category filters on a field the product actually writes", async () => {
+  // REM-086: `sos_incidents` filtered on `createdAt`, which nothing writes -- the client mirror writes
+  // `raisedAt` and the create rule requires it. The query matched nothing, so every emergency kept its
+  // precise latitude and longitude for ever while the policy table said 365 days.
+  //
+  // This test is deliberately a SWEEP DETECTOR rather than a guard for that one field: it drives a
+  // document shaped the way the product writes it through the real sweep and asserts the category
+  // acted. A category whose timestamp field does not exist can never act, and that is indistinguishable
+  // from a category whose documents are all new -- until a year has passed.
+  const { FakeFirestore, loadBackendWithFakeFirestore } = await import("./support/fakeFirestore.mjs");
+  const DAY = 86_400_000;
+  const old = Date.now() - 500 * DAY;
+
+  // The real shapes, taken from the writers:
+  //   sosIncidents   -- FirebaseService.syncSosIncidentToFirestore (raisedAt, no createdAt)
+  //   retention_reports -- the sweep itself (generatedAt)
+  const fake = new FakeFirestore({
+    sosIncidents: {
+      sos_job1: {
+        jobId: "job1",
+        status: "CLEARED",
+        latitude: 0.3476,
+        longitude: 32.5825,
+        district: "Kampala",
+        notes: "gate code 1234",
+        raisedAt: old,
+      },
+    },
+  });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+  await lib.applyRetentionPolicy.run({});
+
+  const row = fake.rows("sosIncidents").get("sos_job1");
+  assert.equal(row.latitude, "", "a year-old emergency must not keep its precise latitude");
+  assert.equal(row.longitude, "", "nor its longitude");
+  assert.equal(row.notes, "", "nor free text that may name a household");
+  // Still countable, which is the stated basis: incidents stay in the record, the identifying parts go.
+  assert.equal(row.status, "CLEARED");
+  assert.equal(row.redactedBy, "retention_policy", "the document says why it was minimised");
+});

@@ -94,13 +94,20 @@ function isDeleteSentinel(value) {
  * field identical, so "the fields match what I read" is still true even though the document has been
  * written since. Production `writeIfUnchanged`/`restoreIfUnchanged` therefore compare this token.
  */
-function makeDocSnap(id, value, version = 0) {
+function makeDocSnap(id, value, version = 0, path = id, ref) {
   const exists = value !== undefined && value !== null;
   const data = exists ? value : undefined;
   return {
     id,
     exists,
-    ref: { id },
+    // `path` is not decoration. Real Firestore's `DocumentReference.path` is always present, and
+    // production code legitimately branches on it -- the retention sweep resolves a swept document's
+    // job from its path when the document carries no `jobId` field (`jobs/{jobId}/messages/{id}`,
+    // swept as a collection group). This stand-in returned `{ id }` alone, so every path-reading code
+    // path threw `Cannot read properties of undefined (reading 'split')` and the whole retention sweep
+    // reported an error instead of running. A fake that omits a field production code reads does not
+    // make the test stricter; it makes a working feature untestable and hides it behind a catch.
+    ref: ref ?? { id, path },
     // Real Firestore reports `updateTime === undefined` for a document that does not exist (its own
     // `DocumentSnapshot#updateTime` example guards with `if (documentSnapshot.exists)`), and that
     // `undefined` is exactly what tells the production code to `create()` rather than `update()`.
@@ -199,10 +206,17 @@ class Query {
     const ids = this._matchingEntries();
     const docs = ids.map((id) => {
       this.store.queriedDocIds.add(id);
+      // A real `DocumentReference`, not a `{ id }` object. Production code legitimately calls
+      // `snap.ref.delete()`, `.set()` and `.update()` eleven times across `index.ts` -- and every one of
+      // those was unreachable from this suite, because the stand-in's ref had none of them. The
+      // retention sweep was the first caller to notice: it reported `ref.delete is not a function` and
+      // the whole feature looked broken while the bug was in the fake.
       return makeDocSnap(
         id,
         { ...this.store.collections.get(this.collectionPath).get(id) },
-        this.store.versionOf({ collectionPath: this.collectionPath, id })
+        this.store.versionOf({ collectionPath: this.collectionPath, id }),
+        `${this.collectionPath}/${id}`,
+        new DocRef(this.store, this.collectionPath, id)
       );
     });
     return makeQuerySnap(docs);
@@ -235,6 +249,13 @@ class DocRef {
     this.store = store;
     this.collectionPath = collectionPath;
     this.id = id;
+    // Real `DocumentReference#path` is the full slash-separated path and is always present. Production
+    // code branches on it: the retention sweep resolves a swept document's job from its path when the
+    // document carries no `jobId` field (`jobs/{jobId}/messages/{id}`, swept as a collection group).
+    // Without this, every such path threw `Cannot read properties of undefined (reading 'split')` and
+    // the sweep reported an error instead of running -- a working feature hidden behind a catch,
+    // because the stand-in was less capable than the thing it stands in for.
+    this.path = `${collectionPath}/${id}`;
   }
 
   collection(path) {
@@ -249,7 +270,9 @@ class DocRef {
     return makeDocSnap(
       this.id,
       value === undefined ? undefined : { ...value },
-      this.store.versionOf(this)
+      this.store.versionOf(this),
+      `${this.collectionPath}/${this.id}`,
+      this
     );
   }
 
@@ -266,8 +289,22 @@ class DocRef {
     return this.store.versionOf(this) === precondition.lastUpdateTime.toMillis();
   }
 
-  async set(value) {
-    this.store.ensure(this.collectionPath).set(this.id, { ...value });
+  async set(value, options) {
+    // `{ merge: true }` is not a hint -- it is the difference between "replace this document" and
+    // "patch these fields". Real Firestore merges; this stand-in REPLACED, so every merge-write in the
+    // product destroyed the fields it did not name.
+    //
+    // It was invisible until the retention sweep was finally exercised end to end: `anonymisePatch`
+    // returns ONLY the fields to blank (`latitude`, `longitude`, `notes`, `redactedBy`, `redactedAt`) and
+    // writes them with `{ merge: true }`. Under the old fake that left an SOS incident with five fields
+    // and no `status`, no `jobId`, no `raisedAt` -- a record that looks anonymised and is actually
+    // destroyed. A fake that is less capable than the real thing does not make tests stricter; it makes
+    // a data-loss bug look like a passing anonymisation.
+    const merged = options?.merge === true && this.store.collections.has(this.collectionPath) &&
+      this.store.collections.get(this.collectionPath).has(this.id)
+      ? { ...this.store.collections.get(this.collectionPath).get(this.id), ...value }
+      : { ...value };
+    this.store.ensure(this.collectionPath).set(this.id, merged);
     const version = this.store.bumpVersion(this.collectionPath, this.id);
     this.store.writes.push({ collection: this.collectionPath, id: this.id, value });
     return this.store.makeWriteResult(version);

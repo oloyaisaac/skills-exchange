@@ -9221,6 +9221,94 @@
       "review_report": ".github/workflows/ci.yml",
       "notes": "Third instance on this branch of an edit that applied to nothing while looking applied.",
       "verification_note": "evidence: probe output 'denied ok: true invalid-argument', 'after deny: DENIED sos_incident READ_SENSITIVE_RECORD 0', 'granted: true 1 0.3476', final ledger DENIED 0 then GRANTED 1. CI then reached 206 pass / 207 pinned on the following run."
+    },
+    {
+      "id": "REM-085",
+      "phase": 19,
+      "title": "The nightly sweep destroyed personal data and recorded only a count",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-079"
+      ],
+      "description": "applyRetentionPolicy purged and anonymised on a schedule with only per-category counts recorded. RETENTION_DELETE was declared in the audit vocabulary and called by nothing.",
+      "goal": "Every document the sweep destroys is individually recorded before it is destroyed, and an unrecorded deletion cannot happen",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "firestore.rules",
+          "rules-test/firestore.rules.test.mjs",
+          "functions/test/retention.test.mjs",
+          "functions/test/support/fakeFirestore.mjs",
+          "scripts/check_admin_audit_written.mjs"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "firestore.rules"
+      ],
+      "acceptance_criteria": [
+        "One immutable retention_deletions line per destroyed document, naming the path and policy row",
+        "The record is written before the delete",
+        "A failed record write aborts that category and leaves the document intact",
+        "retention_deletions is admin-readable and unwritable from any client",
+        "KNOWN_UNAUDITED is empty"
+      ],
+      "verification": "Probe removing the ordering: all three retention tests fail. Guard probe renaming the writer fails naming applyRetentionPolicy",
+      "evidence_required": "The report entry showing purged 0 and an error when the log is unwritable",
+      "source_finding": "KNOWN_UNAUDITED last entry / AUDIT_ACTIONS declared-and-unwired",
+      "reviewer": "R09",
+      "review_report": "functions/src/sensitiveAccess.ts",
+      "notes": "A schedule has no operator to attribute, which is why it looked like a category of its own; the answerable question is which record under which policy, and both existed unwritten.",
+      "verification_note": "evidence: retention_deletions line {action RETENTION_DELETE, actorUid system:retention, subjectPath retention_reports/r1, policy {category retention_reports, retentionDays 400}, resultCount 1}. Deleting before recording fails all three new tests with 'an erasure that could not be recorded must not have happened'. Guard: renaming recordRetentionDeletion gives 'applyRetentionPolicy was expected to audit through recordRetentionDeletion(...), and does not call it'."
+    },
+    {
+      "id": "REM-086",
+      "phase": 19,
+      "title": "Retention named a field and a collection that do not exist",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-085"
+      ],
+      "description": "sos_incidents aged on createdAt (nothing writes it; the client writes raisedAt), so emergency GPS was never minimised. rate_limits named otp_rate_limits, a collection nothing writes, while otp_challenges and otp_ip_limits had no retention row at all.",
+      "goal": "Every retention row names a collection and a timestamp field the product actually writes, and the two real OTP stores are swept",
+      "scope": {
+        "include": [
+          "functions/src/retention.ts",
+          "docs/privacy/ROPA.md",
+          "docs/privacy/RETENTION.md",
+          "functions/test/retention.test.mjs",
+          "scripts/check_retention_targets.mjs",
+          "functions/test/support/fakeFirestore.mjs"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/retention.ts",
+        "docs/privacy/ROPA.md"
+      ],
+      "acceptance_criteria": [
+        "sos_incidents ages on raisedAt and anonymises a year-old incident",
+        "otp_challenges has a row on sentAt with a 2-day window",
+        "otp_ip_limits has its own row on updatedAt",
+        "A guard fails when a row names a collection or field nothing writes",
+        "ROPA and RETENTION.md name the real collections"
+      ],
+      "verification": "Runtime test driving a 500-day-old incident through the real sweep; guard probes for both an unwritten collection and an unwritten field",
+      "evidence_required": "latitude blanked after the sweep; guard failing on otp_rate_limits",
+      "source_finding": "REM-085 sweep review, ROPA row 15 cross-check",
+      "reviewer": "R09",
+      "review_report": "docs/privacy/RETENTION.md",
+      "notes": "The guard's own parser read 7 of 9 rows then 8 of 9 before it was correct -- the same smaller-green-set failure it exists to catch.",
+      "verification_note": "evidence: a fake Firestore incident with raisedAt 500 days old and latitude 0.3476; after the sweep latitude=='' and redactedBy=='retention_policy'. Reverting raisedAt->createdAt fails 'every swept category filters on a field the product actually writes'. Guard probe on collection otp_rate_limits gives 'no production source outside retention.ts writes'."
     }
   ],
   "current_story": "MSG-001",

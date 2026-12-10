@@ -556,6 +556,21 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // REM-085: one immutable line per document the retention sweep destroyed.
+    //
+    // `retention_reports` says "purged: 37" and cannot say which 37 -- and after the sweep nobody can,
+    // because the documents are gone. This collection is the per-record half: the path, the policy row
+    // that justified it, and when. Paths only, never contents; copying the payload here would recreate
+    // the personal data the sweep exists to remove.
+    //
+    // Admin-readable, unwritable from any client -- the sweep holds Admin SDK credentials, and a
+    // writable deletion log is not a log.
+    match /retention_deletions/{deletionId} {
+      allow read: if isAdmin();
+      allow write: if false;
+      allow delete: if false;
+    }
+
     // R09-P2-01: proof that an erasure was requested and completed (counts only, no personal data).
     match /account_deletions/{deletionId} {
       allow read: if isAdmin();
