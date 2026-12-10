@@ -45,11 +45,28 @@ document.
 |---|---|---|---|---|
 | 1 | Commission / platform fee policy | **IMPLEMENTED, UNWIRED** | `functions/src/commission.ts` | 24 |
 | 1a | Shared fee calculator (one rounding rule for four call sites) | **WIRED** (`pricing.ts`, `feeLedger.ts`, `momoCollection.ts`, `workerDeductedQuote.ts` all call it) | `functions/src/platformFee.ts` | 7 |
-| 2 | Administrative role matrix, least privilege | **WIRED** (2026-12) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 35 |
+| 2 | Administrative role matrix, least privilege | **PARTLY WIRED** (measured 2026-11-24) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 35 |
 | 3 | Enforcement, suspension, appeals | **WIRED** (`buildEnforcement` at `index.ts:5723`) | `functions/src/enforcement.ts` | 26 |
 | 4 | Consent ledger, versioned legal documents | **IMPLEMENTED, UNWIRED** | `functions/src/consentLedger.ts` | 19 |
 | 5 | Versioned job agreement and amendments | **WIRED** | `functions/src/jobAgreement.ts` | 21 |
 | 6 | Location privacy and public provider card | **WIRED** (`getWorkerWhereabouts`) | `functions/src/locationPrivacy.ts` | 26 |
+
+**Row 2, measured rather than asserted.** This table said "WIRED", and a reader would have taken it
+to mean administrators are held to their roles. What is actually true on 2026-11-24:
+
+- `requireCapability` exists and works, but it is enforced at **3** call sites, for **2** of the 21
+  declared capabilities (`dispute.decide`, `payment.refund`). The other **15** admin callables still
+  authorise on the flat `admin: true` claim, so a support officer can still release escrow.
+- There was **no callable that assigns roles at all** — `canChangeRoles`, which encodes
+  "no self-edit, only a super_admin confers super_admin", was tested and called by nothing. Roles
+  could only be created by hand in the Firebase console, with no audit row.
+
+REM-092 closes the second bullet: `assignAdminRole` is gated on `role.assign`, enforces the tested
+policy, and audits before it writes. The first bullet remains open and is the honest state of this
+row: **wiring the remaining 15 is mechanical but must be done per callable**, because each needs the
+right capability chosen deliberately — mapping `getSafetyMetrics` to `incident.read` is a decision,
+not a rename, and guessing it would be how a support officer loses access to something they need at
+3am. That work is listed in §3.
 | 7 | Dispute lifecycle and settlement freeze | **WIRED** (`settlementPermitted` gates `resolveDispute`) | `functions/src/disputeWorkflow.ts` | 39 |
 | 8 | Cancellation, cases A-G | **WIRED** (`cancelJob`) | `functions/src/cancellation.ts` | 22 |
 | 9 | Retention by category and legal holds | **WIRED** (`deletionPermitted` gates `deleteMyAccount`; retention holds in `index.ts`) | `functions/src/dataRights.ts` | 18 |

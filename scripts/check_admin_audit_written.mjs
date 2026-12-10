@@ -80,6 +80,11 @@ const DEDICATED_AUDIT_WRITER = {
   resolveSosIncident: "writeSosAudit",
   // REM-085: a per-document record of every erasure, with the policy row that justified it.
   applyRetentionPolicy: "recordRetentionDeletion",
+  // REM-092: a role change writes the ROLE SET that changed, not `claims.admin`. Deliberately not
+  // `buildAdminAuditRecord`: that builder records the boolean gate, and "did they get payment.refund"
+  // is the question a capability system exists to answer. Written with `create()` on a deterministic
+  // id, before the claim changes, so an unattributed administrator cannot exist.
+  assignAdminRole: "recordRoleChangeAudit",
 };
 
 /**
@@ -584,7 +589,7 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // set that no longer contains the thing it was built to watch is worse than no guard. Reproduced while
 // adding `checkAdminCaller`: dropping that one line took the total from 22 to 19 and the guard still
 // printed OK. A pinned number forces a re-read whenever the detected set changes, in either direction.
-const EXPECTED_GATED_TOTAL = 22;
+const EXPECTED_GATED_TOTAL = 23;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +

@@ -9509,6 +9509,43 @@
       "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
       "notes": "The first version of the guard scanned only literal kind: strings and therefore saw 4 of 5 writes, reporting 'all 4 kinds ... can be fetched' while the fifth was the one under test. It now counts variable-supplied writes separately and holds them to the visible list.",
       "verification_note": "evidence: probe removing 'audit_chain_broken' from ALERT_KINDS_VISIBLE_TO_OPERATORS -> 'writes kind: alert.kind ... not known to be in ALERT_KINDS_VISIBLE_TO_OPERATORS' exit 1; probe adding a writer with kind 'some_new_alert' -> names functions/src/index.ts:2989, exit 1; restored -> exit 0. Selftest 5/5. Real run reports 4 literal kinds plus 1 variable-supplied write, so the count no longer hides the indirect one. Battery 111/112 (JDK only); suite 1479."
+    },
+    {
+      "id": "REM-092",
+      "phase": 20,
+      "title": "Nothing could assign an administrator role, and the anti-escalation rules were dead code",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [],
+      "description": "adminRoles.canChangeRoles encodes the whole anti-escalation policy: only a role.assign holder may change roles, nobody may edit their own, only a super_admin may confer super_admin. It was tested and called by nothing, and there was no callable that changed roles at all. The only way to create an administrator was an operator editing custom claims by hand in the Firebase console -- no audit row, none of those rules enforced. The gap matrix nonetheless called least privilege WIRED, because requireCapability existed; 2 of 21 declared capabilities were actually enforced.",
+      "goal": "A gated, audited callable assigns and revokes admin roles, enforcing the tested policy",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "functions/test/callables/assignAdminRole.test.mjs",
+          "functions/test/handlers.emulator.mjs"
+        ],
+        "exclude": [
+          "Migrating existing admins to scoped roles -- that is an operator task and a rollout decision"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "acceptance_criteria": [
+        "assignAdminRole is gated on role.assign, not the flat admin claim",
+        "A self-edit is refused and recorded as REFUSED, not as GRANT or REVOKE",
+        "A non-holder attempt is recorded as a refusal with the roles attempted",
+        "Roles land as real custom claims, and revoking all roles clears admin too",
+        "The audit row is written before the claim changes"
+      ],
+      "verification": "6 callable tests plus 3 Firestore-emulator tests asserting the claims Firebase actually stores",
+      "evidence_required": "customClaims.adminRoles matches what was requested, and customClaims.admin is false after a full revoke",
+      "source_finding": "gap matrix row 2 'least privilege WIRED' vs 2 of 21 capabilities enforced",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "A full revoke MUST clear admin, not just adminRoles: a token with admin true and no roles resolves to LEGACY_ADMIN_ROLES, which would silently re-grant everything to the person just revoked. That is asserted.",
+      "verification_note": "evidence: 6/6 in test/callables/assignAdminRole.test.mjs -- support_officer refused with one REFUSED row naming the attempted roles; self-edit refused with refusalReason SELF_EDIT and after.roles ['read_only_auditor'] not an empty REVOKE; unknown role refused rather than dropped; missing reason refused before any read. 3 emulator tests (CI) assert the stored customClaims: GRANT lands payment_administrator with admin true; full revoke leaves adminRoles [] and admin false. check_admin_audit_written classifies it DEDICATED_AUDIT_WRITER and the gated total moved 22->23. Suite 1485 = 1387 + 98; handlers 210."
     }
   ],
   "current_story": "MSG-001",

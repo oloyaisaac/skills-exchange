@@ -343,8 +343,10 @@ import {
 } from "./incidentReporting.js";
 import { buildEnforcement } from "./enforcement.js";
 import {
+  ADMIN_ROLES,
   actorCan,
   actorFromToken,
+  canChangeRoles,
   capabilitiesFor,
   type AdminCapability,
 } from "./adminRoles.js";
@@ -2872,6 +2874,176 @@ export const ALERT_KINDS_VISIBLE_TO_OPERATORS = [
   "configuration",
   "audit_chain_broken",
 ] as const;
+
+/**
+ * REM-092: assign an administrator's roles — the callable the role matrix assumed existed.
+ *
+ * `adminRoles.canChangeRoles` encodes the whole anti-escalation policy: only a holder of
+ * `role.assign` may change roles, nobody may edit their own (self-promotion and self-demotion are
+ * both unauditable), and only a `super_admin` may confer `super_admin`. It was tested, correct, and
+ * called by nothing — and there was no callable that changed roles at all. So the "least privilege"
+ * row in the gap matrix resolved to a `requireCapability` helper that only three callables used,
+ * while the only way to create an administrator was an operator editing custom claims by hand, in
+ * the Firebase console, with no audit row and no enforcement of the rules above.
+ *
+ * This is that path. It is the difference between a policy and a control:
+ *
+ *  - gated on `role.assign` (not merely "is an administrator"), so a support officer cannot mint
+ *    administrators;
+ *  - refuses SELF_EDIT, so the two-person rule cannot be collapsed by one person;
+ *  - refuses CANNOT_CONFER, so a lesser administrator cannot escalate by writing `super_admin`;
+ *  - writes an `admin_audit` row BEFORE the claim changes, with `create()` on a deterministic id, so
+ *    a failed audit write aborts the grant rather than leaving an unattributed administrator;
+ *  - reads and writes through `canChangeRoles` rather than re-implementing the rules, so the tested
+ *    policy is the policy that runs.
+ *
+ * Revocation is the same call with an empty `roles` list, and it keeps `admin: true` only when roles
+ * remain. A revoked administrator keeps no claim to check a capability against.
+ */
+export const assignAdminRole = functions.runWith(callable()).https.onCall(async (data, context) => {
+  // The capability gate, with the refusal RECORDED.
+  //
+  // `requireCapability` throws without writing anything, which is right for a read and wrong here: an
+  // administrator who does not hold `role.assign` trying to assign one is the most interesting row an
+  // insider-threat review could find, and the generic helper cannot know that. It is recorded before
+  // the throw, best-effort, because the refusal itself must still reach the caller.
+  let operatorUid: string;
+  try {
+    operatorUid = requireCapability(context, "role.assign");
+  } catch (error) {
+    const attempted = Array.isArray(data?.roles) ? data.roles.filter((r: unknown) => typeof r === "string") : [];
+    await recordRoleChangeAudit({
+      targetUid: typeof data?.targetUid === "string" && data.targetUid.trim() !== "" ? data.targetUid.trim() : "unknown",
+      actorUid: context.auth?.uid ?? "unknown",
+      reason: typeof data?.reason === "string" && data.reason.trim() !== "" ? data.reason.trim() : "no reason given",
+      attemptedRoles: attempted,
+      refused: "NOT_GRANTED",
+    }).catch(() => undefined);
+    throw error;
+  }
+
+  const targetUid = typeof data?.targetUid === "string" ? data.targetUid.trim() : "";
+  if (!/^[A-Za-z0-9_-]{6,128}$/.test(targetUid)) {
+    throw new functions.https.HttpsError("invalid-argument", "A valid targetUid is required.");
+  }
+  const reason = typeof data?.reason === "string" ? data.reason.trim() : "";
+  if (reason.length < 3) {
+    // A role change with no stated reason is unattributable even when the actor is recorded: the
+    // auditor's next question is always "why did this person get payment.refund".
+    throw new functions.https.HttpsError("invalid-argument", "A reason is required for a role change.");
+  }
+
+  const rawRoles = Array.isArray(data?.roles) ? data.roles : [];
+  const nextRoles: string[] = [];
+  for (const role of rawRoles) {
+    if (typeof role !== "string") continue;
+    if (!(ADMIN_ROLES as readonly string[]).includes(role)) {
+      // Refused rather than dropped: silently discarding an unknown role would grant a different set
+      // than the operator asked for, and the difference would only surface when a capability failed.
+      throw new functions.https.HttpsError("invalid-argument", `Unknown admin role: ${role}`);
+    }
+    if (!nextRoles.includes(role)) nextRoles.push(role);
+  }
+
+  const actor = actorFromToken(context.auth?.token, operatorUid);
+  if (!actor) {
+    throw new functions.https.HttpsError("permission-denied", "Administrator access required.");
+  }
+
+  // The tested policy, not a second copy of it.
+  const decision = canChangeRoles(actor, targetUid, nextRoles);
+  if (!decision.ok) {
+    // A refused attempt IS recorded -- an attempt to escalate is exactly what an insider-threat
+    // review wants to find -- but as `REFUSED`, with the roles that were ATTEMPTED. Best-effort:
+    // the refusal must still reach the operator even if the audit store is down, because a refused
+    // change altered nothing.
+    await recordRoleChangeAudit({
+      targetUid,
+      actorUid: operatorUid,
+      reason,
+      attemptedRoles: nextRoles,
+      refused: decision.reason,
+    }).catch(() => undefined);
+    const message =
+      decision.reason === "SELF_EDIT"
+        ? "You cannot change your own roles. Ask another administrator."
+        : decision.reason === "CANNOT_CONFER"
+          ? "Only a super_admin may confer super_admin."
+          : "You do not hold the role.assign capability.";
+    throw new functions.https.HttpsError("permission-denied", message, { code: decision.reason });
+  }
+
+  const userRecord = await admin.auth().getUser(targetUid);
+  const beforeRoles = Array.isArray((userRecord.customClaims ?? {}).adminRoles)
+    ? ((userRecord.customClaims ?? {}).adminRoles as string[])
+    : [];
+
+  // Audit BEFORE the claim changes. A grant whose audit row cannot be written must not happen --
+  // the same ordering as an erased record, for the same reason: an unattributed administrator is
+  // worse than a failed grant.
+  await recordRoleChangeAudit({
+    targetUid,
+    actorUid: operatorUid,
+    reason,
+    attemptedRoles: nextRoles,
+    beforeRoles,
+  });
+
+  const claims: Record<string, unknown> = {
+    ...(userRecord.customClaims ?? {}),
+    adminRoles: nextRoles,
+    admin: nextRoles.length > 0,
+  };
+  await admin.auth().setCustomUserClaims(targetUid, claims);
+
+  // The change is in the token now, but the OLD token stays valid until it expires -- so the caller
+  // is told the effective time rather than being told it is already done.
+  return {
+    success: true,
+    targetUid,
+    roles: nextRoles,
+    // Custom claims take effect on the next token refresh; until then the old claims are honoured.
+    note: "Claims apply when the target's token next refreshes. Revoke their sessions if that must be immediate.",
+  };
+});
+
+/**
+ * The audit row for a role change.
+ *
+ * Written with `create()` on a deterministic id, so a second attempt cannot overwrite the first
+ * record. Deliberately NOT `buildAdminAuditRecord`'s GRANT/REVOKE shape: that builder records
+ * `claims: { admin: true }`, which is the boolean gate, and the fact worth recording here is the ROLE
+ * SET that changed. Writing `claims.admin` for a role change would answer "did they get admin" and
+ * not "did they get payment.refund", which is the question a capability system exists to answer.
+ */
+async function recordRoleChangeAudit(input: {
+  targetUid: string;
+  actorUid: string;
+  reason: string;
+  attemptedRoles: string[];
+  /** The roles the target holds now, when they could be read. Undefined for a refusal raised first. */
+  beforeRoles?: string[];
+  /** Set when the change was REFUSED; absent when it was applied. */
+  refused?: string;
+}): Promise<void> {
+  const at = Date.now();
+  // The action names what HAPPENED, not what was asked for. `GRANT`/`REVOKE` describe an applied
+  // change, so a refused attempt is neither -- recording it as a REVOKE (which the first version of
+  // this function did for every refusal) wrote "roles removed: []" into the operator trail for an
+  // attempt to ADD a role. An auditor reading that would have concluded the opposite of what was
+  // tried, which is worse than the attempt going unrecorded.
+  const action = input.refused !== undefined ? "REFUSED" : input.attemptedRoles.length > 0 ? "GRANT" : "REVOKE";
+  const id = `role_${action}_${input.targetUid}_${at}`;
+  await db.collection("admin_audit").doc(id).create({
+    action,
+    targetUid: input.targetUid,
+    actor: input.actorUid,
+    reason: input.reason.slice(0, 500),
+    before: { roles: input.beforeRoles ?? [] },
+    after: { roles: input.attemptedRoles, ...(input.refused !== undefined ? { refusalReason: input.refused } : {}) },
+    at,
+  });
+}
 
 /**
  * Verify every sensitive-access audit chain, nightly, and page when one fails.
