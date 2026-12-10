@@ -10221,6 +10221,63 @@
       "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
       "notes": "My FIRST version of this fix could not fail. I keyed the map with [CONSENT_VERSION], so bumping the constant re-keyed the map in the same move: the new version 'had' a hash without anyone pinning its text. The probe stayed green, which is the only reason I caught it. The second lesson came from the source guard's first run, where it failed the LIVE tree on its own doc comment -- the comment quotes the bad [CONSENT_VERSION] form to explain the hazard, and the regex could not tell code from prose about code. Both are the same shape as the earlier REM-098/099/103 incidents: the check is only worth what it does when something is broken on purpose. A third, smaller one: the selftest originally mutated the map by matching a hardcoded digest prefix, so a legitimate re-pin broke the selftest itself -- mutations are now derived by pattern from the live text.",
       "verification_note": "evidence: suite 1562 = 1420 pure-core + 142 callable, 0 fail; compliance 29/29. Probe A (computed key [CONSENT_VERSION]) -> check_consent_content_hash exit 1 with 'uses a COMPUTED key'; restored -> exit 0. Probe B (digest removed for the current version) -> refused with 'the CURRENT policy version (2026-11-19) has no published content hash, so buildConsentRecord refuses every acceptance and nobody can consent at all'. Probe C (CONSENT_VERSION bumped to 2027-03-01 without pinning) -> buildConsentRecord throws 'no published content hash for the current policy version (2027-03-01); an acceptance that cannot be tied to its wording cannot be evidenced' and 4 compliance tests fail. CONTROL (digest legitimately re-pinned for the same version) -> guard exit 0, so the check forces a version bump only when the TEXT is not pinned, never merely because a digest was corrected."
+    },
+    {
+      "id": "REM-107",
+      "phase": 20,
+      "title": "Blocking a person was zero code, so a harassed user's only remedy was to stop using the platform",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-104"
+      ],
+      "description": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md carried GAP-007 as P1, 'NOT IMPLEMENTED -- zero code', and it is the one safety control a user can exercise without an operator. Every other remedy needs an admin and a case: user.suspend, incident.investigate, dispute.decide. Without blocking, a person being harassed can still be matched to their harasser's job, have their request accepted, and be reached by SMS, and the only thing that stops it is deleting the app. Nothing in functions/src or the Android app referenced blocking at all.",
+      "goal": "A person can block another; dispatch never contacts a blocked worker about their jobs; the blocked person is never told; and the block cannot be forged, read by the wrong party, or undone by the person it restrains",
+      "scope": {
+        "include": [
+          "functions/src/blocking.ts",
+          "functions/src/matching/eligibility.ts",
+          "functions/src/matching/dispatchRunner.ts",
+          "functions/src/index.ts",
+          "firestore.rules",
+          "functions/test/blocking.test.mjs",
+          "functions/test/matchingDispatchRunner.test.mjs",
+          "functions/test/handlers.emulator.mjs",
+          "rules-test/firestore.rules.test.mjs"
+        ],
+        "exclude": [
+          "a client-side block list -- dispatch runs in the backend, so a device-local filter would leave the platform still contacting the person about your work, which is the part that reaches you",
+          "the Android UI beyond the callables (tracked with the rest of the screens)"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/blocking.ts",
+        "functions/src/index.ts",
+        "firestore.rules"
+      ],
+      "acceptance_criteria": [
+        "a block records who, whom, why and when, and refuses self-blocking, unknown reasons, non-text notes and a target that does not exist",
+        "the rule is directional in input and MUTUAL in effect: either party blocking the other stops contact both ways",
+        "dispatch excludes blocked workers and does not fall back to them when the ladder is exhausted",
+        "if the block list cannot be read the tick FAILS rather than contacting anyone",
+        "a job with no poster uid still dispatches, and does not query a block list that cannot exist",
+        "clients can read only their own blocks; the blocked person cannot read the block that names them; no client can write one",
+        "unblocking removes only the caller's own record, and blocking twice is idempotent"
+      ],
+      "implementation": [
+        "functions/src/blocking.ts: createBlock, isBlockedBetween, blockedCounterparties, revealsBlockToBlockedPerson",
+        "eligibility.ts: BLOCKED exclusion reason + blockedUids context",
+        "dispatchRunner.ts: loadBlockedUids port, read once per radius, fails closed",
+        "index.ts: blockUser / unblockUser callables + the production port + posterUid on DispatchJob",
+        "firestore.rules: blocked_users read scoped to the blocker, writes refused"
+      ],
+      "verification": "12 blocking tests, 4 dispatch-runner tests, 2 emulator handler tests, 1 rules test",
+      "evidence_required": "Removing the block check from eligibility and from the runner must fail the tests that claim it works",
+      "source_finding": "GAP-007 in docs/SKILLS_EXCHANGE_REMAINING_WORK.md: 'NOT IMPLEMENTED -- zero code'",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "The design decision worth recording is that a block is DIRECTIONAL in input but MUTUAL in effect. A one-way block that only hid one side would let the blocked person keep contacting the blocker, which is the exact situation the feature exists to stop. The second is the asymmetry in visibility: the blocker can read their own list, the blocked person cannot read the block naming them, because 'you have been blocked' is itself contact and tells a harasser which relationship to route around next. The third is the failure mode: if blocked_users cannot be queried the dispatch tick throws rather than treating an unreadable list as an empty one, because contacting someone who asked not to be contacted is the single outcome this exists to prevent. I guessed the fixture APIs wrong twice again (makePorts returns a tuple, and an all-filtered batch is STOPPED not NO_CANDIDATES); both were caught in one run by reading the actual error.",
+      "verification_note": "evidence: suite 1578 = 1436 pure-core + 142 callable, 0 fail; blocking 12/12; dispatchRunner 37/37; rules 151 (141 executed, 10 gated) in CI; handlers 209 in CI. Probes: block check removed from eligibility -> 'GAP-007: an excluded-by-block candidate is dropped at eligibility' fails; loadBlockedUids ignored in the runner -> 3 of 4 GAP-007 runner tests fail (blocked worker contacted, fallback, and the fail-closed case). Both restored, all green. The rules test asserts the asymmetry from both directions: the blocker reads their own block, a third party cannot, and the blocked person cannot read the block that names them."
     }
   ],
   "current_story": "MSG-001",

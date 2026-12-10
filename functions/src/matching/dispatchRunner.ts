@@ -59,6 +59,19 @@ export interface DispatchPorts {
   loadAttempts: (jobId: string) => Promise<readonly Record<string, unknown>[]>;
   /** Provider rows whose geohash is in `cells`. Implemented as one `in` query. */
   fetchByCells: (cells: readonly string[]) => Promise<readonly Candidate[]>;
+  /**
+   * GAP-007: uids the JOB POSTER has blocked, or who have blocked the poster.
+   *
+   * Optional so existing test doubles keep compiling, and defaulted to "nobody" -- but the production
+   * port at `dispatchPorts()` supplies it. A block that dispatch does not consult is a block that did
+   * not work: the whole point is that the platform stops contacting that person about your work.
+   *
+   * Returned as one set rather than a predicate because the rule is MUTUAL: either party blocking the
+   * other stops contact in both directions, so the poster's own list (which they can read) is enough to
+   * exclude everyone they blocked, and `blockedCounterparties` folds in the reverse direction where the
+   * data allows it.
+   */
+  loadBlockedUids?: (jobId: string, posterUid: string) => Promise<readonly string[]>;
   /** Server-maintained statistics by uid. Missing entries mean "no history". */
   loadStats: (uids: readonly string[]) => Promise<Readonly<Record<string, Record<string, number>>>>;
   /** Persistent write of one attempt. Must be idempotent on `attemptNumber`. */
@@ -103,6 +116,15 @@ export interface DispatchJob {
   longitude?: number | null;
   /** Epoch ms, used as the fallback start time when no attempt exists yet. */
   createdAtMs?: number | null;
+  /**
+   * GAP-007: who posted the job, so their block list can be honoured.
+   *
+   * `postedByUid` is the app's authorship column (`AppDatabase.kt` C2-2 fix #4). Optional because jobs
+   * created before that column existed have no trustworthy owner, and a job with no owner simply has no
+   * block list -- it is not an error, and refusing to dispatch it would be a worse failure than
+   * dispatching it without the check.
+   */
+  posterUid?: string | null;
   assignedProviderId?: string | null;
 }
 
@@ -249,10 +271,18 @@ export async function runDispatchTick(
   if (discoveryNeeded({ state, config, now })) {
     for (const radiusKm of config.radiusLadderKm) {
       const discovery = await discoverInRadius(centre, radiusKm, ports.fetchByCells);
+      // GAP-007: read once per radius rather than per candidate. A failure here must not contact
+      // anyone: if the block list cannot be read we do not know who is blocked, and contacting a person
+      // who asked not to be contacted is the one outcome this feature exists to prevent. So a throw
+      // propagates and the tick fails closed.
+      const blockedUids = ports.loadBlockedUids && job.posterUid
+        ? await ports.loadBlockedUids(job.jobId, job.posterUid)
+        : [];
       const { eligible } = filterEligible(discovery.candidates, requirement, {
         now,
         radiusKm,
         contactedUids: contacted,
+        blockedUids,
       });
 
       const stats = await ports.loadStats(eligible.map((candidate) => candidate.uid));

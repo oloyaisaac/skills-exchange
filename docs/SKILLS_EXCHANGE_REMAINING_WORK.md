@@ -36,7 +36,7 @@ no story at all.
 | **INT-014** | One incident store | **PARTIALLY IMPLEMENTED** | Two parallel models | Merge `incidentReporting` into `reports` | INT-013 | **P1** |
 | **INT-015** | Operator roles | duplicate of GAP-006 | — | — | — | **P1** |
 | **INT-016** | Sensitive-access read audit | **BUILT BUT NOT INTEGRATED** | Chain not persisted | Wrap reads; persist; verify job | GAP-006 | **P1** |
-| **GAP-007** | Block a user | **NOT IMPLEMENTED** | Zero code | Block collection + rules + UI | none | **P1** |
+| ~~**GAP-007**~~ **CLOSED (REM-107)** | Block a user | **DONE** — this said "NOT IMPLEMENTED — zero code", and it was the one safety control a user can exercise without an operator (`user.suspend` and `incident.investigate` both need an admin and a case). `blocking.ts` + `blockUser`/`unblockUser` + a `blocked_users` rule + a `loadBlockedUids` port: **dispatch never contacts a worker the poster blocked**, the rule is directional in input but **mutual** in effect, the blocked person is never told (a "you have been blocked" signal is itself contact), and an unreadable block list **fails the tick closed** rather than being treated as empty. | — | none outstanding | — | — |
 | **GAP-008** | Age confirmation | **NOT IMPLEMENTED** | Zero code | 18+ gate at signup + server check | legal | **P1** |
 | **GAP-009** | Prohibited services policy | **NOT IMPLEMENTED** | No list | Policy list + taxonomy filter | legal | **P2** |
 | **GAP-010** | Professional licensing check | **NOT IMPLEMENTED** | No licence field | Licence field + verification for regulated trades | legal | **P2** |

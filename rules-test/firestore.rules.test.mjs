@@ -2284,3 +2284,41 @@ test("a review report cannot be forged, and only its reporter or an admin may re
     updateDoc(doc(as(WORKER, freshAuth()), "ratings", "rating_assert"), { visibility: "HIDDEN" })
   );
 });
+
+// GAP-007: blocking. The rule is deliberately ASYMMETRIC, and the asymmetry is the security property.
+test("blocked_users: you can read your own blocks, never someone else's, and never write one", async () => {
+  const OWNER = "uid_owner";
+  const OTHER = "uid_other";
+
+  // Your own block list is readable -- the app needs it to hide blocked people.
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "blocked_users", `${OWNER}_${OTHER}`)));
+
+  // Someone else's block list is not. Knowing who a third party has blocked is information about that
+  // third party's safety decisions.
+  await assertFails(getDoc(doc(as(OTHER, freshAuth()), "blocked_users", `${OWNER}_${OTHER}`)));
+
+  // The person who was BLOCKED cannot read the block that names them. This is the half that matters
+  // most: "you have been blocked" is itself contact, and it tells someone who is being avoided which
+  // relationship to route around next.
+  await assertFails(getDoc(doc(as(OTHER, freshAuth()), "blocked_users", `${OTHER}_${OWNER}`)));
+  // ... and a block naming them as the target, written by someone else, is invisible too.
+  const TARGET = "uid_target";
+  await assertFails(getDoc(doc(as(TARGET, freshAuth()), "blocked_users", `${OWNER}_${TARGET}`)));
+
+  // Anonymous callers see nothing at all.
+  await assertFails(getDoc(doc(anon(), "blocked_users", `${OWNER}_${OTHER}`)));
+
+  // A client cannot write its own block, even a well-formed one: dispatch reads this collection to
+  // decide who NOT to contact, so a row written without `createBlock` would be a safety decision made
+  // from unchecked input.
+  await assertFails(
+    setDoc(doc(as(OWNER, freshAuth()), "blocked_users", `${OWNER}_${OTHER}`), {
+      blockerUid: OWNER,
+      blockedUid: OTHER,
+      reason: "harassment",
+      createdAt: 1,
+    })
+  );
+  // Nor delete one, which is what unblocking is: `unblockUser` is the only path.
+  await assertFails(deleteDoc(doc(as(OWNER, freshAuth()), "blocked_users", `${OWNER}_${OTHER}`)));
+});
