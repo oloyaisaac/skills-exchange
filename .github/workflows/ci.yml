@@ -573,6 +573,9 @@ jobs:
       # written the matrix still called nine of them "IMPLEMENTED, UNWIRED" while index.ts imported six, so
       # a reader planning the remaining work would have started on live code.
       - run: node scripts/check_trust_matrix_wiring.mjs
+      # REM-058 described the composable-test suite as "essentially absent" while 33 tests across 8 files
+      # were rendering screens. The row quotes both numbers, so they are machine-checked here.
+      - run: node scripts/check_compose_ui_tests.mjs
       # The same question one layer up: is every public view-model function reachable from a
       # composable? getUserRatings had a view-model entry and no screen, which is why the app renders
       # no review at all. The register matches by shortest unambiguous name, so a false "reachable"
