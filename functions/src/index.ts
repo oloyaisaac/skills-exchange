@@ -9375,12 +9375,35 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
   for (const collection of SINGLE_DOC_COLLECTIONS) {
     await deleteRef(db.collection(collection).doc(uid));
   }
-  // `users/{uid}` sub-collections survive the parent delete; push tokens are personal data too.
-  try {
-    const tokens = await db.collection("users").doc(uid).collection("push_tokens").get();
-    for (const token of tokens.docs) await deleteRef(token.ref);
-  } catch {
-    firestorePending += 1;
+  // `users/{uid}` sub-collections survive the parent delete, and every one of them holds personal data.
+  //
+  // This list used to be `push_tokens` alone, written when someone noticed a phone would otherwise keep
+  // receiving a deleted account's notifications. Two more were sitting beside it with nothing deleting
+  // them:
+  //
+  //   * `consents` -- one document per accepted policy version, with an acceptance timestamp. This is a
+  //     record OF the departed person, which erasure covers.
+  //   * `guarantor_consents` -- a receipt asserting that named third parties were told and agreed, with
+  //     a guarantor COUNT. Worse to leave behind than the worker's own data, because it is evidence
+  //     about people who never had an account and cannot exercise a right against a file they cannot see.
+  //
+  // Why this is a list rather than another hand-written block: the omission is invisible. Nothing fails,
+  // the callable reports success, and the documents are simply still there -- so the next subcollection
+  // added under `users/{uid}` would be missed the same way. `users_subcollections_are_purged` in the
+  // account-deletion test now derives the set from the source rather than trusting this comment.
+  //
+  // `guarantors` (the third-party identity records) are purged by the Storage/`guarantor_submissions`
+  // paths above, not here.
+  const USER_SUBCOLLECTIONS = ["push_tokens", "consents", "guarantor_consents"] as const;
+  for (const subcollection of USER_SUBCOLLECTIONS) {
+    try {
+      const snapshot = await db.collection("users").doc(uid).collection(subcollection).get();
+      for (const doc of snapshot.docs) await deleteRef(doc.ref);
+    } catch {
+      // A subcollection that could not be read is reported, not silently skipped: "pending" is how the
+      // caller learns the erasure is incomplete instead of being told it succeeded.
+      firestorePending += 1;
+    }
   }
   for (const rule of QUERY_DELETIONS) {
     await deleteMatches(rule.collection, rule.field);

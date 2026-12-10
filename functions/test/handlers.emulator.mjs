@@ -72,6 +72,7 @@ const {
   resolveSosIncident,
   registerPushToken,
   resolveOpportunityLink,
+  clearMyPushTokens,
   setDoorstepPin,
   verifyDoorstepPin,
   setWorkerAvailability,
@@ -131,6 +132,7 @@ const callable = {
   resolveSosIncident: ft.wrap(resolveSosIncident),
   registerPushToken: ft.wrap(registerPushToken),
   resolveOpportunityLink: ft.wrap(resolveOpportunityLink),
+  clearMyPushTokens: ft.wrap(clearMyPushTokens),
   setPin: ft.wrap(setDoorstepPin),
   verifyPin: ft.wrap(verifyDoorstepPin),
   setAvailability: ft.wrap(setWorkerAvailability),
@@ -2172,6 +2174,39 @@ test("a push token is filed under the caller, never under a uid the caller suppl
   assert.equal(underResident.docs[0].data().token, token);
   const underWorker = await db.collection("users").doc("worker_1").collection("push_tokens").get();
   assert.equal(underWorker.size, 0, "a claim in the payload must not redirect the write");
+});
+
+test("signing out deletes only this account's tokens, and only the stated device when given one", async () => {
+  await reset();
+  const mine = "fcm_token_mine_0123456789abcdefgh";
+  const other = "fcm_token_other_0123456789abcdefg";
+  const resident = { auth: { uid: "resident_1", token: {} } };
+
+  await assert.rejects(callable.clearMyPushTokens({}, {}), (error) => {
+    assert.equal(error.code, "unauthenticated");
+    return true;
+  });
+
+  await callable.registerPushToken({ token: mine }, resident);
+  await callable.registerPushToken({ token: other }, resident);
+  await callable.registerPushToken({ token: mine }, WORKER);
+
+  // A uid in the payload must not redirect the delete, for the same reason it must not redirect the
+  // write: it would let a signed-in account clear somebody else's notifications.
+  const one = await callable.clearMyPushTokens({ token: mine, uid: "worker_1" }, resident);
+  assert.equal(one.cleared, true);
+  assert.equal(one.count, 1);
+  const residentLeft = await db.collection("users").doc("resident_1").collection("push_tokens").get();
+  assert.deepEqual(residentLeft.docs.map((doc) => doc.data().token), [other], "only the named device goes");
+  const workerLeft = await db.collection("users").doc("worker_1").collection("push_tokens").get();
+  assert.equal(workerLeft.size, 1, "another account's identical token is untouched");
+
+  // No token means "every device on this account", which is what a sign-out sends when the device does
+  // not know its own token.
+  const all = await callable.clearMyPushTokens({}, resident);
+  assert.equal(all.count, 1);
+  assert.equal((await db.collection("users").doc("resident_1").collection("push_tokens").get()).size, 0);
+  assert.equal((await db.collection("users").doc("worker_1").collection("push_tokens").get()).size, 1);
 });
 
 test("re-registering a device keeps the date it first registered", async () => {

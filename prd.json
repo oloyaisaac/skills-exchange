@@ -8859,6 +8859,45 @@
       "review_report": "docs/privacy/ROPA.md",
       "notes": "ROPA.md section 5 already said 'Consent for analytics or marketing. None is collected, so none is listed.' It was correct. The implementation-status table disagreed and the table is what a compliance reader opens first.",
       "verification_note": "evidence: consentSourceFor() returns CONSENT_SOURCE_APP_CHECK only when context.app is present and unverified_client otherwise; both callables pass it; a test asserts neither receipt equals 'android'. The false marketing row is corrected and scripts/check_consent_claims.mjs is registered in CI (guard #109) -- verified in both directions by restoring the old row and watching it fail with rc=1, then reverting. This story is about the false claim, not about the feature: marketing consent itself remains absent by design, which is the safe default, and the corrected row is how the table now states that."
+    },
+    {
+      "id": "REM-076",
+      "phase": 19,
+      "title": "Account deletion left consent history behind",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-041",
+        "REM-043"
+      ],
+      "description": "deleteMyAccount purged only the push_tokens subcollection under users/{uid}. consents and guarantor_consents were never deleted, and deleting a parent document does not delete its subcollections -- so they survived erasure as orphans while the callable reported success. ROPA.md row 5 promised the third-party receipts were deleted with the account.",
+      "goal": "Every users/{uid} subcollection that holds personal data is purged on account deletion, and the requirement is derived from the source so a new subcollection cannot be missed silently",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "functions/test/accountDeletion.test.mjs"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "functions/test/accountDeletion.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "consents and guarantor_consents are deleted on account deletion",
+        "Every users/{uid} subcollection the code writes is in the purge list, checked by derivation",
+        "A subcollection that cannot be read is reported as pending rather than skipped"
+      ],
+      "verification": "Derived-set test verified in both directions against the old and new purge list",
+      "evidence_required": "The test failing on the old list and passing on the fix",
+      "source_finding": "REM-041 / ROPA cross-check",
+      "reviewer": "R09",
+      "review_report": "docs/privacy/ROPA.md",
+      "notes": "Guarantor consent receipts are evidence about people who never had an account and cannot exercise a right against a file they cannot see, so leaving them behind is worse than leaving the worker's own data.",
+      "verification_note": "evidence: USER_SUBCOLLECTIONS is [push_tokens, consents, guarantor_consents]; the test scans the compiled source for collection(\"users\").doc(...).collection(\"X\") and fails if any written X is not purged. Proven by patching the compiled list back to [push_tokens]: not ok 10 with 'written but never purged on account deletion: guarantor_consents, consents', then restoring and getting 15/15."
     }
   ],
   "current_story": "MSG-001",
