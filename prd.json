@@ -9994,6 +9994,48 @@
       "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
       "notes": "The guard had to be corrected once during its own story: its first glob was check_*/report_* only and produced 115, while check_onboarding_docs and check_audit_numbers both derive 116 from every scripts/*.mjs. Three documents then disagreed about the same number -- the exact class of defect this guard exists to prevent, produced by the guard itself. It now uses the established definition rather than inventing a narrower one that happened to look tidier.",
       "verification_note": "evidence: probe sets the matrix back to '111 of 112' and the guard fails with 'the tree holds 113 guards ... so the figure is 112 of 113' and exit 1; restoring the correct line passes, and the selftest re-checks the live document. check_onboarding_docs, check_audit_numbers and check_doc_guard_count now all agree on 116 guards (93 with --selftest). Battery 114/115 at the time of commit, check_lint_report only."
+    },
+    {
+      "id": "REM-102",
+      "phase": 20,
+      "title": "Four roadmap gaps were closed in code and still listed as open, one hiding a dispatch outage",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-101"
+      ],
+      "description": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md carried GAP-005 (admin audit guard checks 7 of 15), GAP-006 (role-based admin authorization BUILT BUT NOT INTEGRATED), INT-002 (dispatchEnabled has no writer) and INT-005 (no policy version on jobs) as open. All four are closed in code. GAP-005's guard now reports 23 admin-gated callables with none unclassified; GAP-006's requireCapability sits at 37 call sites with 20 callables gated on 11 capabilities and 0 on the flat claim; INT-002's writer exists at FirebaseService.kt:1649; INT-005's stamp exists via computeStampedQuote (REM-099). INT-002 is the one that matters most: the dispatcher only matches dispatchEnabled === true, and no code path ever set it, so EVERY job the app created was silently excluded from dispatch -- while the customer's own status card told them to turn on a matching control that existed nowhere in the app. The job looked like it was waiting for workers and nothing was ever looking.",
+      "goal": "Every roadmap row states what the code does, and a closed gap is recorded as closed with the evidence that closes it",
+      "scope": {
+        "include": [
+          "docs/SKILLS_EXCHANGE_REMAINING_WORK.md"
+        ],
+        "exclude": [
+          "INT-006 rate choice (business decision)",
+          "operator rollout of scoped admin claims",
+          "Android UI items still blocked on a JDK"
+        ]
+      },
+      "files_likely_affected": [
+        "docs/SKILLS_EXCHANGE_REMAINING_WORK.md"
+      ],
+      "acceptance_criteria": [
+        "GAP-005 states the guard's current measured coverage (23 admin-gated callables, 7 mutating with audit, 2 disclosing, 9 read-only)",
+        "GAP-006 states 37 requireCapability call sites, 20 gated callables, 11 capabilities, 0 flat, and names the operator rollout as the remaining half",
+        "INT-002 records the outage it hid, not just that a writer exists",
+        "INT-005 is closed as a MECHANISM (stamp exists, no caller yet), not as adopted practice",
+        "INT-006 stays open with the business decision named as the blocker and the re-pricing bug recorded as fixed"
+      ],
+      "implementation": [
+        "docs/SKILLS_EXCHANGE_REMAINING_WORK.md: GAP-005, GAP-006, INT-002, INT-005 rewritten with evidence; INT-006 corrected"
+      ],
+      "verification": "each claim re-derived from the guard output rather than from the document",
+      "evidence_required": "The quoted figures must match what the guards print today",
+      "source_finding": "the user asked for documented-but-unimplemented items; the inverse -- implemented-but-documented-as-unimplemented -- was four times more common and had already hidden a dispatch outage",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "GAP-006 is closed as WIRED with the operator half explicitly NOT done: a token carrying admin: true and no role list still resolves to LEGACY_ADMIN_ROLES (every capability). Saying 'closed' without that would repeat the overstatement this story exists to correct, in the other direction. A guard extension to catch this class automatically (a BROKEN row naming a check_*.mjs that now passes) was written and then REMOVED: with a default empty argument it could never fire, and a dead check with an authoritative name is worse than no check.",
+      "verification_note": "evidence: check_admin_audit_written prints '7 mutating admin callable(s) write an audit record; 2 disclosing ... 9 read-only ... 23 admin-gated total' (matches the new GAP-005 row); check_capability_enforcement prints '20 callables gated on 11 capabilities ... 0 admin callables still on the flat claim' (matches GAP-006); grep 'dispatchEnabled' in app/src/main/java shows the write at FirebaseService.kt:1649 (matches INT-002); platformFeePolicyVersion appears 5 times in pricing.ts (matches INT-005). Battery 114/115 (check_lint_report only, no JDK)."
     }
   ],
   "current_story": "MSG-001",
