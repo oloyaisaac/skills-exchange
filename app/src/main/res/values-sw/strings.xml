@@ -83,6 +83,8 @@
     <string name="legal_body_your_rights">Unabaki mmiliki wa data yako. Unaweza kupakua nakala ya JSON ya kila kitu tunachoshikilia kukuhusu, na unaweza kufuta akaunti yako, kutoka skrini hii wakati wowote. Ufutaji huondoa kumbukumbu zako, picha zako na ujumbe wako. Kumbukumbu za malipo, uthibitisho wa utambulisho, idhini na malalamiko huhifadhiwa kwa muda unaohitajika na sheria — hadi miaka saba — kisha hufutwa. Kumbukumbu za malalamiko huhifadhiwa baada ya kuondoa utambulisho wako badala ya kubaki na jina lako, kwa sababu malalamiko yanahusu kazi na mtu mwingine pia, si wewe peke yako. Ufutaji wako utakapokamilika tutakuambia hasa ni aina gani zilihifadhiwa na kwa nini.</string>
     <string name="legal_title_consent_here">5. Idhini Unayotoa Hapa</string>
     <string name="legal_body_consent_here">Kukubali hapa chini kunarekodi makubaliano yako na Masharti, Sera hii ya Faragha na uchakataji ulioelezwa hapo juu, kwenye seva zetu, dhidi ya toleo la sera %1$s, pamoja na muda uliokubali. Nakala inabaki kusomeka kwako. Unaweza kuiondoa wakati wowote; kumbukumbu ya ulichokubali, na ulipoondoa, huhifadhiwa ili makubaliano yabaki yakiweza kuthibitishwa.</string>
+    <string name="legal_title_liability">6. Jukumu Letu na Mipaka</string>
+    <string name="legal_body_liability">Skills Exchange inaunganisha watu wanaohitaji kazi kufanywa na watu wanaoiweza. Sisi hatufanyi kazi hiyo, hatuelekezi jinsi inavyofanywa, wala hatuisimamii. Kwa kiwango sheria inavyoruhusu, hatuwajibiki kwa ubora wa kazi iliyofanywa, wala kwa hasara au uharibifu unaosababishwa na mfanyakazi au mteja. Hakuna hapa kinachoondoa haki zako chini ya sheria za Uganda, na maneno haya hayajakaguliwa na wakili.</string>
 
     <!-- DRAFT: written for this round, NOT reviewed by a native speaker, same caveat as the rest of
          this file. R12-P2-01: drawer labels. -->
@@ -190,6 +192,9 @@
     <string name="cancel_job_dialog_title">Kughairi Kazi</string>
     <string name="cancel_job_dialog_ok">Sawa</string>
     <string name="cancel_job_refund_status">Kufuna ssente: %1$s</string>
+
+    <string name="worker_registration_fee_title">Kisale kya kuwandiisa</string>
+    <string name="worker_registration_fee_body">Kuwandiisa omukozi omulundi ogusooka kyetagisa UGX 20,000. Teekateeka ssente zino nga tonnaba kuwandiisa; tezisassulwa mu app eno ku myaka gino.</string>
     <!-- REG-002: the identity-document submission control. -->
     <string name="kyc_submit_documents">Wasilisha picha za kitambulisho kwa ukaguzi</string>
     <string name="kyc_submitting_documents">Inawasilisha…</string>

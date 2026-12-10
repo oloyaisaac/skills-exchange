@@ -557,6 +557,18 @@ jobs:
       # fully tested, and had zero call sites. The same defect one layer up from GAP-006.
       - run: node scripts/check_contracts_are_called.mjs --selftest
       - run: node scripts/check_contracts_are_called.mjs
+      # One layer up from the code: does a task marked COMPLETED have code behind it? REG-001 was
+      # marked done with the note "documentation-only; no code changed" while its own acceptance
+      # criterion was that the registration UI communicates the UGX 20,000 fee -- a string that
+      # appeared nowhere in app/. This checks the mechanical form of that claim, and that any
+      # user-facing figure a completed row cites actually exists in the source it describes.
+      - run: node scripts/check_documented_only_completions.mjs --selftest
+      - run: node scripts/check_documented_only_completions.mjs
+      # Android rejects "--" inside an XML comment, and the failure names a line in a merged
+      # resource file rather than the cause. It cost two CI cycles on this branch, so it is checked
+      # here instead of being fixed twice by hand.
+      - run: node scripts/check_res_xml_comments.mjs --selftest
+      - run: node scripts/check_res_xml_comments.mjs
       # The same question one layer up: is every public view-model function reachable from a
       # composable? getUserRatings had a view-model entry and no screen, which is why the app renders
       # no review at all. The register matches by shortest unambiguous name, so a false "reachable"
