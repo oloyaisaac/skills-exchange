@@ -8898,6 +8898,49 @@
       "review_report": "docs/privacy/ROPA.md",
       "notes": "Guarantor consent receipts are evidence about people who never had an account and cannot exercise a right against a file they cannot see, so leaving them behind is worse than leaving the worker's own data.",
       "verification_note": "evidence: USER_SUBCOLLECTIONS is [push_tokens, consents, guarantor_consents]; the test scans the compiled source for collection(\"users\").doc(...).collection(\"X\") and fails if any written X is not purged. Proven by patching the compiled list back to [push_tokens]: not ok 10 with 'written but never purged on account deletion: guarantor_consents, consents', then restoring and getting 15/15."
+    },
+    {
+      "id": "REM-077",
+      "phase": 19,
+      "title": "Guarantor KYC decisions left no audit trail",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-041",
+        "REM-043",
+        "REM-076"
+      ],
+      "description": "reviewGuarantorSubmission approved or rejected a worker's guarantors, wrote NIN fingerprints and notified the worker, with no admin_audit record. It was listed in KNOWN_UNAUDITED -- a list documented as a statement that the gap exists.",
+      "goal": "A guarantor review is attributable, conditional on the version read, and cannot stand when it cannot be attributed",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "scripts/check_admin_audit_written.mjs",
+          "functions/test/callables/adminAuditFailSafe.test.mjs",
+          "functions/test/handlers.emulator.mjs"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "scripts/check_admin_audit_written.mjs"
+      ],
+      "acceptance_criteria": [
+        "reviewGuarantorSubmission writes admin_audit naming actor, target, before and after",
+        "The decision is conditional on the version read so a competing reviewer is not overwritten",
+        "A failed audit write rolls the decision back and records the attempt",
+        "The callable is in MUST_AUDIT, not KNOWN_UNAUDITED"
+      ],
+      "verification": "B4 behavioural test with a fake Firestore whose admin_audit writes fail; guard probe; rollback bypassed in both directions",
+      "evidence_required": "B4 failing without the rollback and passing with it",
+      "source_finding": "GAP-004 backlog via check_admin_audit_written.mjs",
+      "reviewer": "R09",
+      "review_report": "scripts/check_admin_audit_written.mjs",
+      "notes": "Unlike resolveDispute, nothing external is committed when the audit fails, so the decision can genuinely be taken back rather than merely reported as standing.",
+      "verification_note": "evidence: KNOWN_UNAUDITED lost reviewGuarantorSubmission and MUST_AUDIT gained it (6 mutating audited, was 5). B4 was proven by replacing the rollback with a no-op: not ok 7 - B4 'the decision must not stand without its audit row', then restoring to 24/24. Guard proven by renaming the call: 'reviewGuarantorSubmission does not call recordAdminDecision(...)'."
     }
   ],
   "current_story": "MSG-001",

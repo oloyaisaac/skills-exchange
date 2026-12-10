@@ -73,6 +73,7 @@ const {
   registerPushToken,
   resolveOpportunityLink,
   clearMyPushTokens,
+  reviewGuarantorSubmission,
   setDoorstepPin,
   verifyDoorstepPin,
   setWorkerAvailability,
@@ -133,6 +134,7 @@ const callable = {
   registerPushToken: ft.wrap(registerPushToken),
   resolveOpportunityLink: ft.wrap(resolveOpportunityLink),
   clearMyPushTokens: ft.wrap(clearMyPushTokens),
+  reviewGuarantor: ft.wrap(reviewGuarantorSubmission),
   setPin: ft.wrap(setDoorstepPin),
   verifyPin: ft.wrap(verifyDoorstepPin),
   setAvailability: ft.wrap(setWorkerAvailability),
@@ -305,6 +307,9 @@ const RESET_COLLECTIONS = [
   // The SMS deep-link index. A reference left behind by one test is a working credential, and the next
   // test asserting "an unknown reference is refused" would find it valid and pass for the wrong reason.
   "opportunity_refs",
+  // GAP-004: written by the guarantor review tests now that the callable audits its decision.
+  "guarantor_submissions",
+  "admin_audit_reconciliation",
   // MATCH-003: availability state must not leak between tests, or a worker left available by one
   // test becomes dispatchable in the next.
   "providers",
@@ -2174,6 +2179,69 @@ test("a push token is filed under the caller, never under a uid the caller suppl
   assert.equal(underResident.docs[0].data().token, token);
   const underWorker = await db.collection("users").doc("worker_1").collection("push_tokens").get();
   assert.equal(underWorker.size, 0, "a claim in the payload must not redirect the write");
+});
+
+test("a guarantor review is admin-only, and leaves an attributable audit line", async () => {
+  await reset();
+  await db.collection("guarantor_submissions").doc("worker_1").set({
+    status: "PENDING",
+    guarantorCount: 2,
+    submittedAt: Date.now(),
+  });
+
+  // GAP-004: this callable carried a KNOWN_UNAUDITED entry -- it approved guarantors, wrote NIN
+  // fingerprints and notified the worker with nothing in `admin_audit`. The entry's own comment says
+  // "adding a name here is a statement that the gap exists, not that it is acceptable".
+  await assert.rejects(
+    callable.reviewGuarantor({ workerId: "worker_1", decision: "APPROVE", ninStatus: "VERIFIED" }, RESIDENT),
+    (error) => {
+      assert.equal(error.code, "permission-denied");
+      return true;
+    }
+  );
+  assert.equal((await db.collection("admin_audit").get()).size, 0, "a refused review writes nothing at all");
+  assert.equal((await db.collection("guarantor_submissions").doc("worker_1").get()).get("status"), "PENDING");
+
+  const result = await callable.reviewGuarantor(
+    { workerId: "worker_1", decision: "APPROVE", ninStatus: "VERIFIED" },
+    ADMIN
+  );
+  assert.equal(result.success, true);
+  assert.equal((await db.collection("guarantor_submissions").doc("worker_1").get()).get("status"), "APPROVED");
+
+  const audit = await db.collection("admin_audit").get();
+  assert.equal(audit.size, 1, "the decision must be attributable");
+  const line = audit.docs[0].data();
+  assert.equal(line.action, "KYC_APPROVE");
+  assert.equal(line.targetUid, "worker_1");
+  assert.equal(line.actor, "admin_1");
+  // The audit says what changed, not merely that something did.
+  assert.equal(line.before.status, "PENDING");
+  assert.equal(line.after.status, "APPROVED");
+  assert.equal(line.after.scope, "guarantors", "a guarantor decision is distinguishable from a KYC one");
+});
+
+test("a rejected guarantor review needs a reason, and records it", async () => {
+  await reset();
+  await db.collection("guarantor_submissions").doc("worker_1").set({ status: "PENDING", guarantorCount: 2 });
+
+  // Fail closed before any write: a rejection with no reason tells the worker nothing they can act on.
+  await assert.rejects(
+    callable.reviewGuarantor({ workerId: "worker_1", decision: "REJECT", ninStatus: "FAILED" }, ADMIN),
+    (error) => {
+      assert.equal(error.code, "invalid-argument");
+      return true;
+    }
+  );
+  assert.equal((await db.collection("admin_audit").get()).size, 0);
+
+  await callable.reviewGuarantor(
+    { workerId: "worker_1", decision: "REJECT", ninStatus: "FAILED", feedback: "The NIN did not match the name given." },
+    ADMIN
+  );
+  const line = (await db.collection("admin_audit").get()).docs[0].data();
+  assert.equal(line.action, "KYC_REJECT");
+  assert.match(line.reason, /did not match/);
 });
 
 test("signing out deletes only this account's tokens, and only the stated device when given one", async () => {

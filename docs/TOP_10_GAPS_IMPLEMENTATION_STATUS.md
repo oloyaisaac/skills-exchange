@@ -158,7 +158,7 @@ in `functions/src/index.ts`, require a gate that **throws** (`authorizeAdmin(con
 | `refundEscrow` | yes (refunds, jobs, notifications) | **NO** |
 | `openReconciliationCase` | yes (transaction) | **NO** |
 | `recordReconciliationEvidenceFingerprint` | yes (transaction) | **NO** |
-| `reviewGuarantorSubmission` | yes (5 writes incl. `worker_kyc`) | **NO** |
+| `reviewGuarantorSubmission` | yes (5 writes incl. `worker_kyc`) | **YES** *(REM-077)* |
 | `resolveReport` | yes | **NO** |
 | `acknowledgeSos` | yes (`sosIncidents`) | **NO — newly found** |
 | `resolveSosIncident` | yes (incident + payouts) | **NO — newly found** |

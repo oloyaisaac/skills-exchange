@@ -30,6 +30,11 @@ const MUST_AUDIT = [
   "reviewWorkerApplication",
   "setWorkerActivationStatus",
   "resolveDispute",
+    // GAP-004 closed 2026-11-24. It approved or rejected a worker's guarantors, wrote NIN fingerprints
+    // and notified the worker with no `admin_audit` row. Now it writes the decision conditionally, then
+    // attributes it, and rolls the decision back (recording the failed attempt) if the audit cannot be
+    // written -- the same order and compensation as `reviewWorkerApplication`.
+    "reviewGuarantorSubmission",
     // GAP-005: writes admin_audit and admin_audit_reconciliation, so it must be attributed like any
     // other administrative decision. It audits FIRST and only then closes the marker.
     "completeAuditReconciliation",
@@ -47,7 +52,6 @@ const MUST_AUDIT = [
  * a statement that the gap exists, not that it is acceptable. GAP-005 does not fix them.
  */
 const KNOWN_UNAUDITED = [
-  "reviewGuarantorSubmission",
   "resolveReport",
   "applyRetentionPolicy",
   "recordReconciliationEvidenceFingerprint",

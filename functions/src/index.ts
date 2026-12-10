@@ -4272,9 +4272,109 @@ export const reviewGuarantorSubmission = functions.runWith(callable()).https.onC
     );
   }
 
-  // 1. The decision: status + feedback + NIN result + who reviewed + when.
+  // GAP-004 CLOSED: this decision is attributed, and cannot silently stand unattributed.
+  //
+  // It approved or rejected a worker's guarantors, wrote NIN fingerprints and notified the worker -- and
+  // recorded nothing in `admin_audit`. `scripts/check_admin_audit_written.mjs` carried it in
+  // `KNOWN_UNAUDITED`, whose own comment says "adding a name here is a statement that the gap exists, not
+  // that it is acceptable". The vocabulary was already there: `KYC_APPROVE` / `KYC_REJECT` /
+  // `KYC_RESUBMIT` are `AdminAuditAction` members, used by `reviewWorkerApplication` and by nothing here.
+  //
+  // Ordered like `reviewWorkerApplication`, which is the pattern this repository already trusts:
+  //
+  //   1. write the decision CONDITIONALLY on the version that was read, so a competing reviewer's
+  //      decision is never overwritten;
+  //   2. then record the audit row;
+  //   3. and if the audit write fails, put the decision back -- a guarantor review that cannot be
+  //      attributed must not stand, because it is what unlocks a worker's bidding.
+  //
+  // Auditing FIRST would be simpler and is what the guard rejects: a trail that claims a decision taken
+  // after a later write failed is a record of something that never happened.
+  const priorData = (submissionDoc.data() as Record<string, unknown>) ?? {};
+  const previousStatus = String(priorData.status ?? "NOT_STARTED");
+  // Every field the forward write touches, captured as it was, so compensation can restore it exactly.
+  // A field that was ABSENT is restored as absent rather than as an empty value.
+  const priorSubmission = {
+    reviewFeedback: priorData.reviewFeedback !== undefined ? priorData.reviewFeedback : admin.firestore.FieldValue.delete(),
+    reviewedAt: priorData.reviewedAt !== undefined ? priorData.reviewedAt : admin.firestore.FieldValue.delete(),
+    reviewedBy: priorData.reviewedBy !== undefined ? priorData.reviewedBy : admin.firestore.FieldValue.delete(),
+    ninVerificationStatus:
+      priorData.ninVerificationStatus !== undefined
+        ? priorData.ninVerificationStatus
+        : admin.firestore.FieldValue.delete(),
+  };
   const serverNow = admin.firestore.FieldValue.serverTimestamp();
-  await submissionRef.update(buildGuarantorReviewFields(command, serverNow));
+
+  // 1. The decision: status + feedback + NIN result + who reviewed + when.
+  const decision = await writeIfUnchanged(
+    submissionRef,
+    submissionDoc.updateTime,
+    buildGuarantorReviewFields(command, serverNow)
+  );
+  if (decision.outcome === "conflict") throw concurrentChangeError();
+
+  // 2. Attribute it. If this throws, the decision is rolled back below.
+  try {
+    await recordAdminDecision({
+      action:
+        command.status === "APPROVED" ? "KYC_APPROVE" : command.status === "REJECTED" ? "KYC_REJECT" : "KYC_RESUBMIT",
+      targetUid: command.workerId,
+      actor: adminUid,
+      reason: command.feedback,
+      before: { status: previousStatus },
+      after: { status: command.status, ninVerificationStatus: command.ninStatus, scope: "guarantors" },
+    });
+  } catch (error) {
+    // 3. Restore only while the document still holds the value THIS call wrote, so a newer review by
+    //    another operator is not ours to overwrite. The outcome is reported rather than assumed: a
+    //    compensation that lost a race leaves the decision in place, and the operator has to know that
+    //    rather than be told nothing happened.
+    // The forward write also set the review metadata, so every field it touched is put back -- restoring
+    // only `status` would leave a document holding the status of one decision and the reviewer of
+    // another. A field the forward write created is DELETED rather than set to null.
+    const outcome: CompensationOutcome = await restoreIfUnchanged(
+      submissionRef,
+      "status",
+      decision.version,
+      {
+        status: previousStatus,
+        reviewFeedback: priorSubmission.reviewFeedback,
+        reviewedAt: priorSubmission.reviewedAt,
+        reviewedBy: priorSubmission.reviewedBy,
+        ninVerificationStatus: priorSubmission.ninVerificationStatus,
+      },
+      decision.created
+    );
+    // The failed attempt is itself recorded, exactly as `reviewWorkerApplication` does: an audit that
+    // could not be written is the most interesting event in the trail, not the least.
+    await recordAuditReconciliation({
+      operation: "GUARANTOR_REVIEW",
+      entityType: "guarantor_submissions",
+      entityId: command.workerId,
+      actor: adminUid,
+      targetUid: command.workerId,
+      before: { status: previousStatus },
+      after: { status: command.status },
+      compensation: compensationStatusOf(outcome),
+      externalEffectPossible: false,
+      auditError: error,
+    });
+    throw new functions.https.HttpsError(
+      "internal",
+      outcome === "succeeded"
+        ? "The guarantor decision could not be recorded, so it was not applied. Try again."
+        : "The guarantor decision could not be recorded, and it could not be rolled back either. An " +
+          "operator must review this submission.",
+      { code: "AUDIT_WRITE_FAILED" }
+    );
+  }
+
+  // NOTE, stated rather than implied: steps 2-4 below (guarantor NIN fields, the `worker_kyc` mirror and
+  // the notification) are not part of the compensation above -- they run after the audit row exists, so a
+  // failure there cannot leave an unattributed decision, but it can leave a decision that is attributed
+  // and only partly applied. That is the recoverable direction: the trail names the operator and the
+  // decision, so a partial application is diagnosable. The reverse -- a fully applied decision with no
+  // record -- is the one that was worth closing.
 
   // 2. The per-guarantor NIN outcome (`ninVerificationStatus` / `verifiedAt` /
   //    `verifiedBy` are exactly the admin-reserved keys in firestore.rules), again only
@@ -8713,7 +8813,7 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
     /** The administrative operation that could not be audited. */
     operation: string;
     /** The kind of entity the decision changed, and its id. */
-    entityType: "worker_kyc" | "providers" | "disputes";
+    entityType: "worker_kyc" | "providers" | "disputes" | "guarantor_submissions";
     entityId: string;
     /** What the audit record would have said. */
     actor: string | undefined;

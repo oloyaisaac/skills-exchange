@@ -318,12 +318,19 @@ the closing-brace-aware probe produces and the one I trust.)
 | **`refundEscrow`** | claim | **yes — moves money** | **no** |
 | `resolveDispute` | `isAdmin()` | yes | yes |
 | `resolveReport` | `authorizeAdmin` | yes | **no** |
-| `reviewGuarantorSubmission` | `authorizeAdmin` | yes | **no** |
+| `reviewGuarantorSubmission` | `authorizeAdmin` | yes | yes *(REM-077)* |
 | `reviewWorkerApplication` | `isAdmin()` | yes | yes |
 | `setWorkerActivationStatus` | `isAdmin()` | yes | yes |
 
-**Mutating and unaudited: 5** — `refundEscrow`, `resolveReport`, `reviewGuarantorSubmission`,
-`openReconciliationCase`, `recordReconciliationEvidenceFingerprint`.
+**Mutating and unaudited: 4** — `refundEscrow`, `resolveReport`, `openReconciliationCase`,
+`recordReconciliationEvidenceFingerprint`.
+
+`reviewGuarantorSubmission` was the fifth until 2026-11-24 (REM-077). It approved or rejected a worker's
+guarantors, wrote NIN fingerprints and notified the worker with no `admin_audit` row, while the audit
+vocabulary already contained `KYC_APPROVE`/`KYC_REJECT`/`KYC_RESUBMIT`. It now writes the decision
+conditionally on the version read, attributes it, and rolls it back (recording the failed attempt in
+`admin_audit_reconciliation`) if the audit cannot be written. The guard moved it from `KNOWN_UNAUDITED`
+to `MUST_AUDIT`, so `check_admin_audit_written.mjs` now enforces it.
 
 A sixth apparent hit — `getDisputesQueue` — was a **false positive in my own probe**: the match was
 `seen.add(doc.id)` on a JavaScript `Set`, not a Firestore write. I checked it rather than reporting it.
@@ -342,10 +349,10 @@ guarantor identity data, refund state and dispute evidence and leave **no read r
 its internal detection: it finds **7** callables, not 16.
 
 **The precise fact, replacing both earlier phrasings:** the guard checks **7 of 15** gated callables and
-is structurally blind to the other 8. Of the **5 mutating-but-unaudited** callables, **4** are among
+is structurally blind to the other 8. Of the **4 mutating-but-unaudited** callables, **4** are among
 those it cannot see (`openReconciliationCase`, `recordReconciliationEvidenceFingerprint`,
-`resolveReport`, `reviewGuarantorSubmission`, plus `refundEscrow`, which uses the raw `hasAdminClaim`
-form).
+`resolveReport`, `refundEscrow`, the last using the raw `hasAdminClaim` form). `reviewGuarantorSubmission`
+left this set on 2026-11-24 (REM-077) and is now one of the 7 the guard checks.
 
 ### L.3 The audit write can silently fail
 
