@@ -10,6 +10,10 @@ process.env.GCLOUD_PROJECT = PROJECT_ID;
 process.env.GOOGLE_CLOUD_PROJECT = PROJECT_ID;
 process.env.FIREBASE_CONFIG = process.env.FIREBASE_CONFIG || JSON.stringify({ projectId: PROJECT_ID });
 process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080";
+// `resolveOpportunityLink` verifies the HMAC with `process.env.OPPORTUNITY_REF_SECRET` directly (it is
+// deliberately not a declared secret -- see the note above the callable), and reads it at CALL time.
+// Set before the dynamic import below so the value the handler sees is the one these tests sign with.
+process.env.OPPORTUNITY_REF_SECRET = process.env.OPPORTUNITY_REF_SECRET || "emulator-only-opportunity-ref-secret";
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -66,6 +70,8 @@ const {
   // the table was wrong in a way the pure tests happily confirmed.
   acknowledgeSos,
   resolveSosIncident,
+  registerPushToken,
+  resolveOpportunityLink,
   setDoorstepPin,
   verifyDoorstepPin,
   setWorkerAvailability,
@@ -123,6 +129,8 @@ const callable = {
   safetyMetrics: ft.wrap(getSafetyMetrics),
   acknowledgeSos: ft.wrap(acknowledgeSos),
   resolveSosIncident: ft.wrap(resolveSosIncident),
+  registerPushToken: ft.wrap(registerPushToken),
+  resolveOpportunityLink: ft.wrap(resolveOpportunityLink),
   setPin: ft.wrap(setDoorstepPin),
   verifyPin: ft.wrap(verifyDoorstepPin),
   setAvailability: ft.wrap(setWorkerAvailability),
@@ -292,6 +300,9 @@ const RESET_COLLECTIONS = [
   "agreements",
   // AUDIT-R32: a revocation written by one test would refuse every later test's session.
   "session_revocations",
+  // The SMS deep-link index. A reference left behind by one test is a working credential, and the next
+  // test asserting "an unknown reference is refused" would find it valid and pass for the wrong reason.
+  "opportunity_refs",
   // MATCH-003: availability state must not leak between tests, or a worker left available by one
   // test becomes dispatchable in the next.
   "providers",
@@ -311,16 +322,43 @@ const RESET_COLLECTIONS = [
   "worker_training",
 ];
 
+/**
+ * Sub-collections the reset must empty explicitly.
+ *
+ * Deleting a PARENT document does not delete its sub-collections -- they become orphans that still
+ * enumerate and still answer a read. `push_tokens` is written by `registerPushToken` under
+ * `users/{uid}`, so clearing `users` left every token behind and a later test counting tokens saw the
+ * previous test's. This is the sixth time this file has needed the same correction, and the only
+ * reason it is written as a separate list is that the mechanism is different from RESET_COLLECTIONS:
+ * one deletes documents, this one has to walk a path.
+ */
+const RESET_SUBCOLLECTIONS = [
+  ["users", "push_tokens"],
+];
+
+async function deleteDocuments(refs) {
+  // Batches are capped at 500 writes, so delete in chunks rather than assuming the collections
+  // stay small.
+  for (let i = 0; i < refs.length; i += 450) {
+    const batch = db.batch();
+    refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
+    await batch.commit();
+  }
+}
+
 async function reset() {
+  for (const [parent, sub] of RESET_SUBCOLLECTIONS) {
+    const parents = await db.collection(parent).get();
+    const refs = [];
+    for (const doc of parents.docs) {
+      const children = await doc.ref.collection(sub).get();
+      children.docs.forEach((child) => refs.push(child.ref));
+    }
+    await deleteDocuments(refs);
+  }
   for (const name of RESET_COLLECTIONS) {
     const snap = await db.collection(name).get();
-    // Batches are capped at 500 writes, so delete in chunks rather than assuming the collections
-    // stay small.
-    for (let i = 0; i < snap.docs.length; i += 450) {
-      const batch = db.batch();
-      snap.docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
-      await batch.commit();
-    }
+    await deleteDocuments(snap.docs.map((doc) => doc.ref));
   }
 }
 
@@ -1971,6 +2009,199 @@ test("the safety metrics are admin-only and count what the desk must answer", as
   assert.equal(metrics.reportsOpen, 1);
   assert.match(metrics.summary, /sos=1/);
   assert.match(metrics.summary, /reportsOpen=1/);
+});
+
+/**
+ * An issued SMS deep link: the index row plus the HMAC the callable will recompute.
+ *
+ * Signed here rather than through the issuing path because the point is to test the RESOLVER, and a
+ * test that went through the sender would pass on a matching bug in both halves.
+ */
+async function seedOpportunityReference({ jobId = "job_opp", uid = "worker_1", day } = {}) {
+  const { buildReference, buildIssuedReference, referenceDay } = await import("../lib/messaging/opportunityLinks.js");
+  const secret = process.env.OPPORTUNITY_REF_SECRET;
+  const issuedDay = day ?? referenceDay(Date.now());
+  const reference = buildReference(secret, jobId, uid, issuedDay);
+  await db.collection("opportunity_refs").doc(reference).set(
+    buildIssuedReference({ reference, jobId, uid, day: issuedDay, now: Date.now() })
+  );
+  return reference;
+}
+
+test("a forwarded SMS link is not access to the job it names", async () => {
+  await reset();
+  await db.collection("jobs").doc("job_opp").set({
+    postedByUid: "owner_1",
+    status: "POSTED",
+    category: "Plumbing",
+    district: "Nakawa",
+    budget: 80000,
+    description: "Leaking pipe under the sink.",
+    latitude: 0.3476,
+    longitude: 32.5825,
+  });
+  await db.collection("dispatch_attempts").doc("dispatch_job_opp_1").set({
+    jobId: "job_opp",
+    attemptNumber: 1,
+    candidateUids: ["worker_1"],
+    deadline: admin.firestore.Timestamp.fromMillis(Date.now() + 60_000),
+  });
+  const reference = await seedOpportunityReference({ jobId: "job_opp", uid: "worker_1" });
+
+  // Unauthenticated: possession of the SMS is not access.
+  await assert.rejects(callable.resolveOpportunityLink({ reference }, {}), (error) => {
+    assert.equal(error.code, "unauthenticated");
+    return true;
+  });
+
+  // The worker it was issued FOR gets the narrowed view.
+  const mine = await callable.resolveOpportunityLink({ reference }, WORKER);
+  assert.equal(mine.status, "open");
+  assert.equal(mine.jobId, "job_opp");
+  assert.equal(mine.serviceLabel, "Plumbing");
+  assert.equal(mine.areaLabel, "Nakawa");
+  assert.equal(mine.budgetUgx, 80000);
+  // Client PII must be absent from the PROJECTION, not merely unrendered by the caller.
+  for (const field of ["clientPhone", "latitude", "longitude", "address", "landmark"]) {
+    assert.equal(mine[field], undefined, `${field} must not reach a worker before they quote`);
+  }
+
+  // Somebody the SMS was forwarded to is told the link is not theirs, and is told nothing else.
+  const forwarded = await callable.resolveOpportunityLink({ reference }, STRANGER);
+  assert.equal(forwarded.status, "not_eligible");
+  assert.equal(forwarded.jobId, undefined, "a refusal must not disclose the job");
+});
+
+test("a link we did not mint is refused without confirming the job exists", async () => {
+  await reset();
+  await db.collection("jobs").doc("job_opp").set({
+    postedByUid: "owner_1",
+    status: "POSTED",
+    category: "Plumbing",
+    latitude: 0.3476,
+    longitude: 32.5825,
+  });
+  // Well-formed (16 base64url chars) but not ours: the shape check passes and the HMAC does not. This
+  // is the case that must not become an existence oracle.
+  await assert.rejects(
+    callable.resolveOpportunityLink({ reference: "AAAAAAAAAAAAAAAA" }, WORKER),
+    (error) => {
+      assert.equal(error.code, "not-found");
+      return true;
+    }
+  );
+  // No index row at all -- a reference minted before the index existed, or a forged one.
+  await assert.rejects(
+    callable.resolveOpportunityLink({ reference: "BBBBBBBBBBBBBBBB" }, WORKER),
+    (error) => {
+      assert.equal(error.code, "not-found");
+      return true;
+    }
+  );
+});
+
+test("a valid link to a job that has since been taken reports the job as closed", async () => {
+  await reset();
+  await db.collection("jobs").doc("job_opp").set({
+    postedByUid: "owner_1",
+    status: "POSTED",
+    category: "Plumbing",
+    // Assigned is what closes an opportunity: the window is gone whatever the status says.
+    assignedProviderUid: "worker_2",
+    latitude: 0.3476,
+    longitude: 32.5825,
+  });
+  const reference = await seedOpportunityReference({ jobId: "job_opp", uid: "worker_1" });
+
+  // `job_closed` and `not_eligible` are deliberately distinguishable: "this was ours and it is gone"
+  // is a different message from "this was never yours", and support needs to tell them apart.
+  const answer = await callable.resolveOpportunityLink({ reference }, WORKER);
+  assert.equal(answer.status, "job_closed");
+  assert.equal(answer.serviceLabel, "Plumbing");
+  assert.equal(answer.jobId, undefined, "a closed link does not hand over the job id");
+});
+
+test("a worker who was never contacted cannot use somebody else's reference", async () => {
+  await reset();
+  await db.collection("jobs").doc("job_opp").set({
+    postedByUid: "owner_1",
+    status: "POSTED",
+    category: "Plumbing",
+    latitude: 0.3476,
+    longitude: 32.5825,
+  });
+  // The dispatch attempt contacted worker_1 only. A valid HMAC proves we issued the link; it does not
+  // prove this caller was in the contacted group.
+  await db.collection("dispatch_attempts").doc("dispatch_job_opp_1").set({
+    jobId: "job_opp",
+    attemptNumber: 1,
+    candidateUids: ["worker_1"],
+    deadline: admin.firestore.Timestamp.fromMillis(Date.now() + 60_000),
+  });
+  // Signed for stranger_1, so the HMAC and the index row both genuinely name the stranger -- the
+  // dispatch attempt is then the ONLY thing that can refuse them. A reference signed for worker_1 would
+  // have been refused by the uid check instead, and the test would have proved nothing about contact.
+  const strangerRef = await seedOpportunityReference({ jobId: "job_opp", uid: "stranger_1" });
+  const answer = await callable.resolveOpportunityLink({ reference: strangerRef }, STRANGER);
+  assert.equal(answer.status, "not_eligible");
+  assert.equal(answer.jobId, undefined);
+});
+
+test("a push token is filed under the caller, never under a uid the caller supplies", async () => {
+  await reset();
+  const token = "fcm_token_0123456789abcdefghijklmnop";
+
+  await assert.rejects(callable.registerPushToken({ token }, {}), (error) => {
+    assert.equal(error.code, "unauthenticated");
+    return true;
+  });
+
+  // The client does not send a uid, and a uid in the payload must not be honoured even if it does: the
+  // token decides which device receives another account's notifications.
+  const filed = await callable.registerPushToken(
+    { token, uid: "worker_1" },
+    { auth: { uid: "resident_1", token: {} } }
+  );
+  assert.equal(filed.success, true);
+  const underResident = await db.collection("users").doc("resident_1").collection("push_tokens").get();
+  assert.equal(underResident.size, 1);
+  assert.equal(underResident.docs[0].data().token, token);
+  const underWorker = await db.collection("users").doc("worker_1").collection("push_tokens").get();
+  assert.equal(underWorker.size, 0, "a claim in the payload must not redirect the write");
+});
+
+test("re-registering a device keeps the date it first registered", async () => {
+  await reset();
+  const token = "fcm_token_0123456789abcdefghijklmnop";
+  const caller_ = { auth: { uid: "resident_1", token: {} } };
+
+  await callable.registerPushToken({ token, platform: "android" }, caller_);
+  const ref = db.collection("users").doc("resident_1").collection("push_tokens").doc(encodeURIComponent(token));
+  const first = (await ref.get()).data();
+  assert.equal(typeof first.createdAt, "number");
+  assert.equal(first.createdAt, first.updatedAt);
+
+  // FCM re-registers routinely -- rotation, reinstall, token refresh. Writing both fields every time
+  // reset the registration date, so "how long has this token been on this account" was really "when
+  // did the app last start".
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await callable.registerPushToken({ token, platform: "android" }, caller_);
+  const second = (await ref.get()).data();
+  assert.equal(second.createdAt, first.createdAt, "createdAt is the first registration");
+  assert.ok(second.updatedAt >= first.updatedAt, "updatedAt is the last one");
+  assert.equal((await db.collection("users").doc("resident_1").collection("push_tokens").get()).size, 1);
+});
+
+test("a token too short to be an FCM token is refused", async () => {
+  await reset();
+  await assert.rejects(
+    callable.registerPushToken({ token: "short" }, { auth: { uid: "resident_1", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "invalid-argument");
+      return true;
+    }
+  );
+  assert.equal((await db.collection("users").doc("resident_1").collection("push_tokens").get()).size, 0);
 });
 
 test("the SOS desk is admin-only, and acknowledging moves the incident exactly once", async () => {

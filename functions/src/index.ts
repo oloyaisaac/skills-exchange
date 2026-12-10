@@ -7075,12 +7075,21 @@ export const registerPushToken = functions.runWith(callable()).https.onCall(asyn
     throw new functions.https.HttpsError("invalid-argument", "A valid device token is required.");
   }
   const now = Date.now();
-  await db
+  const ref = db
     .collection("users")
     .doc(context.auth.uid)
     .collection("push_tokens")
-    .doc(encodeURIComponent(token))
-    .set({ token, platform, updatedAt: now, createdAt: now }, { merge: true });
+    .doc(encodeURIComponent(token));
+  // `createdAt` is the FIRST registration and `updatedAt` the last one. This wrote both on every call,
+  // so a device that re-registers (which FCM does routinely -- on rotation, on reinstall, on token
+  // refresh) had its registration date reset each time, and "how long has this token been on this
+  // account" became "when did the app last start". A merge write cannot express "only if absent", so
+  // the existing value is read first. A token is per-device and small, so this is one document read.
+  const existing = await ref.get();
+  const createdAt = existing.exists && typeof existing.get("createdAt") === "number"
+    ? (existing.get("createdAt") as number)
+    : now;
+  await ref.set({ token, platform, updatedAt: now, createdAt }, { merge: true });
   return { success: true };
 });
 
