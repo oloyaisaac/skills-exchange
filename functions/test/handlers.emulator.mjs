@@ -34,6 +34,10 @@ const {
   refundEscrow,
   getRefundStatus,
   resolveDispute,
+  fileDispute,
+  proposeJobAgreement,
+  acceptJobAgreement,
+  getWorkerWhereabouts,
   // GAP-005: the three admin callables the compensation and reconciliation work lives in. They were
   // never imported here, so the emulator suite exercised `resolveDispute`'s suspension branch but not
   // its sibling paths -- `setWorkerActivationStatus` and `reviewWorkerApplication` were fake-only.
@@ -58,6 +62,9 @@ const {
 } = await import("../lib/index.js");
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
+const { reservePayoutTransaction } = await import("../lib/payoutReservation.js");
+const { initiatePayout } = await import("../lib/momoDisbursement.js");
+const { claimRefund, releaseRefundClaim, refundClaimId, refundFailureId } = await import("../lib/refundReservation.js");
 const { confirmationRevision, updateConfirmationIfUnchanged } = await import("../lib/confirmationUpdate.js");
 const { commitSuccessfulConfirmation } = await import("../lib/confirmationSuccess.js");
 
@@ -79,6 +86,10 @@ const callable = {
   refund: ft.wrap(refundEscrow),
   refundStatus: ft.wrap(getRefundStatus),
   dispute: ft.wrap(resolveDispute),
+  fileDispute: ft.wrap(fileDispute),
+  proposeJobAgreement: ft.wrap(proposeJobAgreement),
+  acceptJobAgreement: ft.wrap(acceptJobAgreement),
+  getWorkerWhereabouts: ft.wrap(getWorkerWhereabouts),
   // R11-P2-06: the safety callables are exercised through their real handlers too, so the path that
   // runs in production (auth context, Firestore reads and writes, the pure core) is what is tested.
   fileReport: ft.wrap(fileReport),
@@ -236,6 +247,11 @@ const RESET_COLLECTIONS = [
   // AUDIT-R31: admin_audit accumulated across tests, because this list predates R24 adding the
   // audit trail. A test asserting "no suspension was recorded" then saw the previous test's record.
   "admin_audit",
+  // §11: the same failure again, for the fourth time in this list. Without this, the first agreement
+  // test's document survived into the second, so "a stranger cannot set the terms" found version 1
+  // already present and every subsequent assertion read the wrong document. Caught by the five
+  // cascading failures rather than by the one that caused them.
+  "agreements",
   // AUDIT-R32: a revocation written by one test would refuse every later test's session.
   "session_revocations",
   // MATCH-003: availability state must not leak between tests, or a worker left available by one
@@ -385,6 +401,282 @@ test("concurrent collection reservations serialize on the job and preserve one r
   const job = await db.collection("jobs").doc("job_1").get();
   assert.equal(job.get("activeCollectionId"), records.docs[0].id);
   assert.equal(records.docs[0].get("status"), "PENDING");
+});
+
+test("concurrent payout reservations serialize on the job and exactly one wins", async () => {
+  // AUDIT-R39: this is the test the suite should have had before the defect. The unit tests prove
+  // the DECISION (loser sees `already_reserved` and stops) against a fake; this proves the ENGINE
+  // serialises, which is the part a fake cannot show. Eight claims, one document, one winner.
+  await reset();
+  await seedPayoutJob();
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const results = await Promise.all(Array.from({ length: 8 }, (_, i) =>
+    reservePayoutTransaction(db, {
+      payoutId: "PAYOUT-atomic-1", jobId: "job_1", payoutKind: "RELEASE",
+      workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000,
+      currency: "UGX", provider: "MTN_MOMO", status: "PAYOUT_RESERVED",
+      clientUid: "owner_1", releasedBy: "owner_1", transactionId: "MOMO-1",
+      providerReferenceId: "ref-1",
+    }, job, () => 1234)));
+  assert.equal(results.filter(r => r === "reserved").length, 1, "exactly one claim may win");
+  assert.equal(results.filter(r => r === "already_reserved").length, 7, "the rest must lose");
+  const records = await db.collection("payouts").where("jobId", "==", "job_1").get();
+  assert.equal(records.size, 1, "one claim, one document");
+});
+
+test("a payout claim is refused when the job changed after validation", async () => {
+  // AUDIT-R39b: validation read the job; by the time the claim commits the job has been cancelled
+  // or reassigned. Paying against the stale snapshot is the bug, so the claim must be refused and
+  // nothing written.
+  await reset();
+  await seedPayoutJob();
+  const validated = (await db.collection("jobs").doc("job_1").get()).data();
+  await db.collection("jobs").doc("job_1").update({ status: "CANCELLED" });
+  const result = await reservePayoutTransaction(db, {
+    payoutId: "PAYOUT-stale", jobId: "job_1", payoutKind: "RELEASE",
+    workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000,
+    currency: "UGX", provider: "MTN_MOMO", status: "PAYOUT_RESERVED",
+    clientUid: "owner_1", releasedBy: "owner_1", transactionId: "MOMO-1",
+    providerReferenceId: "ref-1",
+  }, validated, () => 1234);
+  assert.equal(result, "job_changed");
+  assert.equal((await db.collection("payouts").doc("PAYOUT-stale").get()).exists, false,
+    "a refused claim must not leave a document behind");
+});
+
+/**
+ * END-TO-END, against the real transaction engine.
+ *
+ * The unit tests prove `submitDisbursement`'s DECISIONS over `PayoutDeps` doubled. They cannot prove
+ * that the real `reservePayout` -- the transaction in payoutReservation.ts, reading the real `jobs`
+ * and `payouts` collections -- actually refuses the second of two concurrent callers. That is the
+ * defect's actual shape: everything decided correctly, and two callers both reaching MTN.
+ *
+ * Here every dependency is real except the network. `reservePayout` runs the genuine transaction
+ * against the emulator; if it stopped serialising, `requestPayout` would be called more than once
+ * and this fails.
+ */
+function payoutDeps(overrides = {}) {
+  const calls = { request: 0, reserves: [] };
+  const deps = {
+    outboundEnabled: true,
+    async findPendingPayout() { return null; }, // no local gate: force the claim to be the gate
+    async getJob(jobId) {
+      const snap = await db.collection("jobs").doc(jobId).get();
+      return snap.exists ? { jobId: snap.id, ...snap.data() } : null;
+    },
+    async acquireToken() { return { ok: true, token: "token" }; },
+    async requestPayout() {
+      calls.request += 1;
+      return { statusCode: 202 };
+    },
+    async queryProviderPayoutStatus() { return { kind: "ok", status: "PENDING", statusCode: 200 }; },
+    async reservePayout(record, expectedJob) {
+      calls.reserves.push(record.payoutId);
+      return reservePayoutTransaction(db, record, expectedJob, () => 1234);
+    },
+    async releasePayout(payoutId) { await db.collection("payouts").doc(payoutId).delete(); },
+    async persistPayout(record) {
+      const clean = {};
+      for (const [k, v] of Object.entries(record)) if (v !== undefined) clean[k] = v;
+      await db.collection("payouts").doc(record.payoutId).set(clean, { merge: true });
+    },
+    async updatePayout(ref, patch) { await db.collection("payouts").doc(ref).set(patch, { merge: true }); },
+    now: () => 1000,
+    randomUuid: () => "reference-1",
+    ...overrides,
+  };
+  return { deps, calls };
+}
+
+// Field names taken from `loadPayoutConfig`, not guessed: the credentials are MTN_* and the
+// environment/host are MOMO_*. My first version used MOMO_* for all five and would have failed on
+// config before exercising anything it was written to test.
+const PAYOUT_ENV = {
+  MOMO_BASE_URL: "https://sandbox.momodeveloper.mtn.com",
+  MOMO_ENVIRONMENT: "sandbox",
+  MTN_API_USER: "user",
+  MTN_API_KEY: "key",
+  MTN_SUBSCRIPTION_KEY: "sub",
+};
+
+/**
+ * The full input a REAL release call carries.
+ *
+ * My first version omitted `amountUgx` and `workerMomoNumber`, and `validatePayoutInput` rejects both
+ * (amount must be a positive number; the payee must resolve to the job's assigned worker). Those
+ * three tests would have failed on validation and never reached the claim they exist to prove -- and
+ * they would have failed in CI, where I cannot run them. Read off the validator rather than guessed.
+ */
+const PAYOUT_INPUT = {
+  clientUid: "owner_1",
+  jobId: "job_1",
+  amountUgx: 45000,
+  workerMomoNumber: "+256700000000",
+  payoutId: "PAYOUT-e2e-1",
+  env: PAYOUT_ENV,
+};
+
+/** A job that `validatePayoutInput` accepts, seeded into the emulator. */
+async function seedPayoutJob() {
+  await db.collection("jobs").doc("job_1").set({
+    postedByUid: "owner_1",
+    status: "COMPLETED",
+    escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    laborTotal: 45000,
+    materialsSubtotal: 5000,
+    grandTotal: 50000,
+    budget: 50000,
+    assignedWorkerId: "worker_1",
+    assignedProvider: "worker_1",
+    assignedProviderId: "worker_1",
+    momoPhoneNumber: "+256700000000",
+    currency: "UGX",
+  });
+}
+
+test("end-to-end: two concurrent payouts on one job reach MTN exactly once", async () => {
+  await reset();
+  await seedPayoutJob();
+  const { deps, calls } = payoutDeps();
+  // Both calls are given the SAME payout id, which is what a duplicate client request looks like.
+  const results = await Promise.all([
+    initiatePayout({ ...PAYOUT_INPUT }, deps),
+    initiatePayout({ ...PAYOUT_INPUT }, deps),
+  ]);
+  // EXACTLY one, not "at most one". "At most one" is also satisfied by zero, which would mean the
+  // claim is over-blocking and proves nothing about serialisation. Both callers must reach the
+  // claim; exactly one must get past it.
+  assert.equal(calls.reserves.length, 2, "both callers must attempt the claim");
+  assert.equal(calls.request, 1, `the provider must be asked exactly once, asked ${calls.request} times`);
+  assert.equal(results.filter(r => r.ok).length, 1, "exactly one caller may report success");
+  const loser = results.find(r => !r.ok);
+  assert.equal(loser.error.code, "already_pending",
+    `the loser must be refused on the claim, got ${JSON.stringify(loser.error)}`);
+  // One document, and it carries the winner's state -- not two records from two payments.
+  const records = await db.collection("payouts").where("jobId", "==", "job_1").get();
+  assert.equal(records.size, 1, "one payout, one document");
+});
+
+test("end-to-end: the payout claim is written BEFORE the provider is contacted", async () => {
+  // The ordering property, observed rather than inferred: read the payouts collection from inside
+  // the provider stub. If the claim had not committed yet, this finds nothing.
+  await reset();
+  await seedPayoutJob();
+  let claimSeenAtProviderCall = null;
+  const { deps } = payoutDeps({
+    async requestPayout() {
+      const snap = await db.collection("payouts").doc("PAYOUT-order-1").get();
+      claimSeenAtProviderCall = snap.exists ? String(snap.get("status")) : null;
+      return { statusCode: 202 };
+    },
+  });
+  const result = await initiatePayout({ ...PAYOUT_INPUT, payoutId: "PAYOUT-order-1" }, deps);
+  assert.equal(result.ok, true, `payout should initiate: ${JSON.stringify(result)}`);
+  assert.equal(claimSeenAtProviderCall, "PAYOUT_RESERVED",
+    "when MTN is asked to pay, the claim must already be on disk");
+});
+
+test("concurrent refund claims on one job: exactly one wins", async () => {
+  // AUDIT-R39c. This claim has never executed before -- `performEscrowRefund` sits behind
+  // REFUNDS_ENABLED = false, so every existing refund test exercises the DISABLED branch and stops
+  // at the gate. A double-refund defence that has never run once is a hypothesis, and this is the
+  // test that turns it into evidence.
+  await reset();
+  const fields = { amount: 20000, currency: "UGX", providerReferenceId: "ref-1", reason: "dispute", actor: "admin" };
+  const results = await Promise.all(Array.from({ length: 8 }, () =>
+    claimRefund(db, "job_1", fields, () => 1234)));
+  assert.equal(results.filter(r => r.result === "claimed").length, 1, "exactly one claim may win");
+  assert.equal(results.filter(r => r.result === "already_claimed").length, 7, "the rest must be refused");
+  const rows = await db.collection("refunds").where("jobId", "==", "job_1").get();
+  assert.equal(rows.size, 1, "one claim, one document");
+});
+
+test("a refund claim blocks a second refund across the whole job, not just the same amount", async () => {
+  // The claim id is REFUND-<jobId>, so the gate is the JOB. My earlier comment claimed the id was
+  // derived from job AND amount, which the code never did -- and a per-amount id would let a full
+  // refund and a partial refund of the same payment both through.
+  await reset();
+  const base = { currency: "UGX", providerReferenceId: "ref-1", reason: "dispute", actor: "admin" };
+  assert.equal((await claimRefund(db, "job_1", { ...base, amount: 20000 }, () => 1234)).result, "claimed");
+  assert.equal((await claimRefund(db, "job_1", { ...base, amount: 20000 }, () => 1234)).result, "already_claimed");
+  assert.equal((await claimRefund(db, "job_1", { ...base, amount: 5000 }, () => 1234)).result, "already_claimed",
+    "a partial refund of an already-claimed job must not slip through on a different amount");
+});
+
+test("a released refund claim can be retried, and a failure record never blocks it", async () => {
+  await reset();
+  const fields = { amount: 20000, currency: "UGX", providerReferenceId: "ref-1", reason: "dispute", actor: "admin" };
+  assert.equal((await claimRefund(db, "job_1", fields, () => 1234)).result, "claimed");
+  await releaseRefundClaim(db, "job_1");
+  assert.equal((await db.collection("refunds").doc(refundClaimId("job_1")).get()).exists, false);
+  assert.equal((await claimRefund(db, "job_1", fields, () => 1234)).result, "claimed", "a retry must be allowed");
+
+  // The audit row for a failed attempt lives under a DIFFERENT id. If it shared the claim id it
+  // would block every future retry, which is the bug the release exists to avoid.
+  const failId = refundFailureId("job_1", 999);
+  assert.notEqual(failId, refundClaimId("job_1"));
+  // Release again, then write only the failure row: the audit trail must not gate a retry.
+  await releaseRefundClaim(db, "job_1");
+  await db.collection("refunds").doc(failId).set({ status: "FAILED" });
+  assert.equal((await claimRefund(db, "job_1", fields, () => 1234)).result, "claimed",
+    "a FAILED audit row must not block a legitimate retry");
+});
+
+test("the refund claim id is deterministic for a job and differs between jobs", async () => {
+  // A uuid here would silently recreate the defect: a second document is a second refund.
+  assert.equal(refundClaimId("job_1"), refundClaimId("job_1"));
+  assert.notEqual(refundClaimId("job_1"), refundClaimId("job_2"));
+});
+
+test("end-to-end: a job cancelled between validation and claim never reaches MTN", async () => {
+  // AUDIT-R39b at the real boundary. `getJob` returns the job and then it is cancelled -- exactly
+  // the window that exists between validating and claiming in production.
+  await reset();
+  await seedPayoutJob();
+  const { deps, calls } = payoutDeps({
+    async getJob(jobId) {
+      const snap = await db.collection("jobs").doc(jobId).get();
+      // Cancel AFTER the snapshot is taken, before the claim runs.
+      await db.collection("jobs").doc(jobId).update({ status: "CANCELLED" });
+      return snap.exists ? { jobId: snap.id, ...snap.data() } : null;
+    },
+  });
+  const result = await initiatePayout({ ...PAYOUT_INPUT, payoutId: "PAYOUT-cancel-1" }, deps);
+  assert.equal(result.ok, false, "a cancelled job must not be paid");
+  assert.equal(calls.request, 0, "MTN must never be contacted");
+});
+
+test("a payout is reclaimed only from a provably unpaid attempt", async () => {
+  // The reclaim rule: PAYOUT_FAILED is provably unpaid and must not block the owner forever.
+  // Everything else -- a live claim, an ambiguous timeout, a completed payout -- refuses, because
+  // "we do not know" is not permission to pay again.
+  await reset();
+  await seedPayoutJob();
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const record = {
+    payoutId: "PAYOUT-reclaim", jobId: "job_1", payoutKind: "RELEASE",
+    workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000,
+    currency: "UGX", provider: "MTN_MOMO", status: "PAYOUT_RESERVED",
+    clientUid: "owner_1", releasedBy: "owner_1", transactionId: "MOMO-1",
+    providerReferenceId: "ref-1",
+  };
+  for (const [status, expected] of [
+    ["PAYOUT_FAILED", "reserved"],
+    ["PAYOUT_RESERVED", "already_reserved"],
+    ["PAYOUT_UNKNOWN", "already_reserved"],
+    ["PAYOUT_PENDING", "already_reserved"],
+    ["PAYOUT_SUCCESSFUL", "already_reserved"],
+    ["NEEDS_RECONCILIATION", "already_reserved"],
+    [null, "already_reserved"],
+  ]) {
+    await db.collection("payouts").doc("PAYOUT-reclaim").delete();
+    const seed = { jobId: "job_1" };
+    if (status !== null) seed.status = status;
+    await db.collection("payouts").doc("PAYOUT-reclaim").set(seed);
+    const result = await reservePayoutTransaction(db, record, job, () => 1234);
+    assert.equal(result, expected, `status ${status} must be ${expected}`);
+  }
 });
 
 test("reservation rolls back the job marker if creating its record fails", async () => {
@@ -866,6 +1158,358 @@ async function seedCompletedJob(overrides = {}) {
     ...overrides,
   });
 }
+
+// ============================================================================
+// PHASE 2 / §9: where a worker is, and who may be told.
+//
+// `firestore.rules` closed the provider row to everybody but its owner and admins, because it carries
+// a live GPS fix and rules cannot hide one field. The comment there promised "a callable that reveals
+// the address only at the authorised stage" -- and nothing implemented it, so the authorised stage was
+// defined and unreachable: a resident could never learn where their worker was.
+// ============================================================================
+
+async function seedLocatedJob({ status = "WORKER_EN_ROUTE", enRoute = true, capturedAt = Date.now() } = {}) {
+  await db.collection("jobs").doc("job_l1").set({
+    postedByUid: "resident_1",
+    assignedProviderUid: "worker_1",
+    status,
+    providerEnRoute: enRoute,
+  });
+  await db.collection("providers").doc("worker_1").set({
+    uid: "worker_1",
+    latitude: 0.3476,
+    longitude: 32.5825,
+    lastLocationAt: capturedAt,
+  });
+}
+
+test("a resident is given their worker's position while the worker is travelling", async () => {
+  await reset();
+  await seedLocatedJob();
+  const result = await callable.getWorkerWhereabouts({ jobId: "job_l1" }, { auth: { uid: "resident_1" } });
+  assert.equal(result.showsExact, true, "a binding job with the worker en route is the authorised stage");
+  assert.equal(result.latitude, 0.3476);
+  assert.equal(result.longitude, 32.5825);
+  assert.match(result.text, /location/i);
+});
+
+test("nobody outside the job is told anything, not even whether a position exists", async () => {
+  // This is the boundary the rules change was made for. A callable that answered here would undo it.
+  await reset();
+  await seedLocatedJob();
+  await assert.rejects(
+    callable.getWorkerWhereabouts({ jobId: "job_l1" }, { auth: { uid: "stranger_1" } }),
+    (e) => { assert.equal(e.code, "permission-denied"); return true; }
+  );
+  await assert.rejects(
+    callable.getWorkerWhereabouts({ jobId: "job_l1" }, {}),
+    (e) => { assert.equal(e.code, "unauthenticated"); return true; }
+  );
+});
+
+test("before the worker sets off the resident gets a sentence, not coordinates", async () => {
+  // §9: the position is shared once the visit is being coordinated, not from the moment a worker is
+  // selected. Otherwise "I have been chosen for a job" would publish a home address.
+  await reset();
+  await seedLocatedJob({ status: "ACCEPTED", enRoute: false });
+  const result = await callable.getWorkerWhereabouts({ jobId: "job_l1" }, { auth: { uid: "resident_1" } });
+  assert.equal(result.showsExact, false);
+  assert.equal(result.latitude, null, "no coordinates before the authorised stage");
+  assert.equal(result.longitude, null);
+});
+
+test("a stale fix is reported as aged, not as a current position", async () => {
+  // §9: "do not claim exact distances when only approximate location data is available". A fix from
+  // an hour ago plotted as live is a wrong answer that looks like a right one.
+  await reset();
+  await seedLocatedJob({ capturedAt: Date.now() - 60 * 60_000 });
+  const result = await callable.getWorkerWhereabouts({ jobId: "job_l1" }, { auth: { uid: "resident_1" } });
+  assert.equal(result.showsExact, false);
+  assert.equal(result.latitude, null, "an hour-old fix is not a live position");
+  assert.match(result.text, /minutes ago/i, "and it says how old it is");
+});
+
+test("a completed job no longer publishes the worker's position", async () => {
+  await reset();
+  await seedLocatedJob({ status: "COMPLETED", enRoute: true });
+  const result = await callable.getWorkerWhereabouts({ jobId: "job_l1" }, { auth: { uid: "resident_1" } });
+  assert.equal(result.showsExact, false, "the visit is over; the last known position is not owed");
+});
+
+test("the worker can see their own position, and a job with no worker assigned says so", async () => {
+  await reset();
+  await seedLocatedJob();
+  const own = await callable.getWorkerWhereabouts({ jobId: "job_l1" }, { auth: { uid: "worker_1" } });
+  assert.equal(own.showsExact, true);
+
+  await db.collection("jobs").doc("job_l2").set({ postedByUid: "resident_1", status: "POSTED" });
+  const empty = await callable.getWorkerWhereabouts({ jobId: "job_l2" }, { auth: { uid: "resident_1" } });
+  assert.equal(empty.showsExact, false);
+  assert.match(empty.text, /no worker/i);
+});
+
+// ============================================================================
+// PHASE 4 / §11: the digital job agreement. `jobAgreement.ts` had 21 passing tests and no caller, so
+// the price a worker agreed to lived only in the last write of the job document. After any change the
+// original figure was gone, and a dispute over "what did we agree" had no answer to appeal to.
+// ============================================================================
+
+const AGREEMENT_TERMS = {
+  description: "Replace the broken gate latch and rehang the gate.",
+  scopeOfWork: "Remove the old latch, fit a new one, rehang the gate so it closes squarely.",
+  servicePrice: 80000,
+  materialsCost: 45000,
+  additionalCharges: 0,
+  jobLocation: "Kira, off the Nsasa road",
+  expectedStartDate: "2026-12-01",
+  expectedCompletionDate: "2026-12-03",
+  paymentAgreement: "Released from escrow when the resident confirms the gate closes.",
+  cancellationPolicyRef: "cancellation-policy-v3",
+  clientResponsibilities: "Provide access to the compound on the agreed days.",
+  providerResponsibilities: "Supply the latch and fittings, and leave the site clean.",
+  completionRequirements: "The gate closes and latches without lifting.",
+  safetyConditions: "No work on the gate while children are in the compound.",
+  disputeProcessRef: "dispute-process-v2",
+};
+
+test("a party can propose terms, and the server computes the total", async () => {
+  await reset();
+  await seedDisputableJob();
+  const result = await callable.proposeJobAgreement(
+    { jobId: "job_d1", terms: AGREEMENT_TERMS },
+    { auth: { uid: "resident_1" } }
+  );
+  assert.equal(result.version, 1, "the first proposal is version 1");
+  assert.equal(result.amended, false);
+  assert.equal(result.totalUgx, 125000, "service + materials + extras, computed by the server");
+  assert.deepEqual(result.outstanding.sort(), ["client", "provider"], "neither has accepted yet");
+
+  const stored = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.equal(stored.versions.length, 1);
+  assert.equal(stored.versions[0].terms.jobRef, "job_d1", "the job ref comes from the job, not the form");
+  assert.equal(stored.parties.length, 2, "both parties are named, so either can read it");
+  assert.match(stored.versions[0].contentHash, /^[0-9a-f]{64}$/, "content-addressed");
+});
+
+test("a stranger cannot set the terms of somebody else's job", async () => {
+  await reset();
+  await seedDisputableJob();
+  await assert.rejects(
+    callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "stranger_1" } }),
+    (e) => { assert.equal(e.code, "permission-denied"); return true; }
+  );
+  assert.equal((await db.collection("agreements").get()).size, 0);
+});
+
+test("terms the §11 core refuses are refused here, with the core's own sentence", async () => {
+  await reset();
+  await seedDisputableJob();
+  // §11 lists seventeen items. A missing one is not an agreement, and the core says which.
+  const { safetyConditions, ...missingOne } = AGREEMENT_TERMS;
+  await assert.rejects(
+    callable.proposeJobAgreement({ jobId: "job_d1", terms: missingOne }, { auth: { uid: "resident_1" } }),
+    (e) => { assert.equal(e.code, "invalid-argument"); assert.match(e.message, /safetyConditions/); return true; }
+  );
+  // A price of zero, and a sub-shilling amount, are both refused: whole UGX only.
+  await assert.rejects(
+    callable.proposeJobAgreement({ jobId: "job_d1", terms: { ...AGREEMENT_TERMS, servicePrice: 0 } }, { auth: { uid: "resident_1" } }),
+    (e) => { assert.equal(e.code, "invalid-argument"); return true; }
+  );
+  await assert.rejects(
+    callable.proposeJobAgreement({ jobId: "job_d1", terms: { ...AGREEMENT_TERMS, materialsCost: 1000.5 } }, { auth: { uid: "resident_1" } }),
+    (e) => { assert.equal(e.code, "invalid-argument"); return true; }
+  );
+});
+
+test("the agreement binds only when BOTH parties accept the same version", async () => {
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+
+  const first = await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  assert.equal(first.binding, false, "one acceptance is a proposal, not an agreement");
+
+  const second = await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } });
+  assert.equal(second.binding, true, "both parties accepted this exact content");
+
+  const job = (await db.collection("jobs").doc("job_d1").get()).data();
+  assert.equal(job.agreedTotalUgx, 125000, "the binding total is written where a dispute can find it");
+  assert.equal(job.agreementBindingVersion, 1);
+});
+
+test("a party cannot accept on the other party's behalf", async () => {
+  // The §11 authorization rule: "prevent one party from changing the other party's accepted
+  // agreement". A stranger is refused outright; accepting twice as the same person is idempotent
+  // rather than a second acceptance.
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await assert.rejects(
+    callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "stranger_1" } }),
+    (e) => { assert.equal(e.code, "permission-denied"); return true; }
+  );
+  const a = await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  const b = await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  assert.equal(b.alreadyAccepted, true, "a retried tap is not a second acceptance");
+  assert.equal(a.binding, b.binding);
+  const stored = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.equal(stored.acceptances.length, 1, "one acceptance from one person");
+});
+
+test("an amendment supersedes, and a stale amendment is refused rather than silently losing", async () => {
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+
+  // The price changed, so §11 requires an amendment with a reason -- not an overwrite.
+  const amended = await callable.proposeJobAgreement(
+    { jobId: "job_d1", priorVersion: 1, reason: "Latch had to be a heavier gauge.", terms: { ...AGREEMENT_TERMS, materialsCost: 60000 } },
+    { auth: { uid: "resident_1" } }
+  );
+  assert.equal(amended.version, 2);
+  assert.equal(amended.amended, true);
+  assert.equal(amended.totalUgx, 140000);
+  assert.deepEqual(amended.outstanding.sort(), ["client", "provider"], "v1's acceptances do not carry to v2");
+
+  const stored = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.equal(stored.versions.length, 2, "the original version is still there, unchanged");
+  assert.equal(stored.versions[0].terms.materialsCost, 45000, "v1 still says what was agreed");
+  assert.equal(stored.versions[1].supersedes.version, 1);
+  assert.equal(stored.versions[1].reason, "Latch had to be a heavier gauge.");
+
+  // The stale-write race: an amendment claiming to be based on v1 when v2 exists would discard v2.
+  await assert.rejects(
+    callable.proposeJobAgreement(
+      { jobId: "job_d1", priorVersion: 1, reason: "another change", terms: { ...AGREEMENT_TERMS, materialsCost: 70000 } },
+      { auth: { uid: "worker_1" } }
+    ),
+    (e) => { assert.equal(e.code, "invalid-argument"); assert.match(e.message, /stale/i); return true; }
+  );
+});
+
+test("a second original is refused, and identical amendment terms are refused", async () => {
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await assert.rejects(
+    callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } }),
+    (e) => { assert.equal(e.code, "invalid-argument"); assert.match(e.message, /amend/i); return true; }
+  );
+  await assert.rejects(
+    callable.proposeJobAgreement(
+      { jobId: "job_d1", priorVersion: 1, reason: "no change at all", terms: AGREEMENT_TERMS },
+      { auth: { uid: "resident_1" } }
+    ),
+    (e) => { assert.equal(e.code, "invalid-argument"); assert.match(e.message, /identical/i); return true; }
+  );
+});
+
+// ============================================================================
+// REM-027: filing a dispute. `disputeWorkflow.ts` had 31 passing tests and no caller, so the only
+// way a dispute existed was a client writing straight into `disputes` against a rule that checked
+// exactly one field. These exercise the callable that closes that.
+// ============================================================================
+
+async function seedDisputableJob(overrides = {}) {
+  await db.collection("jobs").doc("job_d1").set({
+    postedByUid: "resident_1",
+    assignedProviderUid: "worker_1",
+    status: "COMPLETED",
+    escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    ...overrides,
+  });
+}
+
+test("a party can file a dispute and the respondent is told", async () => {
+  await reset();
+  await seedDisputableJob();
+  const result = await callable.fileDispute(
+    { jobId: "job_d1", category: "non_completion", description: "The worker did not finish the gate and left." },
+    { auth: { uid: "resident_1" } }
+  );
+  assert.ok(result.disputeId, "a dispute id is returned");
+  assert.equal(result.status, "AWAITING_RESPONSE");
+  assert.ok(result.responseDeadline > Date.now(), "the deadline is in the future and set by the server");
+
+  const stored = (await db.collection("disputes").doc(result.disputeId).get()).data();
+  assert.equal(stored.reportedBy, "resident_1", "the filer is the authenticated uid, not a claim");
+  assert.equal(stored.reportedUserId, "worker_1", "the respondent is derived from the JOB, not the request");
+  assert.equal(stored.jobId, "job_d1");
+  assert.equal(stored.status, "AWAITING_RESPONSE");
+
+  const notices = await db.collection("notifications").where("userId", "==", "worker_1").get();
+  assert.equal(notices.size, 1, "the respondent is told, or they cannot answer before the deadline");
+  assert.equal(notices.docs[0].get("type"), "DISPUTE_FILED");
+});
+
+test("the respondent may also file, and the roles invert from the job", async () => {
+  await reset();
+  await seedDisputableJob();
+  const result = await callable.fileDispute(
+    { jobId: "job_d1", category: "no_show", description: "I finished the work and the payment was never released." },
+    { auth: { uid: "worker_1" } }
+  );
+  const stored = (await db.collection("disputes").doc(result.disputeId).get()).data();
+  assert.equal(stored.reportedBy, "worker_1");
+  assert.equal(stored.reportedUserId, "resident_1", "the resident is the respondent when the worker files");
+});
+
+test("a stranger cannot dispute a job", async () => {
+  await reset();
+  await seedDisputableJob();
+  await assert.rejects(
+    callable.fileDispute(
+      { jobId: "job_d1", category: "non_completion", description: "I am not a party to this job at all." },
+      { auth: { uid: "stranger_1" } }
+    ),
+    (e) => { assert.equal(e.code, "permission-denied"); return true; }
+  );
+  assert.equal((await db.collection("disputes").get()).size, 0);
+});
+
+test("the tested policy core is the gate, not the rules", async () => {
+  // Every one of these would have been ACCEPTED by the old direct-write rule, which checked only
+  // `reportedBy == request.auth.uid`. That is the whole point of routing filing through the server.
+  await reset();
+  await seedDisputableJob();
+  const cases = [
+    ["an unknown category", { category: "NOT_A_CATEGORY", description: "A description long enough to pass." }],
+    ["a two-word description", { category: "non_completion", description: "bad work" }],
+  ];
+  for (const [label, body] of cases) {
+    await assert.rejects(
+      callable.fileDispute({ jobId: "job_d1", ...body }, { auth: { uid: "resident_1" } }),
+      (e) => { assert.equal(e.code, "invalid-argument", label); return true; },
+      label
+    );
+  }
+  assert.equal((await db.collection("disputes").get()).size, 0, "nothing invalid is stored");
+});
+
+test("one live dispute per job per raiser, so a filing cannot freeze payment indefinitely", async () => {
+  // `settlementPermitted` refuses while any dispute is open on the job. Unlimited filings would be a
+  // way to hold a worker's money forever without ever losing an argument.
+  await reset();
+  await seedDisputableJob();
+  const body = { jobId: "job_d1", category: "non_completion", description: "The first filing, long enough to pass." };
+  await callable.fileDispute(body, { auth: { uid: "resident_1" } });
+  await assert.rejects(
+    callable.fileDispute({ ...body, description: "A second filing while the first is still open." }, { auth: { uid: "resident_1" } }),
+    (e) => { assert.equal(e.code, "already-exists"); return true; }
+  );
+  assert.equal((await db.collection("disputes").get()).size, 1, "only the first filing exists");
+});
+
+test("an unauthenticated caller cannot file a dispute", async () => {
+  await reset();
+  await seedDisputableJob();
+  await assert.rejects(
+    callable.fileDispute({ jobId: "job_d1", category: "non_completion", description: "Long enough description here." }, {}),
+    (e) => { assert.equal(e.code, "unauthenticated"); return true; }
+  );
+  assert.equal((await db.collection("disputes").get()).size, 0);
+});
 
 test("an unauthenticated caller cannot file a report", async () => {
   await reset();

@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1409" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1413" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -193,7 +193,7 @@ jobs:
           # The step only passes when exactly the handler tests ran and none failed: an exact count
           # makes a suite that silently runs nothing a failure rather than a green check.
           [ "$status" -eq 0 ] || exit "$status"
-          grep -qx "# pass 150" "$RUNNER_TEMP/handlers.log"
+          grep -qx "# pass 179" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
@@ -298,8 +298,8 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 146" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 136" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 149" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 139" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
@@ -778,7 +778,15 @@ jobs:
       - run: node scripts/check_guard_wiring.mjs
       # AUDIT-R38: the client and backend notification vocabularies must agree, and every type
       # must state where a tap goes — the two sides were built independently and never compared.
+      - run: node scripts/check_notification_vocabulary.mjs --selftest
       - run: node scripts/check_notification_vocabulary.mjs
+      # REM-027: the client and server dispute vocabularies are different, and were never compared
+      # until filing moved through a callable that validates the category.
+      - run: node scripts/check_dispute_vocabularies.mjs --selftest
+      - run: node scripts/check_dispute_vocabularies.mjs
+      # PHASE 2 / §9: the states in which a position may be shared must be states that exist.
+      - run: node scripts/check_location_statuses.mjs --selftest
+      - run: node scripts/check_location_statuses.mjs
       - run: node scripts/check_notification_vocabulary.mjs --selftest
       # AUDIT-R38: Kotlin nests block comments, so a doc line containing the two characters that
       # open one swallows the rest of the file. The compiler reports the file's last line instead.
@@ -795,6 +803,8 @@ jobs:
       - run: node scripts/check_payout_enablement.mjs
       - run: node scripts/check_money_moves_are_claimed.mjs --selftest
       - run: node scripts/check_money_moves_are_claimed.mjs
+      - run: node scripts/check_money_callables_are_not_retried.mjs --selftest
+      - run: node scripts/check_money_callables_are_not_retried.mjs
       # AUDIT-R39: `worker_kyc` has two status vocabularies; the rules gate reads the one nothing
       # writes. Both half-fixes are wrong, so the split is pinned rather than quietly renamed.
       - run: node scripts/check_kyc_vocabulary.mjs --selftest

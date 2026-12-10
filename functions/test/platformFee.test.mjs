@@ -13,7 +13,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { platformFeeFromBps, legacyPlatformFee, LEGACY_PLATFORM_FEE_BPS } from "../lib/platformFee.js";
+import {
+  platformFeeFromBps,
+  legacyPlatformFee,
+  LEGACY_PLATFORM_FEE_BPS,
+  LEGACY_PLATFORM_FEE_MODEL,
+  LEGACY_PLATFORM_FEE_POLICY_VERSION,
+} from "../lib/platformFee.js";
 import { computeQuote, PLATFORM_FEE_RATE, PLATFORM_FEE_BPS } from "../lib/pricing.js";
 import { validateFeeLedger } from "../lib/feeLedger.js";
 import { calculateWorkerDeductedQuote } from "../lib/workerDeductedQuote.js";
@@ -88,6 +94,10 @@ test("every live money path charges the same fee for the same labour", () => {
       platformFeeUgx: fromShared,
       grandTotalUgx: labor + fromShared,
       workerPayoutUgx: labor,
+      // §13: a real entry always names its policy. A fixture that omits it models an entry the
+      // ledger now refuses, which is the defect the field exists for.
+      platformFeePolicyVersion: LEGACY_PLATFORM_FEE_POLICY_VERSION,
+      platformFeeModel: LEGACY_PLATFORM_FEE_MODEL,
     });
     assert.equal(check.ok, true, `feeLedger rejects the shared fee at ${labor}: ${check.message}`);
   }
@@ -102,6 +112,8 @@ test("feeLedger still rejects a fee that is not the shared one", () => {
     platformFeeUgx: 100,
     grandTotalUgx: 400_100,
     workerPayoutUgx: 400_000,
+    platformFeePolicyVersion: LEGACY_PLATFORM_FEE_POLICY_VERSION,
+    platformFeeModel: LEGACY_PLATFORM_FEE_MODEL,
   });
   assert.equal(wrong.ok, false);
   assert.match(wrong.message, /not the quoted 10%/);

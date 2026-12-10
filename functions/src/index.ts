@@ -1,4 +1,18 @@
 import { reserveCollectionTransaction } from "./collectionReservation";
+import { reservePayoutTransaction } from "./payoutReservation";
+import { claimRefund, releaseRefundClaim, refundFailureId } from "./refundReservation";
+import { whereaboutsDisclosure, type Coordinate, type ViewerContext } from "./locationPrivacy";
+import {
+  createAgreement,
+  amendAgreement,
+  acceptAgreement,
+  agreementTotal,
+  isBinding,
+  outstandingAcceptances,
+  type AgreementParty,
+  type AgreementVersion,
+  type Acceptance,
+} from "./jobAgreement";
 import { validateNewReconciliationCase, validateEvidenceFingerprint } from "./reconciliationCase";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
 import { commitSuccessfulConfirmation } from "./confirmationSuccess";
@@ -302,6 +316,7 @@ import {
 import { redactDisputeForDeletion } from "./disputeRetention.js";
 import {
   fromLiveDisputeDoc,
+  openDispute,
   settlementPermitted,
   SETTLEMENT_BLOCKED_REASONS,
 } from "./disputeWorkflow.js";
@@ -1930,29 +1945,21 @@ async function performEscrowRefund(
   // a second refund of the same job at the same amount cannot take it. `reserved` is not `PENDING`:
   // it means "a refund has been asked for", not "a refund is in progress", and it blocks the
   // duplicate while still being reclaimable when the request provably failed.
-  const refundRef = `REFUND-${jobId}`;
-  const refundDocRef = db.collection("refunds").doc(refundRef);
-  try {
-    await refundDocRef.create({
-      jobId,
-      amount: decision.amount,
-      currency: decision.currency,
-      providerReferenceId: decision.providerReferenceId,
-      status: "RESERVED",
-      reason,
-      actor,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-  } catch (e: any) {
-    // ALREADY_EXISTS means a refund is already claimed or done. Never a duplicate attempt.
-    if (Number(e?.code) === 6) {
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        "A refund for this job is already claimed or completed."
-      );
-    }
-    throw e;
+  const claim = await claimRefund(db, jobId, {
+    amount: decision.amount,
+    currency: decision.currency,
+    providerReferenceId: decision.providerReferenceId,
+    reason,
+    actor,
+  }, () => admin.firestore.FieldValue.serverTimestamp());
+  if (claim.result === "already_claimed") {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "A refund for this job is already claimed or completed."
+    );
   }
+  const refundRef = claim.refundRef;
+  const refundDocRef = db.collection("refunds").doc(refundRef);
 
   const basic = Buffer.from(`${config.apiUser}:${config.apiKey}`).toString("base64");
   const tokenResp = await axios.post(`${config.baseUrl}/collection/token/`, {}, {
@@ -1997,8 +2004,8 @@ async function performEscrowRefund(
     // The provider refused, so no money moved: drop the claim so an admin can retry, and keep the
     // attempt in the audit trail. Order matters -- the claim is released first, because a claim left
     // behind would block every future refund of this job.
-    await refundDocRef.delete();
-    await db.collection("refunds").doc(`REFUND-FAILED-${jobId}-${Date.now()}`).set({
+    await releaseRefundClaim(db, jobId);
+    await db.collection("refunds").doc(refundFailureId(jobId, Date.now())).set({
       refundRef,
       jobId,
       amount: decision.amount,
@@ -4135,6 +4142,356 @@ export const reviewGuarantorSubmission = functions.runWith(callable()).https.onC
  * DISP-003: Resolve Dispute
  * Admin-only function to resolve disputes with optional refund.
  */
+/**
+ * PHASE 4 / §11: the digital job agreement — propose a version, or amend the current one.
+ *
+ * `jobAgreement.ts` modelled §11 completely (immutable versions, content-addressed by SHA-256,
+ * per-party acceptance, stale-amendment refusal) with 21 passing tests and **no caller**. There was no
+ * `agreements` collection, no rule for one, and no callable: the price a worker agreed to lived only
+ * in the latest write of `job.grandTotal`, so after any change the original figure was gone and a
+ * dispute over "what did we agree" had no answer. §11's rule — "if price or job scope changes, create
+ * an amendment. Do not silently overwrite the original agreement" — was enforced by nothing.
+ *
+ * One callable for both operations because they are the same decision with different preconditions,
+ * and because two callables would let an amendment be written by the path that does not check the
+ * version. `priorVersion` being present is what makes it an amendment.
+ *
+ * Who may propose: either party to the job, read from the document. What that does NOT mean: that the
+ * proposal binds. A version is in force only when BOTH parties have accepted that exact content hash,
+ * and `acceptJobAgreement` is the only writer of an acceptance.
+ */
+export const proposeJobAgreement = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in before proposing an agreement.");
+  }
+  const callerUid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  if (!jobId) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: jobId.");
+  }
+
+  const jobDoc = await db.collection("jobs").doc(jobId).get();
+  if (!jobDoc.exists) {
+    throw new functions.https.HttpsError("not-found", "Job not found.");
+  }
+  const job = jobDoc.data() as Record<string, unknown>;
+  const ownerUid = String(job.postedByUid ?? "").trim();
+  const workerUid = String(job.assignedProviderUid ?? job.workerId ?? "").trim();
+  const callerRole: "client" | "provider" | null =
+    callerUid === ownerUid ? "client" : workerUid && callerUid === workerUid ? "provider" : null;
+  if (!callerRole) {
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "Only the resident who posted this job or the worker assigned to it can set its terms."
+    );
+  }
+  if (!workerUid) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "A job needs an assigned worker before its terms can be agreed."
+    );
+  }
+
+  // Terms come from the caller's form. The CORE validates them; this only ensures the shape is an
+  // object so a missing field produces the core's sentence rather than a TypeError.
+  const rawTerms = data?.terms;
+  if (!rawTerms || typeof rawTerms !== "object") {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: terms.");
+  }
+  const terms = { ...(rawTerms as Record<string, unknown>), jobRef: jobId } as never;
+
+  const agreementRef = `AGREEMENT-${jobId}`;
+  const ref = db.collection("agreements").doc(agreementRef);
+  let parts: { versions: AgreementVersion[]; acceptances: Acceptance[] };
+  let stored: { parties?: unknown[] } | undefined;
+  try {
+    const snap = await ref.get();
+    const doc = snap.exists ? (snap.data() as Record<string, unknown>) : undefined;
+    parts = {
+      versions: (doc?.versions as AgreementVersion[]) ?? [],
+      acceptances: (doc?.acceptances as Acceptance[]) ?? [],
+    };
+    stored = doc as { parties?: unknown[] } | undefined;
+  } catch (e: any) {
+    throw new functions.https.HttpsError("internal", String(e?.message || e));
+  }
+  const parties: AgreementParty[] = parts.versions.length === 0
+    ? [{ uid: ownerUid, role: "client" }, { uid: workerUid, role: "provider" }]
+    : ((stored?.parties as AgreementParty[]) ?? []);
+
+  const now = Date.now();
+  let next: AgreementVersion;
+  let amended = false;
+  try {
+    if (typeof data?.priorVersion === "number") {
+      const prior = parts.versions.find((v) => v.version === data.priorVersion);
+      if (!prior) {
+        throw new Error(`version ${data.priorVersion} does not exist on this agreement`);
+      }
+      const latest = parts.versions[parts.versions.length - 1];
+      next = amendAgreement({
+        prior,
+        latest,
+        terms,
+        reason: typeof data?.reason === "string" ? data.reason : "",
+        createdBy: callerUid,
+        createdAt: now,
+      });
+      amended = true;
+    } else {
+      if (parts.versions.length > 0) {
+        throw new Error(
+          `this agreement already has version ${parts.versions[parts.versions.length - 1].version}; ` +
+            `amend it rather than creating a second original`
+        );
+      }
+      next = createAgreement({ agreementRef, terms, createdBy: callerUid, createdAt: now });
+    }
+  } catch (e: any) {
+    // The core writes its refusals for a person ("the amended terms are identical to the current
+    // version; nothing to amend"), so they are surfaced rather than replaced.
+    throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
+  }
+
+  // An amendment supersedes the previous version, so every acceptance of that version STOPS counting
+  // -- the parties agreed to different words. They are retained for the record, not removed: "who
+  // signed which text when" is the whole point of an immutable version.
+  await ref.set(
+    {
+      agreementRef,
+      jobId,
+      parties,
+      versions: [...parts.versions, next],
+      acceptances: parts.acceptances,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  return {
+    agreementRef,
+    version: next.version,
+    contentHash: next.contentHash,
+    amended,
+    totalUgx: agreementTotal(next.terms),
+    // Who still has to accept THIS version before it binds.
+    outstanding: outstandingAcceptances(next, parts.acceptances, parties).map((p) => p.role),
+  };
+});
+
+/**
+ * §11: record one party's acceptance of one exact version.
+ *
+ * `acceptAgreement` refuses an actor who is not a party, so a caller cannot accept on somebody else's
+ * behalf — the §11 authorization rule, expressed where it can be tested. The content hash is carried
+ * through so an acceptance of v1 can never bind v2.
+ */
+export const acceptJobAgreement = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in before accepting an agreement.");
+  }
+  const callerUid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  const versionNumber = typeof data?.version === "number" ? data.version : NaN;
+  if (!jobId || !Number.isFinite(versionNumber)) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameters: jobId, version.");
+  }
+
+  const ref = db.collection("agreements").doc(`AGREEMENT-${jobId}`);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new functions.https.HttpsError("not-found", "No agreement exists for this job.");
+  }
+  const doc = snap.data() as Record<string, unknown>;
+  const versions = (doc.versions as AgreementVersion[]) ?? [];
+  const acceptances = (doc.acceptances as Acceptance[]) ?? [];
+  const parties = (doc.parties as AgreementParty[]) ?? [];
+  const version = versions.find((v) => v.version === versionNumber);
+  if (!version) {
+    throw new functions.https.HttpsError("not-found", `Version ${versionNumber} does not exist.`);
+  }
+
+  let acceptance: Acceptance;
+  try {
+    // Already accepted? Treated as success rather than an error: a retried tap should not look like a
+    // failure to a person who has already accepted.
+    const existing = acceptances.find(
+      (a) => a.uid === callerUid && a.version === version.version && a.contentHash === version.contentHash
+    );
+    if (existing) {
+      return { agreementRef: version.agreementRef, version: version.version, binding: isBinding(version, acceptances, parties), alreadyAccepted: true };
+    }
+    acceptance = acceptAgreement({ version, parties, actorUid: callerUid, acceptedAt: Date.now() });
+  } catch (e: any) {
+    throw new functions.https.HttpsError("permission-denied", String(e?.message || e));
+  }
+
+  const nextAcceptances = [...acceptances, acceptance];
+  await ref.set({ acceptances: nextAcceptances, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+
+  const binding = isBinding(version, nextAcceptances, parties);
+  // A binding agreement is the price the job is actually for. Writing it here means the number a
+  // dispute is argued against is the number both parties accepted, not the last value somebody typed
+  // into the job document.
+  if (binding) {
+    await db.collection("jobs").doc(jobId).update({
+      agreedTotalUgx: agreementTotal(version.terms),
+      agreementBindingVersion: version.version,
+      agreementContentHash: version.contentHash,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
+  return { agreementRef: version.agreementRef, version: version.version, binding, alreadyAccepted: false };
+});
+
+/**
+ * REM-027 (dispute filing): let a party to a job RAISE a dispute, through the tested policy core.
+ *
+ * `disputeWorkflow.ts` has been in this tree for a long time with 31 passing tests and **no caller**.
+ * A dispute could be resolved by an administrator (`resolveDispute`, below) but never opened, so the
+ * only way one existed was a client writing straight into `disputes`. The rules for that write check
+ * exactly one thing -- `reportedBy == request.auth.uid` -- which means every rule in the tested core
+ * was bypassable by a modified APK:
+ *
+ *   - a category outside `DISPUTE_CATEGORIES`;
+ *   - a one-character description (the core requires 20, because a dispute that says "bad" cannot
+ *     be arbitrated);
+ *   - a dispute raised against yourself;
+ *   - a `responseDeadline` in the past, or absent entirely -- the core sets it up front, §14 step 7,
+ *     precisely so the window is not decided after the fact by whoever holds the document.
+ *
+ * The callable derives the respondent from the JOB, not from the request. A caller cannot choose who
+ * they are disputing any more than `cancelJob` lets them choose who is cancelling: the client sends a
+ * job id, a category and a sentence.
+ *
+ * It records and notifies nothing else. It moves no money -- a resolution is `resolveDispute`'s job,
+ * and that remains admin-gated and gated again by `REFUNDS_ENABLED`.
+ */
+export const fileDispute = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in before filing a dispute.");
+  }
+  const callerUid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  if (!jobId) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: jobId.");
+  }
+  const category = typeof data?.category === "string" ? data.category.trim() : "";
+  const description = typeof data?.description === "string" ? data.description : "";
+
+  const jobDoc = await db.collection("jobs").doc(jobId).get();
+  if (!jobDoc.exists) {
+    throw new functions.https.HttpsError("not-found", "Job not found.");
+  }
+  const job = jobDoc.data() as Record<string, unknown>;
+
+  // Both parties, read from the document. `assignedProviderUid` is the canonical worker identity;
+  // `postedByUid` is the resident. Anything else is a stranger.
+  const ownerUid = String(job.postedByUid ?? "").trim();
+  const workerUid = String(job.assignedProviderUid ?? job.workerId ?? "").trim();
+  let respondentUid: string;
+  if (ownerUid && callerUid === ownerUid) respondentUid = workerUid;
+  else if (workerUid && callerUid === workerUid) respondentUid = ownerUid;
+  else {
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "Only the resident who posted this job or the worker assigned to it can dispute it."
+    );
+  }
+  if (!respondentUid) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "This job has no other party to dispute against."
+    );
+  }
+
+  // One live dispute per job per raiser. Without this a caller can file unlimited disputes on one
+  // job, and `settlementPermitted` treats any open dispute as a reason not to settle -- so filing
+  // repeatedly is a way to freeze a worker's money indefinitely.
+  const live = await db
+    .collection("disputes")
+    .where("jobId", "==", jobId)
+    .where("reportedBy", "==", callerUid)
+    .where("status", "in", ["OPEN", "AWAITING_RESPONSE", "UNDER_REVIEW", "EVIDENCE"])
+    .limit(1)
+    .get();
+  if (!live.empty) {
+    throw new functions.https.HttpsError(
+      "already-exists",
+      "You already have an open dispute on this job. Add evidence to it instead."
+    );
+  }
+
+  const disputeRef = db.collection("disputes").doc();
+  const submittedAt = Date.now();
+  // DISPUTE_RESPONSE_WINDOW_MS: a respondent gets a stated window to answer before an administrator
+  // may decide. 72 hours is long enough for a worker on site and short enough that a resident's money
+  // is not frozen for a week by one filing.
+  const responseWindowMs = 72 * 60 * 60 * 1000;
+
+  let record: ReturnType<typeof openDispute>;
+  try {
+    record = openDispute({
+      disputeRef: disputeRef.id,
+      jobRef: jobId,
+      raisedBy: callerUid,
+      respondentUid,
+      category: category as never,
+      description,
+      submittedAt,
+      responseWindowMs,
+    });
+  } catch (e: any) {
+    // The policy core's messages are written for a person ("a dispute description must say what
+    // happened (at least 20 characters)"), so they are surfaced rather than replaced with a generic
+    // failure. They never echo the description back.
+    throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
+  }
+
+  // The stored shape is the LIVE document shape the rest of the backend reads -- `fromLiveDisputeDoc`
+  // and the rules both key on `jobId`/`reportedBy`/`reportedUserId`/`status` -- plus the fields the
+  // lifecycle added (category, description, the pre-recorded deadline). Writing the workflow record
+  // verbatim would produce a document the settlement gate could not read.
+  await disputeRef.create({
+    jobId,
+    reportedBy: callerUid,
+    reportedUserId: respondentUid,
+    status: "AWAITING_RESPONSE",
+    category: record.category,
+    description: record.description,
+    responseDeadline: record.responseDeadline,
+    submittedAt: record.submittedAt,
+    evidence: [],
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  // Tell the respondent. Best-effort and after the write: a notification failure must not lose a
+  // dispute that has already been recorded, and must not be reported to the filer as a failure to
+  // file.
+  try {
+    await db.collection("notifications").add({
+      userId: respondentUid,
+      type: "DISPUTE_FILED",
+      title: "A dispute was filed about a job",
+      body: "Open the job to respond before the deadline.",
+      jobId,
+      disputeId: disputeRef.id,
+      read: false,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  } catch (e: any) {
+    console.warn(`fileDispute: notification to ${respondentUid} failed`, e?.message || e);
+  }
+
+  return {
+    disputeId: disputeRef.id,
+    status: "AWAITING_RESPONSE",
+    responseDeadline: record.responseDeadline,
+  };
+});
+
 export const resolveDispute = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!isAdmin(context)) {
     throw new functions.https.HttpsError(
@@ -5933,46 +6290,13 @@ function buildPayoutDeps(): PayoutDeps {
      * `PAYOUT_FAILED`, and that must not block the owner forever. Those are reclaimed with a
      * compare-and-set on the status field so two reclaimers cannot both win.
      */
-    async reservePayout(
-      record: PayoutRecord,
-      expectedJob: JobRecordPayout
-    ): Promise<"reserved" | "already_reserved" | "job_changed"> {
-      const ref = db.collection("payouts").doc(record.payoutId);
-      const jobRef = db.collection("jobs").doc(record.jobId);
-      const clean: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(record)) {
-        if (value !== undefined) clean[key] = value;
-      }
-
-      // AUDIT-R39b: the job fields that AUTHORISE a payout. The claim and the authorisation must
-      // commit together, or a job cancelled (or released) after validation still gets paid. These
-      // are compared with Object.is for the same reason `reserveCollectionTransaction` does it:
-      // an absent field and an empty one authorise different things.
-      const pinned: (keyof JobRecordPayout)[] = [
-        "status", "escrowStatus", "assignedWorkerId", "assignedProvider",
-        "assignedProviderId", "postedByUid", "grandTotal", "laborTotal",
-        "budget", "materialsSubtotal",
-      ];
-
-      return db.runTransaction(async (tx) => {
-        const jobSnap = await tx.get(jobRef);
-        const payoutSnap = await tx.get(ref);
-        const job = jobSnap.exists ? (jobSnap.data() || {}) : null;
-        if (pinned.some((key) => !Object.is(job?.[key], expectedJob[key]))) {
-          return "job_changed" as const;
-        }
-
-        if (payoutSnap.exists) {
-          const current = String((payoutSnap.data() as Record<string, unknown>).status ?? "");
-          // Only a provably unpaid attempt may be reclaimed. A live claim, a timeout and a
-          // completed payout all refuse.
-          if (current !== "PAYOUT_FAILED") return "already_reserved" as const;
-        }
-
-        tx.set(ref, { ...clean, createdAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
-        return "reserved" as const;
-      });
+    async reservePayout(record: PayoutRecord, expectedJob: JobRecordPayout) {
+      // AUDIT-R39: the body lives in `payoutReservation.ts` so the emulator suite can call it.
+      return reservePayoutTransaction(
+        db, record, expectedJob, () => admin.firestore.FieldValue.serverTimestamp()
+      );
     },
+
     async releasePayout(payoutId: string) {
       // Only ever called on a path where the provider was not contacted or refused outright.
       await db.collection("payouts").doc(payoutId).delete();
@@ -9051,6 +9375,92 @@ export const setWorkerAvailability = functions.runWith(callable()).https.onCall(
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
   return { success: true, isAvailable: true, locationErased: false };
+});
+
+/**
+ * PHASE 2 / §9: where is my worker, and am I allowed to be told?
+ *
+ * There was no way for a resident to learn this. `firestore.rules` makes a provider row readable only
+ * by its owner and admins -- deliberately, because the row carries a live GPS fix and rules cannot
+ * hide fields inside a document -- and the comment there says "any screen that showed one worker's
+ * live position to a customer must go through a callable that reveals the address only at the
+ * authorised stage". That callable did not exist, so the authorised stage was defined and unreachable
+ * and the answer to "where is my worker" was always nothing.
+ *
+ * `locationPrivacy.maySeeExactLocation` already states the whole policy: the client may see the
+ * provider's precise position only while a job binds them AND the provider is travelling or on site
+ * (`providerEnRoute`). This exposes it rather than restating it, so the rule has one implementation.
+ *
+ * What this deliberately does NOT do:
+ *   * It does not return a position outside those states. A resident asking about a worker they have
+ *     not hired gets a sentence about the service area, and no coordinates at all.
+ *   * It does not return a STALE fix as if it were current (§9: "do not claim exact distances when
+ *     only approximate location data is available"). A fix older than `STALE_AFTER_MS.exact` yields
+ *     the last-updated sentence and no coordinates.
+ *   * It does not reveal the worker's position to anybody but the job's own client. `maySeeExactLocation`
+ *     refuses a non-party before any branch that could return a number.
+ */
+export const getWorkerWhereabouts = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to see this.");
+  }
+  const viewerUid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  if (!jobId) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: jobId.");
+  }
+
+  const jobSnap = await db.collection("jobs").doc(jobId).get();
+  if (!jobSnap.exists) {
+    throw new functions.https.HttpsError("not-found", "Job not found.");
+  }
+  const job = jobSnap.data() as Record<string, unknown>;
+  const clientUid = String(job.postedByUid ?? "").trim();
+  const providerUid = String(job.assignedProviderUid ?? job.workerId ?? "").trim();
+  if (viewerUid !== clientUid && viewerUid !== providerUid) {
+    // Not a party: this refusal is the privacy boundary, not an inconvenience. A callable that
+    // returned coordinates here would undo the rules change that made the provider row private.
+    throw new functions.https.HttpsError("permission-denied", "Only the two parties to a job can see this.");
+  }
+  if (!providerUid) {
+    return { text: "No worker is assigned yet", showsExact: false, latitude: null, longitude: null };
+  }
+
+  const viewer: ViewerContext = {
+    viewerUid,
+    job: {
+      jobRef: jobId,
+      clientUid,
+      providerUid,
+      status: String(job.status ?? ""),
+      providerEnRoute: job.providerEnRoute === true,
+    },
+  };
+
+  const providerSnap = await db.collection("providers").doc(providerUid).get();
+  const row = providerSnap.exists ? (providerSnap.data() as Record<string, unknown>) : {};
+  const lat = typeof row.latitude === "number" ? row.latitude : null;
+  const lng = typeof row.longitude === "number" ? row.longitude : null;
+  const capturedAt =
+    typeof row.lastLocationAt === "number"
+      ? row.lastLocationAt
+      : (row.lastLocationAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? null;
+
+  const coordinate: Coordinate | undefined =
+    lat !== null && lng !== null && capturedAt !== null
+      ? { latitude: lat, longitude: lng, capturedAt, precision: "exact" }
+      : undefined;
+
+  const disclosure = whereaboutsDisclosure(viewer, providerUid, coordinate, Date.now());
+  // The coordinates travel ONLY when the disclosure says the viewer may see them. The sentence and
+  // the numbers come from one decision, so they cannot disagree -- a client that rendered the text
+  // and ignored `showsExact` would still have nothing to plot.
+  return {
+    text: disclosure.text,
+    showsExact: disclosure.showsExact,
+    latitude: disclosure.showsExact ? coordinate?.latitude ?? null : null,
+    longitude: disclosure.showsExact ? coordinate?.longitude ?? null : null,
+  };
 });
 
 export const publishWorkerLocation = functions.runWith(callable()).https.onCall(async (data, context) => {

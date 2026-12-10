@@ -144,6 +144,15 @@ test.beforeEach(async () => {
       status: "OPEN",
       redactedForDeletion: true,
     });
+    // PHASE 4 / §11: one agreement, with both parties named. Written here as the Admin SDK would
+    // leave it -- the collection takes no client writes at all.
+    await setDoc(doc(db, "agreements", `AGREEMENT-${JOB}`), {
+      agreementRef: `AGREEMENT-${JOB}`,
+      jobId: JOB,
+      parties: [{ uid: OWNER, role: "client" }, { uid: WORKER, role: "provider" }],
+      versions: [],
+      acceptances: [],
+    });
     await setDoc(doc(db, "refunds", "r1"), { jobId: JOB, amount: 50000, status: "PENDING" });
     await setDoc(doc(db, "momo_payouts", "p1"), { jobId: JOB, workerId: WORKER, amount: 25000 });
     await setDoc(doc(db, "admin_audit", "a1"), {
@@ -202,6 +211,50 @@ test("job documents are not world-readable and not readable by unrelated account
   await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "jobs", JOB)));
   await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "jobs", JOB)));
   await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "jobs", JOB)));
+});
+
+test("an agreement is readable by its two parties and nobody else", async () => {
+  // PHASE 4 / §11. The point of an immutable, content-addressed agreement is that either party can
+  // download the exact text they signed; it is not a public document, and an unrelated account has no
+  // business reading the price two other people settled on.
+  const ref = `AGREEMENT-${JOB}`;
+  await assertFails(getDoc(doc(anon(), "agreements", ref)));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "agreements", ref)));
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "agreements", ref)));
+  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "agreements", ref)));
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "agreements", ref)));
+});
+
+test("a client cannot write the agreed total it will later dispute against", async () => {
+  // PHASE 4 / §11. `agreedTotalUgx` is written by `acceptJobAgreement` when both parties accept. It is
+  // the figure a dispute is argued against, so a client that could write it could name any price and
+  // then dispute the difference. `serverOwnedJobFieldsTouched` enumerates names, so this test is what
+  // keeps that list honest for the three fields this feature added.
+  for (const actor of [OWNER, WORKER]) {
+    for (const field of ["agreedTotalUgx", "agreementBindingVersion", "agreementContentHash"]) {
+      await assertFails(updateDoc(doc(as(actor, freshAuth()), "jobs", JOB), { [field]: 1 }));
+    }
+  }
+  // No positive control here on purpose. `jobs` update carries several other constraints (ownership,
+  // escrow state, priced-amount pins) that a control write would have to satisfy, and any field I
+  // picked would be asserting that unrelated rule rather than this one. The three denials above are
+  // specific: each fails because `serverOwnedJobFieldsTouched` names the field, and removing an entry
+  // from that list makes exactly one of them pass..
+});
+
+test("no client may write an agreement, including a party", async () => {
+  // This is the §11 authorization rule that rules CANNOT express: the document holds both parties'
+  // acceptances in one blob, so a client that could write it could accept on the other party's
+  // behalf. Therefore the whole collection is Admin SDK only -- `proposeJobAgreement` and
+  // `acceptJobAgreement`, which run `acceptAgreement()` and refuse an actor who is not the party
+  // whose acceptance it is.
+  const ref = `AGREEMENT-${JOB}`;
+  const forged = { parties: [{ uid: OWNER, role: "client" }, { uid: WORKER, role: "provider" }], acceptances: [] };
+  for (const actor of [OWNER, WORKER]) {
+    await assertFails(setDoc(doc(as(actor, freshAuth()), "agreements", ref), forged));
+    await assertFails(updateDoc(doc(as(actor, freshAuth()), "agreements", ref), { acceptances: [] }));
+    await assertFails(deleteDoc(doc(as(actor, freshAuth()), "agreements", ref)));
+  }
 });
 
 test("an unfiltered job listing is denied, so jobs cannot be enumerated", async () => {

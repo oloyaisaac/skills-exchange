@@ -77,6 +77,10 @@ object NotificationVocabulary {
         "ACTIVATED",
         "SUSPENDED",
         "DISPUTE_RESOLVED",
+        // REM-027: written by the `fileDispute` callable. A respondent who is never told a dispute
+        // was filed against them cannot answer it before the deadline, and the deadline is what
+        // stops a resident freezing a worker's payment indefinitely.
+        "DISPUTE_FILED",
         "SAFETY_REPORT"
     )
 

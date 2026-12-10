@@ -2735,6 +2735,200 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
+    /**
+     * REM-027 (dispute filing): raise a dispute through the server, not by writing to Firestore.
+     *
+     * The direct write this replaces was validated by exactly one rule -- `reportedBy ==
+     * request.auth.uid` -- so a modified client could file a dispute with an unknown category, a
+     * one-word description, or against itself, and could leave `responseDeadline` unset so the
+     * response window was decided after the fact. `disputeWorkflow.openDispute` has enforced all of
+     * that correctly for a long time with no caller; `fileDispute` is the caller.
+     *
+     * The respondent is derived server-side from the job document. The client sends a job id, a
+     * category and a sentence -- it does not get to name who it is disputing.
+     *
+     * Returns the dispute id and the deadline the server recorded, or a failure the caller can
+     * render. A refusal here means nothing was filed, so the local record must not claim otherwise.
+     */
+    suspend fun fileDispute(jobId: String, category: String, description: String): DisputeFiledResult {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("fileDispute")
+                .call(
+                    CallableContracts.payload(
+                        "fileDispute",
+                        "jobId" to jobId,
+                        "category" to category,
+                        "description" to description
+                    )
+                )
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any> ?: emptyMap()
+            val disputeId = data["disputeId"] as? String
+            if (disputeId.isNullOrBlank()) {
+                DisputeFiledResult.Failed("The server did not return a dispute id.")
+            } else {
+                DisputeFiledResult.Filed(
+                    disputeId = disputeId,
+                    responseDeadline = (data["responseDeadline"] as? Number)?.toLong()
+                )
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "fileDispute failed: ${CrashSafeReporting.message(e)}")
+            // The message, not the stack, is what a person can act on: the server's refusals are
+            // written for a human ("a dispute description must say what happened"). A fixed
+            // sentence is used only when there is nothing better to show.
+            DisputeFiledResult.Failed(disputeRefusalMessage(e))
+        }
+    }
+
+    /**
+     * PHASE 2 / §9: ask the server where the assigned worker is.
+     *
+     * The question is "what may I be told", not "give me a position": the server reads the job, checks
+     * that the caller is one of its two parties, checks that the worker is actually travelling or on
+     * site, checks how old the last fix is, and answers with a sentence plus coordinates only when all
+     * of that permits it. Nothing here decides any of that.
+     */
+    suspend fun getWorkerWhereabouts(jobId: String): Whereabouts {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("getWorkerWhereabouts")
+            .call(CallableContracts.payload("getWorkerWhereabouts", "jobId" to jobId))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        return Whereabouts(
+            // A missing sentence is not a reason to show nothing: §9 requires that a person is told
+            // something honest rather than left with a blank panel.
+            text = data["text"] as? String ?: "Location not available",
+            showsExact = data["showsExact"] as? Boolean ?: false,
+            latitude = (data["latitude"] as? Number)?.toDouble(),
+            longitude = (data["longitude"] as? Number)?.toDouble(),
+        )
+    }
+
+    /**
+     * PHASE 4 / §11: propose the terms of a job, or amend an existing version.
+     *
+     * `terms` is passed through as the seventeen fields §11 requires; the SERVER validates them (whole
+     * UGX, ISO dates, no completion before start, every text field non-empty) and its refusal sentence
+     * is surfaced verbatim, because it names the field that is missing.
+     *
+     * `priorVersion` non-null is what makes this an amendment. The server refuses a stale one -- a
+     * caller who thinks version 3 is current when 4 exists -- rather than silently discarding the
+     * newer version, so the caller must pass the version it actually read.
+     */
+    suspend fun proposeJobAgreement(
+        jobId: String,
+        terms: Map<String, Any>,
+        priorVersion: Int? = null,
+        reason: String? = null,
+    ): AgreementProposalResult {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            // Through `payload()` rather than a hand-built map: the contract is what refuses a field
+            // the server does not know (a typo like `priorVerion` would otherwise be silently dropped
+            // by a callable that reads only what it recognises, and the caller would see version 1
+            // again with no error).
+            val result = functions
+                .getHttpsCallable("proposeJobAgreement")
+                .call(
+                    CallableContracts.payload(
+                        "proposeJobAgreement",
+                        "jobId" to jobId,
+                        "terms" to terms,
+                        "priorVersion" to priorVersion,
+                        "reason" to if (priorVersion != null) reason.orEmpty() else null
+                    )
+                )
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any> ?: emptyMap()
+            val ref = data["agreementRef"] as? String
+            val version = (data["version"] as? Number)?.toInt()
+            if (ref.isNullOrBlank() || version == null) {
+                AgreementProposalResult.Failed("The server did not return the agreement it recorded.")
+            } else {
+                AgreementProposalResult.Proposed(
+                    agreementRef = ref,
+                    version = version,
+                    totalUgx = (data["totalUgx"] as? Number)?.toLong() ?: 0L,
+                    amended = data["amended"] as? Boolean ?: false,
+                    outstandingRoles = (data["outstanding"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+                )
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "proposeJobAgreement failed: ${CrashSafeReporting.message(e)}")
+            AgreementProposalResult.Failed(callableRefusalMessage(e, "The terms could not be recorded. Nothing was saved."))
+        }
+    }
+
+    /**
+     * PHASE 4 / §11: accept one exact version of the agreement.
+     *
+     * The version is passed rather than implied: an acceptance belongs to the content hash it was
+     * given, so accepting "the current version" after an amendment landed would sign text the person
+     * never read. `binding` in the result is the only signal that the terms are now in force.
+     */
+    suspend fun acceptJobAgreement(jobId: String, version: Int): AgreementAcceptanceResult {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("acceptJobAgreement")
+                .call(CallableContracts.payload("acceptJobAgreement", "jobId" to jobId, "version" to version))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any> ?: emptyMap()
+            val ref = data["agreementRef"] as? String
+            val acceptedVersion = (data["version"] as? Number)?.toInt()
+            if (ref.isNullOrBlank() || acceptedVersion == null) {
+                AgreementAcceptanceResult.Failed("The server did not confirm the acceptance.")
+            } else {
+                AgreementAcceptanceResult.Accepted(
+                    agreementRef = ref,
+                    version = acceptedVersion,
+                    binding = data["binding"] as? Boolean ?: false,
+                )
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "acceptJobAgreement failed: ${CrashSafeReporting.message(e)}")
+            AgreementAcceptanceResult.Failed(callableRefusalMessage(e, "The acceptance could not be recorded."))
+        }
+    }
+
+    /**
+     * A callable's own refusal sentence, when it has one.
+     *
+     * `FirebaseFunctionsException.message` carries what the callable threw, and the agreement core
+     * writes its refusals for a person -- "the amended terms are identical to the current version;
+     * nothing to amend" tells somebody what to do, where "invalid argument" does not.
+     */
+    private fun callableRefusalMessage(e: Exception, fallback: String): String {
+        val detail = (e as? com.google.firebase.functions.FirebaseFunctionsException)?.message
+        return if (!detail.isNullOrBlank()) detail else fallback
+    }
+
+    /**
+     * The server's own refusal sentence, when it has one.
+     *
+     * `FirebaseFunctionsException.message` carries what the callable threw. Showing it is the
+     * difference between "Something went wrong" and "a dispute description must say what happened
+     * (at least 20 characters)" -- and the second one tells the person what to fix.
+     */
+    private fun disputeRefusalMessage(e: Exception): String {
+        val detail = (e as? com.google.firebase.functions.FirebaseFunctionsException)?.message
+        return if (!detail.isNullOrBlank()) detail else "The dispute could not be filed. Nothing was recorded."
+    }
+
     /** Collection initiation is disabled, including when connected to an older server. */
     suspend fun initiateMoMoCollection(
         jobId: String,

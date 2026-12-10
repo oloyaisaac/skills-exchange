@@ -54,7 +54,16 @@ export function refundsReserveBeforeProvider(indexSource) {
   // the claim. Refuse instead: a guard that cannot find its subject must say so.
   if (providerAt < 0) return false;
   const before = indexSource.slice(0, providerAt);
-  return /\.create\(\s*\{/.test(before) && /REFUND-\$\{jobId\}/.test(before);
+  // The claim now lives in `claimRefund` (refundReservation.ts) so it can be executed by the
+  // emulator suite -- behind REFUNDS_ENABLED = false it could never run otherwise. So the shape to
+  // accept is EITHER the inline create on a job-derived id, OR a call to that helper whose result is
+  // checked. Demanding only the inline form failed on correct code, and a guard that cries wolf on
+  // correct code is a guard that gets switched off.
+  const inline = /\.create\(\s*\{/.test(before) && /REFUND-\$\{jobId\}/.test(before);
+  const viaHelper =
+    /await\s+claimRefund\s*\(/.test(before) &&
+    /already_claimed/.test(before);
+  return inline || viaHelper;
 }
 
 /** Is the fail-closed switch on? Absent means off; only an explicit `= true` enables it. */

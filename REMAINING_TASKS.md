@@ -78,7 +78,7 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 
 | # | Task | Status | Evidence |
 |---|---|---|---|
-| 17 | Fix unauthorized database access | **DONE** | Comprehensive ruleset (36 blocks). Both known holes are closed: `worker_kyc` create is now field-allowlisted (F-4.1, N5), and `worker_training` — whose `status` the activation callable gates on — is **no longer owner-writable** (F-4.2), so a worker can no longer self-certify the training that unlocks a paid, activated account. The sibling `users/{uid}/verification` bucket, which had no consumer and no field guard, is admin-only. A further pass found three more: `providers/{uid}` was owner-writable with no field guard, so a worker could set `isActivated: true` and undo a suspension (owner writes are now allowlisted to exactly the fields the client syncs); `syncProviderToFirestore` used a full `set()`, which deleted the server-owned `isActivated`/`kycStatus` on every client sync; and the whole `sosIncidents` rule block was nested inside `match /jobs/{jobId}`, so the top-level collection the client writes had **no rule at all** and every SOS mirror was denied and retried forever. All of it is **executed** by the emulator suite rather than read from source. | `firestore.rules`; `rules-test/` `rules-test/firestore.rules.test.mjs` (136 tests) |
+| 17 | Fix unauthorized database access | **DONE** | Comprehensive ruleset (36 blocks). Both known holes are closed: `worker_kyc` create is now field-allowlisted (F-4.1, N5), and `worker_training` — whose `status` the activation callable gates on — is **no longer owner-writable** (F-4.2), so a worker can no longer self-certify the training that unlocks a paid, activated account. The sibling `users/{uid}/verification` bucket, which had no consumer and no field guard, is admin-only. A further pass found three more: `providers/{uid}` was owner-writable with no field guard, so a worker could set `isActivated: true` and undo a suspension (owner writes are now allowlisted to exactly the fields the client syncs); `syncProviderToFirestore` used a full `set()`, which deleted the server-owned `isActivated`/`kycStatus` on every client sync; and the whole `sosIncidents` rule block was nested inside `match /jobs/{jobId}`, so the top-level collection the client writes had **no rule at all** and every SOS mirror was denied and retried forever. All of it is **executed** by the emulator suite rather than read from source. | `firestore.rules`; `rules-test/` `rules-test/firestore.rules.test.mjs` (139 tests) |
 | 18 | Verify real payment transaction security | **PARTIALLY DONE — cannot complete** | Verified by reading source: webhook treats the body as untrusted and re-queries the provider (`index.ts:1795-1815`); `authorizeWebhook()` exists in `functions/src/webhookAuth.ts` and is called at `index.ts:1819`; `wallet_entries` is `allow write: if false` (`firestore.rules:335`). **Cannot complete**: the task requires an MTN sandbox E2E and a doorstep brute-force test. Neither is possible here. |
 | 19 | Complete Google authentication configuration | **IMPLEMENTED — cannot verify** | `app/google-services.json` exists and contains a real `oauth_client` (`420248329042-...apps.googleusercontent.com`). The previous file also flagged that an **invalid root `google-services.json`** breaks CI — that file is still tracked and still fails `check_repo_hygiene.mjs`. **Cannot verify**: signing in requires a device. |
 
@@ -197,7 +197,7 @@ run, because the service account does not exist yet.
 | 1, 2 (test verification) | No JDK in this environment |
 | 18 (payment E2E) | Needs an MTN MoMo sandbox credential |
 | 19 (Google sign-in) | Needs a device or emulator |
-| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 136 tests on every PR. |
+| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 139 tests on every PR. |
 
 ### To go to production, in order
 
@@ -709,7 +709,7 @@ about the codebase.
 - Two reachability guards with selftests, wired into CI: registered callables must have a call site, and
   public view-model functions must be reachable from a composable. The second found and removed a fake
   sign-in (`loginUserWithPhone`) and four dead functions.
-- 1,399 backend tests, 150 handler tests, 136 rules tests, and 94 of 95 static guards pass in CI.
+- 1,409 backend tests, 173 handler tests, 139 rules tests, and 103 guards pass in CI.
 
 That is the part a commit can do, and it is done.
 
@@ -773,6 +773,62 @@ What that guard does **not** cover is written into it, not left for somebody to 
 function body, and the payout claims and asks in different files, so that pairing stays
 `check_payout_enablement.mjs`'s job. The refund switch had no guard at all until this round — it could
 have been flipped on with nothing watching.
+
+### 2c. The gap inside the fix: code that had never executed
+
+Three rounds of money-path work exposed a pattern worth naming, because it is the most useful thing
+this audit produced and it is not any single defect.
+
+The payout reservation was fixed, reviewed and green. It had never run. The function lived as a
+closure inside `buildPayoutDeps`, unreachable from a test, and the unit tests exercised a doubled
+`PayoutDeps` -- so the transaction, the `create()`, the compare-and-set and the pinning were all
+*described* by tests that could not possibly fail if they broke.
+
+The refund claim was worse. It sat behind `REFUNDS_ENABLED = false`, and every refund test exercises
+the disabled branch and stops at the gate. A double-refund defence written, reviewed, committed --
+and never executed once in the lifetime of the repository.
+
+Both are now extracted into `payoutReservation.ts` and `refundReservation.ts`, the same shape
+`collectionReservation.ts` already used, and both are executed against real Firestore with
+eight-way concurrency. The refund claim's four tests were its first execution ever. That is the
+distinction worth keeping: a test suite that pins counts and quotes guards tells you what has been
+*read*, not what has *run*.
+
+Two guards were also wrong in opposite directions and both were caught by trying to break them:
+`check_money_moves_are_claimed` failed on correct extracted code until taught to follow the helper,
+and `check_payout_enablement`'s refund detector did the same -- found only by flipping the switch on
+*correct* code and watching it complain. A guard that cries wolf on correct code gets switched off.
+
+### 2d. A guard I did not read, and eleven indexes that were never missing
+
+The most instructive mistake of this audit, recorded because the failure mode is a live risk for
+anyone continuing here.
+
+I decided eleven Firestore queries were missing composite indexes and added nine. Both halves were
+wrong. Firestore serves compound **equality** filters by merging single-field indexes — the docs list
+`where("state","==","CO").where("name","==","Denver")` under "Queries supported by single-field
+indexes" and state that "`in` and `==` clauses use the same index". Every case I flagged was
+equality-and-`in` with no `orderBy` and no range.
+
+The damage would have been real and invisible: Firestore **refuses** an unnecessary composite with
+HTTP 400 and aborts the whole `firebase deploy`. Nine bogus indexes would have broken every deploy,
+while the CI check I wrote to justify them kept passing — because it measured my wrong belief instead
+of the rule.
+
+And `scripts/check_firestore_indexes.mjs` already existed: 439 lines, a selftest, wired into CI, and
+it reported "12 queries need a composite index, all covered; 12 declared, all needed" **before** I
+touched anything. It even encoded the rejection direction I had not thought about. I overwrote it
+without running it, which is how a 439-line guard with two halves became a 171-line guard with one.
+
+The lesson is not "be more careful". It is that a repository dense with guards makes it easy to assume
+a missing guard is a missing check, when the check may exist and may already be right. Read the guard
+that covers the file you are about to change — and run it against your hypothesis before writing code
+that assumes the hypothesis is true.
+
+Everything above is reverted; the tree is byte-identical to the commit before the mistake. The one
+real residue is a harmless imprecision: the guard reads `in` as an equality. For every shape this
+repository uses that resolves correctly, and no query here combines two `in` filters, so it is
+documented and left alone rather than "fixed" by editing the part that was right.
 
 ### 3. The honest summary
 

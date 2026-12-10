@@ -309,6 +309,45 @@ object CallableContracts {
             required = mapOf("jobId" to CallableValueType.STRING),
             optional = mapOf("provider" to CallableValueType.STRING)
         ),
+        // REM-027: filing is the counterpart to resolving. The server derives the respondent from the
+        // job document and validates the category against `disputeWorkflow.DISPUTE_CATEGORIES`,
+        // rejecting an unknown one -- so `category` is typed as a string here but is not free text.
+        // PHASE 4 / §11. `terms` is a map with seventeen required string/number fields the SERVER
+        // validates, so it is typed as a map here rather than flattened: the contract's job is the
+        // shape of the envelope, and duplicating seventeen field types would be a second copy of
+        // `AgreementTerms` to keep in step.
+        // PHASE 2 / §9. One required field; the server decides what may be revealed, so there is
+        // nothing else to send and no way to ask for coordinates directly.
+        CallableContract(
+            name = "getWorkerWhereabouts",
+            required = mapOf("jobId" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "proposeJobAgreement",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "terms" to CallableValueType.MAP
+            ),
+            optional = mapOf(
+                "priorVersion" to CallableValueType.NUMBER,
+                "reason" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            name = "acceptJobAgreement",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "version" to CallableValueType.NUMBER
+            )
+        ),
+        CallableContract(
+            name = "fileDispute",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "category" to CallableValueType.STRING,
+                "description" to CallableValueType.STRING
+            )
+        ),
         CallableContract(
             name = "resolveDispute",
             required = mapOf(

@@ -49,7 +49,30 @@ export interface ViewerContext {
 }
 
 /** Statuses during which the two parties are physically coordinating. */
-const COORDINATION_STATUSES = ["WORKER_SELECTED", "ACCEPTED", "IN_PROGRESS", "WORK_COMPLETED"];
+/**
+ * The job states in which the two parties are coordinating a visit, and a precise position may be
+ * shared between them.
+ *
+ * The list was `WORKER_SELECTED, ACCEPTED, IN_PROGRESS, WORK_COMPLETED` -- which omits the two states
+ * that exist *for* coordination. `WorkerJobStatus` in the client has thirteen values including
+ * `WORKER_EN_ROUTE` and `ARRIVED`; neither appeared here, so the moment a worker sets off is the
+ * moment they stop being visible, which is the inverse of what this rule is for. `WORK_COMPLETED` is
+ * also not a status the client has (`COMPLETED` is, but a completed job is CLOSED and the position is
+ * no longer owed -- `locationPrivacy.test.mjs` pins that, so it belongs on neither list).
+ *
+ * Kept as strings rather than an imported enum because the client and the backend have no shared
+ * type; the `check_location_statuses` guard compares this list with `JobStatus` so the two cannot
+ * drift again.
+ */
+const COORDINATION_STATUSES = [
+  "WORKER_SELECTED",
+  "ACCEPTED",
+  "WORKER_EN_ROUTE",
+  "ARRIVED",
+  "IN_PROGRESS",
+];
+
+export const COORDINATION_JOB_STATUSES: readonly string[] = COORDINATION_STATUSES;
 
 /** How old a fix may be and still be treated as current, by precision. */
 export const STALE_AFTER_MS: Readonly<Record<LocationPrecision, number>> = {

@@ -79,6 +79,13 @@ enum class DisputeReason(val value: String) {
     OVERCHARGING("OVERCHARGING"),
     MISREPRESENTATION("MISREPRESENTATION"),
     SAFETY_CONCERN("SAFETY_CONCERN"),
+    // REM-027: two reasons the server has always had and the client could not express, so an
+    // arbitrator could not be told "left half the wall unbuilt" as distinct from "built nothing", or
+    // "broke the gate" as distinct from "the finish is poor". Both are addable without a Room
+    // migration because `disputeReason` is stored as a String, and the selector renders `value` with
+    // underscores replaced, so no UI string is needed either.
+    PARTIAL_WORK("PARTIAL_WORK"),
+    PROPERTY_DAMAGE("PROPERTY_DAMAGE"),
     OTHER("OTHER");
 
     companion object {

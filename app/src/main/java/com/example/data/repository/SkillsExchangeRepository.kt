@@ -14,6 +14,11 @@ import com.example.data.remote.GuarantorSubmissionOutcome
 import com.example.data.remote.IncidentSubmissionOutcome
 import com.example.data.remote.ReviewModerationOutcome
 import com.example.data.remote.ReviewReportOutcome
+import com.example.data.remote.AgreementAcceptanceResult
+import com.example.data.remote.AgreementProposalResult
+import com.example.data.remote.DisputeFiledResult
+import com.example.data.remote.Whereabouts
+import com.example.util.DisputeCategories
 import com.example.data.remote.MaterialAdvanceResult
 import com.example.data.remote.RatingSubmissionOutcome
 import com.example.data.remote.ReportCategories
@@ -2737,6 +2742,83 @@ class SkillsExchangeRepository(
     suspend fun createDispute(dispute: DisputeEntity): Boolean {
         db.disputeDao().insertDispute(dispute)
         return firebaseService.syncDisputeToFirestore(dispute)
+    }
+
+    /**
+     * REM-027: file a dispute through the server, then record it locally.
+     *
+     * The order matters and is the opposite of [createDispute]'s. That method writes Room first and
+     * mirrors afterwards, which is right for a local record that must survive a network failure --
+     * but a dispute is not only the filer's record. It freezes a worker's settlement
+     * (`settlementPermitted` refuses while a dispute is open), so a dispute that exists only on the
+     * device is a stuck payment that no operator can see and no administrator can resolve.
+     *
+     * So: server first. If the server refuses, nothing is written locally and the refusal sentence goes
+     * back to the screen. Only a `Filed` result produces a Room row, and it carries the id and deadline
+     * the server chose rather than ones this client invented.
+     */
+    /**
+     * PHASE 2 / §9: what the server is willing to say about where the assigned worker is.
+     *
+     * No local cache and no fallback coordinate: a position is meaningful only while it is current, so
+     * a stored one would be a worse answer than "Location not available".
+     */
+    suspend fun getWorkerWhereabouts(jobId: String): Whereabouts = firebaseService.getWorkerWhereabouts(jobId)
+
+    /**
+     * PHASE 4 / §11: propose the terms of a job, or amend the current version.
+     *
+     * Server-first, like [fileDispute]: nothing is written locally until the server has accepted the
+     * terms. The reason is the same and it is not obvious -- a locally-recorded agreement that the
+     * server refused would show two parties a price that does not exist, and the discrepancy would
+     * surface only when one of them tried to enforce it.
+     */
+    suspend fun proposeJobAgreement(
+        jobId: String,
+        terms: Map<String, Any>,
+        priorVersion: Int? = null,
+        reason: String? = null,
+    ): AgreementProposalResult = firebaseService.proposeJobAgreement(jobId, terms, priorVersion, reason)
+
+    /**
+     * PHASE 4 / §11: accept one exact version.
+     *
+     * Pass the version the person actually read. Accepting "the current version" would sign whichever
+     * text happened to be latest at the moment the tap landed, which after a concurrent amendment is
+     * text they have never seen.
+     */
+    suspend fun acceptJobAgreement(jobId: String, version: Int): AgreementAcceptanceResult =
+        firebaseService.acceptJobAgreement(jobId, version)
+
+    suspend fun fileDispute(jobId: String, category: String, description: String, raisedBy: String, respondentUid: String): DisputeFiledResult {
+        val outcome = firebaseService.fileDispute(jobId, DisputeCategories.toServer(category), description)
+        if (outcome is DisputeFiledResult.Filed) {
+            val now = System.currentTimeMillis()
+            // insertDisputeIfAbsent, not insertDispute: the server has just confirmed this dispute is
+            // new, so a local row with the same id can only be a leftover from a previous attempt that
+            // the server rejected. Overwriting it with the server's version is correct; surfacing a
+            // "needs reconciliation" failure for a dispute that exists is not.
+            db.disputeDao().insertDisputeIfAbsent(
+                DisputeEntity(
+                    id = outcome.disputeId,
+                    jobId = jobId,
+                    reportedBy = raisedBy,
+                    reportedUserId = respondentUid,
+                    disputeReason = category,
+                    description = description,
+                    evidenceUrlsCsv = "",
+                    status = "AWAITING_RESPONSE",
+                    adminNotes = "",
+                    resolutionType = "",
+                    resolutionAmountMinor = 0L,
+                    createdAt = now,
+                    updatedAt = now,
+                    resolvedAt = 0L,
+                    resolvedBy = ""
+                )
+            )
+        }
+        return outcome
     }
 
     suspend fun updateDisputeStatus(disputeId: String, status: String, adminNotes: String = "", resolutionType: String = "", amount: Double = 0.0, resolvedBy: String = "") {
