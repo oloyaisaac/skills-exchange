@@ -907,7 +907,18 @@ interface SosIncidentDao {
     @Query("SELECT * FROM sos_incidents WHERE jobId = :jobId LIMIT 1")
     suspend fun getSosIncidentByJobId(jobId: String): SosIncidentEntity?
 
-    @Query("SELECT * FROM sos_incidents WHERE status = 'ACTIVE' ORDER BY raisedAt DESC LIMIT 200")
+    /**
+     * AUDIT-A-SOS: the desk queue -- every incident an operator still has something to do about.
+     *
+     * This was `WHERE status = 'ACTIVE'`, and the effect was the opposite of a queue: acknowledging an
+     * incident is the review step, so the acknowledged row DISAPPEARED from the desk that exists to let
+     * an operator close it, and `resolveSosIncident` then accepted only ACTIVE rows as well. One tap
+     * of "acknowledge" therefore took a live emergency off the desk permanently, with no path to
+     * CLEARED for anyone. `SosIncidentEntity` documents ACKNOWLEDGED as a lifecycle state and the desk
+     * row already renders an acknowledged style, which is what made the omission hard to see: the code
+     * for the second state was all there, and nothing could ever reach it.
+     */
+    @Query("SELECT * FROM sos_incidents WHERE status IN ('ACTIVE', 'ACKNOWLEDGED') ORDER BY raisedAt DESC LIMIT 200")
     fun getActiveSosIncidents(): Flow<List<SosIncidentEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -932,6 +943,18 @@ interface SosIncidentDao {
     @Query("DELETE FROM sos_incidents")
     suspend fun clearAllSosIncidents()
 
+    /**
+     * AUDIT-A-SOS: move an incident to [status].
+     *
+     * `acknowledgedAt` must be the value already on the row when resolving, not `0L`: the resolve used
+     * to zero it, so an incident that had been reviewed and then closed lost the record of when the
+     * review happened -- the one timestamp the feature exists to produce.
+     *
+     * `clearedBy` is for the CLEAR only. The acknowledge path used to write its actor there because
+     * there was no other column, so a merely reviewed incident read as "cleared by" that operator, and
+     * the operator who actually closed it then overwrote the name. The durable record of who did which
+     * is the server's append-only `admin_audit` line, written by the callable for every action.
+     */
     @Query("UPDATE sos_incidents SET status = :status, acknowledgedAt = :acknowledgedAt, clearedAt = :clearedAt, clearedBy = :clearedBy WHERE id = :id")
     suspend fun updateSosIncidentStatus(
         id: String,

@@ -61,6 +61,11 @@ const {
   submitRating,
   getSosDispatchStatus,
   getSafetyMetrics,
+  // REM-038: the two admin desk actions. Both were referenced by the app and by nothing in this
+  // suite, so the transition table and the audit write had no handler-level coverage at all -- and
+  // the table was wrong in a way the pure tests happily confirmed.
+  acknowledgeSos,
+  resolveSosIncident,
   setDoorstepPin,
   verifyDoorstepPin,
   setWorkerAvailability,
@@ -116,6 +121,8 @@ const callable = {
   submitRating: ft.wrap(submitRating),
   sosDispatch: ft.wrap(getSosDispatchStatus),
   safetyMetrics: ft.wrap(getSafetyMetrics),
+  acknowledgeSos: ft.wrap(acknowledgeSos),
+  resolveSosIncident: ft.wrap(resolveSosIncident),
   setPin: ft.wrap(setDoorstepPin),
   verifyPin: ft.wrap(verifyDoorstepPin),
   setAvailability: ft.wrap(setWorkerAvailability),
@@ -1964,6 +1971,95 @@ test("the safety metrics are admin-only and count what the desk must answer", as
   assert.equal(metrics.reportsOpen, 1);
   assert.match(metrics.summary, /sos=1/);
   assert.match(metrics.summary, /reportsOpen=1/);
+});
+
+test("the SOS desk is admin-only, and acknowledging moves the incident exactly once", async () => {
+  await reset();
+  await db.collection("sosIncidents").doc("sos_desk").set({
+    postedByUid: "resident_1",
+    status: "ACTIVE",
+    raisedAt: Date.now(),
+  });
+
+  // A signed-in resident is not an operator. The claim is read from the verified token.
+  await assert.rejects(callable.acknowledgeSos({ sosIncidentId: "sos_desk" }, RESIDENT), (error) => {
+    assert.equal(error.code, "permission-denied");
+    return true;
+  });
+  await assert.rejects(callable.acknowledgeSos({ sosIncidentId: "sos_desk" }, { auth: { uid: "x", token: { admin: false } } }));
+  assert.equal((await db.collection("sosIncidents").doc("sos_desk").get()).get("status"), "ACTIVE");
+
+  const result = await callable.acknowledgeSos({ sosIncidentId: "sos_desk" }, ADMIN);
+  assert.equal(result.success, true);
+
+  const after = (await db.collection("sosIncidents").doc("sos_desk").get()).data();
+  assert.equal(after.status, "ACKNOWLEDGED");
+  assert.equal(after.acknowledgedBy, "admin_1");
+  assert.ok(after.acknowledgedAt);
+
+  // REM-038: the transition and its audit line are one decision. A move without a record of who
+  // moved it is the thing the audit trail exists to prevent.
+  const audit = await db.collection("admin_audit").get();
+  assert.equal(audit.size, 1);
+  const line = audit.docs[0].data();
+  assert.equal(line.action, "SOS_ACKNOWLEDGED");
+  assert.equal(line.sosIncidentId, "sos_desk");
+  assert.equal(line.actorUid, "admin_1");
+  assert.equal(line.previousStatus, "ACTIVE");
+  assert.equal(line.newStatus, "ACKNOWLEDGED");
+
+  // The desk's own "is anyone keeping up?" number must move. It did not: `getSafetyMetrics` read
+  // `acknowledgedAt` with `Number()`, which for the Timestamp this callable used to write returns
+  // seconds-plus-a-fraction (63932492022.14), not milliseconds -- so `acknowledgedAt > raisedAt` was
+  // false for every genuinely acknowledged incident and `sosUnacknowledged` stayed at its raised count.
+  const metrics = await callable.safetyMetrics({}, ADMIN);
+  assert.equal(metrics.sosRaised, 1);
+  assert.equal(metrics.sosUnacknowledged, 0, "an acknowledged incident is not an unanswered one");
+
+  // A second operator is refused, and told they were beaten to it rather than that they lack rights.
+  await assert.rejects(callable.acknowledgeSos({ sosIncidentId: "sos_desk" }, ADMIN), (error) => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /already acknowledged/i);
+    return true;
+  });
+  // The refused attempt wrote no second line.
+  assert.equal((await db.collection("admin_audit").get()).size, 1);
+});
+
+test("an acknowledged incident can be resolved, and the resolve is audited too", async () => {
+  await reset();
+  await db.collection("sosIncidents").doc("sos_desk").set({
+    postedByUid: "resident_1",
+    status: "ACTIVE",
+    raisedAt: Date.now(),
+  });
+
+  await callable.acknowledgeSos({ sosIncidentId: "sos_desk" }, ADMIN);
+  const resolved = await callable.resolveSosIncident({ sosIncidentId: "sos_desk" }, ADMIN);
+  assert.equal(resolved.success, true);
+
+  const after = (await db.collection("sosIncidents").doc("sos_desk").get()).data();
+  assert.equal(after.status, "CLEARED");
+  assert.equal(after.clearedBy, "admin_1");
+
+  // This is the transition that could not happen: `planAdminSosTransition` required ACTIVE for both
+  // actions, so acknowledging an emergency made it permanently unclosable.
+  const audit = await db.collection("admin_audit").get();
+  const actions = audit.docs.map((doc) => doc.data()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  assert.deepEqual(actions.map((entry) => entry.action), ["SOS_ACKNOWLEDGED", "SOS_CLEARED"]);
+  assert.deepEqual(actions.map((entry) => [entry.previousStatus, entry.newStatus]), [
+    ["ACTIVE", "ACKNOWLEDGED"],
+    ["ACKNOWLEDGED", "CLEARED"],
+  ]);
+  // Two lines, two ids: the id carries the action name and a per-incident sequence, so the second
+  // action cannot overwrite the record of the first (`create()` on an existing id fails instead).
+  assert.equal(new Set(actions.map((entry) => entry.id)).size, 2);
+
+  // And a closed incident cannot be moved again.
+  await assert.rejects(callable.resolveSosIncident({ sosIncidentId: "sos_desk" }, ADMIN), (error) => {
+    assert.equal(error.code, "failed-precondition");
+    return true;
+  });
 });
 
 // ============ AUDIT-R26: the doorstep PIN counter is atomic ============

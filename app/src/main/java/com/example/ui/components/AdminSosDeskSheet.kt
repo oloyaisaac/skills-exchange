@@ -61,15 +61,25 @@ import java.util.Locale
  * one that was never dispatched.
  *
  * AUTHORIZATION IS NOT THIS FILE'S JOB, and the sheet is deliberately built that way. Acknowledging
- * and resolving both leave through `acknowledgeSos` / `resolveSosIncident`, which call
+ * and resolving both leave through the `acknowledgeSos` / `resolveSosIncident` callables, which call
  * `checkAdminCaller` and refuse anyone without the `admin` claim. The sheet is a viewer that
  * disables its actions until the *server* has confirmed the operator (`isAdminUnlocked`, which comes
  * from the `getAdminAccess` callable, never from local state). Removing this file would not weaken
  * authorization by one bit; it would only make an authorized operator unable to act.
  *
- * Rows arrive from Room, which is the source of truth for the incident lifecycle; Firestore is a
- * best-effort mirror. That ordering matters for an emergency: the queue must not depend on a
- * network round trip that the mirror may have lost.
+ * That paragraph was not true when it was written. Both actions were routed to
+ * `SkillsExchangeRepository.acknowledgeSos` / `resolveSosIncident`, which write the local Room row
+ * and stop -- nothing in the app ever invoked the callables. The sentence above described the design
+ * and the code did something else, which is the failure mode this file exists to avoid: an
+ * acknowledgement that the operator is told worked, that the server never received and that no
+ * `admin_audit` line records. `SkillsExchangeViewModel` now calls the server first and only then
+ * writes Room, so the claim and the code agree.
+ *
+ * Rows arrive from Room. That ordering still matters for an emergency -- the queue must not depend on
+ * a network round trip that the mirror may have lost -- but Room is no longer described as the source
+ * of truth for the LIFECYCLE: the server callable is, because it is the one that decides whether the
+ * transition is allowed and the one whose `admin_audit` line is append-only. Room holds a replica of
+ * that decision, written after the server made it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

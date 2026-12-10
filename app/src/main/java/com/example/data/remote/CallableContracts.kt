@@ -113,6 +113,19 @@ object CallableContracts {
                 "evidenceRefs" to CallableValueType.LIST
             )
         ),
+        // AUDIT-A-SOS / REM-038: the two admin desk actions are SERVER decisions. They write the
+        // append-only `admin_audit` line and the incident's lifecycle state, and the caller's admin
+        // claim is checked there. The desk used to reach neither: it wrote its own Room row and told
+        // the operator it had worked, so an incident acknowledged on this device was still ACTIVE on
+        // the server, was still in `getSosQueue`, and had no audit line at all.
+        CallableContract(
+            name = "acknowledgeSos",
+            required = mapOf("sosIncidentId" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "resolveSosIncident",
+            required = mapOf("sosIncidentId" to CallableValueType.STRING)
+        ),
         // REM-027: cancellation is a server decision, so it goes through a typed contract like every
         // other callable. The server refuses a caller who is neither the job's owner nor its assigned
         // worker, and it refuses a second cancellation of the same job.

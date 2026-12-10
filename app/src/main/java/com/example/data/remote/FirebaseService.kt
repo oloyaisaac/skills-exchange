@@ -1758,6 +1758,66 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * AUDIT-A-SOS / REM-038: move an incident through the ADMIN DESK's server callable.
+     *
+     * This closes the gap the desk was built on top of. `acknowledgeSos` and `resolveSosIncident`
+     * existed on the server, wrote an append-only `admin_audit` line and the incident's lifecycle
+     * state, and checked the caller's admin claim there -- and the app called NEITHER. The desk wrote
+     * its own Room row instead and reported success, so: the operator's acknowledgement never reached
+     * the server, the incident stayed ACTIVE in `getSosQueue` and `getSafetyMetrics` forever, and no
+     * audit line was ever written for the single most safety-critical action in the product.
+     *
+     * Returns the server's own sentence on a refusal (an `HttpsError` carries the useful one: "Another
+     * administrator has already acknowledged this incident", "Only an open incident can be resolved").
+     * A locally constructed message would tell the operator their tap failed without telling them why,
+     * and "why" is what decides whether they retry.
+     */
+    suspend fun acknowledgeSosIncident(sosIncidentId: String): Pair<Boolean, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions.getHttpsCallable("acknowledgeSos")
+            .call(CallableContracts.payload("acknowledgeSos", "sosIncidentId" to sosIncidentId))
+            .await()
+        readSosDeskOutcome(result.data, "The incident could not be acknowledged.")
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        sosDeskFailure("acknowledgeSos", e, "The incident could not be acknowledged.")
+    }
+
+    suspend fun resolveSosIncident(sosIncidentId: String): Pair<Boolean, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions.getHttpsCallable("resolveSosIncident")
+            .call(CallableContracts.payload("resolveSosIncident", "sosIncidentId" to sosIncidentId))
+            .await()
+        readSosDeskOutcome(result.data, "The incident could not be resolved.")
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        sosDeskFailure("resolveSosIncident", e, "The incident could not be resolved.")
+    }
+
+    /**
+     * The server returns `{success: true, sosIncidentId}`. A 200 that does not say so is NOT a
+     * transitioned incident -- fail closed, exactly as the escrow path does.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun readSosDeskOutcome(data: Any?, fallbackMessage: String): Pair<Boolean, String> {
+        val body = data as? Map<String, Any> ?: emptyMap()
+        return if (body["success"] as? Boolean == true) Pair(true, "") else Pair(false, fallbackMessage)
+    }
+
+    /**
+     * A handled failure on an emergency path: nothing moved, the operator is told, and the event is
+     * recorded. An `HttpsError` carries the server's own refusal sentence -- "Another administrator has
+     * already acknowledged this incident" is the sentence that tells the operator not to retry.
+     */
+    private fun sosDeskFailure(name: String, e: Exception, fallbackMessage: String): Pair<Boolean, String> {
+        Log.e("FirebaseService", "$name failed: ${CrashSafeReporting.message(e)}")
+        CrashReporting.recordNonFatal(e)
+        return Pair(false, e.message?.takeIf { it.isNotBlank() } ?: fallbackMessage)
+    }
+
+    /**
      * AUDIT-A-SOS: mirrors a locally-filed SOS incident into the Firestore `sosIncidents`
      * collection that the admin-gated `getSosQueue` callable reads. Room remains the source of
      * truth; this write is best-effort and never rolls back the local incident.

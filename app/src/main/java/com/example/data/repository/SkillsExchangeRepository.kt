@@ -2695,8 +2695,10 @@ class SkillsExchangeRepository(
             incidentId,
             SosIncidentEntity.STATUS_ACKNOWLEDGED,
             System.currentTimeMillis(),
+            // `clearedBy` belongs to the resolve, not here. The server's append-only `admin_audit`
+            // line is what records who acknowledged.
             0L,
-            actorUid
+            null
         )
         return true
     }
@@ -2705,20 +2707,53 @@ class SkillsExchangeRepository(
      * ADMIN DESK: resolve [incidentId] as complete. The server callable enforces the
      * admin claim; this boundary is the client-side fail-closed gate. Returns true only
      * after the Room record is actually transitioned to CLEARED.
+     *
+     * An incident that is already ACKNOWLEDGED may be resolved. It could not before: both actions
+     * demanded ACTIVE, so the review step made the incident permanently unclosable -- and, with the
+     * desk queue filtering to ACTIVE, invisible too. `acknowledgedAt` is carried over rather than
+     * zeroed, so closing an incident does not erase when it was reviewed.
      */
     suspend fun resolveSosIncident(incidentId: String, resolvedBy: String): Boolean {
         // Same contract as acknowledgeSos: the explicit actor is validated, never re-derived.
         val actorUid = resolveAuthoritativeUid(resolvedBy) ?: return false
         val incident = db.sosIncidentDao().getSosIncidentById(incidentId) ?: return false
-        if (incident.status != SosIncidentEntity.STATUS_ACTIVE) return false
+        if (incident.status != SosIncidentEntity.STATUS_ACTIVE &&
+            incident.status != SosIncidentEntity.STATUS_ACKNOWLEDGED
+        ) {
+            return false
+        }
         db.sosIncidentDao().updateSosIncidentStatus(
             incidentId,
             SosIncidentEntity.STATUS_CLEARED,
-            0L,
+            incident.acknowledgedAt,
             System.currentTimeMillis(),
             actorUid
         )
         return true
+    }
+
+    /**
+     * AUDIT-A-SOS: after the admin desk moves an incident, mirror the new state.
+     *
+     * The lifecycle used to stop at the Room row. The server copy stayed `ACTIVE` forever, so the
+     * page the operator acted on was still sitting in `getSosQueue` and `getSafetyMetrics` counted a
+     * resolved emergency as open. `syncSosIncidentToFirestore` is an id-based `set()` and therefore an
+     * UPDATE for an incident that already exists, which `firestore.rules` permits for an admin -- the
+     * same rule that refused the non-admin retry the reconciler used to attempt (audit F-21.1).
+     */
+    internal suspend fun mirrorSosIncidentState(
+        incidentId: String,
+        sync: suspend (SosIncidentEntity) -> Boolean = { firebaseService.syncSosIncidentToFirestore(it) }
+    ): Boolean {
+        val incident = db.sosIncidentDao().getSosIncidentById(incidentId) ?: return false
+        val mirrored = sync(incident)
+        db.sosIncidentDao().setFirestoreMirrored(incidentId, mirrored)
+        if (!mirrored) {
+            // Same durable retry the raise path uses, so a mirror lost to a flaky network is repaired
+            // rather than leaving the two copies disagreeing about whether an emergency is over.
+            enqueueMirrorRetry(incidentId)
+        }
+        return mirrored
     }
 
     // ==================== DISP-001: Dispute Methods ====================

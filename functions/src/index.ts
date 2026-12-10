@@ -234,6 +234,7 @@ import {
   evaluateSosRate,
   isDuplicateSos,
   planAdminSosTransition,
+  refusalForSosTransition,
 } from "./sosAbuse";
 import { hasAdminClaim, buildAdminAuditRecord, evaluateAdminAccess, type AdminAuditAction } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
@@ -6061,6 +6062,26 @@ export const decideReviewReport = functions.runWith(callable()).https.onCall(asy
 });
 
 /** R10-P2-07: the trust & safety numbers, computed from the records rather than asserted. */
+/**
+ * A stored timestamp as milliseconds, whichever shape it was written in.
+ *
+ * `Number(value)` is not that. For a Firestore `Timestamp`, `Number()` returns the SECONDS field plus
+ * the nanoseconds as a fraction of a SECOND (63932492022.14 for a millisecond value of 1796895222140),
+ * so every comparison against a millisecond clock is silently meaningless. `getSafetyMetrics` read
+ * `acknowledgedAt` that way while `acknowledgeSos` wrote `new Date()`, which Firestore stores as a
+ * Timestamp -- so `sosUnacknowledged` could not be moved by acknowledging an incident, and the metric
+ * that exists to show whether the desk is keeping up would have shown an unhandled emergency forever.
+ *
+ * Legacy rows carry plain numbers (`raisedAt` is written with `Date.now()`), so both are accepted.
+ */
+function millisOf(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (value && typeof (value as { toMillis?: unknown }).toMillis === "function") {
+    return (value as { toMillis: () => number }).toMillis();
+  }
+  return 0;
+}
+
 export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async (data, context) => {
   authorizeAdmin(context);
   const requestedDays = Number(data?.windowDays);
@@ -6105,8 +6126,8 @@ export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async
     incidents: incidents.docs.map((doc) => ({
       id: doc.id,
       status: String(doc.get("status") || ""),
-      raisedAt: Number(doc.get("raisedAt") || 0),
-      acknowledgedAt: Number(doc.get("acknowledgedAt") || 0) || undefined,
+      raisedAt: millisOf(doc.get("raisedAt")),
+      acknowledgedAt: millisOf(doc.get("acknowledgedAt")) || undefined,
       dispatchStatus: String((doc.get("dispatch") || {}).status || ""),
     })),
     reports: [
@@ -6216,8 +6237,11 @@ async function writeSosAudit(input: {
   }
 }
 
-/** AUDIT-A-SOS: acknowledge an ACTIVE incident as reviewed. Admin-only — caller must hold the
- * verified `admin` claim from a verified ID token (never a client-supplied role). */
+/** AUDIT-A-SOS: acknowledge an ACTIVE incident as reviewed. Admin-only -- caller must hold the
+ * verified `admin` claim from a verified ID token (never a client-supplied role).
+ *
+ * ACK is the review step, not a closing one: `resolveSosIncident` accepts an incident that is ACTIVE
+ * or already ACKNOWLEDGED, so the two operator actions form a sequence rather than competing. */
 export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (data, context) => {
   const caller = checkAdminCaller(context);
   if (!caller.ok) {
@@ -6242,14 +6266,8 @@ export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (
     actorUid: caller.value,
   });
   if (!plan.ok) {
-    throw new functions.https.HttpsError(
-      plan.reason === "not_active" ? "failed-precondition" : plan.reason === "not_found" ? "not-found" : "permission-denied",
-      plan.reason === "not_active"
-        ? "Only ACTIVE incidents can be acknowledged."
-        : plan.reason === "not_found"
-          ? "SOS incident not found."
-          : "The acknowledging administrator could not be identified."
-    );
+    const refusal = refusalForSosTransition(plan.reason, "SOS_ACKNOWLEDGED");
+    throw new functions.https.HttpsError(refusal.code, refusal.message);
   }
 
   await writeSosAudit({
@@ -6262,15 +6280,18 @@ export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (
 
   await db.collection("sosIncidents").doc(sosIncidentId).update({
     status: plan.newStatus,
-    acknowledgedAt: new Date(),
+    // Milliseconds, matching `raisedAt`, so every reader compares like with like. `millisOf` accepts
+    // Timestamps too, for rows written before this. `sosIncidents` is created by the client and read by
+    // the app's mirror, both of which use numbers.
+    acknowledgedAt: Date.now(),
     acknowledgedBy: caller.value,
   });
 
   return { success: true, sosIncidentId };
 });
 
-/** AUDIT-A-SOS: resolve an ACTIVE incident as complete. Admin-only — caller must hold the
- * verified `admin` claim from a verified ID token (never a client-supplied role). */
+/** AUDIT-A-SOS: resolve an incident as complete, from ACTIVE or ACKNOWLEDGED. Admin-only -- caller
+ * must hold the verified `admin` claim from a verified ID token (never a client-supplied role). */
 export const resolveSosIncident = functions.runWith(callable()).https.onCall(async (data, context) => {
   const caller = checkAdminCaller(context);
   if (!caller.ok) {
@@ -6293,14 +6314,8 @@ export const resolveSosIncident = functions.runWith(callable()).https.onCall(asy
     actorUid: caller.value,
   });
   if (!plan.ok) {
-    throw new functions.https.HttpsError(
-      plan.reason === "not_active" ? "failed-precondition" : plan.reason === "not_found" ? "not-found" : "permission-denied",
-      plan.reason === "not_active"
-        ? "Only ACTIVE incidents can be resolved."
-        : plan.reason === "not_found"
-          ? "SOS incident not found."
-          : "The resolving administrator could not be identified."
-    );
+    const refusal = refusalForSosTransition(plan.reason, "SOS_CLEARED");
+    throw new functions.https.HttpsError(refusal.code, refusal.message);
   }
 
   await writeSosAudit({
@@ -6313,7 +6328,7 @@ export const resolveSosIncident = functions.runWith(callable()).https.onCall(asy
 
   await db.collection("sosIncidents").doc(sosIncidentId).update({
     status: plan.newStatus,
-    clearedAt: new Date(),
+    clearedAt: Date.now(),
     clearedBy: caller.value,
   });
 

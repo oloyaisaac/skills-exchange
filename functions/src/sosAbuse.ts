@@ -163,10 +163,59 @@ export function planAdminSosTransition(input: {
     return { ok: false, reason: "no_actor" };
   }
   if (!input.incident) return { ok: false, reason: "not_found" };
-  if (input.incident.status !== "ACTIVE") return { ok: false, reason: "not_active" };
+  const status = input.incident.status;
+  // ACKNOWLEDGED -> CLEARED is the transition the whole feature exists for, and it was REFUSED.
+  // Both actions required `ACTIVE`, so an operator who acknowledged a live emergency (the review
+  // step, and the one that removes it from the "nobody has seen this" queue) could never then close
+  // it. The incident sat at ACKNOWLEDGED permanently, and the only way past it was nothing.
+  if (status === "ACKNOWLEDGED" && input.action === "SOS_CLEARED") {
+    return { ok: true, previousStatus: "ACKNOWLEDGED", newStatus: "CLEARED" };
+  }
+  if (status === "ACKNOWLEDGED") {
+    // A second acknowledgement is not a no-op to report as success: the second operator has to learn
+    // they were beaten to it, or two people believe they are the one handling the incident.
+    return { ok: false, reason: "already_acknowledged" };
+  }
+  if (status !== "ACTIVE") return { ok: false, reason: "not_active" };
   return {
     ok: true,
     previousStatus: "ACTIVE",
     newStatus: input.action === "SOS_ACKNOWLEDGED" ? "ACKNOWLEDGED" : "CLEARED",
   };
+}
+
+/**
+ * The error an operator is shown when the transition is refused.
+ *
+ * This lives here rather than at each call site because the call sites had it as a nested ternary
+ * ending in `permission-denied`, which meant every reason that was not `not_active` or `not_found`
+ * told a verified admin "Admin access required" -- about the one thing they demonstrably have. With
+ * `already_acknowledged` added, the fall-through would have reported a lost race as a permissions
+ * problem and sent the operator looking in the wrong place.
+ */
+export function refusalForSosTransition(
+  reason: string,
+  action: AdminSosAuditEntry["action"]
+): { code: "failed-precondition" | "not-found" | "permission-denied"; message: string } {
+  const verb = action === "SOS_ACKNOWLEDGED" ? "acknowledged" : "resolved";
+  switch (reason) {
+    case "not_found":
+      return { code: "not-found", message: "SOS incident not found." };
+    case "not_active":
+      return {
+        code: "failed-precondition",
+        message: `Only an open incident can be ${verb}. This one has already been resolved.`,
+      };
+    case "already_acknowledged":
+      return {
+        code: "failed-precondition",
+        message: "Another administrator has already acknowledged this incident.",
+      };
+    default:
+      // `no_actor`: the caller passed the admin gate with no uid, which the gate itself forbids.
+      return {
+        code: "permission-denied",
+        message: `The administrator ${action === "SOS_ACKNOWLEDGED" ? "acknowledging" : "resolving"} this incident could not be identified.`,
+      };
+  }
 }
