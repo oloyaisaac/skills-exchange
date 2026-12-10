@@ -11,9 +11,12 @@
 > 74 of 75 guards, and a 98.27% coverage gate, none of which was true any more. Corrected here
 > rather than left as a "snapshot", because a document that advertises stale numbers as verified
 > evidence is worse than one with no numbers: it is the claim an operator would quote. Current:
-> **111 of 112** guards green, the 112th being `check_lint_report.mjs`, which needs a JDK-produced
+> **115 of 116** guards green, the 116th being `check_lint_report.mjs`, which needs a JDK-produced
 > lint report this environment cannot produce (the Android CI job covers it); coverage gate
-> **97.74 / 90.47 / 97.63** over the pure-core suite. Nothing here is carried over unverified.
+> **97.75 / 90.50 / 97.64** over the pure-core suite. Nothing here is carried over unverified.
+> (`scripts/check_doc_guard_count.mjs` measures both numbers, so this line cannot go stale again
+> without failing the build — it had gone stale twice: 112 was correct before
+> `check_capability_enforcement` was added, and nobody updated it.)
 **Scope of this pass:** Phases 1–8 of the brief, limited to work that can be executed and observed in
 this environment. See §0 for why that limit exists and what it excludes.
 
@@ -315,7 +318,7 @@ done in this pass without violating the "no unverified change" rule.
    |---|---|
    | `workerDeductedQuote.ts` | Arithmetic for a fee model **the owner has not chosen**. Writing to job creation would change what every worker is paid. It is a business decision (D-2026-11-24-37), not a wiring task. |
    | `commission.ts` | The configurable replacement for the hardcoded 10%. Adopting it needs an approved rate *and* a migration for jobs priced under the old one. Same reason. |
-   | `consentLedger.ts` | Superseded in practice by `compliance.buildConsentRecord` + the `recordConsent` / `withdrawConsent` callables, which **are** wired. Its distinctive property — separating required from optional purposes — is still missing from the wired path; marketing is not sent by any code today, so nothing is unlawful yet, but adding a marketing message before that separation exists would be. |
+   | `consentLedger.ts` | **Partly adopted (REM-098).** Its distinctive property — separating required from optional purposes — is now on the wired path too: `compliance.ts` has its own `OPTIONAL_CONSENT_KEYS`, `recordConsent` records a grant *or a refusal* per purpose, and `withdrawOptionalConsent` stops one purpose without revoking the required consent. What is still not adopted is the module itself: the live path records optional decisions as a nested map on the existing consent document rather than as `ConsentRecord`s in a ledger, and it has no `outstandingDocuments` notion of a superseded acceptance. That is a modelling difference, not a gap in the §7 property — the property is now enforced and tested where the app actually writes. |
    | `reconciliation.ts` | Triage for the **disabled** payout sweep, against a provider contract that is unvalidated. Its header says it never settles or authorizes a transfer, and that is the point. |
 
    So the remaining work here is one business decision (fee model), one legal/product decision
@@ -325,8 +328,32 @@ done in this pass without violating the "no unverified change" rule.
    `retention_deletions` (immutable, one line per destroyed document — REM-085), `otp_challenges` and
    `otp_ip_limits` (unreadable by any client, including an admin — REM-086), and `consent_ledger`. The
    `Firestore rules tests (emulator)` job runs them on every push.
-3. **A migration path for the fee rate.** A commission policy must replace the hardcoded `0.1` in the
-   callable that charges, with a stored `policyVersion` on every job so an old job keeps its old rate.
+3. **A migration path for the fee rate.** **PARTLY DONE (REM-099) — and the part that was called
+   "not a coding exercise" turned out to be one.** The business decision (what the rate should be) is
+   still the owner's, and the constant is still `0.1`. What no longer has to wait for it is the
+   migration *mechanism*, which is what "so an old job keeps its old rate" actually needs:
+
+   * `pricing.computeStampedQuote` prices a new job and writes `platformFeePolicyVersion` +
+     `platformFeeBps` onto the quote, so the rate is a fact recorded with the numbers it explains.
+   * `validateStoredQuote` now **honours the stamp** instead of re-deriving the fee from the constant
+     in force today. That was a live bug, not a missing feature: the day an approved rate replaced
+     10%, every in-flight job priced under 10% would have failed validation with "platform fee
+     mismatch", and `recordPlatformFee` **skips** a failed validation — so those fees would have
+     silently never been recorded. The reconciliation report would have shown missing fees with no
+     error anywhere.
+   * A quote that carries a stamp **without** a rate is refused rather than resolved against the
+     current constant, because falling back is precisely the re-pricing the stamp exists to prevent.
+   * An unstamped quote (every job created before this change) still validates against the legacy
+     constant, so nothing that works today stops working.
+
+   What remains, stated plainly: choosing a rate, **and** calling `computeStampedQuote` at the point a
+   job is created — which needs the approved policy (`commission.policyUsableInProduction` already
+   refuses to charge without one). `computeStampedQuote` currently has no caller, so no job created
+   today carries a stamp; the stamp path is tested but not yet taken. What is live now is the half that
+   was a bug: **any** quoted job — stamped or not — is no longer re-priced by a later rate change,
+   because a stamp is honoured when present and the fallback is the legacy constant that produced the
+   existing numbers. So the mechanism no longer waits on the number, and the dangerous direction (a
+   rate change invalidating sold jobs) is closed; adopting the stamp is one call at job creation.
 4. ~~**Persist the audit chain.**~~ **DONE (REM-090).** The ledger was already persisted to
    `sensitive_access_ledger`, admin-read-only and unwritable by any client — this line was stale on
    that point. What was genuinely missing was the periodic verifier, and that now exists:
@@ -347,7 +374,7 @@ done in this pass without violating the "no unverified change" rule.
 - **The 12 policy cores**, as reviewed logic: each is a pure function, has no ambient state, and is
   covered by tests that execute in CI on every push. They can be adopted by a callable with confidence
   in the *logic*; the *integration* is what remains.
-- **The test and guard infrastructure**, which passes 111 of 112 checks — the 112th needs a JDK.
+- **The test and guard infrastructure**, which passes 115 of 116 checks — the 116th needs a JDK.
 - **The documentation set**: this matrix, the legal register, and a corrected test-strategy document
   whose numbers now match what the suites print.
 

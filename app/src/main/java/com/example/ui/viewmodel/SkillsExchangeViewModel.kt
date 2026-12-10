@@ -2300,6 +2300,37 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /**
+     * REM-098: stop marketing without withdrawing the consent that governs the service.
+     *
+     * Kept separate from [withdrawConsent] because the two do different things to the person: one ends
+     * their standing on the marketplace, the other stops a category of message. Bundling them would have
+     * meant that declining marketing costs you your account, which is exactly the bundling §7 forbids.
+     *
+     * The state machine is the same one the consent screen already renders, so the user sees the result
+     * where they made the choice rather than in a toast that can be missed.
+     */
+    fun withdrawOptionalConsent(purpose: String = ConsentVersions.MARKETING_PURPOSE) {
+        if (privacyConsentState.value == PrivacyConsentState.RECORDING) return
+        if (currentAuthenticatedUid() == null) return
+        privacyConsentState.value = PrivacyConsentState.RECORDING
+        privacyConsentMessage.value = null
+        viewModelScope.launch {
+            when (val outcome =
+                firebaseService.withdrawOptionalConsent(ConsentVersions.POLICY_VERSION, purpose)) {
+                is ConsentOutcome.Recorded -> {
+                    privacyConsentState.value = PrivacyConsentState.IDLE
+                    privacyConsentMessage.value =
+                        "Marketing turned off. Your agreement to the terms and your account are unchanged."
+                }
+                is ConsentOutcome.Failed -> {
+                    privacyConsentState.value = PrivacyConsentState.FAILED
+                    privacyConsentMessage.value = outcome.message
+                }
+            }
+        }
+    }
+
+    /**
      * R09: withdraw consent. The receipt stays and the revocation is added to it, so the history
      * proves both what was agreed and when the platform stopped relying on it.
      */

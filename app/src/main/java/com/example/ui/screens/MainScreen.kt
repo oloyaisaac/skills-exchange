@@ -1295,6 +1295,7 @@ fun MainScreen(
         policyVersion = viewModel.privacyPolicyVersion,
         onAccept = viewModel::acceptPrivacyPolicy,
         onWithdraw = viewModel::withdrawConsent,
+        onStopMarketing = viewModel::withdrawOptionalConsent,
         onExportData = viewModel::exportMyData,
         onDismiss = {
             isPrivacyPolicyOpen = false

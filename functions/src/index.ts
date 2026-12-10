@@ -224,6 +224,7 @@ import {
   sanitiseGuarantorForExport,
   buildGuarantorConsentRecord,
   buildConsentWithdrawal,
+  buildOptionalWithdrawal,
   buildErasureNotice,
   CONSENT_VERSION,
 } from "./compliance";
@@ -4060,8 +4061,17 @@ export const recordReconciliationEvidenceFingerprint = functions.runWith(callabl
  *  - every row now also carries the guarantor review state (`guarantorStatus`,
  *    `guarantorSubmittedAt`, `guarantorCount`, `ninVerificationStatus`,
  *    `guarantorsAwaitingReview`) and `kycOnFile`, so a worker whose guarantor submission
- *    is waiting is visible to an administrator even though the app does not mirror
- *    `worker_kyc` into Firestore yet (blocker recorded in AGENT_STATE.md).
+ *    is waiting is visible to an administrator.
+ *
+ *    STALE-CLAIM (REM-101): this said "even though the app does not mirror `worker_kyc` into
+ *    Firestore yet (blocker recorded in AGENT_STATE.md)". That is no longer true and had not been
+ *    for some time: `FirebaseService.submitWorkerKycApplication` creates
+ *    `worker_kyc/{uid}` with `kycStatus: "SUBMITTED"`, the worker's photo paths and a submission
+ *    timestamp; it is called from `SkillsExchangeViewModel.submitKycDocuments`, which `MainScreen`
+ *    invokes from the document-submission screen. Two audit documents cited this comment as their
+ *    evidence that identity verification submission was BROKEN at P0 — a stale comment in the
+ *    backend is how a finished feature keeps being reported as missing, so it is corrected here
+ *    rather than left to mislead the next reader.
  *  - only Storage *paths* are ever emitted, never URLs.
  */
 
@@ -4985,9 +4995,15 @@ export const reviewGuarantorSubmission = functions.runWith(callable()).https.onC
     if (fingerprinted > 0) await fingerprintBatch.commit();
   }
 
-  // 3. Keep the KYC row's guarantor mirror honest — but only when that row exists. The app
-  //    never creates `worker_kyc` in Firestore today (documented blocker); creating it from
-  //    here would hide that gap instead of fixing it.
+  // 3. Keep the KYC row's guarantor mirror honest — but only when that row exists.
+  //
+  //    STALE-CLAIM (REM-101): this said "the app never creates `worker_kyc` in Firestore today
+  //    (documented blocker); creating it from here would hide that gap instead of fixing it". The
+  //    app DOES create it — `submitWorkerKycApplication` on submission — so the premise was false
+  //    and the reasoning with it. The guard itself is still right for a different reason: a
+  //    guarantor decision can arrive for a worker who has not submitted KYC yet, and updating a
+  //    document that does not exist is the GAP-003 defect in reverse. Existence is the question,
+  //    not provenance.
   const kycRef = db.collection("worker_kyc").doc(command.workerId);
   if ((await kycRef.get()).exists) {
     await kycRef.update({
@@ -9138,7 +9154,10 @@ export const recordConsent = functions.runWith(callable()).https.onCall(async (d
     // The provenance is what the server can evidence, not a platform name. `context.app` is the App Check
     // verdict; absent it, the record says "unverified_client" rather than asserting "android".
     record = buildConsentRecord(
-      { version: data?.version, grants: data?.grants },
+      // REM-098: `optional` carries the marketing (and future) purposes. It is validated in the core
+      // rather than here, so the callable cannot be the place where an unknown purpose is quietly
+      // dropped -- the same reason `grants` is validated there.
+      { version: data?.version, grants: data?.grants, optional: data?.optional },
       Date.now(),
       consentSourceFor(context)
     );
@@ -9157,14 +9176,34 @@ export const recordConsent = functions.runWith(callable()).https.onCall(async (d
   //
   // Re-acceptance still records a NEW acceptance time and the grants, so the present state is accurate;
   // what it no longer does is destroy the past. A withdrawn-then-reaccepted grant is now legible as both.
+  // REM-098: `{ merge: true }` merges at the TOP level, so writing `record.optional` as one object
+  // REPLACES whatever optional decisions were already stored. Someone who granted marketing, then
+  // accepted the terms again with only a research decision, would silently lose the marketing grant --
+  // and a consent record that forgets a grant is one the platform cannot rely on.
+  //
+  // So each optional purpose is written as its own dotted path. The map is shallow by construction
+  // (purpose -> { granted, decidedAt }), so a dotted write replaces one purpose's decision and leaves
+  // the others untouched, which is exactly the granularity the record is meant to have.
+  const { optional, ...rest } = record;
+  const patch: Record<string, unknown> = { ...rest };
+  for (const [purpose, decision] of Object.entries(optional ?? {})) {
+    patch[`optional.${purpose}`] = decision;
+  }
   await db
     .collection("users")
     .doc(context.auth.uid)
     .collection("consents")
     .doc(record.version)
-    .set(record, { merge: true });
+    .set(patch, { merge: true });
 
-  return { version: record.version, acceptedAt: record.acceptedAt, currentVersion: CONSENT_VERSION };
+  return {
+    version: record.version,
+    acceptedAt: record.acceptedAt,
+    currentVersion: CONSENT_VERSION,
+    // Echo back what was recorded. A client that sent an optional purpose and got no acknowledgement
+    // cannot tell whether it was stored, and the next thing it does is ask the person again.
+    optional: Object.fromEntries(Object.entries(optional ?? {}).map(([purpose, decision]) => [purpose, decision.granted])),
+  };
 });
 
 /**
@@ -9253,6 +9292,61 @@ export const withdrawConsent = functions.runWith(callable()).https.onCall(async 
   );
 
   return { version: withdrawal.version, revokedAt: withdrawal.revokedAt, alreadyWithdrawn: false };
+});
+
+/**
+ * REM-098: withdraw ONE optional purpose, leaving the required consent intact.
+ *
+ * Separate from `withdrawConsent` on purpose. That one revokes the whole record, which is correct for a
+ * required consent -- it ends the lawful basis for the service -- and wrong for marketing: a person who
+ * wants no marketing must not have to withdraw their acceptance of the terms, which under §7 is a
+ * coerced withdrawal and would take away their access for exercising a right they are entitled to.
+ *
+ * No fresh-auth requirement, unlike `withdrawConsent`. Stopping marketing is not destructive and
+ * delaying it is the harm; requiring a re-authentication first would be friction in the direction that
+ * hurts the person. The record still names a time and a decision, and it is server-written.
+ */
+export const withdrawOptionalConsent = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to change your consent");
+  }
+  let withdrawal;
+  try {
+    withdrawal = buildOptionalWithdrawal({ version: data?.version, purpose: data?.purpose }, Date.now());
+  } catch (error) {
+    throw new functions.https.HttpsError("invalid-argument", (error as Error).message);
+  }
+
+  const consentRef = db
+    .collection("users")
+    .doc(context.auth.uid)
+    .collection("consents")
+    .doc(withdrawal.version);
+  const existing = await consentRef.get();
+  if (!existing.exists) {
+    // Refused rather than invented: a withdrawal against a version the person never accepted would
+    // create a record asserting a relationship that never existed.
+    throw new functions.https.HttpsError("not-found", "There is no consent record for that version.");
+  }
+  const current = existing.get(`optional.${withdrawal.purpose}`);
+  if (current && current.granted === false) {
+    return {
+      version: withdrawal.version,
+      purpose: withdrawal.purpose,
+      granted: false,
+      alreadyWithdrawn: true,
+    };
+  }
+
+  // Dotted path so this purpose's decision is replaced and every other purpose's is left alone.
+  await consentRef.set({ [`optional.${withdrawal.purpose}`]: withdrawal.decision }, { merge: true });
+
+  return {
+    version: withdrawal.version,
+    purpose: withdrawal.purpose,
+    granted: false,
+    alreadyWithdrawn: false,
+  };
 });
 
 export const exportMyData = functions.runWith(callable()).https.onCall(async (_data, context) => {

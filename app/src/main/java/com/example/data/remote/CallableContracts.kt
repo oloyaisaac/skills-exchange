@@ -268,6 +268,16 @@ object CallableContracts {
             required = mapOf("version" to CallableValueType.STRING),
             optional = mapOf("reason" to CallableValueType.STRING)
         ),
+        // REM-098: stopping ONE optional purpose without revoking the whole consent. Separate from
+        // `withdrawConsent` because that one ends the lawful basis for the service, and a person who
+        // wants no marketing must not have to give up their access to get it.
+        CallableContract(
+            name = "withdrawOptionalConsent",
+            required = mapOf(
+                "version" to CallableValueType.STRING,
+                "purpose" to CallableValueType.STRING
+            )
+        ),
         CallableContract(name = "getAdminAccess"),
         // R10: operator surfaces for reports and the trust & safety numbers.
         CallableContract(

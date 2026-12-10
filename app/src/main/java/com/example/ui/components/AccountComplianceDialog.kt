@@ -354,6 +354,7 @@ fun PrivacyAndTermsSheet(
     policyVersion: String,
     onAccept: () -> Unit,
     onWithdraw: () -> Unit,
+    onStopMarketing: () -> Unit,
     onExportData: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -484,6 +485,26 @@ fun PrivacyAndTermsSheet(
                     color = if (exportState == DataExportState.FAILED) RedDanger else Slate600
                 )
             }
+
+            // REM-098: the optional purpose, offered separately from the required consent.
+            //
+            // Two controls rather than one, because they do different things: "Withdraw my consent"
+            // ends the lawful basis for the service, while stopping marketing only stops a category of
+            // message. Before this, the sheet offered the first and not the second, so the only way to
+            // stop marketing was to withdraw everything -- which is the bundling §7 forbids, arriving
+            // through the interface rather than the server.
+            TextButton(onClick = onStopMarketing, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.consent_stop_marketing),
+                    fontSize = 12.sp,
+                    color = Slate600
+                )
+            }
+            Text(
+                text = stringResource(R.string.consent_stop_marketing_note),
+                fontSize = 11.sp,
+                color = Slate600
+            )
 
             TextButton(onClick = onWithdraw, modifier = Modifier.fillMaxWidth()) {
                 Text("Withdraw my consent", fontSize = 12.sp, color = Slate600)

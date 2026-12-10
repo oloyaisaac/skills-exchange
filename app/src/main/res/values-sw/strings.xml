@@ -228,4 +228,7 @@
     <string name="review_report_ok">Ripoti imepokelewa</string>
     <string name="review_report_failed">Ripoti haijatumwa</string>
     <string name="review_report_dismiss">Funga</string>
+    <!-- REM-098: the optional consent purpose, offered separately from the required agreement. -->
+    <string name="consent_stop_marketing">Acha ujumbe wa matangazo</string>
+    <string name="consent_stop_marketing_note">Hii haiathiri akaunti yako wala makubaliano yako na masharti.</string>
 </resources>
