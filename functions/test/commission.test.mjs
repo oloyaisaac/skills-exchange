@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import {
   MAX_PLATFORM_FEE_BPS,
   commissionDisclosure,
+  discloseApprovedCommission,
   platformFeeUgx,
+  policyUsableInProduction,
   resolveFeePolicy,
   validateFeePolicy,
 } from "../lib/commission.js";
@@ -121,4 +123,71 @@ test("an unvalidated bps above the ceiling is refused by both entry points", () 
     () => commissionDisclosure(1_000, [{ ...P10, platformFeeBps: 6_000 }], "2026-02-01"),
     /outside the permitted range/,
   );
+});
+
+// ---------- the approval gate (D-2026-11-24-37) ----------
+//
+// A fee rate is a business decision with a legal dimension. The module could always compute one; what it
+// could not express was "nobody has approved this", which is why it could not be wired to the money path
+// without charging a rate no one had signed off. `cancellation.ts` has modelled this since it was
+// written; `commission.ts` had not.
+
+test("a policy nobody marked approved may compute, but may not price a charge", () => {
+  const resolved = resolveFeePolicy([P10], "2026-02-01");
+  assert.equal(resolved.approvedForProduction, false);
+  const usable = policyUsableInProduction(resolved);
+  assert.equal(usable.ok, false);
+  // The reason names the policy and the rate: "refused" without a reason gets retried.
+  assert.match(usable.reason, /2026-01/);
+  assert.match(usable.reason, /1000 bps/);
+  assert.match(usable.reason, /not been recorded as approved/);
+
+  // Computing what it WOULD be is still allowed -- that is how a rate gets reviewed before it is approved.
+  assert.equal(platformFeeUgx(250_000, resolved.platformFeeBps), 25_000);
+});
+
+test("only an explicit true is an approval", () => {
+  for (const value of [undefined, false, "true", 1, {}]) {
+    const policy = { ...P10, approvedForProduction: value };
+    assert.equal(
+      resolveFeePolicy([policy], "2026-02-01").approvedForProduction,
+      false,
+      `${JSON.stringify(value)} must not read as approval`
+    );
+  }
+  assert.equal(
+    resolveFeePolicy([{ ...P10, approvedForProduction: true }], "2026-02-01").approvedForProduction,
+    true
+  );
+});
+
+test("the approved disclosure path charges, and the unapproved one refuses", () => {
+  const approved = { ...P10, approvedForProduction: true };
+  const charged = discloseApprovedCommission(250_000, [approved], "2026-02-01");
+  assert.equal(charged.ok, true);
+  assert.equal(charged.disclosure.platformFee, 25_000);
+  assert.equal(charged.disclosure.workerReceives, 225_000);
+  assert.equal(charged.disclosure.policyVersion, "2026-01");
+
+  const refused = discloseApprovedCommission(250_000, [P10], "2026-02-01");
+  assert.equal(refused.ok, false);
+  assert.match(refused.reason, /must not price a real job/);
+  assert.equal(refused.disclosure, undefined, "a refusal must not carry numbers a caller could use anyway");
+});
+
+test("approval is resolved with the policy, so an older approved rate still prices its own day", () => {
+  // The approval travels with the policy that WON, not with the newest one in the list. A job priced on
+  // a day governed by the older, approved policy is chargeable even if a newer draft exists.
+  const approvedOld = { ...P10, approvedForProduction: true };
+  const draftNew = { ...P12, approvedForProduction: false };
+  const onOldDay = discloseApprovedCommission(250_000, [approvedOld, draftNew], "2026-02-01");
+  assert.equal(onOldDay.ok, true);
+  assert.equal(onOldDay.disclosure.policyVersion, "2026-01");
+
+  const onNewDay = discloseApprovedCommission(250_000, [approvedOld, draftNew], "2026-07-01");
+  assert.equal(onNewDay.ok, false, "a draft that has taken effect must not be charged");
+
+  // And an approved newer policy on its own day is chargeable again.
+  const approvedNew = { ...P12, approvedForProduction: true };
+  assert.equal(discloseApprovedCommission(250_000, [approvedOld, approvedNew], "2026-07-01").ok, true);
 });

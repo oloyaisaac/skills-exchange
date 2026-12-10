@@ -37,19 +37,20 @@ document.
 
 | # | Capability | Status | Where | Tests (executed) |
 |---|---|---|---|---|
-| 1 | Commission / platform fee policy | **IMPLEMENTED, UNWIRED** | `functions/src/commission.ts` | 20 |
-| 2 | Administrative role matrix, least privilege | **WIRED** (2026-12) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 34 |
+| 1 | Commission / platform fee policy | **IMPLEMENTED, UNWIRED** | `functions/src/commission.ts` | 24 |
+| 1a | Shared fee calculator (one rounding rule for four call sites) | **WIRED** (`pricing.ts`, `feeLedger.ts`, `momoCollection.ts`, `workerDeductedQuote.ts` all call it) | `functions/src/platformFee.ts` | 7 |
+| 2 | Administrative role matrix, least privilege | **WIRED** (2026-12) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 35 |
 | 3 | Enforcement, suspension, appeals | **WIRED** (`buildEnforcement` at `index.ts:5723`) | `functions/src/enforcement.ts` | 26 |
 | 4 | Consent ledger, versioned legal documents | **IMPLEMENTED, UNWIRED** | `functions/src/consentLedger.ts` | 19 |
 | 5 | Versioned job agreement and amendments | **WIRED** | `functions/src/jobAgreement.ts` | 21 |
 | 6 | Location privacy and public provider card | **WIRED** (`getWorkerWhereabouts`) | `functions/src/locationPrivacy.ts` | 26 |
-| 7 | Dispute lifecycle and settlement freeze | **WIRED** (`settlementPermitted` gates `resolveDispute`) | `functions/src/disputeWorkflow.ts` | 31 |
+| 7 | Dispute lifecycle and settlement freeze | **WIRED** (`settlementPermitted` gates `resolveDispute`) | `functions/src/disputeWorkflow.ts` | 39 |
 | 8 | Cancellation, cases A-G | **WIRED** (`cancelJob`) | `functions/src/cancellation.ts` | 22 |
 | 9 | Retention by category and legal holds | **WIRED** (`deletionPermitted` gates `deleteMyAccount`; retention holds in `index.ts`) | `functions/src/dataRights.ts` | 18 |
 | 10 | Safety incident reporting and SLA | **WIRED** (`fileIncident`) | `functions/src/incidentReporting.ts` | 21 |
 | 11 | Review moderation and reputation repair | **WIRED** (`fileReviewReport`, `decideReport`, `recomputeAggregate`) | `functions/src/reviewModeration.ts` | 19 |
-| 12 | Sensitive-access audit (hash-chained) | **WIRED** (`recordSensitiveRead`) | `functions/src/sensitiveAccess.ts` | 19 |
-| — | **Total new pure-core tests** | | | **263** |
+| 12 | Sensitive-access audit (hash-chained) | **WIRED** (`recordSensitiveRead`) | `functions/src/sensitiveAccess.ts` | 24 |
+| — | **Total new pure-core tests** (every row above that names a core) | | | **301** |
 | 13 | Matching / eligibility / dispatch | **ALREADY IMPLEMENTED** (pre-existing) | `functions/src/matching/` | 204 (pre-existing) |
 | 14 | Callables that invoke the new cores | **NOT STARTED** | `functions/src/index.ts` | 0 |
 | 15 | Authorization rules for the new collections | **BLOCKED** (no emulator) | `firestore.rules` | 0 |
@@ -76,6 +77,22 @@ business never approved. A 10 % policy reproduces the legacy behaviour exactly, 
 proves the migration is behaviour-preserving.
 
 **Not true:** no callable reads this. The old constant still decides what is charged.
+
+**Why it is still unwired, and what changed on 2026-11-24.** Wiring it was blocked on a fact rather than
+on effort: the module could resolve and apply a rate but had no way to express *"nobody has approved this
+one"*, so a callable that used it would have charged whatever number was in the config with nothing
+recording that a human had signed it off. That is the error `D-2026-11-24-37` exists to prevent, and
+`cancellation.ts` had already modelled the answer (`approvedForProduction`, and
+`policyUsableInProduction` refusing an unapproved policy for real money). `commission.ts` now has the
+same gate, plus `discloseApprovedCommission` as the entry point a money path must call: the calculator
+still computes for review and for the arithmetic tests, and the charge path checks approval first and
+returns a reason instead of numbers.
+
+So the remaining step is a business decision, not code. `pricing.ts` charges 10% today via
+`LEGACY_PLATFORM_FEE_BPS`, and `feeLedger` already stamps `platformFeePolicyVersion` on every entry --
+which means the 10% in force IS a named policy (`legacy-customer-surcharge-v1`) and adopting it through
+`commission.ts` would reproduce today's behaviour exactly. No such policy has been recorded as approved,
+so none has been wired, and this row stays UNWIRED until one is.
 
 ### 2.2 Administrative roles — `adminRoles.ts`
 
