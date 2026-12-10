@@ -11,7 +11,12 @@
 // legacy formula adds the fee to the customer total; it does not implement the product decision to
 // deduct the fee from worker labour. Do not use this validation to enable payments.
 
-import { LEGACY_PLATFORM_FEE_BPS, legacyPlatformFee } from "./platformFee";
+import {
+  LEGACY_PLATFORM_FEE_BPS,
+  LEGACY_PLATFORM_FEE_MODEL,
+  LEGACY_PLATFORM_FEE_POLICY_VERSION,
+  legacyPlatformFee,
+} from "./platformFee";
 
 export const FEE_LEDGER_CURRENCY = "UGX";
 
@@ -37,6 +42,22 @@ export interface FeeLedgerEntry {
   collectionTransactionId: string | null;
   /** Payout record created for the worker release, when known. */
   payoutId: string | null;
+  /**
+   * §13: which fee policy produced these numbers.
+   *
+   * Absent from every entry until now, which made the ledger unable to answer the question a rate
+   * change makes urgent: was this job priced under the old model or the new one? The two models in
+   * this repository charge different people -- `customer_surcharge` adds 10% to what the resident pays
+   * and pays the worker full labour; `worker_deducted` takes 10% out of the worker's labour. Without
+   * this field, a receipt cannot state what was agreed and a migration cannot tell its two
+   * populations apart.
+   *
+   * The RATE alone is not enough: 10% surcharged and 10% deducted are both "1000 bps" and differ by
+   * 20,000 UGX on a 100,000-labour job.
+   */
+  platformFeePolicyVersion: string;
+  /** The model, named separately from the version, so a query can group by it without parsing. */
+  platformFeeModel: string;
   recordedAt: number;
 }
 
@@ -63,6 +84,8 @@ export function buildFeeLedger(input: {
     workerPayoutUgx: laborTotal,
     collectionTransactionId: input.collectionTransactionId ?? null,
     payoutId: input.payoutId ?? null,
+    platformFeePolicyVersion: LEGACY_PLATFORM_FEE_POLICY_VERSION,
+    platformFeeModel: LEGACY_PLATFORM_FEE_MODEL,
     recordedAt: input.now,
   };
 }
@@ -79,6 +102,22 @@ export function validateFeeLedger(entry: FeeLedgerEntry): FeeLedgerCheck {
   const parts = [entry.laborUgx, entry.materialsUgx, entry.platformFeeUgx, entry.grandTotalUgx, entry.workerPayoutUgx];
   if (entry.currency !== FEE_LEDGER_CURRENCY) {
     return { ok: false, message: "Fee ledger currency must be UGX." };
+  }
+  // §13: an entry that cannot name the policy that priced it is the defect this field exists to
+  // prevent. Checked before the arithmetic because a wrong-model entry can add up perfectly -- the
+  // surcharge and deduction models both produce internally consistent totals and differ only in who
+  // bears the 10%.
+  if (typeof entry.platformFeePolicyVersion !== "string" || entry.platformFeePolicyVersion.trim() === "") {
+    return { ok: false, message: "Fee ledger entry does not record which fee policy priced it." };
+  }
+  if (entry.platformFeeModel !== LEGACY_PLATFORM_FEE_MODEL) {
+    return {
+      ok: false,
+      message:
+        `Fee ledger entry claims policy model "${entry.platformFeeModel}", but this writer implements ` +
+        `"${LEGACY_PLATFORM_FEE_MODEL}" (the customer surcharge). A worker-deducted entry must be ` +
+        `written by a worker-deducted writer, not relabelled here.`,
+    };
   }
   if (parts.some((value) => !Number.isSafeInteger(value) || value < 0)) {
     return { ok: false, message: "Fee ledger amounts must be nonnegative whole shillings within the safe integer range." };

@@ -23,6 +23,31 @@
 export const LEGACY_PLATFORM_FEE_BPS = 1_000;
 
 /**
+ * Which policy a fee was computed under, recorded on every ledger entry (§13: "every resolved rate
+ * carries the policyVersion that produced it, so a receipt can state the exact policy a customer
+ * agreed to rather than 'the platform fee'").
+ *
+ * Names the MODEL, not just the rate, because the two models that exist in this repository are
+ * different products and one of them is not what the code does:
+ *
+ *   * `legacy-customer-surcharge-v1` -- what `pricing.ts`, `momoCollection.ts` and `feeLedger.ts`
+ *     implement today: the customer pays `labour + materials + fee`, the worker receives full labour,
+ *     and the fee is added on top. It is the model the Android client mirrors in `JobMoney`.
+ *
+ *   * `worker-deducted-v1` -- the owner's stated choice (`workerDeductedQuote.ts`): the customer pays
+ *     `labour + materials`, and the fee comes OUT of the worker's labour. At 100,000 labour that is
+ *     90,000 to the worker rather than 100,000.
+ *
+ * Both are implemented and tested. The server authorizes the first. Moving to the second changes what
+ * every worker is paid and what every customer is charged, so it is a business decision with a
+ * migration for jobs priced under the old model -- not something a fee-ledger change may do on its
+ * own. Recording which model produced each entry is the part that unblocks that decision, because
+ * after the switch the two populations of jobs are distinguishable.
+ */
+export const LEGACY_PLATFORM_FEE_POLICY_VERSION = "legacy-customer-surcharge-v1";
+export const LEGACY_PLATFORM_FEE_MODEL = "customer_surcharge";
+
+/**
  * Half-up platform fee for a labour amount, in whole UGX.
  *
  * `Math.floor(labor * bps / 10_000 + 0.5)` is the obvious form and is correct for every value this

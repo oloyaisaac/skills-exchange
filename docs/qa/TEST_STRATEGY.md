@@ -11,8 +11,8 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1324** | local + CI; the `npm test` suite pins 1409 including the 85 callables | yes |
-| Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **1324** | CI, same job; thresholds 90/80/90 | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1328** | local + CI; the `npm test` suite pins 1413 including the 85 callables | yes |
+| Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **1328** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (guarantor reuse, review queue, safety metrics) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **85** | local + CI; count pinned to 85 | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **173** | CI (`Backend handler tests`), count pinned to 173 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **149** (139 executed, 10 gated) | CI (`Firestore rules tests`), count pinned to 149 tests / 139 pass in CI | yes |
@@ -50,7 +50,7 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (1409 = 1324 pure-core + 85 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (1413 = 1328 pure-core + 85 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
    (1314 pure-core tests only), and `npm run test:callables` (85, pinned) as its own gate.
 2. `functions-handlers`: the 173 handler tests on the Firestore emulator; the step asserts
