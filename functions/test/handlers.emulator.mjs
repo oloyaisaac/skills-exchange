@@ -1067,11 +1067,23 @@ test("a dispute that suspends a worker records a suspension against that worker"
     status: "OPEN",
     reportedBy: "owner_1",
     reportedUserId: "worker_1",
+    // REM-120: the policy requires evidence ON THE DISPUTE for an outcome that decides against a party.
+    // A suspension is such an outcome, so the fixture carries the record an operator would have had.
+    evidence: [{ url: "https://example.invalid/evidence/damage-photo.jpg", uploadedBy: "owner_1" }],
   });
   await db.collection("providers").doc("worker_1").set({ isActivated: true });
 
+  // REM-120: a suspension DECIDES AGAINST the worker, so the policy requires evidence on file and a
+  // stated reason. The fixture is made realistic rather than the rule weakened: suspending someone on
+  // an empty record is the behaviour this story exists to prevent, and an operator who suspends a
+  // worker does so because there was something to look at.
   await callable.dispute(
-    { disputeId: "case_s", resolution: "RESOLVED", resolutionType: "WORKER_SUSPENDED" },
+    {
+      disputeId: "case_s",
+      resolution: "RESOLVED",
+      resolutionType: "WORKER_SUSPENDED",
+      adminNotes: "Two damage reports and the site photo agree; suspending pending review.",
+    },
     ADMIN
   );
 

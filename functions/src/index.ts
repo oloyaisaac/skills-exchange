@@ -6105,6 +6105,24 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
   // on `liveStatusToWorkflowStatus`). The policy is a pure function so it can be tested without a database;
   // that is the whole point, because a rule that lives only inside a callable is tested by reading the
   // callable.
+  // REM-120 note: the refunds-disabled gate runs BEFORE the resolution policy, not after it.
+  //
+  // Ordering is part of the contract here. The policy now also demands evidence and a stated reason for
+  // any outcome that decides against a party, and a refund is one of those. Called in the old order, an
+  // operator touching a refund while `REFUNDS_ENABLED` is false was told "this needs evidence on file"
+  // -- a demand they could satisfy, for an operation that would still be refused afterwards. The gate
+  // has to answer first, because "this feature is switched off" is the true and actionable reason.
+  //
+  // It reads the REQUESTED type rather than the policy's normalised one, so it can run before the
+  // policy exists. An unnormalised request that the policy would later reject cannot slip a refund past
+  // this check: the policy's own type validation runs after it and refuses anything it does not accept.
+  if (
+    (resolutionType === "REFUND_FULL" || resolutionType === "REFUND_PARTIAL") &&
+    Number(resolutionAmount ?? 0) > 0
+  ) {
+    requireRefundsEnabled();
+  }
+
   const resolutionDecision = decideResolution({
     dispute: disputeData ?? {},
     callerUid: String(context.auth?.uid ?? ""),
@@ -6128,14 +6146,6 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
     );
   }
 
-  // Reject before updating the dispute; otherwise a disabled refund would falsely leave a
-  // resolution recorded as failed after the case was already marked resolved.
-  if (
-    (resolutionDecision.resolutionType === "REFUND_FULL" || resolutionDecision.resolutionType === "REFUND_PARTIAL") &&
-    resolutionDecision.amountUgx > 0
-  ) {
-    requireRefundsEnabled();
-  }
   const now = admin.firestore.FieldValue.serverTimestamp();
 
     // Update dispute status

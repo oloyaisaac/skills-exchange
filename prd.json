@@ -10922,6 +10922,41 @@
       "reviewer": "R09",
       "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
       "verification_note": "evidence: functions suite 1715/1715 (24 in adminAuditFailSafe, of which the pin moved 12 -> 15 and all three new sites returned null from `enclosingTry`). check_handler_registration finds 58 registry entries; check_capability_enforcement reports 25 gated callables across 14 of 25 capabilities; check_admin_audit_written reports 28 admin-gated. The emulator suites are CI-only."
+    },
+    {
+      "id": "REM-122",
+      "phase": 12,
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-120"
+      ],
+      "title": "Two rules helpers were declared inside a match block and called from another, so every write they guarded was denied",
+      "description": "`changesIdentityField()` and `isVerifiedIdentity()` were written as part of the REM-120 work, and both were placed inside `match /worker_kyc/{userId}` while being called from the `users` rules roughly 470 lines below. A Firestore rules function is visible only to the match block that declares it and that block's descendants, so both calls raised `Function not found error` at evaluation time. The rules COMPILED -- the emulator only reports the missing name when the branch is evaluated -- so the defect surfaced as four rules-suite failures that read like a permissions bug: `not ok 27` (account erasure), `not ok 31` (ordinary profile edits), `not ok 33` (account creation) and `not ok 143` (a verified worker rewriting their KYC-approved name). The worst of the four is `not ok 31`: the rule that was supposed to only FREEZE identity fields once verified instead refused EVERY profile update for EVERY user, and the identical failure hit account creation, so a brand-new account could not be created at all. This was not a subtle policy error -- the app would have been unusable -- and it passed local review because no guard in the repository knew what a rules scope is, and because the rules suite can only fail on paths it happens to exercise. Both helpers are moved to the outer `match /databases/{database}/documents` scope. `scripts/check_rules_function_scope.mjs` now parses the brace structure of `firestore.rules`, builds the scope tree, and fails when any declared function is called from a scope that cannot see it.",
+      "goal": "A rules helper must be callable from every rule that references it; a call the compiler cannot resolve must fail the build, not the first user who exercises that branch.",
+      "scope": [
+        "firestore.rules",
+        "scripts/check_rules_function_scope.mjs",
+        ".github/workflows/ci.yml"
+      ],
+      "files_likely_affected": [
+        "firestore.rules",
+        "scripts/check_rules_function_scope.mjs",
+        ".github/workflows/ci.yml"
+      ],
+      "acceptance_criteria": [
+        "`changesIdentityField` and `isVerifiedIdentity` are declared at the outer documents scope and are visible to both the `users` rules and the `worker_kyc` rules.",
+        "No other rules function is called from a scope that cannot see it.",
+        "A guard fails, naming the call line and the declaring match block, when a function is moved back inside a match block.",
+        "The guard's own selftests exercise the cross-scope call, the hoisted fix, deeper-scope visibility, sibling shadowing, builtins, and comments."
+      ],
+      "implementation": "The two functions and their explanatory comment block were extracted from inside `match /worker_kyc/{userId}` and re-inserted immediately before it, at the four-space indentation the other outer helpers use. `isKycClientSubmitted()` stayed where it was: it is used only inside `worker_kyc`, so its narrow scope is correct and is left alone deliberately rather than by accident. `check_rules_function_scope.mjs` strips comments while preserving offsets, records the open match-block stack at every line, records each `function name(` with the stack it was declared under, then resolves every `name(` call site against the functions of that name and checks ancestor-or-self visibility. Match paths such as `/users/{uid}` contain braces that are path captures, not block delimiters; the parser blanks them before counting braces, which is the bug the first draft of the guard had and its selftests now pin. Builtins (`exists`, `get`, `hasAny`, ...) and any name that is not a declared function are ignored: proving those is the compiler's job, and this guard exists to catch MISPLACEMENT.",
+      "verification": "functions 1715/1715; check_rules_function_scope 7/7 selftests; guard battery 122/123 (the failure is check_lint_report, which needs a JDK this environment does not have). Against the pre-fix file the guard reports exactly the four call sites the emulator reported (712, 719 twice, 729) and names `/worker_kyc/{userId}` as the declaring block.",
+      "evidence_required": "The guard must fail on the original layout and pass on the fixed one, and the failure must name the same call sites the emulator named.",
+      "source_finding": "CI run 48636042828, rules suite: four failures with `Function not found error: Name: [isVerifiedIdentity]` / `[changesIdentityField]`",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "verification_note": "evidence: reverting firestore.rules to the pre-fix layout makes check_rules_function_scope print 4 out-of-scope calls at lines 712, 719 (twice) and 729, each naming `/databases/{database}/documents > /worker_kyc/{userId}` as the declaration site -- the same call sites CI failed on. Restoring the fix prints `OK (23 functions, 157 call sites, all in scope)`. The rules suite itself is CI-only: this environment has no JVM, so the emulator cannot be run locally and the rules run that proves the repair is the CI run on the follow-up commit."
     }
   ],
   "current_story": "MSG-001",
@@ -11044,5 +11079,5 @@
     "RVW-015"
   ],
   "blocked_stories": [],
-  "last_updated": "2026-11-24"
+  "last_updated": "2026-12-10"
 }

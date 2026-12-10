@@ -21,12 +21,16 @@ Thirteen defects found and fixed, eleven of them in code that the test suite alr
 | REM-119 | high | an appeal that succeeded handed the dispute back to the administrator it had just overruled: the overturn cleared `decision` but left `assignedAdministrator` set, so the overruled administrator was immediately eligible to decide again. |
 | REM-120 | critical | the tested dispute core governed OPENING a dispute and nothing else. `resolveDispute` validated three strings and wrote the document: a closed dispute could be re-resolved (and the record showed only the last word), no evidence or reason was required for a decision against a party, and the recusal list was ignored. |
 | REM-121 | high | no appeal callable existed, so the appeal the rules describe was reachable only from a module nothing called — and `ESCALATED` could only be reached by an administrator escalating against themselves. |
+| REM-122 | critical | two rules helpers (`changesIdentityField`, `isVerifiedIdentity`) were declared inside `match /worker_kyc` and called from the `users` rules, so the file compiled but every write they guarded was denied with `Function not found error` — including ordinary profile edits and account creation, i.e. the app was unusable. No guard in the repository knew what a rules scope is. |
 
-Evidence: `functions` **1715/1715**, rules **149** (CI-pinned), battery **124/125** — the one failure is
-`check_lint_report`, which needs a JDK this environment does not have; guards **125**. Every story above records
+Evidence: `functions` **1715/1715**, rules **149** (CI-pinned), battery **122/123** — the one failure is
+`check_lint_report`, which needs a JDK this environment does not have; guards **126**. Every story above records
 its probes in `prd.json`: each property was broken on purpose, watched to fail, and restored.
 
-Coverage: 13 new stories, **304 stories** in `prd.json` (DONE 216), all registered row-for-row in `TASKS.md` and
+The rules suite is CI-only (no JVM here). REM-122 was found BY CI, after the first push: the guard for it was
+written afterwards, and reverting the fix makes that guard print the same four call sites the emulator printed.
+
+Coverage: 14 new stories, **305 stories** in `prd.json` (DONE 217), all registered row-for-row in `TASKS.md` and
 `docs/traceability.md`.
 
 Four owner decisions are recorded in `docs/SKILLS_EXCHANGE_REMAINING_WORK.md` §6 — the `exportMyData`

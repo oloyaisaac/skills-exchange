@@ -216,19 +216,6 @@ service cloud.firestore {
     }
 
     // SEC-006: Rules for worker_kyc collection
-    match /worker_kyc/{userId} {
-      allow read: if isDocOwner(userId) || isAdmin();
-      // REG-002: Workers may submit their own KYC information, but approval
-      // and administrative fields are server-controlled. Clients may not set
-      // kycStatus to APPROVED, nor write privileged metadata.
-      // An explicit keys-only check ensures no extra fields can be injected.
-      // NOTE: Firestore rules functions take no local variables -- only a single `return` -- so the
-      // field allowlist is inlined. Writing them with `const` was a compile error, and because the
-      // emulator compiles firestore.rules before serving any request, that one line made the whole
-      // file unusable: every rules test and every handler test failed with
-      // "3 INVALID_ARGUMENT: Error compiling rules". The brace errors reported after it were a
-      // cascade from that parse error, not a second defect.
-      // Keep braces out of this comment: SecurityRulesInvariantsTest.block() counts them blindly.
       // TASK-19: whether this account has been VERIFIED, which is what makes its identity field frozen.
     //
     // Read from `worker_kyc`, the authoritative record, not from a flag on the profile -- a flag on the
@@ -255,6 +242,20 @@ service cloud.firestore {
         (get(/databases/$(database)/documents/worker_kyc/$(uid)).data.get('status', '') == 'APPROVED' ||
          get(/databases/$(database)/documents/worker_kyc/$(uid)).data.get('kycStatus', '') == 'APPROVED');
     }
+
+    match /worker_kyc/{userId} {
+      allow read: if isDocOwner(userId) || isAdmin();
+      // REG-002: Workers may submit their own KYC information, but approval
+      // and administrative fields are server-controlled. Clients may not set
+      // kycStatus to APPROVED, nor write privileged metadata.
+      // An explicit keys-only check ensures no extra fields can be injected.
+      // NOTE: Firestore rules functions take no local variables -- only a single `return` -- so the
+      // field allowlist is inlined. Writing them with `const` was a compile error, and because the
+      // emulator compiles firestore.rules before serving any request, that one line made the whole
+      // file unusable: every rules test and every handler test failed with
+      // "3 INVALID_ARGUMENT: Error compiling rules". The brace errors reported after it were a
+      // cascade from that parse error, not a second defect.
+      // Keep braces out of this comment: SecurityRulesInvariantsTest.block() counts them blindly.
 
     function isKycClientSubmitted() {
         return isAuthenticated() &&

@@ -85,7 +85,11 @@ class JobStatusAuthorizationSecurityTest {
         status: String = JobStatus.POSTED.value,
         postedByUid: String? = "uid_A",
         assignedProviderId: String? = null,
-        assignedProviderName: String? = null
+        assignedProviderName: String? = null,
+        // REM-118: the canonical worker identity. Added because the policy now grants the assigned worker its
+        // own progress edges, and the only field that can legitimately identify them is this one -- never
+        // `assignedProviderId`, which is a catalogue foreign key.
+        assignedProviderUid: String? = null
     ) = JobPostEntity(
         id = "job_1",
         title = "Repair kitchen sink",
@@ -99,6 +103,7 @@ class JobStatusAuthorizationSecurityTest {
         status = status,
         assignedProviderId = assignedProviderId,
         assignedProviderName = assignedProviderName,
+        assignedProviderUid = assignedProviderUid,
         createdTimestamp = 1_000L,
         estimatedHours = 1.0,
         materialsCost = 0.0,
@@ -195,35 +200,80 @@ class JobStatusAuthorizationSecurityTest {
         assertEquals(0, auditCount())
     }
 
-    // --- TEST C: worker-authorized transitions fail closed (no worker uid exists) --------
+    // --- TEST C: worker progress is granted to the ASSIGNED WORKER and nobody else ---------
+    //
+    // This test used to assert the opposite -- "worker progress must fail closed for everyone on the
+    // client" -- and that assertion was correct when it was written, because `assignedProviderId` is a
+    // catalogue foreign key ("prov_1") and there was no column holding the worker's Firebase uid. There
+    // is now: `assignedProviderUid`, added by AUDIT-R17/R18 because the escrow release needed a payee it
+    // could resolve. Leaving the old assertion in place would have pinned the app to a state where a
+    // worker could never mark work started or finished, which is a worker who can never be paid, because
+    // release requires a finished job (REM-118).
+    //
+    // What the original test was protecting is preserved exactly, and it is the part that matters:
+    // `assignedProviderId` must NEVER authorize anybody. Only the uid column may.
 
     @Test
-    fun `test C worker transitions fail closed because no worker uid exists`() {
+    fun `test C worker progress is authorized only by the canonical worker uid`() {
         val owner = SkillsExchangeRepository.resolveAuthoritativeUid("uid_A")
-        // assignedProviderId is a ServiceProviderEntity FK ("prov_1"), NOT a Firebase uid, so there
-        // is no value that can be compared to the authenticated uid. The policy therefore refuses.
+        val worker = "uid_worker_9"
         val assigned = job(
             status = JobStatus.ACCEPTED.value,
             assignedProviderId = "prov_1",
-            assignedProviderName = "Elena Rostova"
+            assignedProviderName = "Elena Rostova",
+            assignedProviderUid = worker
         )
 
+        // The owner is not the worker and must not be able to fake progress on their behalf.
         for (workerStatus in listOf(JobStatus.WORKER_EN_ROUTE, JobStatus.ARRIVED, JobStatus.IN_PROGRESS)) {
             assertFalse(
                 "owner must not be able to fake worker progress ($workerStatus)",
                 repository.isJobTransitionAuthorized(owner, assigned, workerStatus)
             )
         }
-        assertFalse(
-            "worker progress must fail closed for everyone on the client",
-            repository.isJobTransitionAuthorized("prov_1", assigned, JobStatus.WORKER_EN_ROUTE)
-        )
-        // Even an authenticated worker whose uid happens to equal the provider FK cannot be trusted,
-        // because that column is not an identity column -- documented in DECISIONS.md.
+
+        // THE ASSERTION THIS TEST EXISTS FOR: the provider FK is not an identity column and must never
+        // authorize, even when the caller's uid is literally that string.
         assertFalse(
             "the provider FK is not a Firebase uid, so it must never authorize",
             repository.isJobTransitionAuthorized("prov_1", assigned, JobStatus.WORKER_EN_ROUTE)
         )
+
+        // The assigned worker, identified by the canonical uid, may move their own job forward.
+        assertTrue(
+            "the assigned worker must be able to start the work",
+            repository.isJobTransitionAuthorized(worker, assigned, JobStatus.IN_PROGRESS)
+        )
+        assertTrue(
+            "the assigned worker must be able to arrive",
+            repository.isJobTransitionAuthorized(worker, assigned, JobStatus.ARRIVED)
+        )
+
+        // ...but never the owner's moves. A worker who could cancel or release would be a worker who
+        // could cancel a job they were hired for, or pay themselves.
+        for (ownerMove in listOf(JobStatus.CANCELLED, JobStatus.PAYMENT_RELEASED, JobStatus.POSTED)) {
+            assertFalse(
+                "the worker must not reach an owner move ($ownerMove)",
+                repository.isJobTransitionAuthorized(worker, assigned, ownerMove)
+            )
+        }
+    }
+
+    @Test
+    fun `test C2 a job with no worker uid still fails closed for everyone`() {
+        // The legacy shape: assigned by catalogue id only, no uid recorded. Nobody can move it as a
+        // worker, which is the honest answer -- the app cannot tell who the worker is.
+        val assigned = job(
+            status = JobStatus.ACCEPTED.value,
+            assignedProviderId = "prov_1",
+            assignedProviderName = "Elena Rostova"
+        )
+        for (actor in listOf("prov_1", "uid_worker_9", "uid_A", null, "")) {
+            assertFalse(
+                "no worker uid recorded, so ${actor ?: "null"} must not be treated as the worker",
+                repository.isJobTransitionAuthorized(actor, assigned, JobStatus.IN_PROGRESS)
+            )
+        }
     }
 
     // --- TEST D: unassigned / unrelated workers cannot modify another job ----------------
