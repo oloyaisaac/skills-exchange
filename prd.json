@@ -9637,6 +9637,48 @@
       "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
       "notes": "The two gates are written as two literal calls in an if/else rather than a computed argument. activate is a validated boolean so the branches are exhaustive, but a capability chosen from an expression is one no static guard can read -- and check_capability_enforcement's first version silently ignored the computed form, which is exactly how the gap survived a green guard.",
       "verification_note": "evidence: 5/5 in test/callables/workerActivationCapability.test.mjs. Probe A (suspend branch un-gated) fails tests 1 and 3 while the safety officer still passes; probe B (a single verification.review gate for both powers) fails 1, 2 and 3. The different failure sets show the tests report which mistake was made, not just that something is wrong. Measured coverage after: 8 callables gated on 7 capabilities, 15 still flat -- and the guard itself was fixed to read EVERY gate in a body, because it read only the first and reported the un-gated state as unchanged. Suite 1502 = 1387 pure-core + 115 callable; guards 114 (91 with --selftest); coverage 97.74/90.47/97.63."
+    },
+    {
+      "id": "REM-095",
+      "phase": 20,
+      "title": "My own coverage guard counted three party-scoped callables as un-gated admin surfaces",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-093",
+        "REM-094"
+      ],
+      "description": "check_capability_enforcement.mjs, added in REM-093 to make the capability matrix measured rather than asserted, classified any callable with an admin test as 'an admin callable on the flat claim'. getRefundStatus and readRefundStatus admit an administrator OR the resident who requested the refund OR the job's owner; getSosDispatchStatus admits the reporter, the assigned provider OR an administrator. Counting those as admin surfaces inflated the reported gap and, worse, pointed at the obvious fix -- gate them on payment.read -- which would lock a resident out of checking whether their money came back. A guard that reports the wrong set is worse than a shorter report, because the action it prompts is a regression.",
+      "goal": "Party-scoped callables are recorded and verified, not silently miscounted, and the requester's access is proven by a fast test",
+      "scope": {
+        "include": [
+          "scripts/check_capability_enforcement.mjs",
+          "functions/test/callables/refundStatusParties.test.mjs",
+          "docs/TRUST_SAFETY_GAP_MATRIX.md"
+        ],
+        "exclude": [
+          "Gating the three party-scoped callables -- that would be the defect, not the fix",
+          "getSosDispatchStatus behaviour changes of any kind -- it is not a REM-095 concern"
+        ]
+      },
+      "files_likely_affected": [
+        "scripts/check_capability_enforcement.mjs",
+        "functions/test/callables/refundStatusParties.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "The three party-scoped callables are pinned by name with what each admits, not detected by a guess",
+        "A pinned entry whose admin test stops being a disjunction fails the guard",
+        "The flat-gated count excludes party-scoped callables and the matrix says 12, not 15",
+        "A resident can read the status of their own refund; a stranger cannot; an unauthenticated caller is told to sign in",
+        "Removing the requester disjunction fails the callable test and the guard"
+      ],
+      "verification": "4 callable tests plus three guard probes: the requester removed (two spellings), and a non-existent capability",
+      "evidence_required": "The probe that removes `requestedBy === callerUid` fails 'the resident who requested a refund can read its status' and simultaneously fails the guard on the party-scoped pin",
+      "source_finding": "the guard's own first heuristic reported 15 flat-gated callables when the true number was 12",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "The first pin check only asked 'is a caller-uid comparison present anywhere in the body'. Its probe did not fire: getRefundStatus rewritten to admin-only still compared the uid in the job-owner fallback, so a resident locked out of their refund passed the check. The pattern now requires the admin test itself to be a disjunct, and the behavioural proof lives in the callable suite rather than in a regex.",
+      "verification_note": "evidence: 4/4 in test/callables/refundStatusParties.test.mjs. Probes: (1) `allowed = hasAdminClaim(...)` in readRefundStatus -> guard FAILS on the party-scoped pin; (2) `allowed = isAdmin` in getRefundStatus -> guard FAILS, and the callable probe also fails 'the resident who requested a refund can read its status' while the job-owner and administrator tests still pass, so the failure names the regression. (3) `incident.write` passed to requireCapability -> guard reports both the wrong pairing and 'not a member of ADMIN_CAPABILITIES'. Measured: 8 gated callables on 7 capabilities, 12 flat, 3 party-scoped. Suite 1506 = 1387 pure-core + 119 callable."
     }
   ],
   "current_story": "MSG-001",

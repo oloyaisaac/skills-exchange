@@ -56,9 +56,14 @@ to mean administrators are held to their roles. What is actually true on 2026-11
 
 - `requireCapability` exists and works, but it is enforced at **8** call sites, for **7** of the 21
   declared capabilities (`dispute.decide`, `payment.refund`, `role.assign`, `incident.read`,
-  `incident.investigate`, `user.suspend`, `verification.review`). The other **15** admin callables
+  `incident.investigate`, `user.suspend`, `verification.review`). The other **12** admin callables
   still authorise on the flat `admin: true` claim, so a support officer can still refund a payment and
   approve a worker's KYC.
+- Three further callables — `getRefundStatus`, `readRefundStatus`, `getSosDispatchStatus` — took the
+  admin claim as **one of several admitted parties**: the requester, the job owner or the reporter can
+  each read their own record. Those are not admin surfaces, and an earlier count of "15 remaining"
+  wrongly included them. That distinction matters because the obvious fix for "an un-gated admin
+  callable" is to gate it, and gating these would lock a resident out of checking their own refund.
 - There was **no callable that assigns roles at all** — `canChangeRoles`, which encodes
   "no self-edit, only a super_admin confers super_admin", was tested and called by nothing. Roles
   could only be created by hand in the Firebase console, with no audit row.
@@ -80,7 +85,7 @@ verification officer — who approves documents and has no safety role — the p
 which is a widening of their authority dressed as a hardening; gating both on `user.suspend` would have
 stopped the officer who vets a worker from ever admitting one.
 
-The remaining 15 are still open and are still a
+The remaining 12 are still open and are still a
 per-callable judgement: mapping `getSafetyMetrics` to `incident.read` is a decision, not a rename, and
 guessing it would be how a support officer loses access to something they need at 3am. That work is
 listed in §3.
