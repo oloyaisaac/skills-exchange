@@ -468,6 +468,10 @@ jobs:
       # "optional marketing consent" row said IMPLEMENTED and described an UNWIRED pure core; ROPA.md
       # said the opposite and was right.
       - run: node scripts/check_consent_claims.mjs
+      # REM-084: a handler test that calls `callable.x` where `x` was never added to the registry. The
+      # test file reads correctly, the count goes up by one, and the test throws on its first line on
+      # the emulator -- two CI cycles were spent on exactly that. The count check cannot see it.
+      - run: node scripts/check_handler_registration.mjs
       - run: node scripts/check_no_pii_logs.mjs --selftest
       - run: node scripts/check_no_pii_logs.mjs
       - run: node scripts/check_backup_policy.mjs

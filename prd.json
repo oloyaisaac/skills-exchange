@@ -9148,6 +9148,79 @@
       "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
       "notes": "Not attempted in this pass: no JDK in the environment, the Kotlin suite cannot be compiled or run, and shipping unrun Android code to fix a life-safety path is worse than stating the gap.",
       "status_reason": "Blocked by the environment: no JDK, so Kotlin cannot be compiled or tested here. The server side is ready."
+    },
+    {
+      "id": "REM-083",
+      "phase": 19,
+      "title": "The sensitive-access trail never stored how much was disclosed",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-081"
+      ],
+      "description": "AuditEvent had no resultCount field while both queue callables passed one, so it was dropped by TypeScript. canonical() omitted it too, so it sat outside the hash the chain verifies.",
+      "goal": "Every field inside a hash-chained entry is covered by the hash, and the disclosed count is recorded",
+      "scope": {
+        "include": [
+          "functions/src/sensitiveAccess.ts",
+          "functions/src/index.ts",
+          "functions/test/sensitiveAccess.test.mjs"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/sensitiveAccess.ts"
+      ],
+      "acceptance_criteria": [
+        "resultCount is a required AuditEvent member",
+        "canonical() includes resultCount so the hash covers it",
+        "readSensitive defaults the count to 1 and accepts a stated count",
+        "verifyChain locates a hand-edited count"
+      ],
+      "verification": "Probe removing resultCount from canonical(): 'the count must change the hash, or tampering with it is undetectable'",
+      "evidence_required": "The hash differing between counts of 1 and 50",
+      "source_finding": "CI failure on the SOS handler test",
+      "reviewer": "R09",
+      "review_report": "functions/src/sensitiveAccess.ts",
+      "notes": "Found by CI rather than review; a field passed by every caller and stored by none.",
+      "verification_note": "evidence: probe removing resultCount from canonical gives 'the count must change the hash, or tampering with it is undetectable'; restored gives 21/21 in sensitiveAccess.test.mjs. handler probe shows DENIED 0 and GRANTED 1 stored."
+    },
+    {
+      "id": "REM-084",
+      "phase": 19,
+      "title": "A test that could not run passed for a test that did",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-081"
+      ],
+      "description": "The SOS handler test used callable.getSosQueue, but the callable registry is a separate list and the edit anchored on a non-existent line, so it matched nothing. The test-count check confirmed a test existed but not that it could run.",
+      "goal": "Edits that match nothing are caught before pushing, and callable registration is verified locally",
+      "scope": {
+        "include": [
+          "functions/test/handlers.emulator.mjs"
+        ],
+        "exclude": [
+          "Unrelated refactors"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/test/handlers.emulator.mjs"
+      ],
+      "acceptance_criteria": [
+        "Every callable referenced as callable.X is registered in the callable object",
+        "The SOS test verified against the real compiled handler before pushing"
+      ],
+      "verification": "Local probe binding the real compiled handler through the fake Firestore, asserting every value the emulator test asserts",
+      "evidence_required": "The probe output showing DENIED 0 then GRANTED 1",
+      "source_finding": "CI failure log published to ci-logs-handlers",
+      "reviewer": "R09",
+      "review_report": ".github/workflows/ci.yml",
+      "notes": "Third instance on this branch of an edit that applied to nothing while looking applied.",
+      "verification_note": "evidence: probe output 'denied ok: true invalid-argument', 'after deny: DENIED sos_incident READ_SENSITIVE_RECORD 0', 'granted: true 1 0.3476', final ledger DENIED 0 then GRANTED 1. CI then reached 206 pass / 207 pinned on the following run."
     }
   ],
   "current_story": "MSG-001",
