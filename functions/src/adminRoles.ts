@@ -72,6 +72,22 @@ export const ADMIN_CAPABILITIES = [
   // reconciliation is a role change.
   "audit.reconcile",
   "role.assign",
+  // T7: account recovery review.
+  //
+  // Its own capability rather than `user.read`, for the same reason `audit.reconcile` is not `audit.read`:
+  // a recovery grants access to an account, and the act of deciding one is not a read. `support_officer`
+  // holds it because support is where a locked-out person arrives; `read_only_auditor` does not, because
+  // its whole definition is "can read and do nothing else". The DECISION still requires a second approver
+  // for number changes and lost SIMs (accountRecovery.ts), so this capability opens the workflow rather
+  // than completing it.
+  "recovery.review",
+  "recovery.decide",
+  // T43: triaging platform bug reports.
+  //
+  // Its own capability rather than `user.read`: a bug report is about the PLATFORM, not an account, and
+  // conflating the two would either hand every support agent the whole defect queue or give the queue no
+  // owner. `read_only_auditor` does not hold it -- triage changes a report's status, which is a write.
+  "bug.triage",
 ] as const;
 
 export type AdminCapability = (typeof ADMIN_CAPABILITIES)[number];
@@ -128,8 +144,15 @@ const GRANTS: Readonly<Record<AdminRole, readonly AdminCapability[]>> = {
     "evidence.read",
     "message.read",
     "audit.read",
+    // T7: the FIRST approver of a recovery. Safety, not support, because a recovery request is how an
+    // account changes hands -- and the second approver must be a different person from the agent who
+    // collected the evidence, which `support_officer` (which holds only `recovery.review`) guarantees.
+    "recovery.decide",
   ],
-  support_officer: ["user.read", "privacy.request.read", "audit.read"],
+  // T7: `recovery.review` opens the workflow (see the capability's own note). `recovery.decide` is NOT
+  // granted here: a recovery that changes a number needs a second approver, and giving support both would
+  // make the dual-approval rule a formality one role can perform alone.
+  support_officer: ["user.read", "privacy.request.read", "audit.read", "recovery.review", "bug.triage"],
   read_only_auditor: ["user.read", "audit.read"],
 };
 
@@ -204,7 +227,13 @@ export type SensitiveRecord =
   // SOS. Added because the access ledger could only record "dispute_evidence" -- `recordSensitiveRead`
   // hardcoded it -- so recording an SOS read would have written a false record type into a
   // tamper-evident trail, which is worse than the missing record it replaced.
-  | "sos_incident";
+  | "sos_incident"
+  // T7: a recovery request -- the claimant's phone number, their account of what happened, and the
+  // evidence an operator collected. Reading it discloses someone else's account history, so it is
+  // recorded rather than merely permitted.
+  | "account_recovery"
+  // T43: a bug report -- a screen, a job id and a free-text account of what the person was doing.
+  | "bug_report";
 
 const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   kyc_document: "kyc.document.read",
@@ -212,6 +241,11 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   dispute_evidence: "evidence.read",
   payment_record: "payment.read",
   sos_incident: "incident.read",
+  account_recovery: "recovery.review",
+  bug_report: "bug.triage",
+  // NOTE: the invoice view reuses `payment_record` rather than adding a type. An invoice IS a payment
+  // record, and a second type for the same fact would split the trail an auditor reads.
+
 };
 
 export type EvidenceAccessResult =

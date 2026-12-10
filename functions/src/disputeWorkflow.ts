@@ -67,6 +67,17 @@ export interface DisputeRecord {
   evidence: EvidenceItem[];
   response?: { body: string; submittedAt: number };
   assignedAdministrator?: string;
+  /**
+   * Administrators disqualified from deciding THIS dispute, and why.
+   *
+   * Overturning a decision reopens the investigation, and `decide` will accept whoever is assigned next --
+   * so without this list the administrator the appeal just overruled can decide again and simply reach the
+   * other verdict. That is not a theoretical loop: `decide` forces `assignedAdministrator` to be the decider,
+   * and an overturn leaves that field untouched, so the SAME administrator is immediately eligible to
+   * re-decide the dispute they just lost. A party who appeals successfully must not be handed back to the
+   * same investigator.
+   */
+  recusedAdministrators?: Array<{ administratorUid: string; reason: string; at: number }>;
   investigationNotes?: string;
   decision?: {
     outcome: DisputeOutcome;
@@ -212,6 +223,15 @@ export function decide(
   if (input.decidedBy === dispute.raisedBy || input.decidedBy === dispute.respondentUid) {
     throw new Error("a party to a dispute cannot decide it");
   }
+  // An administrator whose decision was overturned on appeal may not decide this dispute again. Without this
+  // the appeal was a formality: the overturn reopens the investigation and leaves `assignedAdministrator`
+  // pointing at the very person who was overruled, so `decide` would accept them straight back.
+  const recusal = (dispute.recusedAdministrators ?? []).find((entry) => entry.administratorUid === input.decidedBy);
+  if (recusal) {
+    throw new Error(
+      `this administrator cannot decide this dispute: ${recusal.reason}. Reassign it to another administrator.`
+    );
+  }
   if (typeof input.reason !== "string" || input.reason.trim().length < 10) {
     throw new Error("a decision must give a reason a party could appeal against");
   }
@@ -290,10 +310,26 @@ export function decideAppealOutcome(
     };
   }
   // Overturned reopens the investigation: the original decision is withdrawn, not edited.
+  //
+  // Two things must happen beyond clearing `decision`, and both are about who may decide next. The decider
+  // whose decision was overturned joins the recusal list, so `decide` refuses them; and the assignment is
+  // CLEARED rather than left pointing at them, so the next `decide` fails its "no assigned administrator"
+  // check until somebody deliberately assigns a different one. Clearing alone would not be enough -- an
+  // operator could reassign the same person -- and recusing alone would not be enough either, because the
+  // stale assignment would satisfy the check on the way to the refusal.
   return {
     ...dispute,
     status: "UNDER_INVESTIGATION",
     decision: undefined,
+    assignedAdministrator: undefined,
+    recusedAdministrators: [
+      ...(dispute.recusedAdministrators ?? []),
+      {
+        administratorUid: dispute.decision!.decidedBy,
+        reason: "their decision was overturned on appeal",
+        at: input.decidedAt,
+      },
+    ],
     appeal: { ...dispute.appeal, decidedAt: input.decidedAt, decidedBy: input.decidedBy, outcome: "OVERTURNED" },
   };
 }

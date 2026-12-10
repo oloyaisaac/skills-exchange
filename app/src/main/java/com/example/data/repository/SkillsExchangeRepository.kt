@@ -1841,6 +1841,24 @@ class SkillsExchangeRepository(
             JobStatus.IN_PROGRESS, JobStatus.DISPUTED
         )
 
+        /**
+         * REM-118: states from which the ASSIGNED WORKER may move a job forward.
+         *
+         * Read against `functions/src/jobTransitions.ts` `EDGE_ACTORS`, which records the same edges:
+         * WORKER_SELECTED>ACCEPTED, ACCEPTED>WORKER_EN_ROUTE, ACCEPTED>IN_PROGRESS,
+         * WORKER_EN_ROUTE>ARRIVED, ARRIVED>IN_PROGRESS, IN_PROGRESS>COMPLETED.
+         *
+         * The four entry states are therefore WORKER_SELECTED, ACCEPTED, WORKER_EN_ROUTE, ARRIVED and
+         * IN_PROGRESS. `scripts/check_job_transition_parity.mjs` compares the server graph edge by edge;
+         * this set is the client's projection of it, filtered to one actor.
+         *
+         * Deliberately NOT including COMPLETED or PAYMENT_RELEASED: a worker has no move from either.
+         */
+        val WORKER_PROGRESS_STATES = setOf(
+            JobStatus.WORKER_SELECTED, JobStatus.ACCEPTED, JobStatus.WORKER_EN_ROUTE,
+            JobStatus.ARRIVED, JobStatus.IN_PROGRESS
+        )
+
         /** States on which either party may raise a dispute. */
         val DISPUTABLE_STATES = setOf(
             JobStatus.ACCEPTED, JobStatus.WORKER_EN_ROUTE, JobStatus.ARRIVED,
@@ -3164,10 +3182,14 @@ class SkillsExchangeRepository(
      * the Firestore custom claim `request.auth.token.admin`, which is evaluated server-side by
      * `firestore.rules` and is deliberately NOT mirrored into a client-side boolean.
      *
-     * So rather than guess, every worker-side and admin-side transition FAILS CLOSED here. The
-     * server-side boundary (`firestore.rules`) remains the place where the worker/escrow
-     * transitions are actually authorized. See `firestore.rules` `/jobs/{jobId}` update branch and
-     * DECISIONS.md D-2026-10-05-2 for the follow-up product decision this requires.
+     * REM-118 CORRECTION: the paragraph above is no longer true. `assignedProviderUid` (added by
+     * AUDIT-R17/R18 for the escrow payee) IS the canonical worker uid, so the assigned worker is now
+     * identifiable and its progress edges are granted below. What still fails closed is ADMIN dispute
+     * resolution, which is an adjudication with its own record rather than a status change.
+     *
+     * The server remains the authority: `functions/src/jobTransitions.ts` holds the full graph and actor
+     * table, `firestore.rules` gates the write, and `check_job_transition_parity.mjs` fails the build if
+     * the two disagree. This function is a fast path that avoids sending a request certain to be refused.
      *
      * Client (job owner) transitions are the ones the client can decide safely, because
      * `postedByUid` is the authoritative owner identity established by C2-2 Fix #4 (F4):
@@ -3187,12 +3209,33 @@ class SkillsExchangeRepository(
         // F4: postedByUid is the ONLY ownership identity. A NULL postedByUid means a legacy job of
         // unknown provenance, which belongs to nobody and may be driven by nobody.
         val isOwner = actorUid != null && job.postedByUid != null && job.postedByUid == actorUid
-        if (!isOwner) return false
+
+        // REM-118: the WORKER is now identifiable too. The comment above this function used to say it
+        // could not be, because `assignedProviderId` holds a catalogue id like "prov_1" -- but
+        // AUDIT-R17/R18 added `assignedProviderUid`, the canonical uid, precisely because the escrow
+        // release needed to resolve a payee. That means worker-progress transitions can be authorised on
+        // the client instead of failing closed, which is what let the local state machine and the server's
+        // disagree: the worker's Next button was refused locally while the server allowed it.
+        val isWorker = actorUid != null && job.assignedProviderUid != null && job.assignedProviderUid == actorUid
+        if (!isOwner && !isWorker) return false
 
         // N4: resolve through the vocabulary. `JobStatus.fromValue("Requested")` is null, so every
         // job created by addJobPost() failed here and the owner could not perform even the
         // transitions the policy grants them. An unknown value still fails closed.
         val from = JobStatusVocabulary.canonical(job.status) ?: return false
+        if (isWorker && !isOwner) {
+            // The worker's edges, exactly as `functions/src/jobTransitions.ts` records them. Kept as a
+            // separate branch rather than folded into the owner's `when` below, because the two roles can
+            // reach the SAME target from DIFFERENT states and a shared branch would grant one role the
+            // other's moves. A worker may never cancel, release, or resolve a dispute.
+            return when (target) {
+                JobStatus.WORKER_EN_ROUTE, JobStatus.ARRIVED, JobStatus.IN_PROGRESS, JobStatus.COMPLETED ->
+                    from in WORKER_PROGRESS_STATES
+                // Either party may raise a dispute, because either can be wronged.
+                JobStatus.DISPUTED -> from in DISPUTABLE_STATES
+                else -> false
+            }
+        }
         return when (target) {
             // Client-side lifecycle while the job is still being set up.
             JobStatus.POSTED, JobStatus.QUOTING, JobStatus.WORKER_SELECTED, JobStatus.ACCEPTED ->
@@ -3203,7 +3246,10 @@ class SkillsExchangeRepository(
             JobStatus.DISPUTED -> from in DISPUTABLE_STATES
             // The owner approves release of escrow for finished work.
             JobStatus.PAYMENT_RELEASED -> from == JobStatus.COMPLETED
-            // Worker progress + admin dispute resolution: fail closed for everyone on the client.
+            // REM-118: these used to say "worker progress: fail closed for everyone on the client".
+            // The worker branch above now grants exactly the worker's edges, so what remains here is
+            // the set the OWNER may never reach. Admin dispute resolution (DISPUTED to a terminal state)
+            // stays closed on the client: it is an adjudication, and an adjudication has its own record.
             JobStatus.DRAFT, JobStatus.WORKER_EN_ROUTE, JobStatus.ARRIVED, JobStatus.IN_PROGRESS,
             JobStatus.COMPLETED, JobStatus.EXPIRED, JobStatus.PAYMENT_RELEASED /*handled*/,
             JobStatus.DISPUTED /*handled*/, JobStatus.CANCELLED /*handled*/,
@@ -3286,6 +3332,41 @@ class SkillsExchangeRepository(
                 reason = reason
             )
         )
+
+        // T5 / REM-118: MIRROR THE TRANSITION. Until now this method wrote Room and returned, and Room
+        // is a phone. The status change was real on the device that made it and invisible everywhere
+        // else: the other party never saw it, `onJobChanged` never recorded it in the immutable history,
+        // the dispatcher still saw the old status, and a reinstall or a second device showed the previous
+        // state. Every progress move in the app goes through here.
+        //
+        // The SERVER is the authority for whether the move is allowed (`decideTransition` in
+        // functions/src/jobTransitions.ts, plus `firestore.rules`), and this local check is only a
+        // fast path that avoids sending a request that will obviously be refused. So the mirror's answer
+        // decides: if the server refuses, the local write is rolled back rather than left as a status
+        // only this phone believes in.
+        //
+        // `syncJobToFirestore` returns false rather than throwing on a refusal (AUDIT-R20), and it does
+        // not enqueue a retry for a hard refusal -- a retry cannot turn "not your job" into "your job".
+        // Re-read so the mirrored document carries the NEW status rather than the row loaded before the
+        // write. `job` was read at the top of this method and its `status` field is now stale.
+        val updated = db.jobPostDao().getJobById(jobId) ?: job
+        val mirrored = firebaseService.syncJobToFirestore(updated)
+        if (!mirrored) {
+            // Put the row back. A local status the server does not share is worse than no status change:
+            // it makes the app disagree with every other reader, and the disagreement is invisible.
+            db.jobPostDao().updateJobStatus(jobId, storedFrom)
+            db.jobStatusAuditDao().insertAuditEntry(
+                JobStatusAuditEntity(
+                    id = newLocalId("audit"),
+                    jobId = jobId,
+                    fromStatus = storedTo,
+                    toStatus = storedFrom,
+                    changedBy = actorUid,
+                    reason = "REVERTED: the server refused this transition ($reason)"
+                )
+            )
+            return false
+        }
         return true
     }
 

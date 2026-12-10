@@ -450,6 +450,211 @@ class FirebaseService(private val context: Context? = null) {
      * Returns the server's own message, never a constructed one: `alreadyReleased` is a success with
      * different words, and only the server knows which it is.
      */
+    /**
+     * T49: propose a change to the agreed price. The WORKER calls this; the resident decides it.
+     *
+     * Returns the revision id, or a message explaining the refusal -- the server's message, because "there
+     * is already a change waiting" is something the worker needs to be told, not a generic failure.
+     */
+    suspend fun proposeRevision(
+        jobId: String,
+        reason: String,
+        amountDelta: Long
+    ): Pair<Boolean, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("proposeRevision")
+            .call(
+                CallableContracts.payload(
+                    "proposeRevision",
+                    "jobId" to jobId,
+                    "reason" to reason,
+                    "amountDelta" to amountDelta
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val id = data["revisionId"] as? String
+        Pair(id != null, if (id != null) "The resident has been asked to approve this change." else "The change was not submitted.")
+    } catch (e: Exception) {
+        Pair(false, CrashSafeReporting.message(e) ?: "The change was not submitted.")
+    }
+
+    /**
+     * T49: the RESIDENT approves or rejects a proposed change. Only an approval makes it billable.
+     */
+    suspend fun decideRevision(
+        jobId: String,
+        revisionId: String,
+        approve: Boolean
+    ): Pair<Boolean, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("decideRevision")
+            .call(
+                CallableContracts.payload(
+                    "decideRevision",
+                    "jobId" to jobId,
+                    "revisionId" to revisionId,
+                    "decision" to if (approve) "APPROVE" else "REJECT"
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val status = data["status"] as? String
+        Pair(
+            status == "APPROVED" || status == "REJECTED",
+            if (status == "APPROVED") "You approved this change." else "You declined this change."
+        )
+    } catch (e: Exception) {
+        Pair(false, CrashSafeReporting.message(e) ?: "The decision was not recorded.")
+    }
+
+    /**
+     * T49: the invoice VIEW for a job. Never a file and never downloaded -- it carries the quote, every
+     * revision and the total that may be paid, and the screen renders it where it is read.
+     */
+    suspend fun fetchJobInvoiceView(jobId: String): Map<String, Any> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("getJobInvoiceView")
+            .call(CallableContracts.payload("getJobInvoiceView", "jobId" to jobId))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        (result.data as? Map<String, Any>) ?: emptyMap()
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    /**
+     * T49: a worker's monthly earnings statement. A VIEW over settled jobs.
+     *
+     * `period` is `YYYY-MM`; omitted means the current month. There is deliberately no export: the
+     * statement names what it excluded and why, and that context does not survive leaving the app.
+     */
+    suspend fun fetchMonthlyEarningsStatement(period: String? = null): Map<String, Any> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        // `period` is narrowed inside the branch so the Pair carries a String, not a String?. The vararg
+        // is Pair<String, Any?>, which a Pair<String, String?> would not satisfy at the call site.
+        val call: Map<String, Any> = if (period.isNullOrBlank()) {
+            emptyMap()
+        } else {
+            CallableContracts.payload("getMonthlyEarningsStatement", "period" to period)
+        }
+        val result = functions.getHttpsCallable("getMonthlyEarningsStatement").call(call).await()
+        @Suppress("UNCHECKED_CAST")
+        (result.data as? Map<String, Any>) ?: emptyMap()
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    /**
+     * T43: file a bug report. Returns the reference number to show the person immediately.
+     *
+     * The diagnostics are built HERE, from a fixed allowlist, and sent as they are: the server filters
+     * them again and redacts their values. Two layers on purpose -- this one means the app never *tries*
+     * to send a token, and the server's means it does not matter if an older build does.
+     */
+    suspend fun submitBugReport(
+        category: String,
+        title: String,
+        description: String,
+        screen: String
+    ): Pair<String?, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val diagnostics = mapOf(
+            "appVersion" to BuildConfig.VERSION_NAME,
+            "appBuild" to BuildConfig.VERSION_CODE.toString(),
+            "androidVersion" to android.os.Build.VERSION.RELEASE.orEmpty(),
+            "deviceModel" to android.os.Build.MODEL.orEmpty(),
+            "screen" to screen,
+            "locale" to java.util.Locale.getDefault().toString(),
+            // `context` is nullable on this class (a service constructed without one is legal), so this is
+            // guarded rather than forced. A missing low-memory hint is a diagnostic we do without; it is
+            // not worth a crash inside the path that reports crashes.
+            "isLowRamDevice" to (context
+                ?.getSystemService(android.content.Context.ACTIVITY_SERVICE)
+                ?.let { it as? android.app.ActivityManager }
+                ?.isLowRamDevice == true)
+        )
+        val result = functions
+            .getHttpsCallable("submitBugReport")
+            .call(
+                CallableContracts.payload(
+                    "submitBugReport",
+                    "category" to category,
+                    "title" to title,
+                    "description" to description,
+                    "diagnostics" to diagnostics
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val reference = data["reference"] as? String
+        if (reference != null) {
+            Pair(reference, "Thanks. Your reference is $reference.")
+        } else {
+            // A 200 with no reference means no report was stored. Do not tell the person it was filed.
+            Pair(null, "The report could not be filed. Please try again.")
+        }
+    } catch (e: Exception) {
+        Pair(null, CrashSafeReporting.message(e) ?: "The report could not be filed.")
+    }
+
+    /**
+     * T7: request account recovery. Works while SIGNED OUT -- that is the entire point.
+     *
+     * Returns a single message regardless of whether an account exists at that number. The client must not
+     * add detail the server withheld, or it becomes the enumeration oracle the server avoids being.
+     */
+    suspend fun requestAccountRecovery(
+        kind: String,
+        claimedNumber: String,
+        note: String
+    ): Pair<Boolean, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("requestAccountRecovery")
+            .call(
+                CallableContracts.payload(
+                    "requestAccountRecovery",
+                    "kind" to kind,
+                    "claimedNumber" to claimedNumber,
+                    "note" to note
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        Pair(
+            data["received"] as? Boolean ?: false,
+            data["message"] as? String ?: "Your request has been received."
+        )
+    } catch (e: Exception) {
+        Pair(false, CrashSafeReporting.message(e) ?: "The request could not be filed.")
+    }
+
+    /**
+     * T46/T47: the flags and maintenance banner, for RENDERING.
+     *
+     * Deliberately returns a display view with no enforcement: every write re-decides on the server, so a
+     * client that ignored this would still be refused. Reading it here only stops the app offering a
+     * button that would fail.
+     */
+    suspend fun fetchOperationalStatus(): Map<String, Any> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions.getHttpsCallable("getOperationalStatus").call().await()
+        @Suppress("UNCHECKED_CAST")
+        (result.data as? Map<String, Any>) ?: emptyMap()
+    } catch (e: Exception) {
+        // Fail OPEN for display only: a banner that cannot be fetched must not make the app unusable, and
+        // the server still refuses any write it should.
+        emptyMap()
+    }
+
     suspend fun releaseEscrowToWorker(jobId: String, workerId: String): Pair<Boolean, String> = try {
         val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
         val result = functions
@@ -2844,6 +3049,47 @@ class FirebaseService(private val context: Context? = null) {
             Log.e("FirebaseService", "resolveDispute failed: ${CrashSafeReporting.message(e)}")
             // REM-059: an operator's refund decision failing is a money failure, and it returns a
             // bare `false` to the screen -- so the only durable record of it is this record.
+            CrashReporting.recordNonFatal(e)
+            false
+        }
+    }
+
+    /**
+     * REM-121: appeal a dispute's resolution, or decide an appeal.
+     *
+     * The server has modelled appeals since `disputeWorkflow.ts` was written -- only a party may appeal, only
+     * a decided dispute, only inside the window, and never reviewed by the person whose decision it is. Not
+     * one of those rules was reachable, because no callable exposed them: a party who disagreed with a
+     * resolution had no route to say so.
+     *
+     * One method with an [action] rather than two, matching the callable: `raise` submits a party's grounds,
+     * `decide` records an administrator's outcome. A raise freezes settlement of the job (the server moves it
+     * to ESCALATED), so the caller must treat a `false` here as "the money is still blocked", not as a no-op.
+     */
+    suspend fun appealDispute(
+        disputeId: String,
+        action: String = "raise",
+        grounds: String? = null,
+        outcome: String? = null
+    ): Boolean {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("appealDispute")
+                .call(
+                    CallableContracts.payload(
+                        "appealDispute",
+                        "disputeId" to disputeId,
+                        "action" to action,
+                        "grounds" to grounds,
+                        "outcome" to outcome
+                    )
+                )
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any> ?: emptyMap()
+            data["success"] as? Boolean ?: false
+        } catch (e: Exception) {
             CrashReporting.recordNonFatal(e)
             false
         }

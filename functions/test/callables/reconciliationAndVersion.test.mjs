@@ -981,12 +981,34 @@ test("S3h: a failed WORKER_SUSPENDED restores the timestamp the suspension overw
       providers: {
         [WORKER]: { isActivated: true, userId: WORKER, updatedAt: ORIGINAL },
       },
+      // REM-120: suspending a worker is an ADVERSE decision, so the resolution policy requires evidence and a
+      // stated reason for one. This test is about the D1 restoration of the provider document, not about what
+      // justifies a suspension, so the fixture supplies both rather than testing the policy by accident.
+      disputes: {
+        dispute_1: {
+          reportedBy: "client_1",
+          reportedUserId: WORKER,
+          jobId: "job_1",
+          status: "OPEN",
+          evidence: [
+            { evidenceRef: "e1", uploadedBy: "client_1", uploadedAt: 1, kind: "image", bytes: 2048, contentHash: "a".repeat(64) },
+          ],
+        },
+      },
     })
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const error = await lib.resolveDispute
-    .run({ disputeId: "dispute_1", resolution: "RESOLVED", resolutionType: "WORKER_SUSPENDED" }, ADMIN)
+    .run(
+      {
+        disputeId: "dispute_1",
+        resolution: "RESOLVED",
+        resolutionType: "WORKER_SUSPENDED",
+        adminNotes: "Three independent reports of no-show, each with timestamped evidence.",
+      },
+      ADMIN
+    )
     .then(() => null)
     .catch((e) => e);
 

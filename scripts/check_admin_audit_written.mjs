@@ -49,6 +49,10 @@ const MUST_AUDIT = [
   "reviewWorkerApplication",
   "setWorkerActivationStatus",
   "resolveDispute",
+    // REM-121: `appealDispute` decides an appeal, and an overturn WITHDRAWS a resolution -- a decision that
+    // released or refunded money stops standing. It gates on `dispute.decide` for the decide action and is
+    // party-authenticated for the raise action, which is what brings it into this list.
+    "appealDispute",
     // GAP-004 closed 2026-11-24. It approved or rejected a worker's guarantors, wrote NIN fingerprints
     // and notified the worker with no `admin_audit` row. Now it writes the decision conditionally, then
     // attributes it, and rolls the decision back (recording the failed attempt) if the audit cannot be
@@ -67,6 +71,11 @@ const MUST_AUDIT = [
     // REVIEW-MOD: deciding a review report hides or restores a review and recomputes the worker's
     // public aggregate. It records a REVIEW_MODERATION decision before it writes.
     "decideReviewReport",
+    // INT-012: approving a correction rewrites a KYC legal name or a payout phone number. That is an
+    // administrative decision about a person's identity, so it is attributed like any other -- the
+    // request document records who decided, and `recordAdminDecision` puts it in the audit trail that
+    // an operator cannot quietly edit.
+    "decideDataCorrection",
 ];
 
 /**
@@ -167,6 +176,19 @@ const MUST_AUDIT_READ = [
   // without parameterising that field would have written a false record type into a tamper-evident
   // trail. `sos_incident` is now a `SensitiveRecord`, mapped to `incident.read`.
   "getSosQueue",
+  // T7: a recovery request carries a claimant's phone number, their free-text account of what happened,
+  // and the evidence an operator collected. Reading it is a disclosure of someone else's private account
+  // history, so the read is recorded -- the same argument as the two above, and the same reason the
+  // disputes queue is here rather than in READ_ONLY.
+  "reviewAccountRecovery",
+  // T43: the queue returns other people's reports -- a screen name, a job id, and a free-text account of
+  // what the person was doing when the app broke. It omits `reporterUid` from the rows, but the CONTENT is
+  // still someone else's, so the read is recorded.
+  "triageBugReports",
+  // T49: an invoice view names an amount, a counterparty and every approved change to the price. An admin
+  // reading someone's invoice outside a dispute is exactly the "who looked at whose money" question the
+  // ledger answers, so the read is recorded.
+  "getJobInvoiceView",
 ];
 
 /** Admin-gated callables that only READ, and disclose nothing private. Listed so the set is closed. */
@@ -589,7 +611,8 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // set that no longer contains the thing it was built to watch is worse than no guard. Reproduced while
 // adding `checkAdminCaller`: dropping that one line took the total from 22 to 19 and the guard still
 // printed OK. A pinned number forces a re-read whenever the detected set changes, in either direction.
-const EXPECTED_GATED_TOTAL = 23;
+// REM-121: 28 after `appealDispute` (raise is party-authenticated, decide gates on `dispute.decide`).
+const EXPECTED_GATED_TOTAL = 28;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +

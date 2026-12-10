@@ -474,10 +474,23 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // not stand -- it is what unlocks a worker's bidding -- so the catch compensates and then throws
   // `AUDIT_WRITE_FAILED`. The compensation is asserted by name below, so this stays a checked exemption
   // rather than a hole.
+  // 11 since INT-012 added `decideDataCorrection`, which has TWO audited sites -- an approval and a
+  // rejection. Both are walked with `enclosingTry` above and both return null: each call sits directly
+  // inside a `db.runTransaction` callback with no surrounding try, so a throw aborts the transaction and
+  // propagates to the caller. That is the property this test exists to check, and for these two it is
+  // also the correct behaviour -- a correction that cannot be attributed must not commit, because the
+  // field being rewritten is what proves who someone is.
+  // 12 since T43 added `triageBugReports`. Its audit call sits directly inside a `db.runTransaction`
+  // callback beside the status write, so a throw aborts BOTH -- a report cannot be marked FIXED without
+  // the record of who marked it, and a ledger row cannot exist for a change that did not happen.
   assert.equal(
     callLines.length,
-    9,
-    `expected 8 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+    // 15 since REM-121 added `appealDispute`, which has THREE audited sites: a party's raise (STANDS -- the
+    // dispute is already ESCALATED), an upheld appeal (STANDS -- the original decision was always live), and
+    // an overturned one (STANDS -- the prior resolution is withdrawn and cannot be un-withdrawn). None sits
+    // inside a try; all three were walked with `enclosingTry` and returned null.
+    15,
+    `expected 15 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 
@@ -894,17 +907,39 @@ test("E3c: previously POPULATED KYC review fields are restored exactly", async (
 test("E4: a WORKER_SUSPENDED resolution that fails its audit never says nothing changed", async () => {
   // Defect 3: the suspension branch's audit failure used the generic message, which told the operator
   // "Nothing has changed; please retry" while the dispute was already RESOLVED.
+  // REM-120: the fixture now carries evidence, because suspending a worker is an ADVERSE decision and the
+  // resolution policy requires evidence for one. That is not the property under test here -- E4 is about what
+  // the operator is TOLD when the audit write fails -- but a fixture that suspends somebody on an empty record
+  // is not modelling a real decision, and keeping it would mean the test could only pass on a policy that
+  // lets an administrator remove a worker's income with nothing on file.
   const fake = new AuditWriteFails(
     seeded({
       disputes: {
-        dispute_1: { reportedBy: "client_1", reportedUserId: WORKER, jobId: "job_1", status: "OPEN" },
+        dispute_1: {
+          reportedBy: "client_1",
+          reportedUserId: WORKER,
+          jobId: "job_1",
+          status: "OPEN",
+          evidence: [
+            { evidenceRef: "e1", uploadedBy: "client_1", uploadedAt: 1, kind: "image", bytes: 2048, contentHash: "a".repeat(64) },
+          ],
+        },
       },
     })
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const error = await lib.resolveDispute
-    .run({ disputeId: "dispute_1", resolution: "RESOLVED", resolutionType: "WORKER_SUSPENDED" }, ADMIN)
+    .run(
+      {
+        disputeId: "dispute_1",
+        resolution: "RESOLVED",
+        resolutionType: "WORKER_SUSPENDED",
+        // An adverse decision must state a reason a party could appeal against; see the fixture note above.
+        adminNotes: "Three independent reports of no-show, each with timestamped evidence.",
+      },
+      ADMIN
+    )
     .then(() => null)
     .catch((e) => e);
 

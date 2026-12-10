@@ -46,7 +46,23 @@ export type AdminAuditAction =
   | "REFUND"
   // REVIEW-MOD: hiding or restoring a review changes a worker's public aggregate, which is the number
   // a resident uses to decide whether to hire them.
-  | "REVIEW_MODERATION";
+  | "REVIEW_MODERATION"
+  // INT-012: approving a rectification REWRITES an identity or payout field -- a KYC legal name, a
+  // verified phone number. That is the most consequential thing an operator can do to an account
+  // without the account holder's live consent (they asked, but they do not get to decide), so it needs
+  // its own action rather than being folded into a generic profile edit.
+  | "DATA_CORRECTION"
+  // T43: an operator moved a bug report through its lifecycle. Recorded because "who marked this fixed"
+  // is the question a reporter asking about their report is really asking, and because a "FIXED" that
+  // nobody can attribute is a claim rather than a fact.
+  | "BUG_TRIAGE"
+  // REM-121: an appeal. The RAISE action is a PARTY action rather than an operator one, and it is here
+  // because raising it freezes settlement of the job -- the same money-stopping consequence as a
+  // resolution, and one a worker's income can be parked behind for as long as nobody looks at it.
+  | "DISPUTE_APPEAL_RAISE"
+  // REM-121: the appeal decided. An OVERTURN WITHDRAWS a resolution, so this is the record that a
+  // decision which had released or refunded money no longer stands.
+  | "DISPUTE_APPEAL_DECIDE";
 
 export interface AdminAuditInput {
   action?: unknown;
@@ -95,7 +111,11 @@ export const ADMIN_AUDIT_ACTIONS: readonly AdminAuditAction[] = [
   "DISPUTE_RESOLVE",
   "RECONCILIATION_COMPLETE",
   "REVIEW_MODERATION",
+  "DATA_CORRECTION",
   "REFUND",
+  "BUG_TRIAGE",
+  "DISPUTE_APPEAL_RAISE",
+  "DISPUTE_APPEAL_DECIDE",
 ] as const;
 
 export function buildAdminAuditRecord(input: AdminAuditInput, now: number): AdminAuditRecord {

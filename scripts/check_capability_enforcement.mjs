@@ -51,8 +51,19 @@ const PINNED_GATES = {
   // REM-092 / REM-093 / REM-094
   assignAdminRole: ["role.assign"],
   resolveDispute: ["dispute.decide"],
+  // REM-121: the `decide` action. The `raise` action is party-authenticated and deliberately ungated — a
+  // resident appealing a resolution must not need an operator capability.
+  appealDispute: ["dispute.decide"],
   refundEscrow: ["payment.refund"],
   getSosQueue: ["incident.read"],
+  // T7: account recovery review. Gated on `recovery.review` -- held by support, who collect the
+  // evidence -- while `recovery.decide` goes to safety, so the second approver is a different person.
+  reviewAccountRecovery: ["recovery.review"],
+  // T43: the defect queue. A separate capability from  because a bug report is about the
+  // platform, not an account.
+  triageBugReports: ["bug.triage"],
+  // T49: the invoice view. Party-scoped for the two parties; an admin falls back to `user.read`.
+  getJobInvoiceView: ["user.read"],
   getSafetyMetrics: ["incident.read"],
   acknowledgeSos: ["incident.investigate"],
   resolveSosIncident: ["incident.investigate"],
@@ -66,6 +77,9 @@ const PINNED_GATES = {
   getReportsQueue: ["incident.read"],
   resolveReport: ["incident.investigate"],
   decideReviewReport: ["review.moderate"],
+  // INT-012: rectification of identity and payout fields. Gated on the suspension capability because
+  // it is the same trust level -- deciding whether an account's own claims about itself are true.
+  decideDataCorrection: ["user.suspend"],
   getSmsMessagingOverview: ["audit.read"],
   // REM-097: writing audit evidence, which `audit.read` must not imply.
   openReconciliationCase: ["audit.reconcile"],

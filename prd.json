@@ -10278,6 +10278,650 @@
       "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
       "notes": "The design decision worth recording is that a block is DIRECTIONAL in input but MUTUAL in effect. A one-way block that only hid one side would let the blocked person keep contacting the blocker, which is the exact situation the feature exists to stop. The second is the asymmetry in visibility: the blocker can read their own list, the blocked person cannot read the block naming them, because 'you have been blocked' is itself contact and tells a harasser which relationship to route around next. The third is the failure mode: if blocked_users cannot be queried the dispatch tick throws rather than treating an unreadable list as an empty one, because contacting someone who asked not to be contacted is the single outcome this exists to prevent. I guessed the fixture APIs wrong twice again (makePorts returns a tuple, and an all-filtered batch is STOPPED not NO_CANDIDATES); both were caught in one run by reading the actual error.",
       "verification_note": "evidence: suite 1578 = 1436 pure-core + 142 callable, 0 fail; blocking 12/12; dispatchRunner 37/37; rules 151 (141 executed, 10 gated) in CI; handlers 209 in CI. Probes: block check removed from eligibility -> 'GAP-007: an excluded-by-block candidate is dropped at eligibility' fails; loadBlockedUids ignored in the runner -> 3 of 4 GAP-007 runner tests fail (blocked worker contacted, fallback, and the fail-closed case). Both restored, all green. The rules test asserts the asymmetry from both directions: the blocker reads their own block, a third party cannot, and the blocked person cannot read the block that names them."
+    },
+    {
+      "id": "REM-108",
+      "phase": 20,
+      "title": "A person could export and delete their data but had no way to correct it",
+      "priority": "MEDIUM",
+      "status": "DONE",
+      "depends_on": [
+        "REM-106"
+      ],
+      "description": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md carried INT-012 as P2, 'NOT IMPLEMENTED -- No callable'. The platform shipped export (exportMyData) and erasure (deleteMyAccount) and nothing in between, which is the gap a person actually hits: the record is WRONG, and deleting the account is not the answer. A misspelt legal name on a KYC record, a phone number that was ported, a district that changed -- none is fixed by exporting the wrong data or destroying an account that has jobs and reviews on it, and the only route was an operator's inbox or the support form. Rectification is a data-protection right in its own right, not a subset of erasure.",
+      "goal": "A person can ask for a correction to a field that is wrong, an operator decides it with a reason, and the original value survives in the record",
+      "scope": {
+        "include": [
+          "functions/src/dataCorrection.ts",
+          "functions/src/index.ts",
+          "firestore.rules",
+          "functions/test/dataCorrection.test.mjs",
+          "functions/test/handlers.emulator.mjs",
+          "rules-test/firestore.rules.test.mjs"
+        ],
+        "exclude": [
+          "a direct write path for the correctable fields -- the fields people most need to correct (KYC legal name, verified phone) are exactly the ones that must not be self-served, because a client that could rewrite a payout destination could redirect money"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/dataCorrection.ts",
+        "functions/src/index.ts",
+        "firestore.rules"
+      ],
+      "acceptance_criteria": [
+        "a correction request records the CURRENT value read from the record, the requested value, and an explanation",
+        "an allowlist of correctable fields, and an UNCORRECTABLE list that refuses with a reason a person can act on",
+        "a correction to the value already stored is refused",
+        "the person who asked cannot decide their own request, and a decided request cannot be decided again",
+        "a rejection must carry a reason",
+        "applying an approved correction is refused if the stored value changed while the request was open",
+        "a missed DSAR deadline is reported and never auto-closes the request",
+        "the request is readable by the subject and an admin, and writable by no client"
+      ],
+      "implementation": [
+        "dataCorrection.ts: createCorrectionRequest, canDecideCorrection, correctionPatch, isOverdue, correctionRequestId",
+        "index.ts: requestDataCorrection / decideDataCorrection (gated on user.suspend) / withdrawDataCorrection",
+        "firestore.rules: data_correction_requests, read by subject or admin, write refused"
+      ],
+      "verification": "15 pure tests, 2 emulator handler tests, 1 rules test",
+      "evidence_required": "Removing the self-decision guard and the stale-value guard must each fail a test",
+      "source_finding": "INT-012 in docs/SKILLS_EXCHANGE_REMAINING_WORK.md: 'NOT IMPLEMENTED -- No callable'",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "The decision that shapes the module is that a correction is a REQUEST, not a write. The obvious implementation -- let the owner PATCH their own profile -- is already possible for ordinary fields and is exactly wrong for the ones people need corrected: a KYC legal name proves identity and a verified phone number is what a payout is sent against, so a client-writable path there lets one person redirect another's money by editing the destination. currentValue is read from the record inside the callable rather than taken from the request body, because a client-supplied 'current' value would let someone propose a correction to a value they invented and then cite it in the explanation. The stale-value check in correctionPatch is the subtle one: if the field was edited while the request was open, applying the approval would overwrite a value nobody reviewed, so that refuses with a reason instead of silently winning. Also worth recording: WITHDRAWN is a status rather than a delete, because a request that was made and dropped is part of the accountability trail.",
+      "verification_note": "evidence: suite 1595 = 1453 pure-core + 142 callable, 0 fail; dataCorrection 15/15. Probes: self-decision guard removed -> 'a decision cannot be made by the person who asked' fails; stale-value guard removed -> 2 tests fail ('a correction is refused if the stored value changed while it was open' and the missing-value case). Both restored, 15/15. Rules test asserts the subject and an admin can read, a stranger and an anonymous caller cannot, and neither the subject nor an admin can write from the client."
+    },
+    {
+      "id": "REM-109",
+      "phase": 6,
+      "title": "Dispatch, acceptance and decline all gated on a job status the app never writes",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-103"
+      ],
+      "description": "Two job-status vocabularies reach `jobs/{id}.status`: the local JobStatus enum (DRAFT/POSTED/QUOTING/...) used by the Android state machine and kanban, and the Firestore vocabulary (REQUESTED/QUOTED/ACCEPTED_FUNDED) that JobStatusVocabulary.firestoreValue translates to before syncJobToFirestore writes. Every server module that gates on a job status was written against the LOCAL spelling. On real data: dispatch searched for POSTED/QUOTING and never selected a job, reporting an empty service area; a worker tapping accept was refused JOB_NOT_DISPATCHABLE; a worker tapping decline was refused too, so an attempt sat ACTIVE until it timed out. Three modules held three independent copies of the same two strings, so fixing one would have left the other two broken. Every unit test passed because every fixture used the local spelling.",
+      "goal": "One shared status vocabulary that names both spellings, consulted by every server module that gates on job status, with a guard that reads the Kotlin translation table",
+      "scope": {
+        "include": [
+          "functions/src/matching/jobStatusVocabulary.ts",
+          "functions/src/matching/dispatchRunner.ts",
+          "functions/src/matching/acceptance.ts",
+          "functions/src/matching/decline.ts",
+          "scripts/check_job_status_vocabulary_agreement.mjs",
+          "functions/test/matchingDispatchRunner.test.mjs",
+          "functions/test/matchingAcceptance.test.mjs",
+          "functions/test/matchingDecline.test.mjs"
+        ],
+        "exclude": [
+          "renaming the rules vocabulary -- the rules are source-only today (nothing deploys them), so changing their words would be churn against a contract that has never shipped"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/matching/jobStatusVocabulary.ts",
+        "functions/src/matching/acceptance.ts",
+        "functions/src/matching/decline.ts"
+      ],
+      "acceptance_criteria": [
+        "a job whose Firestore status is REQUESTED or QUOTED is dispatched",
+        "a worker can accept a job at REQUESTED or QUOTED",
+        "a worker can decline an attempt on a job at REQUESTED or QUOTED",
+        "a hired, cancelled or expired job is still refused in BOTH vocabularies",
+        "no server module declares its own job-status set literal",
+        "the guard reads JobStatusVocabulary.kt and fails when a pre-hire status maps to a value the shared set lacks"
+      ],
+      "implementation": [
+        "jobStatusVocabulary.ts: OPEN_TO_WORKERS, CLOSED_STATUSES, isOpenToWorkers, isClosed",
+        "dispatchRunner/acceptance/decline import it",
+        "check_job_status_vocabulary_agreement.mjs: reads Kotlin + all 3 consumers, 5 selftest cases"
+      ],
+      "verification": "5 new tests across 3 files; the guard has 5 selftest cases and refuses each consumer regressing",
+      "evidence_required": "Each of the three modules reverted to its private set must fail a test or the guard",
+      "source_finding": "Task 6/7 of the master audit: server-side transition protection",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "This is the same root cause as REM-103 one level down. REM-103 found that the dispatcher's allowlist and the query that selected jobs disagreed; I fixed that by deriving the query from the allowlist -- and the allowlist itself was wrong. A shared constant only helps if its VALUE is the one the producer writes, and nothing checked that. The lesson is that deriving one half from the other proves internal consistency, never agreement with the outside world. The guard now reads the Kotlin translation table, which is the actual producer. Also found while fixing: fixing dispatch alone would have shipped a marketplace where jobs are dispatched but cannot be accepted or declined -- the fix had to reach all three modules at once, which is why the shared module exists rather than three corrected literals.",
+      "verification_note": "evidence: suite 1603 = 1461 pure-core + 142 callable, 0 fail. Probes: (a) shared set reduced to the local spelling -> guard exit 1 naming REQUESTED and QUOTED; (b) acceptance.ts reverted to a private set -> guard exit 1 'declares ACCEPTABLE_STATUSES as its own Set literal'; (c) acceptance reverted -> matchingAcceptance REM-109 test fails; (d) decline reverted -> matchingDecline REM-109 test fails. Restored: all green, guard 5/5 selftests."
+    },
+    {
+      "id": "REM-110",
+      "phase": 6,
+      "title": "An expired job was written to Firestore as CANCELLED, so the server could not tell them apart",
+      "priority": "MEDIUM",
+      "status": "DONE",
+      "depends_on": [
+        "REM-109"
+      ],
+      "description": "JobStatusVocabulary.firestoreValue mapped JobStatus.EXPIRED to \"CANCELLED\", which is lossy in both directions: no server path could tell whether a resident withdrew a job or whether it simply ran out of time, and those have opposite implications for a reliability record and for whether a job may be reposted. firestore.rules already treats CANCELLED and EXPIRED as distinct terminal states -- both are absent from the cancellable set precisely so a finished job is never re-cancelled -- so writing an expiry as a cancellation was also the only way that state could be recorded under a status the rules never expected from that path. The Kotlin test covered six mappings and EXPIRED was not among them, so the collapse was never asserted either way.",
+      "goal": "An expiry is recorded as EXPIRED, and a cancellation as CANCELLED, so the two are distinguishable server-side",
+      "scope": {
+        "include": [
+          "app/src/main/java/com/example/util/JobStatusVocabulary.kt",
+          "app/src/test/java/com/example/util/JobStatusVocabularyTest.kt"
+        ],
+        "exclude": [
+          "changing the rules' Case 5 cancellable set -- EXPIRED is correctly absent from it already"
+        ]
+      },
+      "files_likely_affected": [
+        "app/src/main/java/com/example/util/JobStatusVocabulary.kt"
+      ],
+      "acceptance_criteria": [
+        "firestoreValue(\"Expired\") is EXPIRED, not CANCELLED",
+        "an expiry and a cancellation produce different Firestore values",
+        "every pre-hire status still maps to a non-blank Firestore value"
+      ],
+      "implementation": [
+        "JobStatusVocabulary.kt: EXPIRED -> \"EXPIRED\"",
+        "JobStatusVocabularyTest.kt: two new tests, including the assertion that was missing"
+      ],
+      "verification": "2 new Kotlin tests; the client test that would have caught it now exists",
+      "evidence_required": "The new test must fail if the mapping is restored to CANCELLED",
+      "source_finding": "Task 6 of the master audit: the 13-state job system",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "Not verifiable in this environment (no JDK), so the Kotlin test is CI-only and is recorded as such. The backend half of the vocabulary (CLOSED_STATUSES in jobStatusVocabulary.ts) now names EXPIRED, so the server treats it as terminal without needing to know the app's spelling.",
+      "verification_note": "evidence: JobStatusVocabularyTest.kt now asserts EXPIRED != CANCELLED, and that every pre-hire status maps to a non-blank Firestore value. Backend suite 1603/1603. The Kotlin suite cannot run here (no JDK -- check_lint_report is the one guard that fails for that reason); CI compiles and runs it."
+    },
+    {
+      "id": "REM-111",
+      "phase": 3,
+      "title": "Escrow could be released while the job was still IN_PROGRESS",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-109"
+      ],
+      "description": "`RELEASABLE_STATUSES` in escrowRelease.ts was [\"COMPLETED\", \"WORK_COMPLETED\", \"IN_PROGRESS\"]. The JOB OWNER calls releaseEscrowToWorker, so an owner could pay a worker's escrow while the work was still underway -- before the work was claimed done, before any completion evidence existed, and without the worker asking. The client is STRICTER than this: `isJobTransitionAuthorized` only permits PAYMENT_RELEASED from COMPLETED (SkillsExchangeRepository.kt:3205). A server that is more permissive than the client is the wrong way round, because the client is the part an attacker controls. No test covered IN_PROGRESS in the releasable set.",
+      "goal": "Money moves only for a finished job, and the server is never more permissive about money than the client",
+      "scope": {
+        "include": [
+          "functions/src/escrowRelease.ts",
+          "functions/test/escrowRelease.test.mjs"
+        ],
+        "exclude": [
+          "moving the completion-evidence check (photographs, doorstep PIN) into this gate -- that belongs to the completion transition; this gate answers only whether money may move for THIS job in THIS state, and the dispute check downstream is what stops a payout on a contested job"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/escrowRelease.ts"
+      ],
+      "acceptance_criteria": [
+        "escrow is refused while the job is IN_PROGRESS",
+        "a COMPLETED job still releases",
+        "the legacy WORK_COMPLETED spelling still releases",
+        "every pre-completion status is refused, not just IN_PROGRESS"
+      ],
+      "implementation": [
+        "escrowRelease.ts: RELEASABLE_STATUSES reduced to COMPLETED and WORK_COMPLETED, with the reasoning recorded in place"
+      ],
+      "verification": "3 new tests covering the refusal, the two allowed statuses, and every early status",
+      "evidence_required": "Restoring IN_PROGRESS must fail the new test",
+      "source_finding": "Task 3/12 of the master audit: the payment lifecycle",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "Found by reading the escrow gate while checking whether it shared the REM-109 vocabulary defect -- it did not, but it had its own. The interesting part is that the CLIENT was already correct and the SERVER was the weak side, which inverts the usual assumption: the client is where the attacker is, so a mismatch there is a vulnerability rather than a bug. The doorstep PIN gates ARRIVAL, not completion, so it could not have covered this.",
+      "verification_note": "evidence: suite 1603/1603, escrowRelease 18/18. Probe: IN_PROGRESS restored to RELEASABLE_STATUSES -> 'REM-111: escrow cannot be released while the job is still IN_PROGRESS' fails; restored -> 18/18. Measured before the fix: decideEscrowRelease with status IN_PROGRESS returned { kind: 'RELEASE', amount: 90000 }."
+    },
+    {
+      "id": "REM-112",
+      "phase": 5,
+      "title": "A verified worker could rewrite the legal name and phone number they were verified under",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-108"
+      ],
+      "description": "`fullName` and `phoneNumber` are written by `saveUserIdentity` on the FIRST profile write, so they were not in `touchesPrivilegedUserFields` -- that list is for fields a client may never write, and adding them outright would have broken every signup. The result was that after verification they stayed freely editable. `worker_kyc` stores photographs and NO legal name (its client-submitted allowlist is kycStatus/workerId/submissionTimestamp/photos), so `users.fullName` was the ONLY record of the identity a KYC decision was made against. A verified worker could change it from the client SDK, with no request, no operator decision and no audit record. `phoneNumber` is the account's recovery channel and the number a support agent identifies a caller by, so repointing it makes a stolen session persistent. The `allow delete` rule then offered a second door: delete the profile, recreate it, carrying a different name.",
+      "goal": "Identity is settable during onboarding and frozen once verified, the delete-recreate route is closed, and the correction path still works with an audit trail",
+      "scope": {
+        "include": [
+          "firestore.rules",
+          "scripts/check_identity_fields_protected.mjs",
+          "rules-test/firestore.rules.test.mjs",
+          "app/src/test/java/com/example/data/remote/FirestoreUsersReadPrivacyTest.kt",
+          ".github/workflows/ci.yml"
+        ],
+        "exclude": [
+          "adding fullName/phoneNumber to the blanket privileged list -- that would refuse the onboarding write and break every sign-up",
+          "locking `district`/`neighborhood`/`email` -- the person is the authority on those and a wrong value is a clerical error rather than a claim about who they are"
+        ]
+      },
+      "files_likely_affected": [
+        "firestore.rules",
+        "scripts/check_identity_fields_protected.mjs"
+      ],
+      "acceptance_criteria": [
+        "a verified worker cannot change fullName from the client",
+        "a verified worker cannot change phoneNumber from the client",
+        "a fresh sign-up can still write both, because onboarding has no worker_kyc document",
+        "a verified account cannot delete its profile and recreate it with a different name",
+        "ordinary profile fields (district, neighborhood) stay editable",
+        "the correction-request route still writes the name through the Admin SDK with a DATA_CORRECTION audit entry",
+        "account erasure still works, because it erases worker_kyc too"
+      ],
+      "implementation": [
+        "firestore.rules: isVerifiedIdentity(uid) reads worker_kyc (authoritative, and survives a users delete)",
+        "firestore.rules: changesIdentityField() is the narrow guard applied to update",
+        "firestore.rules: create and delete both consult isVerifiedIdentity(userId)",
+        "scripts/check_identity_fields_protected.mjs: names the identity fields, requires the helper to exist, cover both fields, be applied in an allow update, and both create/delete to consult the verified check"
+      ],
+      "verification": "1 new rules test (attack refused, onboarding and ordinary fields still allowed, Admin SDK correction unaffected); 5 probes in the guard",
+      "evidence_required": "The rules test must fail with the identity guard removed, and the guard must exit 1 for each of its three regressions",
+      "source_finding": "Task 19 of the master audit: identity-change requests with evidence and re-verification",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "My first version of this fix was wrong twice, and both corrections are worth recording. (1) I put `fullName` in the blanket privileged list, which would have refused the onboarding write -- `saveUserIdentity` sets it on create -- and broken every sign-up. Finding that required reading the client's write path rather than trusting the rules' shape. (2) Adding only the update guard left the delete-recreate door open, because `allow delete` existed for account erasure. A lock on the front door is not a lock on the building. The distinction the final design draws is 'fields a client may NEVER write' (a payout destination, a verification verdict) versus 'fields it may write only while unverified' -- conflating them is what produced both mistakes.",
+      "verification_note": "evidence: rules test count 143 (CI-pinned), backend suite 1603/1603 unchanged, battery 118/119 (only the JDK lint). Probes: (a) delete rule restored to hasFreshAuth() only -> guard exit 1 'allow delete does not consult isVerifiedIdentity'; (b) changesIdentityField() defined but not applied -> exit 1 'defined but never used'. The rules test itself cannot run here (no emulator, no JDK) and is CI-only; the static guard runs locally and covers the same three regressions."
+    },
+    {
+      "id": "REM-113",
+      "phase": 10,
+      "title": "No feature flags and no maintenance mode existed at all",
+      "priority": "MEDIUM",
+      "status": "DONE",
+      "depends_on": [],
+      "description": "There was no operational switch of any kind: no `platform_config` collection, no flag module, no maintenance mode, and nothing that could close a capability without a deploy. The only related control was a pair of COMPILE-TIME constants (OUTBOUND_PAYOUTS_ENABLED / REFUNDS_ENABLED) refusing new MoMo collections, which cannot react to an incident at 02:00. T46 asks for feature flags where server enforcement remains the authority; T47 asks for a selective maintenance mode in which records stay accessible.",
+      "goal": "Server-enforced flags with a kill switch that survives a live incident, and a maintenance mode that pauses new work while leaving reads and safety paths working",
+      "scope": {
+        "include": [
+          "functions/src/featureFlags.ts",
+          "functions/test/featureFlags.test.mjs",
+          "functions/src/index.ts",
+          "firestore.rules",
+          "rules-test/firestore.rules.test.mjs",
+          "scripts/check_maintenance_gate.mjs",
+          "app/src/main/java/com/example/data/remote/CallableContracts.kt"
+        ],
+        "exclude": [
+          "a client-side enforcement path -- the client hint is for rendering only, and every write re-decides on the server",
+          "rolling out T48 future-dated appointments -- the flag exists and is default-off, which is the point: the capability is gated before it is built"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/featureFlags.ts"
+      ],
+      "acceptance_criteria": [
+        "an operator can close a capability without deploying",
+        "a closed capability is refused BY THE SERVER, not merely hidden by the client",
+        "an unknown flag is off, so a misspelled capability cannot open a path",
+        "an unreadable config refuses writes rather than enabling them",
+        "the kill switch beats a per-account allowlist",
+        "a fraud check cannot be switched off from configuration",
+        "maintenance pauses new bookings but leaves SOS, in-progress job writes, disputes and support working",
+        "reads are never gated, so maintenance cannot make someone's history vanish",
+        "the config is admin-only, and its change history is append-only"
+      ],
+      "implementation": [
+        "featureFlags.ts: registry, per-flag defaultEnabled, killable, percentage/allowlist rollout, maintenance view, writeRefusal",
+        "index.ts: loadFlagConfig (distinguishes unreadable from unconfigured), requireOperationalCapability (throws unavailable), getOperationalStatus callable",
+        "index.ts: createMoMoCollection consults the gate IN ADDITION to the existing compile-time constants",
+        "firestore.rules: platform_config admin-only read/write, no delete, append-only history subcollection",
+        "scripts/check_maintenance_gate.mjs: names the callables that must consult the gate and the capability each asks about"
+      ],
+      "verification": "13 node:test cases, 1 rules test, 5 guard selftests",
+      "evidence_required": "Each property must fail when its guard is removed",
+      "source_finding": "Tasks 46 and 47 of the master audit",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "Two of the tests I wrote failed against my own first implementation, and both were design bugs rather than test bugs. (1) `isEnabled` returned `enabled: definition.defaultEnabled` and used the rollout only to produce a REFUSAL, so a 100% rollout of a default-off flag reported DISABLED. (2) The capabilities exempt from maintenance (`sos.trigger`, `jobs.progress`, `disputes.file`, `support.contact`) were a separate constant, so the unknown-flag gate refused them and the exemption existed only in a comment. Registering them as non-killable flags fixed it and made the intent explicit: a safety path an operator can switch off is not a safety path.",
+      "verification_note": "evidence: functions suite 1616/1616, rules 144 (CI-pinned), battery 119/120 (only the JDK lint). Probes: (a) killable guard removed -> 'a non-killable flag cannot be switched off from the console' fails; (b) a readRefusal export added -> 'reads are not gated at all' fails; (c) gate call removed from createMoMoCollection -> check_maintenance_gate exit 1; (d) gate switched to the wrong capability -> exit 1; (e) gate changed to log-and-return -> exit 1. Restored: all green."
+    },
+    {
+      "id": "REM-114",
+      "phase": 6,
+      "title": "No immutable job history existed: every transition destroyed the evidence of the previous one",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-109"
+      ],
+      "description": "The job document holds ONE status and `syncJobToFirestore` writes the whole document with `set()` on every edit, so each transition overwrote the previous value. Nothing recorded that a transition happened. A dispute asking 'did the worker arrive before the resident cancelled?' had nothing to read; a reliability score could not distinguish a job cancelled on the spot from one posted, quoted, accepted, cancelled and reposted; and no audit of 'who changed this, when' could exist because each write destroyed its own evidence.",
+      "goal": "An append-only per-job timeline that survives every subsequent write, is written by the server only, and answers the questions a dispute and a reliability record ask",
+      "scope": {
+        "include": [
+          "functions/src/jobHistory.ts",
+          "functions/test/jobHistory.test.mjs",
+          "functions/src/index.ts",
+          "firestore.rules",
+          "rules-test/firestore.rules.test.mjs"
+        ],
+        "exclude": [
+          "an array field on the job document -- it grows without bound and the document is read on every screen, which is the failure mode that gets a feature removed",
+          "making the trigger the transition AUTHORITY -- by the time it runs the write has already happened, so legality stays at the write path"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/jobHistory.ts"
+      ],
+      "acceptance_criteria": [
+        "every status change appends an entry carrying both the previous and the new status",
+        "a write that changed nothing worth recording appends nothing",
+        "non-status changes (escrow, assignment, amount, schedule) are recorded with their own kind",
+        "a job's first entry is its creation",
+        "a retried trigger cannot append the same transition twice",
+        "entries order by sequence, not by clock",
+        "only the job's participants and admins can read the history; no client can write or delete it",
+        "time between two statuses is computable, which is the question a dispute asks"
+      ],
+      "implementation": [
+        "jobHistory.ts: pure core (buildHistoryEntry, changedFields, idempotencyKey, orderHistory, minutesBetween, describeEntry)",
+        "index.ts: onJobChanged trigger writes jobs/{jobId}/history/{seq} with create() so a retry is ALREADY_EXISTS rather than an overwrite",
+        "firestore.rules: history nested in the jobs block, write/delete false, read for participants and admins"
+      ],
+      "verification": "10 node:test cases, 1 rules test",
+      "evidence_required": "The idempotency and ordering properties must each fail when broken",
+      "source_finding": "Task 9 and §13 of the master audit: immutable job history",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "Two mistakes worth recording. (1) I first placed the rules block at top level as `match /jobs/{jobId}/history/{entryId}`, which is valid but broke `jobDispatchLocation.test.mjs`: that test slices from the FIRST occurrence of `match /jobs/{jobId}` and my block matched first, so it read the wrong rules. The fix was to nest the history rule inside the jobs block, which is also the idiomatic form. A test that finds a block by string search is brittle, but it was right to fail loudly rather than pass on the wrong block. (2) The trigger uses `create()` rather than `set()`: `set()` would silently overwrite on a retry, and the idempotency key would then be decoration.",
+      "verification_note": "evidence: functions suite 1626/1626, rules 145 (CI-pinned), battery 119/120 (only the JDK lint). Probes: (a) idempotency key stripped of the sequence -> 'a retried trigger cannot double-append' fails; (b) ordering changed to sort by `at` -> 'orders by sequence, not by clock' fails. The trigger itself is exercised in CI's emulator handler tests; the pure core is tested here."
+    },
+    {
+      "id": "REM-115",
+      "phase": 7,
+      "title": "Google sign-in was disabled in every clean build, and a lost SIM was a permanent lockout",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [],
+      "description": "TWO defects, both in Task 7. (1) The reported Google sign-in problem was not a broken flow: `googleWebClientId()` read an env var, a Gradle property and an untracked `.env`, none of which exist on a clean checkout, and returned \"\". With an empty id `GoogleSignInHelper.isConfigured` is false and the app says \"Google Sign-In is not configured in this build\" on EVERY install. Nothing noticed, because the app compiles perfectly with an empty id. The web client id was already in the tracked `google-services.json` as a `client_type: 3` OAUTH entry. (2) The platform signs in with a phone number and an OTP -- ONE credential, a SIM, in a country where a SIM is lost, stolen or reassigned. There was no recovery path of any kind: no request collection, no workflow, no operator surface. Losing the SIM meant losing the account, its history, its rating and its earnings record, permanently. The master audit names this explicitly.",
+      "goal": "A clean checkout has a working Google button, and a person who loses their credential has a constrained, evidenced, reviewed way back in",
+      "scope": {
+        "include": [
+          "app/build.gradle.kts",
+          "scripts/check_google_sign_in_configured.mjs",
+          "functions/src/accountRecovery.ts",
+          "functions/test/accountRecovery.test.mjs",
+          "functions/src/index.ts",
+          "functions/src/adminRoles.ts",
+          "firestore.rules",
+          "rules-test/firestore.rules.test.mjs",
+          "firestore.indexes.json"
+        ],
+        "exclude": [
+          "moving a number, resetting a session or changing a credential from this module -- it produces a DECISION about whether those are permitted, and the privileged operation stays in one audited place",
+          "email-based recovery -- the platform has no email credential, and adding one is a product decision, not a bug fix"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/accountRecovery.ts",
+        "app/build.gradle.kts"
+      ],
+      "acceptance_criteria": [
+        "a clean checkout resolves the WEB client id and Google sign-in is configured",
+        "the env/property/.env chain still takes precedence over the tracked file",
+        "the Android client id can never be selected as the token audience",
+        "self-declaration and security questions alone never clear any recovery bar",
+        "an evidence item with no collector or no reference does not count",
+        "sufficient evidence still waits out an objection window, which is longer for a lost SIM",
+        "a number change or SIM recovery requires two approvers; a device change does not",
+        "an applicant can file a request but cannot grant it or attach their own evidence",
+        "the reply is identical whether or not an account exists at that number",
+        "reviewing a request records the read, including a refusal"
+      ],
+      "implementation": [
+        "build.gradle.kts: webClientIdFromGoogleServices() reads client_type 3 from the tracked file, reached only after env/property/.env",
+        "scripts/check_google_sign_in_configured.mjs: reproduces the resolution in Node, pins the applicationId/package match and the type-3 selection",
+        "accountRecovery.ts: weighted evidence, per-kind thresholds, objection windows, dual-approval flag, SLA overdue",
+        "index.ts: requestAccountRecovery (unauthenticated, rate limited per number, no account enumeration) and reviewAccountRecovery (capability-gated, sensitive read recorded on BOTH grant and refusal)",
+        "adminRoles.ts: recovery.review (support) and recovery.decide (safety) as separate capabilities, plus the account_recovery SensitiveRecord",
+        "firestore.rules: applicant files SUBMITTED with empty evidence and reads only their own; only an admin moves it; composite index declared"
+      ],
+      "verification": "12 node:test cases, 1 rules test, 5 guard selftests",
+      "evidence_required": "Each safety property must fail when it is removed",
+      "source_finding": "Task 7 of the master audit: auth/account recovery, and the reported Google sign-in problem",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "The Google defect is a good example of a failure that no test could see: the code is correct, the compilation succeeds, and the feature is simply off. `check_lint_report` would not catch it even with a JDK. The guard I added re-implements the Gradle resolution against the real files precisely because the failure happens at CONFIGURATION time. On recovery: the two failure directions are taken equally seriously -- too easy is a takeover, too hard is a permanent lockout -- and the objection window is the only control that lets a genuine owner stop a takeover, so it is a property of the decision rather than a step the UI might skip. The dual-approval split (support reviews, safety decides) is what makes the second approver a different person rather than a second click by the first.",
+      "verification_note": "evidence: functions suite 1638/1638, rules 146 (CI-pinned), battery 120/121 (only the JDK lint). Probes: (a) objection window ignored -> 'sufficient evidence still waits' fails; (b) SELF_DECLARATION weighted -> two tests fail; (c) dual approval dropped -> two tests fail; (d) googleWebClientId fallback removed -> check_google_sign_in_configured exit 1. The rules test cannot run here (no emulator) and is CI-only."
+    },
+    {
+      "id": "REM-116",
+      "phase": 12,
+      "title": "No bug-reporting path existed, so every defect became a one-star review",
+      "priority": "MEDIUM",
+      "status": "DONE",
+      "depends_on": [],
+      "description": "There was a misconduct-report path (`reports.ts`) and a safety-incident path (`incidentReporting.ts`), but nothing for a PLATFORM defect: no collection, no callable, no queue, no reference number. A person whose payment screen spun forever had no way to say so, and what they do instead is write a one-star review saying 'doesn't work' -- unactionable, public and permanent. T43 asks for bug reporting with diagnostics, a reference number, statuses, and a permissioned admin workflow, and explicitly forbids collecting passwords, OTPs or secrets.",
+      "goal": "A private, reference-numbered bug report whose diagnostics help without ever carrying a credential",
+      "scope": {
+        "include": [
+          "functions/src/bugReporting.ts",
+          "functions/test/bugReporting.test.mjs",
+          "functions/src/index.ts",
+          "functions/src/admin.ts",
+          "functions/src/adminRoles.ts",
+          "firestore.rules",
+          "rules-test/firestore.rules.test.mjs",
+          "firestore.indexes.json"
+        ],
+        "exclude": [
+          "screenshot upload or logcat dumps -- a blob the user cannot inspect is a privacy incident waiting for a support queue with wide read access",
+          "client-side redaction as the only defence -- the server redacts its own copy, because an old APK keeps sending whatever it was built to send"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/bugReporting.ts"
+      ],
+      "acceptance_criteria": [
+        "an API key, bearer token, JWT or long opaque key pasted into a description is redacted",
+        "an OTP written next to its label is redacted, while a plain fault code survives",
+        "a diagnostic NAMED like a secret is dropped whatever it contains",
+        "diagnostics are an allowlist, so a new field cannot leak by default",
+        "a nested object cannot smuggle a payload through the allowlist",
+        "the reference is dictatable (no 0/O, 1/I/L)",
+        "a report cannot be fixed without triage, and a fixed one can be reopened",
+        "only the reporter or an admin can read a report, and only the server can write one"
+      ],
+      "implementation": [
+        "bugReporting.ts: structural redaction (field names + value shapes), allowlisted diagnostics, dictatable reference, explicit status machine, triage SLA",
+        "index.ts: submitBugReport (rate limited, returns the reference) and triageBugReports (queue + transition, transactional audit)",
+        "admin.ts: BUG_TRIAGE audit action; adminRoles.ts: bug.triage capability and the bug_report SensitiveRecord",
+        "firestore.rules: server-write only, reporter-or-admin read"
+      ],
+      "verification": "15 node:test cases, 1 rules test, 3 security probes",
+      "evidence_required": "Each redaction path must fail when removed",
+      "source_finding": "Task 43 of the master audit",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "Two things the existing guards caught in my own work, both worth recording. (1) `adminAuditFailSafe` found my `recordAdminDecision` stood OUTSIDE the transaction that changed the status, so a crash between the two would leave a report marked FIXED with no attribution -- or a ledger row for a change that never happened. Fixed by moving both into one transaction. (2) `check_admin_audit_written` demanded that a disclosing callable record BOTH grant and refusal, which is right: 'support tried to read a report and was not allowed' is the more interesting event. The redaction is structural rather than a filter because a person pasting an error does not know the string inside it is a bearer token -- trusting the reporter to censor themselves is not a control.",
+      "verification_note": "evidence: functions suite 1653/1653, rules 147 (CI-pinned), battery 120/121 (only the JDK lint). Probes: (a) allowlist -> denylist -> 'diagnostics are an ALLOWLIST' fails; (b) secret-name drop removed -> 'a diagnostic named like a secret is dropped' fails; (c) API-key pattern removed -> 'an API key pasted into a description is redacted' fails. All restored green."
+    },
+    {
+      "id": "REM-117",
+      "phase": 12,
+      "title": "No quotations-to-revisions-to-invoice path and no monthly earnings statement existed",
+      "priority": "MEDIUM",
+      "status": "DONE",
+      "depends_on": [
+        "REM-111"
+      ],
+      "description": "There was no invoice, no price revision and no earnings statement anywhere in the repository -- `finalInvoiceTotal` was only a field name in the new job-history module. The money on a job does not move once: a worker quotes, the resident agrees, the work changes, and eventually someone is owed something. Every step is a place where the two parties remember the conversation differently, and where a number written by the worker alone must not become the amount paid. T49 asks for quotations, approved revisions, a final invoice and monthly statements, with NO download features.",
+      "goal": "Only resident-approved amounts can be invoiced, and a worker's monthly earnings are a reconcilable view that names what it excluded",
+      "scope": {
+        "include": [
+          "functions/src/jobInvoicing.ts",
+          "functions/src/jobInvoicing.ts",
+          "functions/test/jobInvoicing.test.mjs",
+          "functions/src/index.ts",
+          "firestore.rules",
+          "rules-test/firestore.rules.test.mjs",
+          "firestore.indexes.json"
+        ],
+        "exclude": [
+          "any PDF, CSV, email or download path -- a money document that leaves the platform loses the context that makes it honest, and the brief forbids the download feature outright",
+          "tax calculation -- Uganda's VAT treatment of a marketplace's commission depends on facts this code does not have, and a wrong tax line is worse than none",
+          "a PAID transition from this module -- paying is the escrow path's job, and a second way to mark money received is a second way to move it"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/jobInvoicing.ts"
+      ],
+      "acceptance_criteria": [
+        "a PROPOSED revision does not change what is owed",
+        "only APPROVED revisions add to the payable total, and each line names the approval it came from",
+        "the person who proposed a change cannot approve it, and only the resident can",
+        "a revision cannot be approved twice or after being withdrawn",
+        "two live proposals at once are refused",
+        "an invoice cannot be issued while a change is pending, nor before the work has started",
+        "an invoice cannot mark itself paid",
+        "a monthly statement counts jobs SETTLED in the period, not posted in it",
+        "a statement NAMES the jobs it excluded and why",
+        "a commission keyed as positive is still subtracted"
+      ],
+      "implementation": [
+        "jobInvoicing.ts: validateRevision, approveRevision, billableLines (APPROVED only), invoiceTotal, canIssueInvoice, buildMonthlyStatement, payoutNote",
+        "index.ts: proposeRevision (assigned worker only), decideRevision (resident only), getJobInvoiceView (party-scoped, admin read audited both ways), getMonthlyEarningsStatement (period-bounded)",
+        "firestore.rules: revisions subcollection readable by the job's parties, write: false -- whoever can write the approval field controls the price",
+        "firestore.indexes.json: jobs assignedProviderUid+settledAt for the statement"
+      ],
+      "verification": "16 node:test cases, 1 rules test, 3 probes",
+      "evidence_required": "Billing an unapproved revision, self-approval, and issuing mid-change must each fail when the guard is removed",
+      "source_finding": "Task 49 of the master audit",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "The single most important line is `if (revision.status !== \"APPROVED\") continue;` in `billableLines` -- the number it produces is the number that may be paid. It reads APPROVED and ignores everything else, so a proposed or rejected revision cannot reach it however the rest of the system is written. Two design choices worth recording: (1) issuing an invoice while a revision is pending is refused for the WORKER's benefit as much as the resident's, because a resident surprised by an extra line disputes the whole invoice rather than the one line; (2) the statement uses UTC months, because the platform is not in one timezone and a statement that shifts an hour at a month edge cannot be reconciled against the ledger.",
+      "verification_note": "evidence: functions suite 1669/1669, rules 148 (CI-pinned), battery 120/121 (only the JDK lint). Probes: (a) billableLines accepts PROPOSED -> 'a proposed revision does not change what is owed' fails; (b) self-approval allowed -> 'only the resident may approve' fails; (c) pending-revision check removed -> 'cannot be issued while a change is pending' fails. The rules test cannot run here (no emulator) and is CI-only."
+    },
+    {
+      "id": "REM-118",
+      "phase": 12,
+      "title": "A job's status could change on one phone and nowhere else; and the worker who did the work could never be paid for it",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-111"
+      ],
+      "description": "Two defects that only make sense together. (1) `transitionJobStatus` -- the secured boundary every progress move in the app goes through -- wrote the new status to Room and returned. It never called `syncJobToFirestore`. So a status change was real on the device that made it and invisible everywhere else: the other party never saw it, `onJobChanged` never recorded it in the immutable history, the dispatcher kept matching the old status, and a reinstall showed the previous state. The method's own tests passed, because a test that reads Room after writing Room is asking the same database twice. (2) Once mirrored, the transition could not reach the server: firestore.rules Case 2 and Case 3 gated IN_PROGRESS and COMPLETED on `request.auth.uid == resource.data.assignedProviderId`, and `assignedProviderId` holds a CATALOGUE id such as \"prov_1\" -- seed data with no `users/{id}` document behind it -- while `request.auth.uid` is a Firebase uid. Different namespaces, so the comparison was false for every caller who ever tried it. No worker could ever mark work started or finished, and a worker who cannot mark COMPLETED cannot be paid, because the release path requires a finished job. Neither failure produced an error anyone could report: the first looked like a successful tap, the second looked like a permission they did not have.",
+      "goal": "One authority for job transitions, enforced where the write happens, with the client and the server agreeing edge by edge.",
+      "scope": "`functions/src/jobTransitions.ts` (the state machine, its actor table, `decideTransition`, and `graphVerdict` for callers that have no actor); `functions/src/index.ts` (`onJobChanged` records a graph violation); `firestore.rules` Cases 2 and 3; `SkillsExchangeRepository.transitionJobStatus` mirrors and reverts; `SkillsExchangeRepository.isJobTransitionAuthorized` gains the worker branch; `WORKER_PROGRESS_STATES`; two guards; six pure tests and one emulator test.",
+      "files_likely_affected": [
+        "functions/src/jobTransitions.ts",
+        "functions/src/index.ts",
+        "functions/test/jobTransitions.test.mjs",
+        "firestore.rules",
+        "rules-test/firestore.rules.test.mjs",
+        "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt",
+        "scripts/check_job_transition_parity.mjs",
+        "scripts/check_rules_worker_identity.mjs",
+        ".github/workflows/ci.yml"
+      ],
+      "acceptance_criteria": [
+        "The server's transition graph is identical to the Kotlin one, edge by edge, in both directions.",
+        "Every Firestore status spelling normalises to exactly one local status, and every local status has one.",
+        "The client's WORKER_PROGRESS_STATES equals the states the server lets a worker move from.",
+        "A local transition that the server refuses is rolled back, not left as a status only that phone holds.",
+        "A rule that gates on a catalogue id where only a uid can match is refused by a guard.",
+        "The assigned worker can move ACCEPTED_FUNDED to IN_PROGRESS and IN_PROGRESS to COMPLETED."
+      ],
+      "implementation": "The graph was written on the server first and then checked against Kotlin rather than restated from it, because a restatement is a second opinion, not a test. `check_job_transition_parity.mjs` parses both sides and compares edges in both directions, so an edge added on either side fails. `transitionJobStatus` now mirrors after writing and reverts the local row when the mirror is refused: a local status the server does not share is worse than no change, because it makes the app disagree with every other reader and the disagreement is invisible. Cases 2 and 3 compare against `assignedProviderUid`, the canonical field added by REM-111 for the escrow payee, with the catalogue field kept only as a legacy fallback OR'd beside it. `check_rules_worker_identity.mjs` encodes the distinction that made this hard to see: a catalogue field OR'd with its own actor's uid field is a legitimate legacy path (it can only GRANT), while a catalogue field as a sole gate can only DENY -- and a rule that denies everyone looks exactly like a rule that works.",
+      "verification": "functions 1693/1693 (jobTransitions 24, of which 6 are new); rules 149 declared (CI-only); battery 123/124, the one failure being check_lint_report, which needs a JDK; guards 124.",
+      "evidence_required": "Adding a client-only edge, deleting a server reverse-map entry, dropping a status from WORKER_PROGRESS_STATES, restoring the catalogue-id comparison, and adding a rewind edge must each fail a check.",
+      "source_finding": "Task 5 (server-side job transition authority) and Task 15 (dispute transitions) of the master audit",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "The two defects are one story because fixing either alone is not observable. Mirroring without the rules fix means the worker's own two edges are denied by the server, which the revert then reports as a failure -- honest, but it would have looked like a regression caused by the mirror. Fixing the rules without the mirror changes nothing, because no client write reaches them.",
+      "verification_note": "evidence: functions suite 1693/1693, rules 149 (CI-pinned), battery 123/124 (only the JDK lint), guards 124. Probes, each run against a hand-reverted tree: (a) add COMPLETED>IN_PROGRESS to the Kotlin machine -> check_job_transition_parity fails; (b) delete the REQUESTED reverse-map entry -> the guard names the status and fails; (c) drop IN_PROGRESS from WORKER_PROGRESS_STATES -> the guard reports the set difference against the server's worker edges; (d) restore `request.auth.uid == resource.data.assignedProviderId` in Case 2 -> check_rules_worker_identity fails, naming the branch; (e) add a rewind edge to the graph -> two pure tests fail, including the exhaustive pairwise one. The rules emulator test cannot run here (no Java) and is CI-only."
+    },
+    {
+      "id": "REM-119",
+      "phase": 12,
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-027"
+      ],
+      "title": "An appeal that succeeded handed the dispute back to the administrator it had just overruled",
+      "description": "`decide` requires the decider to be `assignedAdministrator` and requires that an administrator be assigned. `decideAppealOutcome(... 'OVERTURNED')` reopened the investigation, cleared `decision` -- and left `assignedAdministrator` pointing at the very administrator the appeal had overruled. So that person was immediately eligible to decide the same dispute again, and the natural thing to do is reach the opposite verdict. The appeal was a formality: the record of it changed, the outcome did not have to. Demonstrated by driving the real functions: decide RELEASE_TO_PROVIDER, appeal, overturn, then the overruled administrator decides REFUND_FULL -- accepted. Fixed in two independent layers, because either alone is bypassable: the overturn records the overruled administrator in `recusedAdministrators` and CLEARS the assignment, and `decide` refuses anyone on the recusal list. Clearing alone would leave an operator free to reassign the same person; recusing alone would leave the stale assignment satisfying the check on the way to the refusal.",
+      "goal": "A successful appeal removes the overruled administrator from the case, permanently.",
+      "scope": "`disputeWorkflow.decide` (recusal refusal), `decideAppealOutcome` (recusal trail, assignment cleared), 5 new tests.",
+      "files_likely_affected": [
+        "functions/src/disputeWorkflow.ts",
+        "functions/test/disputeWorkflow.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "An overturn records the overruled administrator in the recusal list.",
+        "An overturn clears the assignment so the next decision fails without a deliberate reassignment.",
+        "The overruled administrator is refused even after being reassigned.",
+        "A different administrator can decide the reopened dispute.",
+        "An UPHELD appeal recuses nobody and keeps the original decision."
+      ],
+      "implementation": "`recusedAdministrators` added to the record as a trail rather than a boolean, so the dispute says who was excluded and why. The assignment is cleared separately from the recusal because they defend different things: clearing stops an accidental inheritance, the recusal stops a deliberate reassignment.",
+      "verification": "functions 1715/1715; disputeWorkflow 36 tests, 5 new.",
+      "evidence_required": "Removing the recusal refusal, and separately the clearing, must each fail a test.",
+      "source_finding": "Task 15 of the master audit: dispute transitions",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "verification_note": "evidence: functions suite 1715/1715; disputeWorkflow 36 passing, 5 new. Probes, each against a hand-reverted tree: (a) the recusal refusal replaced with a constant undefined -> 'the overruled administrator cannot decide the dispute again, even if reassigned' fails; (b) the assignment-clearing line removed -> 'an overturned decision clears the assignment' fails. The two are independent: either probe leaves the other green."
+    },
+    {
+      "id": "REM-120",
+      "phase": 12,
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-027"
+      ],
+      "title": "The tested dispute core governed opening a dispute and nothing else; a closed one could be re-resolved",
+      "description": "`disputeWorkflow.ts` models evidence, response windows, assignment, decision, appeal and recusal, and 31 tests covered it. `resolveDispute` -- the callable an administrator's screen actually calls -- used none of it. It validated that `resolution` was one of three strings, then wrote `disputes/{id}` directly. It never asked whether the dispute was still open, so an administrator could be talked into 'reviewing' a closed case and changing the outcome, and because the write overwrites `resolutionType`/`resolvedAt`, the record showed only the last word. It required no evidence for a decision against a party, no stated reason, and it ignored the recusal list an appeal writes. Fixed by a resolution policy -- a pure function, so it is testable without a database -- that the callable must pass, and whose decision (not the request) supplies every field written.",
+      "goal": "One resolution policy, applied to the live document, with the callable writing what the policy permitted.",
+      "scope": "New `functions/src/disputeResolution.ts`; `resolveDispute` wired to it; audit rows read the decision; guard; client contract; 17 tests.",
+      "files_likely_affected": [
+        "functions/src/disputeResolution.ts",
+        "functions/src/index.ts",
+        "functions/test/disputeResolution.test.mjs",
+        "scripts/check_dispute_resolution_policy.mjs",
+        "app/src/main/java/com/example/data/remote/CallableContracts.kt"
+      ],
+      "acceptance_criteria": [
+        "A closed dispute cannot be resolved again.",
+        "An escalated dispute is resolved through its appeal, not directly.",
+        "An unrecognised status fails closed rather than becoming resolvable.",
+        "A money outcome must state a positive amount; a non-money outcome must state zero.",
+        "An adverse decision needs evidence and a stated reason; a NO_ACTION dismissal needs neither.",
+        "An administrator whose decision was overturned cannot decide the live dispute again."
+      ],
+      "implementation": "The evidence and notes requirements apply to ADVERSE outcomes only, and that exception is load-bearing: an open dispute blocks settlement of the job, so requiring evidence to dismiss a baseless claim would freeze a worker's pay for ever. NO_ACTION changes nothing and can itself be appealed, so it needs no justification beyond being recorded. Two existing tests (E4, S3h) suspended a worker on a dispute with no evidence on file; their fixtures were made realistic rather than the rule weakened, because a test that can only pass on a policy allowing an administrator to remove a worker's income with nothing on record is testing the wrong thing.",
+      "verification": "functions 1715/1715; disputeResolution 17 tests; guard with 5 selftests.",
+      "evidence_required": "Removing the closed-state guard, the amount pairing, or the recusal read must each fail a test.",
+      "source_finding": "Task 15 of the master audit: dispute transitions",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "verification_note": "evidence: functions suite 1715/1715; disputeResolution 17 passing. Probes: (a) the ALREADY_CLOSED branch disabled -> 'an already-closed dispute cannot be re-resolved' fails; (b) the money/amount pairing disabled -> two tests fail, including the one asserting no refusal names a party; (c) the recusal read disabled -> 'an administrator whose decision was overturned cannot decide the live dispute again' fails; (d) `resolveDispute` reverted to an inline allowlist -> check_dispute_resolution_policy fails, naming the missing policy call."
+    },
+    {
+      "id": "REM-121",
+      "phase": 12,
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-120"
+      ],
+      "title": "There was no appeal callable at all, so an appeal existed only in a module nothing could reach",
+      "description": "`disputeWorkflow` had modelled appeals since it was written: only a party may appeal, only a decided dispute, only inside a seven-day window, and never reviewed by the original decider. No callable exposed any of it. A party who disagreed with a resolution had no route to say so, and the `ESCALATED` status `resolveDispute` accepts could only be reached by an administrator escalating a dispute against themselves. `appealDispute` now implements both halves -- a party raises, an administrator decides -- with three properties that keep it from being theatre: the original decider cannot review their own decision, an overturn recuses them and CLEARS the resolution fields (a stale `REFUND_FULL` on a reopened dispute is a ruling that no longer stands still able to move money through the settlement gate), and an overturn moves no money by itself.",
+      "goal": "A party can appeal a resolution, and the appeal can change the outcome.",
+      "scope": "`appealDispute` callable; `disputeResolution.appealAvailability`; client contract and service method; emulator registration; rate limit; audit rows; capability and audit-guard pins.",
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "functions/src/disputeResolution.ts",
+        "functions/test/disputeResolution.test.mjs",
+        "app/src/main/java/com/example/data/remote/CallableContracts.kt",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt"
+      ],
+      "acceptance_criteria": [
+        "Only a party may raise an appeal; a stranger is refused before the disputed state is consulted.",
+        "An appeal is available only on a closed dispute, inside the window.",
+        "The original decider cannot decide the appeal.",
+        "An overturn clears the resolution fields and recuses the original decider.",
+        "Every path writes an admin_audit row that fails the call if it cannot be written."
+      ],
+      "implementation": "One callable with an `action` rather than two, because both halves are the appeal and splitting them would let one ship without the other. The `raise` action is party-authenticated and deliberately NOT capability-gated: a resident appealing a resolution must not need an operator capability.",
+      "verification": "functions 1715/1715; audit 24/24 with the pin moved 12 -> 15; capability 25 callables on 14 of 25.",
+      "evidence_required": "The counts the guards pin (audited call sites, capability call sites, handler registry) must each move by exactly one registration, and no call site may sit inside a swallowing try.",
+      "source_finding": "Task 15 of the master audit: dispute transitions",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "verification_note": "evidence: functions suite 1715/1715 (24 in adminAuditFailSafe, of which the pin moved 12 -> 15 and all three new sites returned null from `enclosingTry`). check_handler_registration finds 58 registry entries; check_capability_enforcement reports 25 gated callables across 14 of 25 capabilities; check_admin_audit_written reports 28 admin-gated. The emulator suites are CI-only."
     }
   ],
   "current_story": "MSG-001",

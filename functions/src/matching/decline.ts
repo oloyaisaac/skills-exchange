@@ -11,6 +11,8 @@
  * "why was I refused" has one answer per situation whichever button was pressed.
  */
 
+import { CLOSED_STATUSES, OPEN_TO_WORKERS } from "./jobStatusVocabulary.js";
+
 import type { AttemptRecord, DispatchState } from "./dispatch.js";
 
 /** Why a decline was refused. */
@@ -71,8 +73,10 @@ export type DeclineDecision =
     }
   | { kind: "REFUSED"; reason: DeclineRefusal; detail: string };
 
-const DECLINABLE_STATUSES = new Set(["POSTED", "QUOTING"]);
-const CANCELLED_STATUSES = new Set(["CANCELLED", "CANCELED"]);
+// REM-109: imported, not repeated. A worker declining a real dispatch was refused for the same reason
+// an acceptance was -- the set named the local spelling and the app writes the Firestore one.
+const DECLINABLE_STATUSES = OPEN_TO_WORKERS;
+const CANCELLED_STATUSES = CLOSED_STATUSES;
 
 /** Attempts that can still take a decline: an expired group is "gone", not "declinable". */
 function activeAttemptOf(state: DispatchState): AttemptRecord | undefined {

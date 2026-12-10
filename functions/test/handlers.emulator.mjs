@@ -54,6 +54,7 @@ const {
   getRefundStatus,
   readRefundStatus,
   resolveDispute,
+  appealDispute,
   fileDispute,
   proposeJobAgreement,
   acceptJobAgreement,
@@ -71,6 +72,9 @@ const {
   withdrawConsent,
   blockUser,
   unblockUser,
+  requestDataCorrection,
+  decideDataCorrection,
+  withdrawDataCorrection,
   exportMyData,
   revokeMyTokens,
   getReportsQueue,
@@ -126,6 +130,7 @@ const callable = {
   refundStatus: ft.wrap(getRefundStatus),
   readRefundStatus: ft.wrap(readRefundStatus),
   dispute: ft.wrap(resolveDispute),
+  appealDispute: ft.wrap(appealDispute),
   fileDispute: ft.wrap(fileDispute),
   proposeJobAgreement: ft.wrap(proposeJobAgreement),
   acceptJobAgreement: ft.wrap(acceptJobAgreement),
@@ -139,6 +144,9 @@ const callable = {
   withdrawConsent: ft.wrap(withdrawConsent),
   blockUser: ft.wrap(blockUser),
   unblockUser: ft.wrap(unblockUser),
+  requestDataCorrection: ft.wrap(requestDataCorrection),
+  decideDataCorrection: ft.wrap(decideDataCorrection),
+  withdrawDataCorrection: ft.wrap(withdrawDataCorrection),
   exportMyData: ft.wrap(exportMyData),
   revokeMyTokens: ft.wrap(revokeMyTokens),
   reportsQueue: ft.wrap(getReportsQueue),
@@ -3724,4 +3732,111 @@ test("blocking refuses the shapes a safety record must not accept", async () => 
     (error) => error.code === "unauthenticated",
     "an anonymous caller blocked someone"
   );
+});
+
+// INT-012: the right to rectification, end to end through the real callables.
+test("a person can ask for a correction, an admin can apply it, and neither can cheat the other", async () => {
+  await reset();
+  const subjectUid = "correction_subject";
+  await admin.firestore().collection("users").doc(subjectUid).set({
+    uid: subjectUid,
+    role: "PROVIDER",
+    fullName: "Jhon Ssemakula", // misspelt
+    phoneNumber: "+256700000001",
+  });
+
+  // The subject asks. Note what is NOT sent: the current value. The callable reads it from the record,
+  // so a request cannot be made against a value the client invented.
+  const filed = await callable.requestDataCorrection(
+    { field: "fullName", requestedValue: "John Ssemakula", explanation: "my name was misspelt at signup" },
+    { auth: { uid: subjectUid } }
+  );
+  assert.equal(filed.status, "OPEN");
+  assert.ok(filed.dueAt > Date.now(), "the DSAR deadline must be in the future");
+
+  const stored = await admin.firestore().collection("data_correction_requests").doc(filed.requestId).get();
+  assert.equal(stored.data().currentValue, "Jhon Ssemakula", "the request must record what the record said");
+
+  // The subject cannot decide their own request. This is the whole reason it is a request.
+  await assert.rejects(
+    () => callable.decideDataCorrection(
+      { requestId: filed.requestId, outcome: "APPROVED" },
+      { auth: { uid: subjectUid, token: { admin: true } } }
+    ),
+    (error) => String(error.message).includes("cannot decide it"),
+    "the requester approved their own correction"
+  );
+
+  // An admin cannot approve from the client either -- but through the callable they can, and it applies.
+  const decided = await callable.decideDataCorrection(
+    { requestId: filed.requestId, outcome: "APPROVED", rationale: "checked against the KYC document" },
+    ADMIN
+  );
+  assert.equal(decided.status, "APPROVED");
+  const after = await admin.firestore().collection("users").doc(subjectUid).get();
+  assert.equal(after.data().fullName, "John Ssemakula", "the correction was not applied");
+  // The original is still in the request, so "why is this different" has an answer later.
+  const decidedDoc = await admin.firestore().collection("data_correction_requests").doc(filed.requestId).get();
+  assert.equal(decidedDoc.data().currentValue, "Jhon Ssemakula");
+  assert.equal(decidedDoc.data().status, "APPROVED");
+
+  // And it cannot be decided twice.
+  await assert.rejects(
+    () => callable.decideDataCorrection({ requestId: filed.requestId, outcome: "REJECTED", rationale: "x" }, ADMIN),
+    (error) => String(error.message).includes("already approved"),
+    "an approved correction was decided again"
+  );
+});
+
+test("a correction request refuses what cannot be corrected, and a rejection must say why", async () => {
+  await reset();
+  const subjectUid = "correction_refusals";
+  await admin.firestore().collection("users").doc(subjectUid).set({
+    uid: subjectUid, role: "PROVIDER", fullName: "A Person", phoneNumber: "+256700000001",
+  });
+
+  // A field that decides money or identity is not correctable by request.
+  await assert.rejects(
+    () => callable.requestDataCorrection(
+      { field: "kycStatus", requestedValue: "APPROVED", explanation: "please" },
+      { auth: { uid: subjectUid } }
+    ),
+    (error) => String(error.message).includes("verification is re-run"),
+    "a KYC status was correctable by request"
+  );
+  // Nor is a "correction" to what is already there.
+  await assert.rejects(
+    () => callable.requestDataCorrection(
+      { field: "fullName", requestedValue: "A Person", explanation: "no change" },
+      { auth: { uid: subjectUid } }
+    ),
+    (error) => String(error.message).includes("already stored"),
+    "a no-op correction was accepted"
+  );
+
+  const filed = await callable.requestDataCorrection(
+    { field: "fullName", requestedValue: "B Person", explanation: "typo" },
+    { auth: { uid: subjectUid } }
+  );
+  // A rejection without a reason leaves a statutory right closed with no explanation.
+  await assert.rejects(
+    () => callable.decideDataCorrection({ requestId: filed.requestId, outcome: "REJECTED" }, ADMIN),
+    (error) => String(error.message).includes("must carry a reason"),
+    "a rejection was accepted with no reason"
+  );
+
+  // The subject can withdraw their own request, and only their own.
+  const otherUid = "correction_other";
+  await admin.firestore().collection("users").doc(otherUid).set({ uid: otherUid, role: "PROVIDER" });
+  await assert.rejects(
+    () => callable.withdrawDataCorrection({ requestId: filed.requestId }, { auth: { uid: otherUid } }),
+    (error) => error.code === "permission-denied",
+    "a stranger withdrew someone else's request"
+  );
+  const withdrawn = await callable.withdrawDataCorrection({ requestId: filed.requestId }, { auth: { uid: subjectUid } });
+  assert.equal(withdrawn.status, "WITHDRAWN");
+  // Withdrawn is recorded, not deleted: a request that was made and dropped is part of the trail.
+  const doc1 = await admin.firestore().collection("data_correction_requests").doc(filed.requestId).get();
+  assert.equal(doc1.exists, true);
+  assert.equal(doc1.data().status, "WITHDRAWN");
 });
