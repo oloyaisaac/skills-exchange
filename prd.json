@@ -9894,6 +9894,106 @@
       "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
       "notes": "The first version of the regression test was VACUOUS and the probe caught it: it stamped 1000 bps, which is the legacy constant itself, so re-deriving from the constant produced the same fee and the test passed against the broken implementation. It now stamps 1500 bps so the two paths cannot agree. Two vacuous tests have now been found by probing (this one and REM-098's merge test); both were written to look like the regression test for the bug they could not see. A test that passes against the implementation it claims to defend against is worse than no test, because it removes the reason to look.",
       "verification_note": "evidence: 8 new tests in functions/test/pricing.test.mjs, suite 1548 = 1406 pure-core + 142 callable, 0 fail. Probe: quoteUnderStampedPolicy replaced with `return computeQuote(...)` (the pre-REM-099 behaviour) fails exactly 3 tests -- the divergence test, the stamped-rate-wins test, and the stamp-without-rate test -- while every unstamped test still passes, which is what shows the change is backward compatible. Guards: check_suite_counts 1548/142, check_trust_matrix_wiring OK. computeStampedQuote has NO caller yet: no job created today carries a stamp, so the stamp path is tested but not taken, and the matrix says so. The half that is live is the bug fix: a quoted job is no longer re-priced by a later rate change."
+    },
+    {
+      "id": "REM-101",
+      "phase": 20,
+      "title": "A finished KYC submission was reported BROKEN at P0 because two code comments were stale",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-100"
+      ],
+      "description": "docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md called identity verification submission 'BROKEN -- no client writes it', and docs/SKILLS_EXCHANGE_REMAINING_WORK.md carried it as GAP-002 at priority P0. Both cited `uploadKycDocument` being 'defined and never called', and the status row quoted two comments in functions/src/index.ts as corroboration. Every part was wrong. uploadKycDocument IS uncalled -- because its own docstring marks it SUPERSEDED: it writes users/{uid}/kyc/ while the worker_kyc creation rule checks the users/{uid}/guarantors/ prefix. The real chain existed the whole time: uploadKycVerificationPhoto -> FirebaseService.submitWorkerKycApplication (which CREATES worker_kyc/{uid} with kycStatus SUBMITTED, photo paths and a timestamp) <- SkillsExchangeViewModel.submitKycDocuments <- MainScreen.kt:1213. And the two backend comments cited as evidence were themselves stale. So the failure chain is worth naming: a stale comment in production code became evidence in an audit became a P0 in a roadmap, and nobody followed the call sites.",
+      "goal": "The documents describe what the code does, the stale comments are corrected at their source, and a guard refuses the evidence pattern that produced the false finding",
+      "scope": {
+        "include": [
+          "docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md",
+          "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+          "functions/src/index.ts",
+          "scripts/check_stale_doc_claims.mjs",
+          ".github/workflows/ci.yml",
+          "docs/qa/TEST_STRATEGY.md",
+          "audit/REVIEW_INDEX.md",
+          "TASKS.md",
+          "docs/TRUST_SAFETY_GAP_MATRIX.md"
+        ],
+        "exclude": [
+          "proving the KYC flow against a real Firebase project -- needs a service account and an emulator run"
+        ]
+      },
+      "files_likely_affected": [
+        "docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md",
+        "functions/src/index.ts",
+        "scripts/check_stale_doc_claims.mjs"
+      ],
+      "acceptance_criteria": [
+        "the status row states IMPLEMENTED with the actual chain and line references",
+        "GAP-002 and GAP-003 are closed with evidence, not relabelled",
+        "both stale backend comments are corrected in index.ts and marked STALE-CLAIM (REM-101)",
+        "a guard refuses a BROKEN row whose named evidence is a client method that is called or superseded",
+        "the guard ignores CLOSED/FIXED rows quoting BROKEN as history, and backend-file evidence",
+        "the guard counts real call sites only -- comment mentions are stripped before counting"
+      ],
+      "implementation": [
+        "functions/src/index.ts: two STALE-CLAIM comments corrected (the gurantor-queue KYC note and the guarantor-mirror note)",
+        "scripts/check_stale_doc_claims.mjs: new guard, with stripKotlinComments, callSites, isSuperseded, brokenRowsWithMethodEvidence; registered in the Documentation checks job",
+        "docs: status row, GAP-002/GAP-003 closed, guard counts re-derived to 116"
+      ],
+      "verification": "the guard's selftest plus a manual probe restoring the exact original stale row",
+      "evidence_required": "Restoring the original row must fail with the superseded-method reason; the live documents must pass",
+      "source_finding": "the user asked for documented-but-unimplemented items to be implemented; reading the GAP-002 chain showed the document, not the code, was wrong",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "Three bugs in the guard itself, all found by probing rather than by reading it: (1) the row parser expected `name(` with the paren INSIDE the backticks while every document writes `name` ( -- so it found nothing and the guard passed on the exact row it was written to catch; (2) callSites counted comment mentions, so uploadKycDocument appeared to have 4 callers when all four were comments about it; (3) the first glob was check_*/report_* only and produced 115 where two existing guards said 116, so the guard created the very disagreement it exists to prevent. Each is recorded in the file next to the code it changed. Also worth recording: this story added no feature. The feature already worked. The work was establishing that, correcting the record at its source, and making the false finding impossible to repeat.",
+      "verification_note": "evidence: scripts/check_stale_doc_claims.mjs --selftest OK and the live run OK. Probe: the exact original row ('**BROKEN — no client writes it** | `uploadKycDocument` (`FirebaseService.kt:1458`) is **defined and never called**') restored into the status document fails with 'uploadKycDocument is marked SUPERSEDED in its own docstring -- an uncalled replacement is not evidence of a missing feature', exit 1; restoring the corrected row passes. Measured: uploadKycDocument has 0 call sites after stripping comments and isSuperseded true; submitWorkerKycApplication has 2 real call sites. Battery 114/115 (check_lint_report only, no JDK). check_doc_guard_count, check_onboarding_docs and check_audit_numbers all agree on 116 guards. Not proven: the KYC flow against a real Firebase project, which needs a service account."
+    },
+    {
+      "id": "REM-100",
+      "phase": 20,
+      "title": "The matrix quoted a guard count that had already drifted twice",
+      "priority": "MEDIUM",
+      "status": "DONE",
+      "depends_on": [
+        "REM-099"
+      ],
+      "description": "docs/TRUST_SAFETY_GAP_MATRIX.md opened with '111 of 112 guards green' and repeated '111 of 112 checks' in section 4. The battery was 113: it had been 112 before check_capability_enforcement.mjs was added and nobody updated the sentence that exists precisely to be quotable as evidence. Its coverage figures in the same paragraph were stale by the same amount. The defect is structural -- the count is DERIVED from a glob while the document is hand-written, so any derived number written by hand drifts the moment the tree changes, and this one had drifted twice with nothing to notice.",
+      "goal": "A document that quotes how many guards pass quotes the number that do, and the check that enforces it measures the glob rather than trusting a constant",
+      "scope": {
+        "include": [
+          "scripts/check_doc_guard_count.mjs",
+          ".github/workflows/ci.yml",
+          "docs/TRUST_SAFETY_GAP_MATRIX.md",
+          "docs/qa/TEST_STRATEGY.md",
+          "audit/REVIEW_INDEX.md",
+          "TASKS.md"
+        ],
+        "exclude": [
+          "changing the battery itself"
+        ]
+      },
+      "files_likely_affected": [
+        "scripts/check_doc_guard_count.mjs",
+        "docs/TRUST_SAFETY_GAP_MATRIX.md"
+      ],
+      "acceptance_criteria": [
+        "the guard measures scripts/*.mjs itself rather than holding a constant",
+        "every N of M claim in the matrix must equal the measured figure",
+        "the document must name the guard it excludes and why, so the claim is checkable",
+        "the selftest re-checks the LIVE document, so the guard cannot pass on a fixture nobody ships",
+        "the guard is registered in the Documentation checks job"
+      ],
+      "implementation": [
+        "scripts/check_doc_guard_count.mjs: new guard, countGuards/check/selftest, registered in ci.yml",
+        "docs: matrix figures corrected, and the coverage figures in the same paragraph"
+      ],
+      "verification": "the guard's own selftest plus a probe that sets the document back to 111 of 112",
+      "evidence_required": "The probe must fail with the exact figure the tree implies, and exit 1",
+      "source_finding": "the user asked for documented-but-unimplemented items to be found; auditing the matrix's own evidence line showed it was the first false claim in the document",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "The guard had to be corrected once during its own story: its first glob was check_*/report_* only and produced 115, while check_onboarding_docs and check_audit_numbers both derive 116 from every scripts/*.mjs. Three documents then disagreed about the same number -- the exact class of defect this guard exists to prevent, produced by the guard itself. It now uses the established definition rather than inventing a narrower one that happened to look tidier.",
+      "verification_note": "evidence: probe sets the matrix back to '111 of 112' and the guard fails with 'the tree holds 113 guards ... so the figure is 112 of 113' and exit 1; restoring the correct line passes, and the selftest re-checks the live document. check_onboarding_docs, check_audit_numbers and check_doc_guard_count now all agree on 116 guards (93 with --selftest). Battery 114/115 at the time of commit, check_lint_report only."
     }
   ],
   "current_story": "MSG-001",

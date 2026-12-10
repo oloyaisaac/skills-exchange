@@ -33,9 +33,14 @@ const EXCLUDED_GUARD = "check_lint_report.mjs";
 let root = repoRoot;
 
 /**
- * The battery, as `scripts/run_guards.sh` (and the ad-hoc loop used in this session) counts it:
- * every `scripts/check_*.mjs` and `scripts/report_*.mjs`, excluding selftests, which carry their own
- * `--selftest` flag and are run separately.
+ * The guard count, as `check_onboarding_docs.mjs` and `check_audit_numbers.mjs` derive it: EVERY
+ * `scripts/*.mjs`. Not just `check_*`/`report_*`.
+ *
+ * The first version of this guard globbed `check_*.mjs` and `report_*.mjs` and got 115, while the two
+ * guards that already existed said 116. Three documents then disagreed with each other about the same
+ * number -- the exact class of defect this guard exists to prevent, produced by the guard itself.
+ * When a count is already derived in two places, a third reader must use their definition, not invent
+ * a narrower one that happens to look tidier.
  */
 export function countGuards(dir) {
   let names;
@@ -44,12 +49,7 @@ export function countGuards(dir) {
   } catch {
     return null;
   }
-  return names.filter(
-    (name) =>
-      /^(check|report)_.*\.mjs$/.test(name) &&
-      !name.includes("selftest") &&
-      name !== "check_doc_guard_count.mjs",
-  ).length;
+  return names.filter((name) => name.endsWith(".mjs")).length;
 }
 
 export function check(dir) {

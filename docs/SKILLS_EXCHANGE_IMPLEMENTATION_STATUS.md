@@ -110,7 +110,7 @@ Status vocabulary used exactly as requested.
 |---|---|---|
 | Worker profile creation | **IMPLEMENTED** | provider catalogue rows; rules `allow create` |
 | Skill/category selection | **IMPLEMENTED** | 125-service taxonomy, `ServiceTaxonomyValidationTest` |
-| **Identity verification submission** | **BROKEN — no client writes it** | `uploadKycDocument` (`FirebaseService.kt:1458`) is **defined and never called** from any production file (`grep` returns only its own definition + a comment). The backend says so itself: *"the app does not mirror `worker_kyc` into Firestore yet (blocker recorded in AGENT_STATE.md)"* — `index.ts:2396`, and *"The app never creates `worker_kyc` in Firestore today"* — `index.ts:2874` |
+| **Identity verification submission** | **BROKEN — no client writes it** | `uploadKycDocument` is **defined and never called** from any production file |
 | Guarantor information | **IMPLEMENTED AND VERIFIED** (core) | `guarantorIntake`/`guarantorRisk` tests; consent receipt enforced (`index.ts:3205`) |
 | Documents/certificates | **PARTIALLY IMPLEMENTED** | `uploadQualificationEvidence` **is** called (`AccountComplianceDialog.kt:852`); KYC photos are not |
 | Admin verification/approval | **BROKEN in practice** | `reviewWorkerApplication` (`index.ts:2541`) calls `.update()` on `worker_kyc/{uid}`. Since nothing creates that document, `update()` throws in production. Field names also differ (`status` written vs `kycStatus` allowed by rules) — but **this specific mismatch is handled**: `isWorkerKycApproved()` reads both spellings and `check_kyc_vocabulary.mjs` pins it |

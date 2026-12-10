@@ -4061,8 +4061,17 @@ export const recordReconciliationEvidenceFingerprint = functions.runWith(callabl
  *  - every row now also carries the guarantor review state (`guarantorStatus`,
  *    `guarantorSubmittedAt`, `guarantorCount`, `ninVerificationStatus`,
  *    `guarantorsAwaitingReview`) and `kycOnFile`, so a worker whose guarantor submission
- *    is waiting is visible to an administrator even though the app does not mirror
- *    `worker_kyc` into Firestore yet (blocker recorded in AGENT_STATE.md).
+ *    is waiting is visible to an administrator.
+ *
+ *    STALE-CLAIM (REM-101): this said "even though the app does not mirror `worker_kyc` into
+ *    Firestore yet (blocker recorded in AGENT_STATE.md)". That is no longer true and had not been
+ *    for some time: `FirebaseService.submitWorkerKycApplication` creates
+ *    `worker_kyc/{uid}` with `kycStatus: "SUBMITTED"`, the worker's photo paths and a submission
+ *    timestamp; it is called from `SkillsExchangeViewModel.submitKycDocuments`, which `MainScreen`
+ *    invokes from the document-submission screen. Two audit documents cited this comment as their
+ *    evidence that identity verification submission was BROKEN at P0 — a stale comment in the
+ *    backend is how a finished feature keeps being reported as missing, so it is corrected here
+ *    rather than left to mislead the next reader.
  *  - only Storage *paths* are ever emitted, never URLs.
  */
 
@@ -4986,9 +4995,15 @@ export const reviewGuarantorSubmission = functions.runWith(callable()).https.onC
     if (fingerprinted > 0) await fingerprintBatch.commit();
   }
 
-  // 3. Keep the KYC row's guarantor mirror honest — but only when that row exists. The app
-  //    never creates `worker_kyc` in Firestore today (documented blocker); creating it from
-  //    here would hide that gap instead of fixing it.
+  // 3. Keep the KYC row's guarantor mirror honest — but only when that row exists.
+  //
+  //    STALE-CLAIM (REM-101): this said "the app never creates `worker_kyc` in Firestore today
+  //    (documented blocker); creating it from here would hide that gap instead of fixing it". The
+  //    app DOES create it — `submitWorkerKycApplication` on submission — so the premise was false
+  //    and the reasoning with it. The guard itself is still right for a different reason: a
+  //    guarantor decision can arrive for a worker who has not submitted KYC yet, and updating a
+  //    document that does not exist is the GAP-003 defect in reverse. Existence is the question,
+  //    not provenance.
   const kycRef = db.collection("worker_kyc").doc(command.workerId);
   if ((await kycRef.get()).exists) {
     await kycRef.update({
