@@ -692,6 +692,11 @@ jobs:
       - run: node scripts/check_capability_enforcement.mjs
       # AUDIT-R25: the exact pass counts pinned by the emulator jobs must match the tests present.
       - run: node scripts/check_suite_counts.mjs
+      # A document that quotes how many guards pass must quote the number that do. The matrix said
+      # "111 of 112" twice while the battery was 113, because the count is DERIVED from a glob and the
+      # sentence is hand-written -- so it had drifted twice with nothing to notice.
+      - run: node scripts/check_doc_guard_count.mjs --selftest
+      - run: node scripts/check_doc_guard_count.mjs
       # AUDIT-R26: a bounded-guess secret must count its attempts inside a transaction.
       - run: node scripts/check_doorstep_pin_atomic.mjs --selftest
       - run: node scripts/check_doorstep_pin_atomic.mjs
