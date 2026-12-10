@@ -8356,12 +8356,22 @@ export const recordConsent = functions.runWith(callable()).https.onCall(async (d
   }
 
   // Server-written: clients may read their consent history but never forge or delete it.
+  //
+  // MERGE, not replace, and the difference is a correctness bug rather than tidiness. `buildConsentRecord`
+  // has no `revokedAt` field, so `{ merge: false }` REPLACED the whole document: a person who withdrew
+  // consent and later accepted again silently erased the record of the withdrawal. The document then read
+  // as a clean acceptance that had never been revoked, which is precisely the history an audit exists to
+  // preserve -- and `withdrawConsent` writes `revokedAt` with `merge: true` for exactly this reason, so the
+  // two handlers disagreed about whether that field can survive.
+  //
+  // Re-acceptance still records a NEW acceptance time and the grants, so the present state is accurate;
+  // what it no longer does is destroy the past. A withdrawn-then-reaccepted grant is now legible as both.
   await db
     .collection("users")
     .doc(context.auth.uid)
     .collection("consents")
     .doc(record.version)
-    .set(record, { merge: false });
+    .set(record, { merge: true });
 
   return { version: record.version, acceptedAt: record.acceptedAt, currentVersion: CONSENT_VERSION };
 });

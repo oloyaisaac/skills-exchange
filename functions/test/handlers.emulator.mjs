@@ -16,6 +16,9 @@ import assert from "node:assert/strict";
 import admin from "firebase-admin";
 import functionsTest from "firebase-functions-test";
 import { rateDocId } from "../lib/rateLimit.js";
+// The version the server requires. Imported rather than copied: a hardcoded date would pass today and
+// fail silently the next time the policy version is bumped.
+import { CONSENT_VERSION as CURRENT_CONSENT_VERSION } from "../lib/compliance.js";
 
 // `../lib/index.js` initialises the default admin app itself (as it does in Cloud Functions), so the
 // test must not initialise it first: doing so would raise app/duplicate-app.
@@ -49,6 +52,9 @@ const {
   completeAuditReconciliation,
   fileReport,
   reportIncident,
+  recordConsent,
+  withdrawConsent,
+  exportMyData,
   getReportsQueue,
   resolveReport,
   submitRating,
@@ -100,6 +106,9 @@ const callable = {
   // runs in production (auth context, Firestore reads and writes, the pure core) is what is tested.
   fileReport: ft.wrap(fileReport),
   reportIncident: ft.wrap(reportIncident),
+  recordConsent: ft.wrap(recordConsent),
+  withdrawConsent: ft.wrap(withdrawConsent),
+  exportMyData: ft.wrap(exportMyData),
   reportsQueue: ft.wrap(getReportsQueue),
   resolveReport: ft.wrap(resolveReport),
   submitRating: ft.wrap(submitRating),
@@ -2753,6 +2762,95 @@ test("GAP5: an eligible worker is activated and the audit names the worker", asy
   assert.equal(audit.size, 1);
   assert.equal(audit.docs[0].get("targetUid"), "worker_1");
   assert.equal((await db.collection("admin_audit_reconciliation").get()).size, 0, "a successful audit needs no marker");
+});
+
+test("re-accepting consent does not erase the record that it was once withdrawn", async () => {
+  await reset();
+  const CONSENT_VERSION = CURRENT_CONSENT_VERSION;
+  const grants = { terms: true, privacy: true, dataProcessing: true };
+  const uid = "consent_user";
+
+  await callable.recordConsent({ version: CONSENT_VERSION, grants }, { auth: { uid } });
+
+  // Withdraw. `withdrawConsent` demands a fresh auth, so the token carries `auth_time` = now.
+  const withdrawn = await callable.withdrawConsent(
+    { version: CONSENT_VERSION, reason: "changed my mind" },
+    { auth: { uid, token: { auth_time: Math.floor(Date.now() / 1000) } } }
+  );
+  assert.equal(withdrawn.alreadyWithdrawn, false);
+
+  // Accept again. The defect this pins: `recordConsent` used `{ merge: false }`, which REPLACED the
+  // document, so the withdrawal vanished and the history read as an acceptance that had never been
+  // revoked -- the one thing an audit trail exists to prevent.
+  await callable.recordConsent({ version: CONSENT_VERSION, grants }, { auth: { uid } });
+
+  const doc = (await db.collection("users").doc(uid).collection("consents").doc(CONSENT_VERSION).get()).data();
+  assert.equal(doc.acceptedAt !== undefined || doc.acceptedAt === 0, true, "the new acceptance is recorded");
+  assert.ok(doc.revokedAt, "the earlier withdrawal must survive a later acceptance");
+  assert.equal(doc.revokeReason, "changed my mind", "and its reason, so the history explains itself");
+});
+
+test("withdrawal needs a fresh sign-in and is idempotent", async () => {
+  await reset();
+  const CONSENT_VERSION = CURRENT_CONSENT_VERSION;
+  const grants = { terms: true, privacy: true, dataProcessing: true };
+  const uid = "consent_user_2";
+  await callable.recordConsent({ version: CONSENT_VERSION, grants }, { auth: { uid } });
+
+  // No `auth_time`: a long-lived token must not be enough to withdraw a privacy grant.
+  await assert.rejects(
+    callable.withdrawConsent({ version: CONSENT_VERSION }, { auth: { uid, token: {} } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      assert.equal(error.details && error.details.code, "REAUTH_REQUIRED");
+      return true;
+    }
+  );
+
+  const fresh = { auth: { uid, token: { auth_time: Math.floor(Date.now() / 1000) } } };
+  const first = await callable.withdrawConsent({ version: CONSENT_VERSION, reason: "no" }, fresh);
+  const second = await callable.withdrawConsent({ version: CONSENT_VERSION, reason: "no" }, fresh);
+  assert.equal(first.alreadyWithdrawn, false);
+  assert.equal(second.alreadyWithdrawn, true, "a repeat withdrawal is idempotent, not an error");
+  assert.equal(second.revokedAt, first.revokedAt, "and it does not move the recorded time");
+
+  // Withdrawing a version that was never accepted is not-found, not a silent success.
+  await assert.rejects(
+    callable.withdrawConsent({ version: "2020-01-01" }, fresh),
+    (error) => {
+      assert.equal(error.code, "not-found");
+      return true;
+    }
+  );
+});
+
+test("the data export carries its own deadline and redacts third-party identifiers", async () => {
+  await reset();
+  const uid = "export_user";
+  await db.collection("users").doc(uid).set({ fullName: "Export User", phoneNumber: "+256772000000" });
+  await db.collection("jobs").doc("job_x").set({ postedByUid: uid, title: "Fix a tap", budget: 20000 });
+  // A guarantor submission holds TWO OTHER PEOPLE's NINs; it must be redacted before it leaves the server.
+  await db.collection("guarantor_submissions").doc(uid).set({
+    workerKycId: uid,
+    guarantors: [{ fullName: "Third Party", nin: "CM9000012345XYZ", phone: "+256772111111" }],
+  });
+
+  const envelope = await callable.exportMyData({}, { auth: { uid } });
+
+  assert.equal(envelope.formatVersion, 1);
+  assert.ok(envelope.generatedAt > 0);
+  // The DSAR deadline is a real field, not documentation: DP-3 claimed the period "is not recorded in code".
+  assert.ok(envelope.slaDueAt > envelope.generatedAt, "the export must state when it is due");
+  const days = Math.round((envelope.slaDueAt - envelope.generatedAt) / 86_400_000);
+  assert.equal(days, 30, "DSAR_SLA_DAYS is 30; the envelope must reflect the constant, not a copy");
+
+  const flattened = JSON.stringify(envelope);
+  assert.equal(flattened.includes("CM9000012345XYZ"), false, "a third party's NIN must not leave the server");
+  assert.equal(flattened.includes("+256772111111"), false, "nor their phone number");
+  // The subject's own data IS there, or the export would answer nothing.
+  assert.equal(flattened.includes("Fix a tap"), true);
+  // And the retention basis travels with it, so nobody is told "we delete everything".
+  assert.ok(Array.isArray(envelope.data.retention.policy));
 });
 
 test("a CRITICAL safety incident freezes the worker AND pages a safety officer", async () => {
