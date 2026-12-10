@@ -9593,6 +9593,50 @@
       "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
       "notes": "getSafetyMetrics reads counts OF emergencies, and its per-incident rows -- incident.read, the same capability the sos_incident sensitive record maps to. acknowledgeSos keeps its flat checkAdminCaller call after the capability gate so the non-admin refusal reason stays identical.",
       "verification_note": "evidence: 8/8 in test/callables/incidentCapability.test.mjs. Probe (fail-before): restoring the pre-REM-093 flat checks makes exactly tests 1-3 fail -- support_officer acknowledges, payment_administrator reads/acknowledges/clears/reads metrics, read_only_auditor reads the queue -- while a safety_officer, a legacy admin token and a worker all behave identically before and after, so the tests report the privilege change and nothing else. Guard probes: deleting getSafetyMetrics' gate, swapping acknowledgeSos to incident.read, and reverting the matrix to '3 call sites / 2 of the 21' each fail check_capability_enforcement with the specific reason. Coverage was measured, not assumed: 7 callables gated on 5 capabilities, 16 admin callables still flat. Suite 1497 = 1387 pure-core + 110 callable; guards 114 (91 with --selftest); coverage unchanged at 97.74/90.47/97.63."
+    },
+    {
+      "id": "REM-094",
+      "phase": 20,
+      "title": "One callable held two different powers and needed two different capabilities",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-093"
+      ],
+      "description": "setWorkerActivationStatus does two things that the grant matrix deliberately separates: activate:true admits a worker to bidding and earning (an approval), and activate:false is a safety hold taken against a working person's income, immediately. It authorised both on the flat admin:true claim, so any administrator could do either. Choosing a single capability for the whole callable would have been wrong in both directions: verification.review would have given the document-approving officer the power to suspend anyone, and user.suspend would have stopped the officer who vets a worker from ever admitting one, dead-ending the verification queue.",
+      "goal": "Activation requires verification.review and suspension requires user.suspend, with refusals proved to happen before the state change",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "functions/test/callables/workerActivationCapability.test.mjs",
+          "scripts/check_capability_enforcement.mjs",
+          "docs/TRUST_SAFETY_GAP_MATRIX.md"
+        ],
+        "exclude": [
+          "Splitting the callable into two callables -- that is a client-contract change with an Android caller, not a hardening",
+          "The other 15 flat-gated admin callables"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "scripts/check_capability_enforcement.mjs"
+      ],
+      "acceptance_criteria": [
+        "activate:true requires verification.review; activate:false requires user.suspend",
+        "A verification officer can activate and cannot suspend",
+        "A safety officer can suspend and cannot activate",
+        "A support officer can do neither, and each refusal names the capability for that direction",
+        "A refused suspension leaves the worker's bidding rights intact; a refused activation leaves them unactivated",
+        "A malformed request is still invalid-argument, not a capability refusal",
+        "A pre-migration admin token keeps both powers, and both decisions are attributed"
+      ],
+      "verification": "5 callable tests plus two distinct probes: un-gating the suspend branch fails 2 of them, and collapsing to one capability fails 3",
+      "evidence_required": "The two probes produce different failure sets, so the tests distinguish 'the branch is un-gated' from 'the powers were collapsed'",
+      "source_finding": "REM-093's guard read only the first gate in a callable body, so the split changed nothing in it and the guard passed while the matrix was wrong",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "The two gates are written as two literal calls in an if/else rather than a computed argument. activate is a validated boolean so the branches are exhaustive, but a capability chosen from an expression is one no static guard can read -- and check_capability_enforcement's first version silently ignored the computed form, which is exactly how the gap survived a green guard.",
+      "verification_note": "evidence: 5/5 in test/callables/workerActivationCapability.test.mjs. Probe A (suspend branch un-gated) fails tests 1 and 3 while the safety officer still passes; probe B (a single verification.review gate for both powers) fails 1, 2 and 3. The different failure sets show the tests report which mistake was made, not just that something is wrong. Measured coverage after: 8 callables gated on 7 capabilities, 15 still flat -- and the guard itself was fixed to read EVERY gate in a body, because it read only the first and reported the un-gated state as unchanged. Suite 1502 = 1387 pure-core + 115 callable; guards 114 (91 with --selftest); coverage 97.74/90.47/97.63."
     }
   ],
   "current_story": "MSG-001",

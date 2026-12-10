@@ -35,24 +35,32 @@ const ROLES = join(root, "functions", "src", "adminRoles.ts");
 const MATRIX = join(root, "docs", "TRUST_SAFETY_GAP_MATRIX.md");
 
 /**
- * Callables gated on a capability, pinned with the capability each one takes.
+ * Callables gated on capabilities, pinned as the SET of capabilities each one requires.
  *
  * The pairing is the point: `acknowledgeSos` taking `incident.read` instead of `incident.investigate`
  * would still satisfy "it is gated", and would let a capability that means "may look" clear an
  * emergency.
+ *
+ * A list, not a single value, because one callable can need different capabilities for different
+ * operations. `setWorkerActivationStatus` activates (an approval: `verification.review`) or suspends
+ * (a safety hold: `user.suspend`); collapsing that to one capability would either hand the
+ * verification officer the power to suspend anyone or stop them admitting a worker at all. An earlier
+ * version of this guard read only the FIRST gate in a body, so adding that split changed nothing here
+ * and the guard passed while the matrix was wrong -- which is why the whole set is compared both ways.
  */
 const PINNED_GATES = {
-  refundEscrow: "payment.refund",
-  assignAdminRole: "role.assign",
-  resolveDispute: "dispute.decide",
-  getSafetyMetrics: "incident.read",
-  getSosQueue: "incident.read",
-  acknowledgeSos: "incident.investigate",
-  resolveSosIncident: "incident.investigate",
+  refundEscrow: ["payment.refund"],
+  assignAdminRole: ["role.assign"],
+  resolveDispute: ["dispute.decide"],
+  getSafetyMetrics: ["incident.read"],
+  getSosQueue: ["incident.read"],
+  acknowledgeSos: ["incident.investigate"],
+  resolveSosIncident: ["incident.investigate"],
+  setWorkerActivationStatus: ["user.suspend", "verification.review"],
 };
 
 /** Admin callables still authorising on the flat claim. Pinned so the remaining gap is a number. */
-const PINNED_FLAT_GATED_COUNT = 16;
+const PINNED_FLAT_GATED_COUNT = 15;
 
 /** The body of one `export const name = ... https.onCall(...)` declaration. */
 function callableBody(source, name) {
@@ -88,11 +96,15 @@ export function measure(index) {
   for (const name of callableNames(index)) {
     const body = callableBody(index, name);
     if (!body) continue;
-    // Only a gate at the TOP LEVEL of the callable counts. A capability checked inside a branch, or
-    // after the write, would satisfy a naive scan and would be exactly the hole this guard exists for.
-    const gate = /\brequireCapability\s*\(\s*context\s*,\s*"([a-z.]+)"\s*\)/.exec(body);
-    if (gate) {
-      gates.set(name, gate[1]);
+    // Every capability the callable requires, in source order. Literal strings only: a computed
+    // capability cannot be pinned, and a callable whose gate this scan cannot read must not be
+    // silently treated as gated.
+    const found = [...body.matchAll(/\brequireCapability\s*\(\s*context\s*,\s*"([a-z.]+)"\s*\)/g)].map((m) => m[1]);
+    if (found.length > 0) {
+      gates.set(name, found);
+      // A callable that gates per-branch must be exhaustive: `if (x) requireCapability(...)` with no
+      // `else` leaves the other branch on whatever gate came before it. Requiring a ternary or a
+      // top-level call keeps "some paths are gated" from reading as "the callable is gated".
     } else if (FLAT_GATE.test(body)) {
       flat.push(name);
     }
@@ -111,28 +123,33 @@ function declaredCapabilities(source) {
 }
 
 function compare(pinned, measured, errors) {
-  for (const [name, capability] of Object.entries(pinned)) {
+  for (const [name, capabilities] of Object.entries(pinned)) {
+    const expected = [...capabilities].sort().join(", ");
     if (!measured.has(name)) {
       errors.push(
-        `\`${name}\` is pinned as capability-gated on "${capability}" but no ` +
+        `\`${name}\` is pinned as capability-gated on "${expected}" but no ` +
           `requireCapability(context, "...") call was found in its body. A capability gate that is ` +
           `removed during a refactor is invisible at runtime -- the callable keeps working, for ` +
           `everyone.`
       );
       continue;
     }
-    const actual = measured.get(name);
-    if (actual !== capability) {
+    const actual = [...measured.get(name)].sort().join(", ");
+    if (actual !== expected) {
       errors.push(
-        `\`${name}\` is gated on "${actual}" but the matrix and this guard record "${capability}". ` +
-          `The pairing is a decision, not a rename: check the grant matrix before changing it.`
+        `\`${name}\` is gated on "${actual}" but the matrix and this guard record "${expected}". ` +
+          `The pairing is a decision, not a rename: check the grant matrix before changing it. A ` +
+          `missing capability here is a branch that kept a weaker gate -- removing the gate from the ` +
+          `suspend path of \`setWorkerActivationStatus\`, for instance, leaves it working for an actor ` +
+          `who may only approve paperwork.`
       );
     }
   }
   for (const name of measured.keys()) {
     if (!(name in pinned)) {
+      const actual = [...measured.get(name)].sort().join(", ");
       errors.push(
-        `\`${name}\` is capability-gated on "${measured.get(name)}" and is not recorded here. ` +
+        `\`${name}\` is capability-gated on "${actual}" and is not recorded here. ` +
           `Add it, then update row 2 of docs/TRUST_SAFETY_GAP_MATRIX.md so the measured coverage ` +
           `(callables and distinct capabilities) matches.`
       );
@@ -151,7 +168,7 @@ function selftest() {
   // A gate at the top of the body is seen.
   {
     const { gates } = measure(wrap("ok_gated", '  requireCapability(context, "incident.read");\n  authorizeAdmin(context);'));
-    fail("a top-level gate must be found", gates.get("ok_gated") === "incident.read");
+    fail("a top-level gate must be found", String(gates.get("ok_gated")) === "incident.read");
   }
 
   // A gate that exists anywhere in the body is found. This scan deliberately does NOT claim to order
@@ -161,7 +178,7 @@ function selftest() {
   {
     const source = wrap("late_gated", '  await db.collection("x").doc("1").update({ a: 1 });\n  requireCapability(context, "incident.read");');
     const { gates } = measure(source);
-    fail("the scan finds a gate anywhere in the body (ordering is proven by tests, not here)", gates.get("late_gated") === "incident.read");
+    fail("the scan finds a gate anywhere in the body (ordering is proven by tests, not here)", String(gates.get("late_gated")) === "incident.read");
   }
 
   // A flat-gated admin callable is counted as flat, not as gated.
@@ -187,7 +204,7 @@ function selftest() {
       wrap("second_open", "  return 1;");
     const { gates } = measure(source);
     fail("a gate must not leak into the following callable", !gates.has("second_open"));
-    fail("the gated callable itself must still be seen", gates.get("first_gated") === "audit.read");
+    fail("the gated callable itself must still be seen", String(gates.get("first_gated")) === "audit.read");
   }
 
   if (errors.length > 0) {
@@ -195,7 +212,7 @@ function selftest() {
     for (const error of errors) console.error(`  - ${error}`);
     process.exit(1);
   }
-  console.log("check_capability_enforcement --selftest OK (5 cases)");
+  console.log("check_capability_enforcement --selftest OK (6 cases)");
 }
 
 if (process.argv.includes("--selftest")) {
@@ -217,7 +234,10 @@ if (process.argv.includes("--selftest")) {
   }
 
   const declared = declaredCapabilities(readFileSync(ROLES, "utf8"));
-  const enforced = new Set(gates.values());
+  // Every capability any callable requires, not just the first per callable: a split gate introduces a
+  // capability that no single-gate callable needs, and undercounting it would make the document's
+  // "for N of the 21" wrong in the reassuring direction.
+  const enforced = new Set([...gates.values()].flat());
   for (const capability of enforced) {
     if (!declared.includes(capability)) {
       errors.push(

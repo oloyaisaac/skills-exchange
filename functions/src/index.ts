@@ -4513,6 +4513,31 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
     );
   }
 
+  // REM-094: one callable, two different powers, so one capability would be the wrong shape.
+  //
+  // Activating is an APPROVAL -- the worker has passed KYC and training, and the decision releases
+  // their ability to bid and earn. Suspending is a SAFETY HOLD: it takes a working person's income
+  // away immediately, and the grant matrix gives it to `safety_officer` through `user.suspend`
+  // precisely because it is time-critical. Gating both on `verification.review` would have handed the
+  // verification officer -- who approves documents and has no safety role -- the authority to suspend
+  // anybody, which is a widening of their power dressed as a hardening. Gating both on `user.suspend`
+  // would be the opposite mistake: it would stop the officer who vets a worker from ever admitting
+  // one.
+  //
+  // Checked AFTER the argument validation on purpose. A malformed request is a client bug and should
+  // read as one; a capability refusal is a policy decision. Answering `permission-denied` to a caller
+  // whose request was also malformed hides the real error from whoever is debugging it.
+  //
+  // Two literal gates rather than one computed argument. `activate` is a validated boolean, so the
+  // if/else covers every path -- but a capability chosen from an expression is one no static check can
+  // read, and the guard that pins this matrix would have had to trust the call. Written out, the two
+  // branches are visible to a reviewer and to `scripts/check_capability_enforcement.mjs`.
+  if (activate) {
+    requireCapability(context, "verification.review");
+  } else {
+    requireCapability(context, "user.suspend");
+  }
+
   // TRAIN-003: Enforce activation gate - KYC approved + training completed required
   if (activate) {
     const kycDoc = await db.collection("worker_kyc").doc(userId).get();

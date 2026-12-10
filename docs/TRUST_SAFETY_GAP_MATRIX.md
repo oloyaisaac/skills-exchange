@@ -54,10 +54,11 @@ document.
 **Row 2, measured rather than asserted.** This table said "WIRED", and a reader would have taken it
 to mean administrators are held to their roles. What is actually true on 2026-11-24:
 
-- `requireCapability` exists and works, but it is enforced at **7** call sites, for **5** of the 21
+- `requireCapability` exists and works, but it is enforced at **8** call sites, for **7** of the 21
   declared capabilities (`dispute.decide`, `payment.refund`, `role.assign`, `incident.read`,
-  `incident.investigate`). The other **16** admin callables still authorise on the flat `admin: true`
-  claim, so a support officer can still refund a payment and approve a worker's KYC.
+  `incident.investigate`, `user.suspend`, `verification.review`). The other **15** admin callables
+  still authorise on the flat `admin: true` claim, so a support officer can still refund a payment and
+  approve a worker's KYC.
 - There was **no callable that assigns roles at all** — `canChangeRoles`, which encodes
   "no self-edit, only a super_admin confers super_admin", was tested and called by nothing. Roles
   could only be created by hand in the Firebase console, with no audit row.
@@ -70,7 +71,16 @@ was the worst place to leave it open: `getSosQueue`, `getSafetyMetrics`, `acknow
 precise GPS of a person who has just pressed SOS. All four now require the capability the grant matrix
 already named (`incident.read` to look, `incident.investigate` to act), and
 `test/callables/incidentCapability.test.mjs` fails if that gate is removed while a `safety_officer`
-and a pre-migration `admin: true` token still work. The remaining 16 are still open and are still a
+and a pre-migration `admin: true` token still work.
+
+REM-094 took `setWorkerActivationStatus`, which is two powers in one callable and therefore needed two
+capabilities rather than one: `activate: true` is an approval (`verification.review`), `activate: false`
+is a safety hold (`user.suspend`). Gating both on `verification.review` would have handed the
+verification officer — who approves documents and has no safety role — the power to suspend anyone,
+which is a widening of their authority dressed as a hardening; gating both on `user.suspend` would have
+stopped the officer who vets a worker from ever admitting one.
+
+The remaining 15 are still open and are still a
 per-callable judgement: mapping `getSafetyMetrics` to `incident.read` is a decision, not a rename, and
 guessing it would be how a support officer loses access to something they need at 3am. That work is
 listed in §3.
