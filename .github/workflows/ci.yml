@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1470" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1489" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -120,7 +120,7 @@ jobs:
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 92" "/tmp/callables.log"
+          grep -qx "# pass 102" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)
@@ -482,6 +482,12 @@ jobs:
       # is not decoration: without it a scan that found NO files would pass.
       - run: node scripts/check_pure_suite_isolation.mjs --selftest
       - run: node scripts/check_pure_suite_isolation.mjs
+      # REM-091: an alert written to `sms_admin_alerts` that the operator overview never fetches. The
+      # write succeeds, the monitor works, and no screen shows it -- three alert kinds were already in
+      # that state (stuck_escrow, SAFETY_INCIDENT_CRITICAL, configuration) while the collection's own
+      # docstrings said "the admin overview already reads it".
+      - run: node scripts/check_alert_kinds.mjs --selftest
+      - run: node scripts/check_alert_kinds.mjs
       - run: node scripts/check_no_pii_logs.mjs --selftest
       - run: node scripts/check_no_pii_logs.mjs
       - run: node scripts/check_backup_policy.mjs

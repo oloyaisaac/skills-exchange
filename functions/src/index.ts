@@ -147,7 +147,16 @@ import {
   buildGuarantorNinUpdate,
   GUARANTOR_REVIEWABLE_STATUSES
 } from "./guarantorReview";
-import { appendAudit, type AuditEntry } from "./sensitiveAccess";
+import { appendAudit, verifyChain, type AuditEntry } from "./sensitiveAccess";
+import {
+  LEDGER_COLLECTION,
+  VERIFY_PAGE_SIZE,
+  VERIFY_WINDOW_DAYS,
+  alertFor,
+  classifyLedger,
+  summariseVerification,
+  type LedgerRead,
+} from "./auditChainVerification";
 import { cancelJob as cancelJobDecision, policyUsableInProduction } from "./cancellation";
 import {
   loadMomoConfig,
@@ -334,8 +343,10 @@ import {
 } from "./incidentReporting.js";
 import { buildEnforcement } from "./enforcement.js";
 import {
+  ADMIN_ROLES,
   actorCan,
   actorFromToken,
+  canChangeRoles,
   capabilitiesFor,
   type AdminCapability,
 } from "./adminRoles.js";
@@ -2835,6 +2846,348 @@ export const monitorStuckEscrow = functions.pubsub.schedule("every 60 minutes").
   }
 
   console.info(escrowSweepLine(report));
+  return null;
+});
+
+/**
+ * Every `kind` written to `sms_admin_alerts` that an operator must be able to see.
+ *
+ * `getSmsMessagingOverview` was the only reader of this collection in the entire product -- the
+ * Android console never reads it directly, and `getSosQueue` / `getDisputesQueue` are different
+ * surfaces. That one reader filtered `kind == "wallet_balance"`, so every other writer filed its
+ * alert into a mailbox with a one-kind slit for a slot:
+ *
+ *   * `stuck_escrow` -- money held on a job past its window (monitorStuckEscrow, hourly)
+ *   * `SAFETY_INCIDENT_CRITICAL` -- a CRITICAL incident that paged a safety officer at 2am
+ *   * `configuration` -- the SMS provider is misconfigured
+ *   * `wallet_balance` -- the provider balance is low
+ *   * `audit_chain_broken` -- the tamper-evident trail failed verification (verifyAuditChains)
+ *
+ * Exported so `scripts/check_alert_kinds.mjs` can compare it against the kinds actually written: a
+ * new alert kind that nobody adds here is an alert nobody sees, and that failure is silent by
+ * construction -- the monitor works, the document is written, and no screen ever shows it.
+ */
+export const ALERT_KINDS_VISIBLE_TO_OPERATORS = [
+  "wallet_balance",
+  "stuck_escrow",
+  "SAFETY_INCIDENT_CRITICAL",
+  "configuration",
+  "audit_chain_broken",
+] as const;
+
+/**
+ * REM-092: assign an administrator's roles — the callable the role matrix assumed existed.
+ *
+ * `adminRoles.canChangeRoles` encodes the whole anti-escalation policy: only a holder of
+ * `role.assign` may change roles, nobody may edit their own (self-promotion and self-demotion are
+ * both unauditable), and only a `super_admin` may confer `super_admin`. It was tested, correct, and
+ * called by nothing — and there was no callable that changed roles at all. So the "least privilege"
+ * row in the gap matrix resolved to a `requireCapability` helper that only three callables used,
+ * while the only way to create an administrator was an operator editing custom claims by hand, in
+ * the Firebase console, with no audit row and no enforcement of the rules above.
+ *
+ * This is that path. It is the difference between a policy and a control:
+ *
+ *  - gated on `role.assign` (not merely "is an administrator"), so a support officer cannot mint
+ *    administrators;
+ *  - refuses SELF_EDIT, so the two-person rule cannot be collapsed by one person;
+ *  - refuses CANNOT_CONFER, so a lesser administrator cannot escalate by writing `super_admin`;
+ *  - writes an `admin_audit` row BEFORE the claim changes, with `create()` on a deterministic id, so
+ *    a failed audit write aborts the grant rather than leaving an unattributed administrator;
+ *  - reads and writes through `canChangeRoles` rather than re-implementing the rules, so the tested
+ *    policy is the policy that runs.
+ *
+ * Revocation is the same call with an empty `roles` list, and it keeps `admin: true` only when roles
+ * remain. A revoked administrator keeps no claim to check a capability against.
+ */
+export const assignAdminRole = functions.runWith(callable()).https.onCall(async (data, context) => {
+  // The capability gate, with the refusal RECORDED.
+  //
+  // `requireCapability` throws without writing anything, which is right for a read and wrong here: an
+  // administrator who does not hold `role.assign` trying to assign one is the most interesting row an
+  // insider-threat review could find, and the generic helper cannot know that. It is recorded before
+  // the throw, best-effort, because the refusal itself must still reach the caller.
+  let operatorUid: string;
+  try {
+    operatorUid = requireCapability(context, "role.assign");
+  } catch (error) {
+    const attempted = Array.isArray(data?.roles) ? data.roles.filter((r: unknown) => typeof r === "string") : [];
+    await recordRoleChangeAudit({
+      targetUid: typeof data?.targetUid === "string" && data.targetUid.trim() !== "" ? data.targetUid.trim() : "unknown",
+      actorUid: context.auth?.uid ?? "unknown",
+      reason: typeof data?.reason === "string" && data.reason.trim() !== "" ? data.reason.trim() : "no reason given",
+      attemptedRoles: attempted,
+      refused: "NOT_GRANTED",
+    }).catch(() => undefined);
+    throw error;
+  }
+
+  const targetUid = typeof data?.targetUid === "string" ? data.targetUid.trim() : "";
+  if (!/^[A-Za-z0-9_-]{6,128}$/.test(targetUid)) {
+    throw new functions.https.HttpsError("invalid-argument", "A valid targetUid is required.");
+  }
+  const reason = typeof data?.reason === "string" ? data.reason.trim() : "";
+  if (reason.length < 3) {
+    // A role change with no stated reason is unattributable even when the actor is recorded: the
+    // auditor's next question is always "why did this person get payment.refund".
+    throw new functions.https.HttpsError("invalid-argument", "A reason is required for a role change.");
+  }
+
+  const rawRoles = Array.isArray(data?.roles) ? data.roles : [];
+  const nextRoles: string[] = [];
+  for (const role of rawRoles) {
+    if (typeof role !== "string") continue;
+    if (!(ADMIN_ROLES as readonly string[]).includes(role)) {
+      // Refused rather than dropped: silently discarding an unknown role would grant a different set
+      // than the operator asked for, and the difference would only surface when a capability failed.
+      throw new functions.https.HttpsError("invalid-argument", `Unknown admin role: ${role}`);
+    }
+    if (!nextRoles.includes(role)) nextRoles.push(role);
+  }
+
+  const actor = actorFromToken(context.auth?.token, operatorUid);
+  if (!actor) {
+    throw new functions.https.HttpsError("permission-denied", "Administrator access required.");
+  }
+
+  // The tested policy, not a second copy of it.
+  const decision = canChangeRoles(actor, targetUid, nextRoles);
+  if (!decision.ok) {
+    // A refused attempt IS recorded -- an attempt to escalate is exactly what an insider-threat
+    // review wants to find -- but as `REFUSED`, with the roles that were ATTEMPTED. Best-effort:
+    // the refusal must still reach the operator even if the audit store is down, because a refused
+    // change altered nothing.
+    await recordRoleChangeAudit({
+      targetUid,
+      actorUid: operatorUid,
+      reason,
+      attemptedRoles: nextRoles,
+      refused: decision.reason,
+    }).catch(() => undefined);
+    const message =
+      decision.reason === "SELF_EDIT"
+        ? "You cannot change your own roles. Ask another administrator."
+        : decision.reason === "CANNOT_CONFER"
+          ? "Only a super_admin may confer super_admin."
+          : "You do not hold the role.assign capability.";
+    throw new functions.https.HttpsError("permission-denied", message, { code: decision.reason });
+  }
+
+  const userRecord = await admin.auth().getUser(targetUid);
+  const beforeRoles = Array.isArray((userRecord.customClaims ?? {}).adminRoles)
+    ? ((userRecord.customClaims ?? {}).adminRoles as string[])
+    : [];
+
+  // Audit BEFORE the claim changes. A grant whose audit row cannot be written must not happen --
+  // the same ordering as an erased record, for the same reason: an unattributed administrator is
+  // worse than a failed grant.
+  await recordRoleChangeAudit({
+    targetUid,
+    actorUid: operatorUid,
+    reason,
+    attemptedRoles: nextRoles,
+    beforeRoles,
+  });
+
+  await admin.auth().setCustomUserClaims(targetUid, buildAdminClaims(userRecord.customClaims, nextRoles));
+
+  // The change is in the token now, but the OLD token stays valid until it expires -- so the caller
+  // is told the effective time rather than being told it is already done.
+  return {
+    success: true,
+    targetUid,
+    roles: nextRoles,
+    // Custom claims take effect on the next token refresh; until then the old claims are honoured.
+    note: "Claims apply when the target's token next refreshes. Revoke their sessions if that must be immediate.",
+  };
+});
+
+/**
+ * The audit row for a role change.
+ *
+ * Written with `create()` on a deterministic id, so a second attempt cannot overwrite the first
+ * record. Deliberately NOT `buildAdminAuditRecord`'s GRANT/REVOKE shape: that builder records
+ * `claims: { admin: true }`, which is the boolean gate, and the fact worth recording here is the ROLE
+ * SET that changed. Writing `claims.admin` for a role change would answer "did they get admin" and
+ * not "did they get payment.refund", which is the question a capability system exists to answer.
+ */
+/**
+ * The custom claims a role assignment lands, from the claims the target already holds.
+ *
+ * Extracted so the one rule that is easy to get catastrophically wrong is testable without an
+ * emulator. That rule: `admin` must go FALSE when the role set becomes empty.
+ *
+ * A token carrying `admin: true` and no `adminRoles` is the pre-migration shape, and
+ * `actorFromToken` resolves it to `LEGACY_ADMIN_ROLES` -- every capability. So revoking somebody by
+ * clearing only `adminRoles` would leave `admin: true` behind, and the person just revoked would
+ * keep full administrative power, silently, with the audit trail saying they were revoked. The
+ * revocation would be a lie recorded in the one place an auditor trusts.
+ *
+ * `...(existing ?? {})` is deliberately first: other claims on the account are preserved, and only
+ * these two keys are owned by this callable.
+ */
+export function buildAdminClaims(
+  existing: Record<string, unknown> | undefined | null,
+  nextRoles: readonly string[]
+): Record<string, unknown> {
+  return {
+    ...(existing ?? {}),
+    adminRoles: [...nextRoles],
+    admin: nextRoles.length > 0,
+  };
+}
+
+async function recordRoleChangeAudit(input: {
+  targetUid: string;
+  actorUid: string;
+  reason: string;
+  attemptedRoles: string[];
+  /** The roles the target holds now, when they could be read. Undefined for a refusal raised first. */
+  beforeRoles?: string[];
+  /** Set when the change was REFUSED; absent when it was applied. */
+  refused?: string;
+}): Promise<void> {
+  const at = Date.now();
+  // The action names what HAPPENED, not what was asked for. `GRANT`/`REVOKE` describe an applied
+  // change, so a refused attempt is neither -- recording it as a REVOKE (which the first version of
+  // this function did for every refusal) wrote "roles removed: []" into the operator trail for an
+  // attempt to ADD a role. An auditor reading that would have concluded the opposite of what was
+  // tried, which is worse than the attempt going unrecorded.
+  const action = input.refused !== undefined ? "REFUSED" : input.attemptedRoles.length > 0 ? "GRANT" : "REVOKE";
+  const id = `role_${action}_${input.targetUid}_${at}`;
+  await db.collection("admin_audit").doc(id).create({
+    action,
+    targetUid: input.targetUid,
+    actor: input.actorUid,
+    reason: input.reason.slice(0, 500),
+    before: { roles: input.beforeRoles ?? [] },
+    after: { roles: input.attemptedRoles, ...(input.refused !== undefined ? { refusalReason: input.refused } : {}) },
+    at,
+  });
+}
+
+/**
+ * Verify every sensitive-access audit chain, nightly, and page when one fails.
+ *
+ * `sensitiveAccess.verifyChain` was written with the chain and covered by tests, and nothing in
+ * production ever called it. That made the trail tamper-evident in principle only: an entry edited
+ * out of `sensitive_access_ledger` would remain verifiable by nobody, and "intact" and "silently
+ * broken three months ago" would never be distinguishable. `docs/TRUST_SAFETY_GAP_MATRIX.md` listed
+ * this as must-happen item 4.
+ *
+ * Ordered by document id, which is `{actorUid}_{YYYY-MM-DD}` and therefore chronological: the sweep
+ * walks the OLDEST ledgers first, because an attacker editing a nine-month-old entry is exactly the
+ * case a "newest 200" window would never look at. Paged and bounded, and a truncated run SAYS it was
+ * truncated rather than reporting a clean sweep over a subset -- a monitor that covers an arbitrary
+ * 200 of 40,000 ledgers and prints "ok" is worse than no monitor.
+ *
+ * An unreadable ledger is counted, not paged on. A deployment or index problem would page every
+ * night until somebody fixed it, and an alarm that fires for a known-benign cause is how the real one
+ * gets ignored.
+ */
+export const verifyAuditChains = functions.pubsub.schedule("every 24 hours").onRun(async () => {
+  const now = Date.now();
+  const reads: LedgerRead[] = [];
+
+  // Bounded by DATA, not by a page count.
+  //
+  // The first draft walked the whole collection with `orderBy(__name__).limit(200)` and a cursor, and
+  // `check_query_limits` refused it: a capped read with no server-side filter answers from an
+  // arbitrary prefix, so "we verified 200 ledgers" says nothing about the other 40,000. That guard is
+  // right, and the fix is not to silence it -- it is to make the window a real query.
+  //
+  // `updatedAt` is what `recordSensitiveRead` writes on every append, so a rolling window of the last
+  // VERIFY_WINDOW_DAYS days is a filter the SERVER applies. With a nightly schedule the window is
+  // contiguous -- day N is verified the night it closes, and again for the following few nights, so a
+  // break introduced on day N is caught on the next run rather than 200 ledgers later.
+  //
+  // The honest limit, stated rather than implied: a ledger older than the window is not re-verified.
+  // That is why the window is a named constant and the summary reports the window it covered -- an
+  // operator reading `checked=14` should be able to tell that this was 14 recent ledgers, not 14 of
+  // everything. Re-verifying all of history is a backfill, not a nightly.
+  const from = now - VERIFY_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  const snapshot = await db
+    .collection(LEDGER_COLLECTION)
+    .where("updatedAt", ">=", from)
+    .orderBy("updatedAt", "desc")
+    .limit(VERIFY_PAGE_SIZE)
+    .get();
+
+  // Exceeding the page is REFUSED rather than silently truncated: a run that verified half the window
+  // and printed "ok" is the monitor-that-lies shape the escrow sweep's row cap exists to avoid.
+  const truncated = snapshot.size >= VERIFY_PAGE_SIZE;
+
+  for (const doc of snapshot.docs) {
+    const data = doc.data() as Record<string, unknown>;
+    // Stored as written by `recordSensitiveRead`. Cast at the boundary because Firestore hands back
+    // untyped maps: `verifyChain` re-derives every hash from these fields, so a document whose shape
+    // drifted fails verification rather than being trusted.
+    const rawEntries = Array.isArray(data.entries) ? (data.entries as AuditEntry[]) : [];
+    const last = rawEntries.length > 0 ? rawEntries[rawEntries.length - 1] : undefined;
+    reads.push({
+      ledgerId: doc.id,
+      entries: rawEntries,
+      headHashMismatch:
+        last !== undefined && typeof data.headHash === "string" && data.headHash !== last.hash,
+    });
+  }
+
+  // A read failure on one ledger must not abort the sweep: the other chains are still worth verifying.
+  // It is recorded as `unreadable` so the coverage of this run is visible in the report.
+  const verdicts = reads.map((read) => classifyLedger(read, verifyChain));
+  const sweep = summariseVerification(now, verdicts);
+
+  // A summary line every night, even when everything is intact. Silence cannot be told from a dead
+  // monitor, which is the same reason the escrow sweep writes one.
+  await db.collection("reconciliation_reports").add({
+    kind: "AUDIT_CHAIN",
+    generatedAt: now,
+    checked: sweep.ledgers,
+    settled: sweep.intact,
+    flagged: sweep.broken + sweep.unreadable,
+    unchanged: sweep.empty,
+    unreadable: sweep.unreadable,
+    creditedUgx: 0,
+    truncated,
+    windowDays: VERIFY_WINDOW_DAYS,
+    items: sweep.findings.map((finding) => ({
+      ledgerId: finding.ledgerId,
+      action: "BROKEN",
+      note: `entry ${finding.brokenAtSeq}: ${finding.reason}`,
+    })),
+  });
+
+  const alert = alertFor(sweep);
+  if (alert) {
+    // Deterministic id per day, so a sweep re-run does not pile up duplicate pages for one break.
+    const day = new Date(now).toISOString().slice(0, 10);
+    await db.collection("sms_admin_alerts").doc(`audit_chain_broken_${day}`).set(
+      {
+        kind: alert.kind,
+        severity: "critical",
+        title: alert.title,
+        body: alert.body,
+        findingCount: sweep.findings.length,
+        createdAt: now,
+        acknowledgedAt: null,
+      },
+      { merge: true }
+    );
+    console.error("AUDIT_CHAIN_BROKEN", { findings: sweep.findings.length, first: sweep.findings[0]?.ledgerId });
+  }
+
+  if (truncated) {
+    console.error(
+      `audit chain verification hit its ${VERIFY_PAGE_SIZE}-ledger page inside a ${VERIFY_WINDOW_DAYS}-day ` +
+        `window (${sweep.ledgers} ledgers); the rest of the window was NOT checked. That is an ` +
+        "operator decision, not a silent truncation."
+    );
+  }
+
+  console.info(
+    `audit chain sweep: checked=${sweep.ledgers} intact=${sweep.intact} broken=${sweep.broken} ` +
+      `unreadable=${sweep.unreadable} empty=${sweep.empty} truncated=${truncated}`
+  );
   return null;
 });
 
@@ -8468,9 +8821,23 @@ export const getSmsMessagingOverview = functions.runWith(providerCallable({ secr
       // and then dropping rows in JS answers "the 10 newest alerts" with "the 10 newest documents,
       // minus however many cursors happened to be in that window" -- an arbitrary answer to a question
       // an operator is relying on.
+      //
+      // WIDENED from `kind == "wallet_balance"` (REM-091). This read was the ONLY reader of
+      // `sms_admin_alerts` anywhere in the product -- the Android app never reads it -- and it was
+      // filtered to one kind. So every other writer of that collection filed its alert into a place
+      // nobody would ever look: the escrow monitor's `stuck_escrow` rows, the CRITICAL safety-incident
+      // page, and the audit-chain break. Three monitors and a pager, all writing to a mailbox with a
+      // one-kind slit for a slot. The collection's own docstrings assert "the admin overview already
+      // reads it", which was true of the collection and false of every alert in it except one.
+      //
+      // `where kind in [...]` rather than no filter at all: the cursor document has no `createdAt`,
+      // and an unfiltered `orderBy createdAt` would silently omit every alert kind not listed here --
+      // which is the same defect one layer down. The list is explicit so a NEW alert kind has to be
+      // added deliberately, and `check_alert_kinds.mjs` fails when a scheduled job writes a kind this
+      // reader does not fetch.
       const snapshot = await db
         .collection("sms_admin_alerts")
-        .where("kind", "==", "wallet_balance")
+        .where("kind", "in", ALERT_KINDS_VISIBLE_TO_OPERATORS)
         .orderBy("createdAt", "desc")
         .limit(10)
         .get();

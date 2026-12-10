@@ -50,7 +50,13 @@ const index = read(INDEX);
 
 if (matrix !== null && index !== null) {
   // Rows look like: | 6 | Location privacy and ... | **WIRED** (...) | `functions/src/locationPrivacy.ts` | 26 |
-  const rowRe = /^\|\s*\d+\s*\|[^|]*\|\s*\*\*(WIRED|IMPLEMENTED, UNWIRED)\*\*[^|]*\|\s*`functions\/src\/([A-Za-z0-9_]+)\.ts`/gm;
+  // `PARTLY WIRED` exists because a binary verdict was hiding a real state. Row 2 said "WIRED" for
+  // the administrative role matrix while 2 of its 21 capabilities were enforced at a call site and 15
+  // admin callables still authorised on the flat claim. The honest reading -- "imported and used, but
+  // not completely" -- had no way to be written down, so the matrix said something better than the
+  // truth and the guard had nothing to catch. A verdict the guard understands is a verdict that can
+  // be checked.
+  const rowRe = /^\|\s*\d+\s*\|[^|]*\|\s*\*\*(WIRED|PARTLY WIRED|IMPLEMENTED, UNWIRED)\*\*[^|]*\|\s*`functions\/src\/([A-Za-z0-9_]+)\.ts`/gm;
   let seen = 0;
   let match;
   while ((match = rowRe.exec(matrix)) !== null) {
@@ -59,7 +65,16 @@ if (matrix !== null && index !== null) {
     if (Object.prototype.hasOwnProperty.call(INDIRECT, moduleName)) continue;
 
     const imported = new RegExp(`from \`?"\\./${moduleName}(\\.js)?"\`?`).test(index);
-    const saysWired = verdict === "WIRED";
+    // PARTLY WIRED means exactly "imported, but not every path through it is enforced" — so it must
+    // be imported, like WIRED, and the matrix must say how much remains. A partial claim with no
+    // stated remainder is how "partly" decays into "wired" in a reader's memory.
+    const saysWired = verdict === "WIRED" || verdict === "PARTLY WIRED";
+    if (verdict === "PARTLY WIRED" && !/measured|remaining|still authorise/i.test(matrix)) {
+      problems.push(
+        `${moduleName}: the matrix calls it PARTLY WIRED but states no measured remainder. A partial ` +
+          `verdict without a number is indistinguishable from a completed one.`
+      );
+    }
 
     if (saysWired && !imported) {
       problems.push(

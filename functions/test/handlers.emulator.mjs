@@ -71,6 +71,7 @@ const {
   // the table was wrong in a way the pure tests happily confirmed.
   acknowledgeSos,
   resolveSosIncident,
+  assignAdminRole,
   registerPushToken,
   resolveOpportunityLink,
   clearMyPushTokens,
@@ -131,6 +132,7 @@ const callable = {
   sosDispatch: ft.wrap(getSosDispatchStatus),
   sosQueue: ft.wrap(getSosQueue),
   safetyMetrics: ft.wrap(getSafetyMetrics),
+  assignAdminRole: ft.wrap(assignAdminRole),
   acknowledgeSos: ft.wrap(acknowledgeSos),
   resolveSosIncident: ft.wrap(resolveSosIncident),
   registerPushToken: ft.wrap(registerPushToken),

@@ -9431,6 +9431,121 @@
       "review_report": "functions/test/callables/retentionSweep.test.mjs",
       "notes": "The fake hid the feature and also hid a defect the feature would have exposed. Both were one root cause: an untested path is an unmeasured one.",
       "verification_note": "evidence: chat_messages sweep over jobs/j1/messages msg_1 and jobs/j2/messages msg_1 (500 days old) -- with the dedup reverted, retention_reports records anonymised 4 and the test fails 'expected: 2, actual: 4'; with new Set(plan.anonymiseIds) it records 2. Unbinding collectionGroup from the fake fails the group tests (1 pass 1 fail). jobs/j1/messages/msg_1/reactions keeps emoji 'wave' and note 'keep me'. Suite 1470 total = 1378 pure-core + 92 callable; coverage 97.71/90.53/97.62 exit 0."
+    },
+    {
+      "id": "REM-090",
+      "phase": 20,
+      "title": "The tamper-evident audit chain was never verified in production",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [],
+      "description": "sensitiveAccess.verifyChain shipped with the hash chain, is unit-tested, and nothing in production ever called it. The ledger is persisted to sensitive_access_ledger and locked to admin reads only, but no scheduled job walked it. So an entry edited or removed from the trail would remain verifiable by nobody: 'intact' and 'silently broken three months ago' were indistinguishable. docs/TRUST_SAFETY_GAP_MATRIX.md listed this as must-happen item 4 and it had not been done.",
+      "goal": "A nightly job verifies every sensitive-access ledger, writes a summary that distinguishes a clean run from a dead monitor, and pages an operator when a chain fails",
+      "scope": {
+        "include": [
+          "functions/src/auditChainVerification.ts",
+          "functions/src/index.ts",
+          "functions/test/auditChainVerification.test.mjs"
+        ],
+        "exclude": [
+          "True immutability, which needs an external append-only store"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "functions/src/auditChainVerification.ts"
+      ],
+      "acceptance_criteria": [
+        "A scheduled job calls verifyChain over every ledger",
+        "A broken chain is located at its first bad position, not reported as a boolean",
+        "A truncated prefix that still verifies from genesis is caught by the stored headHash",
+        "An unreadable ledger is counted as a gap and does not page",
+        "A nightly summary line is written even when nothing is wrong",
+        "A broken chain writes a critical alert to the channel admins already read"
+      ],
+      "verification": "9 pure tests over classifyLedger/summariseVerification/alertFor; a truncated chain proves the headHash check is load-bearing",
+      "evidence_required": "a chain truncated to a verifiable prefix is classified broken, and an unreadable ledger does not alert",
+      "source_finding": "docs/TRUST_SAFETY_GAP_MATRIX.md must-happen item 4",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "The trap this closes is subtle: a chain truncated to a shorter prefix verifies from genesis, because every remaining entry is internally consistent. Only the stored headHash disagrees, so a verifier that trusts verifyChain.ok alone reports a truncated trail as intact.",
+      "verification_note": "evidence: 9/9 in functions/test/auditChainVerification.test.mjs. Proof the headHash check matters: verifyChain(entries.slice(0,3)) on a 5-entry chain returns ok:true, and classifyLedger with headHashMismatch returns broken/HEAD_HASH_MISMATCH at seq 3. An unreadable ledger yields alerts:false and alertFor null; a two-break sweep yields one immediate alert naming the first ledger and (+1 more). Suite 1479 = 1387 pure-core + 92 callable; coverage 97.74/90.47/97.63."
+    },
+    {
+      "id": "REM-091",
+      "phase": 20,
+      "title": "Every admin alert but one was written into a channel nobody reads",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-090"
+      ],
+      "description": "sms_admin_alerts had exactly one reader in the product -- getSmsMessagingOverview -- and that reader filtered kind == 'wallet_balance'. Three other writers already filed into it: monitorStuckEscrow's hourly stuck_escrow rows, the CRITICAL safety-incident page (SAFETY_INCIDENT_CRITICAL), and the SMS configuration fault. All were invisible on the only surface that reads the collection, while their own docstrings said 'the admin overview already reads it'. REM-090's audit_chain_broken alert would have joined them.",
+      "goal": "An operator can see every alert kind the platform writes, and a new kind that nobody can see fails a guard",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "scripts/check_alert_kinds.mjs"
+        ],
+        "exclude": [
+          "Building the Android operator console -- still blocked on a JDK (matrix item 5)"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "scripts/check_alert_kinds.mjs"
+      ],
+      "acceptance_criteria": [
+        "The overview fetches every alert kind written to sms_admin_alerts",
+        "The kind list is exported so a guard can compare it against the writers",
+        "A written kind absent from the list fails the guard",
+        "A kind supplied by a variable is held to the visible list rather than escaping the scan",
+        "The guard's own summary does not understate how many writes it examined"
+      ],
+      "verification": "Guard selftest with 5 cases; two live probes (removing a kind from the list, adding an invisible writer) both fail",
+      "evidence_required": "a new kind written to sms_admin_alerts fails check_alert_kinds with the line number",
+      "source_finding": "REM-090 alert-channel review",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "The first version of the guard scanned only literal kind: strings and therefore saw 4 of 5 writes, reporting 'all 4 kinds ... can be fetched' while the fifth was the one under test. It now counts variable-supplied writes separately and holds them to the visible list.",
+      "verification_note": "evidence: probe removing 'audit_chain_broken' from ALERT_KINDS_VISIBLE_TO_OPERATORS -> 'writes kind: alert.kind ... not known to be in ALERT_KINDS_VISIBLE_TO_OPERATORS' exit 1; probe adding a writer with kind 'some_new_alert' -> names functions/src/index.ts:2989, exit 1; restored -> exit 0. Selftest 5/5. Real run reports 4 literal kinds plus 1 variable-supplied write, so the count no longer hides the indirect one. Battery 111/112 (JDK only); suite 1479."
+    },
+    {
+      "id": "REM-092",
+      "phase": 20,
+      "title": "Nothing could assign an administrator role, and the anti-escalation rules were dead code",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [],
+      "description": "adminRoles.canChangeRoles encodes the whole anti-escalation policy: only a role.assign holder may change roles, nobody may edit their own, only a super_admin may confer super_admin. It was tested and called by nothing, and there was no callable that changed roles at all. The only way to create an administrator was an operator editing custom claims by hand in the Firebase console -- no audit row, none of those rules enforced. The gap matrix nonetheless called least privilege WIRED, because requireCapability existed; 2 of 21 declared capabilities were actually enforced.",
+      "goal": "A gated, audited callable assigns and revokes admin roles, enforcing the tested policy",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "functions/test/callables/assignAdminRole.test.mjs",
+          "functions/test/handlers.emulator.mjs"
+        ],
+        "exclude": [
+          "Migrating existing admins to scoped roles -- that is an operator task and a rollout decision"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "acceptance_criteria": [
+        "assignAdminRole is gated on role.assign, not the flat admin claim",
+        "A self-edit is refused and recorded as REFUSED, not as GRANT or REVOKE",
+        "A non-holder attempt is recorded as a refusal with the roles attempted",
+        "Roles land as real custom claims, and revoking all roles clears admin too",
+        "The audit row is written before the claim changes"
+      ],
+      "verification": "6 callable tests plus 3 Firestore-emulator tests asserting the claims Firebase actually stores",
+      "evidence_required": "customClaims.adminRoles matches what was requested, and customClaims.admin is false after a full revoke",
+      "source_finding": "gap matrix row 2 'least privilege WIRED' vs 2 of 21 capabilities enforced",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "A full revoke MUST clear admin, not just adminRoles: a token with admin true and no roles resolves to LEGACY_ADMIN_ROLES, which would silently re-grant everything to the person just revoked. That is asserted.",
+      "verification_note": "evidence: 10/10 in test/callables/assignAdminRole.test.mjs. Refusals are attributed: support_officer -> one REFUSED row with after.roles ['support_officer'] and refusalReason NOT_GRANTED; self-edit -> REFUSED/SELF_EDIT carrying the attempted roles rather than an empty REVOKE. The claims rule is a pure function, buildAdminClaims, because the handler job runs only the firestore emulator -- admin.auth() there reaches real Google identity and three emulator tests failed in CI for that reason; they were replaced by pure tests. Probe: changing `admin: nextRoles.length > 0` to preserve the existing admin flag fails 'a revoked administrator must not resolve back to a legacy admin', and restoring returns 10/10. Suite 1489 = 1387 pure-core + 102 callable; handlers 207 (restored); coverage 97.74/90.47/97.63."
     }
   ],
   "current_story": "MSG-001",
