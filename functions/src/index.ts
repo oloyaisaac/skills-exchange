@@ -3448,6 +3448,7 @@ async function recordSensitiveRead(input: {
         purposeRef: input.purposeRef.trim() || "(none supplied)",
         outcome: input.outcome,
         ...(input.denialReason ? { denialReason: input.denialReason } : {}),
+        resultCount: input.resultCount,
         at: now,
       });
       const head = ledger[ledger.length - 1];
