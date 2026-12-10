@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   BLOCK_REASONS,
   MAX_BLOCK_NOTE_LENGTH,
+  blockIdFor,
   createBlock,
   isBlockedBetween,
   blockedCounterparties,
@@ -123,4 +124,29 @@ test("GAP-007: an excluded-by-block candidate is dropped at eligibility, with a 
   assert.deepEqual(withBlock.eligible, [], "a blocked candidate was still eligible");
   assert.equal(withBlock.excluded.length, 1);
   assert.equal(withBlock.excluded[0].reason, "BLOCKED", "the exclusion must say BLOCKED, not disappear silently");
+});
+
+// ------------------------------------------------------------------------------------------------
+// The document id. Uids are OPAQUE, and the first version of this assumed otherwise.
+// ------------------------------------------------------------------------------------------------
+
+test("GAP-007: two different pairs whose uids contain underscores cannot collide", () => {
+  // `${blocker}_${blocked}` is injective only if uids never contain "_", which is not a guarantee the
+  // platform can make. "a_b" blocking "c" and "a" blocking "b_c" both render as "a_b_c": the second
+  // write silently overwrites the first block, and for a safety record that is the worst failure
+  // available -- the block exists and protects the wrong person.
+  const pairOne = blockIdFor("a_b", "c");
+  const pairTwo = blockIdFor("a", "b_c");
+  assert.notEqual(pairOne, pairTwo, "two distinct pairs produced the same document id");
+});
+
+test("GAP-007: the id is stable, opaque, and refuses a missing uid", () => {
+  // Stable, so `unblockUser` finds the record `blockUser` wrote without reading a query.
+  assert.equal(blockIdFor("alice", "bob"), blockIdFor("alice", "bob"));
+  // Directional: alice blocking bob is a different record from bob blocking alice, which is what lets
+  // unblocking remove only the caller's own block.
+  assert.notEqual(blockIdFor("alice", "bob"), blockIdFor("bob", "alice"));
+  // Opaque: no uid is recoverable from the id, and it carries no delimiter to parse.
+  assert.match(blockIdFor("alice", "bob"), /^[0-9a-f]{32}$/);
+  assert.throws(() => blockIdFor("", "bob"), /both uids/);
 });

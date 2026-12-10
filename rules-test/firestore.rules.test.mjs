@@ -2289,30 +2289,49 @@ test("a review report cannot be forged, and only its reporter or an admin may re
 test("blocked_users: you can read your own blocks, never someone else's, and never write one", async () => {
   const OWNER = "uid_owner";
   const OTHER = "uid_other";
+  const TARGET = "uid_target";
+
+  // The documents have to EXIST for a read rule to be exercised: a read of an absent document is
+  // denied whatever the rule says, so an empty collection would make every assertion below pass for
+  // the wrong reason. Seeded with rules bypassed, exactly as `blockUser` would write them.
+  // Ids are opaque hashes in production (`blockIdFor`), and these fixtures use ids that are NOT
+  // derived from the uids on purpose: the rule must read the stored `blockerUid` field, never parse the
+  // id. A uid may itself contain an underscore, so `${blocker}_${blocked}` both collides and breaks
+  // parsing -- an earlier version of this rule split the id on "_" and could not read a single block.
+  const OWNER_BLOCK = "b7f1c0de9a2e4d6f8b3a5c7e9d1f2a4c";
+  const OWNER_BLOCK_TARGET = "0a9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c";
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "blocked_users", OWNER_BLOCK), {
+      blockerUid: OWNER, blockedUid: OTHER, reason: "harassment", createdAt: 1,
+    });
+    await setDoc(doc(db, "blocked_users", OWNER_BLOCK_TARGET), {
+      blockerUid: OWNER, blockedUid: TARGET, reason: "safety", createdAt: 1,
+    });
+  });
 
   // Your own block list is readable -- the app needs it to hide blocked people.
-  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "blocked_users", `${OWNER}_${OTHER}`)));
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "blocked_users", OWNER_BLOCK)));
 
   // Someone else's block list is not. Knowing who a third party has blocked is information about that
   // third party's safety decisions.
-  await assertFails(getDoc(doc(as(OTHER, freshAuth()), "blocked_users", `${OWNER}_${OTHER}`)));
+  await assertFails(getDoc(doc(as(OTHER, freshAuth()), "blocked_users", OWNER_BLOCK)));
 
   // The person who was BLOCKED cannot read the block that names them. This is the half that matters
   // most: "you have been blocked" is itself contact, and it tells someone who is being avoided which
   // relationship to route around next.
-  await assertFails(getDoc(doc(as(OTHER, freshAuth()), "blocked_users", `${OTHER}_${OWNER}`)));
+  await assertFails(getDoc(doc(as(OTHER, freshAuth()), "blocked_users", OWNER_BLOCK_TARGET)));
   // ... and a block naming them as the target, written by someone else, is invisible too.
-  const TARGET = "uid_target";
-  await assertFails(getDoc(doc(as(TARGET, freshAuth()), "blocked_users", `${OWNER}_${TARGET}`)));
+  await assertFails(getDoc(doc(as(TARGET, freshAuth()), "blocked_users", OWNER_BLOCK_TARGET)));
 
   // Anonymous callers see nothing at all.
-  await assertFails(getDoc(doc(anon(), "blocked_users", `${OWNER}_${OTHER}`)));
+  await assertFails(getDoc(doc(anon(), "blocked_users", OWNER_BLOCK)));
 
   // A client cannot write its own block, even a well-formed one: dispatch reads this collection to
   // decide who NOT to contact, so a row written without `createBlock` would be a safety decision made
   // from unchecked input.
   await assertFails(
-    setDoc(doc(as(OWNER, freshAuth()), "blocked_users", `${OWNER}_${OTHER}`), {
+    setDoc(doc(as(OWNER, freshAuth()), "blocked_users", OWNER_BLOCK), {
       blockerUid: OWNER,
       blockedUid: OTHER,
       reason: "harassment",
@@ -2320,5 +2339,5 @@ test("blocked_users: you can read your own blocks, never someone else's, and nev
     })
   );
   // Nor delete one, which is what unblocking is: `unblockUser` is the only path.
-  await assertFails(deleteDoc(doc(as(OWNER, freshAuth()), "blocked_users", `${OWNER}_${OTHER}`)));
+  await assertFails(deleteDoc(doc(as(OWNER, freshAuth()), "blocked_users", OWNER_BLOCK)));
 });

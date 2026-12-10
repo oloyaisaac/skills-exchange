@@ -18,6 +18,17 @@ process.env.OPPORTUNITY_REF_SECRET = process.env.OPPORTUNITY_REF_SECRET || "emul
 import test from "node:test";
 import assert from "node:assert/strict";
 import admin from "firebase-admin";
+import { createHash } from "node:crypto";
+
+/**
+ * The document id `blockUser` writes, recomputed here rather than duplicated.
+ *
+ * A hash, because uids are opaque and may contain "_": `${blocker}_${blocked}` lets `a_b` blocking `c`
+ * and `a` blocking `b_c` collide, so one block silently overwrites another. The id is not readable by
+ * any rule -- they all use the stored `blockerUid` field -- so only the writer and this test need it.
+ */
+const blockIdOf = (blockerUid, blockedUid) =>
+  createHash("sha256").update(`${blockerUid}\u0000${blockedUid}`).digest("hex").slice(0, 32);
 import functionsTest from "firebase-functions-test";
 import { rateDocId } from "../lib/rateLimit.js";
 // The version the server requires. Imported rather than copied: a hardcoded date would pass today and
@@ -3658,7 +3669,7 @@ test("blocking a person stops them being contacted and cannot be forged or undon
   );
   assert.equal(result.blocked, true);
 
-  const stored = await admin.firestore().collection("blocked_users").doc(`${posterUid}_${blockedUid}`).get();
+  const stored = await admin.firestore().collection("blocked_users").doc(blockIdOf(posterUid, blockedUid)).get();
   assert.equal(stored.exists, true, "the block was not persisted");
   assert.equal(stored.data().blockerUid, posterUid);
   assert.equal(stored.data().blockedUid, blockedUid);
@@ -3672,7 +3683,7 @@ test("blocking a person stops them being contacted and cannot be forged or undon
   // ever removes the CALLER's own record, and there is none.
   const theirAttempt = await callable.unblockUser({ blockedUid: posterUid }, { auth: { uid: blockedUid } });
   assert.equal(theirAttempt.alreadyAbsent, true, "a third party removed someone else's block");
-  const stillThere = await admin.firestore().collection("blocked_users").doc(`${posterUid}_${blockedUid}`).get();
+  const stillThere = await admin.firestore().collection("blocked_users").doc(blockIdOf(posterUid, blockedUid)).get();
   assert.equal(stillThere.exists, true, "the block was removed by the wrong person");
 
   // Blocking twice is idempotent: one document, not two rows.
@@ -3684,7 +3695,7 @@ test("blocking a person stops them being contacted and cannot be forged or undon
   // And the blocker can undo it.
   const undone = await callable.unblockUser({ blockedUid }, { auth: { uid: posterUid } });
   assert.equal(undone.unblocked, true);
-  const gone = await admin.firestore().collection("blocked_users").doc(`${posterUid}_${blockedUid}`).get();
+  const gone = await admin.firestore().collection("blocked_users").doc(blockIdOf(posterUid, blockedUid)).get();
   assert.equal(gone.exists, false);
 });
 

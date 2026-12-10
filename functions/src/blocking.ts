@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // GAP-007: blocking a person.
 //
 // The matrix carried this as "NOT IMPLEMENTED -- zero code". Blocking is the one safety control a user
@@ -133,4 +135,27 @@ export function blockedCounterparties(
  */
 export function revealsBlockToBlockedPerson(): boolean {
   return false;
+}
+
+/**
+ * The document id for a block: a hash of both uids, not `{blocker}_{blocked}`.
+ *
+ * GAP-007 review: the first version used `${blockerUid}_${blockedUid}`, and uids are opaque strings that
+ * MAY contain an underscore. Two different pairs then produce the same id -- `a_b` blocking `c` and `a`
+ * blocking `b_c` both give `a_b_c` -- so the second write silently overwrites the first block, and the
+ * rule that reads `blockerUid` would then deny the real blocker access to a record they own. It is even
+ * possible for a block to be written to the id of a DIFFERENT pair, which for a safety record is the
+ * worst failure available: the block exists, and protects the wrong person.
+ *
+ * A hash makes the mapping injective in practice without assuming anything about uid characters. It is
+ * deliberately not reversible: nothing needs to recover the uids from the id, because both are stored as
+ * fields, and the fields are what every reader and rule uses.
+ *
+ * Not cryptographic security -- it is a uniqueness measure over two 28-character ids. SHA-256 truncated to
+ * 32 hex characters is far past the birthday bound for any realistic number of blocks.
+ */
+export function blockIdFor(blockerUid: string, blockedUid: string): string {
+  if (!blockerUid || !blockedUid) throw new Error("a block id needs both uids");
+  // `\u0000` cannot appear in a uid, so the concatenation is unambiguous before hashing.
+  return createHash("sha256").update(`${blockerUid}\u0000${blockedUid}`).digest("hex").slice(0, 32);
 }

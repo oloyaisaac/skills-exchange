@@ -399,7 +399,7 @@ import {
 } from "./matching/availability";
 import { MAX_CELLS } from "./matching/geohash";
 import { runDispatchTick, DISPATCHABLE_STATUS_LIST, type DispatchPorts } from "./matching/dispatchRunner";
-import { createBlock } from "./blocking.js";
+import { blockIdFor, createBlock } from "./blocking.js";
 import { type SmsProvider } from "./messaging/smsProvider";
 import {
   createUgaTextProvider,
@@ -9192,9 +9192,11 @@ export const blockUser = functions.runWith(callable()).https.onCall(async (data,
     throw new functions.https.HttpsError("not-found", "That person does not exist.");
   }
 
+  // A HASHED id, not `${blocker}_${blocked}`: uids are opaque and may contain an underscore, so
+  // concatenating them lets two different pairs collide and one block silently overwrite another.
   await db
     .collection("blocked_users")
-    .doc(`${block.blockerUid}_${block.blockedUid}`)
+    .doc(blockIdFor(block.blockerUid, block.blockedUid))
     .set({ ...block, updatedAt: Date.now() }, { merge: true });
 
   // Deliberately NOT notifying the blocked person, and deliberately not telling the caller whether the
@@ -9218,7 +9220,7 @@ export const unblockUser = functions.runWith(callable()).https.onCall(async (dat
     throw new functions.https.HttpsError("invalid-argument", "A block needs the person being unblocked.");
   }
 
-  const ref = db.collection("blocked_users").doc(`${context.auth.uid}_${blockedUid}`);
+  const ref = db.collection("blocked_users").doc(blockIdFor(context.auth.uid, blockedUid));
   const existing = await ref.get();
   if (!existing.exists) {
     // Idempotent by design: the end state the caller asked for already holds, and a client retrying
