@@ -100,9 +100,27 @@ export function evaluateRate(
   return { allowed: true, next: { windowStart, count: count + 1 }, retryAfterMs: 0 };
 }
 
-/** Firestore ids cannot contain `/`, and a callable name or uid could. */
+/**
+ * Firestore ids cannot contain `/`, and a callable name or uid could.
+ *
+ * Written without a regex on purpose. The first version used `/[/\s]/g`, which is a character class
+ * matching `/`, `\` and the letter `s` -- not "slash or whitespace". It turned `resolveDispute` into
+ * `re_olveDi_pute`, corrupting every key that contained an `s`, and the unit test missed it because it
+ * asserted only names without one. A silent key-rewrite is the worst failure this function can have: the
+ * limiter would still "work" while splitting one caller's traffic across keys, and it would be invisible
+ * until someone read the documents.
+ */
+export function sanitiseKeyPart(value: string): string {
+  let out = "";
+  for (const ch of value) {
+    // `trim()` on a single character is empty exactly for whitespace, which avoids the regex entirely.
+    out += ch === "/" || ch.trim() === "" ? "_" : ch;
+  }
+  return out;
+}
+
 export function rateDocId(callableName: string, uid: string): string {
-  return `${callableName.replace(/[/\\s]/g, "_")}__${uid.replace(/[/\\s]/g, "_")}`;
+  return `${sanitiseKeyPart(callableName)}__${sanitiseKeyPart(uid)}`;
 }
 
 /**

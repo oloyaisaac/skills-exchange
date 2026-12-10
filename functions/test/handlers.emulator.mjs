@@ -15,6 +15,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import admin from "firebase-admin";
 import functionsTest from "firebase-functions-test";
+import { rateDocId } from "../lib/rateLimit.js";
 
 // `../lib/index.js` initialises the default admin app itself (as it does in Cloud Functions), so the
 // test must not initialise it first: doing so would raise app/duplicate-app.
@@ -2754,18 +2755,24 @@ test("REM-017: the rate limiter refuses the call past the limit, and a refusal i
   // authorization grounds, and that is the point -- the limiter runs BEFORE the handler, so a caller
   // cannot spend an unlimited number of authorization checks either. The calls that fail are exactly the
   // ones worth limiting, which is also why the counter is written before the handler runs.
+  assert.equal(typeof callable.dispute, "function",
+    "the mapped key must exist: a missing key makes every call throw a TypeError, which the catch " +
+    "below would count as a refusal-or-not and the test would report the limiter broken");
   let refused = 0;
   for (let attempt = 0; attempt < 12; attempt += 1) {
     try {
-      await callable.resolveDispute({ disputeId: "nope", resolution: "RESOLVED" }, { auth: { uid: "rate_caller" } });
+      await callable.dispute({ disputeId: "nope", resolution: "RESOLVED" }, { auth: { uid: "rate_caller" } });
     } catch (error) {
       if (error.code === "resource-exhausted") refused += 1;
     }
   }
   assert.ok(refused >= 1, "the 11th and 12th calls must be refused by the limiter");
+  // The id is built by the production helper, not hand-written: a hand-built string here would agree
+  // with itself whatever the helper did, which is how a key-corrupting regex survived review once
+  // already. `rateDocId` is the same function the limiter uses, so this reads the document it wrote.
   const counter = (await db.collection("callable_rate_limits")
-    .doc(`resolveDispute__rate_caller`).get()).data();
-  assert.ok(counter, "the counter document must exist");
+    .doc(rateDocId("resolveDispute", "rate_caller")).get()).data();
+  assert.ok(counter, `the counter document must exist at ${rateDocId("resolveDispute", "rate_caller")}`);
   assert.equal(counter.count, 10, "the counter stops at the limit; refusals must not advance it");
 });
 
@@ -2775,10 +2782,11 @@ test("REM-017: one caller's budget does not spend another's", async () => {
   // behind the same account... and, conversely, a limit keyed on IP alone would throttle a whole office.
   for (let attempt = 0; attempt < 12; attempt += 1) {
     try {
-      await callable.resolveDispute({ disputeId: "nope", resolution: "RESOLVED" }, { auth: { uid: "busy_caller" } });
+      await callable.dispute({ disputeId: "nope", resolution: "RESOLVED" }, { auth: { uid: "busy_caller" } });
     } catch { /* refusals are the point */ }
   }
-  const other = await db.collection("callable_rate_limits").doc("resolveDispute__quiet_caller").get();
+  const other = await db.collection("callable_rate_limits")
+    .doc(rateDocId("resolveDispute", "quiet_caller")).get();
   assert.equal(other.exists, false, "an unrelated caller must have no counter at all");
 });
 

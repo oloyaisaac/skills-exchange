@@ -9,7 +9,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { evaluateRate, rateDocId, policyFor, DEFAULT_RATE_POLICY, RATE_POLICIES } from "../lib/rateLimit.js";
+import {
+  evaluateRate,
+  enforceRate,
+  rateDocId,
+  policyFor,
+  sanitiseKeyPart,
+  DEFAULT_RATE_POLICY,
+  RATE_POLICIES,
+} from "../lib/rateLimit.js";
 
 const POLICY = { limit: 3, windowMs: 1_000 };
 
@@ -91,4 +99,85 @@ test("a callable name or uid containing a slash still yields one document id", (
   const id = rateDocId("admin/jobs", "uid/with/slash");
   assert.equal(id.includes("/"), false);
   assert.equal(rateDocId("getWallet", "abc"), "getWallet__abc");
+});
+
+test("a name is preserved except for the characters that must be replaced", () => {
+  // The regression this pins: the first implementation used `/[/\s]/g`, a character class matching
+  // "/", "\" and the LETTER "s". `resolveDispute` became `re_olveDi_pute`, so every key containing an
+  // "s" was corrupted -- and the old test above passed because it only used names without one. The
+  // limiter would still have refused calls, while silently splitting one caller's traffic across keys.
+  assert.equal(rateDocId("resolveDispute", "uid1"), "resolveDispute__uid1");
+  assert.equal(sanitiseKeyPart("releaseEscrowToWorker"), "releaseEscrowToWorker");
+  assert.equal(sanitiseKeyPart("sendMessage"), "sendMessage");
+  assert.equal(sanitiseKeyPart("has spaces"), "has_spaces");
+  assert.equal(sanitiseKeyPart("a/b"), "a_b");
+  // Backslashes are legal in a Firestore id and are left alone; only `/` and whitespace are rewritten.
+  assert.equal(sanitiseKeyPart("a\\b"), "a\\b");
+});
+
+// --- enforceRate: the I/O half, tested against a fake store so the refusal path is exercised without
+// an emulator. The emulator suite covers the same handler end to end; this covers the logic in isolation
+// so a break is attributable rather than "something in the emulator".
+
+function fakeStore() {
+  const docs = new Map();
+  return {
+    docs,
+    async read(key) {
+      return docs.get(key);
+    },
+    async write(key, record) {
+      docs.set(key, record);
+    },
+  };
+}
+
+test("enforceRate refuses past the limit and leaves the stored record unchanged", async () => {
+  const store = fakeStore();
+  const calls = [];
+  const hit = () => enforceRate("resolveDispute", "u1", store, 1_000, async () => {
+    calls.push(1);
+    return "ok";
+  });
+
+  for (let i = 0; i < 10; i += 1) await hit();
+  assert.equal(calls.length, 10, "ten calls should reach the handler");
+
+  await assert.rejects(hit(), (error) => {
+    assert.equal(error.code, "resource-exhausted");
+    assert.match(error.message, /Too many requests/);
+    return true;
+  });
+  assert.equal(calls.length, 10, "the refused call must NOT reach the handler");
+  assert.equal(store.docs.get("resolveDispute__u1").count, 10);
+});
+
+test("a handler that throws is still charged", async () => {
+  // The write happens before the handler, so a failing handler cannot be hammered for free. This is the
+  // property that makes the limiter useful against an endpoint an attacker is probing.
+  const store = fakeStore();
+  for (let i = 0; i < 3; i += 1) {
+    await enforceRate("cancelJob", "u2", store, 2_000, async () => {
+      throw new Error("handler failed");
+    }).catch(() => undefined);
+  }
+  assert.equal(store.docs.get("cancelJob__u2").count, 3);
+});
+
+test("an unauthenticated call is not rate limited, because there is no caller to key on", async () => {
+  // It will be refused as `unauthenticated` by the handler anyway; keying it would mean guessing an
+  // identity, and failing closed here would turn "not signed in" into "rate limited".
+  const store = fakeStore();
+  const result = await enforceRate("getWallet", undefined, store, 3_000, async () => "passed");
+  assert.equal(result, "passed");
+  assert.equal(store.docs.size, 0);
+});
+
+test("two callers do not share a bucket", async () => {
+  const store = fakeStore();
+  const run = (uid) => enforceRate("resolveDispute", uid, store, 4_000, async () => "ok");
+  for (let i = 0; i < 10; i += 1) await run("a");
+  // `a` is now exhausted; `b` must be untouched.
+  assert.equal(await run("b"), "ok");
+  await assert.rejects(run("a"), (error) => error.code === "resource-exhausted");
 });
