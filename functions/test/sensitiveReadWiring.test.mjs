@@ -125,3 +125,49 @@ test("the ledger collection is admin-readable and unwritable from a client", () 
   assert.match(block[1], /allow read: if isAdmin\(\)/);
   assert.match(block[1], /allow write: if false/);
 });
+
+test("the SOS queue records its reads, and names them as SOS reads", () => {
+  // REM-081: `getSosQueue` returned live emergencies with precise GPS and wrote nothing. This is the
+  // same assertion the dispute queue has, for the same reason -- the behavioural version needs the
+  // emulator, and the failure mode is a handler that simply does not call the recorder.
+  const source = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const start = source.indexOf("export const getSosQueue");
+  assert.ok(start > 0, "getSosQueue must exist");
+  const end = source.indexOf("\n});", start);
+  const handler = source.slice(start, end);
+
+  assert.match(handler, /purposeRef/, "the handler must read a purpose reference");
+  const calls = handler.match(/recordSensitiveRead\(/g) || [];
+  assert.equal(calls.length, 2, `a grant AND a denial must be recorded; found ${calls.length} call(s)`);
+
+  // The record must name what was actually disclosed. `recordSensitiveRead` hardcoded
+  // "dispute_evidence" until REM-081, so an SOS read would have been filed as a dispute read -- a false
+  // entry in a hash-chained trail, which is worse than the missing entry it replaced.
+  const recordTypes = [...handler.matchAll(/recordType:\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    [...new Set(recordTypes)],
+    ["sos_incident"],
+    `every recorded read must be typed sos_incident; found ${JSON.stringify(recordTypes)}`
+  );
+
+  // ...and the count of what was disclosed, not merely that a read happened.
+  assert.match(handler, /resultCount:\s*incidents\.length/);
+});
+
+test("the sensitive-read recorder is told the record type by every caller", () => {
+  // The parameter is required, and this pins why: a default would silently reintroduce one record type
+  // for every caller, which is exactly the defect. TypeScript enforces the argument; this asserts the
+  // signature did not grow a default that would let a future caller omit it.
+  const source = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const start = source.indexOf("async function recordSensitiveRead");
+  assert.ok(start > 0);
+  const signature = source.slice(start, source.indexOf("Promise<void>", start));
+  assert.match(signature, /recordType:\s*import\("\.\/adminRoles\.js"\)\.SensitiveRecord/);
+  assert.doesNotMatch(signature, /recordType\?|=/, "recordType must not be optional or defaulted");
+});
+
+test("sos_incident is a sensitive record mapped to incident.read", () => {
+  const roles = fs.readFileSync(new URL("../src/adminRoles.ts", import.meta.url), "utf8");
+  assert.match(roles, /\|\s*"sos_incident"/, "sos_incident must be a SensitiveRecord member");
+  assert.match(roles, /sos_incident:\s*"incident\.read"/, "reading an emergency requires incident.read");
+});

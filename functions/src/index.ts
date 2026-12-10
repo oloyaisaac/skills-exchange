@@ -3413,6 +3413,11 @@ export const onSosIncidentCreated = functions.runWith({
  */
 async function recordSensitiveRead(input: {
   actorUid: string;
+  // WHICH kind of record was disclosed. This was hardcoded to `"dispute_evidence"` when the disputes
+  // queue was the only caller. Reusing the helper without parameterising it would stamp a false record
+  // type into a hash-chained trail -- an auditor reading "dispute_evidence" for an alarm raised at
+  // gunpoint has been misled by the audit itself, which is worse than the silence it replaced.
+  recordType: import("./adminRoles.js").SensitiveRecord;
   outcome: "GRANTED" | "DENIED";
   purposeRef: string;
   denialReason?: string;
@@ -3434,7 +3439,7 @@ async function recordSensitiveRead(input: {
       const ledger = appendAudit(existing, {
         actorUid: input.actorUid,
         action: "READ_SENSITIVE_RECORD",
-        recordType: "dispute_evidence",
+        recordType: input.recordType,
         subjectUid: "", // the queue discloses a set, not one subject
         // The ledger refuses a blank purpose outright, which is right for a grant and impossible for a
         // denial -- the whole point of a refused read is that no purpose was given. `sensitiveAccess`
@@ -5187,6 +5192,7 @@ export const getDisputesQueue = functions.runWith(callable()).https.onCall(async
     // failed audit write must not turn a clear refusal into a confusing error -- but it is logged.
     await recordSensitiveRead({
       actorUid,
+      recordType: "dispute_evidence",
       outcome: "DENIED",
       denialReason: "NO_PURPOSE",
       purposeRef: "",
@@ -5215,6 +5221,7 @@ export const getDisputesQueue = functions.runWith(callable()).https.onCall(async
   // belongs in a trail.
   await recordSensitiveRead({
     actorUid,
+    recordType: "dispute_evidence",
     outcome: "GRANTED",
     purposeRef,
     resultCount: disputes.length,
@@ -6325,6 +6332,36 @@ export const getSosQueue = functions.runWith(callable()).https.onCall(async (dat
     );
   }
 
+  // PHASE 2: the SOS queue is a SENSITIVE READ and it is now recorded, for the same reason the dispute
+  // queue is.
+  //
+  // What this returned, to any holder of the `admin` claim, with no trail: every live emergency -- the
+  // precise GPS of a person who pressed SOS, the district, and the parties involved. `recordSensitiveRead`
+  // and its hash-chained ledger existed when this was written and were wired to the dispute queue only.
+  // The repository's own comment in the client says it plainly: "the SOS queue holds live emergency
+  // incidents with their locations".
+  //
+  // A location is one of the few things that cannot be reissued. A log of who looked at an emergency,
+  // and why, is the only control that survives the disclosure.
+  const purposeRef = typeof data?.purposeRef === "string" ? data.purposeRef.trim() : "";
+  const actorUid = context.auth?.uid ?? "";
+  if (purposeRef.length === 0) {
+    // A refusal is recorded too -- a pattern of refusals is what an insider-threat review looks for.
+    // Best-effort: a failed audit write must not turn a clear refusal into a confusing error.
+    await recordSensitiveRead({
+      actorUid,
+      recordType: "sos_incident",
+      outcome: "DENIED",
+      purposeRef,
+      denialReason: "purpose_required",
+      resultCount: 0,
+    });
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "A purpose reference is required to read the emergency queue."
+    );
+  }
+
   const { status } = data;
   let query = db.collection("sosIncidents").orderBy("raisedAt", "desc");
 
@@ -6337,6 +6374,17 @@ export const getSosQueue = functions.runWith(callable()).https.onCall(async (dat
     id: doc.id,
     ...doc.data()
   }));
+
+  // How much was disclosed, not just that a read happened: "the whole live queue" and "one incident"
+  // are different events to a reviewer, and the count is the only part of the content that belongs in
+  // a trail.
+  await recordSensitiveRead({
+    actorUid,
+    recordType: "sos_incident",
+    outcome: "GRANTED",
+    purposeRef,
+    resultCount: incidents.length,
+  });
 
   return { success: true, incidents };
 });

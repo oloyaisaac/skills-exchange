@@ -206,6 +206,17 @@ message it records is a second copy of the data it exists to protect.
 **Honest limit:** this makes tampering detectable, not impossible. True immutability needs an external
 append-only store, which is not configured.
 
+**Wired to (2026-11-24):** `getDisputesQueue` and `getSosQueue`. The second was missed until REM-081
+for a reason worth keeping: `recordSensitiveRead` hardcoded `recordType: "dispute_evidence"`, so the
+recorder could not describe an emergency read truthfully. Filing a live-GPS disclosure as dispute evidence
+would have put a false entry in a tamper-evident trail — worse than the silence it replaced — so the type
+is now a required parameter and `sos_incident` is a `SensitiveRecord` mapped to `incident.read`.
+The SOS queue still returns full coordinates; it adds a record, not a redaction.
+
+**Not wired, and it matters:** the operator desk does not call `getSosQueue` at all
+(`loadAdminSosQueue` reads Room only — REM-082). Recording reads of a queue nobody calls protects
+nothing yet; the client wiring is the remaining work.
+
 ---
 
 ## 3. What remains before launch — must-happen list

@@ -9066,6 +9066,88 @@
       "review_report": "scripts/check_admin_audit_written.mjs",
       "notes": "Three successive helperBody parse failures, each silent, all found by asserting against a real helper.",
       "verification_note": "evidence: SELF_ATTRIBUTED now has 3 names; KNOWN_UNAUDITED has 1 (applyRetentionPolicy). Probes gave 'resolveReport is in SELF_ATTRIBUTED but does not write its own author' for both regressions; restored gives OK (7 mutating, 22 gated)."
+    },
+    {
+      "id": "REM-081",
+      "phase": 19,
+      "title": "The emergency queue disclosed live GPS with no read record",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-079",
+        "REM-080"
+      ],
+      "description": "getSosQueue returned every live SOS incident with precise coordinates and parties, with no trail, and recordSensitiveRead hardcoded recordType dispute_evidence so it could not record an SOS read truthfully.",
+      "goal": "A read of live emergency locations is recorded with its true record type, and a refusal to state a purpose is recorded too",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "functions/src/adminRoles.ts",
+          "scripts/check_admin_audit_written.mjs",
+          "functions/test/handlers.emulator.mjs"
+        ],
+        "exclude": [
+          "Unrelated refactors",
+          "Changes outside the finding's stated files"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "functions/src/adminRoles.ts"
+      ],
+      "acceptance_criteria": [
+        "recordType is a required parameter of recordSensitiveRead",
+        "sos_incident is a SensitiveRecord mapped to incident.read",
+        "getSosQueue refuses an absent purpose and records the refusal",
+        "getSosQueue records the count of incidents disclosed",
+        "getSosQueue is in MUST_AUDIT_READ"
+      ],
+      "verification": "Guard probe renaming recordSensitiveRead fails naming getSosQueue; handler test asserts DENIED then GRANTED entries with recordType sos_incident",
+      "evidence_required": "The ledger entry naming sos_incident rather than dispute_evidence",
+      "source_finding": "SOS audit item 7",
+      "reviewer": "R09",
+      "review_report": "functions/src/sensitiveAccess.ts",
+      "notes": "The ledger could not name an SOS read truthfully, which is why the fix is parameterisation rather than wiring the existing helper.",
+      "verification_note": "evidence: MUST_AUDIT_READ 1->2; guard OK (2 disclosing callables). Probe: renaming recordSensitiveRead gives 'getSosQueue discloses private data but does not call recordSensitiveRead'. Handler test at handlers.emulator.mjs asserts the DENIED entry then a GRANTED entry with recordType sos_incident and resultCount 1."
+    },
+    {
+      "id": "REM-082",
+      "phase": 19,
+      "title": "The operator desk cannot see an SOS raised on someone else's phone",
+      "priority": "CRITICAL",
+      "status": "NOT_STARTED",
+      "depends_on": [
+        "REM-081"
+      ],
+      "description": "loadAdminSosQueue reads Room only. getSosQueue is the server queue that sees every incident, and no client code calls it; it is not a registered contract, which is why check_contracts_are_called passes.",
+      "goal": "An SOS raised on any device appears on an operator desk within one refresh",
+      "scope": {
+        "include": [
+          "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+          "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt",
+          "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+          "app/src/main/java/com/example/data/remote/CallableContracts.kt"
+        ],
+        "exclude": [
+          "Server-side changes already made in REM-081"
+        ]
+      },
+      "files_likely_affected": [
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt"
+      ],
+      "acceptance_criteria": [
+        "The desk merges server incidents with Room rows rather than replacing one with the other",
+        "getSosQueue is a registered callable contract",
+        "A purpose reference is supplied by the desk",
+        "Android unit tests cover the merge and the purpose"
+      ],
+      "verification": "Android unit tests plus the contract guard",
+      "evidence_required": "A test proving a server-only incident reaches the desk",
+      "source_finding": "SOS audit item 7",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "Not attempted in this pass: no JDK in the environment, the Kotlin suite cannot be compiled or run, and shipping unrun Android code to fix a life-safety path is worse than stating the gap.",
+      "status_reason": "Blocked by the environment: no JDK, so Kotlin cannot be compiled or tested here. The server side is ready."
     }
   ],
   "current_story": "MSG-001",

@@ -141,6 +141,12 @@ const KNOWN_UNAUDITED = [
  */
 const MUST_AUDIT_READ = [
   "getDisputesQueue",
+  // The same argument, and it was missed for the same reason: this returns live emergencies with the
+  // precise GPS of people who pressed SOS. A location cannot be reissued, and the ledger could not even
+  // name it -- `recordSensitiveRead` hardcoded `recordType: "dispute_evidence"`, so recording this read
+  // without parameterising that field would have written a false record type into a tamper-evident
+  // trail. `sos_incident` is now a `SensitiveRecord`, mapped to `incident.read`.
+  "getSosQueue",
 ];
 
 /** Admin-gated callables that only READ, and disclose nothing private. Listed so the set is closed. */
