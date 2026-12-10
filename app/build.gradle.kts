@@ -387,10 +387,59 @@ fun googleWebClientId(): String {
   val fromProperty = (project.findProperty("GOOGLE_WEB_CLIENT_ID") as String?)?.trim().orEmpty()
   if (fromProperty.isNotEmpty()) return fromProperty
   val dotEnv = rootProject.file(".env")
-  if (!dotEnv.exists()) return ""
-  val line = dotEnv.readLines().firstOrNull { it.trim().startsWith("GOOGLE_WEB_CLIENT_ID=") }
-    ?: return ""
-  return line.substringAfter("=").trim().trim('"')
+  if (dotEnv.exists()) {
+    val line = dotEnv.readLines().firstOrNull { it.trim().startsWith("GOOGLE_WEB_CLIENT_ID=") }
+    if (line != null) {
+      val value = line.substringAfter("=").trim().trim('"')
+      if (value.isNotEmpty()) return value
+    }
+  }
+  return webClientIdFromGoogleServices()
+}
+
+/**
+ * TASK-7: read the web OAuth client id out of the tracked `google-services.json`.
+ *
+ * The reported "Google sign-in does not work" had a plain cause: every source of the client id above is
+ * environment-provided, `.env` is gitignored, and a clean checkout has neither -- so `googleWebClientId()`
+ * returned "", `GoogleSignInHelper.isConfigured` was false, and the app showed "Google Sign-In is not
+ * configured in this build" on every single install. The feature was not broken; it was never switched
+ * on, and nothing in CI noticed because the app compiles perfectly with an empty id.
+ *
+ * The id was already in the repository. `google-services.json` carries a `client_type: 3` OAuth entry --
+ * the WEB client -- and that is exactly the audience an Android ID token must be minted for. It is a
+ * project identifier, not a secret (it is sent to Google in every sign-in and is present in the APK
+ * either way), which is why R06-P2-06 could move it out of *source* without it needing to be *absent*.
+ *
+ * The env/property/.env chain still wins, so a second Firebase project can be pointed at without a code
+ * change. This is only the fallback that makes the tracked configuration authoritative for a clean
+ * checkout.
+ */
+fun webClientIdFromGoogleServices(): String {
+  val file = project.file("google-services.json")
+  if (!file.exists()) return ""
+  return try {
+    val root = groovy.json.JsonSlurper().parse(file) as? Map<*, *> ?: return ""
+    val clients = root["client"] as? List<*> ?: return ""
+    for (client in clients) {
+      val oauthClients = (client as? Map<*, *>)?.get("oauth_client") as? List<*> ?: continue
+      for (oauth in oauthClients) {
+        val entry = oauth as? Map<*, *> ?: continue
+        // client_type 3 is the WEB client. Type 1 is the Android client, whose id must NOT be used as a
+        // requestIdToken audience -- Google rejects the exchange, which is the other way this feature
+        // fails with a message the user cannot act on.
+        if ((entry["client_type"] as? Number)?.toInt() == 3) {
+          val id = (entry["client_id"] as? String)?.trim().orEmpty()
+          if (id.endsWith(".apps.googleusercontent.com")) return id
+        }
+      }
+    }
+    ""
+  } catch (error: Exception) {
+    // A malformed file is google-services plugin's problem to report, not this function's. Returning ""
+    // keeps the Google button disabled with a readable message instead of failing configuration.
+    ""
+  }
 }
 
 // R14-P2-05: a release build without a signing key fails here, at configuration time, with a readable

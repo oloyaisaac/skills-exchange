@@ -42,6 +42,7 @@ import {
 } from "./dispatch.js";
 import { filterEligible, rankCandidates, type Candidate, type JobRequirement } from "./eligibility.js";
 import { discoverInRadius } from "./discovery.js";
+import { OPEN_TO_WORKERS } from "./jobStatusVocabulary.js";
 import type { LatLng } from "./geohash.js";
 import {
   activeAttemptDocuments,
@@ -129,15 +130,36 @@ export interface DispatchJob {
 }
 
 /**
- * The only statuses at which a job may be dispatched.
+ * The only statuses at which a job may be dispatched, in BOTH vocabularies that reach Firestore.
  *
- * An ALLOWLIST, not a list of terminal statuses, and the vocabulary is the app's real one
- * (`JobStatus` in Entities.kt), not an invented one. A deny-list is the wrong shape here: a status
- * added later would silently become dispatchable, and dispatch is the thing that contacts strangers
- * about a job. `POSTED` is the job awaiting workers; `QUOTING` is the same job while quotes arrive.
- * Once any worker is selected the job is no longer open to a dispatcher.
+ * An ALLOWLIST, not a list of terminal statuses. A deny-list is the wrong shape here: a status added
+ * later would silently become dispatchable, and dispatch is the thing that contacts strangers about a
+ * job.
+ *
+ * ## Why every entry appears twice
+ *
+ * There are two job-status vocabularies and BOTH are written to `jobs/{id}.status`:
+ *
+ *   - the local `JobStatus` enum (`Entities.kt`), which is what the state machine and the kanban use;
+ *   - the Firestore vocabulary (`firestore.rules`: `REQUESTED` / `QUOTED` / `ACCEPTED_FUNDED`), which
+ *     `JobStatusVocabulary.firestoreValue` translates to before `syncJobToFirestore` writes.
+ *
+ * REM-109: this set held only the LOCAL spelling, `POSTED`/`QUOTING`. The app writes `REQUESTED` for a
+ * posted job and `QUOTED` while quotes arrive, so neither ever matched and **dispatch never fired for a
+ * real job** -- while the job sat there looking correctly posted, and the dispatcher reported an empty
+ * service area. Every unit test passed because the fixtures used the local spelling, which is not what
+ * the app sends.
+ *
+ * So the set names both spellings, and `scripts/check_job_status_vocabulary_agreement.mjs` reads the
+ * Kotlin translation table and fails the build if a pre-hire local status ever maps to a value that is
+ * absent from here. Adding the literal alone would fix today and drift again the first time somebody
+ * edits the mapping.
+ *
+ * The four values are the two states, twice: `REQUESTED`/`POSTED` (awaiting workers) and
+ * `QUOTED`/`QUOTING` (the same job while quotes arrive). Once any worker is selected the job is
+ * `ACCEPTED_FUNDED`/`WORKER_SELECTED` and is no longer open to a dispatcher.
  */
-export const DISPATCHABLE_STATUSES: ReadonlySet<string> = new Set(["POSTED", "QUOTING"]);
+export const DISPATCHABLE_STATUSES: ReadonlySet<string> = OPEN_TO_WORKERS;
 
 /**
  * The same allowlist as a LIST, for the Firestore query that selects candidate jobs.

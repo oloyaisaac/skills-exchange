@@ -571,7 +571,10 @@ test("the ladder gate reads the injected policy, not a hardcoded default", async
 
 test("REM-103: the dispatch status list is derived from the runner's allowlist, not repeated", () => {
   const asArray = [...DISPATCHABLE_STATUS_LIST];
-  assert.deepEqual(asArray.slice().sort(), ["POSTED", "QUOTING"]);
+  // REM-109 widened the set to name BOTH vocabularies that reach `jobs/{id}.status`, so the assertion
+  // is no longer "exactly two values" but "exactly these states, in both spellings, and nothing else".
+  // Pinning the count instead would have made the fix look like a regression.
+  assert.deepEqual(asArray.slice().sort(), ["POSTED", "QUOTED", "QUOTING", "REQUESTED"]);
   // "Derived" has to mean something: every status the QUERY asks for must be one the RUNNER accepts,
   // or the query returns jobs that can never dispatch.
   for (const status of asArray) {
@@ -661,4 +664,42 @@ test("GAP-007: if the block list cannot be read, the tick FAILS rather than cont
 
   await assert.rejects(() => runDispatchTick("job_1", ports, { now: NOW }), /blocked_users query failed/);
   assert.deepEqual(notifications, [], "someone was contacted despite an unreadable block list");
+});
+
+// ------------------------------------------------------------------------------------------------
+// REM-109: the dispatcher must accept the status the APP writes, not only the one this module names.
+// ------------------------------------------------------------------------------------------------
+
+test("REM-109: a job whose Firestore status is REQUESTED is dispatched", async () => {
+  // THE production bug. `JobStatusVocabulary.firestoreValue` maps the local POSTED to "REQUESTED", and
+  // that is what `syncJobToFirestore` writes. The allowlist held only "POSTED"/"QUOTING", so every real
+  // job was skipped: dispatch never contacted a worker, and it reported an empty service area rather
+  // than an error. Every existing fixture used the local spelling, which is why nothing caught it.
+  for (const appStatus of ["REQUESTED", "QUOTED"]) {
+    const { ports, notifications } = makePorts({
+      candidates: [worker("w_ok")],
+      jobDoc: job({ status: appStatus }),
+    });
+    const result = await runDispatchTick("job_1", ports, { now: NOW });
+    assert.equal(
+      result.action,
+      "DISPATCHED",
+      `a job at the app's own status "${appStatus}" was not dispatched: ${result.action} ${result.reason}`
+    );
+    assert.equal(notifications.length, 1);
+  }
+});
+
+test("REM-109: a job already has a worker is still NOT dispatched, in either vocabulary", async () => {
+  // The fix must widen the allowlist without swallowing the states it must keep out. Both the local
+  // and the Firestore spelling of "hired" are refused.
+  for (const hiredStatus of ["WORKER_SELECTED", "ACCEPTED", "ACCEPTED_FUNDED", "IN_PROGRESS", "COMPLETED"]) {
+    const { ports, notifications } = makePorts({
+      candidates: [worker("w_ok")],
+      jobDoc: job({ status: hiredStatus }),
+    });
+    const result = await runDispatchTick("job_1", ports, { now: NOW });
+    assert.equal(result.action, "SKIPPED", `${hiredStatus} was dispatched`);
+    assert.deepEqual(notifications, []);
+  }
 });

@@ -185,3 +185,21 @@ test("the group size is the only thing that decides when a decline closes the at
   assert.equal(pair.kind, "DECLINE");
   assert.equal(pair.closesAttempt, true);
 });
+
+// ------------------------------------------------------------------------------------------------
+// REM-109: decline must work against the status the APP writes.
+// ------------------------------------------------------------------------------------------------
+
+test("REM-109: a worker can decline an attempt on a job whose Firestore status is REQUESTED or QUOTED", () => {
+  // Third location of the same defect. `DECLINABLE_STATUSES` named only the local spelling, so a worker
+  // who tapped "decline" on a real dispatch was refused -- and a worker who cannot decline cannot free
+  // the slot for the next candidate, so the attempt sat ACTIVE until it timed out.
+  for (const appStatus of ["REQUESTED", "QUOTED"]) {
+    const decision = decline({ job: job({ status: appStatus }) });
+    assert.notEqual(
+      decision.kind,
+      "REFUSED",
+      `a job at the app's own status "${appStatus}" could not be declined: ${JSON.stringify(decision)}`
+    );
+  }
+});

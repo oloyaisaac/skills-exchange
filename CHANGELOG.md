@@ -1,3 +1,76 @@
+## REM-109 … REM-121 — master audit rounds 1–2
+
+Thirteen defects, eleven of them found by reading code that the test suite already reported green.
+
+- **REM-109 (P0):** dispatch, acceptance and decline each gated on the LOCAL job spelling (`POSTED`,
+  `QUOTING`) while the app writes the Firestore spelling (`REQUESTED`, `QUOTED`). On real data dispatch
+  never selected a job and reported an empty service area, and a worker's accept or decline was refused.
+  Three modules held three copies of the same two strings. Now one shared
+  `functions/src/matching/jobStatusVocabulary.ts`, and `check_job_status_vocabulary_agreement.mjs` reads
+  the **Kotlin translation table** so the two cannot drift apart again.
+- **REM-110:** `firestoreValue(EXPIRED)` returned `"CANCELLED"`, so the server could not tell a
+  withdrawal from a timeout. Now `"EXPIRED"`.
+- **REM-111:** escrow could be released while the job was still `IN_PROGRESS` — a money hole, because the
+  **owner** calls release. The client was already stricter. Reduced to `COMPLETED`/`WORK_COMPLETED`.
+- **REM-112:** `fullName` and `phoneNumber` stayed client-writable after verification, and `worker_kyc`
+  stores no legal name, so the profile field was the only record of a verified identity. Frozen once
+  verified, on update, create **and** delete (delete-and-recreate was the second door), with
+  `check_identity_fields_protected.mjs` enforcing all three.
+- **REM-113:** no feature flags or maintenance mode existed; a capability could only be closed by a
+  deploy. Now server-enforced flags with a kill switch, an unkillable fraud check, and selective
+  maintenance that leaves SOS, in-progress writes, disputes and support working — reads are never gated.
+- **REM-114:** no immutable job history, so every transition destroyed the evidence of the previous one.
+  Now an append-only `jobs/{jobId}/history`, ordered by sequence, idempotent, unreadable by non-parties.
+- **REM-115:** Google sign-in was OFF in every clean build because its client id came only from the
+  environment; and a lost SIM was a permanent lockout. Now the tracked `google-services.json` supplies the
+  WEB client id, and recovery is an evidenced, dual-approved workflow with an objection window.
+- **REM-116:** no bug-reporting path. Now a reference-numbered report with **allowlisted** diagnostics and
+  structural redaction that cannot carry a token, a password or an OTP — enforced server-side.
+- **REM-117:** no invoice or earnings statement. Now revisions a worker proposes and only the resident can
+  approve, an invoice total summed from APPROVED lines only, and UTC monthly statements that name what
+  they excluded. No downloads.
+- **REM-118 (critical):** two defects that only make sense together. `transitionJobStatus` — the secured
+  boundary every progress move in the app goes through — wrote the new status to Room and returned. It never
+  mirrored, so the move was real on the phone that made it and invisible everywhere else: the other party
+  never saw it, `onJobChanged` never recorded it, the dispatcher kept matching the old status. Its tests
+  passed because a test that reads Room after writing Room asks the same database twice. And once mirrored,
+  the move could not reach the server: rules Case 2 and Case 3 compared `request.auth.uid` to
+  `assignedProviderId`, a **catalogue** id such as `"prov_1"` — seed data with no `users/{id}` document behind
+  it — so the comparison was false for every caller who ever tried it. No worker could mark work started or
+  finished, and a worker who cannot mark COMPLETED cannot be paid, because the release path requires a
+  finished job. Neither failure produced anything a user could report. The server is now the authority
+  (`jobTransitions.ts`, with `graphVerdict` for triggers, which have no actor to name); the local write is
+  reverted when the server refuses it; the worker gets its real edges via `WORKER_PROGRESS_STATES`; and the
+  rules compare against `assignedProviderUid`, with the catalogue field kept only as an OR'd legacy fallback.
+  Two guards: `check_job_transition_parity.mjs` compares the server and Kotlin machines edge by edge in both
+  directions, and `check_rules_worker_identity.mjs` encodes why the defect hid — a catalogue field OR'd with
+  its own actor's uid field can only GRANT and is legitimate, while a catalogue field as a sole gate can only
+  DENY, and a rule that denies everyone looks exactly like one that works.
+
+- **REM-119:** an appeal that succeeded handed the dispute back to the administrator it had just overruled.
+  `decide` requires the decider to be `assignedAdministrator`; an overturn cleared `decision` but left that
+  field set. So the person the appeal had overruled was immediately eligible to decide again — and the natural
+  thing to do is reach the opposite verdict. The appeal changed the record and did not have to change the
+  outcome. Fixed in two independent layers, because either alone is bypassable: the overturn recuses them
+  **and** clears the assignment, and `decide` refuses anyone recused.
+- **REM-120 (critical):** the tested dispute core governed *opening* a dispute and nothing else. `resolveDispute`
+  — the callable the administrator's screen calls — checked that the resolution was one of three strings and
+  wrote the document. It never asked whether the dispute was still open, so "review this again" was a supported
+  operation and the trace was gone, because the write overwrites `resolutionType`/`resolvedAt`. It required no
+  evidence for a decision against a party and no stated reason, and it ignored the recusal list. Now a pure
+  resolution policy the callable must pass, and whose **decision** supplies every field written including the
+  refund amount. Evidence and a reason are required for adverse outcomes only — an open dispute blocks
+  settlement, so requiring evidence to dismiss a baseless claim would freeze a worker's pay for ever.
+- **REM-121:** no appeal callable existed. `disputeWorkflow` has modelled appeals since it was written — only a
+  party, only a decided dispute, only inside seven days, never reviewed by the original decider — and not one
+  rule was reachable, so a party who disagreed had no route to say so. `appealDispute` implements both halves:
+  the original decider cannot review their own decision, an overturn recuses them and clears the resolution
+  fields (a stale `REFUND_FULL` on a reopened dispute is a ruling that no longer stands still able to move
+  money through the settlement gate), and an overturn moves no money by itself.
+
+Evidence: `functions` suite 1715/1715; rules suite 149 tests (CI-pinned); battery 124/125, the one failure
+being the JDK-only lint; guards 125. Probes recorded per story in `prd.json`.
+
 ## 2026-11-24 — ninth pass: the SOS desk could acknowledge an emergency and never close it
 
 Found while auditing the four callables no test file referenced. `acknowledgeSos` and

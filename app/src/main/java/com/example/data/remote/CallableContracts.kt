@@ -142,6 +142,61 @@ object CallableContracts {
             ),
             optional = mapOf("provider" to CallableValueType.STRING)
         ),
+        // T49: price revisions. A worker proposes, the RESIDENT decides -- the approval is what makes a
+        // change billable, so these are the two callables that move an invoice's total.
+        // T43: bug reporting. `submitBugReport` carries a diagnostics bag the SERVER filters against an
+        // allowlist, so the contract types it as an object rather than enumerating fields -- enumerating
+        // them here would imply the client decides what is collected, and it does not.
+        CallableContract(
+            name = "submitBugReport",
+            required = mapOf(
+                "category" to CallableValueType.STRING,
+                "title" to CallableValueType.STRING,
+                "description" to CallableValueType.STRING
+            ),
+            optional = mapOf("diagnostics" to CallableValueType.MAP)
+        ),
+        // T7: account recovery. The only callable reachable while SIGNED OUT, because a locked-out person
+        // by definition cannot sign in.
+        CallableContract(
+            name = "requestAccountRecovery",
+            required = mapOf(
+                "kind" to CallableValueType.STRING,
+                "claimedNumber" to CallableValueType.STRING
+            ),
+            optional = mapOf("note" to CallableValueType.STRING)
+        ),
+        // T46/T47: flags and maintenance, for RENDERING only. Every write re-decides on the server, so a
+        // client that ignored this response and called the write directly would still be refused.
+        CallableContract(
+            name = "getOperationalStatus",
+        ),
+        CallableContract(
+            name = "proposeRevision",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "reason" to CallableValueType.STRING,
+                "amountDelta" to CallableValueType.NUMBER
+            )
+        ),
+        CallableContract(
+            name = "decideRevision",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "revisionId" to CallableValueType.STRING,
+                "decision" to CallableValueType.STRING
+            )
+        ),
+        // T49: the invoice is a VIEW, never a file. `issueInvoice` is deliberately absent: issuing is a
+        // server-side state change reached through the job screen, and there is no download to offer.
+        CallableContract(
+            name = "getJobInvoiceView",
+            required = mapOf("jobId" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "getMonthlyEarningsStatement",
+            optional = mapOf("period" to CallableValueType.STRING)
+        ),
         CallableContract(
             name = "revokeMyTokens",
             optional = mapOf("reason" to CallableValueType.STRING)
@@ -369,6 +424,21 @@ object CallableContracts {
                 "jobId" to CallableValueType.STRING,
                 "category" to CallableValueType.STRING,
                 "description" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            // REM-121: the appeal half of the dispute lifecycle. `action` selects "raise" (a party action,
+            // ungated) or "decide" (an administrator, gated on dispute.decide). Declared here so a payload
+            // the server would reject cannot be sent: before this contract existed the shape was unstated
+            // and nothing on the client could tell whether a call was even well formed.
+            name = "appealDispute",
+            required = mapOf(
+                "disputeId" to CallableValueType.STRING
+            ),
+            optional = mapOf(
+                "action" to CallableValueType.STRING,
+                "grounds" to CallableValueType.STRING,
+                "outcome" to CallableValueType.STRING
             )
         ),
         CallableContract(

@@ -158,6 +158,8 @@ import {
   type LedgerRead,
 } from "./auditChainVerification";
 import { cancelJob as cancelJobDecision, policyUsableInProduction } from "./cancellation";
+import { graphVerdict as jobGraphVerdict } from "./jobTransitions";
+import { appealAvailability, decideResolution } from "./disputeResolution";
 import {
   loadMomoConfig,
   initiateCollection,
@@ -227,6 +229,7 @@ import {
   buildOptionalWithdrawal,
   buildErasureNotice,
   CONSENT_VERSION,
+  DSAR_SLA_DAYS,
 } from "./compliance";
 // MSG-029: `createSmsSender`/`loadSmsConfig` are no longer imported here. Both legs of
 // `sendSmsAlert` go through `messaging/legacyProvider.ts`, which owns that construction, so this module
@@ -400,6 +403,7 @@ import {
 import { MAX_CELLS } from "./matching/geohash";
 import { runDispatchTick, DISPATCHABLE_STATUS_LIST, type DispatchPorts } from "./matching/dispatchRunner";
 import { blockIdFor, createBlock } from "./blocking.js";
+import { canDecideCorrection, correctionPatch, createCorrectionRequest } from "./dataCorrection.js";
 import { type SmsProvider } from "./messaging/smsProvider";
 import {
   createUgaTextProvider,
@@ -484,6 +488,26 @@ import { deserializeDispatchState } from "./matching/persistence";
 import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
 import { buildClosedNotice, planAttemptClosing } from "./matching/opportunity";
 import { decideDecline } from "./matching/decline";
+import { buildHistoryEntry } from "./jobHistory";
+import { buildBugReport, canTransition, isTriageOverdue } from "./bugReporting";
+import {
+  approveRevision,
+  billableLines,
+  buildMonthlyStatement,
+  canIssueInvoice,
+  invoiceTotal,
+  payoutNote,
+  periodOf,
+  validateRevision,
+  type Revision,
+} from "./jobInvoicing";
+import { decideRecovery, isOverdue } from "./accountRecovery";
+import {
+  type FlagConfig,
+  isEnabled,
+  maintenanceView,
+  writeRefusal,
+} from "./featureFlags";
 import { buildOpportunityNotice, shouldNotifyWorker } from "./matching/opportunity";
 import {
   maxWorkersPerJobFromEnv,
@@ -494,6 +518,572 @@ import {
 
 admin.initializeApp();
 const db = admin.firestore();
+
+/**
+ * T46/T47: read the operational config, distinguishing "unconfigured" from "unreadable".
+ *
+ * `undefined` means the read FAILED. An empty object means the document does not exist. The feature-flag
+ * core treats the two differently on purpose: a deployment that configured nothing gets each flag's
+ * declared default, while a config that could not be read refuses everything, because an operator who
+ * cannot be reached is not an authorisation.
+ *
+ * Deliberately uncached. This is read on the write paths that matter and a stale kill switch is exactly
+ * the thing an incident cannot afford; the document is a single small read.
+ */
+async function loadFlagConfig(): Promise<FlagConfig | undefined> {
+  try {
+    const snap = await db.collection("platform_config").doc("features").get();
+    return snap.exists ? (snap.data() as FlagConfig) : {};
+  } catch (error) {
+    console.error("loadFlagConfig: refusing writes because the flag config could not be read", error);
+    return undefined;
+  }
+}
+
+/**
+ * The write gate. Throws `unavailable` with the operator's message when a capability is closed.
+ *
+ * `unavailable` rather than `failed-precondition` on purpose: a client should retry a closed capability,
+ * and it should not treat it as a bug in its own request.
+ */
+async function requireOperationalCapability(capability: string, uid: string | undefined): Promise<void> {
+  if (uid === undefined) return;
+  const refusal = writeRefusal(capability, uid, await loadFlagConfig());
+  if (refusal !== null) {
+    throw new functions.https.HttpsError("unavailable", refusal, { capability });
+  }
+}
+
+/**
+ * T46: what the client may SHOW about flags and maintenance.
+ *
+ * This is a HINT for rendering -- a greyed-out button, a banner. It is not a permission: every write
+ * re-decides on the server, which is the whole point of the exercise. A client that ignored this and
+ * called the write directly would still be refused.
+ */
+/**
+ * T7: file an account-recovery request.
+ *
+ * callable on purpose. The rules would let a signed-in applicant file directly, but a locked-out person
+ * by definition may not be able to sign in -- so this accepts an UNAUTHENTICATED request and binds the
+ * claim to the number they say they own, with rate limiting that makes the endpoint useless for
+ * enumerating accounts.
+ *
+ * The request is created in SUBMITTED with no evidence. Evidence is attached by an operator, through the
+ * Admin SDK, because an applicant supplying their own evidence is the applicant marking their own exam.
+ */
+/**
+ * T7: the operator's view of one recovery request, with the decision the pure core reaches.
+ *
+ * The callable does NOT decide; it asks `decideRecovery`. That keeps the judgement in one testable place
+ * and makes the callable a reader of the workflow rather than a second, drifting copy of it. A reviewer
+ * looking at a request sees the score, the bar, and WHY it is waiting -- the same three things the test
+ * suite pins.
+ */
+export const reviewAccountRecovery = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to review a recovery request.");
+  }
+  // T7: capability-gated, audited, and NOT the same role that collects the evidence.
+  //
+  // A REFUSAL is recorded too. "Support tried to open a recovery and was not allowed" is the more
+  // interesting event of the two -- it is what an insider probing outside their role produces -- and a
+  // ledger that only records grants cannot answer whether anyone tried.
+  try {
+    requireCapability(context, "recovery.review");
+  } catch (denied) {
+    await recordSensitiveRead({
+      actorUid: context.auth.uid,
+      recordType: "account_recovery",
+      outcome: "DENIED",
+      purposeRef: `recovery_review:${typeof data?.requestId === "string" ? data.requestId.slice(0, 80) : ""}`,
+      denialReason: denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+      resultCount: 0,
+    });
+    throw denied;
+  }
+
+  const requestId = typeof data?.requestId === "string" ? data.requestId.trim() : "";
+  if (!requestId) throw new functions.https.HttpsError("invalid-argument", "requestId is required.");
+
+  const snap = await db.collection("account_recovery_requests").doc(requestId).get();
+  if (!snap.exists) throw new functions.https.HttpsError("not-found", "That request does not exist.");
+  const request = snap.data() as Record<string, unknown>;
+
+  const decision = decideRecovery(
+    {
+      kind: String(request.kind) as never,
+      status: String(request.status) as never,
+      evidence: Array.isArray(request.evidence) ? (request.evidence as never) : [],
+      submittedAt: Number(request.submittedAt) || 0,
+    },
+    Date.now()
+  );
+
+  // T7: the read is recorded. A recovery request carries a claimant's phone number, their account of
+  // what happened, and the evidence collected -- reading it is a disclosure of someone else's account
+  // history, and "which agent looked at whose recovery" is the question an investigation asks.
+  await recordSensitiveRead({
+    actorUid: context.auth.uid,
+    recordType: "account_recovery",
+    outcome: "GRANTED",
+    purposeRef: `recovery_review:${requestId}`,
+    resultCount: 1,
+  });
+
+  return {
+    requestId,
+    decision,
+    overdue: isOverdue(
+      {
+        kind: String(request.kind) as never,
+        status: String(request.status) as never,
+        evidence: [],
+        submittedAt: Number(request.submittedAt) || 0,
+      },
+      Date.now(),
+      24
+    ),
+  };
+});
+
+/**
+ * T49: propose a change to the agreed price. The WORKER does this; the resident decides.
+ *
+ * A proposal is an offer, never a charge. `billableLines` reads APPROVED revisions only, so nothing a
+ * worker proposes can reach an invoice on its own -- which is the property that makes "approved revisions"
+ * mean something rather than being a label on a screen.
+ */
+export const proposeRevision = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to propose a change.");
+  const workerUid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  if (!jobId) throw new functions.https.HttpsError("invalid-argument", "jobId is required.");
+
+  const jobRef = db.collection("jobs").doc(jobId);
+  const jobSnap = await jobRef.get();
+  if (!jobSnap.exists) throw new functions.https.HttpsError("not-found", "That job does not exist.");
+  const job = jobSnap.data() as Record<string, unknown>;
+
+  // The proposer must be the ASSIGNED worker, from the auth context. A resident proposing a change to
+  // their own job would be a worker-side discount nobody asked for.
+  if (String(job.assignedProviderUid || "") !== workerUid) {
+    throw new functions.https.HttpsError("permission-denied", "Only the worker assigned to this job can propose a change.");
+  }
+
+  const existingSnap = await jobRef.collection("revisions").get();
+  const existing = existingSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }) as Revision);
+
+  const check = validateRevision({
+    reason: typeof data?.reason === "string" ? data.reason : "",
+    amountDelta: Number(data?.amountDelta),
+    currentApprovedTotal: invoiceTotal({ description: "", amount: Number(job.grandTotal) || 0 }, existing),
+    existing,
+  });
+  if (!check.ok) throw new functions.https.HttpsError("invalid-argument", check.problem);
+
+  const id = db.collection("jobs").doc(jobId).collection("revisions").doc().id;
+  await jobRef.collection("revisions").doc(id).set({
+    id,
+    reason: String(data.reason).trim(),
+    amountDelta: Math.round(Number(data.amountDelta)),
+    status: "PROPOSED",
+    proposedBy: workerUid,
+    proposedAt: Date.now(),
+    approvedBy: "",
+    approvedAt: 0,
+  });
+
+  return { revisionId: id, status: "PROPOSED" };
+});
+
+/**
+ * T49: the RESIDENT approves or rejects a proposed change. Only this makes it billable.
+ */
+export const decideRevision = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to decide a change.");
+  const ownerUid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  const revisionId = typeof data?.revisionId === "string" ? data.revisionId.trim() : "";
+  const decision = typeof data?.decision === "string" ? data.decision.trim().toUpperCase() : "";
+  if (!jobId || !revisionId) throw new functions.https.HttpsError("invalid-argument", "jobId and revisionId are required.");
+  if (!["APPROVE", "REJECT"].includes(decision)) {
+    throw new functions.https.HttpsError("invalid-argument", "decision must be APPROVE or REJECT.");
+  }
+
+  const jobRef = db.collection("jobs").doc(jobId);
+  const jobSnap = await jobRef.get();
+  if (!jobSnap.exists) throw new functions.https.HttpsError("not-found", "That job does not exist.");
+  const job = jobSnap.data() as Record<string, unknown>;
+  if (String(job.postedByUid || "") !== ownerUid) {
+    throw new functions.https.HttpsError("permission-denied", "Only the resident who posted the job can decide a change.");
+  }
+
+  const revisionRef = jobRef.collection("revisions").doc(revisionId);
+  const revisionSnap = await revisionRef.get();
+  if (!revisionSnap.exists) throw new functions.https.HttpsError("not-found", "That change does not exist.");
+  const revision = { id: revisionId, ...revisionSnap.data() } as Revision;
+
+  if (decision === "REJECT") {
+    if (revision.status !== "PROPOSED") {
+      throw new functions.https.HttpsError("failed-precondition", `This change is ${revision.status.toLowerCase()}.`);
+    }
+    await revisionRef.update({ status: "REJECTED", approvedBy: ownerUid, approvedAt: Date.now() });
+    return { revisionId, status: "REJECTED" };
+  }
+
+  const approved = approveRevision(revision, ownerUid, String(job.postedByUid), Date.now());
+  if (!approved.ok) throw new functions.https.HttpsError("failed-precondition", approved.problem);
+  await revisionRef.update({
+    status: "APPROVED",
+    approvedBy: approved.revision.approvedBy,
+    approvedAt: approved.revision.approvedAt,
+  });
+
+  return { revisionId, status: "APPROVED" };
+});
+
+/**
+ * T49: the invoice VIEW -- quotation, approved revisions and the total that may be paid.
+ *
+ * A view, not a document, and deliberately not downloadable: a money document that leaves the platform
+ * loses the context that makes it honest (which revision it came from, which dispute paused it), and the
+ * brief forbids the download feature outright.
+ */
+export const getJobInvoiceView = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view an invoice.");
+  const uid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  if (!jobId) throw new functions.https.HttpsError("invalid-argument", "jobId is required.");
+
+  const jobRef = db.collection("jobs").doc(jobId);
+  const jobSnap = await jobRef.get();
+  if (!jobSnap.exists) throw new functions.https.HttpsError("not-found", "That job does not exist.");
+  const job = jobSnap.data() as Record<string, unknown>;
+
+  // Party-scoped: the resident, the assigned worker, or an admin. An invoice names an amount and a
+  // counterparty, so it is not public.
+  const isParty = String(job.postedByUid || "") === uid || String(job.assignedProviderUid || "") === uid;
+  if (!isParty) {
+    // T49: a refused read is recorded too -- an account trying to open an invoice it is not party to is
+    // the more interesting event of the two, and a ledger that only records grants cannot answer it.
+    try {
+      requireCapability(context, "user.read");
+    } catch (denied) {
+      await recordSensitiveRead({
+        actorUid: uid,
+        recordType: "payment_record",
+        outcome: "DENIED",
+        purposeRef: `invoice_view:${jobId}`,
+        denialReason: denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+        resultCount: 0,
+      });
+      throw denied;
+    }
+  }
+
+  const revisionsSnap = await jobRef.collection("revisions").get();
+  const revisions = revisionsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }) as Revision);
+  const quote = { description: typeof job.title === "string" ? job.title : "Job", amount: Number(job.grandTotal) || 0 };
+  const lines = billableLines(quote, revisions);
+  const status = String(job.invoiceStatus || "DRAFT");
+
+  // T49: recorded for ADMIN reads only. The resident and the worker are reading their own money and have
+  // no need to be logged doing it; an admin reading someone else's invoice is the event the ledger exists
+  // to answer.
+  if (!isParty) {
+    await recordSensitiveRead({
+      actorUid: uid,
+      recordType: "payment_record",
+      outcome: "GRANTED",
+      purposeRef: `invoice_view:${jobId}`,
+      resultCount: lines.length,
+    });
+  }
+
+  return {
+    jobId,
+    quote,
+    revisions,
+    lines,
+    total: invoiceTotal(quote, revisions),
+    invoiceStatus: status,
+    issueCheck: canIssueInvoice({
+      status: status as never,
+      total: invoiceTotal(quote, revisions),
+      lines,
+      openRevisions: revisions.filter((revision) => revision.status === "PROPOSED").length,
+      jobStatus: String(job.status || ""),
+    }),
+  };
+});
+
+/**
+ * T49: a worker's monthly earnings statement -- a VIEW over settled jobs, never a file.
+ */
+export const getMonthlyEarningsStatement = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view your earnings.");
+  const workerUid = context.auth.uid;
+  const period = typeof data?.period === "string" ? data.period.trim() : periodOf(Date.now());
+  if (!/^\d{4}-\d{2}$/.test(period)) {
+    throw new functions.https.HttpsError("invalid-argument", "period must be YYYY-MM.");
+  }
+
+  // Bounded to the month, so this cannot become a full-table read for a long-standing worker.
+  const [year, month] = period.split("-").map(Number);
+  const from = Date.UTC(year, month - 1, 1);
+  const to = Date.UTC(year, month, 1);
+
+  const snap = await db
+    .collection("jobs")
+    .where("assignedProviderUid", "==", workerUid)
+    .where("settledAt", ">=", from)
+    .where("settledAt", "<", to)
+    .limit(500)
+    .get();
+
+  const jobs = snap.docs.map((doc) => {
+    const row = doc.data();
+    const disputeOpen = row.disputeOpen === true;
+    const refunded = row.refunded === true;
+    return {
+      jobId: doc.id,
+      settledAt: Number(row.settledAt) || 0,
+      grossAmount: Number(row.grandTotal) || 0,
+      commission: Number(row.platformCommission) || 0,
+      status: refunded
+        ? ("REFUNDED" as const)
+        : disputeOpen
+          ? ("DISPUTED" as const)
+          : row.settledAt
+            ? ("SETTLED" as const)
+            : ("NOT_YET_SETTLED" as const),
+    };
+  });
+
+  const statement = buildMonthlyStatement(period, jobs);
+  return { ...statement, note: payoutNote(statement.netTotal) };
+});
+
+/**
+ * T43: file a bug report, with diagnostics that cannot carry a credential.
+ *
+ * The redaction happens in `bugReporting.ts`, not here, and it happens to the SERVER's copy: a client
+ * that sent an unredacted description would still have it redacted before it was stored. That matters
+ * because the client is the part an attacker controls, and because an old APK will keep sending whatever
+ * it was built to send.
+ */
+export const submitBugReport = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to report a problem.");
+  }
+  const uid = context.auth.uid;
+
+  // A person with a broken app should not be rate-limited into silence, but a script filing thousands of
+  // reports must be. Ten a day is far above any honest use.
+  const recent = await db
+    .collection("bug_reports")
+    .where("reporterUid", "==", uid)
+    .where("createdAt", ">", Date.now() - 24 * 60 * 60_000)
+    .count()
+    .get()
+    .catch(() => null);
+  if ((recent?.data().count ?? 0) >= 10) {
+    throw new functions.https.HttpsError(
+      "resource-exhausted",
+      "You have filed several reports today. Reply to the support message on an existing one instead."
+    );
+  }
+
+  const result = buildBugReport(
+    {
+      category: data?.category,
+      title: typeof data?.title === "string" ? data.title : "",
+      description: typeof data?.description === "string" ? data.description : "",
+      diagnostics: typeof data?.diagnostics === "object" && data.diagnostics !== null ? data.diagnostics : undefined,
+    },
+    Date.now(),
+    Math.floor(Date.now() / 1000)
+  );
+
+  if (!result.ok) {
+    throw new functions.https.HttpsError("invalid-argument", result.problems.join(" "), {
+      problems: result.problems,
+    });
+  }
+
+  const reference = result.report.reference;
+  await db.collection("bug_reports").doc(reference).set({
+    ...result.report,
+    reporterUid: uid,
+    reporterRole: typeof context.auth.token?.role === "string" ? context.auth.token.role : "",
+    // The dropped diagnostics are recorded as NAMES only: an operator needs to know that a token was
+    // withheld (it explains a missing repro detail) without the value existing anywhere.
+    withheldDiagnostics: result.report.diagnostics.dropped.map((entry) => `${entry.field}:${entry.reason}`),
+    serverReceivedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  // The reference is returned so the app can show it immediately. A person who has just reported a bug
+  // wants one thing they can quote, and they will not find it later in a settings screen.
+  return { reference, status: result.report.status };
+});
+
+/**
+ * T43: the operator's queue -- triage, and move a report through its statuses.
+ *
+ * Read-only when called without a target, so the queue and the status change share one callable rather
+ * than two that can drift. Every status change is appended to the report's own history, because "when was
+ * this looked at" is the question a person asking about their report is really asking.
+ */
+export const triageBugReports = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to triage reports.");
+  }
+  const actorUid = requireCapability(context, "bug.triage");
+
+  const reference = typeof data?.reference === "string" ? data.reference.trim() : "";
+  if (!reference) {
+    // The queue: untriaged first, then by age. Deliberately no status filter parameter -- a triager who
+    // can ask for "only the interesting ones" is a triager who never sees the rest.
+    const snap = await db
+      .collection("bug_reports")
+      .where("status", "in", ["SUBMITTED", "TRIAGED", "INVESTIGATING"])
+      .orderBy("createdAt", "asc")
+      .limit(100)
+      .get();
+    const now = Date.now();
+    // T43: the queue discloses other people's reports, so the read is recorded -- with the COUNT, which is
+    // the only part of the content that belongs in a trail.
+    await recordSensitiveRead({
+      actorUid,
+      recordType: "bug_report",
+      outcome: "GRANTED",
+      purposeRef: "bug_triage_queue",
+      resultCount: snap.size,
+    });
+    return {
+      reports: snap.docs.map((doc) => {
+        const row = doc.data();
+        return {
+          ...row,
+          overdue: isTriageOverdue(String(row.status) as never, Number(row.createdAt) || 0, now),
+          reporterUid: undefined, // the queue does not need who reported it; that is a separate read
+        };
+      }),
+    };
+  }
+
+  const target = typeof data?.status === "string" ? data.status.trim().toUpperCase() : "";
+  if (!target) {
+    const snap = await db.collection("bug_reports").doc(reference).get();
+    if (!snap.exists) throw new functions.https.HttpsError("not-found", "That report does not exist.");
+    return snap.data();
+  }
+
+  const snap = await db.collection("bug_reports").doc(reference).get();
+  if (!snap.exists) throw new functions.https.HttpsError("not-found", "That report does not exist.");
+  await recordSensitiveRead({
+    actorUid,
+    recordType: "bug_report",
+    outcome: "GRANTED",
+    purposeRef: `bug_triage:${reference}`,
+    resultCount: 1,
+  });
+  const current = String(snap.data()?.status ?? "");
+  if (!canTransition(current as never, target as never)) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      `A report cannot move from ${current} to ${target}.`
+    );
+  }
+
+  // The status change and its audit row move together, or neither does. A report marked FIXED with no
+  // record of who marked it is a claim rather than a fact, and a ledger row for a change that did not
+  // happen is worse. This is the same transactional shape the correction-request decision uses.
+  await db.runTransaction(async (tx) => {
+    tx.update(db.collection("bug_reports").doc(reference), {
+      status: target,
+      [`statusHistory.${Date.now()}`]: { from: current, to: target, by: actorUid },
+    });
+    await recordAdminDecision({
+      action: "BUG_TRIAGE",
+      // The report id, not a user id: `targetUid` is the field the ledger keys on, and a bug report is not
+      // an account. The reference is what an auditor needs to find the record.
+      targetUid: reference,
+      actor: actorUid,
+      reason: `${current} -> ${target}`,
+      before: { status: current },
+      after: { status: target },
+      transaction: tx,
+    });
+  });
+
+  return { reference, status: target };
+});
+
+export const requestAccountRecovery = functions.runWith(callable()).https.onCall(async (data, context) => {
+  const kind = typeof data?.kind === "string" ? data.kind.trim().toUpperCase() : "";
+  const claimedNumber = typeof data?.claimedNumber === "string" ? data.claimedNumber.trim() : "";
+  const note = typeof data?.note === "string" ? data.note.trim().slice(0, 1000) : "";
+
+  if (!["NUMBER_CHANGE", "SIM_LOST", "DEVICE_CHANGE"].includes(kind)) {
+    throw new functions.https.HttpsError("invalid-argument", "Choose the kind of recovery you need.");
+  }
+  if (!/^\+?[0-9]{9,15}$/.test(claimedNumber)) {
+    throw new functions.https.HttpsError("invalid-argument", "Enter the phone number on the account.");
+  }
+
+  // Rate limit by claimed number. This endpoint is reachable without signing in, so an unbounded one is a
+  // free account-enumeration oracle: file a request per number and infer which ones exist from the reply.
+  // One open request per number per 24 hours, and the reply never says whether an account exists.
+  const recent = await db
+    .collection("account_recovery_requests")
+    .where("claimedNumber", "==", claimedNumber)
+    .where("submittedAt", ">", Date.now() - 24 * 60 * 60_000)
+    .limit(1)
+    .get();
+  if (!recent.empty) {
+    throw new functions.https.HttpsError(
+      "already-exists",
+      "A recovery request for this number was filed in the last 24 hours. Reply to the support message instead of filing again."
+    );
+  }
+
+  await db.collection("account_recovery_requests").add({
+    applicantUid: context.auth?.uid ?? "",
+    kind,
+    status: "SUBMITTED",
+    submittedAt: Date.now(),
+    claimedNumber,
+    note,
+    evidence: [],
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  // The same reply whether or not an account exists at that number. A different one would turn this into
+  // a way to find out which numbers are registered -- which is the first step of a targeted takeover.
+  return {
+    received: true,
+    message:
+      "Your request has been received. A support agent will contact you on the number you provided. " +
+      "If you still have access to the old number, keep the SIM active: we will try to reach you there.",
+  };
+});
+
+export const getOperationalStatus = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to read operational status.");
+  }
+  const uid = context.auth.uid;
+  const config = await loadFlagConfig();
+  const view = maintenanceView(config);
+  const flags: Record<string, { enabled: boolean; reason: string }> = {};
+  for (const capability of ["bookings.create", "quotes.submit", "payments.momo_collection", "appointments.future_dated", "reviews.submit"]) {
+    const decision = isEnabled(capability, uid, config);
+    flags[capability] = { enabled: decision.enabled, reason: decision.reason };
+  }
+  return { maintenance: view, flags };
+});
 
 /**
  * REM-017: the general per-callable rate limiter, backed by Firestore.
@@ -611,6 +1201,12 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
       "Missing required parameter: jobId."
     );
   }
+
+  // T46: the runtime switch, in ADDITION to the compile-time one below. The constants refuse
+  // collections whenever the build says payouts are unsafe; this refuses them when an OPERATOR says so,
+  // which is the case a build-time flag cannot cover -- an incident at 02:00 should not need a deploy.
+  // Neither replaces the other: the constants are the floor, this is the switch above it.
+  await requireOperationalCapability("payments.momo_collection", callerUid);
 
   // Do not collect new money while ordinary payout and refund paths are unavailable.
   // Existing confirmation/status handlers remain available to inspect earlier attempts.
@@ -3345,6 +3941,83 @@ export const processMoMoWebhook = functions.https.onRequest(
 // credentials were absent, `ugatextProviderFromSecrets()` returned null, and every district alert went
 // out over the provider this migration exists to replace. MSG-017 fixed the same omission in
 // `sweepDispatchWindows`; this is the instance that survived because the fallback still delivered.
+/**
+ * T9/§13: append one immutable history entry for every meaningful job change.
+ *
+ * The job document holds a single status and every write overwrites it, so the previous value is gone --
+ * a dispute asking "did the worker arrive before the resident cancelled?" had nothing to read. History
+ * lives in `jobs/{jobId}/history` instead: append-only, unwritable from any client, and out of the job
+ * document because an unbounded array would make every job read grow forever.
+ *
+ * Ordering uses a 4-digit sequence prefix in the document id, so a plain collection read returns the
+ * timeline in order and the entries sort lexicographically. The sequence is the count of existing
+ * entries plus one; a retry that races is caught by `idempotencyKey`, which the rules require to be
+ * unique per entry.
+ *
+ * Deliberately NOT a legality check: by the time this runs the write has happened, and a trigger that
+ * threw would fail a write that already succeeded. Enforcement is at the write path (acceptance.ts,
+ * decline.ts, the transition guards); this records what occurred.
+ */
+export const onJobChanged = functions.firestore
+  .document("jobs/{jobId}")
+  .onUpdate(async (change, context) => {
+    const before = change.before.data() as Record<string, unknown> | undefined;
+    const after = change.after.data() as Record<string, unknown> | undefined;
+    if (!after) return;
+
+    const jobId = context.params.jobId as string;
+    const historyRef = db.collection("jobs").doc(jobId).collection("history");
+
+    try {
+      // T5 / REM-118: the transition AUTHORITY, applied to what actually reached the server.
+      //
+      // A trigger cannot reject the write that woke it -- the document is already stored -- so this is not
+      // the enforcement point. `firestore.rules` is, and `decideTransition` is what the rules and the client
+      // both encode. What this does is make a violated transition VISIBLE: without it, a write that slipped
+      // past the rules (a deployed-rules lag, an Admin SDK path, a direct console edit) moved a job from
+      // COMPLETED back to IN_PROGRESS and the only trace was a history row nobody reads as an error.
+      //
+      // The verdict is computed from the stored statuses, not from the caller's claim, and the actor is
+      // reported as SYSTEM here because a trigger genuinely does not know who wrote the document -- its
+      // job is to test the GRAPH, not the actor. `decideTransition` answers UNKNOWN_STATUS for a status
+      // outside the vocabulary, which is the other thing worth surfacing.
+      const beforeStatus = before?.status;
+      const afterStatus = after.status;
+      if (beforeStatus !== afterStatus) {
+        // `graphVerdict`, not `decideTransition`: the latter needs a caller to name the actor, and a trigger
+        // has none. Asking it for an actor decision would return WRONG_ACTOR for every worker edge -- the
+        // legitimate ones -- while saying nothing useful about a rewind.
+        const verdict = jobGraphVerdict(beforeStatus, afterStatus);
+        if (!verdict.ok) {
+          console.error(
+            `onJobChanged: job ${jobId} moved ${String(beforeStatus)} -> ${String(afterStatus)}, which the ` +
+              `transition graph does not permit (${verdict.code}). The document is already stored, so this ` +
+              `is a record of a write that got past firestore.rules, not a refusal: ${verdict.message}`
+          );
+        }
+      }
+
+      const existing = await historyRef.count().get().catch(() => null);
+      const seq = (existing?.data().count ?? 0) + 1;
+      const entry = buildHistoryEntry(before, after, Date.now(), "", seq);
+      if (entry === null) return; // an edit that changed nothing worth recording
+
+      // `create()` rather than `set()`: a retried trigger writing the same key is an ALREADY_EXISTS
+      // error, which is the idempotency we want. `set()` would silently overwrite, turning the log into
+      // whatever ran last.
+      await historyRef.doc(String(seq).padStart(4, "0")).create({
+        ...entry,
+        jobId,
+        recordedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    } catch (error) {
+      // A history write must never fail the job write it observes, and it must never spin: Firestore
+      // retries a failed trigger, and a permanent failure (a rule, a permission) would retry forever.
+      // Logged with the job id so the gap is findable.
+      console.error(`onJobChanged: could not record history for job ${jobId}`, error);
+    }
+  });
+
 export const onJobCreated = functions.runWith({
   ...PROVIDER_CALL,
   secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_SECRETS],
@@ -5409,14 +6082,6 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
     );
   }
 
-  const validResolutions = ["RESOLVED", "REJECTED", "ESCALATED"];
-  if (!validResolutions.includes(resolution)) {
-    throw new functions.https.HttpsError(
-      "invalid-argument",
-      `Invalid resolution. Must be one of: ${validResolutions.join(", ")}`
-    );
-  }
-
   const disputeDoc = await db.collection("disputes").doc(disputeId).get();
   if (!disputeDoc.exists) {
     throw new functions.https.HttpsError(
@@ -5426,9 +6091,49 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
   }
 
   const disputeData = disputeDoc.data();
+  // REM-120: the RESOLUTION POLICY, not a status allowlist.
+  //
+  // This callable used to validate only that `resolution` was one of three strings, then write whatever it was
+  // told. It never asked whether the dispute was still open, so an administrator could be talked into
+  // "reviewing" a closed case and changing the outcome -- and because the update overwrites `resolutionType`
+  // and `resolvedAt`, the record showed only the last word. It also required no evidence and no stated reason,
+  // and it ignored the recusal list an appeal writes, so the administrator an appeal had just overruled could
+  // decide the same dispute again.
+  //
+  // `decideResolution` is the same set of rules the pure workflow core applies to `decide`, expressed against
+  // the LIVE document shape (the core speaks a designed vocabulary the collection never used -- see the note
+  // on `liveStatusToWorkflowStatus`). The policy is a pure function so it can be tested without a database;
+  // that is the whole point, because a rule that lives only inside a callable is tested by reading the
+  // callable.
+  const resolutionDecision = decideResolution({
+    dispute: disputeData ?? {},
+    callerUid: String(context.auth?.uid ?? ""),
+    resolution: String(resolution),
+    resolutionType: resolutionType === undefined ? undefined : String(resolutionType),
+    resolutionAmount: Number(resolutionAmount ?? 0),
+    adminNotes: adminNotes === undefined ? undefined : String(adminNotes),
+  });
+  if (!resolutionDecision.permitted) {
+    // `failed-precondition` for a state problem, `invalid-argument` for a malformed request: the client shows
+    // them differently and only one of them is worth retrying unchanged.
+    const malformed =
+      resolutionDecision.reason === "UNKNOWN_RESOLUTION" ||
+      resolutionDecision.reason === "UNKNOWN_RESOLUTION_TYPE" ||
+      resolutionDecision.reason === "MONEY_WITHOUT_AMOUNT" ||
+      resolutionDecision.reason === "AMOUNT_WITHOUT_MONEY" ||
+      resolutionDecision.reason === "NO_NOTES";
+    throw new functions.https.HttpsError(
+      malformed ? "invalid-argument" : "failed-precondition",
+      resolutionDecision.message
+    );
+  }
+
   // Reject before updating the dispute; otherwise a disabled refund would falsely leave a
   // resolution recorded as failed after the case was already marked resolved.
-  if ((resolutionType === "REFUND_FULL" || resolutionType === "REFUND_PARTIAL") && Number(resolutionAmount) > 0) {
+  if (
+    (resolutionDecision.resolutionType === "REFUND_FULL" || resolutionDecision.resolutionType === "REFUND_PARTIAL") &&
+    resolutionDecision.amountUgx > 0
+  ) {
     requireRefundsEnabled();
   }
   const now = admin.firestore.FieldValue.serverTimestamp();
@@ -5436,19 +6141,29 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
     // Update dispute status
     const disputeRef = db.collection("disputes").doc(disputeId);
     const priorDisputeStatus = String(disputeData?.status || "");
+    // Written from the POLICY's decision, not from the request.
+    //
+    // `resolutionDecision` has already normalised case, validated the pair of outcome-and-amount, and refused
+    // a decider who was recused. Writing the raw request here would undo that: a caller sending
+    // `resolution: "resolved"` would store a lower-case status no reader recognises, and the amount written
+    // would be whatever arrived rather than the amount the policy agreed to move.
     await disputeRef.update({
-      status: resolution,
-      resolutionType: resolutionType || "",
-      resolutionAmount: resolutionAmount || 0,
-      adminNotes: adminNotes || "",
+      status: resolutionDecision.status,
+      resolutionType: resolutionDecision.resolutionType,
+      resolutionAmount: resolutionDecision.amountUgx,
+      adminNotes: String(adminNotes ?? "").trim(),
       resolvedAt: now,
       resolvedBy: context.auth?.uid || "admin",
+      // The workflow vocabulary, so an appeal and the settlement gate read the same record this callable
+      // wrote rather than having to reinterpret it.
+      workflowStatus: resolutionDecision.status === "ESCALATED" ? "APPEALED" : "RESOLVED",
+      evidenceCountAtDecision: resolutionDecision.evidenceCount,
       updatedAt: now
     });
 
   // If refund approved, process it
-  if (resolutionType === "REFUND_FULL" || resolutionType === "REFUND_PARTIAL") {
-    const refundAmount = resolutionAmount || 0;
+  if (resolutionDecision.resolutionType === "REFUND_FULL" || resolutionDecision.resolutionType === "REFUND_PARTIAL") {
+    const refundAmount = resolutionDecision.amountUgx;
     if (refundAmount > 0) {
       // REM-027: ask the provider for the refund. Nothing is marked REFUNDED unless the provider
       // accepted the request; a failure is recorded on the dispute for the admin to retry.
@@ -5574,9 +6289,13 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
         reason: adminNotes || resolutionType || resolution,
         before: { status: priorDisputeStatus },
         after: {
-          status: String(resolution || ""),
-          resolutionType: resolutionType || "",
-          suspendedWorker: resolutionType === "WORKER_SUSPENDED"
+          // REM-120: the DECISION, not the request. Both audit rows -- this one written before the work and the
+          // reconciliation row written when it fails -- must describe what was actually decided, or the trail
+          // disagrees with the document it is supposed to explain.
+          status: resolutionDecision.status,
+          resolutionType: resolutionDecision.resolutionType,
+          resolutionAmount: resolutionDecision.amountUgx,
+          suspendedWorker: resolutionDecision.resolutionType === "WORKER_SUSPENDED"
             ? String(disputeData?.reportedUserId || "") || null
             : null,
         },
@@ -5598,9 +6317,13 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
         targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
         before: { status: priorDisputeStatus },
         after: {
-          status: String(resolution || ""),
-          resolutionType: resolutionType || "",
-          suspendedWorker: resolutionType === "WORKER_SUSPENDED"
+          // REM-120: the DECISION, not the request. Both audit rows -- this one written before the work and the
+          // reconciliation row written when it fails -- must describe what was actually decided, or the trail
+          // disagrees with the document it is supposed to explain.
+          status: resolutionDecision.status,
+          resolutionType: resolutionDecision.resolutionType,
+          resolutionAmount: resolutionDecision.amountUgx,
+          suspendedWorker: resolutionDecision.resolutionType === "WORKER_SUSPENDED"
             ? String(disputeData?.reportedUserId || "") || null
             : null,
         },
@@ -5743,6 +6466,192 @@ export const getDisputesQueue = functions.runWith(callable()).https.onCall(async
 
   return { success: true, disputes };
 });
+
+/**
+ * REM-121: an appeal, as a callable. Until now there was none.
+ *
+ * `disputeWorkflow.ts` has modelled appeals since it was written -- `appeal` checks that only a party may
+ * appeal, that the dispute is decided, and that the window is open; `decideAppealOutcome` checks that the
+ * reviewer is not the original decider. None of it was reachable: no callable exposed it, so a party who
+ * disagreed with a resolution had no route to say so.
+ *
+ * This callable does the two things the lifecycle needs: a party raises an appeal, and an administrator
+ * decides one. They are one callable with an `action`, because both are "the appeal half of the dispute
+ * lifecycle" and splitting them would let one ship without the other.
+ *
+ * Three properties worth stating, because each is a way an appeal becomes theatre:
+ *
+ *   1. **The original decider cannot review their own decision.** `decideAppealOutcome` enforces it in the
+ *      core; this callable enforces it against the LIVE document, which is what actually gets read.
+ *   2. **An overturn recuses the original decider.** `recusedAdministrators` is written here and honoured by
+ *      `decideResolution`, so the live path cannot hand the dispute back to the administrator just overruled.
+ *   3. **An overturn moves no money by itself.** It reopens the investigation and CLEARS the resolution fields,
+ *      because the settlement gate builds its decision from `resolutionType`/`resolutionAmount`. A stale
+ *      decision left on the document would let money move on a ruling that no longer stands.
+ */
+export const appealDispute = functions.runWith(callable()).https.onCall(
+  rateLimited("appealDispute", async (data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError("unauthenticated", "Sign in to appeal a dispute.");
+    }
+    const callerUid = context.auth.uid;
+    const disputeId = typeof data?.disputeId === "string" ? data.disputeId.trim() : "";
+    if (!disputeId) {
+      throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: disputeId.");
+    }
+    const action = String(data?.action ?? "raise").trim().toLowerCase();
+    const disputeRef = db.collection("disputes").doc(disputeId);
+    const disputeDoc = await disputeRef.get();
+    if (!disputeDoc.exists) {
+      throw new functions.https.HttpsError("not-found", "Dispute not found.");
+    }
+    const disputeData = disputeDoc.data() ?? {};
+
+    if (action === "raise") {
+      const grounds = typeof data?.grounds === "string" ? data.grounds.trim() : "";
+      const availability = appealAvailability(disputeData, callerUid, Date.now());
+      if (!availability.available) {
+        // Each refusal is its own message: "you cannot appeal" is not actionable, and a party is entitled to
+        // know whether the window closed or they were never a party. A stranger is refused before the state is
+        // consulted, so this never tells them where the dispute stands.
+        const message =
+          availability.reason === "NOT_A_PARTY"
+            ? "Only a party to this dispute may appeal it."
+            : availability.reason === "ALREADY_APPEALED"
+              ? "This dispute has already been appealed."
+              : availability.reason === "WINDOW_CLOSED"
+                ? "The appeal window for this dispute has closed."
+                : "Only a decided dispute can be appealed.";
+        throw new functions.https.HttpsError(
+          availability.reason === "NOT_A_PARTY" ? "permission-denied" : "failed-precondition",
+          message
+        );
+      }
+      if (grounds.length < 10) {
+        throw new functions.https.HttpsError(
+          "invalid-argument",
+          "An appeal must state its grounds (at least 10 characters)."
+        );
+      }
+      // ESCALATED is the live spelling of APPEALED, and it is the status that keeps settlement blocked until
+      // the appeal is decided: `liveStatusToWorkflowStatus` maps it to APPEALED and `settlementPermitted`
+      // treats that as live. Recording it here is what freezes the money while the appeal is heard.
+      const raisedAt = Date.now();
+      await disputeRef.update({
+        status: "ESCALATED",
+        appeal: { submittedAt: raisedAt, grounds, submittedBy: callerUid },
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      // A party action that freezes money, so it must be attributable. `recordAdminDecision` rather than a
+      // hand-assembled document: it builds through `buildAdminAuditRecord`, which validates the action against
+      // the typed vocabulary and the target uid against the Firebase uid shape -- a hand-written document is
+      // how an unvalidated action spelling gets into the operator trail.
+      //
+      // Deliberately NOT inside a try: an audit failure here must escape the call, because a raise that
+      // reported success while leaving no record is an unattributable freeze on somebody's income. The
+      // dispute is already ESCALATED at this point, so the operator is told the state rather than invited to
+      // retry -- the same `STANDS` shape the other post-mutation audit sites use.
+      await recordAdminDecision({
+        action: "DISPUTE_APPEAL_RAISE",
+        targetUid: String(disputeData.reportedBy ?? ""),
+        actor: callerUid,
+        reason: grounds.slice(0, 500),
+        before: { status: String(disputeData.status ?? "") },
+        after: { status: "ESCALATED", disputeId },
+      });
+      return { success: true, status: "ESCALATED" };
+    }
+
+    if (action === "decide") {
+      requireCapability(context, "dispute.decide");
+      const outcome = String(data?.outcome ?? "").trim().toUpperCase();
+      if (outcome !== "UPHELD" && outcome !== "OVERTURNED") {
+        throw new functions.https.HttpsError(
+          "invalid-argument",
+          "An appeal outcome must be UPHELD or OVERTURNED."
+        );
+      }
+      if (String(disputeData.status ?? "").trim().toUpperCase() !== "ESCALATED") {
+        throw new functions.https.HttpsError(
+          "failed-precondition",
+          "This dispute has no appeal awaiting a decision."
+        );
+      }
+      const appealed = (disputeData.appeal as Record<string, unknown> | undefined) ?? {};
+      const originalDecider = String(disputeData.resolvedBy ?? "");
+      // The same rule `decideAppealOutcome` applies, and for the same reason: a reviewer reviewing their own
+      // decision is not a review. Checked against the LIVE field, because that is what an overturn writes.
+      if (originalDecider !== "" && callerUid === originalDecider) {
+        throw new functions.https.HttpsError(
+          "permission-denied",
+          "Your own decision cannot be reviewed on appeal by you. Another administrator must decide it."
+        );
+      }
+      if (
+        callerUid === String(disputeData.reportedBy ?? "") ||
+        callerUid === String(disputeData.reportedUserId ?? "")
+      ) {
+        throw new functions.https.HttpsError("permission-denied", "A party to a dispute cannot review its appeal.");
+      }
+
+      const decidedAt = Date.now();
+      if (outcome === "UPHELD") {
+        // The original decision stood. Nothing about money changes and nobody is recused: the decider was
+        // vindicated and the dispute is closed.
+        await disputeRef.update({
+          status: "RESOLVED",
+          appeal: { ...appealed, decidedAt, decidedBy: callerUid, outcome: "UPHELD" },
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        await recordAdminDecision({
+          action: "DISPUTE_APPEAL_DECIDE",
+          targetUid: String(disputeData.reportedBy ?? ""),
+          actor: callerUid,
+          reason: "appeal upheld; the original decision stands",
+          before: { status: "ESCALATED" },
+          after: { status: "RESOLVED", outcome: "UPHELD", disputeId },
+        });
+        return { success: true, status: "RESOLVED", outcome: "UPHELD" };
+      }
+
+      // OVERTURNED. The resolution fields are DELETED rather than blanked, because `fromLiveDisputeDoc` treats
+      // a RESOLVED status as a decision and reads the outcome from those fields; a leftover `REFUND_FULL` on a
+      // reopened dispute is a ruling that no longer stands still able to move money.
+      // The previous resolution, for the audit row: an overturn withdraws a decision, and the decision it
+      // withdrew is the thing a reviewer will want to see. Read BEFORE the update below deletes it.
+      const withdrawn = {
+        resolvedBy: String(disputeData.resolvedBy ?? ""),
+        resolutionType: String(disputeData.resolutionType ?? ""),
+        resolutionAmount: Number(disputeData.resolutionAmount ?? 0),
+      };
+      await disputeRef.update({
+        status: "UNDER_REVIEW",
+        resolutionType: admin.firestore.FieldValue.delete(),
+        resolutionAmount: admin.firestore.FieldValue.delete(),
+        resolvedAt: admin.firestore.FieldValue.delete(),
+        resolvedBy: admin.firestore.FieldValue.delete(),
+        recusedAdministrators: admin.firestore.FieldValue.arrayUnion({
+          administratorUid: originalDecider,
+          reason: "their decision was overturned on appeal",
+          at: decidedAt,
+        }),
+        appeal: { ...appealed, decidedAt, decidedBy: callerUid, outcome: "OVERTURNED" },
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await recordAdminDecision({
+        action: "DISPUTE_APPEAL_DECIDE",
+        targetUid: String(disputeData.reportedBy ?? ""),
+        actor: callerUid,
+        reason: "appeal overturned; the previous decision is withdrawn and its author recused",
+        before: { status: "ESCALATED", withdrawn },
+        after: { status: "UNDER_REVIEW", outcome: "OVERTURNED", recused: originalDecider, disputeId },
+      });
+      return { success: true, status: "UNDER_REVIEW", outcome: "OVERTURNED" };
+    }
+
+    throw new functions.https.HttpsError("invalid-argument", 'action must be "raise" or "decide".');
+  })
+);
 
 // =====================================================================================
 // R10: trust & safety — guarantor intake, reports, ratings, SOS dispatch truth, metrics.
@@ -9163,6 +10072,199 @@ export const searchLocalPlaces = functions
  * other person did not agree to give, and a "you have been blocked" signal is a way to find the next
  * account. The rules enforce both halves; see `firestore.rules`.
  */
+/**
+ * INT-012: ask for a correction to your own record.
+ *
+ * The platform shipped export and erasure and nothing in between, which is the gap a person actually
+ * hits: the record is WRONG, and deleting the account is not the answer. A misspelt legal name, a ported
+ * phone number, a district that changed -- none is fixed by exporting the wrong data or destroying an
+ * account with jobs and reviews on it, and until now the only routes were an operator's inbox.
+ *
+ * A request, not a write. The fields people most need to correct are exactly the ones that must not be
+ * self-served: a KYC legal name proves who someone is, and a verified phone number is what a payout is
+ * sent against. A client that could rewrite those could redirect another person's money by editing the
+ * destination. `currentValue` is read HERE rather than taken from the client, so the request is made
+ * against what the record actually says -- a client-supplied "current" value would let someone propose a
+ * correction to a value they invented and then quote it in the explanation.
+ */
+export const requestDataCorrection = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to request a correction.");
+  }
+  const field = typeof data?.field === "string" ? data.field.trim() : "";
+
+  const userDoc = await db.collection("users").doc(context.auth.uid).get();
+  if (!userDoc.exists) {
+    throw new functions.https.HttpsError("not-found", "No profile exists to correct.");
+  }
+  const profile = userDoc.data() ?? {};
+
+  let request;
+  try {
+    request = createCorrectionRequest({
+      uid: context.auth.uid,
+      field,
+      // Read from the record, never from the request body.
+      currentValue: profile[field],
+      requestedValue: data?.requestedValue,
+      explanation: data?.explanation,
+      now: Date.now(),
+      slaDays: DSAR_SLA_DAYS,
+    });
+  } catch (error) {
+    throw new functions.https.HttpsError("invalid-argument", (error as Error).message);
+  }
+
+  // One document per (uid, field), overwritten. A second request for the same field replaces the first
+  // rather than queueing behind it: the later request is the person's current view, and an operator
+  // acting on the stale one would write a value nobody is asking for any more.
+  await db.collection("data_correction_requests").doc(request.requestId).set({
+    ...request,
+    updatedAt: Date.now(),
+  });
+
+  return {
+    requestId: request.requestId,
+    field: request.field,
+    status: request.status,
+    dueAt: request.dueAt,
+  };
+});
+
+/**
+ * INT-012: decide a correction request. Operator-only, with a capability, and never by the requester.
+ *
+ * Applying the change is the irreversible half, so the decision and the write happen together and only
+ * after `correctionPatch` has confirmed the stored value is still the one the request was made against.
+ * If someone edited the field while the request was open, applying it would overwrite a value nobody
+ * reviewed -- so that is refused with a reason rather than silently winning.
+ */
+export const decideDataCorrection = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Admin access required.");
+  }
+  requireCapability(context, "user.suspend");
+
+  const requestId = typeof data?.requestId === "string" ? data.requestId.trim() : "";
+  const outcome = String(data?.outcome || "").trim().toUpperCase();
+  const rationale = typeof data?.rationale === "string" ? data.rationale.trim() : "";
+  if (!requestId || !outcome) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameters: requestId, outcome.");
+  }
+  if (outcome !== "APPROVED" && outcome !== "REJECTED") {
+    throw new functions.https.HttpsError("invalid-argument", "outcome must be APPROVED or REJECTED.");
+  }
+  // A rejection with no reason leaves the person with a closed door and no explanation, which for a
+  // statutory right is the same as no decision at all.
+  if (outcome === "REJECTED" && !rationale) {
+    throw new functions.https.HttpsError("invalid-argument", "A rejection must carry a reason.");
+  }
+
+  const ref = db.collection("data_correction_requests").doc(requestId);
+  const snapshot = await ref.get();
+  if (!snapshot.exists) {
+    throw new functions.https.HttpsError("not-found", "That correction request does not exist.");
+  }
+  const request = snapshot.data() as ReturnType<typeof createCorrectionRequest>;
+
+  const now = Date.now();
+  const permitted = canDecideCorrection(request, { decidedBy: context.auth.uid, now });
+  if (!permitted.ok) {
+    throw new functions.https.HttpsError("failed-precondition", permitted.reason);
+  }
+
+  if (outcome === "APPROVED") {
+    const userRef = db.collection("users").doc(request.uid);
+    const userDoc = await userRef.get();
+    if (!userDoc.exists) {
+      throw new functions.https.HttpsError("not-found", "The profile this request is about no longer exists.");
+    }
+    let patch: Record<string, unknown>;
+    try {
+      patch = correctionPatch({ ...request, status: "APPROVED", decidedAt: now }, userDoc.data() ?? {});
+    } catch (error) {
+      throw new functions.https.HttpsError("failed-precondition", (error as Error).message);
+    }
+    // The correction, its attribution and the operator-trail entry commit together. A correction that
+    // can be observed without the record of who made it is exactly the failure INT-012 exists to
+    // prevent: the field that proves identity would change with no accountable actor behind it.
+    await db.runTransaction(async (tx) => {
+      tx.update(userRef, patch as FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData>);
+      tx.update(ref, {
+        status: "APPROVED",
+        decidedAt: now,
+        decidedBy: context.auth!.uid,
+        ...(rationale ? { decisionReason: rationale } : {}),
+      });
+      await recordAdminDecision({
+        action: "DATA_CORRECTION",
+        targetUid: request.uid,
+        actor: context.auth!.uid,
+        reason: rationale || request.explanation,
+        before: { [request.field]: request.currentValue },
+        after: { [request.field]: request.requestedValue, requestId },
+        transaction: tx,
+      });
+    });
+  } else {
+    // A rejection is a decision about a person too, so it is attributed on the same trail.
+    await db.runTransaction(async (tx) => {
+      tx.update(ref, {
+        status: "REJECTED",
+        decidedAt: now,
+        decidedBy: context.auth!.uid,
+        decisionReason: rationale,
+      });
+      await recordAdminDecision({
+        action: "DATA_CORRECTION",
+        targetUid: request.uid,
+        actor: context.auth!.uid,
+        reason: `REJECTED: ${rationale}`,
+        before: { [request.field]: request.currentValue },
+        after: { status: "REJECTED", requestId },
+        transaction: tx,
+      });
+    });
+  }
+
+  return { requestId, status: outcome };
+});
+
+/**
+ * INT-012: withdraw your own correction request.
+ *
+ * Not a decision: the person is entitled to stop asking. Recorded as WITHDRAWN rather than deleted,
+ * because a request that was made and then dropped is part of the accountability trail -- deleting it
+ * would make a queue that only ever shows what is still open.
+ */
+export const withdrawDataCorrection = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to withdraw a correction request.");
+  }
+  const requestId = typeof data?.requestId === "string" ? data.requestId.trim() : "";
+  if (!requestId) {
+    throw new functions.https.HttpsError("invalid-argument", "A request id is required.");
+  }
+
+  const ref = db.collection("data_correction_requests").doc(requestId);
+  const snapshot = await ref.get();
+  if (!snapshot.exists) {
+    throw new functions.https.HttpsError("not-found", "That correction request does not exist.");
+  }
+  const request = snapshot.data() as { uid?: string; status?: string };
+  if (request.uid !== context.auth.uid) {
+    // Not "not found": the caller is authenticated and the document exists, they are simply not the
+    // person it is about. A 404 here would be a lie the client would have to special-case.
+    throw new functions.https.HttpsError("permission-denied", "That request is not yours.");
+  }
+  if (request.status !== "OPEN") {
+    throw new functions.https.HttpsError("failed-precondition", `that request is already ${String(request.status).toLowerCase()}`);
+  }
+
+  await ref.update({ status: "WITHDRAWN", decidedAt: Date.now(), decidedBy: context.auth.uid });
+  return { requestId, status: "WITHDRAWN" };
+});
+
 export const blockUser = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to block a person.");

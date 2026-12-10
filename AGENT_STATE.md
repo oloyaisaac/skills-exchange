@@ -1,3 +1,41 @@
+
+## 2026-11-24 — master systems audit, rounds 1–2 (uncommitted)
+
+Working tree holds INT-012 plus REM-109 … REM-121. **Nothing committed or pushed**; no deploy, no live
+Firestore change, no real SMS or payment.
+
+Thirteen defects found and fixed, eleven of them in code that the test suite already reported green:
+
+| id | severity | what it was |
+|---|---|---|
+| REM-109 | P0 | dispatch, acceptance and decline all gated on the LOCAL job spelling; the app writes the Firestore one. Dispatch never fired for any real job, and accept/decline of a real dispatch were refused. Three modules held three copies of the same two strings. |
+| REM-110 | medium | `EXPIRED` was written to Firestore as `CANCELLED`, so an expiry and a withdrawal were indistinguishable. |
+| REM-111 | high | escrow could be released while the job was `IN_PROGRESS` — by the JOB OWNER. The client was already stricter; the server was the weak half. |
+| REM-112 | high | `fullName`/`phoneNumber` stayed client-writable after verification, and `worker_kyc` stores no legal name, so the profile field was the only record of a verified identity. Delete-and-recreate was a second door. |
+| REM-113 | medium | no feature flags and no maintenance mode existed at all; the only switch was a compile-time constant. |
+| REM-114 | high | no immutable job history — every transition overwrote the evidence of the previous one, so a dispute asking "did the worker arrive before the resident cancelled?" had nothing to read. |
+| REM-115 | high | (a) Google sign-in was OFF in every clean build, because the client id came only from env/property/`.env`; (b) phone+OTP is the only credential and there was no account-recovery path, so a lost SIM was a permanent lockout. |
+| REM-116 | medium | no bug-reporting path, so every platform defect became a one-star review. |
+| REM-117 | medium | no quotations→revisions→invoice path and no monthly earnings statement. |
+| REM-118 | critical | (a) a job's status changed on one phone and nowhere else: `transitionJobStatus` wrote Room and never mirrored, so the other party never saw the move and `onJobChanged` never recorded it. (b) No worker could ever be paid: rules Case 2/3 compared `request.auth.uid` to `assignedProviderId`, a catalogue id, so IN_PROGRESS and COMPLETED were unreachable — and the release path needs a finished job. |
+| REM-119 | high | an appeal that succeeded handed the dispute back to the administrator it had just overruled: the overturn cleared `decision` but left `assignedAdministrator` set, so the overruled administrator was immediately eligible to decide again. |
+| REM-120 | critical | the tested dispute core governed OPENING a dispute and nothing else. `resolveDispute` validated three strings and wrote the document: a closed dispute could be re-resolved (and the record showed only the last word), no evidence or reason was required for a decision against a party, and the recusal list was ignored. |
+| REM-121 | high | no appeal callable existed, so the appeal the rules describe was reachable only from a module nothing called — and `ESCALATED` could only be reached by an administrator escalating against themselves. |
+
+Evidence: `functions` **1715/1715**, rules **149** (CI-pinned), battery **124/125** — the one failure is
+`check_lint_report`, which needs a JDK this environment does not have; guards **125**. Every story above records
+its probes in `prd.json`: each property was broken on purpose, watched to fail, and restored.
+
+Coverage: 13 new stories, **304 stories** in `prd.json` (DONE 216), all registered row-for-row in `TASKS.md` and
+`docs/traceability.md`.
+
+Four owner decisions are recorded in `docs/SKILLS_EXCHANGE_REMAINING_WORK.md` §6 — the `exportMyData`
+conflict with the no-download directive is the one that matters most.
+
+**What the round did not do:** nothing was deployed, no rules were published, no emulator or device ran,
+no MTN sandbox call was made. `RESULT: not production ready.` The blockers in the table at the top of
+`REMAINING_TASKS.md` are unchanged.
+
 ## 2026-11-24 (MSG-028..036) - launch work, and the final production readiness review
 
 The production-readiness investigation found the code complete and the deployment absent. This round fixed

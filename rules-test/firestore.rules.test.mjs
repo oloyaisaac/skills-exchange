@@ -2341,3 +2341,429 @@ test("blocked_users: you can read your own blocks, never someone else's, and nev
   // Nor delete one, which is what unblocking is: `unblockUser` is the only path.
   await assertFails(deleteDoc(doc(as(OWNER, freshAuth()), "blocked_users", OWNER_BLOCK)));
 });
+
+// INT-012: the right to RECTIFICATION. A correction request is readable by the person it is about and by
+// an admin, and writable by nobody: approving one is what rewrites a KYC legal name or a payout phone
+// number, so a client-writable request collection would be a client-writable path into exactly the
+// fields that were deliberately made un-self-serviceable.
+test("data_correction_requests: readable by the subject and an admin, writable by no client", async () => {
+  const SUBJECT = "uid_subject";
+  const STRANGER = "uid_stranger";
+  const REQ = "uid_subject__correct__phoneNumber";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "data_correction_requests", REQ), {
+      requestId: REQ,
+      uid: SUBJECT,
+      field: "phoneNumber",
+      currentValue: "+256700000001",
+      requestedValue: "+256700000002",
+      explanation: "the number was ported",
+      status: "OPEN",
+      createdAt: 1,
+      dueAt: 2,
+    });
+  });
+
+  await assertSucceeds(getDoc(doc(as(SUBJECT, freshAuth()), "data_correction_requests", REQ)));
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "data_correction_requests", REQ)));
+  // Your correction request is not another user's business.
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "data_correction_requests", REQ)));
+  await assertFails(getDoc(doc(anon(), "data_correction_requests", REQ)));
+
+  // Nor can the subject file or decide one from the client: `requestDataCorrection` reads the CURRENT
+  // value from the profile, so a hand-written request would carry a value nobody verified.
+  await assertFails(
+    setDoc(doc(as(SUBJECT, freshAuth()), "data_correction_requests", "uid_subject__correct__fullName"), {
+      requestId: "uid_subject__correct__fullName",
+      uid: SUBJECT,
+      field: "fullName",
+      currentValue: "Whoever",
+      requestedValue: "Someone Else",
+      explanation: "forged",
+      status: "OPEN",
+      createdAt: 1,
+      dueAt: 2,
+    })
+  );
+  await assertFails(
+    updateDoc(doc(as(ADMIN, adminAuth()), "data_correction_requests", REQ), { status: "APPROVED" })
+  );
+});
+
+// TASK-19 / INT-012: verified identity must not be freely editable after verification.
+test("a verified worker cannot rewrite the name their KYC was approved against", async () => {
+  // `fullName` is the ONLY place an approved legal name is stored -- `worker_kyc` carries photographs and
+  // no name -- so while it was owner-writable a verified worker could change the identity they were
+  // verified under, from the client SDK, with no request and no audit record. It is what a dispute, a
+  // payout and a police enquiry are resolved against.
+  const WORKER_UID = "uid_identity";
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "users", WORKER_UID), {
+      fullName: "Jhon Ssemakula", // the name on the approved KYC
+      phoneNumber: "+256700000001",
+      district: "Kawempe",
+      workerKycStatus: "APPROVED",
+    });
+  });
+
+  await assertFails(
+    updateDoc(doc(as(WORKER_UID, freshAuth()), "users", WORKER_UID), { fullName: "Someone Else Entirely" })
+  );
+  // Nor by creating a fresh document that already carries a different name.
+  await assertFails(
+    setDoc(doc(as("uid_new_identity", freshAuth()), "users", "uid_new_identity"), {
+      fullName: "A Brand New Person",
+    })
+  );
+
+  // The ORDINARY profile fields stay editable: the person is the authority on where they live, and a
+  // wrong district is a clerical error, not a claim about who they are.
+  await assertSucceeds(
+    updateDoc(doc(as(WORKER_UID, freshAuth()), "users", WORKER_UID), { district: "Nakawa" })
+  );
+  await assertSucceeds(
+    updateDoc(doc(as(WORKER_UID, freshAuth()), "users", WORKER_UID), { neighborhood: "Kigoowa" })
+  );
+
+  // And the server-side correction path is unaffected: it writes through the Admin SDK, which these
+  // rules do not govern, so an APPROVED `requestDataCorrection` can still apply a name change with an
+  // audit record behind it. Asserted here as a positive control so the rule is not read as "a name can
+  // never be corrected".
+  await env.withSecurityRulesDisabled(async (context) => {
+    await updateDoc(doc(context.firestore(), "users", WORKER_UID), { fullName: "John Ssemakula" });
+  });
+  await assertSucceeds(getDoc(doc(as(WORKER_UID, freshAuth()), "users", WORKER_UID)));
+});
+
+// T46/T47: operational configuration is the input to every gate, so it is the least writable document.
+test("a client cannot write the feature flags or end a maintenance window", async () => {
+  // This collection did not exist and the flags were about to read it. Without a rule the default is
+  // deny, which is the right default -- but `isAdmin()` had to be written deliberately, because the next
+  // step was an admin console and an "allow write: if isAuthenticated()" would have been the easy
+  // mistake. Any signed-in user writing this could switch off fraud scoring.
+  const ADMIN_UID = "uid_platform_admin";
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "platform_config", "features"), {
+      maintenance: { enabled: true, message: "Back at 14:00" },
+      flags: { "fraud.scoring": { disabled: true } },
+    });
+  });
+
+  const configPath = ["platform_config", "features"];
+
+  // An ordinary signed-in user cannot read it (it names who is allowlisted) and cannot write it.
+  await assertFails(getDoc(doc(as("uid_plain_user", freshAuth()), ...configPath)));
+  await assertFails(
+    setDoc(doc(as("uid_plain_user", freshAuth()), ...configPath), {
+      maintenance: { enabled: false },
+      flags: { "fraud.scoring": { disabled: false } },
+    })
+  );
+  // Nor by creating a NEW config document, which is how a client would try to bypass an update rule.
+  await assertFails(
+    setDoc(doc(as("uid_plain_user", freshAuth()), "platform_config", "features_shadow"), {
+      flags: {},
+    })
+  );
+  // Nor by deleting, which would make the config unreadable and every gate fail closed -- a denial of
+  // service dressed as a cleanup.
+  await assertFails(deleteDoc(doc(as("uid_plain_user", freshAuth()), ...configPath)));
+
+  // The admin console works.
+  await assertSucceeds(getDoc(doc(as(ADMIN_UID, adminAuth()), ...configPath)));
+
+  // The change HISTORY is append-only: "who switched off payments at 02:00" is a question someone will
+  // ask, and a change log that can be edited is not a log. An admin may append and read; nobody may
+  // rewrite or remove an entry.
+  const historyPath = ["platform_config", "features", "history", "entry_1"];
+  await assertSucceeds(
+    setDoc(doc(as(ADMIN_UID, adminAuth()), ...historyPath), {
+      changedBy: ADMIN_UID,
+      changedAt: 1_700_000_000_000,
+      change: "maintenance.enabled true",
+    })
+  );
+  await assertSucceeds(getDoc(doc(as(ADMIN_UID, adminAuth()), ...historyPath)));
+  await assertFails(
+    updateDoc(doc(as(ADMIN_UID, adminAuth()), ...historyPath), { change: "a different story" })
+  );
+  await assertFails(deleteDoc(doc(as(ADMIN_UID, adminAuth()), ...historyPath)));
+  // And a plain user cannot even read it.
+  await assertFails(getDoc(doc(as("uid_plain_user", freshAuth()), ...historyPath)));
+  await assertSucceeds(
+    setDoc(doc(as(ADMIN_UID, adminAuth()), "platform_config", "features_second"), { flags: {} })
+  );
+});
+
+// T9: job history is evidence. If a client can edit it, a dispute is decided on whatever was last written.
+test("job history is append-only by the server and readable only by the job's participants", async () => {
+  const OWNER = "uid_hist_owner";
+  const WORKER = "uid_hist_worker";
+  const STRANGER = "uid_hist_stranger";
+  const JOB = "job_history_1";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    const store = context.firestore();
+    await setDoc(doc(store, "jobs", JOB), {
+      postedByUid: OWNER,
+      assignedProviderUid: WORKER,
+      status: "IN_PROGRESS",
+    });
+    // The trigger writes through the Admin SDK, so this is what a real entry looks like.
+    await setDoc(doc(store, "jobs", JOB, "history", "0001"), {
+      seq: 1,
+      fromStatus: "ACCEPTED_FUNDED",
+      toStatus: "IN_PROGRESS",
+      changedFields: [],
+      at: 1_700_000_000_000,
+      actorUid: "",
+      idempotencyKey: "ACCEPTED_FUNDED>IN_PROGRESS:1",
+      kind: "STATUS_CHANGE",
+    });
+  });
+
+  const entry = ["jobs", JOB, "history", "0001"];
+
+  // Both participants can read the timeline; a stranger cannot. A job's history is a record of two
+  // people's conduct, not public data.
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), ...entry)));
+  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), ...entry)));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), ...entry)));
+
+  // Nobody may write or delete an entry from a client -- not even the owner. A log a client can edit is
+  // not a log, and this one is the evidence a dispute is decided on.
+  await assertFails(
+    setDoc(doc(as(OWNER, freshAuth()), "jobs", JOB, "history", "0002"), {
+      seq: 2,
+      fromStatus: "IN_PROGRESS",
+      toStatus: "COMPLETED",
+    })
+  );
+  await assertFails(
+    updateDoc(doc(as(OWNER, freshAuth()), ...entry), { toStatus: "CANCELLED" })
+  );
+  await assertFails(deleteDoc(doc(as(OWNER, freshAuth()), ...entry)));
+  await assertFails(deleteDoc(doc(as(WORKER, freshAuth()), ...entry)));
+});
+
+// T7: recovery is the one place an account can change hands, so the applicant may only file it.
+test("an applicant can file a recovery request but cannot grant it or attach their own evidence", async () => {
+  const APPLICANT = "uid_recovery_applicant";
+  const STRANGER = "uid_recovery_stranger";
+  const ADMIN = "uid_recovery_admin";
+
+  // Filing is legitimate: the person is locked out and this is their only route in.
+  await assertSucceeds(
+    setDoc(doc(as(APPLICANT, freshAuth()), "account_recovery_requests", "req_1"), {
+      applicantUid: APPLICANT,
+      kind: "SIM_LOST",
+      status: "SUBMITTED",
+      submittedAt: 1_700_000_000_000,
+      claimedNumber: "+256700000001",
+      note: "My phone was stolen on the taxi to Kira.",
+      evidence: [],
+    })
+  );
+
+  // Filing ON BEHALF of someone else -- the opening move of a takeover.
+  await assertFails(
+    setDoc(doc(as(STRANGER, freshAuth()), "account_recovery_requests", "req_2"), {
+      applicantUid: APPLICANT,
+      kind: "SIM_LOST",
+      status: "SUBMITTED",
+      submittedAt: 1,
+      evidence: [],
+    })
+  );
+
+  // Born already granted.
+  await assertFails(
+    setDoc(doc(as(STRANGER, freshAuth()), "account_recovery_requests", "req_3"), {
+      applicantUid: STRANGER,
+      kind: "DEVICE_CHANGE",
+      status: "GRANTED",
+      submittedAt: 1,
+      evidence: [],
+    })
+  );
+
+  // Born carrying the evidence that decides it -- the applicant marking their own exam.
+  await assertFails(
+    setDoc(doc(as(STRANGER, freshAuth()), "account_recovery_requests", "req_4"), {
+      applicantUid: STRANGER,
+      kind: "SIM_LOST",
+      status: "SUBMITTED",
+      submittedAt: 1,
+      evidence: [{ kind: "OTP_AT_KNOWN_NUMBER", collectedBy: "support", collectedAt: 1, reference: "x" }],
+    })
+  );
+
+  // Granting own recovery.
+  await assertFails(
+    updateDoc(doc(as(APPLICANT, freshAuth()), "account_recovery_requests", "req_1"), { status: "GRANTED" })
+  );
+
+  // A stranger cannot read it at all -- it names the applicant's claimed number.
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "account_recovery_requests", "req_1")));
+  await assertSucceeds(getDoc(doc(as(APPLICANT, freshAuth()), "account_recovery_requests", "req_1")));
+
+  // The operator moves it, through the Admin SDK.
+  await assertSucceeds(
+    updateDoc(doc(as(ADMIN, adminAuth()), "account_recovery_requests", "req_1"), { status: "UNDER_REVIEW" })
+  );
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "account_recovery_requests", "req_1")));
+});
+
+// T43: a bug report is a person's account of what they were doing when something broke.
+test("a bug report is written only by the server, and read only by its reporter or an admin", async () => {
+  const REPORTER = "uid_bug_reporter";
+  const OTHER = "uid_bug_other";
+  const ADMIN = "uid_bug_admin";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "bug_reports", "PAY-261124-2"), {
+      reporterUid: REPORTER,
+      category: "PAYMENT",
+      title: "Payment screen spins",
+      description: "Spinner never stops after tapping Pay.",
+      status: "SUBMITTED",
+      reference: "PAY-261124-2",
+      createdAt: 1_700_000_000_000,
+      diagnostics: { accepted: { appVersion: "1.2.3" }, dropped: [] },
+    });
+  });
+
+  await assertSucceeds(getDoc(doc(as(REPORTER, freshAuth()), "bug_reports", "PAY-261124-2")));
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "bug_reports", "PAY-261124-2")));
+  // Another user must not read it: the description routinely names a screen, a job and what the person
+  // was doing at the time.
+  await assertFails(getDoc(doc(as(OTHER, freshAuth()), "bug_reports", "PAY-261124-2")));
+
+  // A client write would put the RAW description in the document before any server code saw it, bypassing
+  // the redaction that is the entire point of routing this through a callable.
+  await assertFails(
+    setDoc(doc(as(REPORTER, freshAuth()), "bug_reports", "LOG-261124-9"), {
+      reporterUid: REPORTER,
+      category: "LOGIN",
+      title: "Cannot sign in",
+      description: "My OTP is 483920 and my password is hunter2",
+      status: "SUBMITTED",
+      reference: "LOG-261124-9",
+      createdAt: 1,
+    })
+  );
+  // Nor can a reporter move their own report to FIXED.
+  await assertFails(
+    updateDoc(doc(as(REPORTER, freshAuth()), "bug_reports", "PAY-261124-2"), { status: "FIXED" })
+  );
+  await assertFails(deleteDoc(doc(as(ADMIN, adminAuth()), "bug_reports", "PAY-261124-2")));
+});
+
+// T49: whoever can write the approval field controls the price.
+test("a price revision can be read by the job's parties but written by nobody from a client", async () => {
+  const OWNER = "uid_rev_owner";
+  const WORKER = "uid_rev_worker";
+  const STRANGER = "uid_rev_stranger";
+  const JOB = "job_rev_1";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    const store = context.firestore();
+    await setDoc(doc(store, "jobs", JOB), { postedByUid: OWNER, assignedProviderUid: WORKER, status: "IN_PROGRESS" });
+    await setDoc(doc(store, "jobs", JOB, "revisions", "rev_1"), {
+      id: "rev_1",
+      reason: "The pump was seized and needed replacing",
+      amountDelta: 40_000,
+      status: "PROPOSED",
+      proposedBy: WORKER,
+      proposedAt: 1,
+      approvedBy: "",
+      approvedAt: 0,
+    });
+  });
+
+  const path = ["jobs", JOB, "revisions", "rev_1"];
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), ...path)));
+  await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), ...path)));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), ...path)));
+
+  // The attack that matters: a worker writing APPROVED on their own proposal, which raises the bill and
+  // the total that may be paid.
+  await assertFails(
+    updateDoc(doc(as(WORKER, freshAuth()), ...path), { status: "APPROVED", approvedBy: WORKER })
+  );
+  // The resident approving from the client would equally bypass the callable's checks (self-dealing,
+  // double approval), so it is refused too -- approval goes through `decideRevision`.
+  await assertFails(
+    updateDoc(doc(as(OWNER, freshAuth()), ...path), { status: "APPROVED", approvedBy: OWNER })
+  );
+  // Nor can a client invent a revision.
+  await assertFails(
+    setDoc(doc(as(WORKER, freshAuth()), "jobs", JOB, "revisions", "rev_2"), {
+      id: "rev_2",
+      reason: "An invented charge",
+      amountDelta: 999_000,
+      status: "APPROVED",
+      proposedBy: WORKER,
+    })
+  );
+});
+
+// REM-118: the assigned worker must be able to move a job forward. Cases 2 and 3 compared the caller's
+// uid against `assignedProviderId`, which holds a CATALOGUE id ("prov_1"), so no worker could ever reach
+// IN_PROGRESS or COMPLETED -- and a worker who cannot mark COMPLETED cannot be paid.
+test("the assigned worker can start and finish the work they were hired for", async () => {
+  const OWNER = "uid_flow_owner";
+  const WORKER = "uid_flow_worker";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    const store = context.firestore();
+    // The KYC record Case 2 requires.
+    await setDoc(doc(store, "worker_kyc", WORKER), { status: "APPROVED", workerId: WORKER });
+    await setDoc(doc(store, "jobs", "job_flow_1"), {
+      postedByUid: OWNER,
+      // BOTH fields present, exactly as the app writes them: a catalogue id in `assignedProviderId` and
+      // the canonical uid in `assignedProviderUid`. This is the shape that made the old rule unsatisfiable.
+      assignedProviderId: "prov_1",
+      assignedProviderUid: WORKER,
+      assignedProvider: WORKER,
+      status: "ACCEPTED_FUNDED",
+      escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    });
+  });
+
+  const jobRef = ["jobs", "job_flow_1"];
+
+  // Case 2: ACCEPTED_FUNDED -> IN_PROGRESS by the assigned worker.
+  await assertSucceeds(
+    updateDoc(doc(as(WORKER, freshAuth()), ...jobRef), { status: "IN_PROGRESS", updatedAt: 1 })
+  );
+
+  // Case 3: IN_PROGRESS -> COMPLETED by the same worker.
+  await assertSucceeds(
+    updateDoc(doc(as(WORKER, freshAuth()), ...jobRef), { status: "COMPLETED", updatedAt: 2 })
+  );
+
+  // And the negative control: a stranger with approved KYC still cannot finish someone else's job. Without
+  // this, the fix would have replaced a rule that denied everyone with one that admitted everyone.
+  const STRANGER = "uid_flow_stranger";
+  await env.withSecurityRulesDisabled(async (context) => {
+    const store = context.firestore();
+    await setDoc(doc(store, "worker_kyc", STRANGER), { status: "APPROVED", workerId: STRANGER });
+    await setDoc(doc(store, "jobs", "job_flow_2"), {
+      postedByUid: OWNER,
+      assignedProviderId: "prov_1",
+      assignedProviderUid: WORKER,
+      assignedProvider: WORKER,
+      status: "IN_PROGRESS",
+      escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    });
+  });
+  await assertFails(
+    updateDoc(doc(as(STRANGER, freshAuth()), "jobs", "job_flow_2"), { status: "COMPLETED", updatedAt: 3 })
+  );
+  // Nor may the owner mark work complete on the worker's behalf.
+  await assertFails(
+    updateDoc(doc(as(OWNER, freshAuth()), "jobs", "job_flow_2"), { status: "COMPLETED", updatedAt: 4 })
+  );
+});

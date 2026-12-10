@@ -91,11 +91,21 @@ class FirestoreUsersReadPrivacyTest {
         val block = usersBlock()
         // AUDIT-R19: `create` used to be owner-only with NO field restriction, so a brand-new
         // account could be born carrying `admin: true`. It now carries the same guard as `update`.
+        // TASK-19 tightened both: `create` additionally refuses a VERIFIED account (so a verified
+        // worker cannot shed a legal name by deleting the profile and recreating it), and `update`
+        // additionally refuses a CHANGE to `fullName`/`phoneNumber` once verified. The older assertions
+        // pinned the exact line, so they failed when the line grew -- correctly, and this is the update.
         assertTrue(
-            "create must stay owner-only AND refuse privileged fields",
-            block.contains("allow create: if isDocOwner(userId) && !createsPrivilegedUserFields();")
+            "create must stay owner-only AND refuse privileged fields AND refuse a verified account",
+            block.contains(
+                "allow create: if isDocOwner(userId) && !createsPrivilegedUserFields() && !isVerifiedIdentity(userId);"
+            )
         )
-        assertTrue(block.contains("allow update: if isDocOwner(userId) && !touchesPrivilegedUserFields();"))
+        assertTrue(
+            "update must refuse privileged fields AND refuse an identity change once verified",
+            block.contains("allow update: if isDocOwner(userId) && !touchesPrivilegedUserFields()")
+                && block.contains("&& (!changesIdentityField() || !isVerifiedIdentity(userId));")
+        )
         assertTrue(
             "the privileged-field guard must still cover the worker authorization fields",
             rulesFile().readText().contains("'workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted'")

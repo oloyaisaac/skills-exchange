@@ -103,7 +103,16 @@ object JobStatusVocabulary {
         JobStatus.PAYMENT_RELEASED -> "RELEASED"
         JobStatus.DISPUTED -> "DISPUTED"
         JobStatus.CANCELLED -> "CANCELLED"
-        JobStatus.EXPIRED -> "CANCELLED"
+        // REM-110: EXPIRED is its own state, not a flavour of CANCELLED.
+        //
+        // It used to map to "CANCELLED", which is lossy in both directions: the server could not tell,
+        // for any job, whether a resident withdrew it or whether it simply ran out of time -- and those
+        // have opposite implications for the resident's reliability record and for whether the job may
+        // be reposted. `firestore.rules` already treats the two as different terminal states (CANCELLED
+        // and EXPIRED are both absent from Case 5's cancellable set, precisely so a finished job is
+        // never re-cancelled), so writing the local EXPIRED as CANCELLED was also the only way a
+        // legitimate expiry could be recorded under a status the rules never expected from that path.
+        JobStatus.EXPIRED -> "EXPIRED"
         null -> value ?: ""
     }
 }
