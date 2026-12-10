@@ -7384,8 +7384,15 @@ export const ugatextInbound = functions.runWith({ secrets: UGATEXT_WEBHOOK_SECRE
 
     await store.set(path, row, false);
 
-    // Consent is a ledger entry, not just a flag: `consentLedger` already owns the audit shape, so the
-    // opt-out is recorded there too and shows up wherever other consent changes are reviewed.
+    // Consent is a ledger entry, not just a flag, so the opt-out is written to `consent_ledger` beside
+    // the suppression row that does the work.
+    //
+    // NOTE: this shape is NOT `consentLedger.ConsentRecord` and cannot be. That record keys consent to
+    // a `uid`, a `documentType`, a `documentVersion` and a `contentHash` -- an in-app acceptance of a
+    // versioned document. An SMS opt-out has no account, no document and no version: it identifies a
+    // phone number, and the "method" is that the person texted STOP. Forcing it into that type would
+    // mean inventing a uid and a document version, which is exactly the kind of fabricated record this
+    // project refuses elsewhere. Two shapes, one collection, and this comment is the reason.
     try {
       await db.collection("consent_ledger").add({
         kind: row.active ? "sms_opt_out" : "sms_opt_in",
