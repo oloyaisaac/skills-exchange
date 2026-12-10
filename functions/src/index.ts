@@ -2989,12 +2989,7 @@ export const assignAdminRole = functions.runWith(callable()).https.onCall(async 
     beforeRoles,
   });
 
-  const claims: Record<string, unknown> = {
-    ...(userRecord.customClaims ?? {}),
-    adminRoles: nextRoles,
-    admin: nextRoles.length > 0,
-  };
-  await admin.auth().setCustomUserClaims(targetUid, claims);
+  await admin.auth().setCustomUserClaims(targetUid, buildAdminClaims(userRecord.customClaims, nextRoles));
 
   // The change is in the token now, but the OLD token stays valid until it expires -- so the caller
   // is told the effective time rather than being told it is already done.
@@ -3016,6 +3011,32 @@ export const assignAdminRole = functions.runWith(callable()).https.onCall(async 
  * SET that changed. Writing `claims.admin` for a role change would answer "did they get admin" and
  * not "did they get payment.refund", which is the question a capability system exists to answer.
  */
+/**
+ * The custom claims a role assignment lands, from the claims the target already holds.
+ *
+ * Extracted so the one rule that is easy to get catastrophically wrong is testable without an
+ * emulator. That rule: `admin` must go FALSE when the role set becomes empty.
+ *
+ * A token carrying `admin: true` and no `adminRoles` is the pre-migration shape, and
+ * `actorFromToken` resolves it to `LEGACY_ADMIN_ROLES` -- every capability. So revoking somebody by
+ * clearing only `adminRoles` would leave `admin: true` behind, and the person just revoked would
+ * keep full administrative power, silently, with the audit trail saying they were revoked. The
+ * revocation would be a lie recorded in the one place an auditor trusts.
+ *
+ * `...(existing ?? {})` is deliberately first: other claims on the account are preserved, and only
+ * these two keys are owned by this callable.
+ */
+export function buildAdminClaims(
+  existing: Record<string, unknown> | undefined | null,
+  nextRoles: readonly string[]
+): Record<string, unknown> {
+  return {
+    ...(existing ?? {}),
+    adminRoles: [...nextRoles],
+    admin: nextRoles.length > 0,
+  };
+}
+
 async function recordRoleChangeAudit(input: {
   targetUid: string;
   actorUid: string;

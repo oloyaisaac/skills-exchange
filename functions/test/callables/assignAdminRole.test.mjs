@@ -135,3 +135,44 @@ test("a bad targetUid is refused before any directory call", async () => {
   );
   assert.equal(fake.rows("admin_audit").size, 0);
 });
+
+// --- the claim that lands -------------------------------------------------------------------------
+
+test("revoking every role clears the admin claim, not just the role list", async () => {
+  // The failure this prevents is silent and total. A token with `admin: true` and no `adminRoles` is
+  // the PRE-MIGRATION shape, and `actorFromToken` resolves it to LEGACY_ADMIN_ROLES -- every
+  // capability. So clearing only `adminRoles` would leave the person just revoked holding full
+  // administrative power, while `admin_audit` recorded that they were revoked.
+  const { lib } = await loadBackendWithFakeFirestore(new FakeFirestore({}));
+  const claims = lib.buildAdminClaims({ admin: true, adminRoles: ["support_officer"] }, []);
+  assert.deepEqual(claims.adminRoles, []);
+  assert.equal(claims.admin, false, "a revoked administrator must not resolve back to a legacy admin");
+});
+
+test("granting a role sets the admin claim and preserves other claims", async () => {
+  const { lib } = await loadBackendWithFakeFirestore(new FakeFirestore({}));
+  const claims = lib.buildAdminClaims({ admin: false, adminRoles: [], phone: "+256772000000" }, [
+    "payment_administrator",
+  ]);
+  assert.deepEqual(claims.adminRoles, ["payment_administrator"]);
+  assert.equal(claims.admin, true);
+  // Only these two keys are owned by this callable; a claim it does not understand must survive.
+  assert.equal(claims.phone, "+256772000000");
+});
+
+test("a target with no claims yet still gets a well-formed result", async () => {
+  const { lib } = await loadBackendWithFakeFirestore(new FakeFirestore({}));
+  assert.deepEqual(lib.buildAdminClaims(undefined, ["read_only_auditor"]), {
+    adminRoles: ["read_only_auditor"],
+    admin: true,
+  });
+  assert.deepEqual(lib.buildAdminClaims(null, []), { adminRoles: [], admin: false });
+});
+
+test("the returned role list is a copy, so a caller cannot mutate the claim after the fact", async () => {
+  const { lib } = await loadBackendWithFakeFirestore(new FakeFirestore({}));
+  const roles = ["support_officer"];
+  const claims = lib.buildAdminClaims({}, roles);
+  roles.push("super_admin");
+  assert.deepEqual(claims.adminRoles, ["support_officer"]);
+});
