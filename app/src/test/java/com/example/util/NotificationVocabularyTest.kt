@@ -26,8 +26,11 @@ class NotificationVocabularyTest {
 
     @Test
     fun `every type the backend is known to write is declared`() {
-        // The eleven `type:` literals in functions/src. Kept exact rather than "at least": a type
-        // silently disappearing from the backend is as much a defect as one appearing.
+        // The twelve `type:` literals in functions/src. Kept exact rather than "at least": a type
+        // silently disappearing from the backend is as much a defect as one appearing. `DISPUTE_FILED`
+        // arrived with the `fileDispute` callable (REM-027) -- and caught the omission, because a type
+        // the backend writes and this list does not know is a notification that renders as a blank,
+        // unroutable row.
         assertEquals(
             setOf(
                 "ESCROW_LOCKED",
@@ -40,6 +43,7 @@ class NotificationVocabularyTest {
                 "ACTIVATED",
                 "SUSPENDED",
                 "DISPUTE_RESOLVED",
+                "DISPUTE_FILED",
                 "SAFETY_REPORT"
             ),
             NotificationVocabulary.SERVER_TYPES
@@ -86,6 +90,9 @@ class NotificationVocabularyTest {
     fun `a dispute or safety notification opens trust and safety`() {
         assertEquals(NotificationTarget.TRUST_SAFETY, NotificationRouting.targetFor("DISPUTE_RESOLVED"))
         assertEquals(NotificationTarget.TRUST_SAFETY, NotificationRouting.targetFor("DISPUTE_UPDATE"))
+        // Declaring a type without routing it is the same defect one layer down: it renders, and then
+        // tapping it goes nowhere.
+        assertEquals(NotificationTarget.TRUST_SAFETY, NotificationRouting.targetFor("DISPUTE_FILED"))
         assertEquals(NotificationTarget.TRUST_SAFETY, NotificationRouting.targetFor("SAFETY_REPORT"))
         assertEquals(NotificationTarget.TRUST_SAFETY, NotificationRouting.targetFor("SOS_EVENT"))
     }

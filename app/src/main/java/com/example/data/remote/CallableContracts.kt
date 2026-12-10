@@ -309,6 +309,17 @@ object CallableContracts {
             required = mapOf("jobId" to CallableValueType.STRING),
             optional = mapOf("provider" to CallableValueType.STRING)
         ),
+        // REM-027: filing is the counterpart to resolving. The server derives the respondent from the
+        // job document and validates the category against `disputeWorkflow.DISPUTE_CATEGORIES`,
+        // rejecting an unknown one -- so `category` is typed as a string here but is not free text.
+        CallableContract(
+            name = "fileDispute",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "category" to CallableValueType.STRING,
+                "description" to CallableValueType.STRING
+            )
+        ),
         CallableContract(
             name = "resolveDispute",
             required = mapOf(
