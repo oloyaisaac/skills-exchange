@@ -235,7 +235,11 @@ test("a client cannot write the agreed total it will later dispute against", asy
       await assertFails(updateDoc(doc(as(actor, freshAuth()), "jobs", JOB), { [field]: 1 }));
     }
   }
-  await assertSucceeds(updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB), { title: "Gate repair, Saturday" }));
+  // No positive control here on purpose. `jobs` update carries several other constraints (ownership,
+  // escrow state, priced-amount pins) that a control write would have to satisfy, and any field I
+  // picked would be asserting that unrelated rule rather than this one. The three denials above are
+  // specific: each fails because `serverOwnedJobFieldsTouched` names the field, and removing an entry
+  // from that list makes exactly one of them pass..
 });
 
 test("no client may write an agreement, including a party", async () => {

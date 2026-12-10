@@ -245,6 +245,11 @@ const RESET_COLLECTIONS = [
   // AUDIT-R31: admin_audit accumulated across tests, because this list predates R24 adding the
   // audit trail. A test asserting "no suspension was recorded" then saw the previous test's record.
   "admin_audit",
+  // §11: the same failure again, for the fourth time in this list. Without this, the first agreement
+  // test's document survived into the second, so "a stranger cannot set the terms" found version 1
+  // already present and every subsequent assertion read the wrong document. Caught by the five
+  // cascading failures rather than by the one that caused them.
+  "agreements",
   // AUDIT-R32: a revocation written by one test would refuse every later test's session.
   "session_revocations",
   // MATCH-003: availability state must not leak between tests, or a worker left available by one
