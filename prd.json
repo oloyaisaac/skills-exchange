@@ -10175,6 +10175,109 @@
       "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
       "notes": "The first attempt at this fix was wrong in an instructive way: I wrote coveringCellChunks to keep the ring and skip the 30-value check, assuming chunking was already handled. The check showed precision was still 3 at 40 km, because the BUDGET was what forced the coarser cell -- the chunking had to happen at the query layer, not in the cell math. Two measurements caught it (the cell length at 60 km, and the 1-chunk/49-cell output) and neither would have come from reading the code. The existing discovery test that failed initially was also right and I was wrong: it asserted duplicatesRemoved counts cell duplicates, and my chunk-level dedupe had changed what that counter means.",
       "verification_note": "evidence: suite 1558 = 1416 pure-core + 142 callable, 0 fail. matchingDiscovery 11/11, matchingEndToEnd 7/7. Probe (decisive): coveringCellChunks reverted to precisionForRadius -> cells at 50 km are length 3 instead of 4, and 'REM-105: a radius wider than one cell still finds workers' fails with 'no worker found at 60 km: no eligible worker in any configured radius' -- the exact symptom a real operator would see; restored, 7/7. Measured after the fix: 5/10/15 km -> 1 chunk of 9 cells; 40/50 km -> 2 chunks of 49; 80 km -> 5 chunks of 121; every cell length 4 and the stored geohash is always in the set."
+    },
+    {
+      "id": "REM-106",
+      "phase": 20,
+      "title": "A consent receipt recorded a version label and nothing that pinned the wording behind it",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-098"
+      ],
+      "description": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md carried INT-010 as PARTIALLY IMPLEMENTED, 'No content hash'. The consent receipt written by recordConsent recorded a policy version and a timestamp and no digest of the text, so the receipt evidenced WHEN someone agreed and to WHICH LABEL, but not to WHAT THEY READ. A version string is a claim the publisher makes about their own document and nothing checks it: correct a typo, clarify a clause, republish the same version, and every acceptance already on file silently becomes an acceptance of text the person never saw -- with a version number that still matches, so no runtime check can tell the difference. consentLedger.ConsentRecord has required a contentHash and refused receipts without one since it was written, but the WIRED path (compliance.buildConsentRecord) never supplied it, so the ledger's requirement was enforced on a code path no callable used.",
+      "goal": "Every consent receipt carries the SHA-256 of the wording accepted, the current version cannot be accepted until its text is pinned, and a republish under the same version is a failing build",
+      "scope": {
+        "include": [
+          "functions/src/compliance.ts",
+          "functions/test/compliance.test.mjs",
+          "scripts/check_consent_content_hash.mjs",
+          ".github/workflows/ci.yml"
+        ],
+        "exclude": [
+          "computing the digest from a bundled copy of the text at runtime -- that proves only that the file can be read; a hand-typed value that must be edited alongside the text is what fails the build when the two drift"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/compliance.ts",
+        "scripts/check_consent_content_hash.mjs"
+      ],
+      "acceptance_criteria": [
+        "a consent receipt carries a 64-character lower-case SHA-256 digest of the accepted wording",
+        "buildConsentRecord refuses a version with no published digest",
+        "every published digest is well-formed and the current version is always present",
+        "a well-formed but superseded version is refused for the PUBLICATION reason, not the ISO-day pattern",
+        "re-publishing text under the same version is a failing build",
+        "a legitimate re-pin of the digest still passes, so the check does not force a version bump for a correct fix"
+      ],
+      "implementation": [
+        "compliance.ts: CONSENT_CONTENT_HASHES with literal dated keys, contentHashForVersion(), the digest recorded in ConsentRecord and required before an acceptance is built",
+        "scripts/check_consent_content_hash.mjs: source guard, 4 selftest cases"
+      ],
+      "verification": "29 compliance tests; the guard fails on a computed key and passes on a legitimate re-pin",
+      "evidence_required": "Bumping CONSENT_VERSION without pinning its text must fail, and re-pinning a digest must not",
+      "source_finding": "INT-010 in docs/SKILLS_EXCHANGE_REMAINING_WORK.md said 'PARTIALLY IMPLEMENTED -- no content hash'",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "My FIRST version of this fix could not fail. I keyed the map with [CONSENT_VERSION], so bumping the constant re-keyed the map in the same move: the new version 'had' a hash without anyone pinning its text. The probe stayed green, which is the only reason I caught it. The second lesson came from the source guard's first run, where it failed the LIVE tree on its own doc comment -- the comment quotes the bad [CONSENT_VERSION] form to explain the hazard, and the regex could not tell code from prose about code. Both are the same shape as the earlier REM-098/099/103 incidents: the check is only worth what it does when something is broken on purpose. A third, smaller one: the selftest originally mutated the map by matching a hardcoded digest prefix, so a legitimate re-pin broke the selftest itself -- mutations are now derived by pattern from the live text.",
+      "verification_note": "evidence: suite 1562 = 1420 pure-core + 142 callable, 0 fail; compliance 29/29. Probe A (computed key [CONSENT_VERSION]) -> check_consent_content_hash exit 1 with 'uses a COMPUTED key'; restored -> exit 0. Probe B (digest removed for the current version) -> refused with 'the CURRENT policy version (2026-11-19) has no published content hash, so buildConsentRecord refuses every acceptance and nobody can consent at all'. Probe C (CONSENT_VERSION bumped to 2027-03-01 without pinning) -> buildConsentRecord throws 'no published content hash for the current policy version (2027-03-01); an acceptance that cannot be tied to its wording cannot be evidenced' and 4 compliance tests fail. CONTROL (digest legitimately re-pinned for the same version) -> guard exit 0, so the check forces a version bump only when the TEXT is not pinned, never merely because a digest was corrected."
+    },
+    {
+      "id": "REM-107",
+      "phase": 20,
+      "title": "Blocking a person was zero code, so a harassed user's only remedy was to stop using the platform",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-104"
+      ],
+      "description": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md carried GAP-007 as P1, 'NOT IMPLEMENTED -- zero code', and it is the one safety control a user can exercise without an operator. Every other remedy needs an admin and a case: user.suspend, incident.investigate, dispute.decide. Without blocking, a person being harassed can still be matched to their harasser's job, have their request accepted, and be reached by SMS, and the only thing that stops it is deleting the app. Nothing in functions/src or the Android app referenced blocking at all.",
+      "goal": "A person can block another; dispatch never contacts a blocked worker about their jobs; the blocked person is never told; and the block cannot be forged, read by the wrong party, or undone by the person it restrains",
+      "scope": {
+        "include": [
+          "functions/src/blocking.ts",
+          "functions/src/matching/eligibility.ts",
+          "functions/src/matching/dispatchRunner.ts",
+          "functions/src/index.ts",
+          "firestore.rules",
+          "functions/test/blocking.test.mjs",
+          "functions/test/matchingDispatchRunner.test.mjs",
+          "functions/test/handlers.emulator.mjs",
+          "rules-test/firestore.rules.test.mjs"
+        ],
+        "exclude": [
+          "a client-side block list -- dispatch runs in the backend, so a device-local filter would leave the platform still contacting the person about your work, which is the part that reaches you",
+          "the Android UI beyond the callables (tracked with the rest of the screens)"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/blocking.ts",
+        "functions/src/index.ts",
+        "firestore.rules"
+      ],
+      "acceptance_criteria": [
+        "a block records who, whom, why and when, and refuses self-blocking, unknown reasons, non-text notes and a target that does not exist",
+        "the rule is directional in input and MUTUAL in effect: either party blocking the other stops contact both ways",
+        "dispatch excludes blocked workers and does not fall back to them when the ladder is exhausted",
+        "if the block list cannot be read the tick FAILS rather than contacting anyone",
+        "a job with no poster uid still dispatches, and does not query a block list that cannot exist",
+        "clients can read only their own blocks; the blocked person cannot read the block that names them; no client can write one",
+        "unblocking removes only the caller's own record, and blocking twice is idempotent"
+      ],
+      "implementation": [
+        "functions/src/blocking.ts: createBlock, isBlockedBetween, blockedCounterparties, revealsBlockToBlockedPerson",
+        "eligibility.ts: BLOCKED exclusion reason + blockedUids context",
+        "dispatchRunner.ts: loadBlockedUids port, read once per radius, fails closed",
+        "index.ts: blockUser / unblockUser callables + the production port + posterUid on DispatchJob",
+        "firestore.rules: blocked_users read scoped to the blocker, writes refused"
+      ],
+      "verification": "12 blocking tests, 4 dispatch-runner tests, 2 emulator handler tests, 1 rules test",
+      "evidence_required": "Removing the block check from eligibility and from the runner must fail the tests that claim it works",
+      "source_finding": "GAP-007 in docs/SKILLS_EXCHANGE_REMAINING_WORK.md: 'NOT IMPLEMENTED -- zero code'",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "The design decision worth recording is that a block is DIRECTIONAL in input but MUTUAL in effect. A one-way block that only hid one side would let the blocked person keep contacting the blocker, which is the exact situation the feature exists to stop. The second is the asymmetry in visibility: the blocker can read their own list, the blocked person cannot read the block naming them, because 'you have been blocked' is itself contact and tells a harasser which relationship to route around next. The third is the failure mode: if blocked_users cannot be queried the dispatch tick throws rather than treating an unreadable list as an empty one, because contacting someone who asked not to be contacted is the single outcome this exists to prevent. I guessed the fixture APIs wrong twice again (makePorts returns a tuple, and an all-filtered batch is STOPPED not NO_CANDIDATES); both were caught in one run by reading the actual error.",
+      "verification_note": "evidence: suite 1578 = 1436 pure-core + 142 callable, 0 fail; blocking 12/12; dispatchRunner 37/37; rules 151 (141 executed, 10 gated) in CI; handlers 209 in CI. Probes: block check removed from eligibility -> 'GAP-007: an excluded-by-block candidate is dropped at eligibility' fails; loadBlockedUids ignored in the runner -> 3 of 4 GAP-007 runner tests fail (blocked worker contacted, fallback, and the fail-closed case). Both restored, all green. The rules test asserts the asymmetry from both directions: the blocker reads their own block, a third party cannot, and the blocked person cannot read the block that names them."
     }
   ],
   "current_story": "MSG-001",

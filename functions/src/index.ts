@@ -399,6 +399,7 @@ import {
 } from "./matching/availability";
 import { MAX_CELLS } from "./matching/geohash";
 import { runDispatchTick, DISPATCHABLE_STATUS_LIST, type DispatchPorts } from "./matching/dispatchRunner";
+import { blockIdFor, createBlock } from "./blocking.js";
 import { type SmsProvider } from "./messaging/smsProvider";
 import {
   createUgaTextProvider,
@@ -9145,6 +9146,97 @@ export const searchLocalPlaces = functions
 // REM-044: consent and data-subject access.
 // =====================================================================================
 
+/**
+ * GAP-007: block a person.
+ *
+ * The matrix carried blocking as "NOT IMPLEMENTED -- zero code". Without it the only remedy for
+ * harassment is to stop using the platform: a blocked person can still be matched to your job, accept
+ * your request and reach you by SMS, while every other remedy needs an operator and a case.
+ *
+ * Server-side on purpose. A block written only on the device is a filter, not a block: dispatch runs in
+ * the backend, so a device-local list would leave the platform still contacting the person about your
+ * work -- which is the part that actually reaches you.
+ *
+ * The record is written under the BLOCKER as `blocked_users/{blockerUid}_{blockedUid}`, a deterministic
+ * id so that blocking twice is idempotent rather than two rows. Clients may read their own blocks and
+ * may not read anyone else's: knowing who has blocked you is itself information about you that the
+ * other person did not agree to give, and a "you have been blocked" signal is a way to find the next
+ * account. The rules enforce both halves; see `firestore.rules`.
+ */
+export const blockUser = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to block a person.");
+  }
+  const blockedUid = typeof data?.blockedUid === "string" ? data.blockedUid.trim() : "";
+  const reason = typeof data?.reason === "string" ? data.reason.trim() : "";
+  const note = data?.note;
+
+  let block;
+  try {
+    block = createBlock({
+      uid: context.auth.uid,
+      blockedUid,
+      reason,
+      note,
+      now: Date.now(),
+    });
+  } catch (error) {
+    throw new functions.https.HttpsError("invalid-argument", (error as Error).message);
+  }
+
+  // A block against a uid that does not exist would be a typo that silently protects nobody. Checked
+  // before writing rather than after, because a block is a safety record and a false sense of safety
+  // is worse than a refusal.
+  const target = await db.collection("users").doc(block.blockedUid).get();
+  if (!target.exists) {
+    throw new functions.https.HttpsError("not-found", "That person does not exist.");
+  }
+
+  // A HASHED id, not `${blocker}_${blocked}`: uids are opaque and may contain an underscore, so
+  // concatenating them lets two different pairs collide and one block silently overwrite another.
+  await db
+    .collection("blocked_users")
+    .doc(blockIdFor(block.blockerUid, block.blockedUid))
+    .set({ ...block, updatedAt: Date.now() }, { merge: true });
+
+  // Deliberately NOT notifying the blocked person, and deliberately not telling the caller whether the
+  // other person had already blocked them: see `revealsBlockToBlockedPerson`.
+  return { blocked: true, blockedUid: block.blockedUid, reason: block.reason };
+});
+
+/**
+ * GAP-007: unblock a person.
+ *
+ * Unblocking deletes only the CALLER's own record. It must not delete the other person's block of them:
+ * someone who blocked you does not lose that protection because you changed your mind, and a callable
+ * that removed both would let a blocked person un-block themselves by unblocking the other party first.
+ */
+export const unblockUser = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to unblock a person.");
+  }
+  const blockedUid = typeof data?.blockedUid === "string" ? data.blockedUid.trim() : "";
+  if (!blockedUid) {
+    throw new functions.https.HttpsError("invalid-argument", "A block needs the person being unblocked.");
+  }
+
+  const ref = db.collection("blocked_users").doc(blockIdFor(context.auth.uid, blockedUid));
+  const existing = await ref.get();
+  if (!existing.exists) {
+    // Idempotent by design: the end state the caller asked for already holds, and a client retrying
+    // after a dropped response must not see an error for work that was already done.
+    return { unblocked: true, blockedUid, alreadyAbsent: true };
+  }
+  // The only record this may touch is the caller's own. Guarded explicitly rather than by the doc id
+  // alone, so a future change to the key format cannot turn this into "delete any block".
+  if (String(existing.data()?.blockerUid ?? "") !== context.auth.uid) {
+    throw new functions.https.HttpsError("permission-denied", "That block belongs to someone else.");
+  }
+
+  await ref.delete();
+  return { unblocked: true, blockedUid };
+});
+
 export const recordConsent = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to record consent");
@@ -10936,6 +11028,9 @@ function dispatchPorts(): DispatchPorts {
         longitude: typeof data.longitude === "number" ? data.longitude : null,
         assignedProviderId: data.assignedProviderId ?? data.assignedProviderUid ?? null,
         createdAtMs: createdAt,
+        // GAP-007: the app writes `postedByUid`; older server paths wrote `customerId`. Either names the
+        // poster, and a job with neither has no block list rather than no dispatch.
+        posterUid: String(data.postedByUid ?? data.customerId ?? data.customerUid ?? "") || null,
       };
     },
 
@@ -10979,6 +11074,24 @@ function dispatchPorts(): DispatchPorts {
           busy: data.busy === true,
         };
       });
+    },
+
+    /**
+     * GAP-007: who the poster has blocked, so dispatch stops contacting them.
+     *
+     * `blocked_users` is written by `blockUser` and keyed by the BLOCKER, so one equality query returns
+     * everyone the poster blocked. The reverse direction -- someone who blocked the poster -- is honoured
+     * on the quote and chat paths, which run as that person and can read their own records; it cannot be
+     * read here without a collection-group query that would cost an index per relationship type.
+     *
+     * A failure PROPAGATES. The runner fails closed, because "we could not tell who is blocked" and
+     * "nobody is blocked" must not look the same: contacting someone who asked not to be contacted is
+     * the single outcome this feature exists to prevent.
+     */
+    loadBlockedUids: async (_jobId: string, posterUid: string) => {
+      if (!posterUid) return [];
+      const snapshot = await db.collection("blocked_users").where("blockerUid", "==", posterUid).get();
+      return snapshot.docs.map((doc) => String(doc.data().blockedUid ?? "")).filter(Boolean);
     },
 
     loadStats: async (uids: readonly string[]) => {

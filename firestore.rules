@@ -1038,6 +1038,28 @@ service cloud.firestore {
     // `otp_ip_limits` holds per-IP send counts. A client that could read the former could poll it to
     // learn when a code exists; a client that could write it could reset the attempt counter and turn a
     // 5-try limit into an unlimited one.
+    // GAP-007: blocks. Written ONLY by the `blockUser` / `unblockUser` callables, under admin rights.
+    //
+    // Clients may read their own blocks -- the app needs the list to hide blocked people in its own UI --
+    // and nothing else. A client may NOT read a block that names them as the target, and that half is a
+    // deliberate asymmetry rather than an oversight: knowing "this person blocked me" is itself contact,
+    // and it tells someone who is being avoided which relationship to route around next. Reading is
+    // scoped to the stored `blockerUid` FIELD, not parsed out of the document id. The first version
+    // split the id on "_", which is wrong the moment a uid contains an underscore -- `uid_owner_uid_other`
+    // splits to "uid", so the blocker could not read their own block and the rule silently denied the
+    // one read it exists to allow. Firebase uids are opaque: a rule must never assume a uid has no
+    // delimiter. The field is written by `blockUser` and cannot be forged, because every client write
+    // to this collection is refused below.
+    //
+    // Writes are refused to every client, including the blocker: a block the client writes directly
+    // would not have gone through `createBlock`, so it could carry an unknown reason, a forged
+    // timestamp, or a target uid that does not exist -- and dispatch reads this collection to decide
+    // who NOT to contact, so a malformed row is a safety decision made from unchecked input.
+    match /blocked_users/{blockId} {
+      allow read: if request.auth != null && resource.data.blockerUid == request.auth.uid;
+      allow write: if false;
+    }
+
     match /otp_challenges/{phone} {
       allow read, write: if false;
     }

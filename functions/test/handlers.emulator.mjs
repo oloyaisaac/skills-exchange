@@ -18,6 +18,17 @@ process.env.OPPORTUNITY_REF_SECRET = process.env.OPPORTUNITY_REF_SECRET || "emul
 import test from "node:test";
 import assert from "node:assert/strict";
 import admin from "firebase-admin";
+import { createHash } from "node:crypto";
+
+/**
+ * The document id `blockUser` writes, recomputed here rather than duplicated.
+ *
+ * A hash, because uids are opaque and may contain "_": `${blocker}_${blocked}` lets `a_b` blocking `c`
+ * and `a` blocking `b_c` collide, so one block silently overwrites another. The id is not readable by
+ * any rule -- they all use the stored `blockerUid` field -- so only the writer and this test need it.
+ */
+const blockIdOf = (blockerUid, blockedUid) =>
+  createHash("sha256").update(`${blockerUid}\u0000${blockedUid}`).digest("hex").slice(0, 32);
 import functionsTest from "firebase-functions-test";
 import { rateDocId } from "../lib/rateLimit.js";
 // The version the server requires. Imported rather than copied: a hardcoded date would pass today and
@@ -58,6 +69,8 @@ const {
   reportIncident,
   recordConsent,
   withdrawConsent,
+  blockUser,
+  unblockUser,
   exportMyData,
   revokeMyTokens,
   getReportsQueue,
@@ -124,6 +137,8 @@ const callable = {
   reportIncident: ft.wrap(reportIncident),
   recordConsent: ft.wrap(recordConsent),
   withdrawConsent: ft.wrap(withdrawConsent),
+  blockUser: ft.wrap(blockUser),
+  unblockUser: ft.wrap(unblockUser),
   exportMyData: ft.wrap(exportMyData),
   revokeMyTokens: ft.wrap(revokeMyTokens),
   reportsQueue: ft.wrap(getReportsQueue),
@@ -3635,4 +3650,78 @@ test("GAP5: completing a reconciliation record validates its input and its calle
   );
 
   assert.equal((await db.collection("admin_audit").get()).size, 0, "no audit rows were written by any refusal");
+});
+
+// GAP-007: blocking, through the real callables and the real rules-shaped writes.
+test("blocking a person stops them being contacted and cannot be forged or undone by them", async () => {
+  await reset();
+  const posterUid = "block_poster";
+  const blockedUid = "block_target";
+
+  // Both people have to exist: a block against a uid that does not exist is a typo that protects nobody,
+  // so the callable refuses it rather than writing a record that does nothing.
+  await admin.firestore().collection("users").doc(posterUid).set({ uid: posterUid, role: "CUSTOMER" });
+  await admin.firestore().collection("users").doc(blockedUid).set({ uid: blockedUid, role: "PROVIDER" });
+
+  const result = await callable.blockUser(
+    { blockedUid, reason: "harassment" },
+    { auth: { uid: posterUid } }
+  );
+  assert.equal(result.blocked, true);
+
+  const stored = await admin.firestore().collection("blocked_users").doc(blockIdOf(posterUid, blockedUid)).get();
+  assert.equal(stored.exists, true, "the block was not persisted");
+  assert.equal(stored.data().blockerUid, posterUid);
+  assert.equal(stored.data().blockedUid, blockedUid);
+  assert.equal(stored.data().reason, "harassment");
+
+  // The dispatch port reads exactly this collection, so the record above is what stops the contact.
+  const listed = await admin.firestore().collection("blocked_users").where("blockerUid", "==", posterUid).get();
+  assert.deepEqual(listed.docs.map((d) => d.data().blockedUid), [blockedUid]);
+
+  // The BLOCKED person cannot unblock themselves by calling unblock with the poster's uid: unblock only
+  // ever removes the CALLER's own record, and there is none.
+  const theirAttempt = await callable.unblockUser({ blockedUid: posterUid }, { auth: { uid: blockedUid } });
+  assert.equal(theirAttempt.alreadyAbsent, true, "a third party removed someone else's block");
+  const stillThere = await admin.firestore().collection("blocked_users").doc(blockIdOf(posterUid, blockedUid)).get();
+  assert.equal(stillThere.exists, true, "the block was removed by the wrong person");
+
+  // Blocking twice is idempotent: one document, not two rows.
+  await callable.blockUser({ blockedUid, reason: "safety" }, { auth: { uid: posterUid } });
+  const count = await admin.firestore().collection("blocked_users").where("blockerUid", "==", posterUid).get();
+  assert.equal(count.size, 1, "blocking twice created a second record");
+  assert.equal(count.docs[0].data().reason, "safety", "re-blocking did not update the reason");
+
+  // And the blocker can undo it.
+  const undone = await callable.unblockUser({ blockedUid }, { auth: { uid: posterUid } });
+  assert.equal(undone.unblocked, true);
+  const gone = await admin.firestore().collection("blocked_users").doc(blockIdOf(posterUid, blockedUid)).get();
+  assert.equal(gone.exists, false);
+});
+
+test("blocking refuses the shapes a safety record must not accept", async () => {
+  await reset();
+  const uid = "block_solo";
+  await admin.firestore().collection("users").doc(uid).set({ uid, role: "CUSTOMER" });
+
+  await assert.rejects(
+    () => callable.blockUser({ blockedUid: uid, reason: "personal" }, { auth: { uid } }),
+    (error) => String(error.message).includes("cannot block themselves"),
+    "self-blocking was accepted"
+  );
+  await assert.rejects(
+    () => callable.blockUser({ blockedUid: "does_not_exist", reason: "spam" }, { auth: { uid } }),
+    (error) => error.code === "not-found",
+    "a block against a non-existent person was accepted"
+  );
+  await assert.rejects(
+    () => callable.blockUser({ blockedUid: "someone", reason: "because" }, { auth: { uid } }),
+    (error) => String(error.message).includes("unknown block reason"),
+    "an unknown reason was accepted"
+  );
+  await assert.rejects(
+    () => callable.blockUser({ blockedUid: "someone", reason: "spam" }, {}),
+    (error) => error.code === "unauthenticated",
+    "an anonymous caller blocked someone"
+  );
 });

@@ -605,3 +605,60 @@ test("REM-103: the runner still refuses a status outside the allowlist", async (
   assert.equal(result.action, "SKIPPED");
   assert.match(result.reason, /not dispatchable/);
 });
+
+// ------------------------------------------------------------------------------------------------
+// GAP-007: dispatch must not contact someone the poster blocked, and must not guess when it cannot tell.
+// ------------------------------------------------------------------------------------------------
+
+test("GAP-007: a blocked worker is not contacted, and the other workers still are", async () => {
+  // The block is a safety control the poster exercises without an operator. If dispatch ignores it the
+  // control does nothing at the layer that actually reaches the person: the SMS fallback.
+  const candidates = [worker("w_blocked"), worker("w_ok")];
+  const { ports, notifications } = makePorts({ candidates, jobDoc: job({ posterUid: "poster_1" }) });
+  ports.loadBlockedUids = async () => ["w_blocked"];
+
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.action, "DISPATCHED");
+  assert.deepEqual(notifications[0].candidateUids, ["w_ok"], "the blocked worker was contacted");
+});
+
+test("GAP-007: with every candidate blocked, dispatch contacts nobody rather than falling back", async () => {
+  const candidates = [worker("w_a"), worker("w_b")];
+  const { ports, notifications } = makePorts({ candidates, jobDoc: job({ posterUid: "poster_1" }) });
+  ports.loadBlockedUids = async () => ["w_a", "w_b"];
+
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  // STOPPED, not DISPATCHED: the ladder is exhausted and every rung found nobody contactable. The
+  // runner must NOT relax the filter to make a batch out of whoever is left -- "blocked" is not a
+  // preference that a second sweep may override.
+  assert.equal(result.action, "STOPPED", `expected the ladder to stop, got ${result.action}: ${result.reason}`);
+  assert.deepEqual(notifications, [], "a blocked worker was contacted");
+});
+
+test("GAP-007: a job with no poster uid still dispatches, and asks for no block list", async () => {
+  // Jobs created before `postedByUid` existed have no trustworthy owner. Refusing to dispatch them would
+  // be a worse failure than dispatching without the check, so the port is simply not consulted.
+  let asked = 0;
+  const { ports } = makePorts({ candidates: [worker("w_ok")] });
+  ports.loadBlockedUids = async () => {
+    asked += 1;
+    return [];
+  };
+
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.action, "DISPATCHED");
+  assert.equal(asked, 0, "the block list was queried for a job with no owner");
+});
+
+test("GAP-007: if the block list cannot be read, the tick FAILS rather than contacting anyone", async () => {
+  // "We could not tell who is blocked" and "nobody is blocked" must never look the same. Contacting a
+  // person who asked not to be contacted is the one outcome this feature exists to prevent, so the
+  // failure has to be loud and the batch has to be abandoned.
+  const { ports, notifications } = makePorts({ candidates: [worker("w_a")], jobDoc: job({ posterUid: "poster_1" }) });
+  ports.loadBlockedUids = async () => {
+    throw new Error("blocked_users query failed");
+  };
+
+  await assert.rejects(() => runDispatchTick("job_1", ports, { now: NOW }), /blocked_users query failed/);
+  assert.deepEqual(notifications, [], "someone was contacted despite an unreadable block list");
+});

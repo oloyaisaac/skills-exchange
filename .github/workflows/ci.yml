@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1558" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1580" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -193,7 +193,7 @@ jobs:
           # The step only passes when exactly the handler tests ran and none failed: an exact count
           # makes a suite that silently runs nothing a failure rather than a green check.
           [ "$status" -eq 0 ] || exit "$status"
-          grep -qx "# pass 207" "$RUNNER_TEMP/handlers.log"
+          grep -qx "# pass 209" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
@@ -298,8 +298,8 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 150" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 140" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 151" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 141" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
@@ -710,6 +710,11 @@ jobs:
       # source guard, and it refuses a literal because deriving the filter is what stops the drift.
       - run: node scripts/check_dispatch_status_agreement.mjs --selftest
       - run: node scripts/check_dispatch_status_agreement.mjs
+      # INT-010: a consent receipt must be bound to the WORDING accepted, not to a version label.
+      # The guard refuses a computed map key because bumping CONSENT_VERSION would then re-key the map
+      # in the same move and appear to pin text nobody pinned -- which is exactly what the first draft
+      # of the fix did, and why a test written against it could not fail.
+      - run: node scripts/check_consent_content_hash.mjs
       # AUDIT-R26: a bounded-guess secret must count its attempts inside a transaction.
       - run: node scripts/check_doorstep_pin_atomic.mjs --selftest
       - run: node scripts/check_doorstep_pin_atomic.mjs

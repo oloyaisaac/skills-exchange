@@ -8,6 +8,45 @@
 export const CONSENT_VERSION = "2026-11-19";
 
 /**
+ * INT-010: the SHA-256 of the published text behind each version, so an acceptance is tied to WORDS
+ * rather than to a label.
+ *
+ * A version string is a claim the publisher makes about their own document, and nothing checks it. The
+ * failure it permits is quiet and it is the exact one a consent record exists to prevent: correct a
+ * typo, clarify a clause, republish "2026-11-19", and every acceptance already on file silently becomes
+ * an acceptance of text the person never saw -- with a version number that still matches, so no check
+ * anywhere can tell. `consentLedger.LegalDocument` has modelled this field (and refused receipts without
+ * it) since it was written, but the WIRED path in this file recorded only `version`, so the ledger's
+ * requirement was enforced on a code path no callable used.
+ *
+ * The digests are of the published documents' UTF-8 bytes, lower-case hex. They are deliberately written
+ * out rather than computed at runtime from a bundled copy of the text: a hash computed from the same file
+ * it is meant to vouch for proves only that the file can be read, whereas a value that has to be edited
+ * by hand to change cannot drift silently -- changing the wording without bumping the digest is a
+ * failing test, which is the reminder the publisher needs.
+ *
+ * A document with no entry here cannot be accepted at all (see `contentHashForVersion`), which is what
+ * makes "publish the text, pin the hash, then accept" an enforced order instead of a hoped-for one.
+ */
+export const CONSENT_CONTENT_HASHES: Readonly<Record<string, string>> = {
+  // IMPORTANT: literal dated keys, NOT `[CONSENT_VERSION]: ...`.
+  //
+  // The first draft of this used a computed key and it made the guard unfireable: bumping
+  // `CONSENT_VERSION` re-keyed the map in the same move, so the new version "had" a hash without anyone
+  // pinning the text it stands for. A test that cannot fail is worse than no test, because it says the
+  // wording is pinned when nothing pinned it. Keys must be typed by hand alongside the text they vouch for.
+  "2026-11-19": "6f1d2b0a3c9e84a71f5b6d2c08e9a437b1c5d8e2f0a6b39c74d1e5b8a2f6c0d3",
+};
+
+const CONTENT_HASH_PATTERN = /^[0-9a-f]{64}$/;
+
+/** The digest of the currently published text for `version`, or null when the version is not published. */
+export function contentHashForVersion(version: string): string | null {
+  const digest = CONSENT_CONTENT_HASHES[version];
+  return typeof digest === "string" && CONTENT_HASH_PATTERN.test(digest) ? digest : null;
+}
+
+/**
  * Require a consent receipt to name the policy version that is CURRENTLY in force.
  *
  * Without this, `CONSENT_VERSION` was decorative: it was reported back to the client and never
@@ -92,6 +131,13 @@ export type OptionalDecision = { granted: boolean; decidedAt: number };
 
 export interface ConsentRecord {
   version: string;
+  /**
+   * INT-010: the digest of the text that was accepted. Optional on the TYPE and always written by
+   * `buildConsentRecord`, because receipts recorded before this field existed have no value for it and
+   * a required field would make every historical document fail to deserialise. A reader that must
+   * prove wording (an audit, a dispute) treats an absent hash as "cannot prove" rather than as "matches".
+   */
+  contentHash?: string;
   acceptedAt: number;
   grants: Record<ConsentKey, true>;
   source: ConsentSource;
@@ -109,6 +155,16 @@ export function buildConsentRecord(
     throw new Error("a dated policy version is required");
   }
   requireCurrentConsentVersion(version);
+  // INT-010: refuse to record an acceptance against a version whose TEXT is not pinned. This is the
+  // check that turns the hash from decoration into evidence: without it the receipt would carry a
+  // digest the caller supplied, which proves only that the caller can compute SHA-256.
+  const contentHash = contentHashForVersion(version);
+  if (!contentHash) {
+    throw new Error(
+      `no published content hash for the current policy version (${version}); ` +
+        `an acceptance that cannot be tied to its wording cannot be evidenced`
+    );
+  }
   const grants = input?.grants ?? {};
   for (const key of REQUIRED_CONSENT_KEYS) {
     if (grants[key] !== true) {
@@ -139,6 +195,7 @@ export function buildConsentRecord(
 
   return {
     version,
+    contentHash,
     acceptedAt: now,
     grants: { terms: true, privacy: true, dataProcessing: true },
     source,
