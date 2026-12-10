@@ -129,6 +129,7 @@ const callable = {
   resolveReport: ft.wrap(resolveReport),
   submitRating: ft.wrap(submitRating),
   sosDispatch: ft.wrap(getSosDispatchStatus),
+  sosQueue: ft.wrap(getSosQueue),
   safetyMetrics: ft.wrap(getSafetyMetrics),
   acknowledgeSos: ft.wrap(acknowledgeSos),
   resolveSosIncident: ft.wrap(resolveSosIncident),
@@ -2262,7 +2263,7 @@ test("reading the emergency queue needs a purpose, and leaves a read record when
   // A live emergency's precise GPS is one of the few things that cannot be reissued. "Just browsing"
   // must leave a mark, so an absent purpose is refused -- and the REFUSAL is recorded, because a run of
   // refusals is exactly what an insider-threat review looks for.
-  await assert.rejects(callable.getSosQueue({}, ADMIN), (error) => {
+  await assert.rejects(callable.sosQueue({}, ADMIN), (error) => {
     assert.equal(error.code, "invalid-argument");
     return true;
   });
@@ -2273,7 +2274,7 @@ test("reading the emergency queue needs a purpose, and leaves a read record when
   assert.equal(deniedEntries.at(-1).recordType, "sos_incident");
   assert.equal(deniedEntries.at(-1).action, "READ_SENSITIVE_RECORD");
 
-  const result = await callable.getSosQueue({ purposeRef: "dispatch live SOS" }, ADMIN);
+  const result = await callable.sosQueue({ purposeRef: "dispatch live SOS" }, ADMIN);
   assert.equal(result.success, true);
   assert.equal(result.incidents.length, 1);
   // The queue still returns what the operator console needs -- this adds a record, not a redaction.
