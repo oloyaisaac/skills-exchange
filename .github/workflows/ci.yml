@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1431" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1444" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -569,6 +569,10 @@ jobs:
       # here instead of being fixed twice by hand.
       - run: node scripts/check_res_xml_comments.mjs --selftest
       - run: node scripts/check_res_xml_comments.mjs
+      # The trust/safety matrix classifies twelve backend modules as wired or unwired. When this guard was
+      # written the matrix still called nine of them "IMPLEMENTED, UNWIRED" while index.ts imported six, so
+      # a reader planning the remaining work would have started on live code.
+      - run: node scripts/check_trust_matrix_wiring.mjs
       # The same question one layer up: is every public view-model function reachable from a
       # composable? getUserRatings had a view-model entry and no screen, which is why the app renders
       # no review at all. The register matches by shortest unambiguous name, so a false "reachable"

@@ -332,6 +332,12 @@ import {
 } from "./incidentReporting.js";
 import { buildEnforcement } from "./enforcement.js";
 import {
+  actorCan,
+  actorFromToken,
+  capabilitiesFor,
+  type AdminCapability,
+} from "./adminRoles.js";
+import {
   decideReviewReport as decideReport,
   fileReviewReport,
   recomputeAggregate,
@@ -2108,14 +2114,13 @@ async function performEscrowRefund(
 /** Admin-only: request a full or partial refund of a settled escrow collection. */
 export const refundEscrow = functions.runWith(providerCallable()).https.onCall(
   rateLimited("refundEscrow", async (data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError("unauthenticated", "Sign in to request a refund.");
-  }
-  if (!hasAdminClaim(context.auth.token)) {
-    throw new functions.https.HttpsError("permission-denied", "Only administrators can refund escrow.");
-  }
+  // `payment.refund`, not merely "is an administrator": a support officer does not move money out of
+  // escrow, and a read-only auditor certainly does not. The unauth/unauthenticated distinction is
+  // preserved inside `requireCapability` via `authorizeAdmin`, which returns the same codes this
+  // handler used to raise by hand.
+  requireCapability(context, "payment.refund");
   const { jobId, amount, reason } = data || {};
-  return performEscrowRefund(jobId, Number(amount), String(reason || "Admin refund"), context.auth.uid);
+  return performEscrowRefund(jobId, Number(amount), String(reason || "Admin refund"), context.auth!.uid);
 }));
 
 // =====================================================================================
@@ -3425,6 +3430,42 @@ function isAdmin(context: functions.https.CallableContext): boolean {
 }
 
 /**
+ * PHASE: least privilege for administrative actions.
+ *
+ * `adminRoles.ts` held a complete role matrix and nothing called it, so every administrator could do
+ * everything: a support officer could release escrow, and a read-only auditor could refund. The reason it
+ * was unwired is stated at the sensitive-read recorder below -- there was no role on the callable path.
+ *
+ * This is that path. It is deliberately additive:
+ *
+ *   - A caller failing the admin claim is still refused exactly as before, with the same code, because
+ *     the ordinary admin check runs first.
+ *   - A caller whose token carries NO `adminRoles` keeps every capability, so nothing breaks on the day
+ *     this ships and no existing operator is demoted by a security change.
+ *   - A caller whose token DOES carry roles is held to them, immediately and without a deploy.
+ *
+ * The refusal names the capability rather than saying "permission-denied", because an operator needs to
+ * know which grant is missing, and a vague refusal gets escalated as a bug.
+ */
+function requireCapability(
+  context: functions.https.CallableContext,
+  capability: AdminCapability
+): string {
+  const admin = authorizeAdmin(context);
+  if (!actorCan(context.auth?.token, capability)) {
+    // `actorCan` false here means the token carries roles and none grant this capability: the admin
+    // claim already passed. Say which grant is missing so the refusal is actionable.
+    const actor = actorFromToken({ ...(context.auth?.token ?? {}), uid: admin });
+    const held = actor ? [...capabilitiesFor(actor.roles)].sort().join(", ") : "none";
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      `This action needs the "${capability}" capability. You hold: ${held}.`
+    );
+  }
+  return admin;
+}
+
+/**
  * ADMIN-005: authorize a callable as an administrator and return that administrator's
  * uid, which is what a review gets attributed to. Unauthenticated callers are rejected as
  * such; an authenticated caller without the claim gets `permission-denied`.
@@ -4687,12 +4728,9 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
 
 export const resolveDispute = functions.runWith(callable()).https.onCall(
   rateLimited("resolveDispute", async (data, context) => {
-  if (!isAdmin(context)) {
-    throw new functions.https.HttpsError(
-      "permission-denied",
-      "Admin access required to resolve disputes."
-    );
-  }
+  // `dispute.decide`, not merely "is an administrator". A support officer can read a dispute without
+  // deciding it, and deciding one already moves escrow when the resolution is a refund.
+  requireCapability(context, "dispute.decide");
 
   const { disputeId, resolution, resolutionType, resolutionAmount, adminNotes } = data;
   if (!disputeId || !resolution) {

@@ -249,3 +249,90 @@ export function canChangeRoles(
   }
   return { ok: true };
 }
+
+/**
+ * An [AdminActor] built from a Firebase auth token.
+ *
+ * `adminRoles` was implemented, tested and unwired: every admin callable used the flat `admin: true`
+ * claim, so a "support officer" and a "payment administrator" held identical power. The module could not
+ * be wired because there was no role on the token to read.
+ *
+ * The honest resolution, and why it is not a migration: a token that carries NO roles array keeps exactly
+ * the behaviour it has today. `LEGACY_ADMIN_ROLES` is the whole grant set, so an existing administrator
+ * is not demoted by this change -- demotion would be a production outage dressed as a security fix. A
+ * token that DOES carry roles gets real least privilege immediately, and provisioning is an operator task
+ * recorded in the runbook rather than something this code can invent.
+ *
+ * `revoked` is read from the same token so an operator can revoke administrative access without needing a
+ * deploy to take effect.
+ */
+export const LEGACY_ADMIN_ROLES: readonly AdminRole[] = [...ADMIN_ROLES];
+
+export interface RoleSource {
+  uid?: string;
+  admin?: unknown;
+  adminRoles?: unknown;
+  adminRevoked?: unknown;
+}
+
+/**
+ * Resolve the acting administrator, or `null` when the caller holds no admin claim at all.
+ *
+ * Returning `null` for a non-admin (rather than an empty-role actor) keeps the distinction the callers
+ * already rely on: "not an administrator" is `permission-denied`, while "an administrator without this
+ * capability" is a refusal that can name the missing capability.
+ */
+export function actorFromToken(token: unknown): AdminActor | null {
+  if (typeof token !== "object" || token === null) return null;
+  const source = token as RoleSource;
+  if (source.admin !== true) return null;
+  if (typeof source.uid !== "string" || source.uid.trim() === "") return null;
+
+  const declared = Array.isArray(source.adminRoles)
+    ? source.adminRoles.filter((role): role is string => typeof role === "string")
+    : [];
+  // No roles on the token is the pre-migration state, not an empty grant. See the note above.
+  const roles = declared.length > 0 ? declared : LEGACY_ADMIN_ROLES;
+  return {
+    uid: source.uid,
+    roles,
+    revoked: source.adminRevoked === true,
+  };
+}
+
+/**
+ * The capability check a callable should run, with the refusal reason preserved.
+ *
+ * Kept here rather than in `index.ts` so a unit test can exercise the migration boundary: a bare `admin:
+ * true` token must still pass every check it passed before.
+ */
+export function actorCan(token: unknown, capability: AdminCapability): boolean {
+  const actor = actorFromToken(token);
+  if (!actor) return false;
+  return can(actor, capability);
+}
+
+/**
+ * [canAccessEvidence], accepting either an [AdminActor] or a raw auth token.
+ *
+ * The two shapes differ only in field name (`roles` vs `adminRoles`), and mixing them up fails CLOSED
+ * with `NO_ROLE` -- which reads as "this administrator has no role" and would deny a legitimate
+ * investigator while looking like a provisioning problem. That is precisely the sort of silent denial a
+ * caller will debug by adding a role that was already there. The overload removes the chance.
+ */
+export function evidenceAccessFor(
+  actorOrToken: AdminActor | unknown,
+  record: SensitiveRecord,
+  subjectUid: string,
+  purposeRef: string,
+): EvidenceAccessResult {
+  if (typeof actorOrToken !== "object" || actorOrToken === null) {
+    return { ok: false, reason: "NO_ROLE" };
+  }
+  // An AdminActor has `roles`; a token has `adminRoles`. Prefer the actor shape when present so an
+  // explicit actor is never reinterpreted.
+  const asActor = actorOrToken as AdminActor;
+  const actor = Array.isArray(asActor.roles) ? asActor : actorFromToken(actorOrToken);
+  if (!actor) return { ok: false, reason: "NO_ROLE" };
+  return canAccessEvidence(actor, record, subjectUid, purposeRef);
+}

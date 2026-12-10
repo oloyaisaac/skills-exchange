@@ -38,17 +38,17 @@ document.
 | # | Capability | Status | Where | Tests (executed) |
 |---|---|---|---|---|
 | 1 | Commission / platform fee policy | **IMPLEMENTED, UNWIRED** | `functions/src/commission.ts` | 20 |
-| 2 | Administrative role matrix, least privilege | **IMPLEMENTED, UNWIRED** | `functions/src/adminRoles.ts` | 21 |
-| 3 | Enforcement, suspension, appeals | **IMPLEMENTED, UNWIRED** | `functions/src/enforcement.ts` | 26 |
+| 2 | Administrative role matrix, least privilege | **WIRED** (2026-12) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 34 |
+| 3 | Enforcement, suspension, appeals | **WIRED** (`buildEnforcement` at `index.ts:5723`) | `functions/src/enforcement.ts` | 26 |
 | 4 | Consent ledger, versioned legal documents | **IMPLEMENTED, UNWIRED** | `functions/src/consentLedger.ts` | 19 |
-| 5 | Versioned job agreement and amendments | **IMPLEMENTED, UNWIRED** | `functions/src/jobAgreement.ts` | 21 |
-| 6 | Location privacy and public provider card | **IMPLEMENTED, UNWIRED** | `functions/src/locationPrivacy.ts` | 26 |
-| 7 | Dispute lifecycle and settlement freeze | **IMPLEMENTED, UNWIRED** | `functions/src/disputeWorkflow.ts` | 31 |
-| 8 | Cancellation, cases A–G | **IMPLEMENTED, UNWIRED** | `functions/src/cancellation.ts` | 22 |
-| 9 | Retention by category and legal holds | **IMPLEMENTED, UNWIRED** | `functions/src/dataRights.ts` | 18 |
-| 10 | Safety incident reporting and SLA | **IMPLEMENTED, UNWIRED** | `functions/src/incidentReporting.ts` | 21 |
-| 11 | Review moderation and reputation repair | **IMPLEMENTED, UNWIRED** | `functions/src/reviewModeration.ts` | 19 |
-| 12 | Sensitive-access audit (hash-chained) | **IMPLEMENTED, UNWIRED** | `functions/src/sensitiveAccess.ts` | 19 |
+| 5 | Versioned job agreement and amendments | **WIRED** | `functions/src/jobAgreement.ts` | 21 |
+| 6 | Location privacy and public provider card | **WIRED** (`getWorkerWhereabouts`) | `functions/src/locationPrivacy.ts` | 26 |
+| 7 | Dispute lifecycle and settlement freeze | **WIRED** (`settlementPermitted` gates `resolveDispute`) | `functions/src/disputeWorkflow.ts` | 31 |
+| 8 | Cancellation, cases A-G | **WIRED** (`cancelJob`) | `functions/src/cancellation.ts` | 22 |
+| 9 | Retention by category and legal holds | **WIRED** (`deletionPermitted` gates `deleteMyAccount`; retention holds in `index.ts`) | `functions/src/dataRights.ts` | 18 |
+| 10 | Safety incident reporting and SLA | **WIRED** (`fileIncident`) | `functions/src/incidentReporting.ts` | 21 |
+| 11 | Review moderation and reputation repair | **WIRED** (`fileReviewReport`, `decideReport`, `recomputeAggregate`) | `functions/src/reviewModeration.ts` | 19 |
+| 12 | Sensitive-access audit (hash-chained) | **WIRED** (`recordSensitiveRead`) | `functions/src/sensitiveAccess.ts` | 19 |
 | — | **Total new pure-core tests** | | | **263** |
 | 13 | Matching / eligibility / dispatch | **ALREADY IMPLEMENTED** (pre-existing) | `functions/src/matching/` | 204 (pre-existing) |
 | 14 | Callables that invoke the new cores | **NOT STARTED** | `functions/src/index.ts` | 0 |

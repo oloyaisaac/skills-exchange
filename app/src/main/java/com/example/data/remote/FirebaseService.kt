@@ -1897,6 +1897,20 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
+    /**
+     * SUPERSEDED — retained only because deleting it is a separate change. Do not wire this up.
+     *
+     * This writes to `users/{uid}/kyc/`. The `worker_kyc` creation rule does not allow that prefix: it
+     * checks the stored path against `users/{uid}/guarantors/`, which is what
+     * [uploadKycVerificationPhoto] writes. Wiring this method to a screen would therefore put bytes in a
+     * place the reviewer cannot legitimately read, and produce a submission the creation rule rejects.
+     *
+     * Its zero callers are the correct state, not a gap. AUDIT-KYC-UPLOAD was recorded as "Completed"
+     * with the note "uploadKycDocument has zero callers ... wire the capture UI to a real Storage
+     * upload", and that wiring was done — through [uploadKycVerificationPhoto]. Anyone reading the old
+     * note and reaching for this function is being pointed at the wrong one, which is why this comment
+     * says so instead of describing the method's behaviour.
+     */
     suspend fun uploadKycDocument(userId: String, docType: String, fileBytes: ByteArray): String? {
         // AUDIT-R39: this was the last upload in the class with no authentication check at all --
         // no uid test, no size bound, no content-type test. `storage.rules` still refuses a write
