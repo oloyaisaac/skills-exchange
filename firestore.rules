@@ -237,10 +237,24 @@ service cloud.firestore {
         .hasAny(['fullName', 'phoneNumber']);
     }
 
+    // Whether this account's identity has been VERIFIED, which is what freezes its legal name.
+    //
+    // TWO sources, and the second one is not redundant. `worker_kyc` is the authoritative approval record and
+    // is read first. But `users/{uid}.workerKycStatus` is the flag the admin review ALSO writes, and the one
+    // the app reads when it decides whether to show a worker as verified -- an account can carry an APPROVED
+    // profile flag with no `worker_kyc` document behind it (older rows, or a review that wrote only the
+    // profile). Reading the record alone allowed exactly that account to rename itself after approval, which
+    // is the hole this function exists to close. Both are server-written -- `workerKycStatus` is in
+    // `touchesPrivilegedUserFields()`, so a client cannot set it either.
+    //
+    // `get()` and not `resource.data`: on CREATE there is no resource, and the delete path must survive the
+    // profile being removed. Reading the stored document by path works in both cases.
     function isVerifiedIdentity(uid) {
-      return exists(/databases/$(database)/documents/worker_kyc/$(uid)) &&
+      return (exists(/databases/$(database)/documents/worker_kyc/$(uid)) &&
         (get(/databases/$(database)/documents/worker_kyc/$(uid)).data.get('status', '') == 'APPROVED' ||
-         get(/databases/$(database)/documents/worker_kyc/$(uid)).data.get('kycStatus', '') == 'APPROVED');
+         get(/databases/$(database)/documents/worker_kyc/$(uid)).data.get('kycStatus', '') == 'APPROVED')) ||
+        (exists(/databases/$(database)/documents/users/$(uid)) &&
+         get(/databases/$(database)/documents/users/$(uid)).data.get('workerKycStatus', '') == 'APPROVED');
     }
 
     match /worker_kyc/{userId} {

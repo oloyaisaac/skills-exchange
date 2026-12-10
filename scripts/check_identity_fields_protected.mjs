@@ -107,6 +107,33 @@ export function checkIdentityFields(rulesSource) {
     problems.push("allow delete does not consult isVerifiedIdentity, so a verified profile can be shed");
   }
 
+  // And the predicate has to read BOTH places verification is recorded.
+  //
+  // This is not hypothetical. `isVerifiedIdentity` read only `worker_kyc`, while the admin review also
+  // writes `users/{uid}.workerKycStatus` and the app treats that flag as the answer. An account carrying
+  // the APPROVED flag with no `worker_kyc` document -- older rows, or a review that wrote only the
+  // profile -- was therefore treated as UNVERIFIED and could rename itself. The rules suite caught it
+  // (`a verified worker cannot rewrite the name their KYC was approved against`) only because that test
+  // builds precisely that shape; every other test seeds `worker_kyc` and would have passed.
+  const predicate = /function isVerifiedIdentity\(uid\) \{([\s\S]*?)\n    \}/.exec(rulesSource);
+  if (!predicate) {
+    problems.push("firestore.rules has no isVerifiedIdentity(uid) function the guard can read");
+  } else {
+    const body = predicate[1];
+    if (!/documents\/worker_kyc\//.test(body)) {
+      problems.push(
+        "isVerifiedIdentity does not read `worker_kyc`, the authoritative approval record, so an account " +
+          "approved there is treated as unverified"
+      );
+    }
+    if (!/documents\/users\//.test(body) || !/workerKycStatus/.test(body)) {
+      problems.push(
+        "isVerifiedIdentity does not read `users/{uid}.workerKycStatus`, the flag the admin review and the " +
+          "app both use, so an account approved there can still rename itself"
+      );
+    }
+  }
+
   return problems;
 }
 
@@ -129,6 +156,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   check(
     checkIdentityFields(unused).some((p) => p.includes("never used")),
     "the guard did not refuse a defined-but-unused identity helper"
+  );
+
+  // Selftest 4: the predicate degrades to reading only `worker_kyc`, which is the defect REM-122 found.
+  const profileFlagIgnored = rules.replace(
+    /\|\|\s*\n\s*\(exists\(\/databases\/\$\(database\)\/documents\/users\/\$\(uid\)\)[\s\S]*?== 'APPROVED'\)/,
+    ""
+  );
+  check(profileFlagIgnored !== rules, "selftest 4 could not remove the profile-flag half -- it proves nothing");
+  check(
+    checkIdentityFields(profileFlagIgnored).some((p) => p.includes("workerKycStatus")),
+    "the guard did not refuse a predicate that ignores the workerKycStatus flag"
   );
 
   // Selftest 3: the delete loophole.
