@@ -54,11 +54,11 @@ document.
 **Row 2, measured rather than asserted.** This table said "WIRED", and a reader would have taken it
 to mean administrators are held to their roles. What is actually true on 2026-11-24:
 
-- `requireCapability` exists and works, but it is enforced at **8** call sites, for **7** of the 21
-  declared capabilities (`dispute.decide`, `payment.refund`, `role.assign`, `incident.read`,
-  `incident.investigate`, `user.suspend`, `verification.review`). The other **12** admin callables
-  still authorise on the flat `admin: true` claim, so a support officer can still refund a payment and
-  approve a worker's KYC.
+- `requireCapability` exists and works, and it is now enforced at **17** call sites, for **10** of the
+  21 declared capabilities (`audit.read`, `dispute.decide`, `dispute.read`, `incident.investigate`,
+  `incident.read`, `payment.refund`, `review.moderate`, `role.assign`, `user.suspend`,
+  `verification.review`). **3** admin callables still authorise on the flat `admin: true` claim — the
+  three reconciliation callables — so a support officer can still open a reconciliation case.
 - Three further callables — `getRefundStatus`, `readRefundStatus`, `getSosDispatchStatus` — took the
   admin claim as **one of several admitted parties**: the requester, the job owner or the reporter can
   each read their own record. Those are not admin surfaces, and an earlier count of "15 remaining"
@@ -85,7 +85,16 @@ verification officer — who approves documents and has no safety role — the p
 which is a widening of their authority dressed as a hardening; gating both on `user.suspend` would have
 stopped the officer who vets a worker from ever admitting one.
 
-The remaining 12 are still open and are still a
+REM-096 closed the verification, safety-desk, dispute and moderation surfaces: `reviewWorkerApplication`,
+`getPendingVerificationQueue`, `reviewGuarantorSubmission` and `getGuarantorSubmission` on
+`verification.review`; `getReportsQueue` on `incident.read` and `resolveReport` on
+`incident.investigate` (the same read/act split as the SOS desk); `getDisputesQueue` on `dispute.read`;
+`decideReviewReport` on `review.moderate`. It also found `getSmsMessagingOverview` was not admin-only at
+all: it wrote `await checkAdminCaller(context);` and discarded the result, so an ANONYMOUS caller
+received platform SMS spend, the provider wallet's health and the delivery funnel. `checkAdminCaller`
+returns a refusal rather than throwing, and only this callable ignored the return value.
+
+The remaining 3 are still open and are still a
 per-callable judgement: mapping `getSafetyMetrics` to `incident.read` is a decision, not a rename, and
 guessing it would be how a support officer loses access to something they need at 3am. That work is
 listed in §3.

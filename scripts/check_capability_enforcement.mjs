@@ -48,18 +48,29 @@ const MATRIX = join(root, "docs", "TRUST_SAFETY_GAP_MATRIX.md");
  * and the guard passed while the matrix was wrong -- which is why the whole set is compared both ways.
  */
 const PINNED_GATES = {
-  refundEscrow: ["payment.refund"],
+  // REM-092 / REM-093 / REM-094
   assignAdminRole: ["role.assign"],
   resolveDispute: ["dispute.decide"],
-  getSafetyMetrics: ["incident.read"],
+  refundEscrow: ["payment.refund"],
   getSosQueue: ["incident.read"],
+  getSafetyMetrics: ["incident.read"],
   acknowledgeSos: ["incident.investigate"],
   resolveSosIncident: ["incident.investigate"],
   setWorkerActivationStatus: ["user.suspend", "verification.review"],
+  // REM-096: the verification, safety-desk, dispute and moderation surfaces.
+  reviewWorkerApplication: ["verification.review"],
+  getPendingVerificationQueue: ["verification.review"],
+  reviewGuarantorSubmission: ["verification.review"],
+  getGuarantorSubmission: ["verification.review"],
+  getDisputesQueue: ["dispute.read"],
+  getReportsQueue: ["incident.read"],
+  resolveReport: ["incident.investigate"],
+  decideReviewReport: ["review.moderate"],
+  getSmsMessagingOverview: ["audit.read"],
 };
 
 /** Admin callables still authorising on the flat claim. Pinned so the remaining gap is a number. */
-const PINNED_FLAT_GATED_COUNT = 12;
+const PINNED_FLAT_GATED_COUNT = 3;
 
 /**
  * Callables where an admin claim is one of SEVERAL ways through the gate — recorded, not guessed.
@@ -324,8 +335,11 @@ if (invokedDirectly && process.argv.includes("--selftest")) {
   // Row 2 of the matrix must state what is measured. Prose that drifts away from the code is how the
   // row read "WIRED" while 15 callables were on the flat claim.
   const matrix = readFileSync(MATRIX, "utf8");
+  // Compared with line breaks collapsed: the paragraph is hand-wrapped, and a guard that only matches
+  // an unwrapped sentence fails on a reflow that changed no claim. The first version did exactly that.
+  const matrixFlat = matrix.replace(/\s+/g, " ");
   const expectedSentence = `enforced at **${gates.size}** call sites, for **${enforced.size}** of the 21`;
-  if (!matrix.includes(expectedSentence)) {
+  if (!matrixFlat.includes(expectedSentence)) {
     errors.push(
       `docs/TRUST_SAFETY_GAP_MATRIX.md row 2 must state "${expectedSentence}" -- the measured coverage ` +
         `is now ${gates.size} callables across ${enforced.size} capabilities ` +
@@ -333,7 +347,7 @@ if (invokedDirectly && process.argv.includes("--selftest")) {
     );
   }
   const pinnedRemaining = `**${flat.length}** admin callables`;
-  if (!matrix.includes(pinnedRemaining)) {
+  if (!matrixFlat.includes(pinnedRemaining)) {
     errors.push(
       `docs/TRUST_SAFETY_GAP_MATRIX.md row 2 must state "${pinnedRemaining}" -- that is what is still ` +
         `on the flat claim.`

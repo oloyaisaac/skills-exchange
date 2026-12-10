@@ -9679,6 +9679,52 @@
       "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
       "notes": "The first pin check only asked 'is a caller-uid comparison present anywhere in the body'. Its probe did not fire: getRefundStatus rewritten to admin-only still compared the uid in the job-owner fallback, so a resident locked out of their refund passed the check. The pattern now requires the admin test itself to be a disjunct, and the behavioural proof lives in the callable suite rather than in a regex.",
       "verification_note": "evidence: 4/4 in test/callables/refundStatusParties.test.mjs. Probes: (1) `allowed = hasAdminClaim(...)` in readRefundStatus -> guard FAILS on the party-scoped pin; (2) `allowed = isAdmin` in getRefundStatus -> guard FAILS, and the callable probe also fails 'the resident who requested a refund can read its status' while the job-owner and administrator tests still pass, so the failure names the regression. (3) `incident.write` passed to requireCapability -> guard reports both the wrong pairing and 'not a member of ADMIN_CAPABILITIES'. Measured: 8 gated callables on 7 capabilities, 12 flat, 3 party-scoped. Suite 1506 = 1387 pure-core + 119 callable."
+    },
+    {
+      "id": "REM-096",
+      "phase": 20,
+      "title": "An anonymous caller could read the platform's SMS spend, and eight other admin surfaces ignored the role matrix",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-093",
+        "REM-094",
+        "REM-095"
+      ],
+      "description": "Nine callables still authorised on the flat admin:true claim: the whole verification surface (reviewWorkerApplication, getPendingVerificationQueue, reviewGuarantorSubmission, getGuarantorSubmission), the safety desk (getReportsQueue, resolveReport), disputes (getDisputesQueue) and moderation (decideReviewReport). Worse, getSmsMessagingOverview was not admin-only at all despite a comment saying it was: it wrote `await checkAdminCaller(context);` and discarded the result, and checkAdminCaller RETURNS a refusal rather than throwing, so the statement evaluated a refusal and threw it away. Driving the compiled callable with `{}` as the context resolved and returned platform SMS spend in UGX, the provider wallet's health and the delivery funnel.",
+      "goal": "Every one of the nine requires the capability the grant matrix names, and the anonymous-access hole is closed and proven",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "functions/test/callables/adminSurfaceCapabilities.test.mjs",
+          "scripts/check_capability_enforcement.mjs",
+          "docs/TRUST_SAFETY_GAP_MATRIX.md"
+        ],
+        "exclude": [
+          "The three reconciliation callables -- left flat deliberately, see REM-097",
+          "Any change to checkAdminCaller itself; its contract is correct and the caller was wrong"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "functions/test/callables/adminSurfaceCapabilities.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "An anonymous caller is refused by getSmsMessagingOverview as unauthenticated",
+        "A non-admin worker is refused as permission-denied",
+        "The four verification callables require verification.review and refuse a payment administrator",
+        "getDisputesQueue requires dispute.read",
+        "getReportsQueue requires incident.read while resolveReport requires incident.investigate",
+        "decideReviewReport requires review.moderate",
+        "A pre-migration admin token still passes all nine"
+      ],
+      "verification": "8 callable tests plus a per-gate probe that removes each gate individually and confirms a named test fails",
+      "evidence_required": "Removing any one of the eight new gates fails a specific test; restoring the discarded checkAdminCaller result fails the anonymous-access test specifically",
+      "source_finding": "the coverage guard, once it could see capabilities, left nine flat-gated admin surfaces; reading getSmsMessagingOverview revealed it had no working gate at all",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "getSmsMessagingOverview takes audit.read rather than payment.read: the view reports money but its subject is the messaging pipeline, and SOS dispatch rides on SMS, so a safety officer needs the funnel during an outage. Every administrative role holds audit.read, so this narrows nothing that was legitimate -- it closes the hole that let a non-administrator in. The safety desk needed the same read/act split REM-093 made for SOS: getReportsQueue is incident.read, resolveReport is incident.investigate.",
+      "verification_note": "evidence: 8/8 in test/callables/adminSurfaceCapabilities.test.mjs. Probe: restoring `await checkAdminCaller(context);` fails exactly 'an anonymous caller cannot read the platform's SMS spend and delivery funnel' and nothing else. Per-gate probes (each gate removed alone, rebuilt): reviewWorkerApplication -> 'a payment administrator cannot review a worker's KYC or guarantors'; getPendingVerificationQueue -> same; reviewGuarantorSubmission -> same; getGuarantorSubmission -> same; getDisputesQueue -> 'a support officer cannot read the dispute queue'; getReportsQueue -> 'the safety desk splits read from act'; resolveReport -> same; decideReviewReport -> 'a support officer cannot moderate a review's visibility'. Measured: 17 gated callables on 10 of 21 capabilities, 3 flat. Suite 1514 = 1387 pure-core + 127 callable."
     }
   ],
   "current_story": "MSG-001",
