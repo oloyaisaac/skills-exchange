@@ -63,6 +63,24 @@ test("a token with roles is held to them, immediately", () => {
   assert.equal(actorCan(finance, "kyc.document.read"), false, "a payment admin is not a KYC reviewer");
 });
 
+test("a token carrying only the admin claim is accepted when the uid comes from the context", () => {
+  // The regression this pins, caught by CI rather than by this suite: `actorFromToken` required
+  // `token.uid`, but the claim and the identity are not always delivered together -- the emulator
+  // fixture is `{ admin: true }` with the uid on `context.auth`, and every capability check refused a
+  // legitimate administrator with `permission-denied`. It looked like a role configuration problem.
+  const claimOnly = { admin: true };
+  assert.equal(actorFromToken(claimOnly), null, "no uid anywhere is still not an actor");
+  assert.equal(actorCan(claimOnly, "payment.refund"), false);
+
+  const actor = actorFromToken(claimOnly, "admin_1");
+  assert.ok(actor, "the authenticated uid must be accepted as the identity");
+  assert.equal(actor.uid, "admin_1");
+  assert.equal(actorCan(claimOnly, "payment.refund", "admin_1"), true, "legacy claim keeps full grant");
+
+  // The token's own uid wins when both are present, so an explicit identity is never overridden.
+  assert.equal(actorFromToken({ uid: "from_token", admin: true }, "from_context").uid, "from_token");
+});
+
 test("a non-admin is null, not an actor with no roles", () => {
   // The distinction is load-bearing: `null` keeps the existing `permission-denied` for a non-admin, while
   // an empty-role actor would produce the "you hold: none" message meant for a misconfigured operator.

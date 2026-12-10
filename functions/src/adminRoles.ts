@@ -282,11 +282,16 @@ export interface RoleSource {
  * already rely on: "not an administrator" is `permission-denied`, while "an administrator without this
  * capability" is a refusal that can name the missing capability.
  */
-export function actorFromToken(token: unknown): AdminActor | null {
+export function actorFromToken(token: unknown, fallbackUid?: string): AdminActor | null {
   if (typeof token !== "object" || token === null) return null;
   const source = token as RoleSource;
   if (source.admin !== true) return null;
-  if (typeof source.uid !== "string" || source.uid.trim() === "") return null;
+  // A real ID token carries `uid`, but the claim object and the identity are not always delivered
+  // together -- the emulator suite's admin fixture is `{ admin: true }` with the uid on `context.auth`,
+  // and requiring `token.uid` made every capability check refuse a legitimate administrator with
+  // `permission-denied`. Prefer the token's own uid, fall back to the authenticated one.
+  const uid = typeof source.uid === "string" && source.uid.trim() !== "" ? source.uid : fallbackUid;
+  if (typeof uid !== "string" || uid.trim() === "") return null;
 
   const declared = Array.isArray(source.adminRoles)
     ? source.adminRoles.filter((role): role is string => typeof role === "string")
@@ -294,7 +299,7 @@ export function actorFromToken(token: unknown): AdminActor | null {
   // No roles on the token is the pre-migration state, not an empty grant. See the note above.
   const roles = declared.length > 0 ? declared : LEGACY_ADMIN_ROLES;
   return {
-    uid: source.uid,
+    uid,
     roles,
     revoked: source.adminRevoked === true,
   };
@@ -306,8 +311,8 @@ export function actorFromToken(token: unknown): AdminActor | null {
  * Kept here rather than in `index.ts` so a unit test can exercise the migration boundary: a bare `admin:
  * true` token must still pass every check it passed before.
  */
-export function actorCan(token: unknown, capability: AdminCapability): boolean {
-  const actor = actorFromToken(token);
+export function actorCan(token: unknown, capability: AdminCapability, fallbackUid?: string): boolean {
+  const actor = actorFromToken(token, fallbackUid);
   if (!actor) return false;
   return can(actor, capability);
 }

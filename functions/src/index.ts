@@ -3452,10 +3452,11 @@ function requireCapability(
   capability: AdminCapability
 ): string {
   const admin = authorizeAdmin(context);
-  if (!actorCan(context.auth?.token, capability)) {
-    // `actorCan` false here means the token carries roles and none grant this capability: the admin
-    // claim already passed. Say which grant is missing so the refusal is actionable.
-    const actor = actorFromToken({ ...(context.auth?.token ?? {}), uid: admin });
+  // The uid comes from the authenticated context, not from the token object: a token that carries only
+  // the `admin` claim (which is what the emulator fixture and some local paths hand over) would otherwise
+  // resolve to null and refuse a legitimate administrator.
+  if (!actorCan(context.auth?.token, capability, admin)) {
+    const actor = actorFromToken(context.auth?.token, admin);
     const held = actor ? [...capabilitiesFor(actor.roles)].sort().join(", ") : "none";
     throw new functions.https.HttpsError(
       "permission-denied",
