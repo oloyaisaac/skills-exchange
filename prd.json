@@ -10036,6 +10036,56 @@
       "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
       "notes": "GAP-006 is closed as WIRED with the operator half explicitly NOT done: a token carrying admin: true and no role list still resolves to LEGACY_ADMIN_ROLES (every capability). Saying 'closed' without that would repeat the overstatement this story exists to correct, in the other direction. A guard extension to catch this class automatically (a BROKEN row naming a check_*.mjs that now passes) was written and then REMOVED: with a default empty argument it could never fire, and a dead check with an authoritative name is worse than no check.",
       "verification_note": "evidence: check_admin_audit_written prints '7 mutating admin callable(s) write an audit record; 2 disclosing ... 9 read-only ... 23 admin-gated total' (matches the new GAP-005 row); check_capability_enforcement prints '20 callables gated on 11 capabilities ... 0 admin callables still on the flat claim' (matches GAP-006); grep 'dispatchEnabled' in app/src/main/java shows the write at FirebaseService.kt:1649 (matches INT-002); platformFeePolicyVersion appears 5 times in pricing.ts (matches INT-005). Battery 114/115 (check_lint_report only, no JDK)."
+    },
+    {
+      "id": "REM-103",
+      "phase": 20,
+      "title": "A job stopped being dispatched the moment a worker quoted on it",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-102"
+      ],
+      "description": "Investigating INT-001 ('job status bridge REQUESTED<->POSTED not implemented') showed there was never a REQUESTED status to bridge: the app's state machine starts at DRAFT and moves to POSTED. But underneath the wrong finding was a real one. matching/dispatchRunner.ts defines DISPATCHABLE_STATUSES = {'POSTED','QUOTING'} and comments that QUOTING is 'the same job while quotes arrive'. index.ts then selected candidate jobs with .where('status','==','POSTED'), so the dispatcher never fetched a job in QUOTING. A job moves POSTED -> QUOTING as quotes arrive, which means a job stopped being matched to workers THE MOMENT a worker quoted on it -- exactly when competition between workers is the point. Nothing failed and nothing logged; it presented as a quiet marketplace rather than a bug.",
+      "goal": "The query that finds dispatchable jobs and the runner's allowlist are one vocabulary, so the two halves cannot drift",
+      "scope": {
+        "include": [
+          "functions/src/matching/dispatchRunner.ts",
+          "functions/src/index.ts",
+          "functions/test/matchingDispatchRunner.test.mjs",
+          "scripts/check_dispatch_status_agreement.mjs",
+          ".github/workflows/ci.yml",
+          "docs/SKILLS_EXCHANGE_REMAINING_WORK.md"
+        ],
+        "exclude": [
+          "proving end-to-end against the emulator -- that is INT-004, still open"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/matching/dispatchRunner.ts",
+        "functions/src/index.ts",
+        "scripts/check_dispatch_status_agreement.mjs"
+      ],
+      "acceptance_criteria": [
+        "DISPATCHABLE_STATUSES and a list form are exported so the query can derive its filter",
+        "the dispatch query uses where('status','in',dispatchableStatuses), not a literal",
+        "the query refuses to run on an empty status list and caps at Firestore's 30-value limit for 'in'",
+        "a literal status filter alongside the derived one is refused by the guard",
+        "the runner still refuses a status outside the allowlist -- deriving the query must not widen it"
+      ],
+      "implementation": [
+        "dispatchRunner.ts: DISPATCHABLE_STATUSES exported, DISPATCHABLE_STATUS_LIST added with the reasoning",
+        "index.ts: the dispatch query derives its status filter; import added",
+        "matchingDispatchRunner.test.mjs: 3 tests (list agreement, QUOTING dispatchable, out-of-allowlist refused)",
+        "scripts/check_dispatch_status_agreement.mjs: source guard with a four-case selftest, registered in the Documentation checks job"
+      ],
+      "verification": "3 pure tests plus a source guard whose selftest drives the historical defect",
+      "evidence_required": "Reverting the query to a POSTED literal must fail the guard; the tests alone do not catch it",
+      "source_finding": "INT-001 in docs/SKILLS_EXCHANGE_REMAINING_WORK.md named the symptom (a status bridge) but not the defect",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "notes": "The tests were written first and the probe showed they were worthless for this defect: reverting the query to where('status','==','POSTED') left all 1551 green, because the query lives in index.ts and the pure suite never imports it (importing the entry point drags its whole graph into the coverage denominator). What the tests DO prove is that the runner accepts QUOTING -- which was never in doubt. So the guard was written as a source check that the filter is DERIVED rather than repeated, and its selftest drives three failure modes plus the faithful tree. This is the same lesson as REM-098/099: a test that cannot see the bug it is named for is worse than none, and only the probe reveals which is which.",
+      "verification_note": "evidence: matchingDispatchRunner.test.mjs 33/33. Suite 1551 = 1409 pure-core + 142 callable, 0 fail. Probe A (decisive): index.ts query reverted to where('status','==','POSTED') -> check_dispatch_status_agreement FAILS with both the missing derived filter and the duplicate literal, exit 1; restored -> OK. Probe B (the reason for the guard): the same revert leaves the whole node:test suite at 1551/1551, so no pure test can see it. Guard selftest exercises: faithful tree passes, literal POSTED refused, duplicate literal refused, private allowlist refused. Registered in the Documentation checks job; check_guard_wiring reports 117 guard scripts all invoked."
     }
   ],
   "current_story": "MSG-001",

@@ -8,7 +8,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { runDispatchTick, resolveCentre, markAttemptFilled, stateFromAttempts } from "../lib/matching/dispatchRunner.js";
+import {
+  runDispatchTick,
+  resolveCentre,
+  markAttemptFilled,
+  stateFromAttempts,
+  DISPATCHABLE_STATUSES,
+  DISPATCHABLE_STATUS_LIST,
+} from "../lib/matching/dispatchRunner.js";
 import { DEFAULT_DISPATCH_CONFIG } from "../lib/matching/dispatch.js";
 import { resolveBatchPolicy } from "../lib/messaging/batching.js";
 import { serializeAttempt, deserializeDispatchState } from "../lib/matching/persistence.js";
@@ -551,4 +558,50 @@ test("the ladder gate reads the injected policy, not a hardcoded default", async
     config: { ...oneRung, batchPolicy: resolveBatchPolicy({}) },
   });
   assert.equal(widened.action, "DISPATCHED");
+});
+
+// ---------------------------------------------------------------------------------------------
+// REM-103: the query that finds jobs and the runner's allowlist must agree.
+//
+// The runner accepted `{"POSTED", "QUOTING"}`; the Firestore query that selects candidate jobs asked
+// for `POSTED` alone. They were written independently, the set was private, and the consequence was
+// that a job which received a quote stopped being matched to workers -- at the moment more quotes are
+// wanted. It did not fail; it went quiet.
+// ---------------------------------------------------------------------------------------------
+
+test("REM-103: the dispatch status list is derived from the runner's allowlist, not repeated", () => {
+  const asArray = [...DISPATCHABLE_STATUS_LIST];
+  assert.deepEqual(asArray.slice().sort(), ["POSTED", "QUOTING"]);
+  // "Derived" has to mean something: every status the QUERY asks for must be one the RUNNER accepts,
+  // or the query returns jobs that can never dispatch.
+  for (const status of asArray) {
+    assert.ok(DISPATCHABLE_STATUSES.has(status), `${status} is queried but not dispatchable`);
+  }
+});
+
+test("REM-103: a QUOTING job is dispatchable, which is the status the query used to miss", async () => {
+  // The regression itself. A job moves DRAFT -> POSTED -> QUOTING as quotes arrive; under the old
+  // query it stopped being fetched the moment a worker quoted, so the marketplace went quiet exactly
+  // when competition between workers was the point.
+  const { ports, outcomes } = makePorts({
+    jobDoc: job({ status: "QUOTING" }),
+    candidates: [worker("w1")],
+  });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.notEqual(result.outcome, "NOT_DISPATCHABLE", `a QUOTING job was refused: ${result.reason}`);
+  assert.deepEqual(outcomes.filter((o) => o.outcome === "NOT_DISPATCHABLE"), []);
+});
+
+test("REM-103: the runner still refuses a status outside the allowlist", async () => {
+  // The allowlist is the safety property, and deriving the query from it must not widen it. Dispatch
+  // is the thing that contacts strangers about a job.
+  const { ports } = makePorts({
+    jobDoc: job({ status: "ASSIGNED", assignedProviderId: "w1" }),
+    candidates: [worker("w1")],
+  });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  // The runner reports a non-dispatchable status as SKIPPED with the reason, not as an outcome --
+  // there is no dispatch outcome for a job that should never have been fetched.
+  assert.equal(result.action, "SKIPPED");
+  assert.match(result.reason, /not dispatchable/);
 });

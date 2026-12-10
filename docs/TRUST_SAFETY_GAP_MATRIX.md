@@ -11,7 +11,7 @@
 > 74 of 75 guards, and a 98.27% coverage gate, none of which was true any more. Corrected here
 > rather than left as a "snapshot", because a document that advertises stale numbers as verified
 > evidence is worse than one with no numbers: it is the claim an operator would quote. Current:
-> **115 of 116** guards green, the 116th being `check_lint_report.mjs`, which needs a JDK-produced
+> **116 of 117** guards green, the 117th being `check_lint_report.mjs`, which needs a JDK-produced
 > lint report this environment cannot produce (the Android CI job covers it); coverage gate
 > **97.75 / 90.50 / 97.64** over the pure-core suite. Nothing here is carried over unverified.
 > (`scripts/check_doc_guard_count.mjs` measures both numbers, so this line cannot go stale again
@@ -374,7 +374,7 @@ done in this pass without violating the "no unverified change" rule.
 - **The 12 policy cores**, as reviewed logic: each is a pure function, has no ambient state, and is
   covered by tests that execute in CI on every push. They can be adopted by a callable with confidence
   in the *logic*; the *integration* is what remains.
-- **The test and guard infrastructure**, which passes 115 of 116 checks — the 116th needs a JDK.
+- **The test and guard infrastructure**, which passes 116 of 117 checks — the 117th needs a JDK.
 - **The documentation set**: this matrix, the legal register, and a corrected test-strategy document
   whose numbers now match what the suites print.
 
