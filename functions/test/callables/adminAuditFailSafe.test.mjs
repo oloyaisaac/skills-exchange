@@ -465,7 +465,10 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // 7 since INCIDENT-01 added the WORKER_SUSPEND record for a safety freeze. It is written after the
   // activation write and rethrows ("the freeze stands"), so it propagates like the rest. REVIEW-MOD
   // added the sixth on the same terms.
-  // 8 since GAP-004 closed `reviewGuarantorSubmission`. That site is the ONE deliberate exception to the
+  // 9 since GAP-004 audited `refundEscrow`. That site is the SECOND deliberate exception and the
+  // stronger reason: by the time its audit can fail, MTN already holds the refund request, so there is
+  // nothing to roll back. It records the failed attempt and rethrows, saying the refund stands.
+  // 8 since GAP-004 closed `reviewGuarantorSubmission`. That site is the first deliberate exception to the
   // rule below, and it is a stronger guarantee rather than a weaker one: it cannot let the failure
   // escape, because it has to UNDO the decision first. A guarantor review that cannot be attributed must
   // not stand -- it is what unlocks a worker's bidding -- so the catch compensates and then throws
@@ -473,7 +476,7 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // rather than a hole.
   assert.equal(
     callLines.length,
-    8,
+    9,
     `expected 8 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
@@ -490,16 +493,21 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     if (enclosing === null) continue;
     // The one exempt site: `reviewGuarantorSubmission` audits after a conditional write so it can put
     // that write back. Checked by looking for the compensation, not by exempting a line number.
-    const block = lines.slice(number - 1, number + 30).join("\n");
-    const compensates =
-      block.includes("restoreIfUnchanged(") &&
-      block.includes('"AUDIT_WRITE_FAILED"') &&
-      block.includes("recordAuditReconciliation(");
+    const block = lines.slice(number - 1, number + 40).join("\n");
+    // Two admissible shapes, both of which rethrow, so neither can let the failure vanish:
+    //   ROLLBACK   -- undo the decision, record the attempt, then throw.
+    //   STANDS     -- the effect is already external and cannot be undone; record the attempt and throw
+    //                 with a message that says the effect stands. Claiming a rollback here would be the
+    //                 worse bug, so the test requires the message to say so.
+    const recordsAttempt = block.includes("recordAuditReconciliation(");
+    const throwsAuditFailure = block.includes('"AUDIT_WRITE_FAILED"');
+    const rollsBack = block.includes("restoreIfUnchanged(");
+    const saysEffectStands = /\bstands\b/i.test(block);
     assert.ok(
-      compensates,
-      `the audit write at line ${number} sits inside a try/catch and does not compensate for the decision ` +
-        `it could not attribute. Either let the failure escape, or undo the decision and record the ` +
-        `attempt — a swallowed audit failure with the decision left standing is the defect this test exists for.`
+      recordsAttempt && throwsAuditFailure && (rollsBack || saysEffectStands),
+      `the audit write at line ${number} sits inside a try/catch and neither undoes the decision nor ` +
+        `says the decision stands. Either let the failure escape, or record the attempt and tell the ` +
+        `operator what is true — a swallowed audit failure is the defect this test exists for.`
     );
   }
 });

@@ -313,52 +313,77 @@ the closing-brace-aware probe produces and the one I trust.)
 | `getReportsQueue` | `authorizeAdmin` | — | no (read) |
 | `getSafetyMetrics` | `authorizeAdmin` | — | no (read) |
 | `getSosQueue` | `isAdmin()` | — | **yes** |
-| `openReconciliationCase` | `authorizeAdmin` | **yes** | **no** |
-| `recordReconciliationEvidenceFingerprint` | `authorizeAdmin` | **yes** | **no** |
-| **`refundEscrow`** | claim | **yes — moves money** | **no** |
+| `openReconciliationCase` | `authorizeAdmin` | **yes** | self-attributed (`openedBy`) *(REM-078)* |
+| `recordReconciliationEvidenceFingerprint` | `authorizeAdmin` | **yes** | self-attributed (`recordedBy`) *(REM-078)* |
+| **`refundEscrow`** | claim | **yes — moves money** | **yes** *(REM-078)* |
 | `resolveDispute` | `isAdmin()` | yes | yes |
 | `resolveReport` | `authorizeAdmin` | yes | **no** |
 | `reviewGuarantorSubmission` | `authorizeAdmin` | yes | yes *(REM-077)* |
 | `reviewWorkerApplication` | `isAdmin()` | yes | yes |
 | `setWorkerActivationStatus` | `isAdmin()` | yes | yes |
 
-**Mutating and unaudited: 4** — `refundEscrow`, `resolveReport`, `openReconciliationCase`,
-`recordReconciliationEvidenceFingerprint`.
+**Mutating and unaudited: 1** — `resolveReport`.
 
-`reviewGuarantorSubmission` was the fifth until 2026-11-24 (REM-077). It approved or rejected a worker's
-guarantors, wrote NIN fingerprints and notified the worker with no `admin_audit` row, while the audit
-vocabulary already contained `KYC_APPROVE`/`KYC_REJECT`/`KYC_RESUBMIT`. It now writes the decision
-conditionally on the version read, attributes it, and rolls it back (recording the failed attempt in
-`admin_audit_reconciliation`) if the audit cannot be written. The guard moved it from `KNOWN_UNAUDITED`
-to `MUST_AUDIT`, so `check_admin_audit_written.mjs` now enforces it.
+Five became one on 2026-11-24:
+
+- `reviewGuarantorSubmission` (REM-077) approved or rejected a worker's guarantors, wrote NIN
+  fingerprints and notified the worker with no `admin_audit` row, while the vocabulary already held
+  `KYC_APPROVE`/`KYC_REJECT`/`KYC_RESUBMIT`. It now writes conditionally on the version read, attributes
+  the decision, and rolls it back -- recording the failed attempt -- if the audit cannot be written.
+- `refundEscrow` (REM-078) moved money and was **invisible to the guard entirely**: it gates with
+  `requireCapability(context, "payment.refund")`, a spelling the guard did not match, so it fell outside
+  every category. There was also no `REFUND` action to record. Both are fixed; the refund is audited
+  after the provider claim (which is what prevents a duplicate refund) and fails loudly saying the
+  refund stands if the record cannot be written.
+- `openReconciliationCase` and `recordReconciliationEvidenceFingerprint` (REM-078) write new records that
+  name their own author (`openedBy` / `recordedBy`). They are now in a checked category rather than an
+  unchecked gap.
+
+The guard moved all of them out of `KNOWN_UNAUDITED`, which now holds two entries, and
+`check_admin_audit_written.mjs` enforces each category.
 
 A sixth apparent hit — `getDisputesQueue` — was a **false positive in my own probe**: the match was
 `seen.add(doc.id)` on a JavaScript `Set`, not a Firestore write. I checked it rather than reporting it.
 
-**`refundEscrow` is the worst of the five: it moves money and leaves no attribution.**
+**`refundEscrow` was the worst of the five: it moved money and left no attribution.** Closed by REM-078.
 
 Separately, the six **read-only** callables (`getPendingVerificationQueue`, `getGuarantorSubmission`,
 `getRefundStatus`, `getReportsQueue`, `getSafetyMetrics`, `getDisputesQueue`) read KYC documents,
-guarantor identity data, refund state and dispute evidence and leave **no read record at all**.
+guarantor identity data, refund state and dispute evidence and left **no read record at all**. That was
+true when written; `getDisputesQueue` now records its reads through `recordSensitiveRead` and is the one
+entry in `MUST_AUDIT_READ`. The other five still disclose private data without a read record, and are
+listed as `READ_ONLY` on the argument that they disclose counts or single documents rather than the
+bulk statements `getDisputesQueue` returns -- an argument a reviewer should test, not accept.
 
 ### L.2 Why the guard did not catch them — the mechanism
 
-`scripts/check_admin_audit_written.mjs` detects a gated callable only by matching the literal string
-`isAdmin(context)` inside the body (`scripts/check_admin_audit_written.mjs:73`). Callables gated by
-`hasAdminClaim(context.auth.token)` or `authorizeAdmin(context)` are **invisible to it**. I reproduced
-its internal detection: it finds **7** callables, not 16.
+*This subsection describes the guard as it was when the audit was written. The mechanism was worse than
+the sentence below, and it has since been fixed -- read REM-078 before relying on any number here.*
 
-**The precise fact, replacing both earlier phrasings:** the guard checks **7 of 15** gated callables and
-is structurally blind to the other 8. Of the **4 mutating-but-unaudited** callables, **4** are among
-those it cannot see (`openReconciliationCase`, `recordReconciliationEvidenceFingerprint`,
-`resolveReport`, `refundEscrow`, the last using the raw `hasAdminClaim` form). `reviewGuarantorSubmission`
-left this set on 2026-11-24 (REM-077) and is now one of the 7 the guard checks.
+`scripts/check_admin_audit_written.mjs` detected a gated callable only by matching the literal string
+`isAdmin(context)` inside the body. Callables gated by `authorizeAdmin(context)` were invisible; so were
+callables gated by `requireCapability(context, ...)`, which is how `refundEscrow` escaped. A later pass
+added `authorizeAdmin` and then `requireCapability`, and also found that the matcher's `[\s\S]*?` was
+unbounded, so a scheduled function was classified against the body of the next `onCall` -- `reconcilePayments`,
+a pubsub stub returning `null`, was reported as admin-gated this way.
+
+**Current fact:** the guard sees **22** gated callables -- it recognised four gate spellings, not the two
+this subsection names, and `checkAdminCaller(context)` was still invisible. It checks **7 mutating** and
+**1 disclosing**, classifies **9 read-only**, **2 self-attributed** and **2 with a dedicated audit
+writer**, and leaves **1** in `KNOWN_UNAUDITED` (`resolveReport`).
+
+The detected total is now **pinned**, because a detection regression is silent: dropping one recognition
+line took the total from 22 to 19 while the guard still printed OK. Every earlier check tested what the
+guard could already find, so a smaller set could never fail.
 
 ### L.3 The audit write can silently fail
 
-`recordAdminDecision` (`index.ts:5110-5143`) wraps its write in `try { ... } catch { console.error(...) }`.
-**A failed audit write does not fail the operation.** An administrator can refund money and the audit
-line's insert failure is a console message. For an attribution control, this is backwards.
+*Fixed since this section was written. Recorded here because the mechanism is worth understanding, and
+because the tests that now enforce the fix are named in `functions/test/callables/adminAuditFailSafe.test.mjs`.*
+
+`recordAdminDecision` wrapped its write in `try { ... } catch { console.error(...) }`. **A failed audit
+write did not fail the operation.** An administrator could refund money and the audit line's insert
+failure was a console message. For an attribution control, that is backwards.
 
 ### L.4 Remaining L items
 

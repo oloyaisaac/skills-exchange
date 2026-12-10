@@ -2122,7 +2122,57 @@ export const refundEscrow = functions.runWith(providerCallable()).https.onCall(
   // handler used to raise by hand.
   requireCapability(context, "payment.refund");
   const { jobId, amount, reason } = data || {};
-  return performEscrowRefund(jobId, Number(amount), String(reason || "Admin refund"), context.auth!.uid);
+  const result = await performEscrowRefund(
+    jobId,
+    Number(amount),
+    String(reason || "Admin refund"),
+    context.auth!.uid
+  );
+
+  // GAP-004: attribute the money movement. `performEscrowRefund` runs BEFORE this, because its claim
+  // (`refunds/{id}.create()`) is what stops a duplicate refund -- auditing first would let a duplicate
+  // request take the claim and then fail, and auditing on a pre-flight read would record a refund that
+  // the claim then refused.
+  //
+  // So this is the `resolveDispute` shape, not the `reviewWorkerApplication` shape: by the time the
+  // audit can fail, MTN may already hold the request. The refund is not rolled back and is not claimed
+  // to be. `refunds/{id}` still carries `actor`, `status` and `providerReferenceId`, so the movement
+  // remains attributable through the refund record; what the failure costs is the entry in the
+  // operator's trail. The call therefore FAILS -- loudly, saying the refund stands -- and records the
+  // failed attempt, rather than returning success with no audit row.
+  const before = { status: result.status };
+  try {
+    await recordAdminDecision({
+      action: "REFUND",
+      targetUid: String(jobId),
+      actor: context.auth?.uid,
+      reason: String(reason || "Admin refund"),
+      before,
+      after: { refundRef: result.refundRef, status: result.status, amount: Number(amount) },
+    });
+  } catch (error) {
+    await recordAuditReconciliation({
+      operation: "REFUND",
+      entityType: "refunds",
+      entityId: result.refundRef,
+      actor: context.auth?.uid,
+      targetUid: String(jobId),
+      before,
+      after: { refundRef: result.refundRef, status: result.status },
+      compensation: "not_required",
+      // The provider may already hold this refund request. Saying anything else here would be a
+      // comfortable lie in the one place an auditor looks first.
+      externalEffectPossible: true,
+      auditError: error,
+    });
+    throw new functions.https.HttpsError(
+      "internal",
+      "The refund was requested from the provider, but it could not be recorded. It stands -- verify " +
+        "it in the refunds queue before retrying, so the resident is not refunded twice.",
+      { code: "AUDIT_WRITE_FAILED", refundRef: result.refundRef }
+    );
+  }
+  return result;
 }));
 
 // =====================================================================================
@@ -8813,7 +8863,7 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
     /** The administrative operation that could not be audited. */
     operation: string;
     /** The kind of entity the decision changed, and its id. */
-    entityType: "worker_kyc" | "providers" | "disputes" | "guarantor_submissions";
+    entityType: "worker_kyc" | "providers" | "disputes" | "guarantor_submissions" | "refunds";
     entityId: string;
     /** What the audit record would have said. */
     actor: string | undefined;
