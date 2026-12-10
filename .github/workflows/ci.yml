@@ -120,7 +120,7 @@ jobs:
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 86" "/tmp/callables.log"
+          grep -qx "# pass 90" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)
@@ -475,6 +475,13 @@ jobs:
       # REM-086: a retention row naming a collection or timestamp field nothing writes. The sweep's query
       # then matches nothing for ever, which is indistinguishable at runtime from "nothing is old enough".
       - run: node scripts/check_retention_targets.mjs
+      # REM-087: a pure-core test that loads the backend entry point. Every test still passes; the
+      # coverage step alone goes red because one `lib/index.js` import drags its whole graph into the
+      # 90% denominator. That happened at PR #175 (97.47% -> 60.43%) and again at REM-086 (66.67%),
+      # so the rule in this file's own comment is checked rather than trusted. The `--selftest` line
+      # is not decoration: without it a scan that found NO files would pass.
+      - run: node scripts/check_pure_suite_isolation.mjs --selftest
+      - run: node scripts/check_pure_suite_isolation.mjs
       - run: node scripts/check_no_pii_logs.mjs --selftest
       - run: node scripts/check_no_pii_logs.mjs
       - run: node scripts/check_backup_policy.mjs

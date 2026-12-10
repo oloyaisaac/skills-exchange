@@ -9349,6 +9349,48 @@
       "review_report": "docs/privacy/RETENTION.md",
       "notes": "The defect is a documentation claim contradicting the code, and the fix is a test that binds the sentence to the behaviour -- otherwise the paragraph drifts again the next time the sweep changes.",
       "verification_note": "evidence: the claim was checked against index.ts: the purge loop awaits recordRetentionDeletion() before ref.delete(), and the anonymise loop calls only ref.set(anonymisePatch(...), {merge:true}) with no ledger write. retention.test.mjs now asserts redactedAt is a number and that retention_deletions has 0 rows after an anonymisation. Probe: inserting a recordRetentionDeletion call into the anonymise loop makes the test report 'expected: 0, actual: 1' and exit 1; restoring src/index.ts from backup and rebuilding returns 1468/1468 green."
+    },
+    {
+      "id": "REM-088",
+      "phase": 19,
+      "title": "A retention test in the pure suite turned the coverage gate red",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-086"
+      ],
+      "description": "REM-086 added four sweep tests to functions/test/retention.test.mjs. They call lib.applyRetentionPolicy, so they import lib/index.js through loadBackendWithFakeFirestore(). test/*.test.mjs is the pure-core suite, and npm run test:coverage measures it with --test-coverage-include='lib/**/*.js' against a 90% line floor -- so one entry-point import drags the entire backend import graph into the denominator at whatever coverage those tests happen to give it. All 1468 tests passed and the coverage step alone failed at 66.67% lines. ci.yml documents this exact incident from PR #175 (97.47% -> 60.43%) at R15c-5; the rule survived three commits before a plausible edit undid it.",
+      "goal": "Callable-driven tests live in the callables suite, the coverage floor measures only pure modules, and a guard fails when a pure-core file loads the entry point",
+      "scope": {
+        "include": [
+          "functions/test/retention.test.mjs",
+          "functions/test/callables/retentionSweep.test.mjs",
+          "scripts/check_pure_suite_isolation.mjs",
+          ".github/workflows/ci.yml",
+          "docs/qa/TEST_STRATEGY.md"
+        ],
+        "exclude": [
+          "Lowering the coverage floor",
+          "Excluding lib/index.js from the denominator"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/test/callables/retentionSweep.test.mjs",
+        "scripts/check_pure_suite_isolation.mjs"
+      ],
+      "acceptance_criteria": [
+        "The four callable-driven retention sweep tests live under test/callables/",
+        "npm run test:coverage passes against the 90/80/90 floors",
+        "The total suite count stays 1468 and the callables pin is correct",
+        "A guard fails when a pure-core test imports lib/index.js or calls loadBackendWithFakeFirestore()"
+      ],
+      "verification": "Local npm run test:coverage (exit code, not a pipe); guard selftest plus a probe restoring the import; full npm test",
+      "evidence_required": "test:coverage exit 0 with 97.71% lines after the move, and exit 1 with 66.67% before it",
+      "source_finding": "CI failure on 48545161190, Backend build and tests",
+      "reviewer": "R15c",
+      "review_report": "docs/qa/TEST_STRATEGY.md",
+      "notes": "The failure was invisible locally because three earlier runs of `npm run test:coverage ... | tail` reported the exit code of `tail`. The gate was red the whole time.",
+      "verification_note": "evidence: before the move, npm run test:coverage >file; echo $? -> 1 with '# Error: 66.67% line coverage does not meet threshold of 90%'. After moving four tests to test/callables/retentionSweep.test.mjs: exit 0, 97.71% lines / 90.53% branches / 97.62% functions, 1378 pure-core pass. npm test 1468/1468; test:callables 90/90. Guard check_pure_suite_isolation.mjs: clean run passes 86 files, appending a loadBackendWithFakeFirestore call to test/retention.test.mjs exits 1 naming the file, restoring exits 0. check_guard_wiring 112."
     }
   ],
   "current_story": "MSG-001",
