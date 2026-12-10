@@ -17,7 +17,7 @@ no story at all.
 | **GAP-001** | Deploy rules, indexes, functions | **NOT IMPLEMENTED — never deployed** | Any real deployment | Firebase service-account secret in repo secrets; run `deploy.yml` | owner provides credential | **P0** |
 | **GAP-002** | Worker submits identity verification | **BROKEN** — `uploadKycDocument` never called | Call site + screen | Compose KYC form → `uploadKycDocument` → create `worker_kyc` doc with `kycStatus` | rules allow it already | **P0** |
 | **GAP-003** | Admin KYC approval writes a real document | **BROKEN** — `.update()` on a non-existent doc | Document must exist (GAP-002) | Verify field spelling; make approval idempotent | GAP-002 | **P0** |
-| **GAP-004** | Audit every money-moving admin call | **BROKEN** — `refundEscrow` unaudited | 5 callables lack audit | Call `recordAdminDecision` in each; make audit failure fail the operation | none | **P0** |
+| **GAP-004** | Audit every money-moving admin call | **BROKEN** — `refundEscrow` unaudited | 4 callables lack audit (`reviewGuarantorSubmission` closed 2026-11-24, REM-077) | Call `recordAdminDecision` in each; make audit failure fail the operation | none | **P0** |
 | **GAP-005** | Admin audit guard sees every gate form | **BROKEN** — checks 7 of 15 | Detection of `hasAdminClaim`/`authorizeAdmin` | Extend `check_admin_audit_written.mjs`; add negative tests | none | **P0** |
 | **GAP-006** | Role-based admin authorization | **BUILT BUT NOT INTEGRATED** | Wiring `adminRoles` | Replace claim boolean with `authorize(actor, capability)`; provision roles | GAP-005 | **P1** |
 | **INT-001** | Job status bridge (REQUESTED↔POSTED) | **NOT IMPLEMENTED** | No mapping | Choose: emit `POSTED` or accept `REQUESTED` in runner; test both | none | **P0** |
@@ -108,8 +108,8 @@ GAP-011 (receipts) → GAP-001 (deployment).
 # 3. ROADMAP
 
 ### Phase 0 — Make the system real (no new features)
-- **Build:** deploy rules/indexes/functions; extend the audit guard; add audit to the 5 callables;
-  make audit failure fail the operation.
+- **Build:** deploy rules/indexes/functions; extend the audit guard; add audit to the 4 remaining callables
+  (`reviewGuarantorSubmission` done, REM-077); make audit failure fail the operation.
 - **Why:** until rules are deployed, nothing else can be tested, and money can move unaudited.
 - **Test:** one deploy run where the Deploy step actually executes; emulator suites on deployed rules.
 - **Evidence:** a deploy run whose `Deploy` step is `success`, not `skipped`.

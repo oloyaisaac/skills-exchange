@@ -349,11 +349,19 @@ data class JobPostEntity(
 )
 
 /**
- * AUDIT-A-SOS: Authoritative local record of an emergency SOS incident raised on a job.
+ * AUDIT-A-SOS: local record of an emergency SOS incident raised on a job.
  *
- * Room is the source of truth for the incident lifecycle; Firestore (`sosIncidents`) is a
- * best-effort mirror consumed by the admin-gated `getSosQueue` callable. Status is one of
- * ACTIVE / ACKNOWLEDGED / CLEARED only.
+ * The SERVER owns the lifecycle: `acknowledgeSos` and `resolveSosIncident` check the caller's admin
+ * claim, decide the transition and append the `admin_audit` line, and this row is written after one of
+ * them accepts. Firestore (`sosIncidents`) is a best-effort mirror of both, consumed by the
+ * admin-gated `getSosQueue` callable and by `getSafetyMetrics`.
+ *
+ * This used to say Room was the source of truth for the lifecycle. It was not a design choice that
+ * got written down, it was what the code did: the desk wrote this table and never called the server,
+ * so an incident acknowledged here stayed ACTIVE on the server and no audit line existed. A comment
+ * cannot make Room authoritative over a decision it never asked the server to make.
+ *
+ * Status is one of ACTIVE / ACKNOWLEDGED / CLEARED only.
  */
 @Entity(
     tableName = "sos_incidents",

@@ -78,7 +78,14 @@ if (!/isTokenRevoked\s*\(/.test(module_)) {
 
 // 2. Each listed endpoint must call the helper inside its own body.
 for (const fn of MUST_ENFORCE) {
-  const decl = new RegExp(`export const ${fn}\\s*=[\\s\\S]*?https\\.onCall\\(async[^)]*\\)\\s*=>\\s*\\{`);
+  // Two handler shapes are legitimate: a bare `https.onCall(async (data, context) => {`, and the same
+  // wrapped in the REM-017 rate limiter, `https.onCall(rateLimited("name", async (data, context) => {`.
+  // The second was added after this guard refused the wrapped money callables -- correctly, since it could
+  // no longer find their bodies, and a guard that cannot find a body must not pass vacuously. Teaching it
+  // the shape keeps the check pointed at the same code: both alternatives end at the handler's opening brace.
+  const decl = new RegExp(
+    `export const ${fn}\\s*=[\\s\\S]*?https\\.onCall\\(\\s*(?:rateLimited\\(\\s*"[^"]+"\\s*,\\s*)?async[^)]*\\)\\s*=>\\s*\\{`
+  );
   const found = decl.exec(index);
   if (!found) {
     errors.push(`${INDEX}: could not locate the callable \`${fn}\` -- the guard would pass vacuously`);

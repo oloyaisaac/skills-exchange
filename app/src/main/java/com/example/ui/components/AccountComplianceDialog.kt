@@ -410,6 +410,15 @@ fun PrivacyAndTermsSheet(
                 body = R.string.legal_body_your_rights
             )
 
+            // LEGAL-001 (PRD 13.11): the liability disclaimer sits before the consent section, so the
+            // thing directly above the Accept button is still the consent being given. PRD 13.11 also
+            // says not to claim the disclaimer eliminates responsibility, which is why the body ends by
+            // naming the unreviewed status rather than asserting a legal position as settled.
+            LegalSection(
+                title = R.string.legal_title_liability,
+                body = R.string.legal_body_liability
+            )
+
             LegalSection(
                 title = R.string.legal_title_consent_here,
                 body = R.string.legal_body_consent_here,
@@ -1061,6 +1070,30 @@ fun WorkerTrainingScreen(
             color = SignalBlue,
             letterSpacing = 0.5.sp
         )
+
+        // REG-001 (PRD 13.2): the applicant is told the UGX 20,000 registration fee here, before any of
+        // the training below, because it is money they have to prepare. This is the whole requirement --
+        // TASKS.md recorded it as COMPLETED with "documentation-only; no code changed", which meant the
+        // fee existed in the PRD and nowhere a worker would ever see it. No payment is collected and no
+        // breakdown is stated: the PRD leaves both open, and the body text says so rather than implying
+        // the fee is already handled.
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.worker_registration_fee_title),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = stringResource(R.string.worker_registration_fee_body),
+                    fontSize = 12.sp
+                )
+            }
+        }
 
         Surface(
             shape = RoundedCornerShape(8.dp),

@@ -109,6 +109,13 @@
     <string name="legal_title_consent_here">5. Consent You Are Giving Here</string>
     <string name="legal_body_consent_here">Accepting below records your agreement to the Terms, this Privacy Policy and the processing described above, on our servers, against policy version %1$s, with the time you accepted. A copy stays readable to you. You can withdraw it at any time; the record of what you agreed, and when you withdrew, is kept so the agreement stays demonstrable.</string>
 
+    <!-- LEGAL-001 (PRD 13.11): the liability disclaimer. PRD 13.11 requires it in Terms, onboarding
+         and job flows "where appropriate", and forbids inventing legal guarantees, so this states the
+         position as a plain description, not a guarantee, and ends by pointing at the lawyer review that
+         has not happened. It is the sixth section rather than a rewritten fifth because the consent
+         section must remain the thing immediately above the Accept button. -->
+    <string name="legal_title_liability">6. Our Role and Limits</string>
+    <string name="legal_body_liability">Skills Exchange connects people who need work done with people who do it. We do not perform the work, direct how it is done, or supervise it. To the extent the law allows, we are not responsible for the quality of work performed, or for loss or damage caused by a worker or a client. Nothing here removes rights you have under Ugandan law, and this wording has not yet been reviewed by a lawyer.</string>
     <!-- R12-P2-01: the navigation drawer's 31 labels. Every one is a menu item a user reads to decide
          whether to tap, including the ones that gate verification and account deletion, so they are the
          wrong place to leave English-only. audit/REVIEWER_30.md §5d/§5e. -->
@@ -230,6 +237,15 @@
          "did it?". %1$s is the server's own sentence, which is the only text allowed to claim an
          outcome; the app never decides whether a refund succeeded. -->
     <string name="cancel_job_refund_status">Refund: %1$s</string>
+
+    <!-- REG-001 (PRD 13.2): a first-time worker registration costs UGX 20,000, and the registration
+         UI must say so plainly so the applicant can prepare it. TASKS.md marked this COMPLETED while
+         noting "documentation-only; no code changed". The requirement was recorded and the screen
+         never carried it, so nobody was actually told. No breakdown is invented and no payment is
+         taken here: the PRD's two open questions (what the fee covers, which mechanism collects it)
+         are still open, so this text promises neither. -->
+    <string name="worker_registration_fee_title">Registration fee</string>
+    <string name="worker_registration_fee_body">First-time worker registration costs UGX 20,000. Prepare this amount before you register; it is not charged in this app yet.</string>
     <!-- REG-002: the identity-document submission control. Before this existed the app never wrote
          `worker_kyc`, so no worker could file KYC and the review queue could never contain one. -->
     <string name="kyc_submit_documents">Submit ID documents for review</string>

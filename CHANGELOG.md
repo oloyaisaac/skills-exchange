@@ -1,3 +1,56 @@
+## 2026-11-24 — ninth pass: the SOS desk could acknowledge an emergency and never close it
+
+Found while auditing the four callables no test file referenced. `acknowledgeSos` and
+`resolveSosIncident` both required the incident to be `ACTIVE`, so the FIRST of the two actions moved
+the row to `ACKNOWLEDGED` and every later transition was refused — there was no way, on the server or in
+the client, to close an acknowledged emergency. The desk queue made it worse rather than recovering it:
+`SELECT * FROM sos_incidents WHERE status = 'ACTIVE'`, so acknowledging an incident removed it from the
+only screen that could resolve it. The `AdminSosDeskSheet` row already carried an `acknowledged` style
+branch, which is what made the omission hard to see — the code for the second state was all there, and
+nothing could reach it.
+
+### A second defect in the same 30 lines
+
+```kotlin
+// resolve
+updateSosIncidentStatus(incidentId, STATUS_CLEARED, 0L, System.currentTimeMillis(), actorUid)
+//                                                      ^^ acknowledgedAt, zeroed
+// acknowledge
+updateSosIncidentStatus(incidentId, STATUS_ACKNOWLEDGED, System.currentTimeMillis(), 0L, actorUid)
+//                                                                                  ^^ clearedBy
+```
+
+Resolving erased the acknowledgement timestamp — the one timestamp the acknowledge produces — and
+acknowledging wrote its actor into `clearedBy`, the column for the *other* action, so a merely reviewed
+incident read as cleared by the reviewer.
+
+### And the reason none of it reached the server
+
+The sheet's doc comment said acknowledging and resolving "both leave through `acknowledgeSos` /
+`resolveSosIncident`, which call `checkAdminCaller`". The callables did. The app called neither: both
+ViewModel actions went to `SkillsExchangeRepository`, which wrote the Room row and returned. No
+`getHttpsCallable`, no `admin_audit` line, and the server's copy of the incident stayed `ACTIVE` forever
+— so `getSosQueue` still served the page the operator had handled, and `getSafetyMetrics` counted a
+resolved emergency as open. The prose described the design; the code did something else.
+
+### What changed
+
+| Layer | Change |
+|---|---|
+| `sosAbuse.ts` | `ACKNOWLEDGED → CLEARED` accepted and audited with `previousStatus: ACKNOWLEDGED`; second acknowledge gets its own `already_acknowledged` reason; new `refusalForSosTransition` decides the error code once |
+| `Daos.kt` | desk queue keeps `ACTIVE` and `ACKNOWLEDGED`, drops `CLEARED` |
+| repository | resolve accepts either source state and carries `acknowledgedAt` over; acknowledge stops writing `clearedBy`; new `mirrorSosIncidentState` |
+| `FirebaseService` | `acknowledgeSosIncident` / `resolveSosIncident` callables, typed in `CallableContracts` |
+| ViewModel | server first, Room only after it accepts, then mirror |
+
+The old nested ternary at each call site ended in `permission-denied`, so every reason other than
+`not_active`/`not_found` told a verified admin "Admin access required" — about the one thing they
+demonstrably have. The new `already_acknowledged` would have been reported as a permissions problem and
+sent the operator to audit the wrong thing.
+
+**Not run:** the Kotlin. There is no JDK here, so the two Robolectric tests are written and reviewed but
+were not executed; CI compiles and runs them. The two new emulator handler tests run in CI.
+
 ## 2026-11-24 — eighth pass: four of the four "blocked" rows now have code
 
 The six rows had been sitting as "needs a device", "needs a key", "needs a deploy target". Re-read, four

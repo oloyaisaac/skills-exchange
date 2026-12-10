@@ -134,6 +134,35 @@ test("the deletion callable refuses a stale session and keeps auth as the last s
   );
 });
 
+test("every users/{uid} subcollection that holds personal data is purged on deletion", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const source = readFileSync(join(here, "..", "lib", "index.js"), "utf8");
+
+  // The set is DERIVED from the source, not restated here. The defect this catches is an omission, and a
+  // test that lists the expected names can be edited to match a wrong implementation -- which is how
+  // `consents` and `guarantor_consents` stayed unpurged while every test passed.
+  const declared = /USER_SUBCOLLECTIONS = \[([^\]]+)\]/.exec(source);
+  assert.ok(declared, "the deletion path must declare its users/{uid} subcollection list");
+  const purged = [...declared[1].matchAll(/"([\w_]+)"/g)].map((m) => m[1]);
+
+  // Every subcollection the codebase WRITES under users/{uid} must be in the purge list, or a deleted
+  // account leaves it behind. Found by scanning the source rather than by remembering.
+  const written = new Set(
+    [...source.matchAll(/collection\("users"\)\s*\.doc\([^)]*\)\s*\.collection\("([\w_]+)"\)/g)].map((m) => m[1])
+  );
+  const missed = [...written].filter((name) => !purged.includes(name));
+  assert.deepEqual(
+    missed,
+    [],
+    `these users/{uid} subcollections are written but never purged on account deletion: ${missed.join(", ")}`
+  );
+
+  // And the two that were actually missing are named, so a regression is not merely "still empty".
+  assert.ok(purged.includes("consents"), "consent receipts are personal data");
+  assert.ok(purged.includes("guarantor_consents"), "third-party consent receipts are worse to leave behind");
+  assert.ok(purged.includes("push_tokens"), "a deleted account's phone must stop receiving notifications");
+});
+
 test("sign-out clears the device push token before the session ends", () => {
   const here = dirname(fileURLToPath(import.meta.url));
   const source = readFileSync(join(here, "..", "lib", "index.js"), "utf8");

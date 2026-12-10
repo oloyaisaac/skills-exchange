@@ -1029,6 +1029,13 @@ service cloud.firestore {
     match /otp_ip_limits/{ipKey} {
       allow read, write: if false;
     }
+    // REM-017: the per-callable rate limiter's counters, one document per (callable, caller).
+    // Server-only for the same reason as the OTP limits above, and more so: a caller who can read this
+    // collection learns exactly how much budget they have left, and a caller who can write it can reset
+    // their own counter -- which is not a limit at all. Written by `enforceRate` under admin rights.
+    match /callable_rate_limits/{key} {
+      allow read, write: if false;
+    }
     match /opportunity_refs/{reference} {
       allow read, write: if false;
     }

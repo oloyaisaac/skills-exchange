@@ -292,7 +292,7 @@ lists; **nine gated callables are unclassified**:
 |---|---|---|
 | `refundEscrow` | **yes — moves money** | **no** |
 | `resolveReport` | yes — closes a safety report | **no** |
-| `reviewGuarantorSubmission` | yes — decides a guarantor | **no** |
+| `reviewGuarantorSubmission` | yes — decides a guarantor | **yes** *(REM-077, 2026-11-24)* |
 | `openReconciliationCase` | yes | **no** |
 | `recordReconciliationEvidenceFingerprint` | yes | **no** |
 | `getRefundStatus`, `getGuarantorSubmission`, `getReportsQueue`, `getSafetyMetrics` | read | n/a (would be legitimate if classified) |

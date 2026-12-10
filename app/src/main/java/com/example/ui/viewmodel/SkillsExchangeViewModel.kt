@@ -1766,6 +1766,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * REM-040: the UI-callable form. The operator needs to know whether the acknowledgement
      * actually landed — an emergency desk that shows a spinner and then silence is worse than one
      * that says the call failed, because the operator will believe the raiser was notified.
+     *
+     * The SERVER goes first, and the local row moves only if it accepted. The order is the whole fix:
+     * this used to write Room and stop there, so the operator was shown a success for a transition the
+     * server never heard about. If the server refuses -- no admin claim, another operator was first —
+     * the Room row must not claim otherwise. When the server accepts and the local write then fails,
+     * the incident has genuinely moved, so that is reported as success and the next queue load
+     * corrects the row.
      */
     fun acknowledgeSosIncident(incidentId: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
@@ -1775,15 +1782,31 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 onResult(false)
                 return@launch
             }
-            val ok = try {
-                repository.acknowledgeSos(incidentId, actorUid)
+            val (accepted, serverMessage) = try {
+                firebaseService.acknowledgeSosIncident(incidentId)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (t: Throwable) {
-                false
+                Pair(false, "")
             }
-            if (ok) loadAdminSosQueue() else _adminSosError.value = "Could not acknowledge incident (not found or already resolved)."
-            onResult(ok)
+            if (!accepted) {
+                _adminSosError.value = serverMessage.takeIf { it.isNotBlank() }
+                    ?: "Could not acknowledge incident (not found or already resolved)."
+                onResult(false)
+                return@launch
+            }
+            try {
+                repository.acknowledgeSos(incidentId, actorUid)
+                repository.mirrorSosIncidentState(incidentId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                // The server accepted and the emergency action took place; what is behind is this
+                // device's copy of it, which the queue reload below re-reads. Reporting failure here
+                // would tell the operator to try again an action the server has already applied.
+            }
+            loadAdminSosQueue()
+            onResult(true)
         }
     }
 
@@ -1804,15 +1827,29 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 onResult(false)
                 return@launch
             }
-            val ok = try {
-                repository.resolveSosIncident(incidentId, actorUid)
+            val (accepted, serverMessage) = try {
+                firebaseService.resolveSosIncident(incidentId)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (t: Throwable) {
-                false
+                Pair(false, "")
             }
-            if (ok) loadAdminSosQueue() else _adminSosError.value = "Could not resolve incident (not found or not authorized)."
-            onResult(ok)
+            if (!accepted) {
+                _adminSosError.value = serverMessage.takeIf { it.isNotBlank() }
+                    ?: "Could not resolve incident (not found or not authorized)."
+                onResult(false)
+                return@launch
+            }
+            try {
+                repository.resolveSosIncident(incidentId, actorUid)
+                repository.mirrorSosIncidentState(incidentId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                // As above: the server applied the transition, so this device's copy is the laggard.
+            }
+            loadAdminSosQueue()
+            onResult(true)
         }
     }
 

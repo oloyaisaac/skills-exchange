@@ -210,6 +210,7 @@ import {
 import type { WebhookRateRecord } from "./webhookAuth";
 import {
   buildConsentRecord,
+  consentSourceFor,
   buildDsarEnvelope,
   sanitiseGuarantorForExport,
   buildGuarantorConsentRecord,
@@ -234,6 +235,7 @@ import {
   evaluateSosRate,
   isDuplicateSos,
   planAdminSosTransition,
+  refusalForSosTransition,
 } from "./sosAbuse";
 import { hasAdminClaim, buildAdminAuditRecord, evaluateAdminAccess, type AdminAuditAction } from "./admin";
 import { isFreshAuth, buildRevocationRecord } from "./session";
@@ -295,6 +297,7 @@ import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
 import { decideRefund, buildRefundPayload } from "./refund";
 import { decideRefundStatus, applyRefundToEscrow } from "./refundStatus";
 import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable } from "./runtime";
+import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
 import { withAppCheck } from "./appCheck";
 import { withProviderRetry } from "./providerRetry";
 import {
@@ -330,6 +333,12 @@ import {
   type IncidentType,
 } from "./incidentReporting.js";
 import { buildEnforcement } from "./enforcement.js";
+import {
+  actorCan,
+  actorFromToken,
+  capabilitiesFor,
+  type AdminCapability,
+} from "./adminRoles.js";
 import {
   decideReviewReport as decideReport,
   fileReviewReport,
@@ -473,6 +482,57 @@ import {
 admin.initializeApp();
 const db = admin.firestore();
 
+/**
+ * REM-017: the general per-callable rate limiter, backed by Firestore.
+ *
+ * One document per (callable, caller) in `callable_rate_limits`, advanced with a transaction so two
+ * concurrent invocations cannot both read "one slot left". The collection is server-only: no rule in
+ * `firestore.rules` grants a client read or write, because a caller who can reset their own counter is
+ * not being limited.
+ *
+ * The decision logic lives in `rateLimit.ts` as a pure function, so the boundaries are unit-tested and
+ * this object only does I/O.
+ */
+const callableRateStore: RateStore = {
+  async read(key) {
+    const snap = await db.collection("callable_rate_limits").doc(key).get();
+    return snap.exists ? (snap.data() as RateRecord) : undefined;
+  },
+  async write(key, record) {
+    await db.collection("callable_rate_limits").doc(key).set(record, { merge: true });
+  },
+};
+
+/**
+ * Wrap a handler so it is rate limited, preserving the callable's error contract.
+ *
+ * The wrapper rethrows the original `HttpsError` untouched when the handler refuses, so existing
+ * messages and codes are unchanged; only the limiter's own `resource-exhausted` is new.
+ */
+function rateLimited<T>(
+  name: string,
+  handler: (data: any, context: functions.https.CallableContext) => Promise<T>
+) {
+  return async (data: any, context: functions.https.CallableContext): Promise<T> => {
+    try {
+      return await enforceRate(name, context.auth?.uid, callableRateStore, Date.now(), () =>
+        handler(data, context)
+      );
+    } catch (error) {
+      const coded = error as { code?: string; details?: unknown; message?: string };
+      if (coded instanceof functions.https.HttpsError) throw error;
+      if (coded.code === "resource-exhausted") {
+        throw new functions.https.HttpsError(
+          "resource-exhausted",
+          coded.message ?? "Too many requests. Please wait and try again.",
+          coded.details
+        );
+      }
+      throw error;
+    }
+  };
+}
+
 
 /**
  * ADMIN-005: lifetime of the short-lived download links handed to an administrator for
@@ -521,7 +581,8 @@ const STORAGE_BUCKET_NAME = process.env.GS_STORAGE_BUCKET || "";
  * `amountUgx`/`phoneNumber` are hints only — the trusted `jobs/{id}` document wins, and a
  * disagreeing client amount is rejected (amount_mismatch), never overridden.
  */
-export const createMoMoCollection = functions.runWith(providerCallable()).https.onCall(async (data, context) => {
+export const createMoMoCollection = functions.runWith(providerCallable()).https.onCall(
+  rateLimited("createMoMoCollection", async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError(
       "unauthenticated",
@@ -660,7 +721,7 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
     status: result.status,
     message: `Payment request sent. The payer must approve UGX on their handset; funds are NOT yet in escrow.`,
   };
-});
+}));
 
 // ============================================================================
 // PAY-002: trusted confirmation of a MoMo collection (sandbox only).
@@ -1504,7 +1565,8 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
   };
 });
 
-export const releaseEscrowToWorker = functions.runWith(providerCallable()).https.onCall(async (data, context) => {
+export const releaseEscrowToWorker = functions.runWith(providerCallable()).https.onCall(
+  rateLimited("releaseEscrowToWorker", async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError(
       "unauthenticated",
@@ -1523,7 +1585,7 @@ export const releaseEscrowToWorker = functions.runWith(providerCallable()).https
     );
   }
   return performEscrowRelease(jobId, workerId, context.auth.uid, provider, callerAuthTime(context));
-});
+}));
 
 // =====================================================================================
 // R08-P2-02: the wallet callables.
@@ -1690,7 +1752,8 @@ export const getWallet = functions.runWith(callable()).https.onCall(async (data,
  * `requestId` is the client's idempotency key: a retried request resolves to the same withdrawal
  * document and never reserves the amount twice.
  */
-export const requestWalletCashout = functions.runWith(providerCallable()).https.onCall(async (data, context) => {
+export const requestWalletCashout = functions.runWith(providerCallable()).https.onCall(
+  rateLimited("requestWalletCashout", async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Authentication required to withdraw.");
   }
@@ -1861,7 +1924,7 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
     balanceUgx: reservedBalance,
     message: `UGX ${amountUgx} is on its way to ${maskMsisdn(destination.msisdn)}.`,
   };
-});
+}));
 
 /**
  * Check a cashout cancellation request. Historical PROCESSING records may already have reached
@@ -2051,16 +2114,16 @@ async function performEscrowRefund(
 }
 
 /** Admin-only: request a full or partial refund of a settled escrow collection. */
-export const refundEscrow = functions.runWith(providerCallable()).https.onCall(async (data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError("unauthenticated", "Sign in to request a refund.");
-  }
-  if (!hasAdminClaim(context.auth.token)) {
-    throw new functions.https.HttpsError("permission-denied", "Only administrators can refund escrow.");
-  }
+export const refundEscrow = functions.runWith(providerCallable()).https.onCall(
+  rateLimited("refundEscrow", async (data, context) => {
+  // `payment.refund`, not merely "is an administrator": a support officer does not move money out of
+  // escrow, and a read-only auditor certainly does not. The unauth/unauthenticated distinction is
+  // preserved inside `requireCapability` via `authorizeAdmin`, which returns the same codes this
+  // handler used to raise by hand.
+  requireCapability(context, "payment.refund");
   const { jobId, amount, reason } = data || {};
-  return performEscrowRefund(jobId, Number(amount), String(reason || "Admin refund"), context.auth.uid);
-});
+  return performEscrowRefund(jobId, Number(amount), String(reason || "Admin refund"), context.auth!.uid);
+}));
 
 // =====================================================================================
 // R08-P2-07: refunds are polled, and a partial refund changes the escrow.
@@ -3369,6 +3432,43 @@ function isAdmin(context: functions.https.CallableContext): boolean {
 }
 
 /**
+ * PHASE: least privilege for administrative actions.
+ *
+ * `adminRoles.ts` held a complete role matrix and nothing called it, so every administrator could do
+ * everything: a support officer could release escrow, and a read-only auditor could refund. The reason it
+ * was unwired is stated at the sensitive-read recorder below -- there was no role on the callable path.
+ *
+ * This is that path. It is deliberately additive:
+ *
+ *   - A caller failing the admin claim is still refused exactly as before, with the same code, because
+ *     the ordinary admin check runs first.
+ *   - A caller whose token carries NO `adminRoles` keeps every capability, so nothing breaks on the day
+ *     this ships and no existing operator is demoted by a security change.
+ *   - A caller whose token DOES carry roles is held to them, immediately and without a deploy.
+ *
+ * The refusal names the capability rather than saying "permission-denied", because an operator needs to
+ * know which grant is missing, and a vague refusal gets escalated as a bug.
+ */
+function requireCapability(
+  context: functions.https.CallableContext,
+  capability: AdminCapability
+): string {
+  const admin = authorizeAdmin(context);
+  // The uid comes from the authenticated context, not from the token object: a token that carries only
+  // the `admin` claim (which is what the emulator fixture and some local paths hand over) would otherwise
+  // resolve to null and refuse a legitimate administrator.
+  if (!actorCan(context.auth?.token, capability, admin)) {
+    const actor = actorFromToken(context.auth?.token, admin);
+    const held = actor ? [...capabilitiesFor(actor.roles)].sort().join(", ") : "none";
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      `This action needs the "${capability}" capability. You hold: ${held}.`
+    );
+  }
+  return admin;
+}
+
+/**
  * ADMIN-005: authorize a callable as an administrator and return that administrator's
  * uid, which is what a review gets attributed to. Unauthenticated callers are rejected as
  * such; an authenticated caller without the claim gets `permission-denied`.
@@ -4172,9 +4272,109 @@ export const reviewGuarantorSubmission = functions.runWith(callable()).https.onC
     );
   }
 
-  // 1. The decision: status + feedback + NIN result + who reviewed + when.
+  // GAP-004 CLOSED: this decision is attributed, and cannot silently stand unattributed.
+  //
+  // It approved or rejected a worker's guarantors, wrote NIN fingerprints and notified the worker -- and
+  // recorded nothing in `admin_audit`. `scripts/check_admin_audit_written.mjs` carried it in
+  // `KNOWN_UNAUDITED`, whose own comment says "adding a name here is a statement that the gap exists, not
+  // that it is acceptable". The vocabulary was already there: `KYC_APPROVE` / `KYC_REJECT` /
+  // `KYC_RESUBMIT` are `AdminAuditAction` members, used by `reviewWorkerApplication` and by nothing here.
+  //
+  // Ordered like `reviewWorkerApplication`, which is the pattern this repository already trusts:
+  //
+  //   1. write the decision CONDITIONALLY on the version that was read, so a competing reviewer's
+  //      decision is never overwritten;
+  //   2. then record the audit row;
+  //   3. and if the audit write fails, put the decision back -- a guarantor review that cannot be
+  //      attributed must not stand, because it is what unlocks a worker's bidding.
+  //
+  // Auditing FIRST would be simpler and is what the guard rejects: a trail that claims a decision taken
+  // after a later write failed is a record of something that never happened.
+  const priorData = (submissionDoc.data() as Record<string, unknown>) ?? {};
+  const previousStatus = String(priorData.status ?? "NOT_STARTED");
+  // Every field the forward write touches, captured as it was, so compensation can restore it exactly.
+  // A field that was ABSENT is restored as absent rather than as an empty value.
+  const priorSubmission = {
+    reviewFeedback: priorData.reviewFeedback !== undefined ? priorData.reviewFeedback : admin.firestore.FieldValue.delete(),
+    reviewedAt: priorData.reviewedAt !== undefined ? priorData.reviewedAt : admin.firestore.FieldValue.delete(),
+    reviewedBy: priorData.reviewedBy !== undefined ? priorData.reviewedBy : admin.firestore.FieldValue.delete(),
+    ninVerificationStatus:
+      priorData.ninVerificationStatus !== undefined
+        ? priorData.ninVerificationStatus
+        : admin.firestore.FieldValue.delete(),
+  };
   const serverNow = admin.firestore.FieldValue.serverTimestamp();
-  await submissionRef.update(buildGuarantorReviewFields(command, serverNow));
+
+  // 1. The decision: status + feedback + NIN result + who reviewed + when.
+  const decision = await writeIfUnchanged(
+    submissionRef,
+    submissionDoc.updateTime,
+    buildGuarantorReviewFields(command, serverNow)
+  );
+  if (decision.outcome === "conflict") throw concurrentChangeError();
+
+  // 2. Attribute it. If this throws, the decision is rolled back below.
+  try {
+    await recordAdminDecision({
+      action:
+        command.status === "APPROVED" ? "KYC_APPROVE" : command.status === "REJECTED" ? "KYC_REJECT" : "KYC_RESUBMIT",
+      targetUid: command.workerId,
+      actor: adminUid,
+      reason: command.feedback,
+      before: { status: previousStatus },
+      after: { status: command.status, ninVerificationStatus: command.ninStatus, scope: "guarantors" },
+    });
+  } catch (error) {
+    // 3. Restore only while the document still holds the value THIS call wrote, so a newer review by
+    //    another operator is not ours to overwrite. The outcome is reported rather than assumed: a
+    //    compensation that lost a race leaves the decision in place, and the operator has to know that
+    //    rather than be told nothing happened.
+    // The forward write also set the review metadata, so every field it touched is put back -- restoring
+    // only `status` would leave a document holding the status of one decision and the reviewer of
+    // another. A field the forward write created is DELETED rather than set to null.
+    const outcome: CompensationOutcome = await restoreIfUnchanged(
+      submissionRef,
+      "status",
+      decision.version,
+      {
+        status: previousStatus,
+        reviewFeedback: priorSubmission.reviewFeedback,
+        reviewedAt: priorSubmission.reviewedAt,
+        reviewedBy: priorSubmission.reviewedBy,
+        ninVerificationStatus: priorSubmission.ninVerificationStatus,
+      },
+      decision.created
+    );
+    // The failed attempt is itself recorded, exactly as `reviewWorkerApplication` does: an audit that
+    // could not be written is the most interesting event in the trail, not the least.
+    await recordAuditReconciliation({
+      operation: "GUARANTOR_REVIEW",
+      entityType: "guarantor_submissions",
+      entityId: command.workerId,
+      actor: adminUid,
+      targetUid: command.workerId,
+      before: { status: previousStatus },
+      after: { status: command.status },
+      compensation: compensationStatusOf(outcome),
+      externalEffectPossible: false,
+      auditError: error,
+    });
+    throw new functions.https.HttpsError(
+      "internal",
+      outcome === "succeeded"
+        ? "The guarantor decision could not be recorded, so it was not applied. Try again."
+        : "The guarantor decision could not be recorded, and it could not be rolled back either. An " +
+          "operator must review this submission.",
+      { code: "AUDIT_WRITE_FAILED" }
+    );
+  }
+
+  // NOTE, stated rather than implied: steps 2-4 below (guarantor NIN fields, the `worker_kyc` mirror and
+  // the notification) are not part of the compensation above -- they run after the audit row exists, so a
+  // failure there cannot leave an unattributed decision, but it can leave a decision that is attributed
+  // and only partly applied. That is the recoverable direction: the trail names the operator and the
+  // decision, so a partial application is diagnosable. The reverse -- a fully applied decision with no
+  // record -- is the one that was worth closing.
 
   // 2. The per-guarantor NIN outcome (`ninVerificationStatus` / `verifiedAt` /
   //    `verifiedBy` are exactly the admin-reserved keys in firestore.rules), again only
@@ -4629,13 +4829,11 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
   };
 });
 
-export const resolveDispute = functions.runWith(callable()).https.onCall(async (data, context) => {
-  if (!isAdmin(context)) {
-    throw new functions.https.HttpsError(
-      "permission-denied",
-      "Admin access required to resolve disputes."
-    );
-  }
+export const resolveDispute = functions.runWith(callable()).https.onCall(
+  rateLimited("resolveDispute", async (data, context) => {
+  // `dispute.decide`, not merely "is an administrator". A support officer can read a dispute without
+  // deciding it, and deciding one already moves escrow when the resolution is a refund.
+  requireCapability(context, "dispute.decide");
 
   const { disputeId, resolution, resolutionType, resolutionAmount, adminNotes } = data;
   if (!disputeId || !resolution) {
@@ -4903,7 +5101,7 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(async (
     resolutionType: resolutionType || "",
     resolutionAmount: resolutionAmount || 0
   };
-});
+}));
 
 /**
  * DISP-003: Get Disputes Queue
@@ -5965,6 +6163,26 @@ export const decideReviewReport = functions.runWith(callable()).https.onCall(asy
 });
 
 /** R10-P2-07: the trust & safety numbers, computed from the records rather than asserted. */
+/**
+ * A stored timestamp as milliseconds, whichever shape it was written in.
+ *
+ * `Number(value)` is not that. For a Firestore `Timestamp`, `Number()` returns the SECONDS field plus
+ * the nanoseconds as a fraction of a SECOND (63932492022.14 for a millisecond value of 1796895222140),
+ * so every comparison against a millisecond clock is silently meaningless. `getSafetyMetrics` read
+ * `acknowledgedAt` that way while `acknowledgeSos` wrote `new Date()`, which Firestore stores as a
+ * Timestamp -- so `sosUnacknowledged` could not be moved by acknowledging an incident, and the metric
+ * that exists to show whether the desk is keeping up would have shown an unhandled emergency forever.
+ *
+ * Legacy rows carry plain numbers (`raisedAt` is written with `Date.now()`), so both are accepted.
+ */
+function millisOf(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (value && typeof (value as { toMillis?: unknown }).toMillis === "function") {
+    return (value as { toMillis: () => number }).toMillis();
+  }
+  return 0;
+}
+
 export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async (data, context) => {
   authorizeAdmin(context);
   const requestedDays = Number(data?.windowDays);
@@ -6009,8 +6227,8 @@ export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async
     incidents: incidents.docs.map((doc) => ({
       id: doc.id,
       status: String(doc.get("status") || ""),
-      raisedAt: Number(doc.get("raisedAt") || 0),
-      acknowledgedAt: Number(doc.get("acknowledgedAt") || 0) || undefined,
+      raisedAt: millisOf(doc.get("raisedAt")),
+      acknowledgedAt: millisOf(doc.get("acknowledgedAt")) || undefined,
       dispatchStatus: String((doc.get("dispatch") || {}).status || ""),
     })),
     reports: [
@@ -6120,8 +6338,11 @@ async function writeSosAudit(input: {
   }
 }
 
-/** AUDIT-A-SOS: acknowledge an ACTIVE incident as reviewed. Admin-only — caller must hold the
- * verified `admin` claim from a verified ID token (never a client-supplied role). */
+/** AUDIT-A-SOS: acknowledge an ACTIVE incident as reviewed. Admin-only -- caller must hold the
+ * verified `admin` claim from a verified ID token (never a client-supplied role).
+ *
+ * ACK is the review step, not a closing one: `resolveSosIncident` accepts an incident that is ACTIVE
+ * or already ACKNOWLEDGED, so the two operator actions form a sequence rather than competing. */
 export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (data, context) => {
   const caller = checkAdminCaller(context);
   if (!caller.ok) {
@@ -6146,14 +6367,8 @@ export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (
     actorUid: caller.value,
   });
   if (!plan.ok) {
-    throw new functions.https.HttpsError(
-      plan.reason === "not_active" ? "failed-precondition" : plan.reason === "not_found" ? "not-found" : "permission-denied",
-      plan.reason === "not_active"
-        ? "Only ACTIVE incidents can be acknowledged."
-        : plan.reason === "not_found"
-          ? "SOS incident not found."
-          : "The acknowledging administrator could not be identified."
-    );
+    const refusal = refusalForSosTransition(plan.reason, "SOS_ACKNOWLEDGED");
+    throw new functions.https.HttpsError(refusal.code, refusal.message);
   }
 
   await writeSosAudit({
@@ -6166,15 +6381,18 @@ export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (
 
   await db.collection("sosIncidents").doc(sosIncidentId).update({
     status: plan.newStatus,
-    acknowledgedAt: new Date(),
+    // Milliseconds, matching `raisedAt`, so every reader compares like with like. `millisOf` accepts
+    // Timestamps too, for rows written before this. `sosIncidents` is created by the client and read by
+    // the app's mirror, both of which use numbers.
+    acknowledgedAt: Date.now(),
     acknowledgedBy: caller.value,
   });
 
   return { success: true, sosIncidentId };
 });
 
-/** AUDIT-A-SOS: resolve an ACTIVE incident as complete. Admin-only — caller must hold the
- * verified `admin` claim from a verified ID token (never a client-supplied role). */
+/** AUDIT-A-SOS: resolve an incident as complete, from ACTIVE or ACKNOWLEDGED. Admin-only -- caller
+ * must hold the verified `admin` claim from a verified ID token (never a client-supplied role). */
 export const resolveSosIncident = functions.runWith(callable()).https.onCall(async (data, context) => {
   const caller = checkAdminCaller(context);
   if (!caller.ok) {
@@ -6197,14 +6415,8 @@ export const resolveSosIncident = functions.runWith(callable()).https.onCall(asy
     actorUid: caller.value,
   });
   if (!plan.ok) {
-    throw new functions.https.HttpsError(
-      plan.reason === "not_active" ? "failed-precondition" : plan.reason === "not_found" ? "not-found" : "permission-denied",
-      plan.reason === "not_active"
-        ? "Only ACTIVE incidents can be resolved."
-        : plan.reason === "not_found"
-          ? "SOS incident not found."
-          : "The resolving administrator could not be identified."
-    );
+    const refusal = refusalForSosTransition(plan.reason, "SOS_CLEARED");
+    throw new functions.https.HttpsError(refusal.code, refusal.message);
   }
 
   await writeSosAudit({
@@ -6217,7 +6429,7 @@ export const resolveSosIncident = functions.runWith(callable()).https.onCall(asy
 
   await db.collection("sosIncidents").doc(sosIncidentId).update({
     status: plan.newStatus,
-    clearedAt: new Date(),
+    clearedAt: Date.now(),
     clearedBy: caller.value,
   });
 
@@ -6964,12 +7176,21 @@ export const registerPushToken = functions.runWith(callable()).https.onCall(asyn
     throw new functions.https.HttpsError("invalid-argument", "A valid device token is required.");
   }
   const now = Date.now();
-  await db
+  const ref = db
     .collection("users")
     .doc(context.auth.uid)
     .collection("push_tokens")
-    .doc(encodeURIComponent(token))
-    .set({ token, platform, updatedAt: now, createdAt: now }, { merge: true });
+    .doc(encodeURIComponent(token));
+  // `createdAt` is the FIRST registration and `updatedAt` the last one. This wrote both on every call,
+  // so a device that re-registers (which FCM does routinely -- on rotation, on reinstall, on token
+  // refresh) had its registration date reset each time, and "how long has this token been on this
+  // account" became "when did the app last start". A merge write cannot express "only if absent", so
+  // the existing value is read first. A token is per-device and small, so this is one document read.
+  const existing = await ref.get();
+  const createdAt = existing.exists && typeof existing.get("createdAt") === "number"
+    ? (existing.get("createdAt") as number)
+    : now;
+  await ref.set({ token, platform, updatedAt: now, createdAt }, { merge: true });
   return { success: true };
 });
 
@@ -8254,18 +8475,34 @@ export const recordConsent = functions.runWith(callable()).https.onCall(async (d
   }
   let record;
   try {
-    record = buildConsentRecord({ version: data?.version, grants: data?.grants }, Date.now());
+    // The provenance is what the server can evidence, not a platform name. `context.app` is the App Check
+    // verdict; absent it, the record says "unverified_client" rather than asserting "android".
+    record = buildConsentRecord(
+      { version: data?.version, grants: data?.grants },
+      Date.now(),
+      consentSourceFor(context)
+    );
   } catch (error) {
     throw new functions.https.HttpsError("invalid-argument", (error as Error).message);
   }
 
   // Server-written: clients may read their consent history but never forge or delete it.
+  //
+  // MERGE, not replace, and the difference is a correctness bug rather than tidiness. `buildConsentRecord`
+  // has no `revokedAt` field, so `{ merge: false }` REPLACED the whole document: a person who withdrew
+  // consent and later accepted again silently erased the record of the withdrawal. The document then read
+  // as a clean acceptance that had never been revoked, which is precisely the history an audit exists to
+  // preserve -- and `withdrawConsent` writes `revokedAt` with `merge: true` for exactly this reason, so the
+  // two handlers disagreed about whether that field can survive.
+  //
+  // Re-acceptance still records a NEW acceptance time and the grants, so the present state is accurate;
+  // what it no longer does is destroy the past. A withdrawn-then-reaccepted grant is now legible as both.
   await db
     .collection("users")
     .doc(context.auth.uid)
     .collection("consents")
     .doc(record.version)
-    .set(record, { merge: false });
+    .set(record, { merge: true });
 
   return { version: record.version, acceptedAt: record.acceptedAt, currentVersion: CONSENT_VERSION };
 });
@@ -8286,7 +8523,10 @@ export const recordGuarantorConsent = functions.runWith(callable()).https.onCall
   try {
     record = buildGuarantorConsentRecord(
       { version: data?.version, guarantorCount: data?.guarantorCount, confirmed: data?.confirmed },
-      Date.now()
+      Date.now(),
+      // Same provenance rule as the worker's own receipt: the third party's consent claim is at least
+      // as sensitive, so it must not state a platform the server never verified either.
+      consentSourceFor(context)
     );
   } catch (error) {
     throw new functions.https.HttpsError("invalid-argument", (error as Error).message);
@@ -8573,7 +8813,7 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
     /** The administrative operation that could not be audited. */
     operation: string;
     /** The kind of entity the decision changed, and its id. */
-    entityType: "worker_kyc" | "providers" | "disputes";
+    entityType: "worker_kyc" | "providers" | "disputes" | "guarantor_submissions";
     entityId: string;
     /** What the audit record would have said. */
     actor: string | undefined;
@@ -9235,12 +9475,35 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
   for (const collection of SINGLE_DOC_COLLECTIONS) {
     await deleteRef(db.collection(collection).doc(uid));
   }
-  // `users/{uid}` sub-collections survive the parent delete; push tokens are personal data too.
-  try {
-    const tokens = await db.collection("users").doc(uid).collection("push_tokens").get();
-    for (const token of tokens.docs) await deleteRef(token.ref);
-  } catch {
-    firestorePending += 1;
+  // `users/{uid}` sub-collections survive the parent delete, and every one of them holds personal data.
+  //
+  // This list used to be `push_tokens` alone, written when someone noticed a phone would otherwise keep
+  // receiving a deleted account's notifications. Two more were sitting beside it with nothing deleting
+  // them:
+  //
+  //   * `consents` -- one document per accepted policy version, with an acceptance timestamp. This is a
+  //     record OF the departed person, which erasure covers.
+  //   * `guarantor_consents` -- a receipt asserting that named third parties were told and agreed, with
+  //     a guarantor COUNT. Worse to leave behind than the worker's own data, because it is evidence
+  //     about people who never had an account and cannot exercise a right against a file they cannot see.
+  //
+  // Why this is a list rather than another hand-written block: the omission is invisible. Nothing fails,
+  // the callable reports success, and the documents are simply still there -- so the next subcollection
+  // added under `users/{uid}` would be missed the same way. `users_subcollections_are_purged` in the
+  // account-deletion test now derives the set from the source rather than trusting this comment.
+  //
+  // `guarantors` (the third-party identity records) are purged by the Storage/`guarantor_submissions`
+  // paths above, not here.
+  const USER_SUBCOLLECTIONS = ["push_tokens", "consents", "guarantor_consents"] as const;
+  for (const subcollection of USER_SUBCOLLECTIONS) {
+    try {
+      const snapshot = await db.collection("users").doc(uid).collection(subcollection).get();
+      for (const doc of snapshot.docs) await deleteRef(doc.ref);
+    } catch {
+      // A subcollection that could not be read is reported, not silently skipped: "pending" is how the
+      // caller learns the erasure is incomplete instead of being told it succeeded.
+      firestorePending += 1;
+    }
   }
   for (const rule of QUERY_DELETIONS) {
     await deleteMatches(rule.collection, rule.field);

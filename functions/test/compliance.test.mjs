@@ -13,6 +13,9 @@ import {
   buildGuarantorConsentRecord,
   buildConsentWithdrawal,
   buildErasureNotice,
+  consentSourceFor,
+  CONSENT_SOURCE_APP_CHECK,
+  CONSENT_SOURCE_UNVERIFIED,
 } from "../lib/compliance.js";
 
 const NOW = 1_800_000_000_000;
@@ -77,7 +80,10 @@ test("guarantor consent: recorded with a dated version, a count and an explicit 
   assert.equal(record.guarantorCount, 2);
   assert.equal(record.confirmedByWorker, true);
   assert.equal(record.separateGrant, true, "third-party consent is its own grant, not the worker's");
-  assert.equal(record.source, "android");
+  // This used to assert "android". The server never checked that -- it was true only because the Android
+  // app is the one client, which is true-by-accident rather than evidence. Without an App Check token the
+  // receipt now says so, and the caller passes the verdict through `consentSourceFor`.
+  assert.equal(record.source, "unverified_client");
 });
 
 test("guarantor consent fails closed without confirmation, a version or a sane count", () => {
@@ -184,4 +190,53 @@ test("the current version is still accepted", () => {
     buildGuarantorConsentRecord({ version: CONSENT_VERSION, guarantorCount: 2, confirmed: true }, NOW).version,
     CONSENT_VERSION
   );
+});
+
+// ---------- provenance the server can evidence ----------
+//
+// Both consent receipts hardcoded `source: "android"`. The server never checked it; it was true only
+// because the Android app is the one client. That is true-by-accident, which is the wrong basis for a
+// field in a legal receipt -- the first web or iOS client would make every document state something
+// false about how the person agreed, and nothing would fail.
+
+test("an App Check verdict is recorded, and its absence is recorded as such", () => {
+  assert.equal(consentSourceFor({ app: { appId: "x" } }), CONSENT_SOURCE_APP_CHECK);
+  // Absent, null and an empty context are all "unverified" -- never "android", and never an error. A
+  // consent that could not be recorded because attestation was missing would be worse than an
+  // unattested one: it would lose the grant.
+  for (const context of [undefined, null, {}, { app: undefined }, { auth: { uid: "u" } }]) {
+    assert.equal(consentSourceFor(context), CONSENT_SOURCE_UNVERIFIED, JSON.stringify(context));
+  }
+});
+
+test("the receipt records the provenance it was given, and defaults to unverified", () => {
+  assert.equal(
+    buildConsentRecord({ version: CONSENT_VERSION, grants }, NOW).source,
+    CONSENT_SOURCE_UNVERIFIED
+  );
+  assert.equal(
+    buildConsentRecord({ version: CONSENT_VERSION, grants }, NOW, CONSENT_SOURCE_APP_CHECK).source,
+    CONSENT_SOURCE_APP_CHECK
+  );
+  assert.equal(
+    buildGuarantorConsentRecord(
+      { version: CONSENT_VERSION, guarantorCount: 1, confirmed: true },
+      NOW,
+      CONSENT_SOURCE_APP_CHECK
+    ).source,
+    CONSENT_SOURCE_APP_CHECK
+  );
+});
+
+test("no receipt asserts a platform name", () => {
+  // A regression guard on the value itself, not just the shape: these are the two documents an auditor
+  // reads, and neither may claim a device class the server did not verify.
+  const sources = [
+    buildConsentRecord({ version: CONSENT_VERSION, grants }, NOW).source,
+    buildGuarantorConsentRecord({ version: CONSENT_VERSION, guarantorCount: 1, confirmed: true }, NOW).source,
+  ];
+  for (const source of sources) {
+    assert.notEqual(source, "android");
+    assert.ok([CONSENT_SOURCE_APP_CHECK, CONSENT_SOURCE_UNVERIFIED].includes(source), source);
+  }
 });

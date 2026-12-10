@@ -263,7 +263,7 @@ custody. Not answerable from code.
 | Liability limitation / disclaimers | **DOCUMENTATION ONLY** | copy only |
 | Acceptance before collection | **IMPLEMENTED** | `recordConsent`; `index.ts:3215` rejects a superseded version |
 | Consent timestamp + version | **IMPLEMENTED AND ENFORCED** | `CONSENT_VERSION` compared server-side; `check_consent_version.mjs` |
-| Optional marketing consent | **IMPLEMENTED** | separate purpose; cannot block service |
+| Optional marketing consent | **NOT IMPLEMENTED** (corrected 2026-11-24) | This row said IMPLEMENTED with the evidence "separate purpose; cannot block service", which described `consentLedger.ts` -- a pure core that is UNWIRED. It was not what the app does: `buildConsentRecord` accepts `{version, grants}` with exactly three REQUIRED keys (terms, privacy, dataProcessing) and no optional purpose at all, `recordConsent` is the only consent writer, and `grep -rn marketing functions/src app/src/main` finds the word only in two comments about SMS. `ROPA.md` had it right ("None is collected, so none is listed"). Nothing is wrong with the product here -- not collecting marketing consent is the safe default -- but a compliance table may not claim a capability the code does not have, so the row now says so. `scripts/check_consent_claims.mjs` fails the build if it drifts back. |
 | Data access/export | **IMPLEMENTED** | `exportMyData` |
 | **Data correction** | **NOT IMPLEMENTED** | no callable to correct stored personal data |
 | Account deletion | **IMPLEMENTED** | `deleteMyAccount` + Storage purge |
@@ -318,12 +318,19 @@ the closing-brace-aware probe produces and the one I trust.)
 | **`refundEscrow`** | claim | **yes — moves money** | **no** |
 | `resolveDispute` | `isAdmin()` | yes | yes |
 | `resolveReport` | `authorizeAdmin` | yes | **no** |
-| `reviewGuarantorSubmission` | `authorizeAdmin` | yes | **no** |
+| `reviewGuarantorSubmission` | `authorizeAdmin` | yes | yes *(REM-077)* |
 | `reviewWorkerApplication` | `isAdmin()` | yes | yes |
 | `setWorkerActivationStatus` | `isAdmin()` | yes | yes |
 
-**Mutating and unaudited: 5** — `refundEscrow`, `resolveReport`, `reviewGuarantorSubmission`,
-`openReconciliationCase`, `recordReconciliationEvidenceFingerprint`.
+**Mutating and unaudited: 4** — `refundEscrow`, `resolveReport`, `openReconciliationCase`,
+`recordReconciliationEvidenceFingerprint`.
+
+`reviewGuarantorSubmission` was the fifth until 2026-11-24 (REM-077). It approved or rejected a worker's
+guarantors, wrote NIN fingerprints and notified the worker with no `admin_audit` row, while the audit
+vocabulary already contained `KYC_APPROVE`/`KYC_REJECT`/`KYC_RESUBMIT`. It now writes the decision
+conditionally on the version read, attributes it, and rolls it back (recording the failed attempt in
+`admin_audit_reconciliation`) if the audit cannot be written. The guard moved it from `KNOWN_UNAUDITED`
+to `MUST_AUDIT`, so `check_admin_audit_written.mjs` now enforces it.
 
 A sixth apparent hit — `getDisputesQueue` — was a **false positive in my own probe**: the match was
 `seen.add(doc.id)` on a JavaScript `Set`, not a Firestore write. I checked it rather than reporting it.
@@ -342,10 +349,10 @@ guarantor identity data, refund state and dispute evidence and leave **no read r
 its internal detection: it finds **7** callables, not 16.
 
 **The precise fact, replacing both earlier phrasings:** the guard checks **7 of 15** gated callables and
-is structurally blind to the other 8. Of the **5 mutating-but-unaudited** callables, **4** are among
+is structurally blind to the other 8. Of the **4 mutating-but-unaudited** callables, **4** are among
 those it cannot see (`openReconciliationCase`, `recordReconciliationEvidenceFingerprint`,
-`resolveReport`, `reviewGuarantorSubmission`, plus `refundEscrow`, which uses the raw `hasAdminClaim`
-form).
+`resolveReport`, `refundEscrow`, the last using the raw `hasAdminClaim` form). `reviewGuarantorSubmission`
+left this set on 2026-11-24 (REM-077) and is now one of the 7 the guard checks.
 
 ### L.3 The audit write can silently fail
 

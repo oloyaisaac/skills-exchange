@@ -31,12 +31,28 @@ export interface FeePolicy {
   platformFeeBps: number;
   /** ISO-8601 date (YYYY-MM-DD). The policy governs jobs priced on or after this day. */
   effectiveFrom: string;
+  /**
+   * False until a business decision records the rate and who approved it.
+   *
+   * OPTIONAL, and that is deliberate rather than lax. `D-2026-11-24-37` says a rate is a business
+   * decision, and `cancellation.ts` already models that with a REQUIRED `approvedForProduction` flag:
+   * an unapproved policy may compute what the terms would be but must not touch real money. This module
+   * had no such concept, so a caller that wired it up would have charged whatever number happened to be
+   * in the config with nothing recording that anyone approved it -- the exact failure the ADR names.
+   *
+   * Undefined means "the caller did not state approval", which is refused for charging and accepted for
+   * computing, because every existing 10% call site predates this flag and must keep producing the same
+   * quote. Legacy behaviour is preserved; the gate only ever REFUSES, never re-prices.
+   */
+  approvedForProduction?: boolean;
 }
 
 export interface ResolvedFeePolicy {
   policyVersion: string;
   platformFeeBps: number;
   effectiveFrom: string;
+  /** Carried through from the policy that won, so the gate can be applied to what was resolved. */
+  approvedForProduction: boolean;
 }
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -111,6 +127,7 @@ export function resolveFeePolicy(policies: readonly FeePolicy[], pricedOn: strin
     policyVersion: best.policyVersion,
     platformFeeBps: best.platformFeeBps,
     effectiveFrom: best.effectiveFrom,
+    approvedForProduction: isApproved(best),
   };
 }
 
@@ -129,6 +146,57 @@ export function platformFeeUgx(laborTotal: number, bps: number): number {
     throw new Error(`bps must be an integer in ${MIN_PLATFORM_FEE_BPS}..${MAX_PLATFORM_FEE_BPS}`);
   }
   return platformFeeFromBps(laborTotal, bps);
+}
+
+/** The approval recorded on a policy, as a fact rather than a coercion of whatever was passed. */
+function isApproved(policy: FeePolicy): boolean {
+  return policy.approvedForProduction === true;
+}
+
+/**
+ * Whether a resolved rate may be used to charge real money.
+ *
+ * The same contract as `cancellation.policyUsableInProduction`: an unapproved policy may compute what
+ * the fee *would* be so it can be reviewed, quoted to a stakeholder or tested, but it must not price a
+ * payment. This is the check that was missing, and its absence is why `commission.ts` could not be wired
+ * to the money path without charging a rate nobody had approved.
+ *
+ * Returns the reason rather than a bare boolean, because "refused" without a reason gets retried.
+ */
+export function policyUsableInProduction(resolved: ResolvedFeePolicy): { ok: boolean; reason?: string } {
+  if (!resolved.approvedForProduction) {
+    return {
+      ok: false,
+      reason:
+        `fee policy ${resolved.policyVersion} (${resolved.platformFeeBps} bps from ` +
+        `${resolved.effectiveFrom}) has not been recorded as approved by a business decision; it may ` +
+        `compute what the fee would be, but must not price a real job`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * The disclosure a customer may be SHOWN as a charge, or a refusal.
+ *
+ * `commissionDisclosure` is pure arithmetic: it computes what a receipt would say, and that is what the
+ * arithmetic tests exercise with plainly-unapproved fixtures. This is the entry point a money path must
+ * call instead, because it applies `policyUsableInProduction` first and refuses to put a figure no one
+ * approved in front of a paying customer with the authority of a receipt.
+ *
+ * Two functions rather than one with a flag: a boolean parameter at a call site is a decision someone
+ * can pass wrongly, and the difference between "compute" and "charge" is the most expensive one in this
+ * module. The name of the function is the check.
+ */
+export function discloseApprovedCommission(
+  laborTotal: number,
+  policies: readonly FeePolicy[],
+  pricedOn: string,
+): { ok: true; disclosure: CommissionDisclosure } | { ok: false; reason: string } {
+  const resolved = resolveFeePolicy(policies, pricedOn);
+  const usable = policyUsableInProduction(resolved);
+  if (!usable.ok) return { ok: false, reason: usable.reason as string };
+  return { ok: true, disclosure: commissionDisclosure(laborTotal, policies, pricedOn) };
 }
 
 /** Everything a receipt needs to state which policy the customer was charged under. */

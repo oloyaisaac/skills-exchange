@@ -10,6 +10,7 @@ import {
   evaluateSosRate,
   isDuplicateSos,
   planAdminSosTransition,
+  refusalForSosTransition,
 } from "../lib/sosAbuse.js";
 
 const NOW = 1_800_000_000_000;
@@ -211,7 +212,40 @@ test("acknowledging twice is refused, so the second admin learns they were beate
     action: "SOS_ACKNOWLEDGED", incident: { status: first.newStatus }, actorUid: "admin_2",
   });
   assert.equal(second.ok, false);
-  assert.equal(second.reason, "not_active");
+  // `already_acknowledged`, not `not_active`: the second operator is told another administrator got
+  // there first. "Only ACTIVE incidents can be acknowledged" is true and useless -- it names the row
+  // as the problem when the problem is that a colleague acted.
+  assert.equal(second.reason, "already_acknowledged");
+});
+
+test("an ACKNOWLEDGED incident can be resolved, and carries its previous status into the audit", () => {
+  // The transition the feature exists for, refused until now: both actions required ACTIVE, so
+  // acknowledging a live emergency made it permanently unclosable.
+  const plan = planAdminSosTransition({
+    action: "SOS_CLEARED", incident: { status: "ACKNOWLEDGED" }, actorUid: "admin_1",
+  });
+  assert.deepEqual(plan, { ok: true, previousStatus: "ACKNOWLEDGED", newStatus: "CLEARED" });
+});
+
+test("a closed incident cannot be moved again by either action", () => {
+  for (const action of ["SOS_ACKNOWLEDGED", "SOS_CLEARED"]) {
+    const plan = planAdminSosTransition({ action, incident: { status: "CLEARED" }, actorUid: "a" });
+    assert.equal(plan.ok, false, action);
+    assert.equal(plan.reason, "not_active", action);
+  }
+});
+
+test("a refusal never tells a verified admin that they are not an admin", () => {
+  // The call sites each ended their ternary chain in `permission-denied`, so every reason other than
+  // `not_active`/`not_found` reported "Admin access required" to somebody who had already passed the
+  // admin gate. With `already_acknowledged` added, a lost race would have been reported as a
+  // permissions problem and sent the operator to audit the wrong thing.
+  assert.equal(refusalForSosTransition("already_acknowledged", "SOS_ACKNOWLEDGED").code, "failed-precondition");
+  assert.equal(refusalForSosTransition("not_active", "SOS_CLEARED").code, "failed-precondition");
+  assert.equal(refusalForSosTransition("not_found", "SOS_CLEARED").code, "not-found");
+  // A lost race is not a silence either: the operator is told what happened.
+  assert.match(refusalForSosTransition("already_acknowledged", "SOS_ACKNOWLEDGED").message, /already acknowledged/i);
+  assert.match(refusalForSosTransition("not_active", "SOS_CLEARED").message, /already been resolved/i);
 });
 
 // ---------- the sentence the user reads ----------

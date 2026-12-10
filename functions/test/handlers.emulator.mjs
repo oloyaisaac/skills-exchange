@@ -10,11 +10,19 @@ process.env.GCLOUD_PROJECT = PROJECT_ID;
 process.env.GOOGLE_CLOUD_PROJECT = PROJECT_ID;
 process.env.FIREBASE_CONFIG = process.env.FIREBASE_CONFIG || JSON.stringify({ projectId: PROJECT_ID });
 process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080";
+// `resolveOpportunityLink` verifies the HMAC with `process.env.OPPORTUNITY_REF_SECRET` directly (it is
+// deliberately not a declared secret -- see the note above the callable), and reads it at CALL time.
+// Set before the dynamic import below so the value the handler sees is the one these tests sign with.
+process.env.OPPORTUNITY_REF_SECRET = process.env.OPPORTUNITY_REF_SECRET || "emulator-only-opportunity-ref-secret";
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import admin from "firebase-admin";
 import functionsTest from "firebase-functions-test";
+import { rateDocId } from "../lib/rateLimit.js";
+// The version the server requires. Imported rather than copied: a hardcoded date would pass today and
+// fail silently the next time the policy version is bumped.
+import { CONSENT_VERSION as CURRENT_CONSENT_VERSION } from "../lib/compliance.js";
 
 // `../lib/index.js` initialises the default admin app itself (as it does in Cloud Functions), so the
 // test must not initialise it first: doing so would raise app/duplicate-app.
@@ -47,11 +55,25 @@ const {
   setWorkerActivationStatus,
   completeAuditReconciliation,
   fileReport,
+  reportIncident,
+  recordConsent,
+  withdrawConsent,
+  exportMyData,
+  revokeMyTokens,
   getReportsQueue,
   resolveReport,
   submitRating,
   getSosDispatchStatus,
   getSafetyMetrics,
+  // REM-038: the two admin desk actions. Both were referenced by the app and by nothing in this
+  // suite, so the transition table and the audit write had no handler-level coverage at all -- and
+  // the table was wrong in a way the pure tests happily confirmed.
+  acknowledgeSos,
+  resolveSosIncident,
+  registerPushToken,
+  resolveOpportunityLink,
+  clearMyPushTokens,
+  reviewGuarantorSubmission,
   setDoorstepPin,
   verifyDoorstepPin,
   setWorkerAvailability,
@@ -97,11 +119,22 @@ const callable = {
   // R11-P2-06: the safety callables are exercised through their real handlers too, so the path that
   // runs in production (auth context, Firestore reads and writes, the pure core) is what is tested.
   fileReport: ft.wrap(fileReport),
+  reportIncident: ft.wrap(reportIncident),
+  recordConsent: ft.wrap(recordConsent),
+  withdrawConsent: ft.wrap(withdrawConsent),
+  exportMyData: ft.wrap(exportMyData),
+  revokeMyTokens: ft.wrap(revokeMyTokens),
   reportsQueue: ft.wrap(getReportsQueue),
   resolveReport: ft.wrap(resolveReport),
   submitRating: ft.wrap(submitRating),
   sosDispatch: ft.wrap(getSosDispatchStatus),
   safetyMetrics: ft.wrap(getSafetyMetrics),
+  acknowledgeSos: ft.wrap(acknowledgeSos),
+  resolveSosIncident: ft.wrap(resolveSosIncident),
+  registerPushToken: ft.wrap(registerPushToken),
+  resolveOpportunityLink: ft.wrap(resolveOpportunityLink),
+  clearMyPushTokens: ft.wrap(clearMyPushTokens),
+  reviewGuarantor: ft.wrap(reviewGuarantorSubmission),
   setPin: ft.wrap(setDoorstepPin),
   verifyPin: ft.wrap(verifyDoorstepPin),
   setAvailability: ft.wrap(setWorkerAvailability),
@@ -251,6 +284,19 @@ const RESET_COLLECTIONS = [
   // AUDIT-R31: admin_audit accumulated across tests, because this list predates R24 adding the
   // audit trail. A test asserting "no suspension was recorded" then saw the previous test's record.
   "admin_audit",
+  // REM-017: the per-callable rate limiter's counters. Omitted at first, and the failure is the same one
+  // this list records four times above -- a test that calls a rate-limited callable leaves a counter
+  // behind, and the NEXT test's first call is charged against it. That is not a flaky test; it is a test
+  // that silently starts measuring the previous test's traffic.
+  "callable_rate_limits",
+  // The safety-intake path. Omitted at first, and this is the FIFTH time this list has needed the same
+  // correction: a CRITICAL-incident test leaves a frozen provider, a paged alert and an audit entry
+  // behind, and the next test that counts `sms_admin_alerts` sees the previous one. The frozen provider
+  // is the worse leak -- it would make a later "a LOW report does not freeze" test pass or fail
+  // depending on which test ran before it.
+  "safety_incidents",
+  "enforcement_records",
+  "sms_admin_alerts",
   // §11: the same failure again, for the fourth time in this list. Without this, the first agreement
   // test's document survived into the second, so "a stranger cannot set the terms" found version 1
   // already present and every subsequent assertion read the wrong document. Caught by the five
@@ -258,6 +304,12 @@ const RESET_COLLECTIONS = [
   "agreements",
   // AUDIT-R32: a revocation written by one test would refuse every later test's session.
   "session_revocations",
+  // The SMS deep-link index. A reference left behind by one test is a working credential, and the next
+  // test asserting "an unknown reference is refused" would find it valid and pass for the wrong reason.
+  "opportunity_refs",
+  // GAP-004: written by the guarantor review tests now that the callable audits its decision.
+  "guarantor_submissions",
+  "admin_audit_reconciliation",
   // MATCH-003: availability state must not leak between tests, or a worker left available by one
   // test becomes dispatchable in the next.
   "providers",
@@ -277,16 +329,44 @@ const RESET_COLLECTIONS = [
   "worker_training",
 ];
 
+/**
+ * Sub-collections the reset must empty explicitly.
+ *
+ * Deleting a PARENT document does not delete its sub-collections -- they become orphans that still
+ * enumerate and still answer a read. `push_tokens` is written by `registerPushToken` under
+ * `users/{uid}`, so clearing `users` left every token behind and a later test counting tokens saw the
+ * previous test's. This is the sixth time this file has needed the same correction, and the only
+ * reason it is written as a separate list is that the mechanism is different from RESET_COLLECTIONS:
+ * one deletes documents at a known path, the other has to find documents by collection id alone.
+ */
+const RESET_SUBCOLLECTIONS = [
+  "push_tokens",
+];
+
+async function deleteDocuments(refs) {
+  // Batches are capped at 500 writes, so delete in chunks rather than assuming the collections
+  // stay small.
+  for (let i = 0; i < refs.length; i += 450) {
+    const batch = db.batch();
+    refs.slice(i, i + 450).forEach((ref) => batch.delete(ref));
+    await batch.commit();
+  }
+}
+
 async function reset() {
+  for (const sub of RESET_SUBCOLLECTIONS) {
+    // A COLLECTION-GROUP query, not a walk from the parent. Walking needs a parent document to exist
+    // under it, and `registerPushToken` writes only the subcollection -- there is often no
+    // `users/{uid}` document at all, so the walk found no parents and cleared nothing. The first run
+    // of these tests failed on exactly that: a token left by the previous test made `createdAt` read
+    // 100ms older than the write that had just happened, and the next test found a token it had
+    // never registered. A collection group matches the documents wherever they live, parent or not.
+    const orphans = await db.collectionGroup(sub).get();
+    await deleteDocuments(orphans.docs.map((doc) => doc.ref));
+  }
   for (const name of RESET_COLLECTIONS) {
     const snap = await db.collection(name).get();
-    // Batches are capped at 500 writes, so delete in chunks rather than assuming the collections
-    // stay small.
-    for (let i = 0; i < snap.docs.length; i += 450) {
-      const batch = db.batch();
-      snap.docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
-      await batch.commit();
-    }
+    await deleteDocuments(snap.docs.map((doc) => doc.ref));
   }
 }
 
@@ -1939,6 +2019,389 @@ test("the safety metrics are admin-only and count what the desk must answer", as
   assert.match(metrics.summary, /reportsOpen=1/);
 });
 
+/**
+ * An issued SMS deep link: the index row plus the HMAC the callable will recompute.
+ *
+ * Signed here rather than through the issuing path because the point is to test the RESOLVER, and a
+ * test that went through the sender would pass on a matching bug in both halves.
+ */
+async function seedOpportunityReference({ jobId = "job_opp", uid = "worker_1", day } = {}) {
+  const { buildReference, buildIssuedReference, referenceDay } = await import("../lib/messaging/opportunityLinks.js");
+  const secret = process.env.OPPORTUNITY_REF_SECRET;
+  const issuedDay = day ?? referenceDay(Date.now());
+  const reference = buildReference(secret, jobId, uid, issuedDay);
+  await db.collection("opportunity_refs").doc(reference).set(
+    buildIssuedReference({ reference, jobId, uid, day: issuedDay, now: Date.now() })
+  );
+  return reference;
+}
+
+test("a forwarded SMS link is not access to the job it names", async () => {
+  await reset();
+  await db.collection("jobs").doc("job_opp").set({
+    postedByUid: "owner_1",
+    status: "POSTED",
+    category: "Plumbing",
+    district: "Nakawa",
+    budget: 80000,
+    description: "Leaking pipe under the sink.",
+    latitude: 0.3476,
+    longitude: 32.5825,
+  });
+  await db.collection("dispatch_attempts").doc("dispatch_job_opp_1").set({
+    jobId: "job_opp",
+    attemptNumber: 1,
+    candidateUids: ["worker_1"],
+    deadline: admin.firestore.Timestamp.fromMillis(Date.now() + 60_000),
+  });
+  const reference = await seedOpportunityReference({ jobId: "job_opp", uid: "worker_1" });
+
+  // Unauthenticated: possession of the SMS is not access.
+  await assert.rejects(callable.resolveOpportunityLink({ reference }, {}), (error) => {
+    assert.equal(error.code, "unauthenticated");
+    return true;
+  });
+
+  // The worker it was issued FOR gets the narrowed view.
+  const mine = await callable.resolveOpportunityLink({ reference }, WORKER);
+  assert.equal(mine.status, "open");
+  assert.equal(mine.jobId, "job_opp");
+  assert.equal(mine.serviceLabel, "Plumbing");
+  assert.equal(mine.areaLabel, "Nakawa");
+  assert.equal(mine.budgetUgx, 80000);
+  // Client PII must be absent from the PROJECTION, not merely unrendered by the caller.
+  for (const field of ["clientPhone", "latitude", "longitude", "address", "landmark"]) {
+    assert.equal(mine[field], undefined, `${field} must not reach a worker before they quote`);
+  }
+
+  // Somebody the SMS was forwarded to is told the link is not theirs, and is told nothing else.
+  const forwarded = await callable.resolveOpportunityLink({ reference }, STRANGER);
+  assert.equal(forwarded.status, "not_eligible");
+  assert.equal(forwarded.jobId, undefined, "a refusal must not disclose the job");
+});
+
+test("a link we did not mint is refused without confirming the job exists", async () => {
+  await reset();
+  await db.collection("jobs").doc("job_opp").set({
+    postedByUid: "owner_1",
+    status: "POSTED",
+    category: "Plumbing",
+    latitude: 0.3476,
+    longitude: 32.5825,
+  });
+  // Well-formed (16 base64url chars) but not ours: the shape check passes and the HMAC does not. This
+  // is the case that must not become an existence oracle.
+  await assert.rejects(
+    callable.resolveOpportunityLink({ reference: "AAAAAAAAAAAAAAAA" }, WORKER),
+    (error) => {
+      assert.equal(error.code, "not-found");
+      return true;
+    }
+  );
+  // No index row at all -- a reference minted before the index existed, or a forged one.
+  await assert.rejects(
+    callable.resolveOpportunityLink({ reference: "BBBBBBBBBBBBBBBB" }, WORKER),
+    (error) => {
+      assert.equal(error.code, "not-found");
+      return true;
+    }
+  );
+});
+
+test("a valid link to a job that has since been taken reports the job as closed", async () => {
+  await reset();
+  await db.collection("jobs").doc("job_opp").set({
+    postedByUid: "owner_1",
+    status: "POSTED",
+    category: "Plumbing",
+    // Assigned is what closes an opportunity: the window is gone whatever the status says.
+    assignedProviderUid: "worker_2",
+    latitude: 0.3476,
+    longitude: 32.5825,
+  });
+  const reference = await seedOpportunityReference({ jobId: "job_opp", uid: "worker_1" });
+
+  // `job_closed` and `not_eligible` are deliberately distinguishable: "this was ours and it is gone"
+  // is a different message from "this was never yours", and support needs to tell them apart.
+  const answer = await callable.resolveOpportunityLink({ reference }, WORKER);
+  assert.equal(answer.status, "job_closed");
+  assert.equal(answer.serviceLabel, "Plumbing");
+  assert.equal(answer.jobId, undefined, "a closed link does not hand over the job id");
+});
+
+test("a worker who was never contacted cannot use somebody else's reference", async () => {
+  await reset();
+  await db.collection("jobs").doc("job_opp").set({
+    postedByUid: "owner_1",
+    status: "POSTED",
+    category: "Plumbing",
+    latitude: 0.3476,
+    longitude: 32.5825,
+  });
+  // The dispatch attempt contacted worker_1 only. A valid HMAC proves we issued the link; it does not
+  // prove this caller was in the contacted group.
+  await db.collection("dispatch_attempts").doc("dispatch_job_opp_1").set({
+    jobId: "job_opp",
+    attemptNumber: 1,
+    candidateUids: ["worker_1"],
+    deadline: admin.firestore.Timestamp.fromMillis(Date.now() + 60_000),
+  });
+  // Signed for stranger_1, so the HMAC and the index row both genuinely name the stranger -- the
+  // dispatch attempt is then the ONLY thing that can refuse them. A reference signed for worker_1 would
+  // have been refused by the uid check instead, and the test would have proved nothing about contact.
+  const strangerRef = await seedOpportunityReference({ jobId: "job_opp", uid: "stranger_1" });
+  const answer = await callable.resolveOpportunityLink({ reference: strangerRef }, STRANGER);
+  assert.equal(answer.status, "not_eligible");
+  assert.equal(answer.jobId, undefined);
+});
+
+test("a push token is filed under the caller, never under a uid the caller supplies", async () => {
+  await reset();
+  const token = "fcm_token_0123456789abcdefghijklmnop";
+
+  // The account exists in every real case; `registerPushToken` itself writes only the subcollection.
+  await db.collection("users").doc("resident_1").set({ id: "resident_1" });
+
+  await assert.rejects(callable.registerPushToken({ token }, {}), (error) => {
+    assert.equal(error.code, "unauthenticated");
+    return true;
+  });
+
+  // The client does not send a uid, and a uid in the payload must not be honoured even if it does: the
+  // token decides which device receives another account's notifications.
+  const filed = await callable.registerPushToken(
+    { token, uid: "worker_1" },
+    { auth: { uid: "resident_1", token: {} } }
+  );
+  assert.equal(filed.success, true);
+  const underResident = await db.collection("users").doc("resident_1").collection("push_tokens").get();
+  assert.equal(underResident.size, 1);
+  assert.equal(underResident.docs[0].data().token, token);
+  const underWorker = await db.collection("users").doc("worker_1").collection("push_tokens").get();
+  assert.equal(underWorker.size, 0, "a claim in the payload must not redirect the write");
+});
+
+test("a guarantor review is admin-only, and leaves an attributable audit line", async () => {
+  await reset();
+  await db.collection("guarantor_submissions").doc("worker_1").set({
+    status: "PENDING",
+    guarantorCount: 2,
+    submittedAt: Date.now(),
+  });
+
+  // GAP-004: this callable carried a KNOWN_UNAUDITED entry -- it approved guarantors, wrote NIN
+  // fingerprints and notified the worker with nothing in `admin_audit`. The entry's own comment says
+  // "adding a name here is a statement that the gap exists, not that it is acceptable".
+  await assert.rejects(
+    callable.reviewGuarantor({ workerId: "worker_1", decision: "APPROVE", ninStatus: "VERIFIED" }, RESIDENT),
+    (error) => {
+      assert.equal(error.code, "permission-denied");
+      return true;
+    }
+  );
+  assert.equal((await db.collection("admin_audit").get()).size, 0, "a refused review writes nothing at all");
+  assert.equal((await db.collection("guarantor_submissions").doc("worker_1").get()).get("status"), "PENDING");
+
+  const result = await callable.reviewGuarantor(
+    { workerId: "worker_1", decision: "APPROVE", ninStatus: "VERIFIED" },
+    ADMIN
+  );
+  assert.equal(result.success, true);
+  assert.equal((await db.collection("guarantor_submissions").doc("worker_1").get()).get("status"), "APPROVED");
+
+  const audit = await db.collection("admin_audit").get();
+  assert.equal(audit.size, 1, "the decision must be attributable");
+  const line = audit.docs[0].data();
+  assert.equal(line.action, "KYC_APPROVE");
+  assert.equal(line.targetUid, "worker_1");
+  assert.equal(line.actor, "admin_1");
+  // The audit says what changed, not merely that something did.
+  assert.equal(line.before.status, "PENDING");
+  assert.equal(line.after.status, "APPROVED");
+  assert.equal(line.after.scope, "guarantors", "a guarantor decision is distinguishable from a KYC one");
+});
+
+test("a rejected guarantor review needs a reason, and records it", async () => {
+  await reset();
+  await db.collection("guarantor_submissions").doc("worker_1").set({ status: "PENDING", guarantorCount: 2 });
+
+  // Fail closed before any write: a rejection with no reason tells the worker nothing they can act on.
+  await assert.rejects(
+    callable.reviewGuarantor({ workerId: "worker_1", decision: "REJECT", ninStatus: "FAILED" }, ADMIN),
+    (error) => {
+      assert.equal(error.code, "invalid-argument");
+      return true;
+    }
+  );
+  assert.equal((await db.collection("admin_audit").get()).size, 0);
+
+  await callable.reviewGuarantor(
+    { workerId: "worker_1", decision: "REJECT", ninStatus: "FAILED", feedback: "The NIN did not match the name given." },
+    ADMIN
+  );
+  const line = (await db.collection("admin_audit").get()).docs[0].data();
+  assert.equal(line.action, "KYC_REJECT");
+  assert.match(line.reason, /did not match/);
+});
+
+test("signing out deletes only this account's tokens, and only the stated device when given one", async () => {
+  await reset();
+  const mine = "fcm_token_mine_0123456789abcdefgh";
+  const other = "fcm_token_other_0123456789abcdefg";
+  const resident = { auth: { uid: "resident_1", token: {} } };
+
+  await assert.rejects(callable.clearMyPushTokens({}, {}), (error) => {
+    assert.equal(error.code, "unauthenticated");
+    return true;
+  });
+
+  await callable.registerPushToken({ token: mine }, resident);
+  await callable.registerPushToken({ token: other }, resident);
+  await callable.registerPushToken({ token: mine }, WORKER);
+
+  // A uid in the payload must not redirect the delete, for the same reason it must not redirect the
+  // write: it would let a signed-in account clear somebody else's notifications.
+  const one = await callable.clearMyPushTokens({ token: mine, uid: "worker_1" }, resident);
+  assert.equal(one.cleared, true);
+  assert.equal(one.count, 1);
+  const residentLeft = await db.collection("users").doc("resident_1").collection("push_tokens").get();
+  assert.deepEqual(residentLeft.docs.map((doc) => doc.data().token), [other], "only the named device goes");
+  const workerLeft = await db.collection("users").doc("worker_1").collection("push_tokens").get();
+  assert.equal(workerLeft.size, 1, "another account's identical token is untouched");
+
+  // No token means "every device on this account", which is what a sign-out sends when the device does
+  // not know its own token.
+  const all = await callable.clearMyPushTokens({}, resident);
+  assert.equal(all.count, 1);
+  assert.equal((await db.collection("users").doc("resident_1").collection("push_tokens").get()).size, 0);
+  assert.equal((await db.collection("users").doc("worker_1").collection("push_tokens").get()).size, 1);
+});
+
+test("re-registering a device keeps the date it first registered", async () => {
+  await reset();
+  const token = "fcm_token_0123456789abcdefghijklmnop";
+  const caller_ = { auth: { uid: "resident_1", token: {} } };
+  await db.collection("users").doc("resident_1").set({ id: "resident_1" });
+
+  await callable.registerPushToken({ token, platform: "android" }, caller_);
+  const ref = db.collection("users").doc("resident_1").collection("push_tokens").doc(encodeURIComponent(token));
+  const first = (await ref.get()).data();
+  assert.equal(typeof first.createdAt, "number");
+  assert.equal(first.createdAt, first.updatedAt);
+
+  // FCM re-registers routinely -- rotation, reinstall, token refresh. Writing both fields every time
+  // reset the registration date, so "how long has this token been on this account" was really "when
+  // did the app last start".
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await callable.registerPushToken({ token, platform: "android" }, caller_);
+  const second = (await ref.get()).data();
+  assert.equal(second.createdAt, first.createdAt, "createdAt is the first registration");
+  assert.ok(second.updatedAt >= first.updatedAt, "updatedAt is the last one");
+  assert.equal((await db.collection("users").doc("resident_1").collection("push_tokens").get()).size, 1);
+});
+
+test("a token too short to be an FCM token is refused", async () => {
+  await reset();
+  await db.collection("users").doc("resident_1").set({ id: "resident_1" });
+  await assert.rejects(
+    callable.registerPushToken({ token: "short" }, { auth: { uid: "resident_1", token: {} } }),
+    (error) => {
+      assert.equal(error.code, "invalid-argument");
+      return true;
+    }
+  );
+  assert.equal((await db.collection("users").doc("resident_1").collection("push_tokens").get()).size, 0);
+});
+
+test("the SOS desk is admin-only, and acknowledging moves the incident exactly once", async () => {
+  await reset();
+  await db.collection("sosIncidents").doc("sos_desk").set({
+    postedByUid: "resident_1",
+    status: "ACTIVE",
+    raisedAt: Date.now(),
+  });
+
+  // A signed-in resident is not an operator. The claim is read from the verified token.
+  await assert.rejects(callable.acknowledgeSos({ sosIncidentId: "sos_desk" }, RESIDENT), (error) => {
+    assert.equal(error.code, "permission-denied");
+    return true;
+  });
+  await assert.rejects(callable.acknowledgeSos({ sosIncidentId: "sos_desk" }, { auth: { uid: "x", token: { admin: false } } }));
+  assert.equal((await db.collection("sosIncidents").doc("sos_desk").get()).get("status"), "ACTIVE");
+
+  const result = await callable.acknowledgeSos({ sosIncidentId: "sos_desk" }, ADMIN);
+  assert.equal(result.success, true);
+
+  const after = (await db.collection("sosIncidents").doc("sos_desk").get()).data();
+  assert.equal(after.status, "ACKNOWLEDGED");
+  assert.equal(after.acknowledgedBy, "admin_1");
+  assert.ok(after.acknowledgedAt);
+
+  // REM-038: the transition and its audit line are one decision. A move without a record of who
+  // moved it is the thing the audit trail exists to prevent.
+  const audit = await db.collection("admin_audit").get();
+  assert.equal(audit.size, 1);
+  const line = audit.docs[0].data();
+  assert.equal(line.action, "SOS_ACKNOWLEDGED");
+  assert.equal(line.sosIncidentId, "sos_desk");
+  assert.equal(line.actorUid, "admin_1");
+  assert.equal(line.previousStatus, "ACTIVE");
+  assert.equal(line.newStatus, "ACKNOWLEDGED");
+
+  // The desk's own "is anyone keeping up?" number must move. It did not: `getSafetyMetrics` read
+  // `acknowledgedAt` with `Number()`, which for the Timestamp this callable used to write returns
+  // seconds-plus-a-fraction (63932492022.14), not milliseconds -- so `acknowledgedAt > raisedAt` was
+  // false for every genuinely acknowledged incident and `sosUnacknowledged` stayed at its raised count.
+  const metrics = await callable.safetyMetrics({}, ADMIN);
+  assert.equal(metrics.sosRaised, 1);
+  assert.equal(metrics.sosUnacknowledged, 0, "an acknowledged incident is not an unanswered one");
+
+  // A second operator is refused, and told they were beaten to it rather than that they lack rights.
+  await assert.rejects(callable.acknowledgeSos({ sosIncidentId: "sos_desk" }, ADMIN), (error) => {
+    assert.equal(error.code, "failed-precondition");
+    assert.match(error.message, /already acknowledged/i);
+    return true;
+  });
+  // The refused attempt wrote no second line.
+  assert.equal((await db.collection("admin_audit").get()).size, 1);
+});
+
+test("an acknowledged incident can be resolved, and the resolve is audited too", async () => {
+  await reset();
+  await db.collection("sosIncidents").doc("sos_desk").set({
+    postedByUid: "resident_1",
+    status: "ACTIVE",
+    raisedAt: Date.now(),
+  });
+
+  await callable.acknowledgeSos({ sosIncidentId: "sos_desk" }, ADMIN);
+  const resolved = await callable.resolveSosIncident({ sosIncidentId: "sos_desk" }, ADMIN);
+  assert.equal(resolved.success, true);
+
+  const after = (await db.collection("sosIncidents").doc("sos_desk").get()).data();
+  assert.equal(after.status, "CLEARED");
+  assert.equal(after.clearedBy, "admin_1");
+
+  // This is the transition that could not happen: `planAdminSosTransition` required ACTIVE for both
+  // actions, so acknowledging an emergency made it permanently unclosable.
+  const audit = await db.collection("admin_audit").get();
+  const actions = audit.docs.map((doc) => doc.data()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  assert.deepEqual(actions.map((entry) => entry.action), ["SOS_ACKNOWLEDGED", "SOS_CLEARED"]);
+  assert.deepEqual(actions.map((entry) => [entry.previousStatus, entry.newStatus]), [
+    ["ACTIVE", "ACKNOWLEDGED"],
+    ["ACKNOWLEDGED", "CLEARED"],
+  ]);
+  // Two lines, two ids: the id carries the action name and a per-incident sequence, so the second
+  // action cannot overwrite the record of the first (`create()` on an existing id fails instead).
+  assert.equal(new Set(actions.map((entry) => entry.id)).size, 2);
+
+  // And a closed incident cannot be moved again.
+  await assert.rejects(callable.resolveSosIncident({ sosIncidentId: "sos_desk" }, ADMIN), (error) => {
+    assert.equal(error.code, "failed-precondition");
+    return true;
+  });
+});
+
 // ============ AUDIT-R26: the doorstep PIN counter is atomic ============
 //
 // The PIN's only defence is MAX_ATTEMPTS guesses per lockout. It used to read the counter with a
@@ -2737,6 +3200,247 @@ test("GAP5: an eligible worker is activated and the audit names the worker", asy
   assert.equal(audit.size, 1);
   assert.equal(audit.docs[0].get("targetUid"), "worker_1");
   assert.equal((await db.collection("admin_audit_reconciliation").get()).size, 0, "a successful audit needs no marker");
+});
+
+test("a revoked session refuses an old ID token and lets a post-logout one through", async () => {
+  await reset();
+  // `revokeMyTokens` itself cannot run here: `admin.auth().revokeRefreshTokens()` calls Google's identity
+  // API, which needs real credentials the emulator does not provide. So the RECORD is written directly --
+  // it is the part every money callable actually reads -- and the assertion targets `assertUidSessionNotRevoked`
+  // through `release`, which is where the money moves.
+  //
+  // This is the same split the deletion tests use: assert the gate, not the call that needs a cloud.
+  const uid = "revoking_worker";
+  const revokedAt = Date.now();
+  await db.collection("users").doc(uid).set({ fullName: "Revoking Worker" });
+  await db.collection("session_revocations").doc(uid).set({ uid, revokedAt, reason: "LOGOUT" });
+
+  // An ID token minted ten minutes before the logout. `revokeRefreshTokens` alone would NOT stop this one
+  // -- it keeps working for up to an hour -- which is exactly why the record exists.
+  const staleAuthTime = Math.floor(revokedAt / 1000) - 600;
+  await assert.rejects(
+    callable.release(
+      { jobId: "job_1", workerId: uid },
+      { auth: { uid, token: { auth_time: staleAuthTime } } }
+    ),
+    (error) => {
+      assert.equal(error.code, "unauthenticated", "a token older than the logout must be refused as revoked");
+      assert.match(error.message, /signed out|revoked|sign in again/i);
+      return true;
+    }
+  );
+
+  // A token minted after the logout, outside the 60-second skew tolerance, is a legitimate new session.
+  // It may still be refused for another reason (payouts are switched off server-side), so what is
+  // asserted is specifically that it is NOT refused as revoked.
+  const freshAuthTime = Math.floor(revokedAt / 1000) + 120;
+  try {
+    await callable.release(
+      { jobId: "job_1", workerId: uid },
+      { auth: { uid, token: { auth_time: freshAuthTime } } }
+    );
+  } catch (error) {
+    assert.notEqual(error.code, "unauthenticated", "a post-logout token must not read as a revoked session");
+  }
+});
+
+test("re-accepting consent does not erase the record that it was once withdrawn", async () => {
+  await reset();
+  const CONSENT_VERSION = CURRENT_CONSENT_VERSION;
+  const grants = { terms: true, privacy: true, dataProcessing: true };
+  const uid = "consent_user";
+
+  await callable.recordConsent({ version: CONSENT_VERSION, grants }, { auth: { uid } });
+
+  // Withdraw. `withdrawConsent` demands a fresh auth, so the token carries `auth_time` = now.
+  const withdrawn = await callable.withdrawConsent(
+    { version: CONSENT_VERSION, reason: "changed my mind" },
+    { auth: { uid, token: { auth_time: Math.floor(Date.now() / 1000) } } }
+  );
+  assert.equal(withdrawn.alreadyWithdrawn, false);
+
+  // Accept again. The defect this pins: `recordConsent` used `{ merge: false }`, which REPLACED the
+  // document, so the withdrawal vanished and the history read as an acceptance that had never been
+  // revoked -- the one thing an audit trail exists to prevent.
+  await callable.recordConsent({ version: CONSENT_VERSION, grants }, { auth: { uid } });
+
+  const doc = (await db.collection("users").doc(uid).collection("consents").doc(CONSENT_VERSION).get()).data();
+  assert.equal(doc.acceptedAt !== undefined || doc.acceptedAt === 0, true, "the new acceptance is recorded");
+  assert.ok(doc.revokedAt, "the earlier withdrawal must survive a later acceptance");
+  assert.equal(doc.revokeReason, "changed my mind", "and its reason, so the history explains itself");
+});
+
+test("withdrawal needs a fresh sign-in and is idempotent", async () => {
+  await reset();
+  const CONSENT_VERSION = CURRENT_CONSENT_VERSION;
+  const grants = { terms: true, privacy: true, dataProcessing: true };
+  const uid = "consent_user_2";
+  await callable.recordConsent({ version: CONSENT_VERSION, grants }, { auth: { uid } });
+
+  // No `auth_time`: a long-lived token must not be enough to withdraw a privacy grant.
+  await assert.rejects(
+    callable.withdrawConsent({ version: CONSENT_VERSION }, { auth: { uid, token: {} } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      assert.equal(error.details && error.details.code, "REAUTH_REQUIRED");
+      return true;
+    }
+  );
+
+  const fresh = { auth: { uid, token: { auth_time: Math.floor(Date.now() / 1000) } } };
+  const first = await callable.withdrawConsent({ version: CONSENT_VERSION, reason: "no" }, fresh);
+  const second = await callable.withdrawConsent({ version: CONSENT_VERSION, reason: "no" }, fresh);
+  assert.equal(first.alreadyWithdrawn, false);
+  assert.equal(second.alreadyWithdrawn, true, "a repeat withdrawal is idempotent, not an error");
+  assert.equal(second.revokedAt, first.revokedAt, "and it does not move the recorded time");
+
+  // Withdrawing a version that was never accepted is not-found, not a silent success.
+  await assert.rejects(
+    callable.withdrawConsent({ version: "2020-01-01" }, fresh),
+    (error) => {
+      assert.equal(error.code, "not-found");
+      return true;
+    }
+  );
+});
+
+test("the data export carries its own deadline and redacts third-party identifiers", async () => {
+  await reset();
+  const uid = "export_user";
+  await db.collection("users").doc(uid).set({ fullName: "Export User", phoneNumber: "+256772000000" });
+  await db.collection("jobs").doc("job_x").set({ postedByUid: uid, title: "Fix a tap", budget: 20000 });
+  // A guarantor submission holds TWO OTHER PEOPLE's NINs; it must be redacted before it leaves the server.
+  await db.collection("guarantor_submissions").doc(uid).set({
+    workerKycId: uid,
+    guarantors: [{ fullName: "Third Party", nin: "CM9000012345XYZ", phone: "+256772111111" }],
+  });
+
+  const envelope = await callable.exportMyData({}, { auth: { uid } });
+
+  assert.equal(envelope.formatVersion, 1);
+  assert.ok(envelope.generatedAt > 0);
+  // The DSAR deadline is a real field, not documentation: DP-3 claimed the period "is not recorded in code".
+  assert.ok(envelope.slaDueAt > envelope.generatedAt, "the export must state when it is due");
+  const days = Math.round((envelope.slaDueAt - envelope.generatedAt) / 86_400_000);
+  assert.equal(days, 30, "DSAR_SLA_DAYS is 30; the envelope must reflect the constant, not a copy");
+
+  const flattened = JSON.stringify(envelope);
+  assert.equal(flattened.includes("CM9000012345XYZ"), false, "a third party's NIN must not leave the server");
+  assert.equal(flattened.includes("+256772111111"), false, "nor their phone number");
+  // The subject's own data IS there, or the export would answer nothing.
+  assert.equal(flattened.includes("Fix a tap"), true);
+  // And the retention basis travels with it, so nobody is told "we delete everything".
+  assert.ok(Array.isArray(envelope.data.retention.policy));
+});
+
+test("a CRITICAL safety incident freezes the worker AND pages a safety officer", async () => {
+  await reset();
+  // A provider document is what the dispatcher reads to decide who may accept work. The freeze has to be
+  // written here, not only into `enforcement_records`: this callable's own comment records that the
+  // enforcement record alone froze nothing, because `isRestrictedAt` had no caller in the dispatch path.
+  await db.collection("providers").doc("worker_1").set({
+    isActivated: true,
+    kycStatus: "APPROVED",
+    rating: 4.5,
+  });
+  await db.collection("users").doc("worker_1").set({ fullName: "Worker One", currentActiveMode: "WORKER" });
+
+  const result = await callable.reportIncident(
+    {
+      type: "assault_or_threat",
+      severity: "CRITICAL",
+      narrative: "They threatened me at the door and would not leave when I asked.",
+      subjectUid: "worker_1",
+    },
+    { auth: { uid: "resident_1" } }
+  );
+
+  assert.equal(result.success, true);
+  assert.equal(result.immediateAction, "FREEZE_AND_PAGE_SAFETY_OFFICER");
+  assert.ok(result.incidentId, "the reporter must get a reference to quote back");
+
+  // 1. The freeze is visible where dispatch looks.
+  const provider = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(provider.isActivated, false, "a CRITICAL report must stop the account accepting work");
+  assert.equal(provider.suspendedByIncident, result.incidentId);
+
+  // 2. The page exists, and it carries the id and NOT the narrative -- the narrative goes to an SMS and
+  // may name a person who has not been told they are the subject.
+  const alerts = await db.collection("sms_admin_alerts").where("incidentId", "==", result.incidentId).get();
+  assert.equal(alerts.size, 1, "a CRITICAL incident pages exactly one safety officer alert");
+  const page = alerts.docs[0].data();
+  assert.equal(page.kind, "SAFETY_INCIDENT_CRITICAL");
+  assert.equal(page.narrative, undefined, "the page must not carry the narrative to an SMS channel");
+
+  // 3. The incident is recorded, and the suspension is attributed to the system rather than to the
+  //    person who filed the report.
+  const incident = (await db.collection("safety_incidents").doc(result.incidentId).get()).data();
+  assert.equal(incident.severity, "CRITICAL");
+  assert.equal(incident.reporterUid, "resident_1");
+  const audit = await db.collection("admin_audit").where("action", "==", "WORKER_SUSPEND").get();
+  const entry = audit.docs.map((d) => d.data()).find((r) => r.targetUid === "worker_1");
+  assert.ok(entry, "the freeze must be attributed in the audit trail");
+  assert.equal(entry.actor, "system:safety-intake", "the reporter did not suspend anyone");
+});
+
+test("a LOW safety incident records the report without freezing or paging anyone", async () => {
+  await reset();
+  await db.collection("providers").doc("worker_2").set({ isActivated: true, kycStatus: "APPROVED" });
+  const result = await callable.reportIncident(
+    { type: "other", severity: "LOW", narrative: "A mildly rude message after the job was done.", subjectUid: "worker_2" },
+    { auth: { uid: "resident_2" } }
+  );
+  assert.equal(result.success, true);
+  // The severity decides the action; a low-severity report must not take away anyone's livelihood.
+  const provider = (await db.collection("providers").doc("worker_2").get()).data();
+  assert.equal(provider.isActivated, true, "a LOW report must not freeze the account");
+  const alerts = await db.collection("sms_admin_alerts").where("incidentId", "==", result.incidentId).get();
+  assert.equal(alerts.size, 0, "a LOW report must not page anyone");
+});
+
+test("REM-017: the rate limiter refuses the call past the limit, and a refusal is not charged twice", async () => {
+  await reset();
+  await seedJob();
+  // `resolveDispute` is narrowed to 10/minute in RATE_POLICIES. Drive it past the limit as the same
+  // caller and require the 11th to be refused with resource-exhausted rather than served.
+  //
+  // The job here is deliberately one the caller does NOT own: `resolveDispute` will refuse it on
+  // authorization grounds, and that is the point -- the limiter runs BEFORE the handler, so a caller
+  // cannot spend an unlimited number of authorization checks either. The calls that fail are exactly the
+  // ones worth limiting, which is also why the counter is written before the handler runs.
+  assert.equal(typeof callable.dispute, "function",
+    "the mapped key must exist: a missing key makes every call throw a TypeError, which the catch " +
+    "below would count as a refusal-or-not and the test would report the limiter broken");
+  let refused = 0;
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    try {
+      await callable.dispute({ disputeId: "nope", resolution: "RESOLVED" }, { auth: { uid: "rate_caller" } });
+    } catch (error) {
+      if (error.code === "resource-exhausted") refused += 1;
+    }
+  }
+  assert.ok(refused >= 1, "the 11th and 12th calls must be refused by the limiter");
+  // The id is built by the production helper, not hand-written: a hand-built string here would agree
+  // with itself whatever the helper did, which is how a key-corrupting regex survived review once
+  // already. `rateDocId` is the same function the limiter uses, so this reads the document it wrote.
+  const counter = (await db.collection("callable_rate_limits")
+    .doc(rateDocId("resolveDispute", "rate_caller")).get()).data();
+  assert.ok(counter, `the counter document must exist at ${rateDocId("resolveDispute", "rate_caller")}`);
+  assert.equal(counter.count, 10, "the counter stops at the limit; refusals must not advance it");
+});
+
+test("REM-017: one caller's budget does not spend another's", async () => {
+  await reset();
+  // The limiter keys on uid. Two people must not share a bucket, or one busy client throttles everyone
+  // behind the same account... and, conversely, a limit keyed on IP alone would throttle a whole office.
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    try {
+      await callable.dispute({ disputeId: "nope", resolution: "RESOLVED" }, { auth: { uid: "busy_caller" } });
+    } catch { /* refusals are the point */ }
+  }
+  const other = await db.collection("callable_rate_limits")
+    .doc(rateDocId("resolveDispute", "quiet_caller")).get();
+  assert.equal(other.exists, false, "an unrelated caller must have no counter at all");
 });
 
 test("GAP5: a non-admin cannot change a worker's activation", async () => {

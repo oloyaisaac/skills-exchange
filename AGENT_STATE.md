@@ -256,6 +256,10 @@ The independent review of the second round found three defects; this pass fixes 
 - **A guard blind spot, found and reported.** `check_admin_audit_written` saw only `isAdmin(context)`;
   widening it to `authorizeAdmin(context)` took the gated set from 7 to 15 and exposed five GAP-004
   mutators with no audit record. They are recorded in `KNOWN_UNAUDITED`, **not fixed** -- that is GAP-004.
+  *Updated 2026-11-24:* `reviewGuarantorSubmission` has since been closed (REM-077) and moved to
+  `MUST_AUDIT`; four remain (`refundEscrow`, `resolveReport`, `openReconciliationCase`,
+  `recordReconciliationEvidenceFingerprint`). The counts in this section are from the original pass and
+  are kept unedited for that reason.
 - **Evidence:** tsc 0; build 0; backend **1004/1004** (949 core + 55 callables, was 989/40); guards 74/75
   (`check_lint_report` needs the Gradle/Android toolchain). CI pins re-derived from actual output: 1004/55.
 - **Not done:** no emulator (no Firebase CLI, no JDK), no rules execution, no CI, no deployment. The fake

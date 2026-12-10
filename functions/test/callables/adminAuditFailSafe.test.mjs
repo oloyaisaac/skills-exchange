@@ -316,6 +316,59 @@ test("B3: a failed dispute audit write fails the call and says the decision stan
   assert.deepEqual(auditRows(fake), [], "and still no audit row exists");
 });
 
+/**
+ * B4 is the one case where the decision is UNDONE rather than left standing, and the difference is
+ * deliberate.
+ *
+ * `reviewGuarantorSubmission` was in `KNOWN_UNAUDITED` until GAP-004 was closed: it approved a worker's
+ * guarantors, wrote NIN fingerprints and notified the worker with no `admin_audit` row at all. Unlike
+ * `resolveDispute`, its forward write happens entirely inside this callable and nothing external has
+ * been committed when the audit fails -- no refund is in flight. So the decision CAN be taken back, and
+ * a guarantor approval that cannot be attributed is not allowed to stand: it is what unlocks a worker's
+ * bidding.
+ *
+ * The test asserts both halves: the call fails, AND the submission is back at the status it held, so
+ * there is no approved-but-unattributed review left behind. It also asserts the failed attempt itself is
+ * recorded in `admin_audit_reconciliation` -- an audit that could not be written is the most interesting
+ * event in the trail, not the least.
+ */
+test("B4: a failed audit write rolls the guarantor decision back and records the attempt", async () => {
+  const fake = new AuditWriteFails(
+    seeded({
+      guarantor_submissions: {
+        [WORKER]: { status: "PENDING", guarantorCount: 2, reviewFeedback: "" },
+      },
+    })
+  );
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+
+  let returned;
+  const error = await lib.reviewGuarantorSubmission
+    .run({ workerId: WORKER, decision: "APPROVE", ninStatus: "VERIFIED" }, ADMIN)
+    .then((value) => {
+      returned = value;
+      return null;
+    })
+    .catch((e) => e);
+
+  assert.ok(error, "the callable must reject when its mandatory audit write fails");
+  assert.equal(returned, undefined, "no success value may be returned");
+  assert.ok(fake.auditWriteAttempts > 0, "the audit write was actually attempted");
+
+  // The decision was taken back: no approved-but-unattributed guarantor review exists.
+  const submission = fake.rows("guarantor_submissions").get(WORKER);
+  assert.equal(submission.status, "PENDING", "the decision must not stand without its audit row");
+
+  // And the failure is itself on the record.
+  const reconciliation = [...fake.rows("admin_audit_reconciliation").values()];
+  assert.equal(reconciliation.length, 1, "a mandatory audit that could not be written is recorded");
+  assert.equal(reconciliation[0].operation, "GUARANTOR_REVIEW");
+  assert.equal(reconciliation[0].entityType, "guarantor_submissions");
+  assert.equal(reconciliation[0].entityId, WORKER);
+
+  assert.deepEqual(auditRows(fake), [], "no admin_audit row claims a decision that was undone");
+});
+
 // ---------------------------------------------------------------------------
 // Test C -- the failure reaches the caller as a safe, structured error.
 // ---------------------------------------------------------------------------
@@ -412,10 +465,16 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // 7 since INCIDENT-01 added the WORKER_SUSPEND record for a safety freeze. It is written after the
   // activation write and rethrows ("the freeze stands"), so it propagates like the rest. REVIEW-MOD
   // added the sixth on the same terms.
+  // 8 since GAP-004 closed `reviewGuarantorSubmission`. That site is the ONE deliberate exception to the
+  // rule below, and it is a stronger guarantee rather than a weaker one: it cannot let the failure
+  // escape, because it has to UNDO the decision first. A guarantor review that cannot be attributed must
+  // not stand -- it is what unlocks a worker's bidding -- so the catch compensates and then throws
+  // `AUDIT_WRITE_FAILED`. The compensation is asserted by name below, so this stays a checked exemption
+  // rather than a hole.
   assert.equal(
     callLines.length,
-    7,
-    `expected 7 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+    8,
+    `expected 8 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 
@@ -428,10 +487,19 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   const lines = source.split("\n");
   for (const { number } of callLines) {
     const enclosing = enclosingTry(lines, number - 1);
-    assert.equal(
-      enclosing,
-      null,
-      `the audit write at line ${number} sits inside a try/catch that can swallow it`
+    if (enclosing === null) continue;
+    // The one exempt site: `reviewGuarantorSubmission` audits after a conditional write so it can put
+    // that write back. Checked by looking for the compensation, not by exempting a line number.
+    const block = lines.slice(number - 1, number + 30).join("\n");
+    const compensates =
+      block.includes("restoreIfUnchanged(") &&
+      block.includes('"AUDIT_WRITE_FAILED"') &&
+      block.includes("recordAuditReconciliation(");
+    assert.ok(
+      compensates,
+      `the audit write at line ${number} sits inside a try/catch and does not compensate for the decision ` +
+        `it could not attribute. Either let the failure escape, or undo the decision and record the ` +
+        `attempt — a swallowed audit failure with the decision left standing is the defect this test exists for.`
     );
   }
 });
