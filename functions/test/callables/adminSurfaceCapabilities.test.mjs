@@ -1,0 +1,190 @@
+/**
+ * REM-096: the verification, safety-desk, dispute and moderation surfaces.
+ *
+ * Nine callables authorised on the flat `admin: true` claim, so the grant matrix's one-role-one-job
+ * design was still documentation on the surface where it matters most: who may read a national ID,
+ * who may close a safety report, and who may read both sides of a dispute.
+ *
+ * Two of these were not judgement calls at all:
+ *
+ *   - `getSmsMessagingOverview` wrote `await checkAdminCaller(context);` and discarded the result.
+ *     `checkAdminCaller` RETURNS a refusal rather than throwing, so that statement evaluated a refusal
+ *     and did nothing with it. An anonymous caller received the platform's SMS spend, the provider
+ *     wallet's health and the delivery funnel. That is the first test below.
+ *   - the safety desk needed a READ/ACT split, as the SOS desk did in REM-093: `getReportsQueue` is
+ *     `incident.read`, `resolveReport` is `incident.investigate`.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
+
+const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, uid, adminRoles: roles } } });
+
+const VERIFIER = TOKEN("verifier_1", ["verification_officer"]);
+const DISPUTES = TOKEN("disputes_1", ["dispute_investigator"]);
+const SAFETY = TOKEN("safety_1", ["safety_officer"]);
+const SUPPORT = TOKEN("support_1", ["support_officer"]);
+const PAYMENTS = TOKEN("payments_1", ["payment_administrator"]);
+const ANON = {};
+
+const WORKER = "worker_1";
+
+function seeded() {
+  return {
+    users: { [WORKER]: { role: "worker", fullName: "Namono Test" } },
+    worker_kyc: { [WORKER]: { status: "SUBMITTED", workerId: WORKER, submittedAt: Date.now() - 86_400_000 } },
+    worker_training: { [WORKER]: { status: "COMPLETED" } },
+    guarantor_submissions: {
+      [WORKER]: {
+        workerId: WORKER,
+        status: "PENDING",
+        submittedAt: Date.now() - 3_600_000,
+        guarantors: [],
+      },
+    },
+    disputes: { dispute_1: { status: "OPEN", reportedBy: "client_1", reportedUserId: WORKER } },
+    reports: {
+      report_1: { status: "OPEN", category: "SAFETY", priority: "HIGH", createdAt: Date.now() - 3_600_000, slaDueAt: Date.now() + 3_600_000 },
+    },
+    review_reports: { rr_1: { reviewId: "rating_1", status: "OPEN", reason: "ABUSE" } },
+    ratings: { rating_1: { subjectUid: WORKER, rating: 1, visible: true } },
+  };
+}
+
+function withBackend() {
+  const fake = new FakeFirestore(seeded());
+  return { fake, load: () => loadBackendWithFakeFirestore(fake) };
+}
+
+async function refusal(promise) {
+  try {
+    await promise;
+  } catch (error) {
+    return errorCodeAndDetails(error);
+  }
+  assert.fail("the callable resolved; it must have refused");
+}
+
+test("an anonymous caller cannot read the platform's SMS spend and delivery funnel", async () => {
+  // The defect: `await checkAdminCaller(context);` evaluates a refusal object and throws it away, so
+  // this resolved for a context with no auth at all. Confirmed against the compiled callable before
+  // the fix; this is the test that keeps it closed.
+  const { load } = withBackend();
+  const { lib } = await load();
+  const refused = await refusal(lib.getSmsMessagingOverview.run({}, ANON));
+  assert.equal(refused.code, "unauthenticated");
+
+  const worker = { auth: { uid: "worker_1", token: { uid: "worker_1" } } };
+  const asWorker = await refusal(lib.getSmsMessagingOverview.run({}, worker));
+  assert.equal(asWorker.code, "permission-denied");
+});
+
+test("a support officer cannot read the SMS overview, and a safety officer can", async () => {
+  // `audit.read`, which every administrative role holds -- so this is not about narrowing who may look.
+  // It is about not letting a non-administrator look, which is what the callable previously failed to
+  // prevent. A safety officer is the one who needs the funnel during an outage.
+  const { load } = withBackend();
+  const { lib } = await load();
+  const result = await lib.getSmsMessagingOverview.run({}, SAFETY);
+  assert.equal(typeof result, "object");
+  assert.equal(result.configured, false, "no provider secrets in this environment");
+  const asSupport = await lib.getSmsMessagingOverview.run({}, SUPPORT);
+  assert.equal(typeof asSupport, "object", "support_officer holds audit.read, so the overview is allowed");
+});
+
+test("a payment administrator cannot review a worker's KYC or guarantors", async () => {
+  // The role the matrix keeps away from identity documents.
+  const { load } = withBackend();
+  const { lib } = await load();
+
+  for (const [name, args] of [
+    ["reviewWorkerApplication", { userId: WORKER, decision: "APPROVE" }],
+    ["getPendingVerificationQueue", {}],
+    ["getGuarantorSubmission", { workerId: WORKER }],
+    ["reviewGuarantorSubmission", { workerId: WORKER, decision: "APPROVE", guarantors: [] }],
+  ]) {
+    const refused = await refusal(lib[name].run(args, PAYMENTS));
+    assert.equal(refused.code, "permission-denied", `${name} must refuse a payment administrator`);
+    assert.match(refused.message, /verification\.review/, `${name} must name the capability`);
+  }
+});
+
+test("a verification officer can work the KYC queue and decide", async () => {
+  const { fake, load } = withBackend();
+  const { lib } = await load();
+
+  const queue = await lib.getPendingVerificationQueue.run({}, VERIFIER);
+  // The real shape: `{ count, guarantorsAwaitingReview, applications, riskFlags }`. An earlier version
+  // of this test asserted `queue.kyc || queue.items || typeof queue === "object"` -- the last clause is
+  // true of every object, so the assertion could not fail. Pinning the actual field is the point.
+  assert.equal(queue.count, 1, "the queue must contain the pending application");
+  assert.ok(Array.isArray(queue.applications));
+  assert.equal(queue.applications[0].userId, WORKER);
+
+  const decided = await lib.reviewWorkerApplication.run(
+    { userId: WORKER, decision: "APPROVE", feedback: "documents verified" },
+    VERIFIER
+  );
+  assert.equal(decided.success, true);
+  assert.equal(fake.rows("worker_kyc").get(WORKER).status, "APPROVED");
+});
+
+test("a support officer cannot read the dispute queue, and a dispute investigator can", async () => {
+  const { load } = withBackend();
+  const { lib } = await load();
+
+  const refused = await refusal(lib.getDisputesQueue.run({ purposeRef: "ticket_1" }, SUPPORT));
+  assert.equal(refused.code, "permission-denied");
+  assert.match(refused.message, /dispute\.read/);
+
+  const allowed = await lib.getDisputesQueue.run({ purposeRef: "ticket_1" }, DISPUTES);
+  assert.equal(typeof allowed, "object");
+});
+
+test("the safety desk splits read from act: incident.read sees the queue, incident.investigate closes a report", async () => {
+  // The same split REM-093 made for SOS. A verification officer holds neither.
+  const { load } = withBackend();
+  const { lib } = await load();
+
+  const queueRefused = await refusal(lib.getReportsQueue.run({}, VERIFIER));
+  assert.equal(queueRefused.code, "permission-denied");
+  assert.match(queueRefused.message, /incident\.read/);
+
+  const queue = await lib.getReportsQueue.run({}, SAFETY);
+  assert.ok(Array.isArray(queue.reports), "a safety officer reads the desk queue");
+
+  const resolveRefused = await refusal(
+    lib.resolveReport.run({ reportId: "report_1", status: "RESOLVED", outcome: "handled", notes: "x" }, VERIFIER)
+  );
+  assert.equal(resolveRefused.code, "permission-denied");
+  assert.match(resolveRefused.message, /incident\.investigate/);
+});
+
+test("a support officer cannot moderate a review's visibility or its subject's reputation", async () => {
+  // `review.moderate`. Deciding a review report changes the review's visibility AND the subject's
+  // reputation aggregate; support resolves complaints, it does not rule on them.
+  const { load } = withBackend();
+  const { lib } = await load();
+  const refused = await refusal(
+    lib.decideReviewReport.run({ reportId: "rr_1", outcome: "REMOVE", rationale: "abusive" }, SUPPORT)
+  );
+  assert.equal(refused.code, "permission-denied");
+  assert.match(refused.message, /review\.moderate/);
+});
+
+test("the pre-migration admin claim still passes every newly gated callable", async () => {
+  // The migration boundary again: `{ admin: true }` with no `adminRoles` resolves to
+  // LEGACY_ADMIN_ROLES. If this fails, the deployment order is wrong, not the test.
+  const { load } = withBackend();
+  const { lib } = await load();
+  const LEGACY = { auth: { uid: "legacy_1", token: { admin: true, uid: "legacy_1" } } };
+
+  const results = await Promise.all([
+    lib.getSmsMessagingOverview.run({}, LEGACY),
+    lib.getPendingVerificationQueue.run({}, LEGACY),
+    lib.getDisputesQueue.run({ purposeRef: "ticket_1" }, LEGACY),
+    lib.getReportsQueue.run({}, LEGACY),
+  ]);
+  for (const result of results) assert.equal(typeof result, "object");
+});

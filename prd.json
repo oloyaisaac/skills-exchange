@@ -9637,6 +9637,144 @@
       "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
       "notes": "The two gates are written as two literal calls in an if/else rather than a computed argument. activate is a validated boolean so the branches are exhaustive, but a capability chosen from an expression is one no static guard can read -- and check_capability_enforcement's first version silently ignored the computed form, which is exactly how the gap survived a green guard.",
       "verification_note": "evidence: 5/5 in test/callables/workerActivationCapability.test.mjs. Probe A (suspend branch un-gated) fails tests 1 and 3 while the safety officer still passes; probe B (a single verification.review gate for both powers) fails 1, 2 and 3. The different failure sets show the tests report which mistake was made, not just that something is wrong. Measured coverage after: 8 callables gated on 7 capabilities, 15 still flat -- and the guard itself was fixed to read EVERY gate in a body, because it read only the first and reported the un-gated state as unchanged. Suite 1502 = 1387 pure-core + 115 callable; guards 114 (91 with --selftest); coverage 97.74/90.47/97.63."
+    },
+    {
+      "id": "REM-095",
+      "phase": 20,
+      "title": "My own coverage guard counted three party-scoped callables as un-gated admin surfaces",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-093",
+        "REM-094"
+      ],
+      "description": "check_capability_enforcement.mjs, added in REM-093 to make the capability matrix measured rather than asserted, classified any callable with an admin test as 'an admin callable on the flat claim'. getRefundStatus and readRefundStatus admit an administrator OR the resident who requested the refund OR the job's owner; getSosDispatchStatus admits the reporter, the assigned provider OR an administrator. Counting those as admin surfaces inflated the reported gap and, worse, pointed at the obvious fix -- gate them on payment.read -- which would lock a resident out of checking whether their money came back. A guard that reports the wrong set is worse than a shorter report, because the action it prompts is a regression.",
+      "goal": "Party-scoped callables are recorded and verified, not silently miscounted, and the requester's access is proven by a fast test",
+      "scope": {
+        "include": [
+          "scripts/check_capability_enforcement.mjs",
+          "functions/test/callables/refundStatusParties.test.mjs",
+          "docs/TRUST_SAFETY_GAP_MATRIX.md"
+        ],
+        "exclude": [
+          "Gating the three party-scoped callables -- that would be the defect, not the fix",
+          "getSosDispatchStatus behaviour changes of any kind -- it is not a REM-095 concern"
+        ]
+      },
+      "files_likely_affected": [
+        "scripts/check_capability_enforcement.mjs",
+        "functions/test/callables/refundStatusParties.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "The three party-scoped callables are pinned by name with what each admits, not detected by a guess",
+        "A pinned entry whose admin test stops being a disjunction fails the guard",
+        "The flat-gated count excludes party-scoped callables and the matrix says 12, not 15",
+        "A resident can read the status of their own refund; a stranger cannot; an unauthenticated caller is told to sign in",
+        "Removing the requester disjunction fails the callable test and the guard"
+      ],
+      "verification": "4 callable tests plus three guard probes: the requester removed (two spellings), and a non-existent capability",
+      "evidence_required": "The probe that removes `requestedBy === callerUid` fails 'the resident who requested a refund can read its status' and simultaneously fails the guard on the party-scoped pin",
+      "source_finding": "the guard's own first heuristic reported 15 flat-gated callables when the true number was 12",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "The first pin check only asked 'is a caller-uid comparison present anywhere in the body'. Its probe did not fire: getRefundStatus rewritten to admin-only still compared the uid in the job-owner fallback, so a resident locked out of their refund passed the check. The pattern now requires the admin test itself to be a disjunct, and the behavioural proof lives in the callable suite rather than in a regex.",
+      "verification_note": "evidence: 4/4 in test/callables/refundStatusParties.test.mjs. Probes: (1) `allowed = hasAdminClaim(...)` in readRefundStatus -> guard FAILS on the party-scoped pin; (2) `allowed = isAdmin` in getRefundStatus -> guard FAILS, and the callable probe also fails 'the resident who requested a refund can read its status' while the job-owner and administrator tests still pass, so the failure names the regression. (3) `incident.write` passed to requireCapability -> guard reports both the wrong pairing and 'not a member of ADMIN_CAPABILITIES'. Measured: 8 gated callables on 7 capabilities, 12 flat, 3 party-scoped. Suite 1506 = 1387 pure-core + 119 callable."
+    },
+    {
+      "id": "REM-096",
+      "phase": 20,
+      "title": "An anonymous caller could read the platform's SMS spend, and eight other admin surfaces ignored the role matrix",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-093",
+        "REM-094",
+        "REM-095"
+      ],
+      "description": "Nine callables still authorised on the flat admin:true claim: the whole verification surface (reviewWorkerApplication, getPendingVerificationQueue, reviewGuarantorSubmission, getGuarantorSubmission), the safety desk (getReportsQueue, resolveReport), disputes (getDisputesQueue) and moderation (decideReviewReport). Worse, getSmsMessagingOverview was not admin-only at all despite a comment saying it was: it wrote `await checkAdminCaller(context);` and discarded the result, and checkAdminCaller RETURNS a refusal rather than throwing, so the statement evaluated a refusal and threw it away. Driving the compiled callable with `{}` as the context resolved and returned platform SMS spend in UGX, the provider wallet's health and the delivery funnel.",
+      "goal": "Every one of the nine requires the capability the grant matrix names, and the anonymous-access hole is closed and proven",
+      "scope": {
+        "include": [
+          "functions/src/index.ts",
+          "functions/test/callables/adminSurfaceCapabilities.test.mjs",
+          "scripts/check_capability_enforcement.mjs",
+          "docs/TRUST_SAFETY_GAP_MATRIX.md"
+        ],
+        "exclude": [
+          "The three reconciliation callables -- left flat deliberately, see REM-097",
+          "Any change to checkAdminCaller itself; its contract is correct and the caller was wrong"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "functions/test/callables/adminSurfaceCapabilities.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "An anonymous caller is refused by getSmsMessagingOverview as unauthenticated",
+        "A non-admin worker is refused as permission-denied",
+        "The four verification callables require verification.review and refuse a payment administrator",
+        "getDisputesQueue requires dispute.read",
+        "getReportsQueue requires incident.read while resolveReport requires incident.investigate",
+        "decideReviewReport requires review.moderate",
+        "A pre-migration admin token still passes all nine"
+      ],
+      "verification": "8 callable tests plus a per-gate probe that removes each gate individually and confirms a named test fails",
+      "evidence_required": "Removing any one of the eight new gates fails a specific test; restoring the discarded checkAdminCaller result fails the anonymous-access test specifically",
+      "source_finding": "the coverage guard, once it could see capabilities, left nine flat-gated admin surfaces; reading getSmsMessagingOverview revealed it had no working gate at all",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "getSmsMessagingOverview takes audit.read rather than payment.read: the view reports money but its subject is the messaging pipeline, and SOS dispatch rides on SMS, so a safety officer needs the funnel during an outage. Every administrative role holds audit.read, so this narrows nothing that was legitimate -- it closes the hole that let a non-administrator in. The safety desk needed the same read/act split REM-093 made for SOS: getReportsQueue is incident.read, resolveReport is incident.investigate.",
+      "verification_note": "evidence: 8/8 in test/callables/adminSurfaceCapabilities.test.mjs. Probe: restoring `await checkAdminCaller(context);` fails exactly 'an anonymous caller cannot read the platform's SMS spend and delivery funnel' and nothing else. Per-gate probes (each gate removed alone, rebuilt): reviewWorkerApplication -> 'a payment administrator cannot review a worker's KYC or guarantors'; getPendingVerificationQueue -> same; reviewGuarantorSubmission -> same; getGuarantorSubmission -> same; getDisputesQueue -> 'a support officer cannot read the dispute queue'; getReportsQueue -> 'the safety desk splits read from act'; resolveReport -> same; decideReviewReport -> 'a support officer cannot moderate a review's visibility'. Measured: 17 gated callables on 10 of 21 capabilities, 3 flat. Suite 1514 = 1387 pure-core + 127 callable."
+    },
+    {
+      "id": "REM-097",
+      "phase": 20,
+      "title": "Reconciling a broken audit chain needed a capability the grant matrix did not have",
+      "priority": "HIGH",
+      "status": "DONE",
+      "depends_on": [
+        "REM-093",
+        "REM-094",
+        "REM-095",
+        "REM-096"
+      ],
+      "description": "The last three flat-gated admin callables were the reconciliation ones: openReconciliationCase, recordReconciliationEvidenceFingerprint and completeAuditReconciliation. They write audit evidence -- a marker recording that a failed audit write was examined and resolved. The grant matrix had no capability for that. audit.read was the obvious candidate and is wrong: read_only_auditor holds it and its definition in the same file is 'can read audit evidence and do nothing else', so audit.read would have let the read-only auditor sign off a broken audit chain. role.assign would have produced the right ACCESS (super_admin only) under a name that says reconciliation is a role change.",
+      "goal": "Writing audit evidence has its own capability, held by the role that should hold it, and the last three callables are gated",
+      "scope": {
+        "include": [
+          "functions/src/adminRoles.ts",
+          "functions/src/index.ts",
+          "functions/test/callables/reconciliationCapability.test.mjs",
+          "functions/test/support/fakeFirestore.mjs",
+          "scripts/check_capability_enforcement.mjs",
+          "docs/TRUST_SAFETY_GAP_MATRIX.md"
+        ],
+        "exclude": [
+          "Migrating deployed administrators onto scoped claims -- an operator rollout, and the one thing that still stands between this and enforcement in production",
+          "Giving audit.reconcile to any role other than super_admin"
+        ]
+      },
+      "files_likely_affected": [
+        "functions/src/adminRoles.ts",
+        "functions/src/index.ts",
+        "functions/test/support/fakeFirestore.mjs"
+      ],
+      "acceptance_criteria": [
+        "ADMIN_CAPABILITIES declares audit.reconcile and super_admin alone holds it",
+        "A read_only_auditor, verification_officer and support_officer are all refused on all three reconciliation callables",
+        "A refused caller leaves the reconciliation marker PENDING",
+        "A super_admin can open a case, fingerprint evidence and complete a marker",
+        "A pre-migration admin token keeps access to all three",
+        "No admin callable remains on the flat claim, and the guard pins that at zero",
+        "The guard's denominator for declared capabilities is measured, not hardcoded"
+      ],
+      "verification": "5 callable tests, three per-gate probes, one capability-swap probe, and a formatting guard with its own probe",
+      "evidence_required": "Gating the three on audit.read instead fails all three refusal tests while super_admin still passes, which is the proof the new capability is necessary rather than decorative",
+      "source_finding": "the capability-coverage work reached its last three callables and found the matrix could not express what they do",
+      "reviewer": "R09",
+      "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
+      "notes": "Two test-harness defects were fixed on the way, both of the same kind: a fake that was less capable than Firestore. transaction.getAll did not exist, so recordReconciliationEvidenceFingerprint threw 'tx.getAll is not a function' and the feature was unreachable from the callable suite; and three of my own requireCapability injections had been written onto the same line as the following statement -- valid TypeScript, correct behaviour, invisible to every test, and misleading to a reviewer. The guard now refuses a gate that shares its line.",
+      "verification_note": "evidence: 5/5 in test/callables/reconciliationCapability.test.mjs. Probes: (a) swap all three gates to audit.read -> fails tests 1, 2 and 3 (reader roles admitted) while test 4 (super_admin) still passes; (b) remove openReconciliationCase's gate alone -> fails tests 1 and 3; (c) remove recordReconciliationEvidenceFingerprint's or completeAuditReconciliation's alone -> each fails test 2. Two fixture errors of mine were caught by the callables' own validators (a non-UUID id, a prose reason, a missing targetUid) -- the code was right each time. Measured after: 20 callables gated on 11 of 22 capabilities, 0 flat, 3 party-scoped. Row 2 of the gap matrix moved from PARTLY WIRED to WIRED, with the operator migration named as the one thing still outstanding. Suite 1519 = 1387 pure-core + 132 callable."
     }
   ],
   "current_story": "MSG-001",

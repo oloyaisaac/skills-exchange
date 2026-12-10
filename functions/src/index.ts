@@ -3984,6 +3984,10 @@ function authorizeAdmin(context: functions.https.CallableContext): string {
  */
 export const openReconciliationCase = functions.runWith(callable()).https.onCall(async (data, context) => {
   const actor = authorizeAdmin(context);
+
+  // REM-097: `audit.reconcile`. Opening a case starts an investigation of a reconciliation gap; it
+  // names its own author (`openedBy`) and is part of the audit record rather than a read of it.
+  requireCapability(context, "audit.reconcile");
   if (!isFreshAuth(context.auth?.token?.auth_time, Date.now())) {
     throw new functions.https.HttpsError("failed-precondition", "Recent administrator authentication required.");
   }
@@ -4013,6 +4017,10 @@ export const openReconciliationCase = functions.runWith(callable()).https.onCall
 /** Record an asserted fingerprint only. It is not verified evidence or permission to settle. */
 export const recordReconciliationEvidenceFingerprint = functions.runWith(callable()).https.onCall(async (data, context) => {
   const actor = authorizeAdmin(context);
+
+  // REM-097: `audit.reconcile`, the same capability as the case it belongs to. An evidence fingerprint
+  // is what a reconciliation is later decided on, so writing one is writing the record.
+  requireCapability(context, "audit.reconcile");
   if (!isFreshAuth(context.auth?.token?.auth_time, Date.now())) {
     throw new functions.https.HttpsError("failed-precondition", "Recent administrator authentication required.");
   }
@@ -4115,6 +4123,9 @@ export const completeAuditReconciliation = functions.runWith(callable()).https.o
   // operator's uid, which is what the completion and its audit row are attributed to.
   const actor = authorizeAdmin(context);
 
+  // REM-097: `audit.reconcile`. This is the sign-off that says a gap in the audit chain was examined and
+  // resolved; the most consequential of the three, and the one most obviously not a read.
+  requireCapability(context, "audit.reconcile");
   const reconciliationId = typeof data?.reconciliationId === "string" ? data.reconciliationId.trim() : "";
   const resolutionNote = typeof data?.resolutionNote === "string" ? data.resolutionNote.trim() : "";
 
@@ -4245,6 +4256,13 @@ export const getPendingVerificationQueue = functions.runWith(callable()).https.o
     );
   }
 
+  // REM-096: `verification.review`, not `kyc.document.read`.
+  //
+  // The queue returns names, submission times and how long each worker has been waiting -- the worklist
+  // of the review, not the documents themselves. `kyc.document.read` would be wrong in both directions:
+  // it would refuse the reviewer who has to work the queue, and it would imply this callable discloses
+  // an ID document, which it does not.
+  requireCapability(context, "verification.review");
   const requested = typeof data?.limit === "number" && data.limit > 0 ? data.limit : 50;
   const limit = Math.min(Math.floor(requested), 100);
   const now = Date.now();
@@ -4351,6 +4369,10 @@ export const reviewWorkerApplication = functions.runWith(callable()).https.onCal
     );
   }
 
+  // REM-096: `verification.review`. This is the KYC decision that unlocks a worker's ability to bid;
+  // the role that owns it is `verification_officer`, and a role with no verification duty has no reason
+  // to read a national ID and rule on it.
+  requireCapability(context, "verification.review");
   const { userId, decision, feedback } = data;
   if (!userId || !decision) {
     throw new functions.https.HttpsError(
@@ -4711,6 +4733,10 @@ async function mintPrivatePhotoUrls(
 export const getGuarantorSubmission = functions.runWith(callable()).https.onCall(async (data, context) => {
   authorizeAdmin(context);
 
+  // REM-096: `verification.review` for the queue and the decision. This one returns a masked NIN -- the
+  // reviewer has to identify the guarantor to rule on them -- so it is the review's evidence, not a
+  // general document read.
+  requireCapability(context, "verification.review");
   const workerIdResult = readWorkerId(data);
   if (!workerIdResult.ok) {
     throw new functions.https.HttpsError(workerIdResult.code, workerIdResult.message);
@@ -4777,6 +4803,9 @@ export const getGuarantorSubmission = functions.runWith(callable()).https.onCall
 export const reviewGuarantorSubmission = functions.runWith(callable()).https.onCall(async (data, context) => {
   const adminUid = authorizeAdmin(context);
 
+  // REM-096: `verification.review`. This approves or rejects a worker's guarantors and writes NIN
+  // fingerprints, so it is the same decision surface as the worker application itself.
+  requireCapability(context, "verification.review");
   const validated = validateGuarantorReviewInput(data, adminUid);
   if (!validated.ok) {
     throw new functions.https.HttpsError(validated.code, validated.message);
@@ -5635,6 +5664,9 @@ export const getDisputesQueue = functions.runWith(callable()).https.onCall(async
     );
   }
 
+  // REM-096: `dispute.read`. Every dispute's statements, evidence references and payment records,
+  // returned to any holder of the flat claim; the role designed for it is `dispute_investigator`.
+  requireCapability(context, "dispute.read");
   // PHASE 2 / §8: reading other people's dispute evidence is a SENSITIVE READ, and it is now recorded.
   //
   // What this callable did: returned every dispute -- both parties' statements, evidence references and
@@ -6031,6 +6063,11 @@ export const fileReport = functions.runWith(callable()).https.onCall(async (data
 /** R10-P2-02: the operator queue, with the SLA deadline on every row. */
 export const getReportsQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
   const adminUid = authorizeAdmin(context);
+
+  // REM-096: `incident.read`. This is the safety desk's queue: reports with an SLA deadline, whose
+  // `breachingSla` flag is what tells a desk it is falling behind. Same capability as the SOS queue
+  // because it is the same desk -- `getSafetyMetrics` already counts these rows.
+  requireCapability(context, "incident.read");
   const status = typeof data?.status === "string" ? data.status : "";
   let query = db.collection("reports").orderBy("createdAt", "desc");
   if (status) query = query.where("status", "==", status);
@@ -6052,6 +6089,11 @@ export const getReportsQueue = functions.runWith(callable()).https.onCall(async 
 /** R10-P2-02: close or progress a report — attributed, forward-only, with a readable outcome. */
 export const resolveReport = functions.runWith(callable()).https.onCall(async (data, context) => {
   const adminUid = authorizeAdmin(context);
+
+  // REM-096: `incident.investigate`, matching `acknowledgeSos`. This is the decision on a filed safety
+  // report -- forward-only, attributed, recorded by `decideTriage`. A capability that reads the queue
+  // is not the one that closes a report on it.
+  requireCapability(context, "incident.investigate");
   const reportId = typeof data?.reportId === "string" ? data.reportId.trim() : "";
   const status = String(data?.status ?? "").toUpperCase() as ReportStatus;
   if (!reportId) {
@@ -6554,6 +6596,10 @@ export const decideReviewReport = functions.runWith(callable()).https.onCall(asy
   if (!isAdmin(context)) {
     throw new functions.https.HttpsError("permission-denied", "Admin access required to moderate reviews.");
   }
+
+  // REM-096: `review.moderate`. This changes a review's visibility AND the subject's reputation
+  // aggregate, so it is moderation rather than support.
+  requireCapability(context, "review.moderate");
   const reportId = typeof data?.reportId === "string" ? data.reportId.trim() : "";
   const outcome = String(data?.outcome || "").trim() as ModerationOutcome;
   const rationale = String(data?.rationale || "");
@@ -8828,13 +8874,32 @@ export const resolveOpportunityLink = functions.runWith(
 /**
  * Admin monitoring view.
  *
- * Restricted to admins by `checkAdminCaller`, which every other privileged callable uses — the brief
- * requires the monitoring view to be admin-only, and reusing the existing helper means there is one
- * definition of "admin" rather than a second one that can drift.
+ * REM-096: this was NOT restricted to admins, despite the paragraph that used to sit here saying it
+ * was "restricted to admins by `checkAdminCaller`".
+ *
+ * `checkAdminCaller` does not throw. It RETURNS `{ ok: false, code, message }`, and every correct
+ * caller reads that result -- `acknowledgeSos` and `resolveSosIncident` do, which is why they are safe.
+ * This one wrote `await checkAdminCaller(context);` and discarded it. `await` on a plain object is a
+ * no-op, so the statement evaluated a refusal and threw it away. Any caller -- anonymous, a worker, a
+ * suspended account -- reached the body and got the platform's SMS spend in UGX, the provider wallet's
+ * health and the delivery funnel. Verified by driving the compiled callable with `{}` as the context:
+ * it resolved.
+ *
+ * That is the shape of defect a shared helper invites: the call LOOKS like every other privileged
+ * callable's gate, so a reviewer checks that the line is present rather than what it does with the
+ * answer. The gate is now `requireCapability`, which throws and cannot be ignored by accident.
+ *
+ * `audit.read` rather than `payment.read`, deliberately. The view does report money -- month spend and
+ * the wallet level -- but its subject is the platform's own messaging pipeline, and the delivery funnel
+ * is the thing an operator needs during an outage. SOS dispatch rides on SMS: restricting this to the
+ * two roles holding `payment.read` would leave a safety officer unable to see, in the middle of an
+ * emergency, that the messages the desk relies on are failing to send. Every administrative role holds
+ * `audit.read`, which makes it the right fit for an oversight view -- and it still refuses every
+ * non-administrator, which is what this callable previously refused.
  */
 export const getSmsMessagingOverview = functions.runWith(providerCallable({ secrets: UGATEXT_SECRETS }))
   .https.onCall(async (_data, context) => {
-    await checkAdminCaller(context);
+    requireCapability(context, "audit.read");
     const provider = ugatextProviderFromSecrets();
     const store = firestoreStore(db as any);
     const now = Date.now();
