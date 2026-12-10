@@ -1230,11 +1230,10 @@ test("an open job blocks deletion; a finished one does not", async () => {
   await assert.rejects(
     callable.deleteAccount({ jobIds: ["job_open"] }, freshCaller("resident_1")),
     (e) => {
-      assert.notDeepEqual(e.details?.blockers, ["OPEN_JOB"], "a completed job no longer blocks");
-      assert.notInclude(
-        e.details?.blockers ?? [],
-        "OPEN_JOB",
-        "the gate no longer names the job, so the deletion proceeded past it"
+      assert.equal(
+        (e.details?.blockers ?? []).includes("OPEN_JOB"),
+        false,
+        "a completed job no longer blocks, so the gate must stop naming it"
       );
       return true;
     }
