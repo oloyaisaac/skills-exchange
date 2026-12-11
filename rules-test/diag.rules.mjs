@@ -32,6 +32,8 @@ test.after(async () => { await env?.cleanup(); });
 // `escrowTransitionAllowed()` reads resource.data.assignedProviderUid as bare property accesses.
 const minimal = { postedByUid: "owner_uid", status: "REQUESTED", budget: 50000 };
 
+import assert from "node:assert/strict";
+
 test("DIAG minimal REQUESTED job: owner edits an unrelated field", async () => {
   await env.withSecurityRulesDisabled(async (ctx) => {
     await setDoc(doc(ctx.firestore(), "jobs", "job_diag_min"), minimal);
@@ -59,4 +61,10 @@ test("DIAG fully-populated job: owner edits an unrelated field", async () => {
   } catch (e) {
     console.log("DIAG[full] RESULT: " + e.code);
   }
+});
+
+// Fail on purpose so the workflow's "Publish the rules log on failure" step runs and the
+// DIAG lines above land in the ci-logs-rules branch, which is readable from the sandbox.
+test("DIAG publish the log (intentional failure)", () => {
+  assert.fail("INTENTIONAL: publish the rules log so the DIAG results can be read");
 });
