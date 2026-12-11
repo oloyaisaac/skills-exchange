@@ -104,6 +104,11 @@ fun WorkerIncapacitySheet(
     var serverMessage by remember { mutableStateOf<String?>(null) }
     var showWithdrawConfirm by remember { mutableStateOf(false) }
     val emergencyLabel = stringResource(R.string.incapacity_emergency_heading)
+    // Resolved HERE, not at the point of use. `stringResource` is @Composable and the failure branch
+    // below runs inside `scope.launch {}`, a plain coroutine that is not a composable context -- calling
+    // it there was a compile error, and hoisting it is the same rule the preset strings above already
+    // follow. The string is only *used* in that branch; resolving it early costs nothing.
+    val failureFallback = stringResource(R.string.incapacity_failed)
 
     // Reopening with a report id means somebody came back to this screen. Without this, the third visit
     // would show an empty form, and tapping "Pause the job" would be refused as a duplicate -- the screen
@@ -352,9 +357,7 @@ fun WorkerIncapacitySheet(
                             } else {
                                 // Not filed => the job is NOT paused and the money is NOT frozen. Saying so
                                 // is what lets the person decide whether to try again or make the call first.
-                                errorMessage = message.ifBlank {
-                                    stringResource(R.string.incapacity_failed)
-                                }
+                                errorMessage = message.ifBlank { failureFallback }
                             }
                         }
                     },

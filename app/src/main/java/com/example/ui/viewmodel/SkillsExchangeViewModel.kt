@@ -4150,6 +4150,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * showed an empty queue. A blank value is refused here for the same reason the server refuses it --
      * sending one would write a meaningless rows into an audit trail that is supposed to answer "why".
      */
+    /**
+     * The reason this operator last opened the queue with.
+     *
+     * Kept so a refresh after a decision reuses the SAME reason instead of inventing one or forcing the
+     * operator to retype it. The server writes every read to the sensitive-read ledger against a stated
+     * purpose, so a refresh with a made-up purpose would corrupt the trail just as surely as no purpose.
+     */
+    private var lastDisputePurpose: String = ""
+
     fun loadDisputesQueue(purposeRef: String, status: String? = null) {
         if (isAdminDisputeLoading.value) return
         val purpose = purposeRef.trim()
@@ -4157,6 +4166,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             adminDisputeError.value = "A reason is required to open the disputes queue."
             return
         }
+        lastDisputePurpose = purpose
         isAdminDisputeLoading.value = true
         arbitrationResult.value = null
         adminDisputeError.value = null
@@ -4226,7 +4236,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             )
             if (success) {
                 arbitrationResult.value = ArbitrationResult.Success
-                loadDisputesQueue()
+                // Refresh with the purpose this queue was opened under. Passing nothing would not
+                // compile, and inventing a placeholder would write a false entry to the audit ledger.
+                // If no purpose was ever recorded the queue is simply left as it is; the operator sees
+                // the refresh's own error state rather than a silent empty list.
+                if (lastDisputePurpose.isNotEmpty()) {
+                    loadDisputesQueue(lastDisputePurpose)
+                }
                 onResult(ArbitrationResult.Success)
             } else {
                 val result = ArbitrationResult.Error("Failed to resolve dispute. Server may be unavailable.")

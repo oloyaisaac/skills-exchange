@@ -284,6 +284,7 @@ private fun AdminArbPurposeField(
     )
 }
 
+@Composable
 private fun AdminArbHeaderRow(
     queueSize: Int,
     isLoading: Boolean,
