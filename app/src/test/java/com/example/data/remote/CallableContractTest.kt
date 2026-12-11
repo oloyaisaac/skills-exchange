@@ -72,7 +72,15 @@ class CallableContractTest {
     @Test
     fun `a wrongly typed field is refused`() {
         try {
-            CallableContracts.payload("setWorkerActivationStatus", "userId" to "u_1", "activate" to "yes")
+            // `reason` is required by this contract now, so the fixture supplies a VALID one. Without
+            // it the call would be refused for the missing reason and this test would pass for the
+            // wrong reason -- the deliberate type error would never be reached.
+            CallableContracts.payload(
+                "setWorkerActivationStatus",
+                "userId" to "u_1",
+                "activate" to "yes",
+                "reason" to "suspected fraud"
+            )
             fail("activate must be a boolean")
         } catch (error: CallableContractException) {
             assertTrue(error.message!!.contains("activate"))

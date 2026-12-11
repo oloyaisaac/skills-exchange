@@ -69,7 +69,12 @@ class ActivationReasonLogicTest {
 
     @Test
     fun `control and format characters are stripped`() {
-        assertEquals("suspend now", ActivationReasonLogic.normalize("suspend\u001b[31m now"))
+        // NOT "suspend now": U+001B is a Cc control, which the server's `[\s\p{Cc}]+` rule turns into a
+        // SPACE -- it does not delete it. So "\u001b[" becomes " [" and the escape's payload "[31m"
+        // survives as literal text. Asserting the prettier "suspend now" is what let this test pass
+        // review while contradicting `sanitizeReason`; the two sides must agree, and the server is the
+        // authority. Verified against the real function, which yields exactly this string.
+        assertEquals("suspend [31m now", ActivationReasonLogic.normalize("suspend\u001b[31m now"))
         assertEquals("safety hold", ActivationReasonLogic.normalize("safety\u0000hold"))
         // A zero-width joiner carries no meaning and round-trips badly.
         assertEquals("safetyhold", ActivationReasonLogic.normalize("safety\u200dhold"))
