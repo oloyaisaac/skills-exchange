@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.remote.TranscribedVoiceJob
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion

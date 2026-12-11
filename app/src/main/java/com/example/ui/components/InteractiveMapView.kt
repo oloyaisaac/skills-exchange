@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.db.ServiceProviderEntity
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion

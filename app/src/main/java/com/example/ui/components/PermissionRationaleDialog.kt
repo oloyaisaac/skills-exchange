@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.*
 import com.example.util.SystemNotificationHelper
 import androidx.compose.material3.MaterialTheme

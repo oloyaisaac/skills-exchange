@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.R
 import com.example.util.SecureScreen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts

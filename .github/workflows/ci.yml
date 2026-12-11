@@ -470,6 +470,12 @@ jobs:
       # normalises the exact characters AAPT rejects.
       - run: node scripts/check_string_resources.mjs --selftest
       - run: node scripts/check_string_resources.mjs
+      # PR #219: the localisation work moved 189 literals to `stringResource(R.string.*)` and fifteen
+      # files never imported `com.example.R`. Nothing caught it until the first Kotlin compilation in the
+      # repository's history, which failed with `Unresolved reference 'R'` fifteen times over. A resource
+      # check cannot see a missing import; this one can.
+      - run: node scripts/check_resources_import.mjs --selftest
+      - run: node scripts/check_resources_import.mjs
       - run: node scripts/check_consent_version.mjs
       # A compliance table that claims a consent capability the code does not have. The
       # "optional marketing consent" row said IMPLEMENTED and described an UNWIRED pure core; ROPA.md

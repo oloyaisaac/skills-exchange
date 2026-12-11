@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.example.R
 import com.example.util.UgandaAdminUnits
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment

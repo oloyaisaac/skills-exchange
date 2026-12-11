@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.db.JobPostEntity
 import com.example.data.db.JobStatus
 import com.example.ui.theme.*

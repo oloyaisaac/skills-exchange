@@ -18,62 +18,69 @@
  * promoted over production. That is a separate written decision; see §4a step 5.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 
-// `functions/lib/` is gitignored: it is BUILD OUTPUT. This script therefore cannot assume it exists, and the
-// Documentation job in CI does not build the functions package -- so a bare static import crashed the guard
-// with a module-resolution stack trace before it could print anything useful. That is a guard failing for a
-// reason unrelated to what it checks, which is how guards get switched off. The import is dynamic and the
-// failure is explained instead.
-/**
- * Compile the functions package so the validator exists.
- *
- * Returns a reason on failure instead of throwing, so the caller can say what is wrong in one line rather
- * than a Node stack trace.
- */
-function buildRestoreModule() {
-  try {
-    const result = spawnSync("npm", ["run", "build"], {
-      cwd: new URL("../functions/", import.meta.url),
-      stdio: "pipe",
-      encoding: "utf8",
-      shell: process.platform === "win32",
-    });
-    if (result.status === 0) return { ok: true };
-    const detail = (result.stderr || result.stdout || "").trim().split("\n").slice(-5).join(" ");
-    return { ok: false, reason: `the functions package did not compile: ${detail}` };
-  } catch (error) {
-    return { ok: false, reason: `could not run the functions build: ${error.message}` };
-  }
+// WHERE THE VALIDATOR COMES FROM, and why it is not a static import.
+//
+// This script needs `assessRestore` and `restoreTargetIsSafe` from `functions/src/restoreValidation.ts`. The
+// obvious implementation -- `import ... from "../functions/lib/restoreValidation.js"` -- failed in CI, twice,
+// for a reason worth recording because it will tempt the next person the same way:
+//
+//   * `functions/lib/` is gitignored BUILD OUTPUT. The Documentation job checks the repository out and runs
+//     `npm ci` for the ROOT package only; it never installs or builds `functions/`. So the file is absent.
+//   * The first fix built it on demand (`npm run build` in `functions/`). That passed here and failed in CI
+//     for the same reason one level down: with no `functions/node_modules`, there is no `tsc` to run.
+//
+// A guard must not depend on an environment the job it runs in does not provide. `restoreValidation.ts` has
+// NO imports -- it is a self-contained pure module -- so its TypeScript is stripped and it is loaded in
+// place, which needs neither a build nor a compiler nor a third-party package:
+//
+//   1. the compiled `functions/lib/restoreValidation.js`, if somebody built it (the operator's laptop, the
+//      backend job) -- the fastest and the most-tested artefact;
+//   2. otherwise `functions/src/restoreValidation.ts` with its type annotations stripped, via
+//      `module.stripTypeScriptTypes` (Node 22.18+).
+//
+// If neither works the script says so in one line and refuses to give a verdict. It never guesses, and it
+// never reports a pass for a check it did not perform.
+let restoreModule = null;
+let loadError = "";
+
+async function loadCompiled() {
+  const url = new URL("../functions/lib/restoreValidation.js", import.meta.url);
+  if (!existsSync(url)) return null;
+  return import(url.href);
 }
 
-const LIB = new URL("../functions/lib/restoreValidation.js", import.meta.url);
-let restoreModule = null;
-let libError = "";
-if (existsSync(LIB)) {
+async function loadFromSource() {
+  const url = new URL("../functions/src/restoreValidation.ts", import.meta.url);
+  if (!existsSync(url)) {
+    throw new Error("functions/src/restoreValidation.ts is missing from this checkout");
+  }
+  const { stripTypeScriptTypes } = await import("node:module");
+  if (typeof stripTypeScriptTypes !== "function") {
+    throw new Error(
+      `Node ${process.versions.node} cannot strip TypeScript types (needs 22.18+); ` +
+        "build the functions package or use a newer Node"
+    );
+  }
+  // `.ts` extension and NO imports: type stripping works per-file and cannot resolve a module graph, which
+  // is fine here and would not be for the rest of `functions/src`.
+  const javascript = stripTypeScriptTypes(readFileSync(url, "utf8"));
+  return import(`data:text/javascript;base64,${Buffer.from(javascript).toString("base64")}`);
+}
+
+for (const loader of [loadCompiled, loadFromSource]) {
   try {
-    restoreModule = await import(LIB.href);
-  } catch (error) {
-    libError = error.message;
-  }
-} else {
-  // Build it, rather than telling the operator to. This script is run by a CI documentation job that has no
-  // reason to install the functions package, and by an operator at 3am who has no reason to know that a
-  // `.mjs` in `scripts/` depends on compiled TypeScript three directories away. A tool whose first action is
-  // "read this error and go and build something else" is a tool that gets bypassed under pressure.
-  //
-  // The build is silent on success and only its failure is reported, because a green `tsc` run in the middle
-  // of a restore check is noise; a RED one means the validator cannot be trusted at all.
-  const built = buildRestoreModule();
-  if (built.ok) {
-    try {
-      restoreModule = await import(LIB.href);
-    } catch (error) {
-      libError = error.message;
+    const loaded = await loader();
+    if (loaded) {
+      restoreModule = loaded;
+      break;
     }
-  } else {
-    libError = built.reason;
+  } catch (error) {
+    loadError = error.message;
   }
+}
+if (restoreModule === null && loadError === "") {
+  loadError = "neither functions/lib/restoreValidation.js nor functions/src/restoreValidation.ts could be loaded";
 }
 
 const { assessRestore, restoreTargetIsSafe } = restoreModule ?? {};
@@ -84,53 +91,54 @@ function arg(name) {
 }
 
 if (process.argv.includes("--selftest")) {
-  // The TARGET-SAFETY check is the one that prevents the irreversible mistake, and it needs no build. It is
-  // asserted even when the decision module is unavailable, so the guard still proves the most important
-  // property on a machine with no compiled output.
+  // A selftest that reports OK while its main subject could not even be loaded is a guard certifying itself
+  // on no evidence -- the exact failure mode this whole script exists to prevent elsewhere. So a load
+  // failure is a FAILURE here, loudly, not a SKIP.
+  if (typeof assessRestore !== "function" || typeof restoreTargetIsSafe !== "function") {
+    console.error(`verify_restore selftest: FAILED -- the validator could not be loaded (${loadError}).`);
+    console.error("It is a self-contained module and needs no build; if this is red, the source is missing or truncated.");
+    process.exit(1);
+  }
+
+  // TARGET SAFETY first: it is the check that prevents the irreversible mistake -- restoring over production.
+  // Proving it needs nothing but the loaded module.
   const targetCases = [
     [restoreTargetIsSafe("skills-exchange-f9189").ok, false, "a production project must be refused"],
     [restoreTargetIsSafe("scratch-restore").ok, true, "a scratch project must be allowed"],
     [restoreTargetIsSafe("   ").ok, false, "an empty target must be refused"],
   ];
-  let targetFailed = 0;
-  for (const [actual, expected, why] of targetCases) {
-    if (actual !== expected) {
-      console.log(`FAIL  ${why}`);
-      targetFailed += 1;
-    }
-  }
 
-  if (typeof assessRestore !== "function") {
-    // Say what was skipped and why, and still exit on the target cases. A selftest that silently passes
-    // because half of it did not run is worse than one that fails.
-    console.log(
-      `verify_restore selftest: target-safety cases ${targetFailed === 0 ? "OK" : "FAILED"}; ` +
-        `decision cases SKIPPED (${libError}). The decision logic is covered by functions/test/restoreValidation.test.mjs.`
-    );
-    process.exit(targetFailed === 0 ? 0 : 1);
-  }
   // A fixture-free proof that the validator says no when it should. The unit tests cover the logic; this
   // proves the CLI's own wiring -- that a blocking finding reaches the exit code, which is what CI reads.
   const now = Date.now();
   // EVERY critical collection must be present, or the "good" case is correctly refused as the wrong export
   // (which is what happened when this fixture was first written with two collections).
   const full = { users: 10, jobs: 10, wallets: 10, worker_kyc: 5, admin_audit: 20 };
-  const ok = assessRestore(
-    { exportedCounts: full, exportedAt: now - 1000 },
-    { restoredCounts: { ...full }, now }
-  );
+  const ok = assessRestore({ exportedCounts: full, exportedAt: now - 1000 }, { restoredCounts: { ...full }, now });
   const bad = assessRestore(
     { exportedCounts: full, exportedAt: now - 1000 },
     { restoredCounts: { ...full, wallets: 9 }, now }
   );
-  const refusals = [
-    restoreTargetIsSafe("skills-exchange-f9189").ok === false,
-    restoreTargetIsSafe("scratch-restore").ok === true,
-    ok.ok === true,
-    bad.ok === false,
+  const cases = [
+    ...targetCases,
+    [ok.ok, true, "a complete, consistent copy must validate"],
+    [bad.ok, false, "a copy missing one wallet must be refused"],
   ];
-  const failed = refusals.filter((value) => !value).length;
-  console.log(failed === 0 ? "verify_restore selftest: OK" : `verify_restore selftest: ${failed} case(s) wrong`);
+
+  let failed = 0;
+  for (const [actual, expected, why] of cases) {
+    if (actual !== expected) {
+      console.log(`FAIL  ${why}`);
+      failed += 1;
+    }
+  }
+  console.log(
+    failed === 0
+      ? `verify_restore selftest: OK (${cases.length} cases; validator loaded from ${
+          restoreModule ? (existsSync(new URL("../functions/lib/restoreValidation.js", import.meta.url)) ? "compiled lib" : "TypeScript source") : "?"
+        })`
+      : `verify_restore selftest: ${failed} of ${cases.length} case(s) wrong`
+  );
   process.exit(failed === 0 ? 0 : 1);
 }
 
@@ -166,8 +174,8 @@ if (target !== undefined) {
 
 if (typeof assessRestore !== "function") {
   console.error(
-    `Cannot validate a restore: ${libError}. The validator is TypeScript compiled to functions/lib, so build ` +
-      "it first with `npm --prefix functions run build`."
+    `Cannot validate a restore: ${loadError}. The validator lives in functions/src/restoreValidation.ts and ` +
+      "normally loads without a build; check that the file exists."
   );
   process.exit(2);
 }
