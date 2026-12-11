@@ -173,7 +173,7 @@ tests, and was never wired into the path that needed it. MSG-002/004 (*documente
 MSG-005 (*called, effect never written*), and **MSG-013** (`smsWordingViolations` tested, never applied
 to a send, so a PII-leaking template would have shipped green).
 
-The repository has 136 guards covering collection, counts, rules parity and doc freshness. **None of them
+The repository has 137 guards covering collection, counts, rules parity and doc freshness. **None of them
 asks "is this tested helper reachable from production?"** A guard that lists helpers whose only callers
 are their own tests would have caught all four defects before a reviewer did.
 

@@ -105,11 +105,18 @@ service cloud.firestore {
       // broken. The `isAdmin()` precondition is preserved, just folded into the expression.
       //
       // `in` on a token with no such key is false, not an error; `.get()` keeps it safe either way.
+      // `[]` IS THE LEGACY STATE, not a denial. The server's `readAdminRolesClaim` maps an empty array
+      // to `{ kind: "absent" }`, and `actorFromToken` turns absent into all seven roles -- so a token
+      // carrying `adminRoles: []` is a full administrator to the API. The version of this function that
+      // required `.size() > 0` made the rules STRICTER than the server, which is the one direction that
+      // produces a console refusing reads the API grants: it reads to an operator as "the console is
+      // broken", and cannot be told apart from a policy decision. Found by the emulator on CI #221, whose
+      // suite asserts `roleAuth()` (an empty array) still reads KYC.
       return isAdmin() &&
         (!request.auth.token.keys().hasAny(['adminRoles']) ||
           (request.auth.token.adminRoles is list &&
-            request.auth.token.adminRoles.size() > 0 &&
-            request.auth.token.adminRoles.hasAll([role])));
+            (request.auth.token.adminRoles.size() == 0 ||
+              request.auth.token.adminRoles.hasAll([role]))));
     }
 
     /** Any of the listed roles. `hasAny` would also be true for a token holding an UNKNOWN role, so the
@@ -118,11 +125,13 @@ service cloud.firestore {
       return isAdmin() && (
         !request.auth.token.keys().hasAny(['adminRoles']) ||
         (request.auth.token.adminRoles is list &&
-          request.auth.token.adminRoles.size() > 0 &&
-          // `hasAny` is the only set operation available here; combined with the per-role validation
-          // in `hasRole` it cannot be widened by an unknown member, because the list passed in is a
-          // literal of known names.
-          request.auth.token.adminRoles.hasAny(roles))
+          // `[]` is the legacy state here for the same reason as in `hasRole`: the server absorbs it into
+          // the absent branch, so the rules must not deny what the API allows.
+          (request.auth.token.adminRoles.size() == 0 ||
+            // `hasAny` is the only set operation available here; combined with the per-role validation
+            // in `hasRole` it cannot be widened by an unknown member, because the list passed in is a
+            // literal of known names.
+            request.auth.token.adminRoles.hasAny(roles)))
       );
     }
 

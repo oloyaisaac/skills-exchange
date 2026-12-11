@@ -281,26 +281,36 @@ test("an unauthenticated or non-admin caller reads nothing", () => {
   }
 });
 
-test("an EMPTY role list cannot be reached with admin true, and denies if it ever is", () => {
-  // THE INVARIANT THIS RESTS ON, checked rather than assumed: `buildAdminClaims` (functions/src/index.ts)
-  // writes `adminRoles: [...nextRoles]` and `admin: nextRoles.length > 0` together, and it is the ONLY
-  // writer of either key. So `admin: true` with `adminRoles: []` is not reachable through any code path --
-  // an empty role set always carries `admin: false`, where `isAdmin()` already denies.
+test("an EMPTY role list is the LEGACY state, exactly as the server reads it", () => {
+  // THIS EXPECTATION WAS WRONG AND THE EMULATOR CAUGHT IT.
   //
-  // If a future writer ever pairs the two, the rules DENY (an empty list is `is list` with `size() == 0`,
-  // so `hasAnyRole` is false) while `readAdminRolesClaim` reads `[]` as the legacy branch and GRANTS. The
-  // safe direction is the rules', and this comment is here so the next person sees the invariant rather
-  // than a surprising assertion.
+  // The first version of this test asserted that `adminRoles: []` denies everything, reasoning that an
+  // empty set of roles is no capability. That is a reasonable reading of the token and the WRONG reading
+  // of this system: `readAdminRolesClaim` maps an empty array to `{ kind: "absent" }`, and
+  // `actorFromToken` turns absent into all seven roles, so the API treats `adminRoles: []` as a FULL
+  // administrator. `buildAdminClaims` pairs a non-empty role set with `admin: true`, and a revocation
+  // writes `admin: false` alongside `[]` -- so a token that is `admin: true` with `[]` did not come from
+  // the revocation path.
+  //
+  // Rules stricter than the server is the failure mode that produces "the console is broken": reads the
+  // API grants get refused, and nobody can tell that from a policy decision. The rules were changed to
+  // match the server; this test now pins the matching behaviour.
   const empty = SHAPES["EMPTY role list"].auth.token;
-  assert.equal(evaluate("isAdmin", empty), true, "the fixture is the shape under discussion");
-  for (const helper of ["canReadKyc", "canReadDisputes", "canReadPayments", "canReadAudit", "isAnyAdminRole"]) {
-    assert.equal(evaluate(helper, empty), false, `${helper} must deny an empty role list`);
+  assert.equal(evaluate("isAdmin", empty), true, "the fixture is `admin: true` with an empty list");
+  for (const helper of [
+    "canReadKyc", "canReadDisputes", "canReadPayments", "canReadAudit", "isAnyAdminRole",
+  ]) {
+    assert.equal(
+      evaluate(helper, empty),
+      true,
+      `${helper} must treat an empty list as the legacy all-roles administrator, because the server does`
+    );
   }
-  // The legacy branch is the ABSENT key, which is a different token, and that one does grant.
+  // And the legacy ABSENT-key token is the same state, so it must give the same answer.
   const legacy = SHAPES["legacy administrator (admin, no adminRoles)"].auth.token;
   assert.equal(evaluate("canReadKyc", legacy), true, "absence of the key is the legacy grant");
-  // And an empty list is NOT flagged malformed -- a revocation that wrote `[]` is a valid list.
-  assert.equal(evaluate("hasMalformedRoles", empty), false, "an empty list is well-formed");
+  // An empty list is still well-formed -- a revocation that wrote `[]` is a valid list, not corruption.
+  assert.equal(evaluate("hasMalformedRoles", empty), false, "an empty list is not malformed");
 });
 
 test("a NON-LIST claim is refused everywhere and flagged as malformed", () => {
