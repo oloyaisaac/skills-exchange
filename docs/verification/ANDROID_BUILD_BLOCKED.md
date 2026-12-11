@@ -47,6 +47,38 @@ actually performed. See `verification/kotlin-check/`:
 That is genuinely useful evidence. It is also explicitly **not** an Android build, and it is not
 counted as one.
 
+## The workflow was verified, and it works
+
+`.github/workflows/android.yml` is not untested infrastructure. A completed run on this branch —
+[run 48755885937](https://github.com/oloyaisaac/skills-exchange/actions/runs/48755885937), `success`,
+5m 38s — executed all of:
+
+| Step | Result |
+| --- | --- |
+| Set up JDK 21 (temurin) | success |
+| Install Android SDK from `dl.google.com` | success |
+| Set up Gradle, wrapper `gradle-9.5.0` | success |
+| `:app:compileDebugKotlin` | success |
+| `:app:testDebugUnitTest` (Robolectric + JUnit) | success |
+| `:app:lintDebug` + gate | success |
+| `:app:jacocoTestReport :app:jacocoTestCoverageVerification` | success |
+
+**What that proves, and what it does not.** The tree at that run (`8f92c411`) has a byte-identical tree
+to this branch's base commit `16640b8` — verified with `git rev-parse 8f92c411^{tree}` versus
+`git rev-parse 16640b8^{tree}`, both `e1262289`. So the environment, the SDK install, the wrapper, the
+dependency resolution and the compiler all work on the code this work started from.
+
+It does **not** prove that the newer commits compile. Those runs predate `ebd98f7`, `82dcc57`, `7682355`
+and `18675dc`, and nothing here has been pushed. Until a run of the current branch completes, the honest
+statement is: *the pipeline works; the new code has not been through it.*
+
+### What changed in the workflow, and why
+
+`compileDebugKotlin` type-checks Kotlin sources and stops. AAPT2 resource linking, the manifest merge and
+D8 dexing all sit downstream of it, and each can fail on a change that compiles cleanly — so a green
+compile is not a green build. `:app:assembleDebug` and an AAPT/manifest error annotator were added
+specifically so the debug APK is *built* rather than inferred, with the APK uploaded as an artifact.
+
 ## The reproducible path
 
 `.github/workflows/android.yml` runs on a GitHub runner, where all of the hosts above are reachable.

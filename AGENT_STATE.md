@@ -1,3 +1,48 @@
+## 2026-11-24 — Worker activation audit closed; the Android pipeline found to be working
+
+**Task 1 — the audit defect, fixed.** `setWorkerActivationStatus` recorded `reason: data?.reason` and the
+client contract declared no such field, so `payload()` dropped the operator's explanation and every
+`WORKER_ACTIVATE` / `WORKER_SUSPEND` row was written without a reason. The rule now lives in
+`ACTIONS_REQUIRING_REASON` + `sanitizeReason` + `buildAdminAuditRecord` in `functions/src/admin.ts`, which
+is the funnel every administrative decision passes through, and is enforced again in the callable before
+any write. `resolveDispute`, the other writer of `WORKER_SUSPEND`, sanitises its dispute-derived reason so
+arbitration-time suspensions cannot fail their own audit.
+
+**The deeper half of the defect: the control did not exist.** `AdminVerificationQueueSheet` had Approve,
+Changes and Reject for KYC and **no suspend or activate control at all**, so a correct backend was
+unreachable from any screen. Buttons and a required reason field are now there, wired through a ViewModel
+method that previously had no call site.
+
+**Task 2 — the Android pipeline is real, and it works.** `.github/workflows/android.yml` ran to
+`success` in 5m 38s on this branch at `8f92c411`
+([run 48755885937](https://github.com/oloyaisaac/skills-exchange/actions/runs/48755885937)): JDK 21, SDK
+install from `dl.google.com`, Gradle 9.5.0 wrapper, `:app:compileDebugKotlin`, `:app:testDebugUnitTest`,
+lint and JaCoCo. That run's tree is **byte-identical** to this branch's base commit `16640b8`
+(`git rev-parse` both trees → `e1262289`), so the environment, dependency resolution and compiler are
+proven on the starting code.
+
+`compileDebugKotlin` stops before AAPT2, the manifest merge and dexing, so a green compile was never a
+green build. `:app:assembleDebug` and an AAPT/manifest error annotator were added, with the APK uploaded.
+
+**What has NOT happened, and is not claimed.** No run of the current commits (`ebd98f7`, `82dcc57`,
+`7682355`, `18675dc`) — they are unpushed. **Areas A and B stay VERIFICATION_PENDING.** No APK, no device
+run. The Kotlin that could be compiled locally was: `ActivationReasonLogic.kt` compiles and its assertions
+execute (20/20), the added UI block type-checks in isolation, and the error profile of the edited sheet is
+identical before and after the change.
+
+**Also fixed:** `doorstepPin.test.mjs` asserted a SHA-256 digest does not contain `"4829"`; measured over
+200,000 hashes it does 0.098% of the time, so the suite failed about once in 1,020 runs for no defect. It
+was observed failing once, right after an unrelated change. And the resource tree was 10 bytes from its
+limit — deduplicating single-use `Refresh`/`Close`/loading strings recovered ~1.9 KB without changing any
+user-facing wording, and fixed an untranslated Swahili string.
+
+**Measured:** backend **2052/2052** (203 callables), `tsc` clean, guards **126/127** (`check_lint_report`,
+environmental and unchanged), rules 167, Kotlin + contract assertions **67/67**.
+
+**Next unfinished PRD story:** the P0 gaps, of which `GAP-006` (role-based operator authorization
+replacing the claim boolean) is the largest self-contained engineering item, and `GAP-001` (a real
+deployment) is the one that needs a decision and credentials rather than code.
+
 ## 2026-11-24 — verification round: Kotlin compiled, one shipped bug found and fixed
 
 Feature freeze honoured: **no new feature work**, Areas E and D not started. Both feature commits are
