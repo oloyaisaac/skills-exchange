@@ -2010,35 +2010,6 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
   // absolutely would strand a worker whose camera broke, and an operator who cannot pay would take the
   // work off the platform -- but the decision must be MADE and recorded rather than silently permitted
   // by a missing check.
-  let evidenceOverrideUsed = "";
-  {
-    const evidenceSnap = await db
-      .collection("job_evidence")
-      .where("jobId", "==", jobId)
-      .limit(20)
-      .get();
-    const filings: EvidenceFiling[] = evidenceSnap.docs.map((doc) => ({
-      slot: String(doc.get("slot") || "").toUpperCase() as EvidenceFiling["slot"],
-      storagePath: String(doc.get("storagePath") || ""),
-      filedAt: Number(doc.get("filedAt") || 0),
-      filedBy: String(doc.get("filedBy") || ""),
-    }));
-    const assessment = assessEvidence(filings, workerId, jobId);
-    // The override is the RESIDENT's own declaration, because it is their money and they may have seen
-    // the work themselves. It is not silent: `evidenceOverrideReason` is written onto the job below, so
-    // "why was this paid without photos" has an answer afterwards.
-    const overrideReason = String(evidenceOverrideReason ?? "").trim();
-    const gate = mayReleaseOnEvidence(assessment, {
-      operatorOverride: overrideReason ? { by: callerUid, reason: overrideReason } : undefined,
-    });
-    if (!gate.ok) {
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        `${gate.reason} ${describeEvidence(assessment)}`.trim()
-      );
-    }
-    evidenceOverrideUsed = gate.override ? overrideReason : "";
-  }
 
 // DISPUTE-14: "Do not automatically release disputed funds merely because a job status changed."
   //
@@ -2114,11 +2085,72 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
       message: "Escrow was already released for this job."
     };
   }
+
   if (decision.kind === "REJECT") {
     throw new functions.https.HttpsError(decision.code, decision.message);
   }
+  // Bound here, not after the gate: `decision` is a discriminated union and the narrowing of
+  // `decision.amount` does not survive an intervening block with an `await` in it.
   const amountUgx = decision.amount;
+
+  // The PLATFORM-WIDE switch, before any job-level gate.
+  //
+  // `OUTBOUND_PAYOUTS_ENABLED` is false: no payout has ever executed against a provider, so outbound
+  // payouts are off everywhere, for every job. That makes it the most general fact in this function, and
+  // it belongs before checks about THIS job -- otherwise a caller whose request cannot succeed for a
+  // platform reason is sent to take photographs, file documents or wait for a dispute that will not
+  // change the outcome. CI caught exactly that: a funded job with a missing provider configuration
+  // reported "Release needs a before and an after photo" instead of "payouts are unavailable".
   requireOutboundPayoutsEnabled();
+
+  // Requirement 39: completion evidence -- WHERE THIS SITS, and why it moved.
+  //
+  // These checks are ordered by what the caller can ACT ON, cheapest and most decisive first:
+  //
+  //   1. ownership         -- you are not a party to this job
+  //   2. revocation        -- your session is not valid
+  //   3. operational gate  -- the platform is not moving money right now
+  //   4. dispute           -- this job is contested; nothing may move
+  //   5. job state         -- not funded / not complete / not your job / no wallet (`decideEscrowRelease`)
+  //   6. completion evidence -- everything else is in order; the photos are missing
+  //
+  // It was written at position 4, before the dispute and state checks, and CI proved that wrong: a test
+  // releasing an UNFUNDED job was told "Release needs a before and an after photo" -- true, and useless.
+  // The caller's job is not funded, so no photograph they take will ever release it. Worse, on a job that
+  // was never funded, telling the owner to go and photograph the work implies the money is there.
+  //
+  // A precondition that is cheap to state and impossible to satisfy must be reported BEFORE one the
+  // caller could satisfy and still be refused. That is not cosmetic: it is the difference between a
+  // resident taking photos and a resident discovering their escrow was never funded.
+  let evidenceOverrideUsed = "";
+  {
+    const evidenceSnap = await db
+      .collection("job_evidence")
+      .where("jobId", "==", jobId)
+      .limit(20)
+      .get();
+    const filings: EvidenceFiling[] = evidenceSnap.docs.map((doc) => ({
+      slot: String(doc.get("slot") || "").toUpperCase() as EvidenceFiling["slot"],
+      storagePath: String(doc.get("storagePath") || ""),
+      filedAt: Number(doc.get("filedAt") || 0),
+      filedBy: String(doc.get("filedBy") || ""),
+    }));
+    const assessment = assessEvidence(filings, workerId, jobId);
+    // The override is the RESIDENT's own declaration, because it is their money and they may have seen
+    // the work themselves. It is not silent: `evidenceOverrideReason` is written onto the job below, so
+    // "why was this paid without photos" has an answer afterwards.
+    const overrideReason = String(evidenceOverrideReason ?? "").trim();
+    const gate = mayReleaseOnEvidence(assessment, {
+      operatorOverride: overrideReason ? { by: callerUid, reason: overrideReason } : undefined,
+    });
+    if (!gate.ok) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        `${gate.reason} ${describeEvidence(assessment)}`.trim()
+      );
+    }
+    evidenceOverrideUsed = gate.override ? overrideReason : "";
+  }
 
   // R08-P2-01: the release now actually disburses. Before this change the worker was marked
   // RELEASED_TO_WORKER and a `momo_payouts` document was written with status QUEUED — and nothing

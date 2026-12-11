@@ -69,7 +69,19 @@ function entries(text) {
 export function problems(body) {
   const issues = [];
 
-  // Strip legal entities first, so `&apos;` is never mistaken for a raw apostrophe.
+  // `&apos;` is an AAPT failure, not a legal entity to strip: AAPT decodes it to a bare `'` before
+  // escaping, so it produces the same "Invalid unicode escape sequence" error as writing `'` directly.
+  // It is reported here rather than masked, and the other four entities ARE stripped -- they decode to
+  // characters AAPT accepts.
+  const aposCount = (body.match(/&apos;/g) || []).length;
+  if (aposCount > 0) {
+    issues.push(
+      `${aposCount} \`&apos;\` entit(ies) -- AAPT decodes this to a bare apostrophe and then reads the ` +
+        `next character as an escape. Write a backslash before the apostrophe instead.`
+    );
+  }
+
+  // Strip the entities AAPT accepts, so they are never mistaken for raw characters.
   const withoutEntities = body.replace(/&(?:apos|quot|amp|lt|gt|#\d+|#x[0-9a-fA-F]+);/g, "X");
 
   // An odd number of backslashes immediately before the end escapes the closing tag.
@@ -94,7 +106,7 @@ export function problems(body) {
   }
   if (apostrophes > 0) {
     issues.push(
-      `${apostrophes} unescaped apostrophe(s) -- write \\' or &apos;, or AAPT reads the next character as an escape`
+      `${apostrophes} unescaped apostrophe(s) -- write \\', or AAPT reads the next character as an escape`
     );
   }
 
@@ -128,7 +140,11 @@ function selftest() {
   const cases = [
     { body: "We couldn't find a worker", expect: 1, why: "the bug this exists for" },
     { body: "We couldn\\'t find a worker", expect: 0, why: "escaped apostrophe" },
-    { body: "We couldn&apos;t find a worker", expect: 0, why: "entity apostrophe" },
+    // This case used to expect 0 -- "the entity is legal". CI proved otherwise: AAPT decodes the entity
+    // and then fails with "Invalid unicode escape sequence", which is why a string that passed every
+    // guard in this repository still broke the Android build. The selftest encoded the same wrong belief
+    // as the checker, so neither could catch it.
+    { body: "We couldn&apos;t find a worker", expect: 1, why: "entity apostrophe is decoded then rejected by AAPT" },
     { body: "Show %1$d worker(s)", expect: 0, why: "a real format specifier" },
     { body: "5% off", expect: 1, why: "bare percent is a broken specifier" },
     // Found by writing a real string: `{0}%% completion` is the CORRECT way to render "80% completion"

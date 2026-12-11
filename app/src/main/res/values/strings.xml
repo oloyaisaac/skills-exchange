@@ -328,7 +328,7 @@
     <string name="access_queue_verify_warning">Confirming allows a copy of everything we hold about this person to be sent. Only do this if you are sure.</string>
 
     <string name="drawer_access_queue_title">Personal data requests</string>
-    <string name="drawer_access_queue_sub">Answer requests for a copy of someone&apos;s data</string>
+    <string name="drawer_access_queue_sub">Answer requests for a copy of someone\'s data</string>
 
     <string name="announcements_title">Announcements</string>
     <string name="announcements_refresh">Refresh</string>
