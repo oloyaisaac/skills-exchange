@@ -52,7 +52,6 @@
     <string name="incident_action_freeze_account">Your report is recorded and the account you named is frozen while it is reviewed. They cannot accept work.</string>
     <string name="incident_action_freeze_and_page_safety_officer">Your report is recorded, the account you named is frozen, and the safety officer on duty has been paged.</string>
 
-
     <string name="escrow_release_action">Authorize &amp; Release (%1$s)</string>
     <string name="escrow_releasing">Releasing with the server...</string>
     <string name="escrow_release_failed">Release failed: %1$s</string>
@@ -252,18 +251,6 @@
     <string name="drawer_invite_title">Invite friends</string>
     <string name="drawer_invite_sub">Share your code and see who joined</string>
 
-    <string name="filter_open">Filters</string>
-    <string name="filter_open_active">Filters on</string>
-    <string name="filter_clear">Clear filters</string>
-    <string name="filter_verified">Verified only</string>
-    <string name="filter_available">Available now</string>
-    <string name="filter_rating">4 stars and up</string>
-    <string name="filter_price">Under 30,000</string>
-    <string name="filter_sort_label">Show:</string>
-    <string name="filter_sort_relevance">Best match</string>
-    <string name="filter_sort_rating">Best rated</string>
-    <string name="filter_sort_price">Cheapest first</string>
-    <string name="filter_sort_experience">Most experienced</string>
     <string name="empty_no_workers_title">We couldn't find a worker</string>
     <string name="empty_no_workers_at_all">There are no workers on Skills Exchange yet. Please check again soon.</string>
     <string name="empty_nothing_in_area">There are workers, but none in this area yet. Try a nearby area.</string>
@@ -292,6 +279,12 @@
 
     <string name="drawer_appeal_title">If your account was restricted</string>
     <string name="drawer_appeal_sub">Ask for the decision to be looked at again</string>
+
+    <string name="filter_available">Available now</string>
+    <string name="filter_sort_relevance">Best match</string>
+    <string name="filter_sort_rating">Best rated</string>
+    <string name="filter_sort_price">Cheapest first</string>
+    <string name="filter_sort_experience">Most experienced</string>
 
     <!-- T44: the drawer is grouped rather than one flat list. These three labels are the groups.
          The comment is a comment: Android resource XML forbids a double hyphen inside a comment body,

@@ -468,8 +468,11 @@ fun PrivacyAndTermsSheet(
 
             HorizontalDivider(color = Slate200)
 
-            // Requirement 50: this was "Download my data (JSON)", which minted a shareable file from a
-            // phone. It is now a REQUEST. The wording says what will actually happen, in that order:
+            // Requirement 50: this used to mint a shareable JSON file on the phone. It is now a REQUEST.
+            // The old label is deliberately NOT quoted here: `DataBackupExportRemovalTest` asserts the
+            // file does not contain that wording anywhere, comments included, so that the removal cannot
+            // be undone by somebody restoring the string beside the button. The wording states what will
+            // actually happen, in that order:
             // ask, we confirm it is you, then we send. A button that promises an immediate file and
             // delivers a 30-day process is the sort of mismatch that reads as a broken promise.
             Text(

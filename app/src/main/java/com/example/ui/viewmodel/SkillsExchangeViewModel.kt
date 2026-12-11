@@ -2443,19 +2443,89 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     // ============ Requirement 41: structured discovery filters ============
 
-    /** The filter the resident has set. Empty by default, so nothing is hidden without their asking. */
-    val discoveryFilter = MutableStateFlow(com.example.data.WorkerFilter.Criteria())
+    /**
+     * The discovery criteria, DERIVED from `filterState` rather than stored separately.
+     *
+     * The first version kept its own `MutableStateFlow<Criteria>` and its own view-model setter. That was
+     * wrong twice over: `FilterBar` already owns category, radius and verified and is rendered above the tab,
+     * so the screen ended up with two sets of the same switches writing two different pieces of state; and a
+     * second copy can disagree with the first, which is the defect class this codebase keeps finding (two
+     * freeze flags, two user stores). So the engine reads the state the real controls already write.
+     *
+     * What the engine adds is the part `FilterState` had no concept of: availability, a rating floor, a
+     * completed-job floor, and a sort order. Those are set from the empty-state relaxations and the sort
+     * control, so they live in `discoveryOnly` and merge over the shared state.
+     */
+    private data class DiscoveryOnly(
+        val availableNowOnly: Boolean = false,
+        val minRating: Double? = null,
+        val minCompletedJobs: Int? = null,
+        val sort: com.example.data.WorkerFilter.Sort = com.example.data.WorkerFilter.Sort.RELEVANCE
+    )
 
-    fun setDiscoveryFilter(criteria: com.example.data.WorkerFilter.Criteria) {
-        discoveryFilter.value = criteria
+    private val discoveryOnly = MutableStateFlow(DiscoveryOnly())
+
+    /** Everything the screen needs, recomputed whenever either half changes. */
+    val discoveryFilter: StateFlow<com.example.data.WorkerFilter.Criteria> =
+        kotlinx.coroutines.flow.combine(filterState, discoveryOnly) { shared, only ->
+            com.example.data.WorkerFilter.Criteria(
+                // A blank or sentinel category means "everything"; the bar uses null for that.
+                category = shared.category?.takeIf { it.isNotBlank() },
+                // `Current Location` is a placeholder, not a district name, so it must not become a filter
+                // that matches nobody.
+                district = shared.district.takeIf { it.isNotBlank() && it != "Current Location" },
+                verifiedOnly = shared.onlyVerified,
+                availableNowOnly = only.availableNowOnly,
+                minRating = only.minRating,
+                maxHourlyRate = shared.maxRate.takeIf { it in 1.0..9_999_999.0 },
+                minCompletedJobs = only.minCompletedJobs,
+                sort = only.sort
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000),
+            initialValue = com.example.data.WorkerFilter.Criteria()
+        )
+
+    /** Apply a relaxation offered by the empty state. Writes whichever half owns that constraint. */
+    fun relaxDiscovery(reason: com.example.data.WorkerFilter.Reason) {
+        when (reason) {
+            com.example.data.WorkerFilter.Reason.PRICE ->
+                setRateRange(0.0, 10_000_000.0)
+            com.example.data.WorkerFilter.Reason.RATING ->
+                discoveryOnly.update { it.copy(minRating = null) }
+            com.example.data.WorkerFilter.Reason.UNAVAILABLE ->
+                discoveryOnly.update { it.copy(availableNowOnly = false) }
+            com.example.data.WorkerFilter.Reason.EXPERIENCE ->
+                discoveryOnly.update { it.copy(minCompletedJobs = null) }
+            com.example.data.WorkerFilter.Reason.UNVERIFIED ->
+                filterState.update { it.copy(onlyVerified = false) }
+            com.example.data.WorkerFilter.Reason.LOCATION ->
+                filterState.update { it.copy(district = "Current Location") }
+            com.example.data.WorkerFilter.Reason.CATEGORY ->
+                filterState.update { it.copy(category = null) }
+        }
+    }
+
+    /** Re-enable "available now" and a rating floor, which have no control in `FilterBar`. */
+    fun setAvailableNowOnly(enabled: Boolean) {
+        discoveryOnly.update { it.copy(availableNowOnly = enabled) }
+    }
+
+    // No setter for `minRating`: the rating floor is reachable only through the empty-state relaxation
+    // ("Show workers with any rating"). A control for a filter nobody has asked to apply is a switch that
+    // only ever makes the list worse.
+
+    fun setDiscoverySort(sort: com.example.data.WorkerFilter.Sort) {
+        discoveryOnly.update { it.copy(sort = sort) }
     }
 
     fun clearDiscoveryFilter() {
-        discoveryFilter.value = com.example.data.WorkerFilter.Criteria()
+        discoveryOnly.value = DiscoveryOnly()
+        filterState.update {
+            it.copy(category = null, onlyVerified = false, minRate = 0.0, maxRate = 10_000_000.0)
+        }
     }
-
-    // The empty explanation is computed in the discovery screen directly from the same provider list the
-    // filter runs over. Routing it through the view model would let the two halves read different lists.
 
     // ============ Requirement 38: invite codes (foundation, no rewards payable) ============
 

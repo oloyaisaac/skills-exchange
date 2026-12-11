@@ -643,34 +643,28 @@ fun MainScreen(
                                         com.example.data.WorkerFilter.explainEmpty(providers, discoveryFilter)
                                     }
                                     Column(modifier = Modifier.fillMaxSize()) {
-                                        WorkerFilterBar(
-                                            criteria = discoveryFilter,
-                                            onChange = { viewModel.setDiscoveryFilter(it) },
-                                            availableCategories = com.example.ui.components.availableCategoriesOf(providers),
-                                            availableDistricts = com.example.ui.components.availableDistrictsOf(providers)
+                                        // Deliberately NO second filter bar here. `FilterBar` already sits above
+                                        // this branch and owns category, radius and verified, and its rate drawer
+                                        // owns price. Adding the controls again inside the tab put two sets of the
+                                        // same switches on one screen, which is worse than either alone -- so this
+                                        // uses the filter STATE those controls write, and only renders the result
+                                        // and the explanation.
+                                        DiscoveryControls(
+                                            availableNowOnly = discoveryFilter.availableNowOnly,
+                                            onToggleAvailableNow = {
+                                                viewModel.setAvailableNowOnly(!discoveryFilter.availableNowOnly)
+                                            },
+                                            sort = discoveryFilter.sort,
+                                            onSortChange = { viewModel.setDiscoverySort(it) }
                                         )
                                         if (filteredProviders.isEmpty()) {
                                             NoWorkersFound(
                                                 explanation = emptyExplanation,
-                                                onRelax = { suggestion ->
-                                                    val next = when (suggestion.reason) {
-                                                        com.example.data.WorkerFilter.Reason.PRICE ->
-                                                            discoveryFilter.copy(maxHourlyRate = null)
-                                                        com.example.data.WorkerFilter.Reason.RATING ->
-                                                            discoveryFilter.copy(minRating = null)
-                                                        com.example.data.WorkerFilter.Reason.UNAVAILABLE ->
-                                                            discoveryFilter.copy(availableNowOnly = false)
-                                                        com.example.data.WorkerFilter.Reason.UNVERIFIED ->
-                                                            discoveryFilter.copy(verifiedOnly = false)
-                                                        com.example.data.WorkerFilter.Reason.EXPERIENCE ->
-                                                            discoveryFilter.copy(minCompletedJobs = null)
-                                                        com.example.data.WorkerFilter.Reason.LOCATION ->
-                                                            discoveryFilter.copy(district = null)
-                                                        com.example.data.WorkerFilter.Reason.CATEGORY ->
-                                                            discoveryFilter.copy(category = null)
-                                                    }
-                                                    viewModel.setDiscoveryFilter(next)
-                                                },
+                                                // The relaxation is applied by the view model, which owns both
+                                                // halves of the criteria. Rebuilding the criteria here would need
+                                                // this screen to know which half holds each constraint -- the
+                                                // coupling that produced the duplicate state in the first place.
+                                                onRelax = { suggestion -> viewModel.relaxDiscovery(suggestion.reason) },
                                                 onClearFilters = { viewModel.clearDiscoveryFilter() },
                                                 onRequestHelp = {
                                                     bugReportScreen = "providers"

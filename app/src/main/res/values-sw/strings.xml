@@ -40,7 +40,6 @@
     <string name="incident_action_freeze_account">Ripoti yako imerekodiwa na akaunti uliyoitaja imezuiwa wakati inachunguzwa. Hawawezi kupokea kazi.</string>
     <string name="incident_action_freeze_and_page_safety_officer">Ripoti yako imerekodiwa, akaunti uliyoitaja imezuiwa, na afisa wa usalama aliye zamu ameitwa.</string>
 
-
     <string name="escrow_release_action">Idhinisha na Toa (%1$s)</string>
     <string name="escrow_releasing">Inatoa kwa seva...</string>
     <string name="escrow_release_failed">Utoaji umeshindikana: %1$s</string>
@@ -208,18 +207,6 @@
     <string name="drawer_invite_title">Karibisha marafiki</string>
     <string name="drawer_invite_sub">Shiriki namba yako na uone waliojiunga</string>
 
-    <string name="filter_open">Vichujio</string>
-    <string name="filter_open_active">Vichujio vimewashwa</string>
-    <string name="filter_clear">Ondoa vichujio</string>
-    <string name="filter_verified">Waliothibitishwa tu</string>
-    <string name="filter_available">Wanapatikana sasa</string>
-    <string name="filter_rating">Nyota 4 na zaidi</string>
-    <string name="filter_price">Chini ya 30,000</string>
-    <string name="filter_sort_label">Onyesha:</string>
-    <string name="filter_sort_relevance">Bora zaidi</string>
-    <string name="filter_sort_rating">Walio na sifa nzuri</string>
-    <string name="filter_sort_price">Nafuu kwanza</string>
-    <string name="filter_sort_experience">Wenye uzoefu zaidi</string>
     <string name="empty_no_workers_title">Hatukupata fundi</string>
     <string name="empty_no_workers_at_all">Bado hakuna wafanyakazi kwenye Skills Exchange. Tafadhali angalia tena hivi karibuni.</string>
     <string name="empty_nothing_in_area">Kuna wafanyakazi, lakini hakuna katika eneo hili bado. Jaribu eneo la karibu.</string>
@@ -248,6 +235,12 @@
 
     <string name="drawer_appeal_title">Kama akaunti yako ilizuiliwa</string>
     <string name="drawer_appeal_sub">Omba uamuzi uangaliwe tena</string>
+
+    <string name="filter_available">Wanapatikana sasa</string>
+    <string name="filter_sort_relevance">Bora zaidi</string>
+    <string name="filter_sort_rating">Walio na sifa nzuri</string>
+    <string name="filter_sort_price">Nafuu kwanza</string>
+    <string name="filter_sort_experience">Wenye uzoefu zaidi</string>
 
     <string name="drawer_section_help">MSAADA NA USAAIDIZI</string>
     <string name="drawer_section_activity">SHUGHULI ZANGU</string>

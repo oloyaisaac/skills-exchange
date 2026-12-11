@@ -146,13 +146,18 @@ class WorkerFilterTest {
 
     @Test
     fun `suggestions are ordered by how much they would help`() {
+        // A combination where dropping EITHER of two constraints helps, so the ordering is a real claim:
+        // verified-only plus a 7,000 ceiling. Dropping the ceiling shows 5 verified workers; including the
+        // unverified one shows 1. The ordering must put the bigger win first.
         val explanation = WorkerFilter.explainEmpty(
             workers,
-            WorkerFilter.Criteria(verifiedOnly = true, maxHourlyRate = 1_000.0, minRating = 4.99)
+            WorkerFilter.Criteria(verifiedOnly = true, maxHourlyRate = 7_000.0)
         )
         assertNotNull(explanation)
         val counts = explanation!!.suggestions.map { it.wouldShow }
+        assertTrue("this case must produce at least two suggestions to be worth ordering", counts.size >= 2)
         assertEquals("largest win first", counts, counts.sortedDescending())
+        assertEquals("the price ceiling is the bigger win", 5, counts.first())
     }
 
     @Test
@@ -181,9 +186,17 @@ class WorkerFilterTest {
             WorkerFilter.Criteria(category = "Astronaut", maxHourlyRate = 1_000.0)
         )
         assertNotNull(explanation)
+        // Dropping the ceiling alone still matches nobody (the category is the other blocker), so there is no
+        // single change worth offering and the list must be EMPTY rather than full of suggestions that lead
+        // nowhere. The screen says "several filters are hiding everyone" for exactly this case.
+        assertEquals(
+            "no single relaxation would help, so none is offered",
+            WorkerFilter.EmptyCause.COMBINATION_TOO_NARROW,
+            explanation!!.cause
+        )
         assertTrue(
             "a suggestion that would show nobody is a lie",
-            explanation!!.suggestions.all { it.wouldShow > 0 }
+            explanation.suggestions.all { it.wouldShow > 0 }
         )
     }
 
