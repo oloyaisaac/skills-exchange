@@ -684,6 +684,81 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * Scenario 3: a worker has become incapacitated on a live job.
+     *
+     * WHY THE RESULT IS A TRIPLE AND NOT A BOOLEAN. The three things this returns answer three different
+     * questions, and collapsing them would lose the one that matters most:
+     *
+     *   1. `filed`   -- did the server actually store a report? A refusal means the job is NOT paused and the
+     *                   money is NOT frozen, so the screen must not say "we have paused this" on a false.
+     *   2. `message` -- the server's own words, shown as given. It carries the emergency notice, and a client
+     *                   that paraphrased it could soften "call an ambulance" into "help is on the way".
+     *   3. `reportId`-- NULL WHEN NOTHING WAS FILED. `withdrawIncapacityReport` needs it, and a placeholder
+     *                   id would produce a withdraw that silently does nothing.
+     *
+     * The note IS required, and the minimum is small on purpose: the server refuses under five characters
+     * with the words "One word is enough", so the floor is a real word, not a paragraph. The sheet fills the
+     * note from a one-tap chip so a person who can manage only a tap still sends something true. An earlier
+     * draft of this comment said the note was optional and that an empty note was legitimate; the server
+     * disagrees, and the server is right -- a report with no words leaves an operator nothing to act on.
+     */
+    suspend fun reportWorkerIncapacity(
+        jobId: String,
+        note: String
+    ): Triple<Boolean, String, String?> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("reportWorkerIncapacity")
+            .call(
+                // ONLY the job and the note. The server derives the reporter's role from the job document;
+                // sending one would be the client claiming an authority it does not have, and sending a
+                // `preset` would be a field no code on the server reads.
+                CallableContracts.payload(
+                    "reportWorkerIncapacity",
+                    "jobId" to jobId,
+                    "note" to note
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val reportId = data["reportId"] as? String
+        val message = data["residentMessage"] as? String
+            ?: data["message"] as? String
+            ?: "Your report has been received."
+        // A 200 WITHOUT A REPORT ID MEANS NOTHING WAS STORED. Saying "paused" over a stored-nothing response
+        // would stop the person trying again, which is the one failure this feature cannot afford.
+        if (reportId == null) {
+            Triple(false, "The report could not be filed. Please try again.", null)
+        } else {
+            Triple(true, message, reportId)
+        }
+    } catch (e: Exception) {
+        Triple(false, CrashSafeReporting.message(e) ?: "The report could not be filed.", null)
+    }
+
+    /**
+     * Scenario 3: undo a report the reporter raised by mistake.
+     *
+     * Only the reporter may withdraw -- the server decides that, and masks a stranger's attempt as
+     * not-found. Lifting the freeze is the point: a report raised in error must not hold a worker's pay
+     * indefinitely, so this is the path back.
+     */
+    suspend fun withdrawIncapacityReport(reportId: String): Pair<Boolean, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("withdrawIncapacityReport")
+            .call(CallableContracts.payload("withdrawIncapacityReport", "reportId" to reportId))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val message = data["message"] as? String ?: "The report has been withdrawn."
+        Pair(data["success"] as? Boolean ?: false, message)
+    } catch (e: Exception) {
+        Pair(false, CrashSafeReporting.message(e) ?: "The report could not be withdrawn.")
+    }
+
+    /**
      * T46/T47: the flags and maintenance banner, for RENDERING.
      *
      * Deliberately returns a display view with no enforcement: every write re-decides on the server, so a
@@ -1918,6 +1993,71 @@ class FirebaseService(private val context: Context? = null) {
         } catch (e: Exception) {
             Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
             Result.failure(IllegalStateException("We could not reach the server, so the list is not loaded."))
+        }
+    }
+
+    /**
+     * Scenario 3: reload a report the person raised, so reopening the sheet shows its real state.
+     *
+     * The sheet needs this because the alternative is a screen that always starts blank: a resident who
+     * filed an hour ago and comes back would be offered "Pause the job" again, tap it, and be told the report
+     * already exists. Fetching the state is what makes the third visit behave like the first did.
+     *
+     * Returns null when the server says the report is not there. That is also the answer a STRANGER gets, by
+     * design -- the server masks a probe as not-found rather than permission-denied, so a report id cannot
+     * be tested for existence. The screen treats a null as "no report to show", which is exactly right.
+     */
+    suspend fun getIncapacityReport(reportId: String): Result<Map<String, Any>?> {
+        val callable = "getIncapacityReport"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "reportId" to reportId))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            Result.success(result.data as? Map<String, Any>)
+        } catch (e: FirebaseFunctionsException) {
+            // A not-found is the ordinary "there is nothing here" answer, not an error to show.
+            if (e.code == FirebaseFunctionsException.Code.NOT_FOUND) {
+                Result.success(null)
+            } else {
+                Result.failure(IllegalStateException(e.message ?: "Could not load the report."))
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server, so the report is not loaded."))
+        }
+    }
+
+    /**
+     * Scenario 3: the operator's incapacity desk.
+     *
+     * Rows carry NO medical note and NO uid -- `incidentQueueRow` is deliberately narrow, and the queue
+     * response adds `noteRedacted`. The detail is fetched per report through [getIncapacityReport], which
+     * records the read. So an operator scrolling this list is not reading anyone's account of an emergency,
+     * and when they do open one, that act is in the ledger.
+     */
+    suspend fun getIncapacityQueue(status: String? = "OPEN"): Result<List<Map<String, Any>>> {
+        val callable = "getIncapacityQueue"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "status" to status))
+                .await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("rows") as? List<*>).orEmpty().mapNotNull { it as? Map<String, Any> }
+            Result.success(rows)
+        } catch (e: FirebaseFunctionsException) {
+            Result.failure(IllegalStateException(e.message ?: "Could not load the incapacity desk."))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server, so the desk is not loaded."))
         }
     }
 

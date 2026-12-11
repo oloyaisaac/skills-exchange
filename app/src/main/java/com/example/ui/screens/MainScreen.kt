@@ -231,6 +231,11 @@ fun MainScreen(
     var isBugReportOpen by remember { mutableStateOf(false) }
     var isImprovementOpen by remember { mutableStateOf(false) }
     var isSavedWorkersOpen by remember { mutableStateOf(false) }
+    // Scenario 3: the job whose worker cannot continue, or null when the sheet is closed. Holding the JOB
+    // rather than a boolean is what lets the sheet pass a real jobId to the server -- a sheet opened without
+    // one would submit against nothing.
+    var incapacityJob by remember { mutableStateOf<JobPostEntity?>(null) }
+    var isIncapacityDeskOpen by remember { mutableStateOf(false) }
     var isInviteFriendsOpen by remember { mutableStateOf(false) }
     // Which screen the person was on when they hit the bug. Passed to the sheet so the operator does not
     // have to ask the first question of every report.
@@ -294,6 +299,9 @@ fun MainScreen(
     var isAdminSosDeskOpen by remember { mutableStateOf(false) }
     // REM-023: no local unlock; the server decides whether this account is an operator.
     val isAdminUnlocked by viewModel.isAdminVerified.collectAsStateWithLifecycle()
+    val incapacityQueue by viewModel.incapacityQueue.collectAsStateWithLifecycle()
+    val incapacityQueueLoading by viewModel.incapacityQueueLoading.collectAsStateWithLifecycle()
+    val incapacityQueueError by viewModel.incapacityQueueError.collectAsStateWithLifecycle()
     val adminQueue by viewModel.adminVerificationQueue.collectAsStateWithLifecycle()
     val isAdminQueueLoading by viewModel.isAdminQueueLoading.collectAsStateWithLifecycle()
     val adminSosQueue by viewModel.adminSosQueue.collectAsStateWithLifecycle()
@@ -821,6 +829,7 @@ fun MainScreen(
                                     isEscrowSheetOpen = true
                                 },
                                 onCancelTask = { job, reason -> viewModel.cancelJob(job.id, reason) },
+                                onReportIncapacity = { job -> incapacityJob = job },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -1250,6 +1259,13 @@ fun MainScreen(
         // REM-040: SOS desk entry, action count included so a page is visible from the drawer.
         onOpenAdminSosDesk = { isAdminSosDeskOpen = true },
         adminActiveSosCount = adminSosQueue.size,
+        // Scenario 3: the incapacity desk. Counted from the SERVER queue, which is only populated once an
+        // operator opens it -- so the drawer badge is a "there is a desk here", not a live emergency count.
+        onOpenIncapacityDesk = {
+            isIncapacityDeskOpen = true
+            viewModel.loadIncapacityQueue()
+        },
+        incapacityOpenCount = incapacityQueue.size,
         // AUDIT-A-ARBITRATE: dispute arbitration console entry.
         onOpenAdminArbitration = { isAdminArbitrationOpen = true },
         // R10-P2-02: the safety desk.
@@ -1321,6 +1337,16 @@ fun MainScreen(
             viewModel.submitAdminDecision(userId, decision, feedback, onResult)
         },
         onDismiss = { isAdminQueueOpen = false }
+    )
+
+    // Scenario 3: the incapacity desk, beside the SOS desk it complements.
+    IncapacityDeskSheet(
+        isOpen = isIncapacityDeskOpen,
+        rows = incapacityQueue,
+        isLoading = incapacityQueueLoading,
+        error = incapacityQueueError,
+        onRefresh = { viewModel.loadIncapacityQueue() },
+        onDismiss = { isIncapacityDeskOpen = false }
     )
 
     // REM-040: the first surface on which an operator can ACKNOWLEDGE an emergency. Authorization
@@ -1474,6 +1500,23 @@ fun MainScreen(
             viewModel.submitBugReport(category, title, description, screen)
         }
     )
+
+    // Scenario 3: worker incapacitation. Placed beside the bug sheet because both are "something is wrong
+    // right now" doors; the backend for this one (reportWorkerIncapacity + the escrow freeze) is new.
+    incapacityJob?.let { job ->
+        val myUid = viewModel.firebaseUser.collectAsStateWithLifecycle().value?.uid
+        WorkerIncapacitySheet(
+            isOpen = true,
+            jobId = job.id,
+            // Only changes the wording. The worker gets a line that says their pay is not lost, which is the
+            // question a worker in this position actually has and the one the resident does not need.
+            viewerIsWorker = job.assignedProviderUid != null && job.assignedProviderUid == myUid,
+            existingReportId = null, // the local job row carries no report id yet; the reload path is driven by the caller when it does
+            onDismiss = { incapacityJob = null },
+            onFiled = { },
+            onWithdrawn = { }
+        )
+    }
 
     // Requirement 38: invite foundation.
     val referralCode by viewModel.referralCode.collectAsStateWithLifecycle()

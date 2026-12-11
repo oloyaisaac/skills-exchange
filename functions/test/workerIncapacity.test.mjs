@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 import {
@@ -128,10 +129,27 @@ test("timers and money movement freeze while the report is open", () => {
   assert.equal(handling.jobAction, "MARK_AT_RISK");
 });
 
-test("the resident is told nobody is in trouble, and the worker is told nothing will be charged", () => {
+test("the resident is told the job is paused, and the worker is told nothing will be charged", () => {
+  // THIS TEST USED TO ASSERT THE OPPOSITE OF ONE OF ITS OWN LINES, and that is worth recording.
+  //
+  // It required `residentMessage` to match /no one is in trouble/i. The platform cannot know that: it is
+  // generated from a boolean about who filed the report, next to a case where somebody may be unconscious.
+  // It was the strongest reassurance on the screen and the least supported sentence in the module -- the kind
+  // of line a person quotes back after a death, and one the acceptance criteria single out ("never imply
+  // emergency services have been contacted" is the same rule about the same failing: saying more than is true
+  // about help that is coming).
+  //
+  // So the assertion is inverted: the message must NOT claim anyone is safe, and must say the two things the
+  // system can stand behind. The worker's half is unchanged, because "nothing will be charged or cancelled"
+  // is true and is enforced by the freeze this module returns.
   const handling = handlingFor(report());
-  assert.match(handling.residentMessage, /no one is in trouble/i);
+  assert.doesNotMatch(handling.residentMessage, /no one is in trouble|nobody is in trouble/i);
+  assert.doesNotMatch(handling.residentMessage, /will call you|call you back/i);
+  assert.match(handling.residentMessage, /paused/i);
+  assert.match(handling.residentMessage, /support team/i);
   assert.match(handling.workerMessage, /nothing will be charged or cancelled/i);
+  // And the worker is told, in their own message, that this report does not summon medical help.
+  assert.match(handling.workerMessage, /call emergency services/i);
 });
 
 test("a report raised on the worker's behalf is marked as unconfirmed", () => {
@@ -299,4 +317,40 @@ test("withdrawal keeps the record, it does not delete it", () => {
   // performed under pressure, and a vanished one teaches nothing.
   assert.equal(withdrawn.reportId, "r1");
   assert.equal(withdrawn.note.length > 0, true);
+});
+
+// ---------------------------------------------------------------------------
+// The notice must not promise a response the system cannot deliver.
+// -----------------------------------------------------------------------------
+
+test("no message tells a person in an emergency that somebody will call them back", () => {
+  // This sentence was shipped. Nothing in `functions/` reads a phone number for this flow, the incident
+  // queue row carries no contact field, and no code path places an outbound call -- so "who will call you
+  // back" described an integration that does not exist. It is the exact failure the acceptance criteria
+  // forbid, in the one situation where a person may decide what to do next based on what the screen says.
+  //
+  // The check is on every message the module can return to a reporter, not just the constant, because the
+  // promise was ALSO hard-coded in two of the per-status strings.
+  //
+  // Comments are stripped first. The module's own doc comment records that this sentence was REMOVED and
+  // quotes it, so a naive grep over the file fails on the explanation rather than on the defect -- and a
+  // test that forces the rationale to be deleted to go green is a test that destroys its own audit trail.
+  const source = readFileSync(new URL("../src/workerIncapacity.ts", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "");
+  const userFacing = source.match(/"[^"\n]*"/g) ?? [];
+  const promising = userFacing.filter((literal) => /call you back|will call you/i.test(literal));
+  assert.deepEqual(
+    promising,
+    [],
+    `no message may promise a callback: there is no outbound-call path and no phone number is collected. ` +
+      `Found: ${promising.join(" | ")}`
+  );
+
+  // And the notice must still say the two things it exists to say. Removing the false promise must not
+  // quietly remove the true warning with it.
+  assert.match(MEDICAL_EMERGENCY_NOTICE, /does not contact an ambulance/i);
+  assert.match(MEDICAL_EMERGENCY_NOTICE, /call emergency services now/i);
+  // It says what DOES happen, positively, so the person knows the report is not lost.
+  assert.match(MEDICAL_EMERGENCY_NOTICE, /support team/i);
 });

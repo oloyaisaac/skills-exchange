@@ -276,6 +276,43 @@ object CallableContracts {
                 "diagnostics" to CallableValueType.MAP
             )
         ),
+        // Scenario 3: worker incapacitation during a job.
+        //
+        // These are registered even though `getIncapacityReport` and `getIncapacityQueue` are read-only,
+        // because a contract is what stops a typo in a callable name becoming a silent no-op at runtime.
+        //
+        // THE CONTRACT IS DELIBERATELY NARROW -- `jobId` and `note`, nothing else. An earlier draft also
+        // declared `reporterRole` and `preset`. Both were WRONG in the specific way this file exists to
+        // prevent: the server DERIVES the reporter's role from the job document and never reads a field the
+        // client could set, because a client that names its own role is a client choosing its own authority.
+        // Declaring it here would have told every future reader that the client decides, and would have sent
+        // a field the server silently discards. `preset` was a vocabulary I invented; the server has none.
+        //
+        // The note is REQUIRED by the server (at least five characters, and it says so in the refusal), so it
+        // is required here too. A contract that permitted an empty note would pass validation on the client
+        // and fail at the server, which is a worse experience than telling the person up front.
+        CallableContract(
+            name = "reportWorkerIncapacity",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "note" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            name = "withdrawIncapacityReport",
+            required = mapOf("reportId" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "getIncapacityReport",
+            required = mapOf("reportId" to CallableValueType.STRING)
+        ),
+        // `status` only. An earlier draft also declared `limit`; the callable reads `status` and coerces a
+        // page size itself, so a client-supplied `limit` would have been a field nothing honours -- the same
+        // defect as `preset` above, one line further down.
+        CallableContract(
+            name = "getIncapacityQueue",
+            optional = mapOf("status" to CallableValueType.STRING)
+        ),
         // T7: account recovery. The only callable reachable while SIGNED OUT, because a locked-out person
         // by definition cannot sign in.
         CallableContract(

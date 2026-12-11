@@ -93,7 +93,19 @@ fun AppNavigationDrawer(
     // not hidden one tap deeper — an operator who has to guess whether someone needs help is
     // the failure mode this story exists to remove.
     onOpenAdminSosDesk: () -> Unit = {},
+    /**
+     * Scenario 3: the incapacity desk.
+     *
+     * A SIBLING of the SOS desk rather than a section inside it. An SOS is raised by the person in danger and
+     * is written on their device; an incapacity report can be raised by the OTHER party, is written by the
+     * server in the same transaction that freezes the escrow, and carries different evidence. Folding them
+     * into one list would put two different response obligations behind one queue, and the slower one would
+     * inherit the urgency of the faster. Defaulted so every existing caller keeps compiling.
+     */
+    onOpenIncapacityDesk: () -> Unit = {},
     adminActiveSosCount: Int = 0,
+    /** Open incapacity reports, for the desk's subtitle. Defaulted so no caller must change to compile. */
+    incapacityOpenCount: Int = 0,
     /** AUDIT-A-ARBITRATE: opens the dispute arbitration console. UI visibility only —
      * the `resolveDispute` callable + firestore.rules remain the real authorizer.
      */
@@ -688,6 +700,27 @@ fun AppNavigationDrawer(
                             onClick = {
                                 onDismiss()
                                 onOpenAdminSosDesk()
+                            }
+                        )
+
+                        // Scenario 3: the incapacity desk, beside the SOS desk and below it.
+                        //
+                        // BELOW, DELIBERATELY. If both queues are full, the SOS is the one where a person is
+                        // in danger right now; the incapacity report is a job that has stopped. That ordering
+                        // is the only ranking signal this drawer gives, and it should point the right way.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.HealthAndSafety,
+                            title = stringResource(R.string.drawer_incapacity_title),
+                            subtitle = if (!isAdminUnlocked) {
+                                stringResource(R.string.drawer_admin_sub_locked)
+                            } else if (incapacityOpenCount > 0) {
+                                stringResource(R.string.drawer_incapacity_sub_count, incapacityOpenCount)
+                            } else {
+                                stringResource(R.string.drawer_incapacity_sub_empty)
+                            },
+                            onClick = {
+                                onDismiss()
+                                onOpenIncapacityDesk()
                             }
                         )
 

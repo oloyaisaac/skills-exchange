@@ -68,6 +68,11 @@ const PINNED_GATES = {
   exitMaintenanceMode: ["platform.maintenance"],
   getMaintenanceStatus: ["platform.maintenance"],
   getSosQueue: ["incident.read"],
+  // Scenario 3: the incapacity desk. Both sit behind `incident.read`, the capability that already governs
+  // a live SOS -- an officer trusted with one emergency is trusted with the other, and giving this queue a
+  // separate capability would mean the person who answers the SOS cannot see the collapse reported after it.
+  getIncapacityQueue: ["incident.read"],
+  getIncapacityReport: ["incident.read"],
   // T7: account recovery review. Gated on `recovery.review` -- held by support, who collect the
   // evidence -- while `recovery.decide` goes to safety, so the second approver is a different person.
   reviewAccountRecovery: ["recovery.review"],

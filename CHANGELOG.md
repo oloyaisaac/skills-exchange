@@ -1,3 +1,53 @@
+## 2026-11-24 — Scenario 3: worker incapacitation, wired end to end
+
+The pure module had 25 passing tests and **nothing could file a report**. A resident whose worker collapsed
+in the kitchen had no button, and `workerIncapacity.ts` sat in `KNOWN_UNWIRED_MODULES` — the repository's own
+list of "implemented and unreachable".
+
+- **Four callables.** `reportWorkerIncapacity` binds the report to a job the caller is a party to (a stranger
+  gets `permission-denied`, an unknown job is indistinguishable from one you may not see), refuses a
+  duplicate inside 120 s, and returns the emergency notice first. `getIncapacityReport` is party-or-capability
+  and masks a stranger's probe as `not-found`. `withdrawIncapacityReport` is reporter-only, and only a
+  non-reporter is masked — the first version masked every refusal, which hid legitimate ones.
+  `getIncapacityQueue` is `incident.read` and returns rows with **no note** and `noteRedacted: true`.
+- **The freeze is in both money paths.** `performEscrowRelease` checks `moneyMovementFrozen` **before** the
+  job-state decision: placed after it, a frozen job answered "Escrow cannot be released for job in status
+  IN_PROGRESS", which is misleading because the status cannot move while frozen. `performEscrowRefund` checks
+  it at the top. A mutation probe (`if (false && …)`) made exactly the three freeze tests fail and left the
+  inversion test green.
+- **Report, freeze and audit commit in one transaction.** The first version audited in a `try/catch` that
+  logged and continued; the existing C2 test refused it, correctly — raising this freezes a resident's
+  escrow and a freeze nobody can attribute is that test's whole subject. The helper accepts a caller-owned
+  transaction, so all three commit together or not at all.
+- **Four defects found while wiring, three of them pre-existing:**
+  1. `ADMIN_AUDIT_ACTIONS` was missing **five** actions the shipped code already writes
+     (`SAFETY_APPEAL_DECIDE`, `MAINTENANCE_ENTERED`/`EXITED`, `ANNOUNCEMENT_PUBLISHED`/`WITHDRAWN`). Each
+     throws at runtime in an audit path — after the decision was made. Found only because a sixth action made
+     the test exercise the list.
+  2. The callable was exported as `withdrawIncapacityReportCallable`, so the **deployed name** would not have
+     matched the client contract: a `NOT_FOUND` with both sides looking correct. A test now compares every
+     incapacity contract to a real export and rejects the suffix.
+  3. `FakeFirestore` silently dropped `{ merge: true }` inside transactions, so a partial write was simulated
+     as a whole-document replace. A harness that changes the meaning of a write cannot be trusted.
+  4. The emergency notice promised *"our support team, who will call you back"* and the resident message
+     reassured *"No one is in trouble"*. Nothing in `functions/` reads a phone number for this flow or places
+     an outbound call, and the platform cannot know whether anyone is in trouble. Both removed; a test fails
+     on any user-facing literal promising a callback, and an older test that **asserted** the reassurance was
+     inverted with the reason recorded.
+- **UI (written, NOT compiled, NOT device-tested).** `WorkerIncapacitySheet` (notice first, one-tap chips,
+  withdraw), `IncapacityDeskSheet` (operator queue, waiting minutes, no note), a drawer entry **below** the SOS
+  desk, and an entry point **above** Cancel on each job card — Cancel only closes the job on the device, which
+  is the wrong button when somebody has collapsed. The decisions that can be wrong live in
+  `IncapacityReportLogic` with 8 JVM tests, including one that reads `MIN_INCAPACITY_NOTE` out of the server
+  file so the two minimums cannot drift.
+- **Rules.** The collection has no `match` block and Firestore denies undeclared paths — correct but implicit.
+  `rules-test/firestore.rules.test.mjs` now executes the denial for the reporter, the other party and an
+  operator-looking account, so a future permissive wildcard fails there rather than in production.
+
+Verified: `tsc` clean, **2011/2011** backend tests, **124/125** guards (the failure is the JDK-only lint
+report), **176** rules tests pinned in CI. Not verified: the Kotlin has never been compiled here (no local
+JDK) and no device has run it.
+
 ## 2026-12-11 — Task 43 / Task 44: the bug report gets a door, the drawer gets structure
 
 Three defects, each one a thing that was **built and unreachable** — the class the audit calls worst,

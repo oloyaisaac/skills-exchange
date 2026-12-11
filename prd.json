@@ -11814,14 +11814,22 @@
       "phase": 11,
       "title": "A worker becomes incapacitated during an active job",
       "priority": "HIGH",
-      "status": "IN_PROGRESS",
+      "status": "VERIFICATION_PENDING",
       "depends_on": [],
       "description": "Failure scenario 3. No path existed: `incidentReporting` covers theft, harassment and unsafe conditions but a medical emergency on a live job needs (a) the RESIDENT to be able to raise it, because the worker may be unable to use a phone, (b) a very short note accepted, because a panicking person types one word, (c) timers and money movement to freeze without anyone being blamed, and (d) a proportional settlement so neither party loses out for a medical event. `workerIncapacity.ts` implements all four as pure decisions with 25 tests.",
       "goal": "A medical emergency on a job stops the clock and the money without accusing anyone, and never pretends to summon help",
       "scope": {
         "include": [
           "functions/src/workerIncapacity.ts",
-          "functions/test/workerIncapacity.test.mjs"
+          "functions/test/workerIncapacity.test.mjs",
+          "functions/src/index.ts (reportWorkerIncapacity, getIncapacityReport, withdrawIncapacityReport, getIncapacityQueue)",
+          "functions/src/admin.ts (INCAPACITY_REPORTED action)",
+          "functions/src/adminRoles.ts (worker_incapacity sensitive record)",
+          "functions/test/callables/workerIncapacityFlow.test.mjs",
+          "app/src/main/java/com/example/ui/components/WorkerIncapacitySheet.kt",
+          "app/src/main/java/com/example/ui/components/IncapacityDeskSheet.kt",
+          "app/src/main/java/com/example/util/IncapacityReportLogic.kt",
+          "app/src/test/java/com/example/WorkerIncapacityLogicTest.kt"
         ],
         "exclude": [
           "any medical assessment",
@@ -11837,10 +11845,10 @@
         "the settlement is proportional to recorded work",
         "every screen says it does not contact emergency services"
       ],
-      "verification": "25 node:test cases",
+      "verification": "44 node:test cases (26 pure core + 20 callable integration incl. a contract-vs-export name check) + 8 JVM tests. Kotlin has NOT been compiled (no local JDK) and no device test has run.",
       "evidence_required": "Removing the emergency notice from handlingFor must fail a test",
       "notes": "No callable and no support queue yet, so this is IN_PROGRESS and not DONE: a report nobody can file is not a feature.",
-      "verification_note": "Done: pure module with 25 passing tests covering acceptance, identity binding, freezing, proportional settlement, abuse signals, acknowledgement SLA, resolution and withdrawal. Not done: no callable, no Firestore rules, no support queue screen. The module is registered in KNOWN_UNWIRED_MODULES so the gap is visible."
+      "verification_note": "WIRED as of this round, and verified as far as this machine can verify it. BACKEND (verified: tsc clean, 2011/2011 unit tests, 124/125 guards — the one failure is the JDK-only lint report): four callables (`reportWorkerIncapacity`, `getIncapacityReport`, `withdrawIncapacityReport`, `getIncapacityQueue`); the money freeze is enforced in BOTH money paths — `performEscrowRelease` checks `jobData.moneyMovementFrozen` BEFORE the job-state decision (so a frozen job cannot report a misleading status error) and `performEscrowRefund` checks it at the top; report + job freeze + audit commit in ONE caller-owned transaction, so a freeze cannot exist without an attribution and vice versa. A mutation probe (`if (false && ...)` on both guards) made exactly the 3 freeze tests fail and left the inversion test green. The queue records GRANTED and DENIED reads to `sensitive_access_ledger`; the detail view records operator reads and refuses to log a stranger's id probe (so the ledger cannot be filled with enumeration noise). New composite index declared for worker_incapacity_reports(reportedByUid,createdAt). DEFECTS FOUND AND FIXED while wiring: (1) `ADMIN_AUDIT_ACTIONS` was missing FIVE actions the shipped code already writes (`SAFETY_APPEAL_DECIDE`, `MAINTENANCE_ENTERED`/`EXITED`, `ANNOUNCEMENT_PUBLISHED`/`WITHDRAWN`) — each would have thrown at runtime the first time it ran; (2) the callable was exported as `withdrawIncapacityReportCallable`, so the DEPLOYED NAME would not have matched the client contract — a NOT_FOUND with both sides looking correct, now caught by a test that compares contracts to real exports; (3) `FakeFirestore` silently dropped `{merge:true}` inside transactions, changing the meaning of a write; (4) the strings promised a callback ('our support team, who will call you back') that nothing in `functions/` can perform — no phone number is read and there is no outbound-call path — and a resident message reassured 'No one is in trouble', which the platform cannot know. Both removed, with a test that fails on any user-facing literal promising a callback. UI (NOT compiled, NOT device-tested): `WorkerIncapacitySheet` (emergency notice first, one-tap chips, withdraw), `IncapacityDeskSheet` (operator queue, note redacted, waiting minutes), drawer entry below the SOS desk, entry point above Cancel on each job card. Decisions that can be wrong are extracted into `IncapacityReportLogic` with 8 JVM tests. Firestore rules: the collection has no `match` block and Firestore denies every undeclared path, so a client cannot read, create, update or delete a report; that was IMPLICIT (resting on nobody adding a permissive wildcard), so `rules-test/firestore.rules.test.mjs` now executes it for the reporter, the other party and an operator-looking account -- 166 rules tests, pinned in CI. STILL OPEN: no device verification; no Luganda strings; settlement recommendation is a pure decision with no callable that acts on it."
     },
     {
       "id": "SCN-008",

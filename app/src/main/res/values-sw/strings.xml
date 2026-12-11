@@ -1429,4 +1429,51 @@
     <!-- REM-098: the optional consent purpose, offered separately from the required agreement. -->
     <string name="consent_stop_marketing">Acha ujumbe wa matangazo</string>
     <string name="consent_stop_marketing_note">Hii haiathiri akaunti yako wala makubaliano yako na masharti.</string>
+    <!-- Scenario 3: DRAFT Swahili, on the same terms as the rest of this file. Written for this
+         round and NOT reviewed by a native speaker. The emergency notice is the one paragraph here
+         that a professional translator must review before release: a mistranslation of "this app
+         cannot send help" is worse than showing English, because it reads as a reassurance. -->
+    <string name="incapacity_title">Mtu hawezi kuendelea na kazi hii</string>
+    <string name="incapacity_emergency_heading">Ikiwa hii ni dharura ya kiafya, piga simu ya gari la wagonjwa kwanza</string>
+    <string name="incapacity_emergency_body">Programu hii haiwezi kukupigia huduma za dharura, na hakuna mtu anayetumwa. Ikiwa mtu amejeruhiwa, hajui chochote, au yuko hatarini, piga 999 au nenda hospitali iliyo karibu sasa. Tumia skrini hii baada ya hapo, au wakati mtu mwingine anapiga simu.</string>
+    <string name="incapacity_emergency_body_worker">Programu hii haiwezi kukupigia huduma za dharura, na hakuna mtu anayetumwa. Piga 999 au mwombe mtu aliye nawe apige. Kuripoti hapa kunasimamisha tu kazi na kushikilia pesa mahali ilipo — malipo yako hayapotei.</string>
+    <string name="incapacity_what_this_does">Kuripoti hapa kunafanya nini: kazi inasimama, saa inasimama, na pesa inabaki mahali pake kwa usalama — hakuna anayelipwa na hakuna anayerudishiwa wakati imezuiwa. Haifanyi nini: haitumi gari la wagonjwa, daktari, au mtu mwingine yeyote.</string>
+    <string name="incapacity_who_are_you">Wewe ni nani kati ya hawa?</string>
+    <string name="incapacity_role_worker">Mimi ni mfanyakazi wa kazi hii</string>
+    <string name="incapacity_role_resident">Mimi ni mkazi — mfanyakazi hawezi kuendelea</string>
+    <string name="incapacity_preset_heading">Gusa moja ya hizi, au andika yako. Maneno machache yanatosha.</string>
+    <string name="incapacity_preset_collapsed">Ameanguka na haitiki</string>
+    <string name="incapacity_preset_breathing">Shida ya kupumua</string>
+    <string name="incapacity_preset_injured">Amejeruhiwa na hawezi kuendelea</string>
+    <string name="incapacity_preset_fainted">Alizirai, sasa ameamka</string>
+    <string name="incapacity_preset_other">Kitu kingine kimetokea</string>
+    <string name="incapacity_note_label">Kitu chochote unachotaka kuongeza (si lazima)</string>
+    <string name="incapacity_note_hint">Maneno machache yanatosha. Hakuna atakayekuuliza zaidi.</string>
+    <string name="incapacity_submit">Simamisha kazi</string>
+    <string name="incapacity_submitting">Inasimamisha…</string>
+    <string name="incapacity_filed_heading">Kazi imesimamishwa</string>
+    <string name="incapacity_filed_body">Saa imesimama na pesa imeshikiliwa mahali ilipo. Hakuna anayepoteza malipo yake kwa sababu ya hili. Msimamizi atachunguza ripoti hii.</string>
+    <string name="incapacity_filed_ref">Namba ya ripoti</string>
+    <string name="incapacity_filed_notice">Bado piga simu ya gari la wagonjwa ikiwa mtu amejeruhiwa. Ripoti hii haikufanya hivyo.</string>
+    <string name="incapacity_withdraw">Ripoti ilitolewa kwa makosa — iondoe</string>
+    <string name="incapacity_withdraw_confirm">Ondoa ripoti hii? Kazi itaendelea na saa itaanza tena.</string>
+    <string name="incapacity_withdrawn">Ripoti imeondolewa. Kazi inaweza kuendelea.</string>
+    <string name="incapacity_failed">Ripoti haikuweza kuwasilishwa. Tafadhali jaribu tena — na ikiwa mtu amejeruhiwa, piga simu ya gari la wagonjwa sasa.</string>
+    <string name="incapacity_note_only_worker">Ni mfanyakazi tu anayeweza kuondoa ripoti hii. Mkazi aliyeiwasilisha, au msimamizi, anapaswa kuiondoa.</string>
+    <string name="incapacity_withdraw_keep">Iache iripotiwe</string>
+    <string name="incapacity_close">Funga</string>
+    <string name="incapacity_open_action">Mtu hawezi kuendelea na kazi hii</string>
+    <!-- Scenario 3: DRAFT Swahili, on the same terms as the rest of this file. -->
+    <string name="incapacity_desk_title">Dawati la hali ya kushindwa kuendelea</string>
+    <string name="incapacity_desk_subtitle">Kazi zilizosimamishwa kwa sababu mtu hakuweza kuendelea. Kufungua ripoti kunarekodiwa.</string>
+    <string name="incapacity_desk_loading">Inapakia ripoti…</string>
+    <string name="incapacity_desk_empty">Hakuna ripoti wazi.</string>
+    <string name="incapacity_desk_job">Kazi</string>
+    <string name="incapacity_desk_role">Iliwasilishwa na</string>
+    <string name="incapacity_desk_waiting">Inasubiri dakika %1$d</string>
+    <string name="incapacity_desk_redacted">Maelezo hayaonekani kwenye orodha. Fungua ripoti ili kuvisoma, na hilo linarekodiwa.</string>
+    <string name="incapacity_desk_refresh">Onyesha upya</string>
+    <string name="drawer_incapacity_title">Dawati la hali ya kushindwa kuendelea</string>
+    <string name="drawer_incapacity_sub_empty">Hakuna ripoti wazi</string>
+    <string name="drawer_incapacity_sub_count">Ripoti %1$d wazi</string>
 </resources>

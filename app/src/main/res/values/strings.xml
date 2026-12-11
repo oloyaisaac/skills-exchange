@@ -944,4 +944,57 @@
     <!-- REM-098: the optional consent purpose, offered separately from the required agreement. -->
     <string name="consent_stop_marketing">Stop marketing messages</string>
     <string name="consent_stop_marketing_note">This does not affect your account or your agreement to the terms.</string>
+
+    <!-- Scenario 3: a worker becomes incapacitated during a job.
+
+         THE ORDER OF THESE STRINGS IS DELIBERATE. The first thing the sheet says is how to get an ambulance,
+         because the platform CANNOT SEND ONE. Everything about pausing the job, freezing the money and
+         suspending the timer comes after, and none of it may be mistaken for a dispatch.
+
+         Note the absence of any string that claims help is coming. There is no "we are on our way", no
+         "assistance has been dispatched", no "an agent will call you". The server's `emergencyNotice` says the
+         same thing, and this screen shows the server's words rather than its own so the two cannot drift. -->
+    <string name="incapacity_title">Someone cannot continue the job</string>
+    <string name="incapacity_emergency_heading">If this is a medical emergency, call an ambulance first</string>
+    <string name="incapacity_emergency_body">This app cannot call emergency services for you, and no one is being sent. If someone is hurt, unconscious, or in danger, call 999 or the nearest hospital now. Use this screen after that, or while someone else makes the call.</string>
+    <string name="incapacity_emergency_body_worker">This app cannot call emergency services for you, and no one is being sent. Call 999 or ask the person with you to call. Reporting here only pauses the job and holds the money where it is — your pay is not lost.</string>
+    <string name="incapacity_what_this_does">What reporting here does: the job pauses, the timer stops, and the money stays safely in place — nobody is paid out and nobody is refunded while it is frozen. What it does not do: it does not send an ambulance, a doctor, or anyone else.</string>
+    <string name="incapacity_who_are_you">Which of these are you?</string>
+    <string name="incapacity_role_worker">I am the worker on this job</string>
+    <string name="incapacity_role_resident">I am the resident — the worker cannot continue</string>
+    <string name="incapacity_preset_heading">Tap one of these, or type your own. A few words is enough.</string>
+    <string name="incapacity_preset_collapsed">Collapsed / not conscious</string>
+    <string name="incapacity_preset_breathing">Trouble breathing</string>
+    <string name="incapacity_preset_injured">Injured and cannot work</string>
+    <string name="incapacity_preset_fainted">Fainted, now awake</string>
+    <string name="incapacity_preset_other">Something else</string>
+    <string name="incapacity_note_label">Anything you want to add (optional)</string>
+    <string name="incapacity_note_hint">A few words is enough. Nobody will ask you for more.</string>
+    <string name="incapacity_submit">Pause the job</string>
+    <string name="incapacity_submitting">Pausing…</string>
+    <string name="incapacity_filed_heading">The job is paused</string>
+    <string name="incapacity_filed_body">The timer has stopped and the money is held where it is. Nobody loses their pay because of this. An administrator will look at the report.</string>
+    <string name="incapacity_filed_ref">Report reference</string>
+    <string name="incapacity_filed_notice">Still call an ambulance if someone is hurt. This report did not do that.</string>
+    <string name="incapacity_withdraw">Report raised by mistake — undo it</string>
+    <string name="incapacity_withdraw_confirm">Undo this report? The job will resume and the timer will start again.</string>
+    <string name="incapacity_withdrawn">The report is withdrawn. The job can carry on.</string>
+    <string name="incapacity_failed">The report could not be filed. Please try again — and if anyone is hurt, call an ambulance now.</string>
+    <string name="incapacity_note_only_worker">Only the worker can withdraw this report. The resident who raised it, or an administrator, has to undo it.</string>
+    <string name="incapacity_withdraw_keep">Keep it reported</string>
+    <string name="incapacity_close">Close</string>
+    <string name="incapacity_open_action">Someone cannot continue this job</string>
+    <!-- Scenario 3: the operator's incapacity desk. -->
+    <string name="incapacity_desk_title">Incapacity desk</string>
+    <string name="incapacity_desk_subtitle">Jobs paused because someone could not continue. Opening a report is recorded.</string>
+    <string name="incapacity_desk_loading">Loading reports…</string>
+    <string name="incapacity_desk_empty">No open reports.</string>
+    <string name="incapacity_desk_job">Job</string>
+    <string name="incapacity_desk_role">Raised by</string>
+    <string name="incapacity_desk_waiting">Waiting %1$d min</string>
+    <string name="incapacity_desk_redacted">The note is not shown in the list. Open the report to read it, which records that you did.</string>
+    <string name="incapacity_desk_refresh">Refresh</string>
+    <string name="drawer_incapacity_title">Incapacity desk</string>
+    <string name="drawer_incapacity_sub_empty">No open reports</string>
+    <string name="drawer_incapacity_sub_count">%1$d open report(s)</string>
 </resources>

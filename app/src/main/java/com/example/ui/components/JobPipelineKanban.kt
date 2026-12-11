@@ -44,6 +44,15 @@ fun JobPipelineKanban(
     onOpenEscrowSheet: (JobPostEntity) -> Unit,
     onOpenQuoteComparison: (JobPostEntity) -> Unit = {},
     onCancelTask: (JobPostEntity, String) -> Unit = { _, _ -> },
+    /**
+     * Scenario 3: somebody on this job cannot continue. Opens the incapacity sheet for THIS job.
+     *
+     * It sits beside Cancel because it is the same moment for the person holding the phone -- a job that
+     * cannot go on -- but it is a different action with a different consequence: cancelling closes the job
+     * on the device, while this PAUSES it on the server and freezes the money. Offering only Cancel would
+     * leave a resident whose worker has collapsed with the one button that does not help.
+     */
+    onReportIncapacity: (JobPostEntity) -> Unit = { },
     onNavigateToSite: (JobPostEntity) -> Unit = { },
     /** TASK-005: a rejected transition is surfaced here; null means nothing to report. */
     transitionError: ErrorState? = null,
@@ -183,7 +192,8 @@ fun JobPipelineKanban(
                         onOpenChat = { onOpenChat(job) },
                         onOpenEscrowSheet = { onOpenEscrowSheet(job) },
                         onOpenQuoteComparison = { onOpenQuoteComparison(job) },
-                        onCancelTask = { cancelledJob, reason -> onCancelTask(cancelledJob, reason) }
+                        onCancelTask = { cancelledJob, reason -> onCancelTask(cancelledJob, reason) },
+                        onReportIncapacity = { onReportIncapacity(it) }
                     )
                 }
             }
@@ -199,7 +209,8 @@ fun JobPipelineCard(
     onOpenChat: () -> Unit,
     onOpenEscrowSheet: () -> Unit,
     onOpenQuoteComparison: () -> Unit = {},
-    onCancelTask: (JobPostEntity, String) -> Unit = { _, _ -> }
+    onCancelTask: (JobPostEntity, String) -> Unit = { _, _ -> },
+    onReportIncapacity: (JobPostEntity) -> Unit = { }
 ) {
     var isPricingExpanded by remember { mutableStateOf(false) }
     var isCancelDialogOpen by remember { mutableStateOf(false) }
@@ -553,6 +564,23 @@ fun JobPipelineCard(
             } ?: false
             val isTerminalStatus = !isCancellableStatus
             if (isCancellableStatus && !isTerminalStatus) {
+                // Scenario 3: placed ABOVE Cancel on purpose. If someone has collapsed, the action that
+                // pauses the job and freezes the money is the right one; Cancel is the one that only closes
+                // it on this device. Ordering the destructive-but-unhelpful button first invites the wrong tap.
+                OutlinedButton(
+                    onClick = { onReportIncapacity(job) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFB45309)),
+                    contentPadding = PaddingValues(vertical = 6.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.incapacity_open_action),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFB45309)
+                    )
+                }
                 OutlinedButton(
                     onClick = { isCancelDialogOpen = true },
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),

@@ -513,7 +513,19 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     // records a DENIED read and rethrows), and the audit call is outside it -- so a failure to attribute
     // propagates and the operator is told the switch could not be recorded. Both walked with
     // `enclosingTry` and returned null.
-    22,
+    //
+    // 23 since Scenario 3 added `reportWorkerIncapacity`. THE FIRST VERSION WAS A SWALLOWING CATCH, and this
+    // test caught it: the audit was in a `try` that logged and continued, because the report and the freeze
+    // had already been written and a failure to audit "must not turn a recorded emergency into an
+    // exception". That reasoning was wrong in a way worth recording -- raising an incapacity report FREEZES
+    // a resident's escrow, and a freeze nobody can attribute is exactly the defect this file exists for.
+    //
+    // The fix is stronger than letting the failure escape: the report, the job freeze and the audit row are
+    // now staged in ONE transaction the caller owns, so all three commit together or none does. There is no
+    // state in which the money is held and the reason is missing, and no state in which the audit claims a
+    // freeze that did not happen. Walked with `enclosingTry`: the call sits inside a `runTransaction`
+    // callback with no surrounding try, so it returned null -- a throw aborts the transaction.
+    23,
     `expected 22 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );

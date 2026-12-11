@@ -1801,6 +1801,44 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    // --- Scenario 3: the worker-incapacity desk -------------------------------------------------------
+    //
+    // A SEPARATE DESK FROM THE SOS QUEUE, and deliberately so. The SOS queue reads Room (`getActiveSosIncidents`),
+    // because a panic button's record is written on the device. An incapacity report is written by the SERVER
+    // inside a transaction -- it has to be, because the same transaction freezes the escrow -- so there is no
+    // local row to read. This desk therefore calls the callable, which is also the only path that records the
+    // operator's read in the ledger.
+    private val _incapacityQueue = MutableStateFlow<List<Map<String, Any>>>(emptyList())
+    val incapacityQueue: StateFlow<List<Map<String, Any>>> = _incapacityQueue.asStateFlow()
+
+    private val _incapacityQueueLoading = MutableStateFlow(false)
+    val incapacityQueueLoading: StateFlow<Boolean> = _incapacityQueueLoading.asStateFlow()
+
+    private val _incapacityQueueError = MutableStateFlow<String?>(null)
+    val incapacityQueueError: StateFlow<String?> = _incapacityQueueError.asStateFlow()
+
+    /**
+     * Load the open incapacity reports for an operator.
+     *
+     * `status = "OPEN"` by default: a report that has been acknowledged needs looking at too, but the queue
+     * that matters when an operator opens the desk is the one nobody has touched yet. `ALL` is available to
+     * the callable for a full view.
+     */
+    fun loadIncapacityQueue(status: String = "OPEN") {
+        viewModelScope.launch {
+            _incapacityQueueLoading.value = true
+            _incapacityQueueError.value = null
+            firebaseService.getIncapacityQueue(status)
+                .onSuccess { rows -> _incapacityQueue.value = rows }
+                .onFailure { error ->
+                    // Kept as the server's words where it gave any: "you are not permitted" and "we could not
+                    // reach the server" call for different things from the person reading them.
+                    _incapacityQueueError.value = error.message ?: "Could not load the incapacity desk."
+                }
+            _incapacityQueueLoading.value = false
+        }
+    }
+
     /**
      * ADMIN DESK: acknowledge the incident as reviewed.
      * Server callable enforces the admin claim; this boundary is the client-side
