@@ -73,7 +73,8 @@ fun AdminDisputeArbitrationSheet(
     isLoading: Boolean,
     arbitrationResult: com.example.ui.viewmodel.SkillsExchangeViewModel.ArbitrationResult?,
     selectedDispute: Map<String, Any>?,
-    onRefresh: () -> Unit,
+    onRefresh: (purposeRef: String) -> Unit,
+    errorMessage: String? = null,
     onSelectDispute: (Map<String, Any>) -> Unit,
     onClearSelection: () -> Unit,
     onSubmitResolution: (
@@ -90,12 +91,18 @@ fun AdminDisputeArbitrationSheet(
 
     var inlineError by remember(isOpen) { mutableStateOf<String?>(null) }
     var isSubmitting by remember(isOpen) { mutableStateOf(false) }
+    // The server refuses this queue without a stated reason and records the refusal in the sensitive-read
+    // ledger. The field is therefore part of loading the queue, not an optional annotation.
+    var purposeRef by remember(isOpen) { mutableStateOf("") }
 
+    // No automatic load on open: there is no reason to record until the operator types one, and the
+    // previous auto-refresh is what made the missing purpose invisible -- it failed instantly and the
+    // screen showed "0 dispute(s) pending".
     LaunchedEffect(isOpen) {
         if (isOpen) {
             inlineError = null
             isSubmitting = false
-            onRefresh()
+            purposeRef = ""
         }
     }
 
@@ -127,16 +134,21 @@ fun AdminDisputeArbitrationSheet(
         ) {
             AdminArbHeader(Icons.Filled.Gavel, "ADMIN - DISPUTE ARBITRATION")
             AdminArbBanner()
+            AdminArbPurposeField(
+                value = purposeRef,
+                enabled = !isSubmitting && !isLoading,
+                onValueChange = { purposeRef = it }
+            )
             AdminArbHeaderRow(
                 queueSize = disputes.size,
                 isLoading = isLoading,
-                refreshEnabled = !isSubmitting,
+                refreshEnabled = !isSubmitting && purposeRef.isNotBlank(),
                 onRefresh = {
                     inlineError = null
-                    onRefresh()
+                    onRefresh(purposeRef.trim())
                 }
             )
-            inlineError?.let { Text(it, fontSize = 11.5.sp, color = RedDanger) }
+            (inlineError ?: errorMessage)?.let { Text(it, fontSize = 11.5.sp, color = RedDanger) }
             if (arbitrationResult is com.example.ui.viewmodel.SkillsExchangeViewModel.ArbitrationResult.Success) {
                 Text(stringResource(R.string.admindispute_decision_recorded),
                     fontSize = 11.5.sp,
@@ -244,8 +256,32 @@ private fun AdminArbCloseButton(onDismiss: () -> Unit) {
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Slate900)
     ) {
-        Text(stringResource(R.string.admindispute_close), fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.common_close), fontWeight = FontWeight.Bold)
     }
+}
+
+/**
+ * The reason this operator is opening other people's dispute records.
+ *
+ * It exists because the callable requires it: `getDisputesQueue` refuses with `NO_PURPOSE` and writes a
+ * DENIED line to the hash-chained sensitive-read ledger, so a queue opened "just to look" leaves a mark.
+ * Until this field existed the client sent no purpose at all, so the server refused every call.
+ */
+@Composable
+private fun AdminArbPurposeField(
+    value: String,
+    enabled: Boolean,
+    onValueChange: (String) -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        label = { Text(stringResource(R.string.admindispute_purpose_label), fontSize = 11.5.sp) },
+        placeholder = { Text(stringResource(R.string.admindispute_purpose_hint), fontSize = 11.5.sp) }
+    )
 }
 
 @Composable
@@ -272,7 +308,7 @@ private fun AdminArbHeaderRow(
             shape = RoundedCornerShape(8.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            Text(stringResource(R.string.admindispute_refresh), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.common_refresh), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

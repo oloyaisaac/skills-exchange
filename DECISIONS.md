@@ -1,3 +1,94 @@
+### D-2026-11-24-46 - The branch histories are joined with an `ours` merge, never a force-push
+
+**Context.** The remote branch `arena/15535ed2-skills-exchange` holds six commits made before PR #219 was
+squash-merged. This branch was built on the squash commit `16640b8`, so the two diverged at `f52ebba`.
+A plain push was rejected as non-fast-forward, and a force-push would have deleted the six remote commits.
+
+**Decision.** Join the histories with `git merge -s ours`, which creates a merge commit that changes no
+file. This is safe only because of a fact that was checked rather than assumed: `tree(8f92c411) ==
+tree(16640b8) == e1262289`, and `16640b8` is an ancestor of this branch. The remote therefore contains
+nothing this tree lacks, and `ours` discards nothing — it records that fact.
+
+**Consequence.** The push becomes a fast-forward; no force, nothing deleted, every commit on both sides
+stays reachable, and no file changes. A candidate merge of the remote's content was tried first and
+abandoned: it produced 20+ conflicts across workflows, records and five sheets, every one of them an
+artefact of comparing pre-squash history with post-squash history rather than a real disagreement.
+
+**What this rules out.** `--force` and `--force-with-lease` remain forbidden on this branch. If a future
+divergence cannot be resolved this way, the correct move is to stop and ask, not to overwrite.
+
+### D-2026-11-24-45 - A reason is required for the two actions where its absence is the finding
+
+**Context.** `setWorkerActivationStatus` wrote `data?.reason` and the client could never send one. The
+tempting fix is to make `reason` optional-but-honoured: declare the field, let the operator skip it, and
+record whatever arrives. That would have closed the mechanical defect and left the actual one — audit rows
+that say a worker was suspended and not why.
+
+**Decision.** `WORKER_ACTIVATE` and `WORKER_SUSPEND` require a stated reason of at least five characters,
+enforced in the callable (before any write) *and* in `buildAdminAuditRecord`. Every other action keeps
+`reason` optional.
+
+**Why not everywhere.** A rule applied to all actions pushes call sites towards padding in a placeholder
+to satisfy a validator, and an audit trail full of `"—"` is worse than one with honest absences. The set
+is two actions because those are the two where the missing reason was itself the defect.
+
+**Why a minimum length as well as presence.** `"x"` satisfies "not empty" and explains nothing. Five is
+the same threshold the client enforces, so the operator is told before the round trip instead of after.
+
+**Why the rule is duplicated at the funnel.** A rule enforced only at a callable's front door is not a
+rule; the next call to `recordAdminDecision` would walk past it. The builder is the single place every
+administrative decision passes through, which is what makes the requirement structural rather than a
+convention.
+
+### D-2026-11-24-43 - Areas A and B stay BLOCKED even though their logic now executes
+
+**Context.** This round gave the tree a working Kotlin compiler for the first time. It compiles the logic
+files, type-checks the new Compose sheets, executes 27 logic assertions and 29 contract assertions, and
+proves 911 string keys resolve. It would be easy to call that "verified" and move to Area E.
+
+**Decision.** Not. Android verification for Areas A and B stays **BLOCKED**, and both stories stay
+VERIFICATION_PENDING. The compiler runs without AGP, without the Android SDK and without androidx; the
+stubs are hand-written approximations of the Compose API. AAPT2 never links the resources, the manifest
+never merges, D8 never dexes, and the Compose compiler plugin never runs. A stub that is wrong about a
+signature accepts code androidx would reject — the check is only as good as the stubs.
+
+**Why this is the honest call, not a timid one.** The entire point of this round was to stop accepting
+claims that had not been executed. Trading "we did not compile" for "we compiled something else and
+called it done" would be the same failure in a new costume. The compiler did find real problems — every
+one of them a missing import or an unresolved symbol, which is exactly what it is for — but it cannot
+prove the APK builds, installs or behaves.
+
+**What would change it.** A green `:app:assembleDebug` on a runner with the SDK, then a real-device run
+against Areas A and B's acceptance criteria. Both are specified in
+`docs/verification/ANDROID_BUILD_BLOCKED.md`; neither has happened.
+
+### D-2026-11-24-44 - A contract must be checked against the server, not just against the call
+
+**Context.** `CallableContracts.kt` promised that a wrong field fails on the device instead of after a
+round trip. Two guards existed: `CallableContractTest` (every `getHttpsCallable` has a contract) and
+`check_contracts_are_called` (every contract is invoked from a screen). Neither compared the contract's
+*fields* to the server's *reads*.
+
+**Decision.** Add `check_contract_field_parity.mjs`, checking both directions, and register it in CI with a
+`--selftest`.
+
+**Why it earns its place.** The bug it found had shipped: `getDisputesQueue` required `purposeRef`
+server-side and the contract declared only `status`, so the server refused every call and the admin
+dispute screen showed an empty queue. Both files were internally consistent; only the pair was wrong.
+That is precisely the class a per-file guard cannot see.
+
+**What it deliberately does not do.** It does not guess. Handlers that forward their payload — through
+`...data`, a `passthrough` wrapper, or a validator that maps fields into an argument object — are counted
+as unchecked rather than reported as agreeing. 15 of 79 are in that bucket, which is stated in the output.
+An earlier draft sliced "declaration to next declaration" and produced a wall of false positives from an
+unrelated Paystack call; that draft would have been ignored within a week and is the reason the extraction
+now matches parentheses properly and strips comments first.
+
+**The allow-list fails when stale.** Three disagreements are documented with reasons. One is a real
+unfixed gap (`setWorkerActivationStatus:reason`), kept visible because the feature freeze is in force.
+An entry that no longer matches a real disagreement fails the check, so the list cannot rot into a
+graveyard of things nobody re-examined.
+
 ### D-2026-11-24-34 - The crash reporter is in the build; the approval is not
 
 REM-059 asked for crash telemetry. `docs/privacy/CRASH_REPORTING.md` had already ordered the steps:

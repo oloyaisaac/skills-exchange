@@ -73,7 +73,7 @@ awaiting review like everything else here. A mistranslation no longer means a co
 a person agreed to something other than what they were shown. Review this text first, and record who
 reviewed it and when.
 
-**The remaining debt is 179 inline sentences** across 134 composables. `scripts/check_ui_copy.mjs`
+**The remaining debt is 185 inline sentences** across 139 composables. `scripts/check_ui_copy.mjs`
 records that number as a baseline and **fails the build if it rises** — so new copy must be a resource
 even while the old copy is still inline. Lowering the baseline is the unfinished half of R12-P2-01.
 
@@ -81,6 +81,10 @@ Two prior versions of this paragraph said *472 across 105 composables*. Both fig
 wrong in the way that matters: 472 was measured over two spellings when the app used eight, and the
 composable count was never re-derived at all. See `audit/REVIEWER_30.md` §5d–§5e. The number is now
 checked by `scripts/check_audit_numbers.mjs` on every run rather than typed by hand.
+
+It read 138 until the first real Kotlin compilation showed that `AdminArbHeaderRow` had lost its
+`@Composable` annotation and could not compile; restoring it made the tree 139. That is the count
+correcting itself against a compiler, which is the only thing that ever makes it right.
 
 Luganda (`values-lg`), Kinyarwanda and pseudo-locales are **not** started. The guard requires every
 string in `values/` to exist in each locale that does exist, so a locale cannot be left half-done; it

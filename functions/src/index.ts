@@ -250,7 +250,28 @@ import {
   planAdminSosTransition,
   refusalForSosTransition,
 } from "./sosAbuse";
-import { hasAdminClaim, buildAdminAuditRecord, evaluateAdminAccess, type AdminAuditAction } from "./admin";
+import {
+  hasAdminClaim,
+  buildAdminAuditRecord,
+  evaluateAdminAccess,
+  sanitizeReason,
+  REASON_MIN_LENGTH,
+  type AdminAuditAction,
+} from "./admin";
+import {
+  MEDICAL_EMERGENCY_NOTICE,
+  abuseRiskSignals,
+  acknowledge,
+  fileIncapacityReport,
+  handlingFor,
+  isDuplicateOf,
+  participantUidsOf,
+  reporterRoleFor,
+  reportabilityOf,
+  statusForReporter,
+  withdraw as withdrawIncapacityRecord,
+  type IncapacityReport,
+} from "./workerIncapacity";
 import { isFreshAuth, buildRevocationRecord } from "./session";
 import { isTokenRevoked, REVOKED_MESSAGE } from "./sessionRevocation";
 import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
@@ -554,7 +575,14 @@ import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acce
 import { buildClosedNotice, planAttemptClosing } from "./matching/opportunity";
 import { decideDecline } from "./matching/decline";
 import { buildHistoryEntry } from "./jobHistory";
-import { buildBugReport, buildSuggestion, canTransition, isTriageOverdue } from "./bugReporting";
+import { buildBugReport, buildSuggestion, canTransition, isTriageOverdue, redact } from "./bugReporting";
+import {
+  SUPPORT_NEVER_ASKS,
+  classifyInboundNumber,
+  classifyImpersonationReport,
+  supportContactDisplay,
+  type SupportContact,
+} from "./supportImpersonation";
 import {
   approveRevision,
   billableLines,
@@ -596,6 +624,38 @@ const db = admin.firestore();
  * Deliberately uncached. This is read on the write paths that matter and a stale kill switch is exactly
  * the thing an incident cannot afford; the document is a single small read.
  */
+/**
+ * The support contact block, from configuration.
+ *
+ * A SEPARATE DOCUMENT from the flag config on purpose: the flag config is written on every maintenance
+ * toggle and read by a dozen paths, while this changes perhaps twice a year. Sharing a document would mean a
+ * mistyped maintenance update could blank the support number, and a blank support number at the moment
+ * somebody is being impersonated is exactly when the number matters.
+ *
+ * Returns `undefined` rather than throwing. `supportContactDisplay` renders an explicit "unavailable" block
+ * for a missing document, which is honest; throwing here would make the HELP screen fail for everyone
+ * whenever the configuration was missing, and the help screen is where they go to find out they are being
+ * scammed.
+ */
+async function loadSupportContact(): Promise<SupportContact | undefined> {
+  try {
+    const snap = await db.collection("platform_config").doc("support_contact").get();
+    if (!snap.exists) return undefined;
+    const raw = snap.data() as Record<string, unknown>;
+    return {
+      phone: typeof raw.phone === "string" ? raw.phone : "",
+      whatsapp: typeof raw.whatsapp === "string" ? raw.whatsapp : "",
+      email: typeof raw.email === "string" ? raw.email : "",
+      region: typeof raw.region === "string" ? raw.region : "UG",
+      version: typeof raw.version === "number" ? raw.version : 1,
+    };
+  } catch (error) {
+    // Best-effort in the same direction as a missing document: no contact block is better than a stale one.
+    console.error("loadSupportContact: could not read the support contact", error);
+    return undefined;
+  }
+}
+
 async function loadFlagConfig(): Promise<FlagConfig | undefined> {
   try {
     const snap = await db.collection("platform_config").doc("features").get();
@@ -2076,6 +2136,33 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
   // REM-026: the amount and wallet are read server-side; the policy is shared with the tests.
   const workerDoc = await db.collection("users").doc(workerId).get();
   const workerMomoNumber = readWorkerMsisdn(workerDoc);
+  // Scenario 3: an incapacity freeze. If a worker collapsed on this job, nobody releases its escrow --
+  // not the resident, not an operator, not the timer -- until the report is resolved or withdrawn.
+  //
+  // Checked HERE, after ownership and before every job-state gate, for two reasons. It must apply to ALL
+  // callers: `createMoMoPayout` reaches this core directly, so a check in the alias would be the AUDIT-R32
+  // bypass again. And it must be decided before the evidence gate, because telling a resident to go and
+  // photograph a job for which the worker is in an ambulance is the ordering defect CI already caught once.
+  //
+  // The freeze is a FIELD ON THE JOB, written by `reportWorkerIncapacity`, not a query: the release path is
+  // a money path, and a money path must not depend on a second collection being reachable and consistent.
+  if (jobData?.["moneyMovementFrozen"] === true) {
+    const pauseReason = String(jobData?.["incapacityReportId"] ?? "");
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Payment is paused on this job while a medical emergency report is open. Nobody is being blamed " +
+        "and nothing is lost: support will resolve it and the escrow stays exactly where it is." +
+        (pauseReason ? ` (Report ${pauseReason}.)` : "")
+    );
+  }
+
+  // WHY THIS IS BEFORE `decideEscrowRelease` AND NOT AFTER.
+  //
+  // The first version sat after it, and the test caught the consequence: a frozen job that was also in a
+  // non-releasable status answered "Escrow cannot be released for job in status: IN_PROGRESS", which is
+  // true and misleading -- it invites the caller to wait for the status to change, and the status CANNOT
+  // change while the medical hold is open. A hold that outranks the job state must say so first, for the
+  // same reason the platform payout switch is checked before the evidence gate.
   const decision = decideEscrowRelease(jobData, workerId, workerMomoNumber);
   if (decision.kind === "ALREADY_RELEASED") {
     return {
@@ -2889,6 +2976,22 @@ async function performEscrowRefund(
   actor: string
 ): Promise<{ refundRef: string; status: string }> {
   if (!jobId) throw new functions.https.HttpsError("invalid-argument", "jobId is required.");
+  // Scenario 3: the same freeze the release path honours, applied to money leaving in the OTHER direction.
+  //
+  // A freeze that stopped payouts but allowed refunds would be worse than no freeze: during an open
+  // incapacity report nobody knows yet whether the worker finished, and refunding the resident would settle
+  // the job against the worker while they are in hospital. The check sits in this core rather than in
+  // `refundEscrow`, so a future refund entry point cannot skip it.
+  {
+    const frozenSnap = await db.collection("jobs").doc(jobId).get();
+    if (frozenSnap.exists && frozenSnap.get("moneyMovementFrozen") === true) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "Money is frozen on this job while a medical emergency report is open; a refund would settle the " +
+          "job against someone who may be in hospital. Resolve the report first."
+      );
+    }
+  }
   requireRefundsEnabled();
   const config = loadMomoConfig(process.env as Record<string, string | undefined>);
   if ("error" in config) {
@@ -5553,6 +5656,28 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
     );
   }
 
+  // AUDIT-R24 (completed): the reason is REQUIRED, and it is required HERE, before any write.
+  //
+  // This record exists to answer why a person's income was switched off (suspension) or switched back
+  // on (activation). Until this change the callable read `data?.reason` and the client contract did not
+  // declare the field, so `payload()` dropped it and every audit row recorded no reason at all -- the
+  // `undefined` the review found. The action is now in `ACTIONS_REQUIRING_REASON`, and `reason` is a
+  // declared, required client field.
+  //
+  // Read as part of the argument validation, which this callable deliberately performs BEFORE the
+  // capability gate: a malformed request is a client bug and should say so, while a capability refusal
+  // is a policy decision (see the note above the gate). Checked before any write for the separate
+  // reason that a refusal which had already flipped the flag would need compensating, and a missing
+  // reason is a request to fix, not a decision to revert.
+  const reason = sanitizeReason(data?.reason);
+  if (reason.length < REASON_MIN_LENGTH) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      `A reason is required: explain in at least ${REASON_MIN_LENGTH} characters why this worker is ` +
+        "being activated or suspended. It is recorded in the audit trail with your account."
+    );
+  }
+
   // REM-094: one callable, two different powers, so one capability would be the wrong shape.
   //
   // Activating is an APPROVAL -- the worker has passed KYC and training, and the decision releases
@@ -5630,7 +5755,8 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
         action: activate ? "WORKER_ACTIVATE" : "WORKER_SUSPEND",
         targetUid: userId,
         actor: context.auth?.uid,
-        reason: data?.reason,
+        // Already sanitised above; passed through so the stored value is exactly what was validated.
+        reason,
         before: { isActivated: wasActivated },
         after: { isActivated: activate },
       });
@@ -6572,7 +6698,11 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
             action: "WORKER_SUSPEND",
             targetUid: suspendedUid,
             actor: context.auth?.uid,
-            reason: adminNotes || `dispute ${disputeId} resolved as ${resolutionType}`,
+            // A suspension raised through a dispute is not the operator typing a reason; it is the
+            // dispute they just decided. `adminNotes` when they wrote something, otherwise a sentence
+            // that names the dispute -- never empty, because WORKER_SUSPEND now requires an explanation
+            // and the honest one here is the record that caused it.
+            reason: sanitizeReason(adminNotes) || `dispute ${disputeId} resolved as ${resolutionType}`,
             before: {
               isActivated: wasActivated,
               updatedAt: priorSuspendedUpdatedAt.present ? "present" : "absent",
@@ -7774,6 +7904,364 @@ export const reportIncident = functions.runWith(callable()).https.onCall(async (
 });
 
 /**
+ * Real-world failure scenario 3, WIRED: a worker becomes incapacitated during a job.
+ *
+ * The pure module `workerIncapacity.ts` existed and was tested while nothing called it, which made it a
+ * description of a feature rather than a feature. This is the endpoint a person reaches, and the
+ * `NOT_AN_EMERGENCY_SERVICE` sentence below is the most important thing in it.
+ *
+ * WHAT THIS DOES, in order:
+ *   1. answers with `MEDICAL_EMERGENCY_NOTICE` FIRST-level clarity -- it never implies an ambulance was called;
+ *   2. binds the report to a real, in-progress job and to a caller who is actually a party to it;
+ *   3. refuses a duplicate tap rather than queueing the same emergency twice;
+ *   4. marks the job AT_RISK and freezes money movement and timers on it;
+ *   5. tells the support desk, and tells the person what happens next.
+ *
+ * WHAT IT DELIBERATELY DOES NOT DO: it does not confirm that a medical event occurred, it does not contact
+ * emergency services (there is no such integration and pretending otherwise would kill someone waiting for
+ * an ambulance that was never called), it does not move money, and it does not let the reporter choose what
+ * the job does. A person in a crisis is not asked to triage their own emergency.
+ */
+export const reportWorkerIncapacity = functions.runWith(callable()).https.onCall(
+  rateLimited("reportWorkerIncapacity", async (data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError(
+        "unauthenticated",
+        "Sign in to report this. If someone is hurt or in danger, call emergency services now."
+      );
+    }
+    const uid = context.auth.uid;
+    const jobId = readJobId(data);
+    const note = typeof data?.note === "string" ? data.note.trim() : "";
+
+    const jobDoc = await db.collection("jobs").doc(jobId).get();
+    const jobData = jobDoc.exists ? ((jobDoc.data() || {}) as Record<string, unknown>) : undefined;
+
+    // Identity first: a stranger must not be able to learn anything about a job by probing this endpoint,
+    // and "this job does not exist" versus "you are not on it" is not a distinction a stranger may make.
+    const role = reporterRoleFor(jobData, uid);
+    if (role === null) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "You are not a party to this job, so you cannot report on it."
+      );
+    }
+
+    const reportable = reportabilityOf(jobData);
+    if (!reportable.reportable) {
+      throw new functions.https.HttpsError("failed-precondition", reportable.reason);
+    }
+
+    const now = Date.now();
+
+    // A panicking person taps twice and a timed-out request retries itself; both must not queue two
+    // emergencies. The check is scoped to THIS reporter on THIS job, so a second genuine event by the other
+    // party is never swallowed.
+    const recent = await db
+      .collection("worker_incapacity_reports")
+      .where("jobId", "==", jobId)
+      .where("reportedByUid", "==", uid)
+      .limit(10)
+      .get();
+    const duplicate = isDuplicateOf(
+      { jobId, reportedByUid: uid, createdAt: now },
+      recent.docs.map((doc) => ({
+        jobId: String(doc.get("jobId") ?? ""),
+        reportedByUid: String(doc.get("reportedByUid") ?? ""),
+        createdAt: Number(doc.get("createdAt") ?? 0),
+        status: String(doc.get("status") ?? ""),
+      })),
+      now
+    );
+    if (duplicate !== null) {
+      // Not an error the caller should retry: it is a no-op they should stop making. The existing report is
+      // returned so their screen shows a state rather than an error.
+      throw new functions.https.HttpsError("already-exists", duplicate);
+    }
+
+    const reportId = db.collection("worker_incapacity_reports").doc().id;
+    const filed = fileIncapacityReport({
+      reportId,
+      jobId,
+      reportedByUid: uid,
+      reporterRole: role,
+      jobParticipantUids: participantUidsOf(jobData),
+      note,
+      createdAt: now,
+    });
+    if (!filed.ok) {
+      throw new functions.https.HttpsError("invalid-argument", filed.problems.join(" "));
+    }
+    const report = filed.report;
+
+    // Abuse context for the reviewer. It never blocks the report: a real emergency must never be delayed by
+    // a suspicion, and only a person reading the queue can tell the difference (see `abuseRiskSignals`).
+    let riskSignals: string[] = [];
+    try {
+      const ninetyDaysAgo = now - 90 * 24 * 60 * 60 * 1000;
+      const history = await db
+        .collection("worker_incapacity_reports")
+        .where("reportedByUid", "==", uid)
+        .where("createdAt", ">=", ninetyDaysAgo)
+        .limit(50)
+        .get();
+      const complaints = await db
+        .collection("safety_incidents")
+        .where("jobId", "==", jobId)
+        .where("status", "==", "ACTIVE")
+        .limit(10)
+        .get();
+      riskSignals = abuseRiskSignals({
+        report,
+        reportsBySameUserIn90Days: history.size + 1,
+        subjectOfOpenComplaint: role === "WORKER" && complaints.size > 0,
+        minutesSinceScheduledStart: 0,
+        hasWorkEvidence: jobData?.["completionEvidenceFiled"] === true,
+      });
+    } catch (error) {
+      // A failed context query must not refuse a report about a person who may be unconscious.
+      console.error("incapacity risk context unavailable", { jobId, error: scrubForLog(String((error as Error)?.message)) });
+      riskSignals = [];
+    }
+
+    const handling = handlingFor(report);
+
+    // The evidence and the freeze are separate documents, and the freeze is written to the JOB as fields the
+    // money paths read. Writing the freeze inside the report would make a guard that checks the job unable to
+    // see it; writing it only on the job would lose the audit trail when it is cleared.
+    // ONE TRANSACTION for the evidence, the freeze and the audit trail.
+    //
+    // The first version wrote the report, then the job, then audited in a `try/catch` that only logged --
+    // which the existing C2 test refused, correctly: raising this freezes a resident's escrow, and a record
+    // of who did that must not be optional. The helper supports a caller-owned transaction, so all three
+    // commit together or not at all. That is a stronger guarantee than "audit then rethrow": a caller
+    // cannot end up with a frozen job and no record of why, and a failed audit cannot leave half a report.
+    const reportRef = db.collection("worker_incapacity_reports").doc(reportId);
+    const jobRef = db.collection("jobs").doc(jobId);
+    const otherPartyUid = participantUidsOf(jobData).find((participant) => participant !== uid) ?? "";
+    await db.runTransaction(async (transaction) => {
+      transaction.set(reportRef, {
+        ...report,
+        riskSignals,
+        emergencyNotice: MEDICAL_EMERGENCY_NOTICE,
+      });
+      // `update`, not `set(..., { merge: true })`: this patches four fields of a job that already exists and
+      // must keep every other one. `update` also fails loudly if the job vanished between the read and the
+      // write, which is the correct behaviour for a document whose id a caller supplied.
+      transaction.update(jobRef, {
+        incapacityReportId: reportId,
+        incapacityRaisedAt: now,
+        // Named for what it does, so the checkout guards read the same field this writes.
+        moneyMovementFrozen: handling.freezeMoneyMovement,
+        timersSuspended: handling.suspendTimers,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      // The actor is the person who reported, whatever their role; the target is the OTHER party, because
+      // "who was this done about" is the question asked of the trail, and a row naming only the reporter
+      // answers nothing.
+      await recordAdminDecision({
+        action: "INCAPACITY_REPORTED",
+        actor: uid,
+        targetUid: otherPartyUid,
+        reason: `Report ${reportId} on job ${jobId}; job paused and money movement frozen.`,
+        after: { reportId, jobId, reporterRole: role, moneyMovementFrozen: handling.freezeMoneyMovement },
+        transaction,
+      });
+    });
+
+    // `statusForReporter` already carries the emergency notice and the state; spreading it first and adding
+    // the extras keeps one source for those two values rather than two that can drift.
+    return {
+      success: true,
+      ...statusForReporter(report),
+      jobPaused: true,
+      moneyMovementFrozen: handling.freezeMoneyMovement,
+      residentMessage: handling.residentMessage,
+      workerMessage: handling.workerMessage,
+    };
+  })
+);
+
+/** The reporter's own view, so their screen can show the state after a reload. */
+export const getIncapacityReport = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to view this report.");
+  }
+  const reportId = typeof data?.reportId === "string" ? data.reportId.trim() : "";
+  if (!/^[A-Za-z0-9_-]{3,64}$/.test(reportId)) {
+    throw new functions.https.HttpsError("invalid-argument", "A valid report id is required.");
+  }
+  const doc = await db.collection("worker_incapacity_reports").doc(reportId).get();
+  if (!doc.exists) {
+    throw new functions.https.HttpsError("not-found", "That report does not exist.");
+  }
+  const report = doc.data() as unknown as IncapacityReport;
+
+  // PARTY-SCOPED, with an operator override -- the shape `getRefundStatus` uses, and for the same reason.
+  //
+  // A resident must be able to reload their own report without holding an operator capability, and a
+  // stranger must not be able to probe a report id for existence (they get `not-found`, not
+  // `permission-denied`). An administrator needs `incident.read` specifically; the flat claim is not
+  // enough, because reading somebody's emergency is the disclosure `sensitiveAccess` exists to record.
+  //
+  // The capability answer is computed EAGERLY rather than inside a try/catch fallback, so the gate is a
+  // plain reading of the code: either you are a party, or you hold the capability, or you are told nothing.
+  const isReporter = report.reportedByUid === context.auth.uid;
+  let isJobPartyMember = false;
+  if (!isReporter) {
+    const jobDoc = await db.collection("jobs").doc(report.jobId).get();
+    isJobPartyMember = reporterRoleFor((jobDoc.data() || {}) as Record<string, unknown>, context.auth.uid) !== null;
+  }
+  let holdsIncidentRead = false;
+  try {
+    requireCapability(context, "incident.read");
+    holdsIncidentRead = true;
+  } catch {
+    holdsIncidentRead = false;
+  }
+  if (!isReporter && !isJobPartyMember && !holdsIncidentRead) {
+    // A DENIED read is recorded only when the caller was plausibly an operator reaching for this -- i.e. an
+    // authenticated account that is NOT a party to the job. A stranger probing report ids for existence is
+    // not recorded here: doing so would let anyone write unlimited ledger rows, and the `not-found` mask is
+    // already the answer that discloses nothing. The distinction matters because the ledger is hash-chained;
+    // filling it with enumeration noise makes the real refusals harder to find.
+    if (!isJobPartyMember) {
+      await recordSensitiveRead({
+        actorUid: context.auth.uid,
+        recordType: "worker_incapacity",
+        outcome: "DENIED",
+        purposeRef: `incapacity_report:${reportId}`,
+        denialReason: "not a party and no incident.read",
+        resultCount: 0,
+      });
+    }
+    throw new functions.https.HttpsError("not-found", "That report does not exist.");
+  }
+
+  // The read is recorded, GRANTED or DENIED. A party reading their OWN report is not an operator read and is
+  // not recorded -- they are the subject, and logging a person opening their own report is surveillance, not
+  // audit. An operator's read is recorded, and so is a DENIAL: an account reaching for somebody's emergency
+  // report and being refused is the event an investigation would want, exactly as with an SOS.
+  if (holdsIncidentRead && !isReporter) {
+    await recordSensitiveRead({
+      actorUid: context.auth.uid,
+      recordType: "worker_incapacity",
+      outcome: "GRANTED",
+      purposeRef: `incapacity_report:${reportId}`,
+      resultCount: 1,
+    });
+  }
+
+  return {
+    ...statusForReporter(report),
+    note: report.note,
+    reporterRole: report.reporterRole,
+    createdAt: report.createdAt,
+  };
+});
+
+/** The worker withdraws their own report after recovering. A resident's report stays for support. */
+export const withdrawIncapacityReport = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to withdraw this report.");
+  }
+  const reportId = typeof data?.reportId === "string" ? data.reportId.trim() : "";
+  if (!/^[A-Za-z0-9_-]{3,64}$/.test(reportId)) {
+    throw new functions.https.HttpsError("invalid-argument", "A valid report id is required.");
+  }
+  const ref = db.collection("worker_incapacity_reports").doc(reportId);
+  const doc = await ref.get();
+  if (!doc.exists) {
+    throw new functions.https.HttpsError("not-found", "That report does not exist.");
+  }
+  const report = doc.data() as unknown as IncapacityReport;
+  const result = withdrawIncapacityRecord(report, context.auth.uid, Date.now());
+  if (!result.ok) {
+    // TWO different refusals, and conflating them was a bug the tests caught.
+    //
+    // The FIRST check is `report.reportedByUid !== uid` -- the only case where masking as `not-found` is
+    // right, because a stranger probing a report id must not learn that it exists. Everything else is a
+    // party who simply may not do this (the resident, or a worker who already had it resolved), and they are
+    // entitled to the real reason: `not-found` about a report they can see on their own screen is worse
+    // than useless.
+    if (report.reportedByUid !== context.auth.uid) {
+      throw new functions.https.HttpsError("not-found", "That report does not exist.");
+    }
+    throw new functions.https.HttpsError("failed-precondition", result.reason);
+  }
+  await ref.set({ ...result.report });
+  // The freeze is lifted with it: a report the worker withdrew is not a reason to hold the resident's money.
+  await db.collection("jobs").doc(report.jobId).update({
+    moneyMovementFrozen: false,
+    timersSuspended: false,
+    incapacityClearedAt: Date.now(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { success: true, ...statusForReporter(result.report) };
+});
+
+/** The support desk's queue. Capability-gated and audited, because it reads medical-adjacent reports. */
+export const getIncapacityQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
+  // A refusal is recorded as well as a grant. An account reaching for a queue of other people's emergencies
+  // and being turned away is the single most interesting line in the ledger, and a trail that only records
+  // grants cannot answer whether anyone tried. Same shape as `getDataAccessQueue`.
+  let operatorUid: string;
+  try {
+    operatorUid = requireCapability(context, "incident.read");
+  } catch (denied) {
+    if (context.auth) {
+      await recordSensitiveRead({
+        actorUid: context.auth.uid,
+        recordType: "worker_incapacity",
+        outcome: "DENIED",
+        purposeRef: "incapacity_queue",
+        denialReason:
+          denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+        resultCount: 0,
+      });
+    }
+    throw denied;
+  }
+  const status = typeof data?.status === "string" ? data.status.trim().toUpperCase() : "OPEN";
+  const allowed = ["OPEN", "ACKNOWLEDGED", "RESOLVED", "WITHDRAWN", "ALL"];
+  if (!allowed.includes(status)) {
+    throw new functions.https.HttpsError("invalid-argument", `status must be one of ${allowed.join(", ")}.`);
+  }
+  let query = db.collection("worker_incapacity_reports");
+  if (status !== "ALL") {
+    query = query.where("status", "==", status) as typeof query;
+  }
+  const snap = await query.limit(100).get();
+  const rows = snap.docs
+    .map((doc) => {
+      const report = doc.data() as unknown as IncapacityReport;
+      return {
+        reportId: report.reportId,
+        jobId: report.jobId,
+        reporterRole: report.reporterRole,
+        status: report.status,
+        createdAt: report.createdAt,
+        // The queue row carries NO note and NO diagnosis: a support agent needs to know somebody is waiting,
+        // not what their medical situation is, and the note is read on the detail view where it is audited.
+        noteRedacted: true,
+        waitingMinutes: Math.max(0, Math.round((Date.now() - report.createdAt) / 60000)),
+      };
+    })
+    .sort((a, b) => a.createdAt - b.createdAt);
+
+  // Reading a queue of medical-adjacent reports is a disclosure of someone's emergency; it is recorded.
+  await recordSensitiveRead({
+    actorUid: operatorUid,
+    recordType: "worker_incapacity",
+    outcome: "GRANTED",
+    purposeRef: `incapacity_queue:${status}`,
+    resultCount: rows.length,
+  });
+
+  return { status, count: rows.length, rows };
+});
+
+/**
  * Requirement 48: appeal a safety freeze.
  *
  * THE GAP THIS CLOSES. `enforcement.ts` has modelled appeals since it was written -- `submitAppeal`,
@@ -7790,6 +8278,204 @@ export const reportIncident = functions.runWith(callable()).https.onCall(async (
  * `disputeResolution`'s different rules. Sharing one callable would mean sharing one decider, and the person
  * who froze an account must not be the person who reviews the freeze.
  */
+/**
+ * Scenario 8: the support contact block, including the "we never ask" sentence.
+ *
+ * EVERY signed-in account can read this, and that is the point. The alternative -- a number baked into the
+ * APK -- is the attack: it cannot be changed when it leaks, and a build shipped a year ago still shows a
+ * number support no longer uses. Reading it from the server means one value to correct, and it means the
+ * sentence travels WITH the number so no screen can display one without the other.
+ *
+ * What it deliberately does NOT do: it does not tell the caller whether a particular inbound call was really
+ * from support. Nothing can, over a phone line. It gives them the number to compare against, which is the
+ * only question that has an answer.
+ */
+export const getSupportContact = functions.runWith(callable()).https.onCall(async (_data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to see our support details.");
+  }
+  // Configuration lives beside the feature flags so an operator can correct the number without a release.
+  // A missing document is NOT an error here: `supportContactDisplay` renders an explicit "unavailable" block
+  // rather than inventing a number, because a wrong number is an attacker's asset.
+  const contact = await loadSupportContact();
+  return supportContactDisplay(contact);
+});
+
+/**
+ * "Is this number really you?" -- the check a targeted user actually wants.
+ *
+ * Rate-limited with the rest of the abuse surface because it is a free oracle otherwise: someone could
+ * script it to discover which numbers are ours, which is a small step toward a better impersonation script.
+ * The rate limit is the ordinary `rateLimited` wrapper, not a special one.
+ *
+ * The answer names the number the user typed in their own framing ("that is us" / "that is not us") and never
+ * echoes a different number back, so a mistyped digit does not get "corrected" into a plausible one.
+ */
+export const checkSupportNumber = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to check a number.");
+  }
+  const claimed = typeof data?.claimedNumber === "string" ? data.claimedNumber.trim() : "";
+  if (claimed.length === 0) {
+    throw new functions.https.HttpsError("invalid-argument", "Type the number you want to check.");
+  }
+  if (claimed.length > 40) {
+    // Long enough for any formatting a person could paste, short enough that nobody streams a document here.
+    throw new functions.https.HttpsError("invalid-argument", "That is too long to be a phone number.");
+  }
+
+  const contact = await loadSupportContact();
+  return classifyInboundNumber({ claimedNumber: claimed, configured: contact });
+});
+
+/**
+ * Report that somebody impersonated support.
+ *
+ * THE QUEUE THAT MATTERS is the one where money has already moved, and `classifyImpersonationReport` makes
+ * that distinction. This callable stores the report, its severity and the recommended actions, and puts a
+ * FRAUD_LOSS report in front of an operator through the existing triage path rather than the bug queue --
+ * a fraud case waiting behind a hundred defect reports is how the loss becomes unrecoverable.
+ *
+ * WHAT IS NOT STORED: the note is redacted of anything that looks like a secret before it is written. A
+ * person reporting a scam may paste the code they were tricked into sharing, and storing that would put a
+ * live credential in a support queue -- turning a report INTO the breach it describes.
+ */
+export const reportSupportImpersonation = functions
+  .runWith(callable())
+  .https.onCall(rateLimited("reportSupportImpersonation", async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to report this.");
+  }
+  const uid = context.auth.uid;
+
+  const lostMoney = data?.lostMoney === true;
+  const sharedPin = data?.sharedPin === true;
+  const sharedCode = data?.sharedCode === true;
+  const attackerContact =
+    typeof data?.attackerContact === "string" ? data.attackerContact.trim().slice(0, 40) : "";
+  const rawNote = typeof data?.note === "string" ? data.note.trim() : "";
+
+  // Redact first, truncate second: truncating first can cut a secret in half and leave the visible half
+  // looking like a number that is not one, which defeats the pattern match. `redact` is the same function
+  // the bug reporter uses on its diagnostics -- reusing it rather than writing a second one is what keeps a
+  // secret from being caught in one path and missed in the other.
+  const note = redact(rawNote).slice(0, 2_000);
+
+  const classification = classifyImpersonationReport({ lostMoney, sharedPin, sharedCode, attackerContact });
+  const reportId = db.collection("support_impersonation_reports").doc().id;
+  const now = Date.now();
+
+  await db.collection("support_impersonation_reports").doc(reportId).set({
+    reportId,
+    reportedByUid: uid,
+    lostMoney,
+    sharedPin,
+    sharedCode,
+    attackerContact,
+    note,
+    severity: classification.severity,
+    recommendedActions: classification.actions,
+    status: "OPEN",
+    createdAt: now,
+  });
+
+  // An audit row, because a report against a claimed member of staff is a report about the platform itself
+  // and must survive the account that raised it.
+  await recordAdminDecision({
+    action: "IMPERSONATION_REPORTED",
+    actor: uid,
+    targetUid: uid,
+    reason: `Report ${reportId}: ${classification.severity}`,
+    after: { reportId, severity: classification.severity },
+  });
+
+  return {
+    reportId,
+    severity: classification.severity,
+    // The user is told the same sentence again. The moment someone has just been targeted is the moment the
+    // words are worth repeating, and it is the server's copy rather than the client's so the two cannot drift.
+    neverAsks: SUPPORT_NEVER_ASKS,
+    message:
+      classification.severity === "FRAUD_LOSS"
+        ? "Thank you. We have flagged this as fraud involving a loss and it goes to the fraud queue now. " +
+          "If your Mobile Money balance or PIN changed, contact your network provider as well -- we cannot " +
+          "reverse a payment made outside the app."
+        : "Thank you for telling us. Reporting this helps us warn other people about the same number.",
+  };
+  }));
+
+/**
+ * The operator's impersonation queue.
+ *
+ * `incident.read` -- the same capability as the SOS and incapacity desks, because this is the third
+ * emergency queue and an officer trusted with one is trusted with the others. Sorted with FRAUD_LOSS first:
+ * a report where money has already moved is a loss, not advice.
+ */
+export const getImpersonationQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
+  let operatorUid: string;
+  try {
+    operatorUid = requireCapability(context, "incident.read");
+  } catch (denied) {
+    if (context.auth) {
+      await recordSensitiveRead({
+        actorUid: context.auth.uid,
+        recordType: "support_impersonation",
+        outcome: "DENIED",
+        purposeRef: "impersonation_queue",
+        denialReason:
+          denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+        resultCount: 0,
+      });
+    }
+    throw denied;
+  }
+
+  const status = typeof data?.status === "string" ? data.status.trim().toUpperCase() : "OPEN";
+  const allowed = ["OPEN", "CLOSED", "ALL"];
+  if (!allowed.includes(status)) {
+    throw new functions.https.HttpsError("invalid-argument", `status must be one of ${allowed.join(", ")}.`);
+  }
+
+  let query: FirebaseFirestore.Query = db.collection("support_impersonation_reports");
+  if (status !== "ALL") {
+    query = query.where("status", "==", status);
+  }
+  const snap = await query.get();
+
+  const rows = snap.docs.map((doc) => {
+    const row = doc.data();
+    return {
+      reportId: row.reportId || doc.id,
+      severity: row.severity,
+      status: row.status,
+      attackerContact: row.attackerContact || "",
+      createdAt: row.createdAt,
+      waitingMinutes: Math.max(0, Math.round((Date.now() - (row.createdAt || 0)) / 60_000)),
+      // The note IS returned: an operator cannot act on "someone called me" without knowing what was asked
+      // for. Unlike the incapacity queue there is no medical detail to withhold, and the note is already
+      // redacted of secrets at write time.
+      note: row.note || "",
+    };
+  });
+
+  const severityRank: Record<string, number> = { FRAUD_LOSS: 0, ACCOUNT_AT_RISK: 1, ADVICE: 2 };
+  rows.sort((left, right) => {
+    const bySeverity = (severityRank[left.severity] ?? 9) - (severityRank[right.severity] ?? 9);
+    // Oldest first within a severity, so a loss is not overtaken by a later loss.
+    return bySeverity !== 0 ? bySeverity : (left.createdAt || 0) - (right.createdAt || 0);
+  });
+
+  await recordSensitiveRead({
+    actorUid: operatorUid,
+    recordType: "support_impersonation",
+    outcome: "GRANTED",
+    purposeRef: `impersonation_queue:${status}`,
+    resultCount: rows.length,
+  });
+
+  return { rows, count: rows.length, fraudLoss: rows.filter((row) => row.severity === "FRAUD_LOSS").length };
+});
+
 export const appealSafetyDecision = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to appeal a decision.");

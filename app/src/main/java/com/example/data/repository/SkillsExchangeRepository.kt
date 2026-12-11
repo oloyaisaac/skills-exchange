@@ -1297,8 +1297,8 @@ class SkillsExchangeRepository(
         return firebaseService.reviewWorkerApplication(userId, decision, feedback)
     }
 
-    suspend fun setWorkerActivation(userId: String, activate: Boolean): Boolean {
-        return firebaseService.setWorkerActivationStatus(userId, activate)
+    suspend fun setWorkerActivation(userId: String, activate: Boolean, reason: String): Boolean {
+        return firebaseService.setWorkerActivationStatus(userId, activate, reason)
     }
 
     // ==================== R10: Safety Desk (reports triage) ====================
@@ -1335,8 +1335,11 @@ class SkillsExchangeRepository(
      * Fetches the admin dispute queue via the `getDisputesQueue` Cloud Function.
      * Admin-gated server-side; returns empty list on failure.
      */
-    suspend fun getDisputesQueue(status: String? = null): List<Map<String, Any>> {
-        return firebaseService.getDisputesQueue(status)
+    suspend fun getDisputesQueue(
+        purposeRef: String,
+        status: String? = null
+    ): List<Map<String, Any>> {
+        return firebaseService.getDisputesQueue(purposeRef, status)
     }
 
     /**

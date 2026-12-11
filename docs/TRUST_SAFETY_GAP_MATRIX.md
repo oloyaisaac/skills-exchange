@@ -11,7 +11,7 @@
 > 74 of 75 guards, and a 98.27% coverage gate, none of which was true any more. Corrected here
 > rather than left as a "snapshot", because a document that advertises stale numbers as verified
 > evidence is worse than one with no numbers: it is the claim an operator would quote. Current:
-> **129 of 130** guards green, the 127th being `check_lint_report.mjs`, which needs a JDK-produced
+> **130 of 131** guards green, the one being `check_lint_report.mjs`, which needs a JDK-produced
 > lint report this environment cannot produce (the Android CI job covers it); coverage gate
 > **97.75 / 90.50 / 97.64** over the pure-core suite. Nothing here is carried over unverified.
 > (`scripts/check_doc_guard_count.mjs` measures both numbers, so this line cannot go stale again
@@ -59,7 +59,7 @@ reader would have taken the word to mean administrators are held to their roles.
 kept because the mistakes are the useful part — each one was a plausible choice that would have been
 wrong. What is true on 2026-11-24, measured:
 
-- `requireCapability` exists and works, and it is now enforced at **35** call sites, for **17** of the
+- `requireCapability` exists and works, and it is now enforced at **38** call sites, for **17** of the
   27 declared capabilities (`announcement.publish`, `audit.read`, `audit.reconcile`, `bug.triage`,
   `dispute.decide`, `dispute.read`, `incident.investigate`, `incident.read`, `payment.refund`,
   `platform.maintenance`, `privacy.request.read`, `recovery.review`, `review.moderate`, `role.assign`,

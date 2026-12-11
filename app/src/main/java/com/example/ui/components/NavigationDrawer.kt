@@ -93,7 +93,30 @@ fun AppNavigationDrawer(
     // not hidden one tap deeper — an operator who has to guess whether someone needs help is
     // the failure mode this story exists to remove.
     onOpenAdminSosDesk: () -> Unit = {},
+    /**
+     * Scenario 3: the incapacity desk.
+     *
+     * A SIBLING of the SOS desk rather than a section inside it. An SOS is raised by the person in danger and
+     * is written on their device; an incapacity report can be raised by the OTHER party, is written by the
+     * server in the same transaction that freezes the escrow, and carries different evidence. Folding them
+     * into one list would put two different response obligations behind one queue, and the slower one would
+     * inherit the urgency of the faster. Defaulted so every existing caller keeps compiling.
+     */
+    onOpenIncapacityDesk: () -> Unit = {},
+    /**
+     * Scenario 8: "was that really you?".
+     *
+     * A DIFFERENT KIND OF ENTRY from the two desks above it: those are operator queues, and this one is for
+     * ANYBODY. It exists because the attack arrives as a phone call, not as a session, and a person needs to
+     * be able to answer "was that you?" without finding an operator first -- by the time an operator replies
+     * they may have given away a code.
+     */
+    onOpenImpersonationCheck: () -> Unit = {},
+    /** Scenario 8, operator side: the fraud queue. */
+    onOpenImpersonationDesk: () -> Unit = {},
     adminActiveSosCount: Int = 0,
+    /** Open incapacity reports, for the desk's subtitle. Defaulted so no caller must change to compile. */
+    incapacityOpenCount: Int = 0,
     /** AUDIT-A-ARBITRATE: opens the dispute arbitration console. UI visibility only —
      * the `resolveDispute` callable + firestore.rules remain the real authorizer.
      */
@@ -623,6 +646,20 @@ fun AppNavigationDrawer(
                             }
                         )
 
+                        // Scenario 8: "was that really you?". Placed ABOVE the bug report, next to the
+                        // safety entries, because the person looking for it is in the middle of being
+                        // defrauded -- not browsing for a way to file feedback. Burying it under "Report a
+                        // bug" would be exactly the delay the attacker is counting on.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.PhoneInTalk,
+                            title = stringResource(R.string.impersonation_open_action),
+                            subtitle = stringResource(R.string.impersonation_intro),
+                            onClick = {
+                                onDismiss()
+                                if (!isAuthenticated) onTriggerAuth() else onOpenImpersonationCheck()
+                            }
+                        )
+
                         // T43: the missing entry. The backend has been complete since bugReporting.ts
                         // landed; nothing in the app called submitBugReport, so the operator triage
                         // queue was staring at an empty list and every non-crashing defect went
@@ -688,6 +725,42 @@ fun AppNavigationDrawer(
                             onClick = {
                                 onDismiss()
                                 onOpenAdminSosDesk()
+                            }
+                        )
+
+                        // Scenario 3: the incapacity desk, beside the SOS desk and below it.
+                        //
+                        // BELOW, DELIBERATELY. If both queues are full, the SOS is the one where a person is
+                        // in danger right now; the incapacity report is a job that has stopped. That ordering
+                        // is the only ranking signal this drawer gives, and it should point the right way.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.HealthAndSafety,
+                            title = stringResource(R.string.drawer_incapacity_title),
+                            subtitle = if (!isAdminUnlocked) {
+                                stringResource(R.string.drawer_admin_sub_locked)
+                            } else if (incapacityOpenCount > 0) {
+                                stringResource(R.string.drawer_incapacity_sub_count, incapacityOpenCount)
+                            } else {
+                                stringResource(R.string.drawer_incapacity_sub_empty)
+                            },
+                            onClick = {
+                                onDismiss()
+                                onOpenIncapacityDesk()
+                            }
+                        )
+
+                        // Scenario 8, operator side: reports of impostors, with money lost first.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Gavel,
+                            title = stringResource(R.string.impersonation_desk_title),
+                            subtitle = if (!isAdminUnlocked) {
+                                stringResource(R.string.drawer_admin_sub_locked)
+                            } else {
+                                stringResource(R.string.impersonation_desk_subtitle)
+                            },
+                            onClick = {
+                                onDismiss()
+                                onOpenImpersonationDesk()
                             }
                         )
 

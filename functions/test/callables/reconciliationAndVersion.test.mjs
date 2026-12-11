@@ -305,7 +305,7 @@ test("V4: compensation never overwrites another administrator's decision", async
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "A" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "audit fails on purpose" }, ADMIN)
     .then(() => null)
     .catch(() => null);
   restoreCollection(fake);
@@ -348,7 +348,7 @@ test("R1: a reconciliation record persists the intended before and after state",
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN)
     .then(() => null)
     .catch(() => null);
 
@@ -381,7 +381,7 @@ test("R2: re-reporting the same failure does not duplicate the reconciliation re
   const fake = new AuditWriteFails(seeded({ worker_kyc: { [WORKER]: { status: "APPROVED" } } }));
   const { lib } = await loadBackendWithFakeFirestore(fake);
   const run = () =>
-    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN)
       .then(() => null)
       .catch(() => null);
 
@@ -401,7 +401,7 @@ async function seedPendingReconciliation(fake) {
   fake.seedCollection("worker_kyc", { [WORKER]: { status: "APPROVED" } });
   const { lib } = await loadBackendWithFakeFirestore(fake);
   await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN)
     .then(() => null)
     .catch(() => null);
   const [marker] = reconRows(fake);
@@ -546,7 +546,7 @@ async function retryTwice(fake, { gapMs = 0 } = {}) {
   const { lib } = await loadBackendWithFakeFirestore(fake);
   const run = () =>
     lib.setWorkerActivationStatus
-      .run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+      .run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN)
       .then(() => null)
       .catch(() => null);
   await run();
@@ -571,7 +571,7 @@ test("S1b: concurrent retries of the same failure create ONE record", async () =
   const { lib } = await loadBackendWithFakeFirestore(fake);
   const run = () =>
     lib.setWorkerActivationStatus
-      .run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+      .run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN)
       .then(() => null)
       .catch(() => null);
   // Fired without awaiting in between: both settle against the same identity.
@@ -583,9 +583,9 @@ test("S1c: a genuinely different operation gets its OWN record", async () => {
   const fake = new AuditWriteFails(seeded({ worker_kyc: { [WORKER]: { status: "APPROVED" } } }));
   const { lib } = await loadBackendWithFakeFirestore(fake);
   const activate = () =>
-    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).then(() => null).catch(() => null);
+    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).then(() => null).catch(() => null);
   const suspend = () =>
-    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: false }, ADMIN).then(() => null).catch(() => null);
+    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: false, reason: "safety hold" }, ADMIN).then(() => null).catch(() => null);
   await activate();
   await suspend();
   const records = [...fake.rows(RECON).values()];
@@ -597,14 +597,14 @@ test("S1c: a genuinely different operation gets its OWN record", async () => {
 test("S1d: a retry cannot overwrite the original failure evidence", async () => {
   const fake = new AuditWriteFails(seeded({ worker_kyc: { [WORKER]: { status: "APPROVED" } } }));
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
   const [first] = [...fake.rows(RECON).values()];
   // Somebody edits the evidence to look benign, then the same failure is reported again.
   fake.rows(RECON).set(first.__id ?? Object.keys(Object.fromEntries(fake.rows(RECON)))[0], {
     ...first,
     auditErrorMessage: "TAMPERED - this line was changed after the fact",
   });
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
   const records = [...fake.rows(RECON).values()];
   assert.equal(records.length, 1, "still one record");
   // A retry must not rewrite an existing record; whatever is stored stays stored.
@@ -712,7 +712,7 @@ test("S3: a document created by a failed operation is REMOVED, not left as a pha
     })
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
 
   assert.equal(fake.rows("providers").has(WORKER), false, "the document did not exist before, so it must not after");
 });
@@ -733,7 +733,7 @@ test("S3b: a document changed by another actor after our create is PRESERVED", a
   });
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
   restoreCollection(fake);
 
   const rows = fake.rows("providers");
@@ -901,7 +901,7 @@ test("S3e: a failed decision restores the provider's previous updatedAt (D1)", a
     })
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
 
   const provider = fake.rows("providers").get(WORKER);
   assert.equal(provider.isActivated, false);
@@ -920,7 +920,7 @@ test("S3f: an absent provider updatedAt is restored as ABSENT, not null or empty
     })
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
 
   const provider = fake.rows("providers").get(WORKER);
   assert.equal(provider.isActivated, false);
@@ -952,7 +952,7 @@ test("S3g: a concurrent updatedAt change is not overwritten by the restore", asy
     store.bumpVersion("providers", WORKER);
   });
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
   restoreCollection(fake);
 
   const provider = fake.rows("providers").get(WORKER);
@@ -1064,7 +1064,7 @@ test("S3c: existing-document compensation still restores the previous values", a
     })
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
 
   const provider = fake.rows("providers").get(WORKER);
   assert.ok(provider, "an existing document is not deleted");

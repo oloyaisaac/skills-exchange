@@ -162,7 +162,7 @@ fun AdminSosDeskSheet(
                     enabled = isAdminUnlocked && pendingId == null,
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Text(if (isLoading) stringResource(R.string.sos_desk_refreshing) else stringResource(R.string.sos_desk_refresh), fontSize = 11.5.sp)
+                    Text(if (isLoading) stringResource(R.string.sos_desk_refreshing) else stringResource(R.string.common_refresh), fontSize = 11.5.sp)
                 }
             }
 
@@ -212,7 +212,7 @@ fun AdminSosDeskSheet(
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Slate900)
             ) {
-                Text(stringResource(R.string.sos_desk_close), fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.common_close), fontWeight = FontWeight.Bold)
             }
         }
     }

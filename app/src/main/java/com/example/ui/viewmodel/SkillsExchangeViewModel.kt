@@ -51,6 +51,7 @@ import com.example.data.remote.SkillsExchangeMessagingService
 import com.example.data.remote.TranscribedVoiceJob
 import com.example.data.repository.SkillsExchangeRepository
 import com.example.util.OpportunityLinkMessage
+import com.example.util.ActivationReasonLogic
 import com.example.util.AdminDisputeDecisions
 import com.example.util.AudioRecorderHelper
 import com.example.util.AvailabilityBlockReason
@@ -1798,6 +1799,74 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             } finally {
                 _adminSosLoading.value = false
             }
+        }
+    }
+
+    // --- Scenario 3: the worker-incapacity desk -------------------------------------------------------
+    //
+    // A SEPARATE DESK FROM THE SOS QUEUE, and deliberately so. The SOS queue reads Room (`getActiveSosIncidents`),
+    // because a panic button's record is written on the device. An incapacity report is written by the SERVER
+    // inside a transaction -- it has to be, because the same transaction freezes the escrow -- so there is no
+    // local row to read. This desk therefore calls the callable, which is also the only path that records the
+    // operator's read in the ledger.
+    private val _incapacityQueue = MutableStateFlow<List<Map<String, Any>>>(emptyList())
+    val incapacityQueue: StateFlow<List<Map<String, Any>>> = _incapacityQueue.asStateFlow()
+
+    private val _incapacityQueueLoading = MutableStateFlow(false)
+    val incapacityQueueLoading: StateFlow<Boolean> = _incapacityQueueLoading.asStateFlow()
+
+    private val _incapacityQueueError = MutableStateFlow<String?>(null)
+    val incapacityQueueError: StateFlow<String?> = _incapacityQueueError.asStateFlow()
+
+    /**
+     * Load the open incapacity reports for an operator.
+     *
+     * `status = "OPEN"` by default: a report that has been acknowledged needs looking at too, but the queue
+     * that matters when an operator opens the desk is the one nobody has touched yet. `ALL` is available to
+     * the callable for a full view.
+     */
+    fun loadIncapacityQueue(status: String = "OPEN") {
+        viewModelScope.launch {
+            _incapacityQueueLoading.value = true
+            _incapacityQueueError.value = null
+            firebaseService.getIncapacityQueue(status)
+                .onSuccess { rows -> _incapacityQueue.value = rows }
+                .onFailure { error ->
+                    // Kept as the server's words where it gave any: "you are not permitted" and "we could not
+                    // reach the server" call for different things from the person reading them.
+                    _incapacityQueueError.value = error.message ?: "Could not load the incapacity desk."
+                }
+            _incapacityQueueLoading.value = false
+        }
+    }
+
+    // --- Scenario 8: the impersonation desk ------------------------------------------------------------
+    private val _impersonationQueue = MutableStateFlow<List<Map<String, Any>>>(emptyList())
+    val impersonationQueue: StateFlow<List<Map<String, Any>>> = _impersonationQueue.asStateFlow()
+
+    private val _impersonationQueueLoading = MutableStateFlow(false)
+    val impersonationQueueLoading: StateFlow<Boolean> = _impersonationQueueLoading.asStateFlow()
+
+    private val _impersonationQueueError = MutableStateFlow<String?>(null)
+    val impersonationQueueError: StateFlow<String?> = _impersonationQueueError.asStateFlow()
+
+    /**
+     * Load impersonation reports for an operator.
+     *
+     * The ordering is the SERVER's (FRAUD_LOSS first, oldest-first within a severity) and is not re-sorted
+     * here: a report where money has already moved is a loss with a clock on it, and duplicating that rule on
+     * the client is how the two copies eventually disagree.
+     */
+    fun loadImpersonationQueue(status: String = "OPEN") {
+        viewModelScope.launch {
+            _impersonationQueueLoading.value = true
+            _impersonationQueueError.value = null
+            firebaseService.getImpersonationQueue(status)
+                .onSuccess { rows -> _impersonationQueue.value = rows }
+                .onFailure { error ->
+                    _impersonationQueueError.value = error.message ?: "Could not load the queue."
+                }
+            _impersonationQueueLoading.value = false
         }
     }
 
@@ -3943,6 +4012,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** Loading flag for the dispute queue refresh. */
     val isAdminDisputeLoading = MutableStateFlow(false)
 
+    /**
+     * Why the queue could not be loaded, or null.
+     *
+     * Added because the queue call used to fail silently: the screen showed an empty list, which is
+     * indistinguishable from "no disputes". A required-but-missing purpose made every load fail that
+     * way for as long as the contract omitted the field.
+     */
+    val adminDisputeError = MutableStateFlow<String?>(null)
+
     /** Outcome of an arbitration decision submission. */
     sealed class ArbitrationResult {
         object Success : ArbitrationResult()
@@ -4062,15 +4140,44 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     // ==================== AUDIT-A-ARBITRATE: Dispute Arbitration Methods ====================
 
-    /** Loads the dispute queue via the admin-gated Cloud Function. */
-    fun loadDisputesQueue(status: String? = null) {
+    /**
+     * Loads the dispute queue via the admin-gated Cloud Function.
+     *
+     * [purposeRef] is the reason this operator is opening other people's dispute records. The server
+     * requires it: the queue exposes both parties' statements and evidence references, so a read with
+     * no stated purpose is refused and recorded as a DENIED entry in the sensitive-read ledger. An
+     * earlier version of this method supplied no purpose at all, so every load failed and the screen
+     * showed an empty queue. A blank value is refused here for the same reason the server refuses it --
+     * sending one would write a meaningless rows into an audit trail that is supposed to answer "why".
+     */
+    /**
+     * The reason this operator last opened the queue with.
+     *
+     * Kept so a refresh after a decision reuses the SAME reason instead of inventing one or forcing the
+     * operator to retype it. The server writes every read to the sensitive-read ledger against a stated
+     * purpose, so a refresh with a made-up purpose would corrupt the trail just as surely as no purpose.
+     */
+    private var lastDisputePurpose: String = ""
+
+    fun loadDisputesQueue(purposeRef: String, status: String? = null) {
         if (isAdminDisputeLoading.value) return
+        val purpose = purposeRef.trim()
+        if (purpose.isEmpty()) {
+            adminDisputeError.value = "A reason is required to open the disputes queue."
+            return
+        }
+        lastDisputePurpose = purpose
         isAdminDisputeLoading.value = true
         arbitrationResult.value = null
+        adminDisputeError.value = null
         viewModelScope.launch {
             try {
-                val queue = repository.getDisputesQueue(status)
+                val queue = repository.getDisputesQueue(purpose, status)
                 adminDisputeQueue.value = queue
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                adminDisputeError.value = "Could not load the disputes queue. Try again."
             } finally {
                 isAdminDisputeLoading.value = false
             }
@@ -4129,7 +4236,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             )
             if (success) {
                 arbitrationResult.value = ArbitrationResult.Success
-                loadDisputesQueue()
+                // Refresh with the purpose this queue was opened under. Passing nothing would not
+                // compile, and inventing a placeholder would write a false entry to the audit ledger.
+                // If no purpose was ever recorded the queue is simply left as it is; the operator sees
+                // the refresh's own error state rather than a silent empty list.
+                if (lastDisputePurpose.isNotEmpty()) {
+                    loadDisputesQueue(lastDisputePurpose)
+                }
                 onResult(ArbitrationResult.Success)
             } else {
                 val result = ArbitrationResult.Error("Failed to resolve dispute. Server may be unavailable.")
@@ -4140,9 +4253,27 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
 
-    fun setWorkerActivation(userId: String, activate: Boolean, onResult: (Boolean) -> Unit) {
+    /**
+     * Activate or suspend a worker, recording why.
+     *
+     * [reason] is required by the server, which refuses the decision and writes nothing without it. The
+     * check here is a courtesy so an operator sees the problem before a round trip rather than a generic
+     * failure after one; the server is still the authority and enforces its own minimum length. A blank
+     * or too-short reason is refused locally with [authError] set, matching the message the server would
+     * have returned.
+     */
+    fun setWorkerActivation(userId: String, activate: Boolean, reason: String, onResult: (Boolean) -> Unit) {
+        // The same rule the server enforces, in a pure-logic object both sides can be tested against.
+        // Refused locally only so the operator sees why before a round trip; the server is the authority
+        // and would refuse the decision anyway.
+        if (!ActivationReasonLogic.isSubmittable(reason)) {
+            authError.value = ActivationReasonLogic.guidance()
+            onResult(false)
+            return
+        }
+        val normalized = ActivationReasonLogic.normalize(reason)
         viewModelScope.launch {
-            val success = repository.setWorkerActivation(userId, activate)
+            val success = repository.setWorkerActivation(userId, activate, normalized)
             onResult(success)
         }
     }

@@ -276,6 +276,65 @@ object CallableContracts {
                 "diagnostics" to CallableValueType.MAP
             )
         ),
+        // Scenario 3: worker incapacitation during a job.
+        //
+        // These are registered even though `getIncapacityReport` and `getIncapacityQueue` are read-only,
+        // because a contract is what stops a typo in a callable name becoming a silent no-op at runtime.
+        //
+        // THE CONTRACT IS DELIBERATELY NARROW -- `jobId` and `note`, nothing else. An earlier draft also
+        // declared `reporterRole` and `preset`. Both were WRONG in the specific way this file exists to
+        // prevent: the server DERIVES the reporter's role from the job document and never reads a field the
+        // client could set, because a client that names its own role is a client choosing its own authority.
+        // Declaring it here would have told every future reader that the client decides, and would have sent
+        // a field the server silently discards. `preset` was a vocabulary I invented; the server has none.
+        //
+        // The note is REQUIRED by the server (at least five characters, and it says so in the refusal), so it
+        // is required here too. A contract that permitted an empty note would pass validation on the client
+        // and fail at the server, which is a worse experience than telling the person up front.
+        CallableContract(
+            name = "reportWorkerIncapacity",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "note" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            name = "withdrawIncapacityReport",
+            required = mapOf("reportId" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "getIncapacityReport",
+            required = mapOf("reportId" to CallableValueType.STRING)
+        ),
+        // `status` only. An earlier draft also declared `limit`; the callable reads `status` and coerces a
+        // page size itself, so a client-supplied `limit` would have been a field nothing honours -- the same
+        // defect as `preset` above, one line further down.
+        CallableContract(
+            name = "getIncapacityQueue",
+            optional = mapOf("status" to CallableValueType.STRING)
+        ),
+        // Scenario 8: impersonation. The contact read takes no arguments; the number check takes the number
+        // the user typed and NOTHING ELSE -- in particular not the configured number, so the client cannot
+        // "check" a number against a value it supplied itself.
+        CallableContract(name = "getSupportContact", required = emptyMap()),
+        CallableContract(
+            name = "checkSupportNumber",
+            required = mapOf("claimedNumber" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "reportSupportImpersonation",
+            optional = mapOf(
+                "lostMoney" to CallableValueType.BOOLEAN,
+                "sharedPin" to CallableValueType.BOOLEAN,
+                "sharedCode" to CallableValueType.BOOLEAN,
+                "attackerContact" to CallableValueType.STRING,
+                "note" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            name = "getImpersonationQueue",
+            optional = mapOf("status" to CallableValueType.STRING)
+        ),
         // T7: account recovery. The only callable reachable while SIGNED OUT, because a locked-out person
         // by definition cannot sign in.
         CallableContract(
@@ -522,15 +581,33 @@ object CallableContracts {
             ),
             optional = mapOf("feedback" to CallableValueType.STRING)
         ),
+        // `reason` is REQUIRED. This callable is the gate on a worker's job alerts -- their income --
+        // and the audit row it writes is meant to answer why. It read `data?.reason` while this contract
+        // declared no such field, so `payload()` dropped the operator's explanation and every
+        // WORKER_ACTIVATE / WORKER_SUSPEND row was recorded with no reason at all. Declaring it here and
+        // requiring it on the server is what closes that: the server refuses (invalid-argument) rather
+        // than recording a decision whose justification is a hole. The minimum length is also enforced
+        // on both sides, so "x" is refused before it leaves the device.
         CallableContract(
             name = "setWorkerActivationStatus",
             required = mapOf(
                 "userId" to CallableValueType.STRING,
-                "activate" to CallableValueType.BOOLEAN
+                "activate" to CallableValueType.BOOLEAN,
+                "reason" to CallableValueType.STRING
             )
         ),
+        // `purposeRef` is REQUIRED by the server: it refuses with `NO_PURPOSE` and writes a DENIED line
+        // to the sensitive-read ledger when none is supplied. That gate exists because this callable
+        // returns both parties' statements and evidence references, and "just browsing" must leave a mark.
+        //
+        // It was declared `optional = { status }` and nothing else, so `payload()` threw away the purpose
+        // and the server refused EVERY call. The admin dispute screen was unreachable in the shipped app:
+        // `loadDisputesQueue` failed, `adminDisputeQueue` stayed empty, and the failure looked like an
+        // empty queue rather than a client that could not satisfy the contract. Declaring the field is the
+        // whole fix -- the server already enforces it; the client simply has to be able to send it.
         CallableContract(
             name = "getDisputesQueue",
+            required = mapOf("purposeRef" to CallableValueType.STRING),
             optional = mapOf("status" to CallableValueType.STRING)
         ),
         // PAY-004: the 50% parts advance is a REAL payout (`createMoMoMaterialAdvance` issues it

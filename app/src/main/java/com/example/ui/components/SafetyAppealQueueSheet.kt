@@ -80,7 +80,7 @@ fun SafetyAppealQueueSheet(
                     TextButton(onClick = onRefresh, enabled = !state.isLoading) {
                         Text(
                             text = stringResource(
-                                if (state.isLoading) R.string.appeal_queue_loading else R.string.appeal_queue_refresh
+                                if (state.isLoading) R.string.appeal_queue_loading else R.string.common_refresh
                             ),
                             fontSize = 12.sp
                         )

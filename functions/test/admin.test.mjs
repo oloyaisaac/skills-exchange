@@ -69,7 +69,12 @@ test("an unknown admin action is refused rather than written", () => {
 test("an admin decision with no actor is refused, never recorded as 'admin'", () => {
   for (const actor of [undefined, "", "  ", "ab"]) {
     assert.throws(
-      () => buildAdminAuditRecord({ action: "WORKER_SUSPEND", targetUid: "uid_123456", actor }, 42),
+      // A reason is supplied so the failure under test is the missing ACTOR, not the missing reason --
+      // otherwise this test would pass for the wrong reason once the reason became required.
+      () => buildAdminAuditRecord(
+        { action: "WORKER_SUSPEND", targetUid: "uid_123456", actor, reason: "safety hold" },
+        42
+      ),
       /actor is required/
     );
   }
@@ -81,6 +86,7 @@ test("an audit record captures what changed, so a suspension can be reviewed lat
       action: "WORKER_SUSPEND",
       targetUid: "uid_123456",
       actor: "operator_uid",
+      reason: "chargeback reported by two residents",
       before: { isActivated: true },
       after: { isActivated: false },
     },
@@ -88,6 +94,7 @@ test("an audit record captures what changed, so a suspension can be reviewed lat
   );
   assert.deepEqual(record.before, { isActivated: true });
   assert.deepEqual(record.after, { isActivated: false });
+  assert.equal(record.reason, "chargeback reported by two residents");
 });
 
 test("a reason is bounded so a runaway client cannot write an unbounded field", () => {

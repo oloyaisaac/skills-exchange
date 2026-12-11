@@ -3350,3 +3350,118 @@ test("announcement_idempotency: no client may read, write or delete a claim", as
     setDoc(doc(operatorLookalike, "announcement_idempotency", "claim-2"), { announcementId: "a2" })
   );
 });
+
+// Scenario 3: worker-incapacity reports.
+//
+// The collection is written ONLY by the `reportWorkerIncapacity` callable, which runs with admin
+// credentials and therefore bypasses these rules. That is deliberate and it is the point: the callable is
+// what binds the report to a job the caller is a party to, freezes the escrow in the same transaction, and
+// writes the audit row. If a client could write here, it could freeze somebody else's money by inventing a
+// medical emergency, which is the most damaging single write in the entire schema.
+//
+// There is no `match` block for this collection, and Firestore denies every undeclared path. That makes the
+// denial CORRECT BUT IMPLICIT -- it rests on nobody ever adding a permissive wildcard, and on the reader
+// knowing that an absent rule means "no". This test turns the implicit into something executed, so a future
+// catch-all that opens the collection fails here rather than in production.
+test("worker_incapacity_reports: no client may read, create, update or delete a report", async () => {
+  const reporter = as("uid_worker_incapacity", freshAuth());
+  const subject = as("uid_resident_incapacity", freshAuth());
+  const operatorLookalike = as("uid_incapacity_admin", freshAuth());
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "worker_incapacity_reports", "report-1"), {
+      reportId: "report-1",
+      jobId: JOB_LIVE,
+      reportedByUid: "uid_worker_incapacity",
+      reporterRole: "WORKER",
+      note: "Collapsed and not responding",
+      status: "OPEN",
+      createdAt: 1,
+    });
+  });
+
+  // READING is the disclosure test: the note is somebody's account of a medical emergency.
+  for (const [who, db] of [
+    ["the reporter", reporter],
+    ["the other party", subject],
+    ["an account with an operator-looking claim", operatorLookalike],
+  ]) {
+    await assertFails(getDoc(doc(db, "worker_incapacity_reports", "report-1")));
+    await assertFails(getDocs(collection(db, "worker_incapacity_reports")));
+  }
+
+  // CREATING is the money test: a forged report would set `moneyMovementFrozen` through the callable path
+  // or, without the callable, simply exist as a claim nobody can verify.
+  await assertFails(
+    setDoc(doc(reporter, "worker_incapacity_reports", "forged"), {
+      reportId: "forged",
+      jobId: JOB_LIVE,
+      reportedByUid: "uid_worker_incapacity",
+      reporterRole: "WORKER",
+      note: "forged",
+      status: "OPEN",
+      createdAt: 1,
+    })
+  );
+
+  // UPDATING is the close-the-case test: a reporter who can set their own report to RESOLVED withdraws a
+  // hold on the money without any operator ever seeing it.
+  await assertFails(
+    updateDoc(doc(reporter, "worker_incapacity_reports", "report-1"), { status: "RESOLVED" })
+  );
+
+  // DELETING destroys the record of why a payment was frozen.
+  await assertFails(deleteDoc(doc(reporter, "worker_incapacity_reports", "report-1")));
+  await assertFails(deleteDoc(doc(operatorLookalike, "worker_incapacity_reports", "report-1")));
+});
+
+// Scenario 8: support-impersonation reports.
+//
+// Same shape of risk as the incapacity collection, with a different payload: this one holds an account of a
+// fraud attempt against a named person, and often the number the attacker used. There is no `match` block, so
+// Firestore denies every undeclared path -- correct, but implicit. This test executes the denial so a future
+// permissive wildcard fails here rather than in production.
+test("support_impersonation_reports: no client may read, create, update or delete a report", async () => {
+  const reporter = as("uid_impersonation_reporter", freshAuth());
+  const stranger = as("uid_impersonation_stranger", freshAuth());
+  const operatorLookalike = as("uid_impersonation_admin", freshAuth());
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "support_impersonation_reports", "report-1"), {
+      reportId: "report-1",
+      reportedByUid: "uid_impersonation_reporter",
+      severity: "FRAUD_LOSS",
+      attackerContact: "+256780000000",
+      note: "They asked for my PIN",
+      status: "OPEN",
+      createdAt: 1,
+    });
+  });
+
+  // Reading discloses that a named person was targeted, and what they were asked for.
+  for (const db of [reporter, stranger, operatorLookalike]) {
+    await assertFails(getDoc(doc(db, "support_impersonation_reports", "report-1")));
+    await assertFails(getDocs(collection(db, "support_impersonation_reports")));
+  }
+
+  // Creating a report directly would let an account fabricate a fraud claim, or plant one against a number
+  // to get it watched. The callable is what binds the report to the reporter and redacts the note.
+  await assertFails(
+    setDoc(doc(reporter, "support_impersonation_reports", "forged"), {
+      reportId: "forged",
+      reportedByUid: "uid_impersonation_reporter",
+      severity: "FRAUD_LOSS",
+      status: "OPEN",
+      createdAt: 1,
+    })
+  );
+
+  // Closing your own report would remove it from the fraud queue without an operator seeing it.
+  await assertFails(
+    updateDoc(doc(reporter, "support_impersonation_reports", "report-1"), { status: "CLOSED" })
+  );
+
+  // Deleting destroys the record of a loss.
+  await assertFails(deleteDoc(doc(reporter, "support_impersonation_reports", "report-1")));
+  await assertFails(deleteDoc(doc(operatorLookalike, "support_impersonation_reports", "report-1")));
+});

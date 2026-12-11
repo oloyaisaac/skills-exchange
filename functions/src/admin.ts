@@ -90,7 +90,18 @@ export type AdminAuditAction =
   | "MAINTENANCE_ENTERED"
   | "MAINTENANCE_EXITED"
   | "ANNOUNCEMENT_PUBLISHED"
-  | "ANNOUNCEMENT_WITHDRAWN";
+  | "ANNOUNCEMENT_WITHDRAWN"
+  // Scenario 3, once it was wired: a worker became incapacitated during a job.
+  //
+  // A PARTY action rather than an operator one, like DISPUTE_APPEAL_RAISE, and here for the same reason:
+  // raising it freezes a resident's escrow and stops the timers on their job. The person who did that may
+  // be the resident or the worker, so the record must name them without pretending an administrator acted.
+  // "Why did this job stop for two days" is answerable from this row and nothing else.
+  | "INCAPACITY_REPORTED"
+  // Scenario 8: a report that somebody claimed to be platform staff. Like the incapacity raise, this is a
+  // PARTY action rather than an operator one -- it is filed by the person who was targeted -- and it is
+  // recorded because a report about a claimed member of staff is a report about the platform itself.
+  | "IMPERSONATION_REPORTED";
 
 export interface AdminAuditInput {
   action?: unknown;
@@ -145,7 +156,92 @@ export const ADMIN_AUDIT_ACTIONS: readonly AdminAuditAction[] = [
   "BUG_TRIAGE",
   "DISPUTE_APPEAL_RAISE",
   "DISPUTE_APPEAL_DECIDE",
+  // THE LIST HAD GONE STALE, and nothing noticed until a new action was used for the first time.
+  //
+  // `buildAdminAuditRecord` validates against this array, so any action in the TYPE but not in the ARRAY
+  // throws at runtime -- inside an audit path, after the decision has already been made. Every one of the
+  // five below was already being written by shipped code and each would have thrown the first time it ran:
+  // `SAFETY_APPEAL_DECIDE` (Requirement 48), `MAINTENANCE_ENTERED`/`MAINTENANCE_EXITED` (Item C) and
+  // `ANNOUNCEMENT_PUBLISHED`/`ANNOUNCEMENT_WITHDRAWN` (Requirement 49).
+  //
+  // That is a latent defect of exactly the kind this repository's guards exist to catch, found only because
+  // adding a sixth action made the test exercise the list. The comment stays so the next person adding an
+  // action checks BOTH places -- and the test that compares the two is the real fix.
+  "SAFETY_APPEAL_DECIDE",
+  "MAINTENANCE_ENTERED",
+  "MAINTENANCE_EXITED",
+  "ANNOUNCEMENT_PUBLISHED",
+  "ANNOUNCEMENT_WITHDRAWN",
+  "INCAPACITY_REPORTED",
+  "IMPERSONATION_REPORTED",
 ] as const;
+
+/**
+ * Actions where the audit line is useless without a stated reason.
+ *
+ * `WORKER_ACTIVATE` and `WORKER_SUSPEND` both decide whether a person can be alerted about work --
+ * their income. `WORKER_SUSPEND` is the more consequential of the two (it takes an earning worker off
+ * the market immediately) and `WORKER_ACTIVATE` is the one that readmits them. An audit row that names
+ * the operator and the target but not the reason answers "who" and "what" and leaves the only question
+ * a reviewer actually has. This set is what makes the reason non-optional for those two, and
+ * `buildAdminAuditRecord` refuses rather than writing a row with a hole in it.
+ *
+ * Deliberately narrow. Every other action keeps `reason` optional, because requiring one everywhere
+ * would push call sites towards padding a placeholder in to satisfy a validator -- an audit trail full
+ * of `"—"` is worse than one with an honest absence.
+ */
+export const ACTIONS_REQUIRING_REASON: readonly AdminAuditAction[] = ["WORKER_ACTIVATE", "WORKER_SUSPEND"];
+
+/**
+ * The bound on a stored reason, in characters.
+ *
+ * Long enough for an operator to explain a suspension ("chargeback reported by two residents, job
+ * #4412") and short enough that the field cannot be used as free storage in the audit collection.
+ */
+export const REASON_MAX_LENGTH = 500;
+
+/** The minimum length a stated reason must have to count as one. Matches the client's rule. */
+export const REASON_MIN_LENGTH = 5;
+
+/**
+ * Normalise an operator-supplied reason so the stored value is what a reviewer can read.
+ *
+ * `buildAdminAuditRecord` used to do `input.reason.trim().slice(0, 500)` and nothing else, which left
+ * three problems in a field that only humans ever read:
+ *
+ *   - **Control characters survived.** A reason is typed into a free-text box. A newline, a tab or a
+ *     stray NUL is invisible in storage and hostile in a log viewer, and a terminal escape sequence in
+ *     an audit line is a way to make it render as something it is not.
+ *   - **Runs of whitespace survived**, so a reason could be padded to look like more evidence than it
+ *     is, or pushed past the length bound by spaces that carry no meaning.
+ *   - **Truncation could split a surrogate pair**, leaving a lone half of an emoji in a document that
+ *     must round-trip cleanly to JSON.
+ *
+ * Returns `""` for anything that is not a non-empty string after normalisation, so the caller decides
+ * whether an empty reason is a refusal or an omission.
+ */
+export function sanitizeReason(input: unknown): string {
+  if (typeof input !== "string") return "";
+  const withoutFormatChars = input.replace(/\p{Cf}/gu, "");
+  const collapsed = withoutFormatChars.replace(/[\s\p{Cc}]+/gu, " ").trim();
+  if (collapsed.length <= REASON_MAX_LENGTH) return collapsed;
+  // Cut at the bound, then step back one place if the cut split a surrogate pair.
+  let cut = collapsed.slice(0, REASON_MAX_LENGTH);
+  const lastCode = cut.charCodeAt(cut.length - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) cut = cut.slice(0, -1);
+  return cut.trim();
+}
+
+/**
+ * Whether this action cannot be recorded honestly without a reason.
+ *
+ * Exported so the callables can refuse BEFORE they write anything, with a message that tells the
+ * operator what to do. `buildAdminAuditRecord` enforces the same rule afterwards as a backstop, because
+ * a rule that only guards the front door is not a rule.
+ */
+export function actionRequiresReason(action: AdminAuditAction): boolean {
+  return ACTIONS_REQUIRING_REASON.includes(action);
+}
 
 export function buildAdminAuditRecord(input: AdminAuditInput, now: number): AdminAuditRecord {
   const action = input.action;
@@ -167,8 +263,25 @@ export function buildAdminAuditRecord(input: AdminAuditInput, now: number): Admi
   if (action === "GRANT" || action === "REVOKE") {
     record.claims = { admin: action === "GRANT" };
   }
-  if (typeof input.reason === "string" && input.reason.trim().length > 0) {
-    record.reason = input.reason.trim().slice(0, 500);
+  const reason = sanitizeReason(input.reason);
+  if (actionRequiresReason(action as AdminAuditAction)) {
+    // Refused here as well as at the callable: this builder is the single funnel every administrative
+    // decision goes through, and `setWorkerActivationStatus` shipped for months writing a reason that
+    // could never be supplied. A backstop at the funnel is what makes that unrepeatable -- a later
+    // caller of `recordAdminDecision` would otherwise walk straight past the callable's check.
+    if (reason.length < REASON_MIN_LENGTH) {
+      throw new Error(
+        `${action} requires a stated reason of at least ${REASON_MIN_LENGTH} characters; ` +
+          "an audit row that does not say why is not an audit of the decision."
+      );
+    }
+    record.reason = reason;
+  } else if (reason.length > 0) {
+    // Every other action keeps its previous behaviour exactly: a reason is optional, and one that was
+    // supplied is normalised and stored. Narrow on purpose -- requiring one everywhere would push call
+    // sites to pad in a placeholder, and an audit trail full of placeholders is worse than an honest
+    // absence.
+    record.reason = reason;
   }
   if (input.before !== undefined) record.before = input.before;
   if (input.after !== undefined) record.after = input.after;

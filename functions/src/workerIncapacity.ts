@@ -38,7 +38,20 @@ export const INCAPACITY_JOB_ACTIONS = ["MARK_AT_RISK", "SUSPEND_TIMERS"] as cons
  */
 export const MEDICAL_EMERGENCY_NOTICE =
   "This does not contact an ambulance or the police. If someone is hurt or in danger, call emergency " +
-  "services now. This button tells our support team, who will call you back.";
+  "services now. This button only tells our support team, who will see it in their queue.";
+
+/**
+ * Why the notice no longer says "who will call you back".
+ *
+ * It used to. Nothing in the system could keep that promise: no callable here reads a phone number, the
+ * incident queue row does not carry one, and there is no outbound-call path anywhere in `functions/`. The
+ * sentence was describing an integration that does not exist, on the one screen where the difference
+ * between "someone is coming" and "someone will read this later" is the difference a person may act on.
+ *
+ * The replacement says what actually happens -- an operator sees it in a queue -- which is true and still
+ * tells the person the report is not lost. If a callback path is ever built, the sentence can come back;
+ * it must not come back before the code does.
+ */
 
 export const MIN_INCAPACITY_NOTE = 5;
 export const MAX_INCAPACITY_NOTE = 1_000;
@@ -162,12 +175,24 @@ export function handlingFor(report: IncapacityReport): IncapacityHandling {
     // "release the escrow because the timer expired" is exactly the wrong decision to make automatically
     // when the facts are not in yet.
     freezeMoneyMovement: true,
+    // NEITHER MESSAGE PROMISES A PHONE CALL, and neither says what the platform cannot know.
+    //
+    // Two things were wrong with the previous wording. "They will call you" described a callback path that
+    // does not exist -- no phone number is read for this flow and nothing in `functions/` places a call. And
+    // "No one is in trouble" was worse: the platform has no idea whether anyone is in trouble. It is exactly
+    // the reassurance a person would quote back after something went badly, and it was being generated from
+    // a boolean.
+    //
+    // What is left is what is true: the report is in front of an operator, the job is paused, and money will
+    // not move while it is open.
     residentMessage: report.raisedOnWorkersBehalf
-      ? "We have told our support team. They will call you. No one is in trouble; we are checking what happened."
-      : "You reported that the worker needs help. Our support team has been told and will call you.",
+      ? "We have told our support team, who will see this in their queue. The job is paused and no money " +
+        "will move while they look into what happened."
+      : "You reported that the worker needs help. Our support team has been told and will see this in their " +
+        "queue. The job is paused.",
     workerMessage:
       "Our support team has been told. Your job is paused and nothing will be charged or cancelled while " +
-      "this is open. Reply to their call when you can.",
+      "this is open. If someone needs medical help, call emergency services -- this report does not do that.",
     emergencyNotice: MEDICAL_EMERGENCY_NOTICE,
   };
 }
@@ -364,4 +389,205 @@ export function withdraw(
   }
   if (report.status === "RESOLVED") return { ok: false, reason: "This was already resolved." };
   return { ok: true, report: { ...report, status: "WITHDRAWN", resolvedAt: now, resolvedBy: actingUid } };
+}
+
+// ------------------------------------------------------------------------------------------------
+// WIRING (PR #219 follow-up): the pieces the callable needs that were missing.
+//
+// Everything above was written and tested as pure logic while nothing called it. The tests proved the
+// VALIDATION and the LIFECYCLE; they could not prove that the feature existed, because no callable
+// reached them and no job was ever marked. These additions are the parts the callable needs and that the
+// module did not have: which jobs may be reported on at all, what "freeze" means as a stored fact, and
+// how a duplicate is recognised.
+// ------------------------------------------------------------------------------------------------
+
+/**
+ * The job states a report may be raised on.
+ *
+ * An incapacity report is about work IN PROGRESS or about to be. Raising one on a job that was already
+ * paid, cancelled or expired cannot protect anybody -- the work is over -- and accepting it would give
+ * anyone a way to reopen a settled payment by claiming a collapse. That abuse is the whole reason this
+ * list exists rather than an "any job" check.
+ *
+ * Both spellings appear because the app writes `REQUESTED`/`ACCEPTED_FUNDED` for the local
+ * `POSTED`/`ACCEPTED` (see `jobHistory.KNOWN_JOB_STATUSES`); a guard that only new the local set would
+ * refuse every real job, which is the REM-109 defect in a new place.
+ */
+export const REPORTABLE_JOB_STATUSES: readonly string[] = [
+  "WORKER_SELECTED",
+  "ACCEPTED",
+  "ACCEPTED_FUNDED",
+  "WORKER_EN_ROUTE",
+  "ARRIVED",
+  "IN_PROGRESS",
+];
+
+/** Why a job cannot be reported on, in words the person holding the phone can act on. */
+export function reportabilityOf(jobData: Record<string, unknown> | undefined): {
+  reportable: boolean;
+  reason: string;
+} {
+  if (!jobData) {
+    return { reportable: false, reason: "That job does not exist." };
+  }
+  const status = String(jobData["status"] ?? "");
+  if (REPORTABLE_JOB_STATUSES.includes(status)) return { reportable: true, reason: "" };
+  if (status === "COMPLETED" || status === "PAYMENT_RELEASED" || status === "RELEASED") {
+    return {
+      reportable: false,
+      reason:
+        "This job is already finished. If someone was hurt, call emergency services; for anything else " +
+        "about a finished job, report it from the job's own menu so the evidence stays with it.",
+    };
+  }
+  return {
+    reportable: false,
+    reason: `An incapacity report can only be raised while the job is underway; this one is ${status || "unknown"}.`,
+  };
+}
+
+/**
+ * The participant uids of a job, for binding a report to it.
+ *
+ * The resident is `postedByUid`. The worker is the canonical `assignedProviderUid` when present, and the
+ * legacy fields only when it is not -- the same precedence `escrowRelease.decideEscrowRelease` uses, and
+ * for the same reason: a plain OR across all of them let a catalogue id (`prov_1`, seed data with no
+ * user document) satisfy the worker check.
+ */
+export function participantUidsOf(jobData: Record<string, unknown> | undefined): string[] {
+  if (!jobData) return [];
+  const uids: string[] = [];
+  const owner = jobData["postedByUid"];
+  if (typeof owner === "string" && owner.trim()) uids.push(owner);
+  const canonical = jobData["assignedProviderUid"];
+  if (typeof canonical === "string" && canonical.trim()) {
+    uids.push(canonical);
+  } else {
+    for (const legacy of ["assignedProvider", "assignedWorkerId", "assignedProviderId"]) {
+      const value = jobData[legacy];
+      if (typeof value === "string" && value.trim()) uids.push(value);
+    }
+  }
+  return [...new Set(uids)];
+}
+
+/**
+ * Which role the caller is on this job, or null when they are not a party.
+ *
+ * The role is what the report records and what the handling text depends on: a resident reporting is
+ * reporting on someone else's behalf, and the message they get must not read as though the worker told
+ * us anything.
+ */
+export function reporterRoleFor(
+  jobData: Record<string, unknown> | undefined,
+  uid: string
+): IncapacityReporterRole | null {
+  if (!jobData || !uid) return null;
+  if (jobData["postedByUid"] === uid) return "RESIDENT";
+  const participants = participantUidsOf(jobData);
+  // `participantUidsOf` includes the owner, so an owner that reached here would already have returned.
+  if (participants.includes(uid)) return "WORKER";
+  return null;
+}
+
+/**
+ * The stored freeze, as fields the rest of the system can read.
+ *
+ * `handlingFor` decides WHAT should happen; this turns that decision into the document written onto the
+ * job, so "the money is frozen" is a value a checkout guard can see rather than a hope. Deliberately a
+ * separate object from the report: the report is evidence and is never edited by the freeze, and the
+ * freeze must be removable without touching the evidence.
+ */
+export interface IncapacityFreeze {
+  jobId: string;
+  reportId: string;
+  active: boolean;
+  /** Whether the release/refund paths must refuse while this is set. */
+  freezeMoneyMovement: boolean;
+  /** Whether the no-show clock, auto-cancel timer and completion SLA must not fire. */
+  suspendTimers: boolean;
+  setAt: number;
+  clearedAt: number;
+  clearedBy: string;
+}
+
+export function freezeFor(report: IncapacityReport, now: number): IncapacityFreeze {
+  const handling = handlingFor(report);
+  return {
+    jobId: report.jobId,
+    reportId: report.reportId,
+    active: true,
+    freezeMoneyMovement: handling.freezeMoneyMovement,
+    suspendTimers: handling.suspendTimers,
+    setAt: now,
+    clearedAt: 0,
+    clearedBy: "",
+  };
+}
+
+/**
+ * Whether a duplicate is the SAME report being retried rather than a second emergency.
+ *
+ * The distinction matters because a panicking person taps twice, and a network timeout produces a retry
+ * the user did not make. Treating either as a second report would double the queue and make an account
+ * look like an abuser. Treating a genuine second event as a duplicate would swallow it, so the window is
+ * short (two minutes) and it requires the same job AND the same reporter.
+ */
+export const DUPLICATE_WINDOW_MS = 2 * 60 * 1000;
+
+export function isDuplicateOf(
+  candidate: { jobId: string; reportedByUid: string; createdAt: number },
+  existing: readonly { jobId: string; reportedByUid: string; createdAt: number; status: string }[],
+  now: number
+): string | null {
+  for (const other of existing) {
+    if (other.jobId !== candidate.jobId) continue;
+    if (other.reportedByUid !== candidate.reportedByUid) continue;
+    if (other.status === "WITHDRAWN") continue;
+    if (Math.abs(now - other.createdAt) > DUPLICATE_WINDOW_MS) continue;
+    return `A report for this job was already raised ${Math.round((now - other.createdAt) / 1000)}s ago. ` +
+      "Support can already see it; there is no need to raise it twice.";
+  }
+  return null;
+}
+
+/**
+ * A report's own view for the person who raised it.
+ *
+ * Contains no operator note and no abuse signals: the person in an emergency gets the emergency notice
+ * and the state, and nothing that reads as an accusation.
+ */
+export function statusForReporter(report: IncapacityReport): {
+  reportId: string;
+  jobId: string;
+  status: IncapacityReport["status"];
+  emergencyNotice: string;
+  message: string;
+} {
+  const base = { reportId: report.reportId, jobId: report.jobId, status: report.status };
+  const emergencyNotice = MEDICAL_EMERGENCY_NOTICE;
+  switch (report.status) {
+    case "OPEN":
+      return {
+        ...base,
+        emergencyNotice,
+        message:
+          "Our support team has been told and will see this in their queue. Nothing has been charged or cancelled, " +
+          "and the job is paused while they look.",
+      };
+    case "ACKNOWLEDGED":
+      return {
+        ...base,
+        emergencyNotice,
+        message: "Someone from support has picked this up. The job stays paused while they deal with it.",
+      };
+    case "RESOLVED":
+      return { ...base, emergencyNotice, message: report.resolution || "Support has closed this report." };
+    case "WITHDRAWN":
+      return {
+        ...base,
+        emergencyNotice,
+        message: "You withdrew this report. The job is no longer paused because of it.",
+      };
+  }
 }

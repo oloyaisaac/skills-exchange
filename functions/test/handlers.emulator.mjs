@@ -3235,7 +3235,7 @@ test("GAP5: activation is refused until KYC is approved and training is complete
   await db.collection("providers").doc("worker_1").set({ isActivated: false });
 
   await assert.rejects(
-    callable.setActivation({ userId: "worker_1", activate: true }, ADMIN),
+    callable.setActivation({ userId: "worker_1", activate: true, reason: "KYC approved and training completed" }, ADMIN),
     (error) => {
       assert.equal(error.code, "failed-precondition");
       assert.match(error.message, /KYC/i);
@@ -3254,7 +3254,7 @@ test("GAP5: activation requires completed training even when KYC is approved", a
   await db.collection("providers").doc("worker_1").set({ isActivated: false });
 
   await assert.rejects(
-    callable.setActivation({ userId: "worker_1", activate: true }, ADMIN),
+    callable.setActivation({ userId: "worker_1", activate: true, reason: "KYC approved and training completed" }, ADMIN),
     (error) => {
       assert.equal(error.code, "failed-precondition");
       assert.match(error.message, /training/i);
@@ -3270,7 +3270,7 @@ test("GAP5: an eligible worker is activated and the audit names the worker", asy
   await db.collection("worker_training").doc("worker_1").set({ status: "COMPLETED" });
   await db.collection("providers").doc("worker_1").set({ isActivated: false, userId: "worker_1" });
 
-  await callable.setActivation({ userId: "worker_1", activate: true }, ADMIN);
+  await callable.setActivation({ userId: "worker_1", activate: true, reason: "KYC approved and training completed" }, ADMIN);
 
   const provider = await db.collection("providers").doc("worker_1").get();
   assert.equal(provider.get("isActivated"), true, "the activation must actually apply");
@@ -3631,7 +3631,7 @@ test("GAP5: a non-admin cannot change a worker's activation", async () => {
   await db.collection("providers").doc("worker_1").set({ isActivated: false });
 
   await assert.rejects(
-    callable.setActivation({ userId: "worker_1", activate: true }, WORKER),
+    callable.setActivation({ userId: "worker_1", activate: true, reason: "KYC approved and training completed" }, WORKER),
     (error) => {
       assert.equal(error.code, "permission-denied");
       return true;

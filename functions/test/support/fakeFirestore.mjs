@@ -599,8 +599,14 @@ export class FakeFirestore {
               }
               return out;
             },
-            set: (ref, value) => {
-              staged.push({ kind: "set", ref, value });
+            set: (ref, value, options) => {
+              // `Transaction.set` takes the same `{ merge }` options as `DocumentReference.set`, and this
+              // stand-in used to DROP them. The consequence was a false pass in the other direction from
+              // usual: production code that wrote `set(..., { merge: true })` to patch a few fields was
+              // simulated as replacing the whole document, so a test saw the document's other fields vanish.
+              // A harness that silently changes the meaning of a write cannot be trusted for the code that
+              // depends on it -- this is the same class as a guard that certifies what it cannot see.
+              staged.push({ kind: "set", ref, value, options });
             },
             // `Transaction.create()` -- fails with ALREADY_EXISTS when the document is there, which is
             // what makes "create the record, or discover someone already created it" atomic.
@@ -665,7 +671,7 @@ export class FakeFirestore {
                   throw error;
                 }
                 await op.ref.create(op.value);
-              } else if (op.kind === "set") await op.ref.set(op.value);
+              } else if (op.kind === "set") await op.ref.set(op.value, op.options);
               else if (op.kind === "update") await op.ref.update(op.value);
               else await op.ref.delete();
             }

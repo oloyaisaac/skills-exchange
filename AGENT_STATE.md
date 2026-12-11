@@ -1,3 +1,122 @@
+## 2026-11-24 — The Android build passes on a real runner, and it earned it
+
+**Result: [run 48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236), `success`, 7m, on `2ae72cf`.** A debug APK is built and uploaded (28 MB), a release build is R8-shrunk and uploaded, 928 JVM unit tests across 72 classes pass, lint passes, coverage meets its floor. Full step table and what it does and does not prove: `docs/verification/ANDROID_BUILD_BLOCKED.md`.
+
+It failed three times first, and the failures are the substance of this entry rather than an embarrassment to be omitted. All three were real and none was visible to any check that existed:
+
+1. **Malformed resources.** A scripted edit inserted strings after `app_loading`'s opening tag instead of its closing tag. The XML remained well-formed, so every structural check passed; AAPT2 emitted no id for `common_close`/`common_refresh` and five sheets failed with `Unresolved reference`. Fixed in both locales, and `check_string_resources.mjs` now counts opening against closing tags per line — demonstrated to fail on the exact reproduced corruption.
+2. **Three compile errors nothing had ever compiled.** `loadDisputesQueue()` called without its new required `purposeRef`; `AdminArbHeaderRow` genuinely missing `@Composable`; `stringResource()` called inside `scope.launch {}`. The first is now refreshed with the purpose the queue was opened under, kept in `lastDisputePurpose`, because a placeholder purpose would write a false row to the sensitive-read ledger.
+3. **Two tests that were wrong, not the code.** One asserted `normalize("suspend\u001b[31m now") == "suspend now"`; the server's own `sanitizeReason` yields `"suspend [31m now"` because U+001B is Cc, which collapses to a space, not Cf, which is deleted. Verified by running the real function. The other asserted a wrongly-typed field was refused but omitted a now-required field, so it passed for the wrong reason.
+
+**The lesson worth keeping:** the local harness asserted the correct escape behaviour while the JUnit copy asserted the prettier wrong one, and only a real runner compared them. A test that has never executed is not evidence.
+
+**Areas A and B:** compile, package and JVM-test verification is now PASSED. They remain NOT complete on one narrow, external point — **no physical device has run them**. That is recorded as the open blocker rather than assumed away.
+
+## 2026-11-24 — Worker activation audit closed; the Android pipeline found to be working
+
+**Task 1 — the audit defect, fixed.** `setWorkerActivationStatus` recorded `reason: data?.reason` and the
+client contract declared no such field, so `payload()` dropped the operator's explanation and every
+`WORKER_ACTIVATE` / `WORKER_SUSPEND` row was written without a reason. The rule now lives in
+`ACTIONS_REQUIRING_REASON` + `sanitizeReason` + `buildAdminAuditRecord` in `functions/src/admin.ts`, which
+is the funnel every administrative decision passes through, and is enforced again in the callable before
+any write. `resolveDispute`, the other writer of `WORKER_SUSPEND`, sanitises its dispute-derived reason so
+arbitration-time suspensions cannot fail their own audit.
+
+**The deeper half of the defect: the control did not exist.** `AdminVerificationQueueSheet` had Approve,
+Changes and Reject for KYC and **no suspend or activate control at all**, so a correct backend was
+unreachable from any screen. Buttons and a required reason field are now there, wired through a ViewModel
+method that previously had no call site.
+
+**Task 2 — the Android pipeline is real, and it works.** `.github/workflows/android.yml` ran to
+`success` in 5m 38s on this branch at `8f92c411`
+([run 48755885937](https://github.com/oloyaisaac/skills-exchange/actions/runs/48755885937)): JDK 21, SDK
+install from `dl.google.com`, Gradle 9.5.0 wrapper, `:app:compileDebugKotlin`, `:app:testDebugUnitTest`,
+lint and JaCoCo. That run's tree is **byte-identical** to this branch's base commit `16640b8`
+(`git rev-parse` both trees → `e1262289`), so the environment, dependency resolution and compiler are
+proven on the starting code.
+
+`compileDebugKotlin` stops before AAPT2, the manifest merge and dexing, so a green compile was never a
+green build. `:app:assembleDebug` and an AAPT/manifest error annotator were added, with the APK uploaded.
+
+**What has NOT happened, and is not claimed.** No run of the current commits (`ebd98f7`, `82dcc57`,
+`7682355`, `18675dc`) — they are unpushed. **Areas A and B stay VERIFICATION_PENDING.** No APK, no device
+run. The Kotlin that could be compiled locally was: `ActivationReasonLogic.kt` compiles and its assertions
+execute (20/20), the added UI block type-checks in isolation, and the error profile of the edited sheet is
+identical before and after the change.
+
+**Also fixed:** `doorstepPin.test.mjs` asserted a SHA-256 digest does not contain `"4829"`; measured over
+200,000 hashes it does 0.098% of the time, so the suite failed about once in 1,020 runs for no defect. It
+was observed failing once, right after an unrelated change. And the resource tree was 10 bytes from its
+limit — deduplicating single-use `Refresh`/`Close`/loading strings recovered ~1.9 KB without changing any
+user-facing wording, and fixed an untranslated Swahili string.
+
+**Measured:** backend **2052/2052** (203 callables), `tsc` clean, guards **126/127** (`check_lint_report`,
+environmental and unchanged), rules 167, Kotlin + contract assertions **67/67**.
+
+**Next unfinished PRD story:** the P0 gaps, of which `GAP-006` (role-based operator authorization
+replacing the claim boolean) is the largest self-contained engineering item, and `GAP-001` (a real
+deployment) is the one that needs a decision and credentials rather than code.
+
+## 2026-11-24 — verification round: Kotlin compiled, one shipped bug found and fixed
+
+Feature freeze honoured: **no new feature work**, Areas E and D not started. Both feature commits are
+preserved unamended — `ebd98f7` (Area A) and `82dcc57` (Area B). **Nothing pushed**, no PR opened, no
+deploy, no live Firestore change, no real SMS, no payment.
+
+**The build question, answered with evidence rather than assumption.** A JDK was obtained
+(`jdk4py` → Temurin 25.0.5.1 on PyPI) and the Kotlin compiler matching `libs.versions.toml`
+(`kotlin-compiler@2.2.10` on npm). The full Android build remains **IMPOSSIBLE HERE**, and this is now
+proven rather than suspected: every Android-relevant host (`dl.google.com`, `maven.google.com`,
+`repo1.maven.org`, `repo.maven.apache.org`, `plugins.gradle.org`, `services.gradle.org`, `jitpack.io`,
+`storage.googleapis.com`) fails `SSL_ERROR_SYSCALL`, the network is allowlisted to
+github/npm/PyPI, no `android.jar` or `.aar` exists anywhere on disk, PyPI's Chaquopy stubs predate
+Compose, and the JDK obtained is JRE-only (no `javac`). AGP, the SDK and androidx are simply not
+obtainable. **Android verification stays BLOCKED** — the reasoning, every avenue tried, and the
+reproducible CI path are in `docs/verification/ANDROID_BUILD_BLOCKED.md`.
+
+**What was compiled and executed instead** — `verification/kotlin-check/`, reproducible from a clean
+checkout with one script:
+
+| Evidence | Result |
+| --- | --- |
+| Kotlin 2.2.10 compiles the two logic files | clean |
+| Logic assertions **executed** against the real functions | **27/27 pass** |
+| The three new Compose sheets type-check against API stubs | clean (zero sheet-attributable errors) |
+| `CallableContracts.kt` compiles and its validator **executes** | **29/29 pass** |
+| `R` stub regenerated from `strings.xml` on every run | 911 keys resolve |
+
+This is real evidence and it is **not** an Android build. AAPT2, the manifest merge, D8/R8 and the
+Compose compiler plugin never run. It does not make Areas A and B complete.
+
+**One shipped bug found, and it was not in the new code.** `getDisputesQueue` requires `purposeRef`
+server-side — it refuses with `NO_PURPOSE` and writes a DENIED line to the hash-chained sensitive-read
+ledger, because the queue returns both parties' statements and evidence. The client contract declared
+only `status`, so `payload()` threw the purpose away and the server refused **every** call. The admin
+dispute-arbitration screen was unreachable in the shipped app, and the failure looked like an empty
+queue. Fixed end to end: contract declares the field, `FirebaseService`/repository/ViewModel thread it
+through, the sheet now asks for a reason before it will load, and the ViewModel surfaces a failure
+instead of showing zero rows. Guarded by a new check, `check_contract_field_parity.mjs`, with a
+`--selftest` and a demonstrated failure when the field is removed again.
+
+**A guard that did not exist.** Nothing compared the client's declared contract fields against the
+fields the server actually reads. `check_contracts_are_called` checks the *call* direction; this is the
+*shape* direction, and it is where the bug above lived. The new guard checks both directions across
+79 callables, reports 15 that forward their payload as unchecked rather than passing them, and keeps
+three documented disagreements in an allow-list that **fails if it goes stale**. The third of those is
+a known, unfixed gap: `setWorkerActivationStatus` writes `data?.reason` into the admin audit but the
+contract does not declare it, so those audit lines record `undefined`. It is outside Areas A and B, so
+it is recorded in `REMAINING_TASKS.md` rather than fixed under the freeze.
+
+**Measured, not estimated:** backend **2032/2032** (183 callables), `tsc` clean, guards **125/126**
+(the failure is `check_lint_report`, which needs a Gradle-produced lint report — unchanged and
+environmental), Firestore rules tests **167** (one added for `support_impersonation_reports`, which
+had no executed denial test), Kotlin+contract assertions **56/56**, asset tree at the 1024 KB limit
+with 10 bytes of headroom.
+
+**Not claimed.** No device test, no APK, no emulator run, no JUnit run (JUnit is not obtainable here;
+the assertions are a `main()`, labelled as literal assertions). Areas A and B remain
+VERIFICATION_PENDING with Android verification BLOCKED.
+
 ## 2026-12-11 — Task 43 and Task 44: two features built and unreachable
 
 Working tree holds REM-146, REM-147 and the audit document. **Nothing committed or pushed**; no deploy, no

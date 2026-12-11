@@ -261,7 +261,17 @@ export type SensitiveRecord =
   // Item C: a maintenance window. The reason is shown to every person the switch refuses, so reading the
   // ledger shows what the market was told and by whom -- and a denied attempt to enter maintenance is the
   // event that matters most when an account with no business doing so reaches for it.
-  | "maintenance_window";
+  | "maintenance_window"
+  // Scenario 3: a worker-incapacity report. The queue row deliberately carries no medical detail, but the
+  // DETAIL view carries the reporter's own words and the job, and a support officer opening it is reading
+  // somebody's emergency. Recorded so "who looked at this person's report, and why" has an answer -- the
+  // same standard `sos_incident` is held to.
+  | "worker_incapacity"
+  // Scenario 8: an impersonation report. A person who has just been targeted describes what they were asked
+  // for, and often pastes the code or number involved. Reading that is reading an account of a fraud attempt
+  // against a named person, and it can contain what the attacker knows about them. Recorded for the same
+  // reason as an SOS: "who looked at this, and why" must have an answer.
+  | "support_impersonation";
 
 const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   kyc_document: "kyc.document.read",
@@ -276,6 +286,13 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   announcement: "announcement.publish",
   // Item C: only the operator who may pull the switch may read its ledger.
   maintenance_window: "platform.maintenance",
+  // Scenario 3: the same capability that opens a live emergency also opens an incapacity report. Both are
+  // "somebody may be hurt right now", and giving the queue a different capability would mean an officer
+  // trusted with an SOS could not see the medical emergency reported ten minutes later.
+  worker_incapacity: "incident.read",
+  // Scenario 8: same capability as the other two emergency desks, and for the same reason -- a report where
+  // money has ALREADY moved is the most urgent thing in the queue, not a routine support ticket.
+  support_impersonation: "incident.read",
   // NOTE: the invoice view reuses `payment_record` rather than adding a type. An invoice IS a payment
   // record, and a second type for the same fact would split the trail an auditor reads.
 

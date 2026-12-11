@@ -45,6 +45,7 @@ import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate600
 import com.example.ui.theme.Slate700
 import com.example.ui.theme.Slate900
+import com.example.util.ActivationReasonLogic
 import com.example.util.AdminQueueDecisions
 
 /**
@@ -65,12 +66,23 @@ fun AdminVerificationQueueSheet(
     onUnlockOperator: () -> Unit = {},
     onRefresh: () -> Unit,
     onSubmitDecision: (userId: String, decision: String, feedback: String, onResult: (Boolean) -> Unit) -> Unit,
+    /**
+     * Activate or suspend a worker, with the reason the audit trail records.
+     *
+     * Kept separate from [onSubmitDecision] because it is a different callable with a different
+     * authority (`verification.review` to admit, `user.suspend` to suspend) and a mandatory reason. The
+     * operator's approval of documents and the switch on their income are not the same decision.
+     */
+    onSetActivation: (userId: String, activate: Boolean, reason: String, onResult: (Boolean) -> Unit) -> Unit,
     onDismiss: () -> Unit
 ) {
     if (!isOpen) return
 
     var feedbackByUser by remember(isOpen) { mutableStateOf(mapOf<String, String>()) }
     var pendingUser by remember(isOpen) { mutableStateOf<String?>(null) }
+    // The reason is required by the server and recorded beside the operator's uid. Held per row so one
+    // operator's explanation cannot be submitted against another worker.
+    var reasonByUser by remember(isOpen) { mutableStateOf(mapOf<String, String>()) }
     var inlineError by remember(isOpen) { mutableStateOf<String?>(null) }
     var successNote by remember(isOpen) { mutableStateOf<String?>(null) }
 
@@ -145,6 +157,34 @@ fun AdminVerificationQueueSheet(
                                 }
                             }
                         },
+                        reason = reasonByUser[key].orEmpty(),
+                        onReasonChange = { value ->
+                            reasonByUser = reasonByUser + (key to value)
+                            inlineError = null
+                            successNote = null
+                        },
+                        onSetActivation = { activate ->
+                            val reason = reasonByUser[key].orEmpty()
+                            if (!ActivationReasonLogic.isSubmittable(reason)) {
+                                inlineError = ActivationReasonLogic.guidance()
+                            } else {
+                                inlineError = null
+                                pendingUser = key
+                                onSetActivation(key, activate, ActivationReasonLogic.normalize(reason)) { ok ->
+                                    pendingUser = null
+                                    if (ok) {
+                                        successNote = if (activate) {
+                                            "Worker $key activated."
+                                        } else {
+                                            "Worker $key suspended."
+                                        }
+                                        reasonByUser = reasonByUser - key
+                                    } else {
+                                        inlineError = "The decision was refused. Check your capability and retry."
+                                    }
+                                }
+                            }
+                        },
                         isPending = pendingUser == key
                     )
                 }
@@ -195,7 +235,7 @@ private fun AdminQueueBox(message: String) {
 @Composable
 private fun AdminQueueCloseButton(onDismiss: () -> Unit) {
     Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Slate900)) {
-        Text(stringResource(R.string.adminqueuesh_close), fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.common_close), fontWeight = FontWeight.Bold)
     }
 }
 
@@ -204,7 +244,7 @@ private fun AdminQueueHeaderRow(queueSize: Int, isLoading: Boolean, refreshEnabl
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(text = if (isLoading) "Refreshing queue…" else "$queueSize application(s) pending", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Slate600)
         OutlinedButton(onClick = onRefresh, enabled = refreshEnabled && !isLoading, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
-            Text(stringResource(R.string.adminqueuesh_refresh), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.common_refresh), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -238,6 +278,9 @@ private fun AdminVerificationRow(
     feedback: String,
     onFeedbackChange: (String) -> Unit,
     onDecide: (String) -> Unit,
+    reason: String,
+    onReasonChange: (String) -> Unit,
+    onSetActivation: (Boolean) -> Unit,
     isPending: Boolean
 ) {
     val userId = row.adminQueueUserId().orEmpty()
@@ -282,6 +325,33 @@ private fun AdminVerificationRow(
                 AdminDecisionButton(label = "Approve", enabled = actionsEnabled && !isPending && userId.isNotBlank(), container = IndustrialEmerald, modifier = Modifier.weight(1f), onClick = { onDecide("APPROVE") })
                 AdminDecisionButton(label = "Changes", enabled = actionsEnabled && !isPending && userId.isNotBlank(), container = AmberUrgent, modifier = Modifier.weight(1f), onClick = { onDecide("CHANGES_REQUIRED") })
                 AdminDecisionButton(label = "Reject", enabled = actionsEnabled && !isPending && userId.isNotBlank(), container = RedDanger, modifier = Modifier.weight(1f), onClick = { onDecide("REJECT") })
+            }
+            // Activation is a separate power from approving documents: `verification.review` admits a
+            // worker, `user.suspend` takes a working person's alerts away. Both write an audit row that
+            // now must state why, so the reason field is shared by both buttons.
+            OutlinedTextField(
+                value = reason,
+                onValueChange = onReasonChange,
+                label = { Text(stringResource(R.string.adminqueuesh_reason_label)) },
+                enabled = actionsEnabled && !isPending,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AdminDecisionButton(
+                    label = stringResource(R.string.adminqueuesh_activate),
+                    enabled = actionsEnabled && !isPending && userId.isNotBlank(),
+                    container = IndustrialEmerald,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSetActivation(true) }
+                )
+                AdminDecisionButton(
+                    label = stringResource(R.string.adminqueuesh_suspend),
+                    enabled = actionsEnabled && !isPending && userId.isNotBlank(),
+                    container = RedDanger,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSetActivation(false) }
+                )
             }
             if (isPending) Text(stringResource(R.string.adminqueuesh_submitting_decision), fontSize = 10.5.sp, color = Slate500)
         }

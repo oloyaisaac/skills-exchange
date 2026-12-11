@@ -153,7 +153,7 @@ fun GuarantorVerificationSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                OutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.guar_close)) }
+                OutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
             }
 
             Spacer(modifier = Modifier.height(SpaceMD))

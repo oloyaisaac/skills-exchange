@@ -193,6 +193,14 @@ const MUST_AUDIT_READ = [
   // the read is recorded per operator so "who looked at the safety queue" has an answer.
   "getSafetyAppealQueue",
   "getDisputesQueue",
+  // Scenario 3: the incapacity desk. The queue discloses that specific people had a medical emergency on a
+  // specific job, and the detail view discloses the reporter's own words. Both are recorded through
+  // `recordSensitiveRead` as `worker_incapacity`, so "who read this person's emergency report" has an answer.
+  "getIncapacityQueue",
+  "getIncapacityReport",
+  // Scenario 8: the impersonation queue discloses that named people were targeted by fraud, and what they
+  // were asked for. Recorded GRANTED and DENIED through `recordSensitiveRead`.
+  "getImpersonationQueue",
   // The same argument, and it was missed for the same reason: this returns live emergencies with the
   // precise GPS of people who pressed SOS. A location cannot be reissued, and the ledger could not even
   // name it -- `recordSensitiveRead` hardcoded `recordType: "dispute_evidence"`, so recording this read
@@ -646,7 +654,7 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // adding `checkAdminCaller`: dropping that one line took the total from 22 to 19 and the guard still
 // printed OK. A pinned number forces a re-read whenever the detected set changes, in either direction.
 // REM-121: 28 after `appealDispute` (raise is party-authenticated, decide gates on `dispute.decide`).
-const EXPECTED_GATED_TOTAL = 38;
+const EXPECTED_GATED_TOTAL = 41;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +
