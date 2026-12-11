@@ -7816,7 +7816,7 @@
       "title": "Safety incident reporting with severity-driven immediate action and SLA breaches",
       "priority": "P1",
       "status": "DONE",
-      "verification_note": "evidence: Requirement 48 was classified PARTIALLY_IMPLEMENTED on the assumption that the confirmation and reference were missing. Reading the source showed both are present and correct, so the story was promoted on evidence rather than rebuilt. EXECUTED 2026-11-24: functions/test/incidentReporting.test.mjs 21/21 passing. Verified by reading: `reportIncident` returns {incidentId, reference, immediateAction, message} where `message` is a full sentence naming the reference, never a raw enum; SafetyIncidentSheet renders filedImmediateAction as an action sentence plus filedMessage, so the person has one thing to quote and knows what happened next; the incident types cover assault_or_threat, harassment, theft_or_property_damage, fraud_or_scam, unsafe_conditions, discrimination, privacy_breach and other, which satisfies the categories requirement. Reporter identity: firestore.rules allows a read only to the reporter or an admin, so the SUBJECT of a report cannot read it, and the rules test asserts that the subject, an unrelated account and an anonymous caller are all refused while the reporter succeeds. No client write is allowed at all, so only the callable -- which runs the severity policy and writes the freeze -- can file. Emergency-services honesty: the sheet says 'If anyone is in immediate danger, call the police first' and the dial action uses Intent.ACTION_DIAL, which fills the dialler without placing the call, so the platform never claims to contact an emergency service. The remaining gap is that a person FROZEN by an incident cannot appeal from the app screen; the enforcement record is written appealable:true but no UI exists yet. That is recorded as NOT_BUILT rather than claimed.",
+      "verification_note": "evidence: executed, not inspected. functions/test/incidentReporting.test.mjs 21/21 at this commit: HIGH freezes the account and CRITICAL also pages a safety officer, triage needs a named owner and a configured SLA, ACTION_TAKEN is refused without an enforcement reference, and the view shown to the reported party cannot contain the reporter or the incident id. A safety freeze is read through enforcement.isRestrictedAt so there are not two competing freeze flags. -- CORRECTED 2026-11-24: the sentence that followed (\"the callable and the console are not built -- nothing in this module is reachable from a running app\") is false, and was false when written. `reportIncident` IS a live callable (functions/src/index.ts:7446), it IS registered in CallableContracts.kt:104, SafetyIncidentSheet IS hosted at MainScreen.kt:321, and the drawer has an entry at NavigationDrawer.kt:475. Recorded here rather than deleted, because a verdict that says a feature is unreachable when it is reachable is how a working feature gets rebuilt from scratch. What is genuinely missing is the appeal route: `reportIncident` writes its freeze with appealable:true and §18(1) says the person must be able to challenge it, but enforcement.submitAppeal/decideAppeal had NO caller. Two callables, a screen and a drawer entry now close that (REM-153). The operator desk for DECIDING an appeal is still not built, and that is the remaining gap.",
       "completed_at": null,
       "verified_by": "code_inspection",
       "depends_on": "[]",
@@ -7827,7 +7827,8 @@
       "files_likely_affected": "[\"functions/src/incidentReporting.ts\", \"functions/test/incidentReporting.test.mjs\"]",
       "acceptance_criteria": "[\"The policy is expressed as a pure function with no ambient state\", \"Every branch is covered by node:test cases that pass in this environment\", \"No percentage, fee or statutory period is invented where a business or legal decision is required\"]",
       "verification": [
-        "node --test functions/test/incidentReporting.test.mjs  # 21/21 executed 2026-11-24",
+        "node --test functions/test/incidentReporting.test.mjs  # 21/21",
+        "node --test functions/test/enforcement.test.mjs  # 29/29 incl. the 3 Req-48 appeal tests",
         "npm --prefix functions run build",
         "node scripts/check_capability_enforcement.mjs"
       ],
@@ -11929,5 +11930,5 @@
     "RVW-015"
   ],
   "blocked_stories": [],
-  "last_updated": "2026-11-24"
+  "last_updated": "2026-12-10"
 }
