@@ -34,6 +34,7 @@ import com.example.R
 import com.example.data.db.UserProfileEntity
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
+import com.example.data.remote.has
 
 /**
  * Extract initials from a full name string.

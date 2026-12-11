@@ -46,6 +46,7 @@ import com.example.util.NotificationTarget
 import com.example.util.MobileTab
 import com.example.util.SystemNotificationHelper
 import androidx.compose.material3.MaterialTheme
+import com.example.data.remote.has
 
 /** MAP-001: the destinations that own the map pane, so the answer cannot drift from the `when`s. */
 private val MAP_TABS = setOf(MobileTab.Providers, MobileTab.Map)

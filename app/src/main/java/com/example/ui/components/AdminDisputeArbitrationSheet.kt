@@ -482,6 +482,7 @@ private fun AdminArbDetailCard(
                 isSubmitting = isSubmitting,
                 disputeId = disputeId,
                 status = status,
+                canDecideDisputes = canDecideDisputes,
                 onSubmit = onSubmit
             )
         }
@@ -502,6 +503,10 @@ private fun AdminArbResolutionSection(
     isSubmitting: Boolean,
     disputeId: String,
     status: String,
+    // GAP-006: `dispute.decide`. The parent holds it; this section renders the decision form, so it has
+    // to receive it rather than resolve it again. Default true keeps a caller that predates the gate
+    // working, and the server still refuses the call.
+    canDecideDisputes: Boolean = true,
     onSubmit: (
         resolution: String,
         resolutionType: String?,
