@@ -99,7 +99,11 @@ export function problems(body) {
   }
 
   // `%` must introduce a real specifier or be doubled.
-  for (const match of withoutEntities.matchAll(/%(?!%|\d+\$[sdf]|[sdf])/g)) {
+  // `%%` is a literal percent: BOTH characters are consumed, so the second must not be reported. The
+  // first version of this loop flagged the trailing `%` of every `%%` -- a false positive that would
+  // have forced translators to write something other than a literal percentage sign.
+  for (const match of withoutEntities.matchAll(/%(?:%(?!%)|\d+\$[sdf]|[sdf])?/g)) {
+    if (match[0] !== "%") continue;
     issues.push(`'%' at offset ${match.index} is not a valid format specifier (use %% for a literal)`);
   }
 
@@ -127,6 +131,13 @@ function selftest() {
     { body: "We couldn&apos;t find a worker", expect: 0, why: "entity apostrophe" },
     { body: "Show %1$d worker(s)", expect: 0, why: "a real format specifier" },
     { body: "5% off", expect: 1, why: "bare percent is a broken specifier" },
+    // Found by writing a real string: `{0}%% completion` is the CORRECT way to render "80% completion"
+    // with one positional argument, and the first version of the `%` check flagged the second character
+    // of every `%%`. A guard that rejects the correct spelling is worse than no guard, because the fix
+    // it demands is a defect.
+    { body: "{0}%% completion", expect: 0, why: "a doubled percent is the literal-percent escape" },
+    { body: "100%% sure", expect: 0, why: "doubled percent with no other specifier" },
+    { body: "50%", expect: 1, why: "a trailing single percent is still broken" },
     { body: 'No "before" photo was filed for this job.', expect: 0, why: "a raw double quote is legal XML text" },
     { body: "Plain sentence with no tricks.", expect: 0, why: "ordinary copy" },
     { body: "Ends with a backslash \\", expect: 1, why: "escapes the closing tag" },
@@ -147,9 +158,47 @@ if (process.argv.includes("--selftest")) {
   process.exit(bad === 0 ? 0 : 1);
 }
 
+/**
+ * Every locale must declare the SAME positional format arguments as the default locale.
+ *
+ * This is the failure a translator actually causes, and AAPT does not catch it: a Swahili string that
+ * drops `%1$s` compiles perfectly and then throws `IllegalFormatException` at runtime, in a screen no
+ * test reaches. It also catches the opposite -- a translated string that ADDS an argument gets the values
+ * in the wrong order with no warning. Portuguese and Russian move the noun, so the failure is realistic
+ * the moment the app is actually translated rather than copied.
+ */
+function checkFormatParity() {
+  const problems = [];
+  const read = (path) => {
+    if (!existsSync(path)) return new Map();
+    const text = readFileSync(path, "utf8");
+    const found = new Map();
+    for (const match of text.matchAll(/<string name="([a-z0-9_]+)"[^>]*>([^<]*)<\/string>/g)) {
+      const args = [...match[2].matchAll(/%(\d+)\$[sd]/g)].map((m) => m[1]).sort();
+      found.set(match[1], args.join(","));
+    }
+    return found;
+  };
+  const base = read("app/src/main/res/values/strings.xml");
+  for (const locale of FILES.filter((f) => f !== "app/src/main/res/values/strings.xml")) {
+    const translated = read(locale);
+    for (const [key, args] of base) {
+      if (!translated.has(key)) continue; // missing keys are reported by the parity check elsewhere
+      if (translated.get(key) !== args) {
+        problems.push(
+          `${locale}: ${key} declares format arguments [${translated.get(key) || "none"}] but the default ` +
+            `locale declares [${args || "none"}] -- this throws at runtime, not at compile time`
+        );
+      }
+    }
+  }
+  return problems;
+}
+
 const failures = check(FILES);
+failures.push(...checkFormatParity());
 if (failures.length === 0) {
-  console.log("check_string_resources: OK (every resource string is one AAPT can compile)");
+  console.log("check_string_resources: OK (every resource string is one AAPT can compile, and every locale declares the same format arguments)");
   process.exit(0);
 }
 console.error("check_string_resources: FAILED");

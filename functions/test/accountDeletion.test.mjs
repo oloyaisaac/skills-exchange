@@ -1,7 +1,7 @@
 /** R06-P2-01 / R06-P2-02: account deletion ordering, Storage coverage and the fresh-auth gate. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -147,8 +147,20 @@ test("every users/{uid} subcollection that holds personal data is purged on dele
 
   // Every subcollection the codebase WRITES under users/{uid} must be in the purge list, or a deleted
   // account leaves it behind. Found by scanning the source rather than by remembering.
+  //
+  // Scans EVERY compiled module, not just index.js. The previous version read `lib/index.js` alone, so a
+  // personal-data subcollection written from any of the other ~60 modules (announcements, consents,
+  // blocking, support...) would never have been seen -- and the test would have kept passing while a
+  // deleted account's records stayed legible. The modules that write personal data are exactly the ones
+  // most likely to be split out later.
+  const libDir = join(here, "..", "lib");
+  const modules = readdirSync(libDir)
+    .filter((name) => name.endsWith(".js"))
+    .map((name) => readFileSync(join(libDir, name), "utf8"));
   const written = new Set(
-    [...source.matchAll(/collection\("users"\)\s*\.doc\([^)]*\)\s*\.collection\("([\w_]+)"\)/g)].map((m) => m[1])
+    modules.flatMap((text) =>
+      [...text.matchAll(/collection\("users"\)\s*\.doc\([^)]*\)\s*\.collection\("([\w_]+)"\)/g)].map((m) => m[1])
+    )
   );
   const missed = [...written].filter((name) => !purged.includes(name));
   assert.deepEqual(

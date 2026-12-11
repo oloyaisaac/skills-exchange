@@ -6688,7 +6688,7 @@
       "source_finding": "MR-056",
       "reviewer": "R12",
       "review_report": "review_results/R12_UI_UX_A11Y.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "notes": "Localisation pass (2026-11-24): 189 inline UI literals across 19 files moved to `strings.xml`, taking the inline count 605 -> 179 (guarded: `check_string_localisation` budget 196 -> 8 at the UI-copy level, `check_ui_copy` baseline lowered). Added `res/xml/locales_config.xml` + `android:localeConfig`: `values-sw` had shipped since R12-P2-01 with NO way to select it on Android 13+, so the translation existed and the language did not. `check_locale_config.mjs` enforces both directions (tag without folder, folder without tag, English listed) and `check_string_resources` now enforces positional-arg parity across locales, which AAPT does not catch and which throws at runtime. STILL OPEN, and deliberately not claimed: Luganda has no `values-lg`. Producing 606 strings without a native speaker would put wrong money and verification vocabulary in front of people in their own language; BLOCKED on a reviewer. `values-sw` remains an unreviewed draft, as its own header says.",
       "verification_note": "evidence: PARTIAL — one localisation exists, typography is not proven. Locales: `app/src/main/res/` contains `values` and `values-sw` (Swahili) — a real second locale, and `check_audit_numbers.mjs` passes with '124 stringResource sites, 135 string resources, 2 locales', so the strings are in resources rather than inlined. That is the structural precondition for localisation and it is measured. NOT done: the typography half of the story. There is no evidence of a type scale applied across screens — no theme-level scale verified, and the hardcoded inline sentences that the audit counted (607 across 8 spellings) are precisely the material the typography and localisation work has to absorb. IN_PROGRESS: a second locale with 135 resources does not mean the UI is localised, let alone that it sets type correctly."
     },
     {
@@ -10569,7 +10569,7 @@
       "source_finding": "Tasks 46 and 47 of the master audit",
       "reviewer": "R09",
       "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
-      "notes": "Two of the tests I wrote failed against my own first implementation, and both were design bugs rather than test bugs. (1) `isEnabled` returned `enabled: definition.defaultEnabled` and used the rollout only to produce a REFUSAL, so a 100% rollout of a default-off flag reported DISABLED. (2) The capabilities exempt from maintenance (`sos.trigger`, `jobs.progress`, `disputes.file`, `support.contact`) were a separate constant, so the unknown-flag gate refused them and the exemption existed only in a comment. Registering them as non-killable flags fixed it and made the intent explicit: a safety path an operator can switch off is not a safety path.",
+      "notes": "Two of the tests I wrote failed against my own first implementation, and both were design bugs rather than test bugs. (1) `isEnabled` returned `enabled: definition.defaultEnabled` and used the rollout only to produce a REFUSAL, so a 100% rollout of a default-off flag reported DISABLED. (2) The capabilities exempt from maintenance (`sos.trigger`, `jobs.progress`, `disputes.file`, `support.contact`) were a separate constant, so the unknown-flag gate refused them and the exemption existed only in a comment. Registering them as non-killable flags fixed it and made the intent explicit: a safety path an operator can switch off is not a safety path. Post-merge correction (item C): the DONE above overstated the wiring. `check_maintenance_gate.mjs` named exactly ONE callable (`createMoMoCollection`) and `grep -c` found the gate at 2 sites, so a `payments.momo_collection` outage could not stop a payout and a `bookings.create` flag could not stop a booking at all -- a job is written straight to Firestore by the client, so no callable sees the write. Item C closed that by (1) converging the newer per-capability windows into the SAME `writeRefusal` decision point instead of running a second source of truth beside it, (2) gating the payout core (`performEscrowRelease`) on `payments.payout` so the `createMoMoPayout` alias cannot bypass it, and (3) enforcing NEW_WORK in `firestore.rules` at the `jobs` create rule, reading a projection the enter/exit callables write, because rules cannot call a function. The guard now also follows an explicit delegate to a shared core and still fails when that core loses its gate (verified both ways).",
       "verification_note": "evidence: functions suite 1616/1616, rules 144 (CI-pinned), battery 119/120 (only the JDK lint). Probes: (a) killable guard removed -> 'a non-killable flag cannot be switched off from the console' fails; (b) a readRefusal export added -> 'reads are not gated at all' fails; (c) gate call removed from createMoMoCollection -> check_maintenance_gate exit 1; (d) gate switched to the wrong capability -> exit 1; (e) gate changed to log-and-return -> exit 1. Restored: all green."
     },
     {
@@ -11808,6 +11808,69 @@
       "reviewer": "self",
       "review_report": "audit/REVIEWER_30.md",
       "verification_note": "evidence: functions/test/enforcement.test.mjs 29/29 executed, full functions suite 1789/1789, guards 121/122 (check_lint_report only, which cannot pass in this environment). The event_queue and enforcement_appeals rules tests are WRITTEN AND NOT EXECUTED: the Firestore emulator needs a JVM this environment does not have. NOT RUN IN THIS ENVIRONMENT: all Kotlin, including SafetyAppealSheet and the view-model state -- static checks only (brace balance, real signatures, colour tokens that exist in Color.kt, string resources present in both locales). The admin desk UI for deciding an appeal is not built: decideSafetyAppeal is reachable by capability but has no operator screen yet, which is recorded rather than implied."
+    },
+    {
+      "id": "SCN-003",
+      "phase": 11,
+      "title": "A worker becomes incapacitated during an active job",
+      "priority": "HIGH",
+      "status": "IN_PROGRESS",
+      "depends_on": [],
+      "description": "Failure scenario 3. No path existed: `incidentReporting` covers theft, harassment and unsafe conditions but a medical emergency on a live job needs (a) the RESIDENT to be able to raise it, because the worker may be unable to use a phone, (b) a very short note accepted, because a panicking person types one word, (c) timers and money movement to freeze without anyone being blamed, and (d) a proportional settlement so neither party loses out for a medical event. `workerIncapacity.ts` implements all four as pure decisions with 25 tests.",
+      "goal": "A medical emergency on a job stops the clock and the money without accusing anyone, and never pretends to summon help",
+      "scope": {
+        "include": [
+          "functions/src/workerIncapacity.ts",
+          "functions/test/workerIncapacity.test.mjs"
+        ],
+        "exclude": [
+          "any medical assessment",
+          "dispatching emergency services",
+          "automatic escrow release"
+        ]
+      },
+      "acceptance_criteria": [
+        "the resident can raise it and the worker can raise it one-handed",
+        "a one-word note is accepted",
+        "an unrelated account cannot report on someone else's job",
+        "timers and money movement freeze",
+        "the settlement is proportional to recorded work",
+        "every screen says it does not contact emergency services"
+      ],
+      "verification": "25 node:test cases",
+      "evidence_required": "Removing the emergency notice from handlingFor must fail a test",
+      "notes": "No callable and no support queue yet, so this is IN_PROGRESS and not DONE: a report nobody can file is not a feature.",
+      "verification_note": "Done: pure module with 25 passing tests covering acceptance, identity binding, freezing, proportional settlement, abuse signals, acknowledgement SLA, resolution and withdrawal. Not done: no callable, no Firestore rules, no support queue screen. The module is registered in KNOWN_UNWIRED_MODULES so the gap is visible."
+    },
+    {
+      "id": "SCN-008",
+      "phase": 11,
+      "title": "Someone impersonates customer support",
+      "priority": "HIGH",
+      "status": "IN_PROGRESS",
+      "depends_on": [],
+      "description": "Failure scenario 8. The dominant mobile-money fraud in this market: a caller claiming to be support asks for a PIN, an SMS code, or a fee. The app had no anti-impersonation wording anywhere and showed a hardcoded placeholder number. `supportImpersonation.ts` adds the never-asks sentence (also appended to payout notices, where it matters), binds each OTP to one purpose so a phished code cannot be repurposed to approve a payout, refuses money-adjacent actions initiated by an inbound call, and answers 'is this number you?'. 21 tests.",
+      "goal": "The lie becomes useless: a code cannot be repurposed, a number can be checked, and the sentence is in front of the user at the moment it matters",
+      "scope": {
+        "include": [
+          "functions/src/supportImpersonation.ts",
+          "functions/test/supportImpersonation.test.mjs",
+          "app/src/main/res/values/strings.xml"
+        ],
+        "exclude": [
+          "caller authentication, which no product can do over a phone line"
+        ]
+      },
+      "acceptance_criteria": [
+        "the warning names the PIN, the code and the payment",
+        "a code issued for one purpose is refused for another",
+        "payout confirmation cannot be started by an inbound call",
+        "a near-miss number is not accepted as ours"
+      ],
+      "verification": "21 node:test cases",
+      "evidence_required": "Removing the purpose check must fail a test",
+      "notes": "Two real bugs were found by its own tests, both in the dangerous direction: `00256...` and bare `256...` were classified NOT_OURS, i.e. the tool told a targeted user that the real support line was an impostor. Fixed with explicit international-prefix handling and a `sameNumber` comparison that tolerates one country code but never guesses a country. No callable or UI yet.",
+      "verification_note": "Done: pure module with 21 passing tests, plus the never-asks sentence shipped as 3 string resources. Not done: no callable, no UI for the number check, and the hardcoded placeholder support number in AccountComplianceDialog is still a placeholder rather than a server value."
     }
   ],
   "current_story": "MSG-001",

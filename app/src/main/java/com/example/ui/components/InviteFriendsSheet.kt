@@ -228,7 +228,7 @@ private fun StatBox(label: String, value: Int, modifier: Modifier = Modifier) {
             modifier = Modifier.padding(vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(text = "$value", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Slate900)
+            Text(text = stringResource(R.string.invitefriend_value), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Slate900)
             Text(text = label, fontSize = 10.sp, color = Slate500)
         }
     }

@@ -146,7 +146,7 @@ fun AccountDeletionDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (step == DeletionStep.CONFIRM) {
                     Text(
-                        text = "In compliance with App Store & Google Play privacy policies, account deletion will permanently purge:",
+                        text = stringResource(R.string.account_delete_purge_intro),
                         fontSize = 12.5.sp,
                         color = Slate600
                     )
@@ -160,17 +160,17 @@ fun AccountDeletionDialog(
                             modifier = Modifier.padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text("• Active job postings & quote bids", fontSize = 11.5.sp, color = Slate700)
-                            Text("• National ID verification records & documents", fontSize = 11.5.sp, color = Slate700)
+                            Text(stringResource(R.string.account_delete_purge_jobs), fontSize = 11.5.sp, color = Slate700)
+                            Text(stringResource(R.string.account_delete_purge_ids), fontSize = 11.5.sp, color = Slate700)
                             // R06-P2-02: Storage objects are now actually removed, and named.
-                            Text("• Uploaded photos: ID documents, certificates, guarantor photos, avatars & job photos", fontSize = 11.5.sp, color = Slate700)
-                            Text("• Mobile Money wallet links & transaction logs", fontSize = 11.5.sp, color = Slate700)
-                            Text("• Local device cache, push token and authentication tokens", fontSize = 11.5.sp, color = Slate700)
+                            Text(stringResource(R.string.account_delete_purge_photos), fontSize = 11.5.sp, color = Slate700)
+                            Text(stringResource(R.string.account_delete_purge_money), fontSize = 11.5.sp, color = Slate700)
+                            Text(stringResource(R.string.account_delete_purge_device), fontSize = 11.5.sp, color = Slate700)
                         }
                     }
 
                     Text(
-                        text = "Type 'DELETE' to confirm irreversible purge:",
+                        text = stringResource(R.string.account_delete_type_prompt),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Slate800
@@ -179,7 +179,7 @@ fun AccountDeletionDialog(
                     OutlinedTextField(
                         value = confirmationText,
                         onValueChange = { confirmationText = it },
-                        placeholder = { Text("DELETE") },
+                        placeholder = { Text(stringResource(R.string.acctdlg_delete)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp)
@@ -188,8 +188,7 @@ fun AccountDeletionDialog(
 
                 if (step == DeletionStep.REAUTH) {
                     Text(
-                        text = "Deleting an account needs a sign-in from the last five minutes. " +
-                            "Verify below to continue — you will stay on this screen.",
+                        text = stringResource(R.string.account_delete_recent_signin),
                         fontSize = 12.5.sp,
                         color = Slate600
                     )
@@ -207,17 +206,17 @@ fun AccountDeletionDialog(
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Slate900, contentColor = Color.White)
                     ) {
-                        Text("Verify with Google", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.account_delete_verify_google))
                     }
                     if (googleUnavailable != null) {
                         Text(text = googleUnavailable!!, fontSize = 11.sp, color = RedDanger)
                     }
 
-                    Text("Or verify with a code sent to your phone:", fontSize = 12.sp, color = Slate800)
+                    Text(stringResource(R.string.account_delete_or_code), fontSize = 12.sp, color = Slate800)
                     OutlinedTextField(
                         value = phoneNumber,
                         onValueChange = { phoneNumber = it },
-                        placeholder = { Text("+256 7xx xxx xxx") },
+                        placeholder = { Text(stringResource(R.string.account_delete_phone_hint)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp)
@@ -234,7 +233,7 @@ fun AccountDeletionDialog(
                         OutlinedTextField(
                             value = otpCode,
                             onValueChange = { otpCode = it.filter { ch -> ch.isDigit() }.take(6) },
-                            placeholder = { Text("6-digit code") },
+                            placeholder = { Text(stringResource(R.string.account_delete_code_hint)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(8.dp)
@@ -245,7 +244,7 @@ fun AccountDeletionDialog(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Text("Verify Code", fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.account_delete_verify_code))
                         }
                     }
                 }
@@ -263,7 +262,7 @@ fun AccountDeletionDialog(
                         )
                     }
                     Text(
-                        text = "Keep the app open until this finishes.",
+                        text = stringResource(R.string.account_delete_keep_open),
                         fontSize = 11.sp,
                         color = Slate500
                     )
@@ -284,7 +283,7 @@ fun AccountDeletionDialog(
                         color = RedDanger
                     )
                     Text(
-                        text = "Your account was kept. Nothing was lost.",
+                        text = stringResource(R.string.account_delete_kept),
                         fontSize = 11.sp,
                         color = Slate500
                     )
@@ -296,28 +295,28 @@ fun AccountDeletionDialog(
                 DeletionStep.DONE -> Button(
                     onClick = { onReset(); onDismiss() },
                     shape = RoundedCornerShape(8.dp)
-                ) { Text("Done", fontWeight = FontWeight.Bold) }
+                ) { Text(stringResource(R.string.acctdlg_done), fontWeight = FontWeight.Bold) }
 
                 DeletionStep.FAILED -> Button(
                     onClick = { onReset() },
                     colors = ButtonDefaults.buttonColors(containerColor = RedDanger),
                     shape = RoundedCornerShape(8.dp)
-                ) { Text("Try Again", fontWeight = FontWeight.Bold) }
+                ) { Text(stringResource(R.string.acctdlg_try_again), fontWeight = FontWeight.Bold) }
 
-                DeletionStep.REAUTH -> TextButton(onClick = { if (!busy) onDismiss() }) { Text("Cancel") }
+                DeletionStep.REAUTH -> TextButton(onClick = { if (!busy) onDismiss() }) { Text(stringResource(R.string.acctdlg_cancel)) }
 
                 DeletionStep.PURGING -> Button(
                     onClick = {},
                     enabled = false,
                     shape = RoundedCornerShape(8.dp)
-                ) { Text("Deleting…", fontWeight = FontWeight.Bold) }
+                ) { Text(stringResource(R.string.acctdlg_deleting), fontWeight = FontWeight.Bold) }
 
                 DeletionStep.CONFIRM -> Button(
                     onClick = { onConfirmDeleteAccount() },
                     enabled = isConfirmed,
                     colors = ButtonDefaults.buttonColors(containerColor = RedDanger),
                     shape = RoundedCornerShape(8.dp)
-                ) { Text("Delete Everything", fontWeight = FontWeight.Bold) }
+                ) { Text(stringResource(R.string.acctdlg_delete_everything), fontWeight = FontWeight.Bold) }
             }
         },
         dismissButton = if (step == DeletionStep.CONFIRM) {
@@ -325,7 +324,7 @@ fun AccountDeletionDialog(
                 OutlinedButton(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(8.dp)
-                ) { Text("Cancel") }
+                ) { Text(stringResource(R.string.acctdlg_cancel)) }
             }
         } else {
             null
@@ -385,7 +384,7 @@ fun PrivacyAndTermsSheet(
             ) {
                 Icon(imageVector = Icons.Default.Policy, contentDescription = null, tint = SignalBlue)
                 Text(
-                    text = "PRIVACY POLICY & TERMS OF SERVICE",
+                    text = stringResource(R.string.acctdlg_privacy_policy_terms_of_service),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 0.5.sp,
@@ -432,7 +431,7 @@ fun PrivacyAndTermsSheet(
 
             if (consentState == PrivacyConsentState.RECORDED) {
                 Text(
-                    text = "Agreement recorded.",
+                    text = stringResource(R.string.acctdlg_agreement_recorded),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = SignalBlue
@@ -476,8 +475,7 @@ fun PrivacyAndTermsSheet(
             // ask, we confirm it is you, then we send. A button that promises an immediate file and
             // delivers a 30-day process is the sort of mismatch that reads as a broken promise.
             Text(
-                text = "Ask for a copy of the information we hold about you. We will first confirm it " +
-                    "is really you, then send it securely. We answer within 30 days.",
+                text = stringResource(R.string.acctdlg_data_access_intro),
                 fontSize = 12.sp,
                 color = Slate600
             )
@@ -509,7 +507,7 @@ fun PrivacyAndTermsSheet(
             if (accessState == DataAccessRequestState.RECORDED && !requestRef.isNullOrBlank()) {
                 SelectionContainer {
                     Text(
-                        text = "Your request number: $requestRef",
+                        text = stringResource(R.string.acctdlg_your_request_number_requestref),
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
                         color = Slate900
@@ -538,7 +536,7 @@ fun PrivacyAndTermsSheet(
             )
 
             TextButton(onClick = onWithdraw, modifier = Modifier.fillMaxWidth()) {
-                Text("Withdraw my consent", fontSize = 12.sp, color = Slate600)
+                Text(stringResource(R.string.acctdlg_withdraw_my_consent), fontSize = 12.sp, color = Slate600)
             }
         }
     }
@@ -634,7 +632,9 @@ fun GuarantorFormSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "GUARANTOR ${if (currentStep == 1) "1" else "2"} OF 2",
+                text = stringResource(
+                    if (currentStep == 1) R.string.acctdlg_guarantor_1_of_2 else R.string.acctdlg_guarantor_2_of_2
+                ),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 1.sp,
@@ -644,7 +644,7 @@ fun GuarantorFormSheet(
             OutlinedTextField(
                 value = current.fullName,
                 onValueChange = { writeEntry(current.copy(fullName = it)) },
-                label = { Text("Full Name") },
+                label = { Text(stringResource(R.string.acctdlg_full_name)) },
                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = SignalBlue, modifier = Modifier.size(18.dp)) },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp),
@@ -654,7 +654,7 @@ fun GuarantorFormSheet(
             OutlinedTextField(
                 value = current.phoneNumber,
                 onValueChange = { writeEntry(current.copy(phoneNumber = it)) },
-                label = { Text("Phone Number") },
+                label = { Text(stringResource(R.string.acctdlg_phone_number)) },
                 leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = SignalBlue, modifier = Modifier.size(18.dp)) },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp),
@@ -664,13 +664,13 @@ fun GuarantorFormSheet(
             OutlinedTextField(
                 value = current.relationship,
                 onValueChange = { writeEntry(current.copy(relationship = it)) },
-                label = { Text("Relationship to Worker") },
+                label = { Text(stringResource(R.string.acctdlg_relationship_to_worker)) },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp),
                 singleLine = true
             )
 
-            Text(text = "District", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate700, modifier = Modifier.fillMaxWidth())
+            Text(text = stringResource(R.string.acctdlg_district), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate700, modifier = Modifier.fillMaxWidth())
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 items(districts) { district ->
                     val isSelected = current.district == district
@@ -714,11 +714,11 @@ fun GuarantorFormSheet(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (currentStep == 2) {
                     OutlinedButton(onClick = { updateDraft(draft.copy(currentStep = 1)) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)) {
-                        Text("Back")
+                        Text(stringResource(R.string.acctdlg_back))
                     }
                 }
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.acctdlg_cancel))
                 }
                 Button(
                     onClick = {
@@ -826,7 +826,7 @@ fun QualificationEvidenceSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "SKILL QUALIFICATION EVIDENCE",
+                text = stringResource(R.string.acctdlg_skill_qualification_evidence),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 1.sp,
@@ -841,7 +841,7 @@ fun QualificationEvidenceSheet(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "Certificate / Photo",
+                        text = stringResource(R.string.acctdlg_certificate_photo),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (evidenceType == "CERTIFICATE") Color.White else Slate700,
@@ -856,7 +856,7 @@ fun QualificationEvidenceSheet(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "Demo Video Link",
+                        text = stringResource(R.string.acctdlg_demo_video_link),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (evidenceType == "VIDEO") Color.White else Slate700,
@@ -898,7 +898,7 @@ fun QualificationEvidenceSheet(
                 OutlinedTextField(
                     value = videoUrl,
                     onValueChange = { videoUrl = it },
-                    label = { Text("Video Demonstration Link") },
+                    label = { Text(stringResource(R.string.acctdlg_video_demonstration_link)) },
                     placeholder = { Text("https://youtube.com/...") },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(8.dp),
@@ -908,7 +908,7 @@ fun QualificationEvidenceSheet(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp), enabled = !isUploading) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.acctdlg_cancel))
                 }
                 Button(
                     onClick = {
@@ -982,7 +982,7 @@ fun ChangesRequiredView(
         }
 
         Text(
-            text = "CHANGES REQUIRED",
+            text = stringResource(R.string.acctdlg_changes_required),
             fontSize = 16.sp,
             fontWeight = FontWeight.ExtraBold,
             color = AmberUrgent,
@@ -997,7 +997,7 @@ fun ChangesRequiredView(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Admin Feedback:",
+                    text = stringResource(R.string.acctdlg_admin_feedback),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = Slate500,
@@ -1020,7 +1020,7 @@ fun ChangesRequiredView(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Need Help?",
+                    text = stringResource(R.string.acctdlg_need_help),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color(0xFFE65100),
@@ -1032,7 +1032,7 @@ fun ChangesRequiredView(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Default.Shield, contentDescription = null, tint = Color(0xFFE65100), modifier = Modifier.size(14.dp))
-                    Text("WhatsApp Support Available", fontSize = 12.sp, color = Slate800, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.acctdlg_whatsapp_support_available), fontSize = 12.sp, color = Slate800, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -1047,7 +1047,7 @@ fun ChangesRequiredView(
         ) {
             Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Update Documents", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.acctdlg_update_documents), fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
 
         OutlinedButton(
@@ -1055,7 +1055,7 @@ fun ChangesRequiredView(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(8.dp)
         ) {
-            Text("Switch to Client Mode", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.acctdlg_switch_to_client_mode), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -1116,7 +1116,7 @@ fun WorkerTrainingScreen(
         }
 
         Text(
-            text = "WORKER TRAINING PROGRAM",
+            text = stringResource(R.string.acctdlg_worker_training_program),
             fontSize = 16.sp,
             fontWeight = FontWeight.ExtraBold,
             color = SignalBlue,
@@ -1155,13 +1155,13 @@ fun WorkerTrainingScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "2-3 Day Rule Training",
+                    text = stringResource(R.string.acctdlg_2_3_day_rule_training),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = Slate800
                 )
                 Text(
-                    text = "Complete all modules to activate your worker account and start receiving job bids. Training covers platform rules, escrow guidelines, and customer safety.",
+                    text = stringResource(R.string.acctdlg_complete_all_modules_to_activate_your),
                     fontSize = 11.sp,
                     color = Slate600,
                     lineHeight = 16.sp
@@ -1184,15 +1184,15 @@ fun WorkerTrainingScreen(
                     ) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF4CAF50), modifier = Modifier.size(24.dp))
                         Column {
-                            Text("Training Completed", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
-                            Text("Your account is eligible for admin activation.", fontSize = 11.sp, color = Color(0xFF388E3C))
+                            Text(stringResource(R.string.acctdlg_training_completed), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+                            Text(stringResource(R.string.acctdlg_your_account_is_eligible_for_admin), fontSize = 11.sp, color = Color(0xFF388E3C))
                         }
                     }
                 }
             }
             "IN_PROGRESS" -> {
                 Text(
-                    text = "Training Progress",
+                    text = stringResource(R.string.acctdlg_training_progress),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = Slate800,
@@ -1224,20 +1224,20 @@ fun WorkerTrainingScreen(
                                 if (isCompleted) {
                                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                                 } else {
-                                    Text("${index + 1}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
+                                    Text(stringResource(R.string.acctdlg_index_1), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(module.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate800)
                                 Text(module.description, fontSize = 10.sp, color = Slate500, lineHeight = 14.sp)
-                                Text("${module.durationMinutes} min", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Medium)
+                                Text(stringResource(R.string.acctdlg_module_durationminutes_min), fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Medium)
                             }
                             if (!isCompleted) {
                                 OutlinedButton(
                                     onClick = { onCompleteModule(module.id, index + 1) },
                                     shape = RoundedCornerShape(6.dp)
                                 ) {
-                                    Text("Complete", fontSize = 10.sp)
+                                    Text(stringResource(R.string.acctdlg_complete), fontSize = 10.sp)
                                 }
                             }
                         }
@@ -1251,7 +1251,7 @@ fun WorkerTrainingScreen(
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50))
                     ) {
-                        Text("Finish Training & Activate", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.acctdlg_finish_training_activate), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1262,7 +1262,7 @@ fun WorkerTrainingScreen(
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
                 ) {
-                    Text("Start Training Program", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.acctdlg_start_training_program), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1272,7 +1272,7 @@ fun WorkerTrainingScreen(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(8.dp)
         ) {
-            Text("Switch to Client Mode", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.acctdlg_switch_to_client_mode), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

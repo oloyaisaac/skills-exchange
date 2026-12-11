@@ -29,6 +29,24 @@ const GATE = "requireOperationalCapability";
  */
 export const REQUIRED_GATED_CALLABLES = {
   createMoMoCollection: "payments.momo_collection",
+  // Item C: releasing escrow is the other half of moving money, and it is the half that pays OUT. An
+  // outage that stops collections but not payouts leaves the platform paying workers from escrow it can no
+  // longer top up -- exactly the half-broken state a maintenance window exists to prevent. Added here
+  // because REM-113 was marked DONE while this callable consulted no gate at all.
+  releaseEscrowToWorker: "payments.payout",
+};
+
+/**
+ * Callables whose gate lives in a shared core they delegate to.
+ *
+ * `releaseEscrowToWorker` is a thin alias over `performEscrowRelease`, and the gate sits in the CORE --
+ * which is stronger coverage, not weaker, because `createMoMoPayout` calls the same core and so cannot
+ * bypass it (the bypass AUDIT-R32 found when the revocation check sat in the alias). This map says which
+ * core to look in rather than relaxing the rule: the guard still demands the gate, in the code that
+ * actually moves the money.
+ */
+export const GATE_DELEGATES = {
+  releaseEscrowToWorker: "performEscrowRelease",
 };
 
 /** The source span of one exported callable, from its `export const NAME` to the next top-level export. */
@@ -52,14 +70,30 @@ export function checkMaintenanceGate(source) {
       problems.push(`index.ts has no exported callable named ${name}`);
       continue;
     }
-    if (!body.includes(`${GATE}(`)) {
+    // A delegating callable is checked where its work actually happens. The core is located as a nested
+    // `async function NAME(` declaration, so a name that does not exist still fails rather than silently
+    // passing on an empty string.
+    const delegate = GATE_DELEGATES[name];
+    let gatedBody = body;
+    if (delegate !== undefined) {
+      const coreStart = source.indexOf(`async function ${delegate}(`);
+      if (coreStart === -1) {
+        problems.push(`${name} delegates to ${delegate}(), which does not exist in index.ts`);
+        continue;
+      }
+      // The core's span ends at the closing brace that returns to column zero.
+      const coreEnd = source.indexOf("\n  }\n", coreStart);
+      gatedBody = source.slice(coreStart, coreEnd === -1 ? undefined : coreEnd);
+    }
+
+    if (!gatedBody.includes(`${GATE}(`)) {
       problems.push(
         `${name} never calls ${GATE}(), so an operator cannot close it during an incident. ` +
           `The feature-flag module would decide correctly and nothing would ask it.`
       );
       continue;
     }
-    if (!body.includes(`"${capability}"`)) {
+    if (!gatedBody.includes(`"${capability}"`)) {
       problems.push(
         `${name} calls the gate but does not ask about "${capability}". Gating a booking write behind ` +
           `a payment capability looks like coverage and protects nothing.`

@@ -501,8 +501,20 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     // to attribute propagates -- and it is deliberately the LAST write, after the appeal and the enforcement
     // record have both moved, so the trail cannot claim a decision that a later failure would leave unapplied.
     // Re-walked with `enclosingTry`; returned null.
-    18,
-    `expected 18 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+    //
+    // 20 since Requirement 49 added `publishAnnouncement` and `withdrawAnnouncement`. Both audit AFTER
+    // their mutation and neither sits in a try: the publish's only try wraps the FCM send (a push failure
+    // must not lose the record), and the audit call is outside it, so a failure to attribute propagates
+    // and the operator is told the publication could not be recorded. Same for the withdrawal. Both were
+    // walked with `enclosingTry` and returned null.
+    //
+    // 22 since Item C added `enterMaintenanceMode` and `exitMaintenanceMode`. Both audit AFTER their write
+    // and neither sits in a try: in both, the only try in the callable wraps `requireCapability` (which
+    // records a DENIED read and rethrows), and the audit call is outside it -- so a failure to attribute
+    // propagates and the operator is told the switch could not be recorded. Both walked with
+    // `enclosingTry` and returned null.
+    22,
+    `expected 22 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 

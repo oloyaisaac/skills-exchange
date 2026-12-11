@@ -48,7 +48,19 @@ class JobProofPhotoUploader(
      * neither the owner nor the assigned provider, the file is not an image, it exceeds [maxBytes],
      * Storage is unavailable, or either the upload or the URL fetch fails.
      */
-    suspend fun upload(jobId: String, photoUri: Uri, slot: String): String? {
+    /**
+     * Requirement 39: both facts about an upload, because they answer different questions.
+     *
+     * `downloadUrl` is what the app shows. `objectPath` is what the SERVER records as evidence: a URL
+     * cannot tell the server which folder the file is in, so it cannot prove the photo belongs to this job
+     * and this slot. Returning only the URL (as this method used to) made server-side evidence impossible.
+     */
+    data class UploadedPhoto(val downloadUrl: String, val objectPath: String)
+
+    suspend fun upload(jobId: String, photoUri: Uri, slot: String): String? =
+        uploadDetailed(jobId, photoUri, slot)?.downloadUrl
+
+    suspend fun uploadDetailed(jobId: String, photoUri: Uri, slot: String): UploadedPhoto? {
         val uid = auth?.currentUser?.uid
         if (uid == null || uid.isBlank()) return null
         if (jobId.isBlank()) return null
@@ -80,7 +92,10 @@ class JobProofPhotoUploader(
             val reference = storageInstance.reference
                 .child(ProofPhotoPaths.prefixFor(jobId, slot) + "/" + photoId)
             reference.putBytes(bytes).await()
-            reference.downloadUrl.await().toString()
+            // `reference.path` is `jobs/{jobId}/{slot}/{uuid}` -- the same value `belongsToJobSlot` checks
+            // on the server. Reading it from the reference rather than rebuilding it means the two cannot
+            // drift apart.
+            UploadedPhoto(downloadUrl = reference.downloadUrl.await().toString(), objectPath = reference.path)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {

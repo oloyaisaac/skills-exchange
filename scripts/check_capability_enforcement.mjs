@@ -59,6 +59,14 @@ const PINNED_GATES = {
   // `user.suspend`, because reviewing a decision is investigating it -- and because the capability that
   // FREEZES an account should not also be the one that clears the freeze.
   decideSafetyAppeal: ["incident.investigate"],
+  getSafetyAppealQueue: ["incident.investigate"],
+  getDataAccessQueue: ["privacy.request.read"],
+  publishAnnouncement: ["announcement.publish"],
+  withdrawAnnouncement: ["announcement.publish"],
+  listAnnouncementHistory: ["announcement.publish"],
+  enterMaintenanceMode: ["platform.maintenance"],
+  exitMaintenanceMode: ["platform.maintenance"],
+  getMaintenanceStatus: ["platform.maintenance"],
   getSosQueue: ["incident.read"],
   // T7: account recovery review. Gated on `recovery.review` -- held by support, who collect the
   // evidence -- while `recovery.decide` goes to safety, so the second approver is a different person.

@@ -110,7 +110,7 @@ fun QuoteSubmissionSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Submit Quote", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Slate900)
+            Text(stringResource(R.string.quote_submit_quote), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Slate900)
 
             Card(
                 shape = RoundedCornerShape(10.dp),
@@ -119,7 +119,7 @@ fun QuoteSubmissionSheet(
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(currentJob.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Slate900)
-                    Text("${currentJob.district} • ${currentJob.category}", fontSize = 12.sp, color = Slate500)
+                    Text(stringResource(R.string.quote_currentjob_district_currentjob_category), fontSize = 12.sp, color = Slate500)
                     Text(
                         currentJob.description,
                         fontSize = 12.sp,
@@ -133,7 +133,7 @@ fun QuoteSubmissionSheet(
             OutlinedTextField(
                 value = rateRaw,
                 onValueChange = { rateRaw = it },
-                label = { Text("Proposed rate (UGX per hour)") },
+                label = { Text(stringResource(R.string.quote_proposed_rate_ugx_per_hour)) },
                 placeholder = { Text("e.g. 15000") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
@@ -150,7 +150,7 @@ fun QuoteSubmissionSheet(
             OutlinedTextField(
                 value = hoursRaw,
                 onValueChange = { hoursRaw = it },
-                label = { Text("Estimated hours") },
+                label = { Text(stringResource(R.string.quote_estimated_hours)) },
                 placeholder = { Text("e.g. 3") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
@@ -167,15 +167,15 @@ fun QuoteSubmissionSheet(
             OutlinedTextField(
                 value = notes,
                 onValueChange = { if (it.length <= QuoteProposalValidators.MAX_NOTES_LENGTH) notes = it },
-                label = { Text("Notes / terms (optional)") },
-                placeholder = { Text("e.g. I can complete the repair today.") },
+                label = { Text(stringResource(R.string.quote_notes_terms_optional)) },
+                placeholder = { Text(stringResource(R.string.quote_e_g_i_can_complete_the)) },
                 enabled = !locked,
                 isError = notesError != null,
                 supportingText = {
                     if (notesError != null) {
                         Text(notesError, color = MaterialTheme.colorScheme.error)
                     } else {
-                        Text("${notes.length}/${QuoteProposalValidators.MAX_NOTES_LENGTH}")
+                        Text(stringResource(R.string.quote_notes_length_quoteproposalvalidators_max_notes_l))
                     }
                 },
                 minLines = 2,
@@ -193,7 +193,7 @@ fun QuoteSubmissionSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Estimated total", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Slate700)
+                    Text(stringResource(R.string.quote_estimated_total), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Slate700)
                     Text(
                         QuoteProposalValidators.formatUgxTotal(totalMinor),
                         fontSize = 16.sp,
@@ -238,7 +238,7 @@ fun QuoteSubmissionSheet(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = onDismiss, enabled = !isSubmitting, modifier = Modifier.weight(1f)) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.quote_cancel))
                 }
                 Button(
                     onClick = {
@@ -256,11 +256,11 @@ fun QuoteSubmissionSheet(
                     if (isSubmitting) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("Submitting…")
+                        Text(stringResource(R.string.quote_submitting))
                     } else {
                         Icon(imageVector = Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("Submit Quote")
+                        Text(stringResource(R.string.quote_submit_quote))
                     }
                 }
             }

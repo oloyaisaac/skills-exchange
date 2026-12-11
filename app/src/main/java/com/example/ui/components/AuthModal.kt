@@ -28,6 +28,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.res.stringResource
 import com.example.util.LocationHelper
 import com.example.util.GoogleSignInHelper
 import com.example.util.ProfileValidators
@@ -280,7 +281,7 @@ fun AuthModal(
                                     )
                                 } else {
                                     Text(
-                                        text = "${step.ordinal + 1}",
+                                        text = stringResource(R.string.auth_step_ordinal_1),
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
@@ -337,7 +338,7 @@ fun AuthModal(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(imageVector = Icons.Default.Lock, contentDescription = "Lock", tint = AmberUrgent, modifier = Modifier.size(16.dp))
-                        Text(text = "Required for: $pendingActionReason", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AmberUrgent)
+                        Text(text = stringResource(R.string.auth_required_for_pendingactionreason), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AmberUrgent)
                     }
                 }
             }
@@ -365,7 +366,7 @@ fun AuthModal(
                     onClick = onRetry,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(text = "Retry", fontSize = 12.sp, color = SignalBlue)
+                    Text(text = stringResource(R.string.auth_retry), fontSize = 12.sp, color = SignalBlue)
                 }
             }
 
@@ -442,7 +443,7 @@ fun AuthModal(
                     ) {
                         HorizontalDivider(modifier = Modifier.weight(1f), color = Slate200)
                         Text(
-                            text = "OR CONTINUE WITH PHONE",
+                            text = stringResource(R.string.auth_or_continue_with_phone),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate500,
@@ -457,7 +458,7 @@ fun AuthModal(
                     OutlinedTextField(
                         value = phoneNumber,
                         onValueChange = { phoneNumber = it },
-                        label = { Text("Mobile Phone Number", fontSize = 12.sp) },
+                        label = { Text(stringResource(R.string.auth_mobile_phone_number), fontSize = 12.sp) },
                         leadingIcon = { Icon(imageVector = Icons.Default.PhoneAndroid, contentDescription = "Phone", tint = SignalBlue, modifier = Modifier.size(18.dp)) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
@@ -497,7 +498,7 @@ fun AuthModal(
                     OutlinedTextField(
                         value = otpCode,
                         onValueChange = { if (it.length <= 6) otpCode = it },
-                        label = { Text("6-Digit Code", fontSize = 12.sp) },
+                        label = { Text(stringResource(R.string.auth_6_digit_code), fontSize = 12.sp) },
                         leadingIcon = { Icon(imageVector = Icons.Default.Sms, contentDescription = "OTP", tint = SignalBlue, modifier = Modifier.size(18.dp)) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
@@ -544,7 +545,7 @@ fun AuthModal(
                     }
 
                     TextButton(onClick = { setCurrentStep(AuthStep.PHONE_ENTRY); otpCode = "" }) {
-                        Text(text = "Change phone number", fontSize = 11.sp, color = Slate500)
+                        Text(text = stringResource(R.string.auth_change_phone_number), fontSize = 11.sp, color = Slate500)
                     }
                 }
 
@@ -552,11 +553,11 @@ fun AuthModal(
                     OutlinedTextField(
                         value = fullName,
                         onValueChange = { fullName = it },
-                        label = { Text("Your Full Name", fontSize = 12.sp) },
-                        placeholder = { Text("Enter your legal name", fontSize = 12.sp, color = Slate500) },
+                        label = { Text(stringResource(R.string.auth_your_full_name), fontSize = 12.sp) },
+                        placeholder = { Text(stringResource(R.string.auth_enter_your_legal_name), fontSize = 12.sp, color = Slate500) },
                         supportingText = {
                             Text(
-                                text = "Use the full name on your National ID. Your Google account name is not used.",
+                                text = stringResource(R.string.auth_use_the_full_name_on_your),
                                 fontSize = 10.sp,
                                 color = Slate500
                             )
@@ -587,18 +588,18 @@ fun AuthModal(
                         onValueChange = { newValue ->
                             if (newValue.length <= 15) phoneNumber = newValue
                         },
-                        label = { Text("Mobile Phone Number", fontSize = 12.sp) },
+                        label = { Text(stringResource(R.string.auth_mobile_phone_number), fontSize = 12.sp) },
                         placeholder = { Text("+256 7XX XXX XXX", fontSize = 12.sp, color = Slate500) },
                         supportingText = {
                             if (isPhoneFormatInvalid) {
                                 Text(
-                                    text = "Enter a valid phone number (9-15 digits).",
+                                    text = stringResource(R.string.auth_enter_a_valid_phone_number_9),
                                     fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.error
                                 )
                             } else {
                                 Text(
-                                    text = "Required for Mobile Money escrow payments & client contact.",
+                                    text = stringResource(R.string.auth_required_for_mobile_money_escrow_payments),
                                     fontSize = 10.sp,
                                     color = Slate500
                                 )
@@ -629,14 +630,14 @@ fun AuthModal(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(text = "Your Neighborhood / District", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate700)
+                            Text(text = stringResource(R.string.auth_your_neighborhood_district), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate700)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.clickable { triggerLocationFlow() }
                             ) {
                                 Icon(imageVector = Icons.Default.MyLocation, contentDescription = "GPS", tint = SignalBlue, modifier = Modifier.size(14.dp))
-                                Text(text = "Auto GPS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
+                                Text(text = stringResource(R.string.auth_auto_gps), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
                             }
                         }
 
@@ -670,7 +671,7 @@ fun AuthModal(
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
                     ) {
-                        Text(text = "Complete Setup", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Text(text = stringResource(R.string.auth_complete_setup), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -679,12 +680,12 @@ fun AuthModal(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Default.Shield, contentDescription = null, tint = Slate400, modifier = Modifier.size(12.dp))
-                    Text("Zero Spam Guarantee", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.auth_zero_spam_guarantee), fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Medium)
                 }
                 Text("•", fontSize = 10.sp, color = Slate400)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = Slate400, modifier = Modifier.size(12.dp))
-                    Text("100% Escrow Protection", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.auth_100_escrow_protection), fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Medium)
                 }
             }
         }

@@ -71,7 +71,7 @@ fun ProofPhotoSection(
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
-            text = "GROUND PROOF VERIFICATION",
+            text = stringResource(R.string.proofphotose_ground_proof_verification),
             fontSize = 11.sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = 0.5.sp,

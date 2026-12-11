@@ -207,6 +207,44 @@ balances and escrow state that a later transaction has already moved.
 Step 3 is the one the table refers to as "a targeted restore". Until steps 1 and 2 exist there is nothing
 to target, which is why this remains a gap rather than a documented capability.
 
+### 4b. Verifying the restore — the part that is now executable
+
+Steps 1–5 above are an operator's procedure in a project this programme does not have. What CAN be written
+without a project is the part every restore drill gets wrong: **deciding whether the import actually
+produced a usable database**. "The import completed" is not evidence, and an operator under pressure reads
+a green progress bar as one.
+
+`functions/src/restoreValidation.ts` (pure, 25 node:test cases) and `scripts/verify_restore.mjs` are that
+decision made runnable. Feed the script the export manifest and a survey of the scratch project:
+
+```bash
+node scripts/verify_restore.mjs \
+  --expectation restore-expectation.json \
+  --evidence restore-evidence.json \
+  --target skills-exchange-restore-drill
+```
+
+It refuses the target **before** it reads anything if the project name looks like production, and its
+verdict is about the scratch copy only — it never says a restore may be promoted, because that is a human
+decision (§4a step 5). What it checks, and why each one is a real failure mode rather than a formality:
+
+| Check | The failure it catches |
+|---|---|
+| Every exported collection arrived | the export excluded a collection, or the import dropped one |
+| Critical collections present even if the manifest omits them | the wrong export, or the wrong project |
+| Counts within 2% — and **any** shortfall on `wallets`/`jobs`/`users`/`worker_kyc`/`admin_audit` | one missing wallet is one person's balance; a percentage tolerance is the wrong measure |
+| Sampled document ids restored | counts agree while specific documents are missing |
+| No payment names a job that is absent | the counts are perfect and the relationships are broken |
+| Indexes built | **the data is there and the app still reads as empty**, because every composite query fails |
+| Rules deployed | the data is there and unprotected |
+| Export age | a perfect restore of a stale export still discards every wallet movement since |
+
+**What is still not done, and is not claimed:** no export bucket, no schedule, no retention policy, no
+scratch project and **no executed drill**. The validator has been exercised against fixtures and its own
+negative selftest; it has never run against a real export because there is no project to export from. A
+confidence in the validation logic is not confidence in a recovery path. `docs/ops/restore-drill/` holds
+the two JSON shapes so the first operator's job is mechanical.
+
 ## 5. Rollback drill — not run
 
 A rollback that has never been exercised is a plan, not a control. The drill to run before the first
@@ -230,4 +268,6 @@ claim in this document.
 - Staging does not exist; promotion is a single environment.
 - The rollback drill has not been run.
 - Storage rules are statically checked, never executed.
-- Data restore has no tested runbook; only the export policy is machine-checked.
+- Data restore has no tested runbook. The VALIDATION logic is executable and tested (25 cases); the export
+  schedule, the scratch project and the drill itself do not exist, so no restore has ever been performed. An
+  untested recovery path is not a recovery capability, however well the checker is tested.

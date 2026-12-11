@@ -267,3 +267,100 @@ export function isAccessOverdue(request: AccessRequest, now: number): boolean {
   if (request.status !== "RECEIVED" && request.status !== "VERIFIED") return false;
   return now > request.dueAt;
 }
+
+/**
+ * One open access request, as an operator sees it in the queue.
+ *
+ * `decideDataAccessRequest` has taken a `requestId` since it was written, and nothing ever told an
+ * operator one. The only way to find a request was to be handed an id from outside the system -- which
+ * means that in practice the statutory deadline was being tracked in somebody's memory. This is the
+ * missing half: a list of what is waiting, ordered by the deadline that is actually enforceable.
+ */
+export interface AccessRequestQueueRow {
+  requestId: string;
+  /** Who the copy would be about. An operator needs to know whose request they are opening. */
+  uid: string;
+  reason: AccessRequestReason;
+  status: AccessRequestStatus;
+  statusLabel: string;
+  requestedAt: number;
+  dueAt: number;
+  /** Milliseconds until the deadline. Negative once it has passed. */
+  msRemaining: number;
+  /** Past the deadline and still open. Reported, never auto-closed. */
+  overdue: boolean;
+  /**
+   * True when THIS operator must not verify it, because it is their own request.
+   *
+   * The rule lives in `canVerifyAccessRequest`; this mirrors it so the queue never offers a button the
+   * server will refuse. A refusal action stays available either way -- an officer who cannot verify
+   * their own request can still escalate it.
+   */
+  conflict: boolean;
+  /**
+   * Whether a VERIFY (or REFUSE) decision would be accepted from this operator right now.
+   *
+   * Only a RECEIVED request that is not the operator's own qualifies: a VERIFIED one has had its
+   * decision and needs the copy delivered instead, which is a different callable.
+   */
+  actionable: boolean;
+  /** A sentence an operator can act on. Empty when actionable. */
+  blockedReason: string;
+}
+
+/**
+ * Project one request for a specific operator.
+ *
+ * Closed requests are projected too, with a blocked reason rather than being filtered away here -- the
+ * caller decides what to list, and a projection that silently drops rows is one that cannot be tested
+ * for the rows it drops.
+ */
+export function toAccessQueueRow(input: {
+  request: AccessRequest;
+  operatorUid: string;
+  now: number;
+}): AccessRequestQueueRow {
+  const { request, operatorUid, now } = input;
+  const open = request.status === "RECEIVED" || request.status === "VERIFIED";
+  const msRemaining = request.dueAt - now;
+  const overdue = open && now > request.dueAt;
+  const conflict = request.uid === operatorUid;
+
+  let blockedReason = "";
+  if (request.status === "VERIFIED") {
+    // Verified is NOT finished. `mayProduceExport` only lets a VERIFIED request produce a copy, so this
+    // row is the one that is most likely to breach the deadline: the identity check was done and the
+    // copy still has not gone out. "Nothing left to decide" would be exactly wrong.
+    blockedReason = "already checked — the copy still has to be sent";
+  } else if (request.status !== "RECEIVED") {
+    blockedReason = `${ACCESS_STATUS_LABELS[request.status].toLowerCase()} — nothing left to decide`;
+  } else if (conflict) {
+    blockedReason = "this is your own request — someone else has to check it";
+  }
+
+  return {
+    requestId: request.requestId,
+    uid: request.uid,
+    reason: request.reason,
+    status: request.status,
+    statusLabel: ACCESS_STATUS_LABELS[request.status],
+    requestedAt: request.requestedAt,
+    dueAt: request.dueAt,
+    msRemaining,
+    overdue,
+    conflict,
+    actionable: blockedReason === "",
+    blockedReason,
+  };
+}
+
+/** Order: still worth acting on first, then the ones closest to breaching, then the oldest. */
+export function sortAccessQueue(rows: AccessRequestQueueRow[]): AccessRequestQueueRow[] {
+  return [...rows].sort((a, b) => {
+    if (a.actionable !== b.actionable) return a.actionable ? -1 : 1;
+    // Overdue before merely-urgent: a breach that has already happened outranks one that has not.
+    if (a.overdue !== b.overdue) return a.overdue ? -1 : 1;
+    if (a.msRemaining !== b.msRemaining) return a.msRemaining - b.msRemaining;
+    return a.requestedAt - b.requestedAt;
+  });
+}

@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 1789" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 1987" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -298,8 +298,8 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 164" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 154" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 175" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 165" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
@@ -630,6 +630,12 @@ jobs:
       # an environment with no Kotlin compiler, so the audit stops it growing instead of guessing.
       - run: node scripts/check_string_localisation.mjs --selftest
       - run: node scripts/check_string_localisation.mjs
+      # Requirement 45: the per-app language picker must agree with the locale folders in both directions.
+      # A tag with no folder offers a language that reads as English; a folder with no tag ships a
+      # translation nobody can select.
+      - run: node scripts/check_locale_config.mjs
+      # Requirement 43: the restore validator must actually refuse a bad restore, not merely exist.
+      - run: node scripts/verify_restore.mjs --selftest
       # MSG-017: a function that reaches a secret-reading helper without declaring that secret in
       # runWith(). Cloud Functions injects only declared secrets, so the reader sees an empty string --
       # which these paths treat as "not configured" and skip silently. `sweepDispatchWindows` mounted no

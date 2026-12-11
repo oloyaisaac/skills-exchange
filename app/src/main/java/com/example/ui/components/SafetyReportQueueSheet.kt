@@ -111,13 +111,13 @@ fun SafetyReportQueueSheet(
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
                         Text(text = decisionMessage, fontSize = 11.sp, color = Slate600)
-                        OutlinedButton(onClick = onDismissDecisionMessage) { Text("Dismiss", fontSize = 11.sp) }
+                        OutlinedButton(onClick = onDismissDecisionMessage) { Text(stringResource(R.string.safetyreport_dismiss), fontSize = 11.sp) }
                     }
                 }
             }
 
             if (isLoading && queue.isEmpty()) {
-                Text(text = "Loading…", fontSize = 11.sp, color = Slate500)
+                Text(text = stringResource(R.string.safetyreport_loading), fontSize = 11.sp, color = Slate500)
             } else if (queue.isEmpty()) {
                 Text(
                     text = stringResource(R.string.safety_desk_empty),
@@ -180,7 +180,7 @@ fun SafetyReportQueueSheet(
                                 value = noteByReport[reportId].orEmpty(),
                                 onValueChange = { noteByReport = noteByReport + (reportId to it) },
                                 label = {
-                                    Text("Outcome (5+ characters; required to close)", fontSize = 10.sp)
+                                    Text(stringResource(R.string.safetyreport_outcome_5_characters_required_to_close), fontSize = 10.sp)
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             )

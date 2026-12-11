@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import com.example.data.db.ChatMessageEntity
 import com.example.data.db.JobPostEntity
 import com.example.ui.theme.*
@@ -76,7 +77,7 @@ fun ChatDrawer(
             ) {
                 Column {
                     Text(
-                        text = "DIRECT NEIGHBOR CHAT",
+                        text = stringResource(R.string.chatdrawer_direct_neighbor_chat),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.sp,
@@ -125,7 +126,7 @@ fun ChatDrawer(
                 ) {
                     Text(text = "🛡️", fontSize = 14.sp)
                     Text(
-                        text = "Safety Firewall: Keep contacts on-app. Off-app jobs have 0% escrow protection or insurance guarantee.",
+                        text = stringResource(R.string.chatdrawer_safety_firewall_keep_contacts_on_app),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color(0xFF1E40AF)
@@ -158,7 +159,7 @@ fun ChatDrawer(
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Slate200)
                             ) {
                                 Text(
-                                    text = "🔔 ${msg.message}",
+                                    text = stringResource(R.string.chatdrawer_msg_message),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = Slate600,
@@ -227,7 +228,7 @@ fun ChatDrawer(
                         .padding(bottom = 4.dp)
                 ) {
                     Text(
-                        text = "⚠️ Direct phone numbers are masked to prevent scam fraud. Escrow guarantees apply strictly inside the app.",
+                        text = stringResource(R.string.chatdrawer_direct_phone_numbers_are_masked_to),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = AmberUrgent,
@@ -273,7 +274,7 @@ fun ChatDrawer(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = { Text("Type message or response...", fontSize = 13.sp, color = Slate500) },
+                    placeholder = { Text(stringResource(R.string.chatdrawer_type_message_or_response), fontSize = 13.sp, color = Slate500) },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(6.dp),
                     colors = OutlinedTextFieldDefaults.colors(

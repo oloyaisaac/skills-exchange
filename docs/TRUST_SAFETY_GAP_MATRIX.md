@@ -11,7 +11,7 @@
 > 74 of 75 guards, and a 98.27% coverage gate, none of which was true any more. Corrected here
 > rather than left as a "snapshot", because a document that advertises stale numbers as verified
 > evidence is worse than one with no numbers: it is the claim an operator would quote. Current:
-> **126 of 127** guards green, the 126th being `check_lint_report.mjs`, which needs a JDK-produced
+> **128 of 129** guards green, the 126th being `check_lint_report.mjs`, which needs a JDK-produced
 > lint report this environment cannot produce (the Android CI job covers it); coverage gate
 > **97.75 / 90.50 / 97.64** over the pure-core suite. Nothing here is carried over unverified.
 > (`scripts/check_doc_guard_count.mjs` measures both numbers, so this line cannot go stale again
@@ -59,11 +59,11 @@ reader would have taken the word to mean administrators are held to their roles.
 kept because the mistakes are the useful part — each one was a plausible choice that would have been
 wrong. What is true on 2026-11-24, measured:
 
-- `requireCapability` exists and works, and it is now enforced at **27** call sites, for **15** of the
-  25 declared capabilities (`audit.read`, `audit.reconcile`, `bug.triage`, `dispute.decide`,
-  `dispute.read`, `incident.investigate`, `incident.read`, `payment.refund`, `privacy.request.read`,
-  `recovery.review`, `review.moderate`, `role.assign`, `user.read`, `user.suspend`,
-  `verification.review`). **0** admin callables still authorise on the flat
+- `requireCapability` exists and works, and it is now enforced at **35** call sites, for **17** of the
+  27 declared capabilities (`announcement.publish`, `audit.read`, `audit.reconcile`, `bug.triage`,
+  `dispute.decide`, `dispute.read`, `incident.investigate`, `incident.read`, `payment.refund`,
+  `platform.maintenance`, `privacy.request.read`, `recovery.review`, `review.moderate`, `role.assign`,
+  `user.read`, `user.suspend`, `verification.review`). **0** admin callables still authorise on the flat
   `admin: true` claim: every administrative callable now names the capability it needs.
 - Three further callables — `getRefundStatus`, `readRefundStatus`, `getSosDispatchStatus` — took the
   admin claim as **one of several admitted parties**: the requester, the job owner or the reporter can

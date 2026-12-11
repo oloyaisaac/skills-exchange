@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import com.example.ui.theme.*
@@ -181,7 +182,7 @@ fun GpsLocationBanner(
                     modifier = Modifier.height(28.dp)
                 ) {
                     Text(
-                        text = "Edit",
+                        text = stringResource(R.string.gpslocationb_edit),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -224,7 +225,7 @@ fun GpsLocationBanner(
                         modifier = Modifier.height(28.dp)
                     ) {
                         Text(
-                            text = "Retry GPS",
+                            text = stringResource(R.string.gpslocationb_retry_gps),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -272,12 +273,12 @@ fun EditLocationDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
-            Text("Edit Location", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Slate900)
+            Text(stringResource(R.string.gpslocationb_edit_location), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Slate900)
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Select your current operating district manually if GPS is inaccurate.",
+                    text = stringResource(R.string.gpslocationb_select_your_current_operating_district_manually),
                     fontSize = 12.sp,
                     color = Slate600,
                     modifier = Modifier.padding(bottom = 12.dp)
@@ -286,7 +287,7 @@ fun EditLocationDialog(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search districts...", fontSize = 13.sp) },
+                    placeholder = { Text(stringResource(R.string.gpslocationb_search_districts), fontSize = 13.sp) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
@@ -335,7 +336,7 @@ fun EditLocationDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Slate600)
+                Text(stringResource(R.string.gpslocationb_cancel), color = Slate600)
             }
         }
     )

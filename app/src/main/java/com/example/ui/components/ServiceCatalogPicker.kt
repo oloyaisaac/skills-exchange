@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import com.example.data.db.ServiceTaxonomyCatalog
 import com.example.data.db.ServiceTaxonomyItem
 import com.example.ui.theme.*
@@ -70,13 +71,13 @@ fun ServiceCatalogPickerModal(
             ) {
                 Column {
                     Text(
-                        text = "Select Your Trade Skills",
+                        text = stringResource(R.string.servicecatal_select_your_trade_skills),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = Slate900
                     )
                     Text(
-                        text = "1 Primary Skill + up to 2 Related Skills (125-Service Catalog)",
+                        text = stringResource(R.string.servicecatal_1_primary_skill_up_to_2),
                         fontSize = 12.sp,
                         color = Slate500
                     )
@@ -118,7 +119,7 @@ fun ServiceCatalogPickerModal(
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "PRIMARY: ",
+                            text = stringResource(R.string.servicecatal_primary),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = SignalBlue
@@ -133,7 +134,7 @@ fun ServiceCatalogPickerModal(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "ADDITIONAL (${selectedAdditionalSkills.size}/2): ",
+                            text = stringResource(R.string.servicecatal_additional_selectedadditionalskills_size_2),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = ForestGreen
@@ -170,7 +171,7 @@ fun ServiceCatalogPickerModal(
             val categoryServices = ServiceTaxonomyCatalog.getServicesByCategory(selectedCategory)
 
             Text(
-                text = "$selectedCategory Services (${categoryServices.size})",
+                text = stringResource(R.string.servicecatal_selectedcategory_services_categoryservices_size),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 color = Slate700
@@ -231,7 +232,7 @@ fun ServiceCatalogPickerModal(
                                     }
                                 }
                                 Text(
-                                    text = "Qualification: ${service.qualExpected}",
+                                    text = stringResource(R.string.servicecatal_qualification_service_qualexpected),
                                     fontSize = 11.sp,
                                     color = Slate500
                                 )
@@ -335,7 +336,7 @@ fun ServiceCatalogPickerModal(
                 colors = ButtonDefaults.buttonColors(containerColor = Slate900)
             ) {
                 Text(
-                    text = "Confirm Skills Selection",
+                    text = stringResource(R.string.servicecatal_confirm_skills_selection),
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                 )

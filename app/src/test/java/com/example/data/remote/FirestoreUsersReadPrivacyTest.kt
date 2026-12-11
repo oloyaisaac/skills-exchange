@@ -95,11 +95,23 @@ class FirestoreUsersReadPrivacyTest {
         // worker cannot shed a legal name by deleting the profile and recreating it), and `update`
         // additionally refuses a CHANGE to `fullName`/`phoneNumber` once verified. The older assertions
         // pinned the exact line, so they failed when the line grew -- correctly, and this is the update.
+        // Item C: `create` now ALSO refuses while ONBOARDING is paused, so the pinned line grew again.
+        // The three guarantees this test exists for are asserted INDIVIDUALLY rather than by matching
+        // one exact string: pinning the whole line made every addition to it look like a regression,
+        // and the temptation then is to delete the assertion instead of reading it.
+        assertTrue("create must stay owner-only", block.contains("isDocOwner(userId)"))
         assertTrue(
-            "create must stay owner-only AND refuse privileged fields AND refuse a verified account",
-            block.contains(
-                "allow create: if isDocOwner(userId) && !createsPrivilegedUserFields() && !isVerifiedIdentity(userId);"
-            )
+            "create must refuse privileged fields",
+            block.contains("allow create: if") &&
+                Regex("allow create: if[^;]*createsPrivilegedUserFields\\(\\)").containsMatchIn(block)
+        )
+        assertTrue(
+            "create must refuse a verified account",
+            Regex("allow create: if[^;]*isVerifiedIdentity\\(userId\\)").containsMatchIn(block)
+        )
+        assertTrue(
+            "create must refuse while ONBOARDING is paused",
+            Regex("allow create: if[^;]*capabilityPaused\\('ONBOARDING'\\)").containsMatchIn(block)
         )
         assertTrue(
             "update must refuse privileged fields AND refuse an identity change once verified",

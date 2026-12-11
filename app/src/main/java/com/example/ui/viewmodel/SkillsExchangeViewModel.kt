@@ -1509,8 +1509,46 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /**
+     * Requirement 39: the completion evidence for a job, keyed by job id.
+     *
+     * Null while loading or when the call fails. Distinct from "no evidence": a screen must not tell a
+     * resident their worker filed nothing because the network was down.
+     */
+    val jobEvidence = MutableStateFlow<Map<String, FirebaseService.JobEvidence?>>(emptyMap())
+
+    /**
+     * Requirement 39: why the resident is releasing without complete photos.
+     *
+     * Their decision, not an operator's: it is their money and they may have seen the work themselves.
+     * The server records it on the job, so an exception is visible afterwards rather than silently allowed.
+     */
+    val evidenceOverrideReason = MutableStateFlow("")
+
+    fun setEvidenceOverrideReason(text: String) {
+        evidenceOverrideReason.value = text
+    }
+
+    fun loadJobEvidence(jobId: String) {
+        if (jobId.isBlank() || jobEvidence.value.containsKey(jobId)) return
+        viewModelScope.launch {
+            val evidence = firebaseService.getJobEvidence(jobId)
+            jobEvidence.value = jobEvidence.value + (jobId to evidence)
+        }
+    }
+
+    /** Re-read after a filing, so the two ticks appear without leaving the job screen. */
+    fun refreshJobEvidence(jobId: String) {
+        jobEvidence.value = jobEvidence.value - jobId
+        loadJobEvidence(jobId)
+    }
+
+    /**
      * R02-P2-01/P2-02: release through the `releaseEscrowToWorker` callable and only then record
      * the local status. Single-flight: a second tap while a release is running is ignored.
+     *
+     * Requirement 39: the server refuses a release without a before/after pair unless a reason is given.
+     * The refusal is shown as it comes back rather than pre-empted here -- the server's predicate is the
+     * only one that counts, and a second copy on the phone would drift.
      */
     fun releaseEscrow(jobId: String) {
         if (escrowReleaseState.value is EscrowReleaseState.Releasing) return
@@ -1528,11 +1566,18 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 escrowReleaseState.value = EscrowReleaseState.Failed("No worker is assigned to this job.")
                 return@launch
             }
-            val (released, message) = firebaseService.releaseEscrowToWorker(jobId, workerId)
+            val (released, message) = firebaseService.releaseEscrowToWorker(
+                jobId,
+                workerId,
+                evidenceOverrideReason = evidenceOverrideReason.value
+            )
             if (released) {
                 repository.applyServerConfirmedEscrowRelease(jobId, message)
                 selectedJob.value = repository.jobs.first().find { it.id == jobId }
                 escrowReleaseState.value = EscrowReleaseState.Released(message)
+                // The override, if one was used, has now been recorded server-side; clearing it stops it
+                // being silently reused on the next job.
+                evidenceOverrideReason.value = ""
             } else {
                 escrowReleaseState.value = EscrowReleaseState.Failed(message)
             }
@@ -1553,6 +1598,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** SEC-008: proof-photo upload state and the call that drives it. */
     val proofPhotos = ProofPhotoUploads(repository, viewModelScope) { jobId ->
         selectedJob.value = repository.jobs.first().find { it.id == jobId }
+        // Requirement 39: the evidence is now recorded server-side, so re-read it. Without this the
+        // resident's screen would keep saying a photo is missing until they closed and reopened the job.
+        refreshJobEvidence(jobId)
     }
 
     fun requestEmergencyAddon(jobId: String, amount: Double, reason: String) {
@@ -2437,6 +2485,511 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 }
             } finally {
                 _safetyAppeal.value = _safetyAppeal.value.copy(isSending = false)
+            }
+        }
+    }
+
+    // ============ Requirement 48: the operator's safety-appeal queue ============
+
+    /**
+     * The queue, the decision being composed, and the result.
+     *
+     * `actionable` is not recomputed here: the server sends it with a sentence explaining any block, and
+     * this state stores it verbatim. A second copy of the conflict-of-interest rule on the client would
+     * eventually disagree with the server's, and the disagreement would show as a button that fails.
+     */
+    data class SafetyAppealQueueState(
+        val rows: List<FirebaseService.AppealQueueRow> = emptyList(),
+        val isLoading: Boolean = false,
+        val errorMessage: String? = null,
+        val selected: FirebaseService.AppealQueueRow? = null,
+        val rationale: String = "",
+        val outcome: String = "OVERTURNED",
+        val isDeciding: Boolean = false,
+        val decisionMessage: String? = null
+    )
+
+    private val _safetyAppealQueue = MutableStateFlow(SafetyAppealQueueState())
+    val safetyAppealQueue: StateFlow<SafetyAppealQueueState> = _safetyAppealQueue.asStateFlow()
+
+    fun loadSafetyAppealQueue() {
+        if (_safetyAppealQueue.value.isLoading) return
+        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                firebaseService.getSafetyAppealQueue().fold(
+                    onSuccess = { rows ->
+                        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(
+                            rows = rows, isLoading = false, errorMessage = null
+                        )
+                    },
+                    onFailure = { error ->
+                        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(
+                            isLoading = false,
+                            errorMessage = error.message ?: "Could not load appeals."
+                        )
+                    }
+                )
+            } finally {
+                _safetyAppealQueue.value = _safetyAppealQueue.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun selectAppealForDecision(row: FirebaseService.AppealQueueRow?) {
+        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(
+            selected = row, rationale = "", decisionMessage = null
+        )
+    }
+
+    fun setAppealOutcome(outcome: String) {
+        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(outcome = outcome)
+    }
+
+    fun setAppealRationale(text: String) {
+        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(rationale = text)
+    }
+
+    /**
+     * Decide the selected appeal.
+     *
+     * The rationale is required and long, because the person receives it: an outcome with no reason is not
+     * reviewable by the person whose income it controls. The server enforces the same minimum, so this is a
+     * courtesy to the operator rather than the control.
+     */
+    fun decideSelectedAppeal() {
+        val state = _safetyAppealQueue.value
+        val row = state.selected ?: return
+        if (state.isDeciding) return
+        if (state.rationale.trim().length < 20) {
+            _safetyAppealQueue.value = state.copy(
+                errorMessage = "Give a reason of at least a sentence. The person receives it."
+            )
+            return
+        }
+        _safetyAppealQueue.value = state.copy(isDeciding = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                firebaseService.decideSafetyAppeal(
+                    appealRef = row.appealRef,
+                    outcome = state.outcome,
+                    rationale = state.rationale.trim()
+                ).fold(
+                    onSuccess = { message ->
+                        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(
+                            isDeciding = false,
+                            selected = null,
+                            rationale = "",
+                            decisionMessage = message
+                        )
+                        loadSafetyAppealQueue()
+                    },
+                    onFailure = { error ->
+                        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(
+                            isDeciding = false,
+                            errorMessage = error.message ?: "The decision was not recorded."
+                        )
+                    }
+                )
+            } finally {
+                _safetyAppealQueue.value = _safetyAppealQueue.value.copy(isDeciding = false)
+            }
+        }
+    }
+
+    /**
+     * Requirement 50: the operator's queue of personal-data access requests.
+     *
+     * One state, one screen. There is no client-side "can I verify this" rule here on purpose: the row
+     * carries the server's `actionable` and its sentence, and the screen renders them.
+     */
+    data class DataAccessQueueState(
+        val rows: List<FirebaseService.AccessQueueRow> = emptyList(),
+        val isLoading: Boolean = false,
+        val errorMessage: String? = null,
+        /** The row whose decision panel is open. Null means the list is showing. */
+        val selected: FirebaseService.AccessQueueRow? = null
+    )
+
+    private val _dataAccessQueue = MutableStateFlow(DataAccessQueueState())
+    val dataAccessQueue: StateFlow<DataAccessQueueState> = _dataAccessQueue.asStateFlow()
+
+    fun loadDataAccessQueue() {
+        if (_dataAccessQueue.value.isLoading) return
+        _dataAccessQueue.value = _dataAccessQueue.value.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                firebaseService.getDataAccessQueue().fold(
+                    onSuccess = { rows ->
+                        _dataAccessQueue.value = _dataAccessQueue.value.copy(
+                            rows = rows, isLoading = false, errorMessage = null
+                        )
+                    },
+                    onFailure = { error ->
+                        _dataAccessQueue.value = _dataAccessQueue.value.copy(
+                            isLoading = false,
+                            errorMessage = error.message ?: "Could not load requests."
+                        )
+                    }
+                )
+            } finally {
+                _dataAccessQueue.value = _dataAccessQueue.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun selectAccessRequest(row: FirebaseService.AccessQueueRow?) {
+        _dataAccessQueue.value = _dataAccessQueue.value.copy(selected = row)
+    }
+
+    /**
+     * Verify the selected request, naming the method identity was checked by.
+     *
+     * The method is required rather than defaulted, because "verified" with no account of HOW is the
+     * difference between a control and a ritual: a copy of everything held about a person is authorised by
+     * this one press, and a reviewer must be able to see what the officer actually checked.
+     */
+    fun verifySelectedAccessRequest(method: String) {
+        val state = _dataAccessQueue.value
+        val row = state.selected ?: return
+        if (state.isLoading) return
+        _dataAccessQueue.value = state.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                val (ok, message) = firebaseService.decideDataAccessRequest(
+                    requestId = row.requestId,
+                    action = "VERIFY",
+                    method = method
+                )
+                if (ok) {
+                    _dataAccessQueue.value = _dataAccessQueue.value.copy(
+                        isLoading = false, selected = null, errorMessage = null
+                    )
+                    loadDataAccessQueue()
+                } else {
+                    _dataAccessQueue.value = _dataAccessQueue.value.copy(
+                        isLoading = false,
+                        errorMessage = message.ifBlank { "The decision was not recorded." }
+                    )
+                }
+            } finally {
+                _dataAccessQueue.value = _dataAccessQueue.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    // ================== Item C: maintenance mode ==================
+
+    /**
+     * What is paused, and the operator's draft for pausing something else.
+     *
+     * One state, because an operator does both in one place: they see what is off and they switch things
+     * off from the same screen. `canManage` comes from the server -- the phone must not decide whether
+     * this account may take the platform down.
+     */
+    data class MaintenanceState(
+        val pauses: List<FirebaseService.MaintenancePause> = emptyList(),
+        val isLoading: Boolean = false,
+        val canManage: Boolean = false,
+        val capability: String = "PAYMENTS",
+        val reason: String = "",
+        /** Hours from now, converted to an absolute instant at the moment the switch is thrown. */
+        val endsInHours: Int = 3,
+        val message: String? = null
+    )
+
+    private val _maintenance = MutableStateFlow(MaintenanceState())
+    val maintenance: StateFlow<MaintenanceState> = _maintenance.asStateFlow()
+
+    fun loadMaintenanceStatus() {
+        if (_maintenance.value.isLoading) return
+        _maintenance.value = _maintenance.value.copy(isLoading = true)
+        viewModelScope.launch {
+            try {
+                firebaseService.getMaintenanceStatus().fold(
+                    onSuccess = { view ->
+                        _maintenance.value = _maintenance.value.copy(
+                            pauses = view.pauses,
+                            isLoading = false,
+                            // The server's answer, not an inference from the payload's shape.
+                            canManage = view.canManage
+                        )
+                    },
+                    onFailure = {
+                        _maintenance.value = _maintenance.value.copy(isLoading = false)
+                    }
+                )
+            } finally {
+                _maintenance.value = _maintenance.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun setMaintenanceCapability(value: String) {
+        _maintenance.value = _maintenance.value.copy(capability = value)
+    }
+
+    fun setMaintenanceReason(value: String) {
+        _maintenance.value = _maintenance.value.copy(reason = value, message = null)
+    }
+
+    fun setMaintenanceEndsInHours(value: Int) {
+        _maintenance.value = _maintenance.value.copy(endsInHours = value.coerceIn(1, 168))
+    }
+
+    /**
+     * Throw the switch.
+     *
+     * The expected end is computed from the hour count AT THE MOMENT OF PRESSING, not when the screen was
+     * opened: a form left open overnight would otherwise declare a window that was already over.
+     */
+    fun enterMaintenanceMode() {
+        val state = _maintenance.value
+        if (state.isLoading) return
+        _maintenance.value = state.copy(isLoading = true, message = null)
+        viewModelScope.launch {
+            try {
+                val expectedEndAt = System.currentTimeMillis() + state.endsInHours * 3_600_000L
+                val (ok, message) = firebaseService.enterMaintenanceMode(
+                    capability = state.capability,
+                    reason = state.reason,
+                    expectedEndAt = expectedEndAt
+                )
+                _maintenance.value = _maintenance.value.copy(
+                    isLoading = false,
+                    // The reason is kept on failure so the operator does not lose what they wrote; the
+                    // server's sentence names what to fix.
+                    message = message,
+                    reason = if (ok) "" else _maintenance.value.reason
+                )
+                loadMaintenanceStatus()
+            } finally {
+                _maintenance.value = _maintenance.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun exitMaintenanceMode(windowId: String) {
+        if (windowId.isBlank()) return
+        viewModelScope.launch {
+            val (ok, message) = firebaseService.exitMaintenanceMode(windowId)
+            _maintenance.value = _maintenance.value.copy(message = message)
+            if (ok) loadMaintenanceStatus()
+        }
+    }
+
+    // ================== Requirement 49: announcements ==================
+
+    /**
+     * What this account is being told, and whether it has said it read it.
+     *
+     * `isOpen` is separate from `items` on purpose: the banner is dismissible, but dismissal is not
+     * acknowledgement. A CRITICAL notice collapses to a one-line badge rather than vanishing, because the
+     * one announcement that matters must not be dismissible into invisibility.
+     */
+    data class AnnouncementsState(
+        val items: List<FirebaseService.AnnouncementItem> = emptyList(),
+        val isLoading: Boolean = false,
+        val isOpen: Boolean = false,
+        val errorMessage: String? = null
+    )
+
+    private val _announcements = MutableStateFlow(AnnouncementsState())
+    val announcements: StateFlow<AnnouncementsState> = _announcements.asStateFlow()
+
+    fun loadAnnouncements() {
+        if (_announcements.value.isLoading) return
+        _announcements.value = _announcements.value.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                firebaseService.getAnnouncements().fold(
+                    onSuccess = { items ->
+                        _announcements.value = _announcements.value.copy(
+                            items = items, isLoading = false, errorMessage = null
+                        )
+                    },
+                    onFailure = { error ->
+                        _announcements.value = _announcements.value.copy(
+                            isLoading = false,
+                            errorMessage = error.message
+                        )
+                    }
+                )
+            } finally {
+                _announcements.value = _announcements.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun openAnnouncements() {
+        _announcements.value = _announcements.value.copy(isOpen = true)
+    }
+
+    /**
+     * Collapse the banner. NOT an acknowledgement, and it does not remove a CRITICAL notice from the badge:
+     * a person who closes the list without reading a safety notice has not read it, and a product that
+     * cannot tell the difference has no way to know the notice failed to land.
+     */
+    fun closeAnnouncements() {
+        _announcements.value = _announcements.value.copy(isOpen = false)
+    }
+
+    /**
+     * Record that one was read, and drop it from the banner only if the server accepted the receipt.
+     *
+     * Optimistically removing it would show a person a clean list while the platform's only evidence that
+     * the notice reached anyone stayed at zero.
+     */
+    fun acknowledgeAnnouncement(announcementId: String) {
+        viewModelScope.launch {
+            val accepted = firebaseService.acknowledgeAnnouncement(announcementId)
+            if (!accepted) {
+                _announcements.value = _announcements.value.copy(
+                    errorMessage = "We could not record that you saw this. Check your connection."
+                )
+                return@launch
+            }
+            _announcements.value = _announcements.value.copy(
+                items = _announcements.value.items.map {
+                    if (it.announcementId == announcementId) it.copy(acknowledged = true) else it
+                },
+                errorMessage = null
+            )
+        }
+    }
+
+    /**
+     * The operator's side: drafting, publishing and withdrawing.
+     *
+     * A separate state from the reader's, because the two are used by different people for different
+     * things and sharing one would let an operator's half-finished draft appear in a customer's list.
+     */
+    data class AnnouncementComposerState(
+        val title: String = "",
+        val body: String = "",
+        val priority: String = "IMPORTANT",
+        val audience: String = "EVERYONE",
+        val district: String = "",
+        /** Whole days from now. Converted to an absolute instant at publish, so a long-open form cannot post
+         *  a window that has already half elapsed. */
+        val startInDays: Int = 0,
+        val runForDays: Int = 7,
+        val isPublishing: Boolean = false,
+        val message: String? = null,
+        val history: List<FirebaseService.AnnouncementHistoryRow> = emptyList(),
+        val isLoadingHistory: Boolean = false
+    )
+
+    private val _announcementComposer = MutableStateFlow(AnnouncementComposerState())
+    val announcementComposer: StateFlow<AnnouncementComposerState> =
+        _announcementComposer.asStateFlow()
+
+    fun setAnnouncementTitle(value: String) {
+        _announcementComposer.value = _announcementComposer.value.copy(title = value, message = null)
+    }
+
+    fun setAnnouncementBody(value: String) {
+        _announcementComposer.value = _announcementComposer.value.copy(body = value, message = null)
+    }
+
+    fun setAnnouncementPriority(value: String) {
+        _announcementComposer.value = _announcementComposer.value.copy(priority = value)
+    }
+
+    fun setAnnouncementAudience(value: String) {
+        _announcementComposer.value = _announcementComposer.value.copy(
+            audience = value,
+            // Clearing the district when it stops being meaningful, so a district cannot ride along on an
+            // EVERYONE announcement. The server refuses that combination; this stops the form making it.
+            district = if (value == "DISTRICT") _announcementComposer.value.district else ""
+        )
+    }
+
+    fun setAnnouncementDistrict(value: String) {
+        _announcementComposer.value = _announcementComposer.value.copy(district = value)
+    }
+
+    fun setAnnouncementStartInDays(value: Int) {
+        _announcementComposer.value = _announcementComposer.value.copy(
+            startInDays = value.coerceAtLeast(0)
+        )
+    }
+
+    fun setAnnouncementRunForDays(value: Int) {
+        _announcementComposer.value = _announcementComposer.value.copy(runForDays = value.coerceAtLeast(1))
+    }
+
+    fun loadAnnouncementHistory() {
+        if (_announcementComposer.value.isLoadingHistory) return
+        _announcementComposer.value = _announcementComposer.value.copy(isLoadingHistory = true)
+        viewModelScope.launch {
+            try {
+                firebaseService.listAnnouncementHistory().fold(
+                    onSuccess = { rows ->
+                        _announcementComposer.value = _announcementComposer.value.copy(
+                            history = rows, isLoadingHistory = false
+                        )
+                    },
+                    onFailure = {
+                        _announcementComposer.value = _announcementComposer.value.copy(isLoadingHistory = false)
+                    }
+                )
+            } finally {
+                _announcementComposer.value = _announcementComposer.value.copy(isLoadingHistory = false)
+            }
+        }
+    }
+
+    /**
+     * Publish what has been drafted.
+     *
+     * The window is computed from the day counts AT THE MOMENT OF PUBLISHING rather than stored when the
+     * form was opened. A form left open overnight would otherwise publish a notice that was already
+     * half over -- which is how an announcement about today's closure arrives after the closure.
+     */
+    fun publishAnnouncement() {
+        val state = _announcementComposer.value
+        if (state.isPublishing) return
+        _announcementComposer.value = state.copy(isPublishing = true, message = null)
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val day = 86_400_000L
+            try {
+                val (ok, message) = firebaseService.publishAnnouncement(
+                    title = state.title.trim(),
+                    body = state.body.trim(),
+                    priority = state.priority,
+                    audience = state.audience,
+                    startsAt = now + state.startInDays * day,
+                    endsAt = now + state.startInDays * day + state.runForDays * day,
+                    district = if (state.audience == "DISTRICT") state.district.trim() else ""
+                )
+                _announcementComposer.value = _announcementComposer.value.copy(
+                    isPublishing = false,
+                    message = message,
+                    // The draft is cleared only on success, so a rejected publication does not lose what the
+                    // operator wrote -- the server's message names what to fix.
+                    title = if (ok) "" else _announcementComposer.value.title,
+                    body = if (ok) "" else _announcementComposer.value.body
+                )
+                if (ok) {
+                    loadAnnouncementHistory()
+                    loadAnnouncements()
+                }
+            } finally {
+                _announcementComposer.value = _announcementComposer.value.copy(isPublishing = false)
+            }
+        }
+    }
+
+    /** Withdraw one, with a reason the history keeps. */
+    fun withdrawAnnouncement(announcementId: String, reason: String) {
+        viewModelScope.launch {
+            val (ok, message) = firebaseService.withdrawAnnouncement(announcementId, reason.trim())
+            _announcementComposer.value = _announcementComposer.value.copy(message = message)
+            if (ok) {
+                loadAnnouncementHistory()
+                loadAnnouncements()
             }
         }
     }
@@ -4463,6 +5016,25 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             val stats = repository.fetchWorkerStats(userId)
             workerStats.value = workerStats.value + (userId to stats)
+        }
+    }
+
+    /**
+     * Requirement 40: the fuller record, for the detail sheet.
+     *
+     * A separate map from `workerStats` because the two are loaded at different moments for different
+     * reasons: the rating is needed for every card in a scrolling list, while completions and
+     * cancellations are only worth a server round-trip once somebody opens a worker's profile. Keeping
+     * them apart means opening a profile cannot slow down the feed.
+     */
+    val workerPerformance =
+        MutableStateFlow<Map<String, FirebaseService.WorkerPerformance?>>(emptyMap())
+
+    fun loadWorkerPerformance(userId: String) {
+        if (userId.isBlank() || workerPerformance.value.containsKey(userId)) return
+        viewModelScope.launch {
+            val performance = firebaseService.getWorkerPerformance(userId)
+            workerPerformance.value = workerPerformance.value + (userId to performance)
         }
     }
 

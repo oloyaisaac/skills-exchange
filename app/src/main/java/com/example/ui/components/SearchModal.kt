@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import com.example.data.db.ServiceProviderEntity
 import com.example.data.remote.MapsGroundingResult
 import com.example.ui.theme.*
@@ -65,7 +66,7 @@ fun SearchModal(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "SEARCH & MAPS AI GROUNDING",
+                    text = stringResource(R.string.search_search_maps_ai_grounding),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 1.sp,
@@ -94,7 +95,7 @@ fun SearchModal(
                 ) {
                     Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            text = "👥 Skill Providers",
+                            text = stringResource(R.string.search_skill_providers),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (selectedTab == 0) SignalBlue else Slate600
@@ -118,7 +119,7 @@ fun SearchModal(
                 ) {
                     Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(text = "📍 Google Maps AI", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (selectedTab == 1) SignalBlue else Slate600)
+                            Text(text = stringResource(R.string.search_google_maps_ai), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (selectedTab == 1) SignalBlue else Slate600)
                         }
                     }
                 }
@@ -162,7 +163,7 @@ fun SearchModal(
             if (selectedTab == 0) {
                 if (searchResults.isEmpty()) {
                     Text(
-                        text = "No verified service providers match your search criteria.\nTry adjusting your filters or browsing all providers.",
+                        text = stringResource(R.string.search_no_verified_service_providers_match_your),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Normal,
                         color = Slate500,
@@ -170,7 +171,7 @@ fun SearchModal(
                     )
                 } else {
                     Text(
-                        text = "${searchResults.size} Matching Verified Service Providers",
+                        text = stringResource(R.string.search_searchresults_size_matching_verified_service_pro),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = Slate500,
@@ -201,12 +202,12 @@ fun SearchModal(
                             ) {
                                 Column {
                                     Text(text = provider.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Slate900)
-                                    Text(text = "${provider.tagline} • ${provider.neighborhood}", fontSize = 11.sp, color = Slate600)
+                                    Text(text = stringResource(R.string.search_provider_tagline_provider_neighborhood), fontSize = 11.sp, color = Slate600)
                                 }
                                 // R04: `toInt()` truncated (1,299.9 -> "1,299") and dropped the
                                 // currency symbol every other provider surface shows. Same formatter
                                 // as ProviderCard/ProviderDetailSheet, so one rate reads one way.
-                                Text(text = "${CurrencyRegion.format(provider.hourlyRate)}/hr", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = IndustrialEmeraldDark)
+                                Text(text = stringResource(R.string.search_currencyregion_format_provider_hourlyrate_hr), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = IndustrialEmeraldDark)
                             }
                         }
                     }
@@ -221,7 +222,7 @@ fun SearchModal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "📍 REAL PLACES NEAR YOU (GOOGLE MAPS)",
+                        text = stringResource(R.string.search_real_places_near_you_google_maps),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = SignalBlue
@@ -260,7 +261,7 @@ if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
                             ) {
                                 Text(
-                                    text = "No places found on Google Maps. Try adjusting your search terms or check the spelling.",
+                                    text = stringResource(R.string.search_no_places_found_on_google_maps),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Normal,
                                     color = Slate600,
@@ -323,7 +324,7 @@ if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(text = place.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
-                                            Text(text = "Google Maps", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
+                                            Text(text = stringResource(R.string.search_google_maps), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
                                         }
                                         if (place.address.isNotEmpty()) {
                                             Spacer(modifier = Modifier.height(2.dp))
@@ -336,7 +337,7 @@ if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
                                         if (openable != null) {
                                             Spacer(modifier = Modifier.height(6.dp))
                                             Text(
-                                                text = "Open in Google Maps",
+                                                text = stringResource(R.string.search_open_in_google_maps),
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = SignalBlue,
@@ -365,7 +366,7 @@ if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
                             colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
                             shape = RoundedCornerShape(6.dp)
                         ) {
-                            Text("📍 Find Nearby Material Suppliers on Google Maps", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.search_find_nearby_material_suppliers_on_google), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

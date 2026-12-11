@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import com.example.data.db.JobPostEntity
 import com.example.data.db.JobStatus
 import com.example.ui.theme.*
@@ -79,7 +80,7 @@ fun JobPipelineKanban(
                     modifier = Modifier.padding(end = 28.dp)
                 )
                 Text(
-                    text = "Dismiss",
+                    text = stringResource(R.string.kanban_dismiss),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
@@ -117,7 +118,7 @@ fun JobPipelineKanban(
                                 color = if (selectedTabStatus == status) SignalBlue else Slate100
                             ) {
                                 Text(
-                                    text = "$count",
+                                    text = stringResource(R.string.kanban_count),
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (selectedTabStatus == status) Color.White else Slate700,
@@ -157,7 +158,7 @@ fun JobPipelineKanban(
                         modifier = Modifier.size(36.dp)
                     )
                     Text(
-                        text = "No jobs in '$selectedTabStatus' pipeline stage",
+                        text = stringResource(R.string.kanban_no_jobs_in_selectedtabstatus_pipeline_stage),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Slate500,
@@ -252,7 +253,7 @@ fun JobPipelineCard(
                             border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF93C5FD))
                         ) {
                             Text(
-                                text = "🛠️ LABOR ONLY",
+                                text = stringResource(R.string.kanban_labor_only),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFF1D4ED8),
@@ -394,7 +395,7 @@ fun JobPipelineCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(text = "Labor (${job.laborHours} hrs)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(text = stringResource(R.string.kanban_labor_job_laborhours_hrs), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(text = CurrencyRegion.format(job.laborTotal), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     }
                     if (!isLaborOnly) {
@@ -402,7 +403,7 @@ fun JobPipelineCard(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(text = "Materials & Receipts (0% Markup)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(text = stringResource(R.string.kanban_materials_receipts_0_markup), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(text = CurrencyRegion.format(job.materialsSubtotal), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                         }
                     } else {
@@ -410,7 +411,7 @@ fun JobPipelineCard(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(text = "Materials (Customer Provides All)", fontSize = 11.sp, color = SignalBlueDark, fontWeight = FontWeight.Bold)
+                            Text(text = stringResource(R.string.kanban_materials_customer_provides_all), fontSize = 11.sp, color = SignalBlueDark, fontWeight = FontWeight.Bold)
                             Text(text = CurrencyRegion.format(0.0), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SignalBlueDark)
                         }
                     }
@@ -418,7 +419,7 @@ fun JobPipelineCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(text = "Trust & Safety Platform Fee (~10%)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(text = stringResource(R.string.kanban_trust_safety_platform_fee_10), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(text = CurrencyRegion.format(job.platformFee), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outline)
@@ -426,7 +427,7 @@ fun JobPipelineCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(text = "Total Escrow Amount", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text(text = stringResource(R.string.kanban_total_escrow_amount), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                         Text(text = CurrencyRegion.format(job.grandTotal), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = IndustrialEmeraldDark)
                     }
                 }
@@ -453,7 +454,7 @@ fun JobPipelineCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "Chat", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
+                    Text(text = stringResource(R.string.kanban_chat), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
                 }
 
                 Button(
@@ -469,7 +470,7 @@ fun JobPipelineCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "MoMo Escrow", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(text = stringResource(R.string.kanban_momo_escrow), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
 
                 // N4: offer only a move the secured boundary will actually authorise.
@@ -513,7 +514,7 @@ fun JobPipelineCard(
                             tint = SignalBlue
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "Compare Quotes", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
+                        Text(text = stringResource(R.string.kanban_compare_quotes_2), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
                     }
                 }
 
@@ -558,13 +559,13 @@ fun JobPipelineCard(
                     border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDC2626)),
                     contentPadding = PaddingValues(vertical = 6.dp)
                 ) {
-                    Text(text = "Cancel Job", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                    Text(text = stringResource(R.string.kanban_cancel_job), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
                 }
             }
             if (isCancelDialogOpen) {
                 AlertDialog(
                     onDismissRequest = { isCancelDialogOpen = false },
-                    title = { Text("Cancel this job?", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+                    title = { Text(stringResource(R.string.kanban_cancel_this_job), fontSize = 15.sp, fontWeight = FontWeight.Bold) },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
@@ -577,7 +578,7 @@ fun JobPipelineCard(
                             OutlinedTextField(
                                 value = cancelReason,
                                 onValueChange = { cancelReason = it },
-                                label = { Text("Reason (optional)", fontSize = 11.sp) },
+                                label = { Text(stringResource(R.string.kanban_reason_optional), fontSize = 11.sp) },
                                 modifier = Modifier.fillMaxWidth(),
                                 maxLines = 3
                             )
@@ -592,12 +593,12 @@ fun JobPipelineCard(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
                         ) {
-                            Text("Confirm cancel", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.kanban_confirm_cancel), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     },
                     dismissButton = {
                         TextButton(onClick = { isCancelDialogOpen = false }) {
-                            Text("Keep job", fontSize = 11.sp)
+                            Text(stringResource(R.string.kanban_keep_job), fontSize = 11.sp)
                         }
                     }
                 )
@@ -629,7 +630,7 @@ fun QuoteComparisonSheet(
                 .padding(bottom = 24.dp)
         ) {
             Text(
-                text = "COMPARE QUOTES",
+                text = stringResource(R.string.kanban_compare_quotes),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 1.sp,
@@ -653,7 +654,7 @@ fun QuoteComparisonSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "No quotes received yet",
+                        text = stringResource(R.string.kanban_no_quotes_received_yet),
                         fontSize = 13.sp,
                         color = Slate500
                     )
@@ -696,10 +697,10 @@ fun QuoteComparisonSheet(
                                     color = Slate900
                                 )
                                 when {
-                                    quote.status == "AMOUNT_REVIEW_REQUIRED" -> Text("NEEDS REVIEW", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate500)
-                                    isAccepted -> Text("ACCEPTED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4CAF50))
-                                    isRejected -> Text("DECLINED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE57373))
-                                    else -> Text("PENDING", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate500)
+                                    quote.status == "AMOUNT_REVIEW_REQUIRED" -> Text(stringResource(R.string.kanban_needs_review), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate500)
+                                    isAccepted -> Text(stringResource(R.string.kanban_accepted), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF4CAF50))
+                                    isRejected -> Text(stringResource(R.string.kanban_declined), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE57373))
+                                    else -> Text(stringResource(R.string.kanban_pending), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate500)
                                 }
                             }
 
@@ -722,7 +723,7 @@ fun QuoteComparisonSheet(
                                 enabled = job.status == JobStatus.ACCEPTED.value
                             ) {
                                 Text(
-                                    text = "Navigate",
+                                    text = stringResource(R.string.kanban_navigate),
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
@@ -732,15 +733,15 @@ fun QuoteComparisonSheet(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column {
-                                    Text("Rate", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.kanban_rate), fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
                                     Text(if (usableAmount) "UGX ${com.example.util.Money.legacyMajorUnitsText(displayedTerms.rate) ?: "—"}/hr" else "Needs review", fontSize = 12.sp, color = Slate800)
                                 }
                                 Column {
-                                    Text("Hours", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.kanban_hours), fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
                                     Text(if (usableAmount) "${displayedTerms.hours}hrs" else "Needs review", fontSize = 12.sp, color = Slate800)
                                 }
                                 Column {
-                                    Text("Total", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.kanban_total), fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
                                     val totalLabel = if (!usableAmount)
                                         "Amount needs review — request a new quote"
                                     else com.example.util.Money.formatUgx(displayedTerms.totalMinor)
@@ -767,7 +768,7 @@ fun QuoteComparisonSheet(
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
-                                        Text("Decline", fontSize = 11.sp)
+                                        Text(stringResource(R.string.kanban_decline), fontSize = 11.sp)
                                     }
                                     Button(
                                         onClick = { onAcceptQuote(displayedTerms) },
@@ -776,7 +777,7 @@ fun QuoteComparisonSheet(
                                         shape = RoundedCornerShape(6.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50))
                                     ) {
-                                        Text("Accept", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Text(stringResource(R.string.kanban_accept), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }

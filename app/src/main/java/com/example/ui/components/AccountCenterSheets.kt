@@ -73,7 +73,7 @@ private fun SheetFooterButton(onDismiss: () -> Unit) {
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Slate900)
     ) {
-        Text("Close", fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.accountcente_close), fontWeight = FontWeight.Bold)
     }
 }
 
@@ -236,8 +236,7 @@ fun TrustSafetySheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(Icons.Default.WarningAmber, contentDescription = null, tint = RedDanger)
-                            Text(
-                                "EMERGENCY FLAG ACTIVE",
+                            Text(stringResource(R.string.accountcente_emergency_flag_active),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = RedDanger
@@ -245,7 +244,7 @@ fun TrustSafetySheet(
                         }
                         sosJobs.forEach { job ->
                             Text(
-                                text = "• ${job.title} — open this contract's escrow sheet to manage or stand down.",
+                                text = stringResource(R.string.accountcente_job_title_open_this_contract_s),
                                 fontSize = 11.sp,
                                 color = Slate700,
                                 lineHeight = 15.sp
@@ -643,7 +642,7 @@ fun ProfileSettingsSheet(
                                 colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text("Upload", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.accountcente_upload), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = { viewModel.clearPendingProfilePhoto() },
@@ -651,7 +650,7 @@ fun ProfileSettingsSheet(
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text("Cancel", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.accountcente_cancel), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -665,7 +664,7 @@ fun ProfileSettingsSheet(
                                 modifier = Modifier.size(14.dp),
                                 strokeWidth = 2.dp
                             )
-                            Text("Uploading photo…", fontSize = 11.sp, color = Slate600)
+                            Text(stringResource(R.string.accountcente_uploading_photo), fontSize = 11.sp, color = Slate600)
                         }
                     }
                 }
@@ -693,7 +692,7 @@ fun ProfileSettingsSheet(
                     backupName = it
                     viewModel.clearProfileSettingsMessages()
                 },
-                label = { Text("Backup contact name") },
+                label = { Text(stringResource(R.string.accountcente_backup_contact_name)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -706,7 +705,7 @@ fun ProfileSettingsSheet(
                         viewModel.clearProfileSettingsMessages()
                     }
                 },
-                label = { Text("Backup contact phone number") },
+                label = { Text(stringResource(R.string.accountcente_backup_contact_phone_number)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 isError = backupError != null,
                 supportingText = {
@@ -725,7 +724,7 @@ fun ProfileSettingsSheet(
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Slate900)
             ) {
-                Text("Save backup contact", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.accountcente_save_backup_contact), fontWeight = FontWeight.Bold)
             }
 
             // --- H5 (SKILL-003 wiring): Trade skills ---
@@ -746,7 +745,7 @@ fun ProfileSettingsSheet(
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text("Choose trade skills", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.accountcente_choose_trade_skills), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
             skillsError?.let {
                 Text(it, fontSize = 11.5.sp, color = RedDanger)

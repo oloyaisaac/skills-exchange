@@ -271,6 +271,23 @@ fun MainScreen(
     var isAdminQueueOpen by remember { mutableStateOf(false) }
     // R10-P2-02: safety-desk (report triage) entry.
     var isSafetyDeskOpen by remember { mutableStateOf(false) }
+    // Requirement 48: the operator's appeal queue. This is the screen that makes `decideSafetyAppeal`
+    // reachable at all -- without it the decision existed and no human could find the appeals to make it on.
+    var isAppealQueueOpen by remember { mutableStateOf(false) }
+    val appealQueue by viewModel.safetyAppealQueue.collectAsStateWithLifecycle()
+    // Requirement 50: the operator's personal-data access queue. The other half of the same defect the
+    // appeal queue had -- `decideDataAccessRequest` takes a requestId and nothing produced one, so a
+    // statutory deadline was being tracked in someone's memory.
+    var isAccessQueueOpen by remember { mutableStateOf(false) }
+    val accessQueue by viewModel.dataAccessQueue.collectAsStateWithLifecycle()
+    // Requirement 49: announcements. The banner is the reader's half; the composer is the publisher's.
+    var isAnnouncementsOpen by remember { mutableStateOf(false) }
+    var isAnnouncementComposerOpen by remember { mutableStateOf(false) }
+    val announcements by viewModel.announcements.collectAsStateWithLifecycle()
+    val announcementComposer by viewModel.announcementComposer.collectAsStateWithLifecycle()
+    // Item C: the maintenance switch. A control an operator cannot reach is not a control.
+    var isMaintenanceOpen by remember { mutableStateOf(false) }
+    val maintenance by viewModel.maintenance.collectAsStateWithLifecycle()
     // REM-040: the admin SOS desk. Before this, the ViewModel's acknowledge/resolve functions had
     // zero call sites and no composable referenced an incident at all — the server could page an
     // operator who then had no screen on which to act.
@@ -364,6 +381,71 @@ fun MainScreen(
         onStatementChange = { viewModel.setSafetyAppealStatement(it) },
         onSubmit = { viewModel.submitSafetyAppeal() },
         onDismiss = { viewModel.closeSafetyAppeal() }
+    )
+
+    SafetyAppealQueueSheet(
+        isOpen = isAppealQueueOpen,
+        state = appealQueue,
+        onRefresh = { viewModel.loadSafetyAppealQueue() },
+        onSelect = { viewModel.selectAppealForDecision(it) },
+        onOutcomeChange = { viewModel.setAppealOutcome(it) },
+        onRationaleChange = { viewModel.setAppealRationale(it) },
+        onDecide = { viewModel.decideSelectedAppeal() },
+        onDismiss = {
+            viewModel.selectAppealForDecision(null)
+            isAppealQueueOpen = false
+        }
+    )
+
+    MaintenanceModeSheet(
+        isOpen = isMaintenanceOpen,
+        state = maintenance,
+        onCapabilityChange = { viewModel.setMaintenanceCapability(it) },
+        onReasonChange = { viewModel.setMaintenanceReason(it) },
+        onEndsInHoursChange = { viewModel.setMaintenanceEndsInHours(it) },
+        onEnter = { viewModel.enterMaintenanceMode() },
+        onExit = { viewModel.exitMaintenanceMode(it) },
+        onRefresh = { viewModel.loadMaintenanceStatus() },
+        onDismiss = { isMaintenanceOpen = false }
+    )
+
+    AnnouncementsSheet(
+        isOpen = isAnnouncementsOpen,
+        state = announcements,
+        onAcknowledge = { viewModel.acknowledgeAnnouncement(it) },
+        onRefresh = { viewModel.loadAnnouncements() },
+        onDismiss = {
+            viewModel.closeAnnouncements()
+            isAnnouncementsOpen = false
+        }
+    )
+
+    AnnouncementComposerSheet(
+        isOpen = isAnnouncementComposerOpen,
+        state = announcementComposer,
+        onTitleChange = { viewModel.setAnnouncementTitle(it) },
+        onBodyChange = { viewModel.setAnnouncementBody(it) },
+        onPriorityChange = { viewModel.setAnnouncementPriority(it) },
+        onAudienceChange = { viewModel.setAnnouncementAudience(it) },
+        onDistrictChange = { viewModel.setAnnouncementDistrict(it) },
+        onStartDaysChange = { viewModel.setAnnouncementStartInDays(it) },
+        onRunDaysChange = { viewModel.setAnnouncementRunForDays(it) },
+        onPublish = { viewModel.publishAnnouncement() },
+        onRefreshHistory = { viewModel.loadAnnouncementHistory() },
+        onWithdraw = { id, reason -> viewModel.withdrawAnnouncement(id, reason) },
+        onDismiss = { isAnnouncementComposerOpen = false }
+    )
+
+    DataAccessQueueSheet(
+        isOpen = isAccessQueueOpen,
+        state = accessQueue,
+        onRefresh = { viewModel.loadDataAccessQueue() },
+        onSelect = { viewModel.selectAccessRequest(it) },
+        onVerify = { viewModel.verifySelectedAccessRequest(it) },
+        onDismiss = {
+            viewModel.selectAccessRequest(null)
+            isAccessQueueOpen = false
+        }
     )
 
     // AUDIT-A-ARBITRATE: admin dispute arbitration console.
@@ -773,6 +855,12 @@ fun MainScreen(
         val districtJobStats = remember(selectedProvider, jobs) {
             selectedProvider?.let { viewModel.getDistrictJobStatsForProvider(it.id) } ?: emptyMap()
         }
+        // Requirement 40: the fuller record, fetched only when a profile is actually opened. A separate
+        // map from `workerStats` so opening a profile cannot slow down the scrolling feed.
+        val workerPerformance by viewModel.workerPerformance.collectAsStateWithLifecycle()
+        LaunchedEffect(selectedProvider?.id) {
+            selectedProvider?.let { viewModel.loadWorkerPerformance(it.id) }
+        }
         ProviderDetailSheet(
             provider = selectedProvider!!,
             endorsements = endorsements,
@@ -788,6 +876,7 @@ fun MainScreen(
             reviewReportIsError = reviewReportState is com.example.ui.viewmodel.ReviewReportUiState.Failed,
             onDismissReviewReport = { viewModel.resetReviewReportState() },
             districtJobStats = districtJobStats,
+            performance = workerPerformance[selectedProvider!!.id],
             onEndorseSkill = { skill -> viewModel.endorseSkill(selectedProvider!!.id, skill) },
             onRequestJob = { prov ->
                 viewModel.setQuickRequestOpen(true)
@@ -866,6 +955,12 @@ fun MainScreen(
         LaunchedEffect(isEscrowSheetOpen) {
             if (isEscrowSheetOpen) viewModel.resetEscrowReleaseState()
         }
+        // Requirement 39: the completion evidence for THIS job, fetched when the sheet opens. Separate
+        // from `escrowReleaseState` because it answers a different question -- not "did the release
+        // succeed" but "is there anything evidencing that the work was done".
+        val jobEvidence by viewModel.jobEvidence.collectAsStateWithLifecycle()
+        val evidenceOverrideReason by viewModel.evidenceOverrideReason.collectAsStateWithLifecycle()
+        LaunchedEffect(liveJob.id) { viewModel.loadJobEvidence(liveJob.id) }
         EscrowAndProofSheet(
             job = liveJob,
             // AUDIT-R39: the evidence and progress states belong to the assigned worker. The sheet
@@ -902,6 +997,11 @@ fun MainScreen(
             },
             mobileMoneyPaymentState = momoPaymentState,
             onReleaseFunds = { viewModel.releaseEscrow(liveJob.id) },
+            // Requirement 39: what evidence exists, and whether the server will allow a release. Loaded
+            // when the job screen opens; refreshed after a filing so the two ticks appear in place.
+            evidence = jobEvidence[liveJob.id],
+            evidenceOverrideReason = evidenceOverrideReason,
+            onEvidenceOverrideReasonChange = { viewModel.setEvidenceOverrideReason(it) },
             isReleasingFunds = escrowReleaseState is SkillsExchangeViewModel.EscrowReleaseState.Releasing,
             releaseError = (escrowReleaseState as? SkillsExchangeViewModel.EscrowReleaseState.Failed)?.message,
             releaseMessage = (escrowReleaseState as? SkillsExchangeViewModel.EscrowReleaseState.Released)?.message,
@@ -1160,6 +1260,30 @@ fun MainScreen(
             isInviteFriendsOpen = true
         },
         onOpenSafetyAppeal = { viewModel.openSafetyAppeal("") },
+        onOpenAppealQueue = {
+            viewModel.loadSafetyAppealQueue()
+            isAppealQueueOpen = true
+        },
+        onOpenDataAccessQueue = {
+            viewModel.loadDataAccessQueue()
+            isAccessQueueOpen = true
+        },
+        onOpenAnnouncements = {
+            viewModel.loadAnnouncements()
+            viewModel.openAnnouncements()
+            isAnnouncementsOpen = true
+        },
+        // Derived from the collected state, not stored: the badge is a view of the list, and a separate
+        // counter would be a second thing that can disagree with what the sheet shows.
+        unreadAnnouncements = announcements.items.count { !it.acknowledged },
+        onOpenMaintenanceMode = {
+            viewModel.loadMaintenanceStatus()
+            isMaintenanceOpen = true
+        },
+        onOpenAnnouncementComposer = {
+            viewModel.loadAnnouncementHistory()
+            isAnnouncementComposerOpen = true
+        },
         onOpenSavedWorkers = {
             viewModel.loadSavedWorkers()
             isSavedWorkersOpen = true
@@ -1456,7 +1580,7 @@ fun MainScreen(
     if (googleLinkMessage != null) {
         AlertDialog(
             onDismissRequest = { googleLinkMessage = null },
-            title = { Text("Google Sign-In", fontWeight = FontWeight.Bold) },
+            title = { Text(stringResource(R.string.mainscreen_google_sign_in), fontWeight = FontWeight.Bold) },
             text = { Text(googleLinkMessage!!, fontSize = 13.sp) },
             confirmButton = {
                 TextButton(onClick = { googleLinkMessage = null }) { Text("OK") }
@@ -1562,7 +1686,7 @@ fun ProviderListContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "NEARBY VERIFIED SPECIALISTS (${providers.size})",
+                text = stringResource(R.string.mainscreen_nearby_verified_specialists_providers_size),
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 0.5.sp,
@@ -1585,7 +1709,7 @@ fun ProviderListContent(
                         modifier = Modifier.size(32.dp)
                     )
                     Text(
-                        text = "No verified providers match current filters",
+                        text = stringResource(R.string.mainscreen_no_verified_providers_match_current_filters),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Slate600,

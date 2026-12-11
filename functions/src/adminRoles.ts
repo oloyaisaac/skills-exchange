@@ -88,6 +88,20 @@ export const ADMIN_CAPABILITIES = [
   // conflating the two would either hand every support agent the whole defect queue or give the queue no
   // owner. `read_only_auditor` does not hold it -- triage changes a report's status, which is a write.
   "bug.triage",
+  // Requirement 49: publishing a platform announcement.
+  //
+  // Its own capability rather than `user.read` or `bug.triage`, because an announcement is addressed to
+  // EVERYONE, carries the platform's own voice, and cannot be recalled from anyone who has read it. A
+  // support agent triaging tickets must not be able to address the whole market. Deliberately NOT held by
+  // `support_officer`; held by `super_admin` only.
+  "announcement.publish",
+  // Item C: the platform-wide maintenance switch.
+  //
+  // Its own capability, held by `super_admin` alone. It is the most consequential switch here: it changes
+  // what the whole market can do, immediately, and unlike an announcement it is felt as an outage. It is
+  // NOT `role.assign` and NOT `bug.triage` -- neither names the act, and granting either to reach it would
+  // hand out far more than the switch.
+  "platform.maintenance",
 ] as const;
 
 export type AdminCapability = (typeof ADMIN_CAPABILITIES)[number];
@@ -238,7 +252,16 @@ export type SensitiveRecord =
   // it is the act that authorises releasing a copy of everything held about an account. Recording it as
   // `payment_record` or `dispute_evidence` would stamp a false type into the trail, which is the defect
   // this union already carries a comment about from the SOS case.
-  | "data_access_request";
+  | "data_access_request"
+  // Requirement 49: the announcement history. Reading a withdrawn notice means reading the reason it was
+  // withdrawn, which can name the thing that was wrong. Not the announcement CONTENT -- that is public by
+  // design and is returned to every device that asks -- but the record of who addressed whom, and why it
+  // was retracted, is an operator read.
+  | "announcement"
+  // Item C: a maintenance window. The reason is shown to every person the switch refuses, so reading the
+  // ledger shows what the market was told and by whom -- and a denied attempt to enter maintenance is the
+  // event that matters most when an account with no business doing so reaches for it.
+  | "maintenance_window";
 
 const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   kyc_document: "kyc.document.read",
@@ -249,6 +272,10 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   account_recovery: "recovery.review",
   bug_report: "bug.triage",
   data_access_request: "privacy.request.read",
+  // Requirement 49: only the publisher may read the announcement history, including withdrawal reasons.
+  announcement: "announcement.publish",
+  // Item C: only the operator who may pull the switch may read its ledger.
+  maintenance_window: "platform.maintenance",
   // NOTE: the invoice view reuses `payment_record` rather than adding a type. An invoice IS a payment
   // record, and a second type for the same fact would split the trail an auditor reads.
 

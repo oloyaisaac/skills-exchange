@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import com.example.data.db.ServiceTaxonomyCatalog
 import com.example.ui.theme.*
 
@@ -93,7 +94,7 @@ fun FilterBar(
                 FilterChip(
                     selected = selectedCategory == null,
                     onClick = { onCategorySelect(null) },
-                    label = { Text("All Skills", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                    label = { Text(stringResource(R.string.filterbar_all_skills), fontSize = 10.sp, fontWeight = FontWeight.Bold) },
                     modifier = Modifier.heightIn(min = 48.dp).height(34.dp),
                     shape = RoundedCornerShape(6.dp),
                     colors = FilterChipDefaults.filterChipColors(
@@ -201,7 +202,7 @@ fun FilterBar(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Radius:",
+                        text = stringResource(R.string.filterbar_radius),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = Slate500
@@ -218,7 +219,7 @@ fun FilterBar(
                             )
                         ) {
                             Text(
-                                text = "${if (r % 1.0 == 0.0) r.toInt() else r} mi",
+                                text = stringResource(R.string.filterbar_if_r_1_0_0_0),
                                 fontSize = 10.sp,
                                 fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                 color = if (isSelected) SignalBlueDark else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -250,7 +251,7 @@ fun FilterBar(
                             modifier = Modifier.size(11.dp)
                         )
                         Text(
-                            text = "Verified Only",
+                            text = stringResource(R.string.filterbar_verified_only),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (onlyVerified) IndustrialEmeraldDark else MaterialTheme.colorScheme.onSurfaceVariant

@@ -30,6 +30,33 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // Item C: is a capability paused by an outage window?
+    //
+    // Reads a PROJECTION of `maintenance_windows` that the `enterMaintenanceMode` / `exitMaintenanceMode`
+    // callables write with the Admin SDK. The projection exists because new jobs are written straight to
+    // Firestore by the client, so no callable sees the write and rules are the only code that runs before
+    // the document exists -- and rules cannot call a function.
+    //
+    // A MISSING field means nothing is paused, never "everything is paused". The field is always written,
+    // but a rule that treated absence as paused would take the whole platform offline the first time the
+    // config document was recreated, which is the one failure this must not have.
+    function capabilityPaused(capability) {
+      // `exists()` FIRST, and it is not decoration. `get()` on a missing document returns null, and
+      // `.data` on null is a rule error -- which DENIES. Without this guard, a project whose
+      // `platform_config/features` document had not been created yet would refuse every sign-up, every
+      // new job and every message: the maintenance switch would take the platform offline on first
+      // deploy. `&&` short-circuits, so the `get()` is not evaluated when the document is absent.
+      //
+      // Failing OPEN here is deliberate and is the opposite of `featureFlags.ts`, which fails CLOSED on an
+      // unreadable config. The difference is what silence means: an unreadable KILL SWITCH must stop
+      // things, because something may be on fire; an unreadable MAINTENANCE BANNER must not invent an
+      // outage, because the platform was working before the switch existed.
+      return exists(/databases/$(database)/documents/platform_config/features) &&
+        get(/databases/$(database)/documents/platform_config/features)
+          .data.get('pausedCapabilities', [])
+          .hasAny([capability]);
+    }
+
     function isAdmin() {
       // `.get()` with a default, not `request.auth.token.admin`: dot access on a token that has no
       // `admin` claim raises "Property admin is undefined on object", and an erroring subexpression
@@ -738,7 +765,11 @@ service cloud.firestore {
       // `isVerifiedIdentity` reads `worker_kyc`, which survives a `users` delete, so the recreated
       // document still sees the verification. Unverified accounts are unaffected: a new sign-up has no
       // `worker_kyc` document at all, so the first half passes.
-      allow create: if isDocOwner(userId) && !createsPrivilegedUserFields() && !isVerifiedIdentity(userId);
+      // Item C: ONBOARDING. Stops NEW people joining -- a sign-up abuse wave, a broken verification
+      // pipeline, a data-protection stop -- without touching the accounts already here. Existing users
+      // keep working; a new sign-up is refused at the first write it makes.
+      allow create: if !capabilityPaused('ONBOARDING') &&
+        isDocOwner(userId) && !createsPrivilegedUserFields() && !isVerifiedIdentity(userId);
       // REG-002 / SEC-006: owner-managed profile fields, but the verification and
       // activation decisions are admin-owned. A worker can never flip their own
       // workerKycStatus / isWorkerActivated / admin flag through a profile write.
@@ -972,7 +1003,15 @@ service cloud.firestore {
       // created job may carry them but never a partial pair. `hasPinnedJobLocation` is the one
       // definition; it accepts their ABSENCE because no client path supplies them yet -- see the
       // helper's comment. Requiring them here would deny every job this app posts today.
-      allow create: if isAuthenticated() &&
+      // Item C: NEW_WORK. An operator can stop the platform taking on new work -- an incident in
+      // dispatch, a pricing fault, a data problem -- without stopping the jobs already underway.
+      //
+      // This is the ONLY place that can refuse a new job, because the client writes it directly. The
+      // refusal reaches the person as "Reading the platform's status failed..." style permission-denied
+      // from Firestore; the app shows the paused reason from `getMaintenanceStatus`, which is why that
+      // query is public to signed-in accounts.
+      allow create: if !capabilityPaused('NEW_WORK') &&
+        isAuthenticated() &&
         request.resource.data.status == 'REQUESTED' &&
         request.resource.data.escrowStatus == 'QUOTE_PENDING' &&
         !request.resource.data.keys().hasAny(['activeCollectionId', 'escrowLockedAt', 'escrowLockedByTransactionId']) &&
@@ -1116,7 +1155,11 @@ service cloud.firestore {
         // resolved from their profile at render time, so the server has no reason to demand a
         // denormalized copy of it. What is required is exactly what makes a message attributable:
         // an author bound to the caller, a body, and a job that both caller and document agree on.
-        allow create: if isAuthenticated() &&
+        // Item C: MESSAGING. An operator can stop new messages -- a harassment wave, a spam flood, a
+        // defect that leaks one party's messages to the other -- while leaving the existing thread
+        // readable, because hiding a conversation someone needs for a dispute is its own harm.
+        allow create: if !capabilityPaused('MESSAGING') &&
+          isAuthenticated() &&
           request.resource.data.senderId == request.auth.uid &&
           request.resource.data.text is string &&
           request.resource.data.jobId == jobId &&
@@ -1316,6 +1359,55 @@ service cloud.firestore {
 
     match /data_access_requests/{requestId} {
       allow read: if request.auth != null && (resource.data.uid == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    // Requirement 49: announcements.
+    //
+    // The CONTENT is readable by any signed-in account, and that is deliberate rather than an oversight:
+    // an announcement is addressed to the market and is already delivered to every device. What the rule
+    // must NOT permit is a client writing one, which would let any account speak in the platform's voice
+    // to everyone. Publishing is `publishAnnouncement`, capability-gated and audited.
+    //
+    // Note this is a broader read than most collections here, so it is worth being explicit: nobody can
+    // learn anything from this collection they were not already sent. There is no per-person row in it.
+    match /announcements/{announcementId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    // Requirement 49 follow-up: the idempotency claims that stop a retried publish from duplicating a
+    // platform-wide push. Server-written only: a client that could delete a claim would make the next
+    // retry publish again, which is exactly the duplicate the collection exists to prevent.
+    match /announcement_idempotency/{claimId} {
+      allow read, write: if false;
+    }
+
+    // Item C: maintenance windows. Server-written only.
+    //
+    // A client that could write here could take the whole platform down -- or, worse, reopen PAYMENTS in
+    // the middle of the outage the switch was pulled for. Both directions go through capability-gated
+    // callables that audit who did it. Reads go through `getMaintenanceStatus`, which returns the reason
+    // and the expected end without naming the operator.
+    match /maintenance_windows/{windowId} {
+      allow read, write: if false;
+    }
+
+    // Requirement 39: completion evidence. Server-written only.
+    //
+    // NOT client-readable even by the job's parties: the path names a photograph of somebody's home, and
+    // reading it directly would let a party enumerate evidence for jobs they are not looking at. Both
+    // parties read it through `getJobEvidence`, which checks the relationship to the job first.
+    match /job_evidence/{evidenceId} {
+      allow read, write: if false;
+    }
+
+    // Requirement 49: read receipts. Private to the person, written only by `acknowledgeAnnouncement`
+    // (which re-reads the announcement and refuses a receipt for something not addressed to the caller).
+    // A client that could write here could claim to have read a safety notice it never saw, which is the
+    // one thing a read receipt must never be able to say.
+    match /users/{uid}/announcement_reads/{announcementId} {
+      allow read: if request.auth != null && request.auth.uid == uid;
       allow write: if false;
     }
 

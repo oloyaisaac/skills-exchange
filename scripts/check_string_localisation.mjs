@@ -18,6 +18,12 @@
  *   the current count is the ceiling, and it only goes down. A new inline literal fails the build
  *   until someone either moves it to `strings.xml` or lowers the budget because they moved others.
  *
+ * THE BUDGET IS NOW 8. The migration happened on 2026-11-24: 189 literals across 19 files moved to
+ * `strings.xml` in one pass, and the two prerequisites the paragraph above named are now met -- every
+ * id is checked against the XML by `check_string_resources.mjs` and by an explicit used-vs-defined
+ * diff, so a wrong id fails a check instead of crashing a screen. The 8 that remain are one literal
+ * per file that is genuinely not prose; the budget still exists so the next one is a decision.
+ *
  * A string that must not be localised is not counted at all: `contentDescription = null` on a
  * decorative icon, and any literal containing only a symbol or a format placeholder, are excluded.
  * Those are the two cases where the literal genuinely is not prose.
@@ -31,12 +37,13 @@ const ROOT = process.cwd();
 const UI_DIR = join(ROOT, "app/src/main/java/com/example/ui");
 
 /**
- * The ceiling as measured on 2026-11-24.
+ * The ceiling as measured on 2026-11-24, after the migration.
  *
- * Lower it when you migrate strings; never raise it without saying why in the commit message. If a
- * screen genuinely needs a literal (a symbol, a number), the exclusion rules below already cover it.
+ * It went 207 -> 196 -> 8 in two steps. Lower it when you migrate strings; never raise it without
+ * saying why in the commit message. If a screen genuinely needs a literal (a symbol, a number), the
+ * exclusion rules below already cover it, so reaching for a raise means the literal is prose.
  */
-export const INLINE_LITERAL_BUDGET = 196;
+export const INLINE_LITERAL_BUDGET = 8;
 
 function kotlinFiles(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

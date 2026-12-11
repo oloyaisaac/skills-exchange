@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 import com.example.data.db.GuarantorEntity
 import com.example.util.GuarantorInput
 import com.example.util.GuarantorValidators
@@ -141,17 +142,17 @@ fun GuarantorVerificationSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Guarantor Verification",
+                        text = stringResource(R.string.guar_guarantor_verification),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Two guarantors are required to verify your worker account.",
+                        text = stringResource(R.string.guar_two_guarantors_are_required_to_verify),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                OutlinedButton(onClick = onDismiss) { Text("Close") }
+                OutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.guar_close)) }
             }
 
             Spacer(modifier = Modifier.height(SpaceMD))
@@ -170,13 +171,7 @@ fun GuarantorVerificationSheet(
                     // reviewer, masked wherever they are displayed, and never shown to clients — which
                     // is what this says now. The consent sentence is the separate, recorded grant.
                     Text(
-                        text = "Guarantor National ID numbers are kept in an access-controlled " +
-                            "record that only the verification reviewer can open. They are masked " +
-                            "whenever they are displayed, never shown to clients, and used only to " +
-                            "verify your account. You must ask each guarantor for permission before " +
-                            "you file their details — we record that agreement, with its date, " +
-                            "before anything is submitted — and take the photographs where the " +
-                            "people are clearly visible.",
+                        text = stringResource(R.string.guar_notice_privacy),
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -252,7 +247,7 @@ fun GuarantorVerificationSheet(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Save Draft")
+                    Text(stringResource(R.string.guar_save_draft))
                 }
                 Spacer(modifier = Modifier.width(SpaceMD))
                 Button(
@@ -271,7 +266,7 @@ fun GuarantorVerificationSheet(
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                     } else {
-                        Text("Submit for Verification")
+                        Text(stringResource(R.string.guar_submit_for_verification))
                     }
                 }
             }
@@ -281,8 +276,7 @@ fun GuarantorVerificationSheet(
                 Text(text = "\u2713", color = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Admins review guarantor submissions within 48 hours. Track the " +
-                        "decision under Verification Status.",
+                    text = stringResource(R.string.guar_notice_48h),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
@@ -306,13 +300,12 @@ private fun GuarantorDraftCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(SpaceMD)) {
             Text(
-                text = "Guarantor $position",
+                text = stringResource(R.string.guar_guarantor_position),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Someone who can confirm the worker's identity and has agreed to be " +
-                    "listed. This cannot be the worker's own number.",
+                text = stringResource(R.string.guar_notice_who),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -322,7 +315,7 @@ private fun GuarantorDraftCard(
                 onValueChange = { raw ->
                     onDraftChange(draft.copy(phone = raw.filter { it.isDigit() || it == '+' }.take(15)))
                 },
-                label = { Text("Phone number") },
+                label = { Text(stringResource(R.string.guar_phone_number)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 modifier = Modifier.fillMaxWidth()
@@ -330,7 +323,7 @@ private fun GuarantorDraftCard(
             OutlinedTextField(
                 value = draft.fullName,
                 onValueChange = { onDraftChange(draft.copy(fullName = it)) },
-                label = { Text("Full name (as on the National ID)") },
+                label = { Text(stringResource(R.string.guar_full_name_as_on_the_national)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -355,12 +348,12 @@ private fun GuarantorDraftCard(
                         )
                     )
                 },
-                label = { Text("National ID number") },
+                label = { Text(stringResource(R.string.guar_national_id_number)) },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 supportingText = {
                     Text(
-                        text = "Used for verification only and never shown to clients.",
+                        text = stringResource(R.string.guar_used_for_verification_only_and_never),
                         style = MaterialTheme.typography.bodySmall
                     )
                 },
@@ -387,9 +380,7 @@ private fun GuarantorDraftCard(
                     onCheckedChange = { checked -> onDraftChange(draft.copy(consentProvided = checked)) }
                 )
                 Text(
-                    text = "I have told this guarantor that their name, National ID number, phone " +
-                        "number and photographs are filed to verify me, and they agreed. Their " +
-                        "consent is recorded separately and can be withdrawn by contacting support.",
+                    text = stringResource(R.string.guar_consent_statement),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f)
                 )
@@ -437,10 +428,10 @@ private fun GuarantorPhotoField(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(SpaceXS))
-                Text(text = "Photo attached", style = MaterialTheme.typography.bodySmall)
+                Text(text = stringResource(R.string.guar_photo_attached), style = MaterialTheme.typography.bodySmall)
                 Spacer(modifier = Modifier.width(SpaceSM))
-                TextButton(onClick = { picker.launch("image/*") }) { Text("Replace") }
-                TextButton(onClick = { removeRequested = true }) { Text("Remove") }
+                TextButton(onClick = { picker.launch("image/*") }) { Text(stringResource(R.string.guar_replace)) }
+                TextButton(onClick = { removeRequested = true }) { Text(stringResource(R.string.guar_remove)) }
             }
         } else {
             OutlinedButton(onClick = { picker.launch("image/*") }) {
@@ -450,7 +441,7 @@ private fun GuarantorPhotoField(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(SpaceXS))
-                Text("Choose photo")
+                Text(stringResource(R.string.guar_choose_photo))
             }
         }
     }
@@ -486,13 +477,12 @@ private fun GroupPhotoCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(SpaceMD)) {
             Text(
-                text = "Group photo",
+                text = stringResource(R.string.guar_group_photo),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "One photograph with the worker and both guarantors together. Faces must " +
-                    "be clearly visible; it is reviewed by an admin.",
+                text = stringResource(R.string.guar_photo_requirement),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -506,10 +496,10 @@ private fun GroupPhotoCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(SpaceXS))
-                    Text(text = "Group photo attached", style = MaterialTheme.typography.bodySmall)
+                    Text(text = stringResource(R.string.guar_group_photo_attached), style = MaterialTheme.typography.bodySmall)
                     Spacer(modifier = Modifier.width(SpaceSM))
-                    TextButton(onClick = { picker.launch("image/*") }) { Text("Replace") }
-                    TextButton(onClick = { removeRequested = true }) { Text("Remove") }
+                    TextButton(onClick = { picker.launch("image/*") }) { Text(stringResource(R.string.guar_replace)) }
+                    TextButton(onClick = { removeRequested = true }) { Text(stringResource(R.string.guar_remove)) }
                 }
             } else {
                 OutlinedButton(onClick = { picker.launch("image/*") }) {
@@ -519,7 +509,7 @@ private fun GroupPhotoCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(SpaceXS))
-                    Text("Choose group photo")
+                    Text(stringResource(R.string.guar_choose_group_photo))
                 }
             }
         }
@@ -602,13 +592,13 @@ private fun PhotoRemoveDialog(
     if (!opened) return
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Remove photo?") },
-        text = { Text("The attached photo will be removed from this form.") },
+        title = { Text(stringResource(R.string.guar_remove_photo)) },
+        text = { Text(stringResource(R.string.guar_the_attached_photo_will_be_removed)) },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Remove") }
+            TextButton(onClick = onConfirm) { Text(stringResource(R.string.guar_remove)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Keep") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.guar_keep)) }
         }
     )
 }

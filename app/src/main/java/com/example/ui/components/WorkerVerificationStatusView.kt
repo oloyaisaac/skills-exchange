@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import com.example.data.db.UserProfileEntity
 import com.example.ui.theme.*
 import androidx.compose.material3.MaterialTheme
@@ -135,7 +136,7 @@ fun WorkerVerificationStatusView(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "Activation Checklist",
+                    text = stringResource(R.string.workerverifi_activation_checklist),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = Slate900
@@ -206,7 +207,7 @@ fun WorkerVerificationStatusView(
                 ) {
                     Icon(imageVector = Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Complete Safety Training", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.workerverifi_complete_safety_training), fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -220,7 +221,7 @@ fun WorkerVerificationStatusView(
             ) {
                 Icon(imageVector = Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Switch back to 'Hire a Neighbor' Mode")
+                Text(stringResource(R.string.workerverifi_switch_back_to_hire_a_neighbor))
             }
         }
     }
