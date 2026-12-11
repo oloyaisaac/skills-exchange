@@ -96,14 +96,20 @@ service cloud.firestore {
      * Rules cannot loop, so "is at least one of these roles present" is a `hasAny` over a literal list.
      */
     function hasRole(role) {
-      if (!isAdmin()) {
-        return false;
-      }
+      // FOUND BY THE FIRST EMULATOR RUN THIS FILE EVER HAD (CI #221). This was written as
+      // `if (!isAdmin()) { return false; } return ...`, which is valid TypeScript-shaped prose and an
+      // absolute compile error in the rules language: a rules function body must be a SINGLE return
+      // expression, and the emulator rejects the whole file before serving a single request. Every
+      // emulator job failed with "Error compiling rules", which is why the 174-assertion suite could
+      // never have passed -- and why five earlier phases reported it as merely "unverified" rather than
+      // broken. The `isAdmin()` precondition is preserved, just folded into the expression.
+      //
       // `in` on a token with no such key is false, not an error; `.get()` keeps it safe either way.
-      return !request.auth.token.keys().hasAny(['adminRoles']) ||
-        (request.auth.token.adminRoles is list &&
-          request.auth.token.adminRoles.size() > 0 &&
-          request.auth.token.adminRoles.hasAll([role]));
+      return isAdmin() &&
+        (!request.auth.token.keys().hasAny(['adminRoles']) ||
+          (request.auth.token.adminRoles is list &&
+            request.auth.token.adminRoles.size() > 0 &&
+            request.auth.token.adminRoles.hasAll([role])));
     }
 
     /** Any of the listed roles. `hasAny` would also be true for a token holding an UNKNOWN role, so the
