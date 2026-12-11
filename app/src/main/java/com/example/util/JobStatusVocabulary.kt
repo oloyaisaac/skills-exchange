@@ -38,6 +38,15 @@ object JobStatusVocabulary {
         put("requested", JobStatus.POSTED)
         put("accepted", JobStatus.ACCEPTED)
         put("in progress", JobStatus.IN_PROGRESS)
+        // REM-109: the word the DISPATCHER and the cloud rules use for a job that has quotes on it is
+        // "QUOTED" (upper case), and the board renders the same state as "Quoted". Neither spelling is a
+        // [JobStatus] value -- the local enum calls this state `QUOTING` -- so without these two aliases
+        // `canonical("Quoted")` returned null and `firestoreValue` fell through to its identity branch,
+        // handing the unmapped string "Quoted" to a caller that needed "QUOTED". That is the same class of
+        // bug as REM-109 itself: a status the pipeline believes in, written in a vocabulary the dispatcher
+        // does not accept, so nothing dispatches and nothing errors.
+        put("quoting", JobStatus.QUOTING)
+        put("quoted", JobStatus.QUOTING)
         put("review", JobStatus.COMPLETED)
         put("completed", JobStatus.COMPLETED)
         put("worker selected", JobStatus.WORKER_SELECTED)

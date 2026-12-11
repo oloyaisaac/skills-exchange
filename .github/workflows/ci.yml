@@ -724,6 +724,12 @@ jobs:
       - run: node scripts/check_google_sign_in_configured.mjs
       - run: node scripts/check_job_transition_parity.mjs
       - run: node scripts/check_rules_worker_identity.mjs
+      # REM-120 follow-up: a rules function is scoped to the match block that declares it. Two helpers
+      # were written inside `match /worker_kyc` and called from the `users` rules, which compiles (the
+      # emulator only fails when that branch is evaluated) and then denies every affected write with
+      # "Function not found error". Four rules tests went red for what looked like a permissions bug.
+      - run: node scripts/check_rules_function_scope.mjs --selftest
+      - run: node scripts/check_rules_function_scope.mjs
       - run: node scripts/check_dispute_resolution_policy.mjs
       # AUDIT-R26: a bounded-guess secret must count its attempts inside a transaction.
       - run: node scripts/check_doorstep_pin_atomic.mjs --selftest

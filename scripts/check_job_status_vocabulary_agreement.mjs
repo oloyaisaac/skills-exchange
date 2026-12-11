@@ -48,6 +48,14 @@ const CONSUMERS = [
  */
 export const PRE_HIRE_LOCAL_STATUSES = ["POSTED", "QUOTING"];
 
+/**
+ * The WORDS, not the enum names, that the pipeline board and the rules use for a pre-hire job.
+ *
+ * "Quoted" is the one that broke: it is the dispatcher's and the board's word for `QUOTING`, it is not a
+ * `JobStatus` value, and it had no alias -- so `firestoreValue("Quoted")` returned "Quoted".
+ */
+export const PRE_HIRE_DISPLAY_WORDS = ["Requested", "Quoted"];
+
 /** Pre-emptively refuse a local status that is not a status at all, so a typo cannot pass silently. */
 export function parseFirestoreMap(kotlinSource) {
   // The table is a `when (canonical(value)) { JobStatus.X, JobStatus.Y -> "FIRESTORE_VALUE" ... }`.
@@ -65,6 +73,32 @@ export function parseFirestoreMap(kotlinSource) {
     }
   }
   return map;
+}
+
+/**
+ * Every word the app or the rules use for a status, with the local status it resolves to.
+ *
+ * REM-109's follow-up: `firestoreValue` is a `when` on the CANONICAL status, so a word only reaches it
+ * if `canonical()` recognised it first. `canonical("Quoted")` returned null while the enum calls that
+ * state `QUOTING`, so `firestoreValue("Quoted")` fell through to its identity branch and handed back the
+ * string "Quoted" -- a word `DISPATCHABLE_STATUSES` has never contained. The Firestore-value table was
+ * correct; the ALIAS TABLE was incomplete, and that is a different failure from the one this guard was
+ * written for. Reading only the `when` arms cannot see it.
+ */
+export function parseAliases(kotlinSource) {
+  const start = kotlinSource.indexOf("private val ALIASES");
+  if (start === -1) return null;
+  const end = kotlinSource.indexOf("}", kotlinSource.indexOf("buildMap", start));
+  if (end === -1) return null;
+  const body = kotlinSource.slice(start, end + 1);
+  const aliases = {};
+  for (const m of body.matchAll(/put\("([^"]+)",\s*JobStatus\.([A-Z_]+)\)/g)) {
+    aliases[m[1].toLowerCase()] = m[2];
+  }
+  for (const m of body.matchAll(/JobStatus\.entries\)\s*put\(status\.value\.lowercase\(\),\s*status\)/g)) {
+    // the enum self-aliases are derived at runtime; the guard does not expand them here
+  }
+  return aliases;
 }
 
 /** Reads the shared `OPEN_TO_WORKERS` set literal from the one module allowed to name statuses. */
@@ -97,6 +131,36 @@ export function checkAgreement(kotlinSource, sharedSource, moduleSources = {}) {
   }
 
   const allowed = new Set(openSet);
+
+  // REM-109 follow-up: every DISPLAY WORD the pipeline uses must resolve to a local status, or
+  // `firestoreValue` never sees it and writes the word through unchanged. "Quoted" is the word the
+  // dispatcher and the rules use, and it is not a `JobStatus` value -- the enum calls that state
+  // QUOTING -- so without an alias the app wrote a status nothing dispatches on.
+  const aliases = parseAliases(kotlinSource);
+  if (aliases === null) {
+    problems.push(
+      "JobStatusVocabulary.kt has no parseable ALIASES table -- the guard cannot read it, so it cannot " +
+        "prove that a display word such as \"Quoted\" resolves at all"
+    );
+  } else {
+    for (const word of PRE_HIRE_DISPLAY_WORDS) {
+      const local = aliases[word.toLowerCase()];
+      if (!local) {
+        problems.push(
+          `the display word "${word}" does not resolve to any local status, so firestoreValue() passes it ` +
+            `through unchanged and no dispatcher recognises it`
+        );
+        continue;
+      }
+      const value = firestore[local];
+      if (!allowed.has(value)) {
+        problems.push(
+          `the display word "${word}" resolves to ${local}, whose Firestore value ${value} is not in ` +
+            `OPEN_TO_WORKERS`
+        );
+      }
+    }
+  }
 
   // (1) Every pre-hire local status must map to a Firestore value the shared set accepts.
   for (const local of PRE_HIRE_LOCAL_STATUSES) {
@@ -195,6 +259,25 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     "the guard did not refuse a module that stopped importing the shared vocabulary"
   );
 
+  // Selftest 4 (REM-109 follow-up): the ALIAS TABLE loses the dispatcher's word.
+  //
+  // This is the failure that actually shipped. `firestoreValue`'s `when` arms were complete and correct,
+  // and every selftest above still passed, because the word "Quoted" never reached that `when` at all --
+  // `canonical("Quoted")` returned null, so the function returned its input unchanged.
+  const noQuotedAlias = kotlin.replace(/\n[ \t]*put\("quoted",[^\n]*\n/, "\n");
+  check(noQuotedAlias !== kotlin, "selftest 4 could not remove the quoted alias -- it is not exercising anything");
+  check(
+    checkAgreement(noQuotedAlias, shared, modules).some((p) => p.includes('"Quoted"')),
+    'the guard did not refuse a missing "Quoted" alias, which is the exact defect it was extended for'
+  );
+
+  // Selftest 5: the alias resolves, but to a status whose Firestore value is not dispatchable.
+  const quotedToWrong = kotlin.replace('put("quoted", JobStatus.QUOTING)', 'put("quoted", JobStatus.WORKER_SELECTED)');
+  check(
+    checkAgreement(quotedToWrong, shared, modules).some((p) => p.includes('"Quoted"')),
+    "the guard did not refuse an alias that resolves to a non-dispatchable status"
+  );
+
   // A faithful tree must pass, so the guard cannot be satisfied only by failing.
   check(checkAgreement(kotlin, shared, modules).length === 0, "a faithful tree was refused");
 
@@ -204,6 +287,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   console.log(
     "check_job_status_vocabulary_agreement: OK (every pre-hire local status maps to a Firestore value " +
-      `OPEN_TO_WORKERS accepts; all ${CONSUMERS.length} consumers import it; 5/5 selftest cases)`
+      `OPEN_TO_WORKERS accepts; all ${CONSUMERS.length} consumers import it; 7/7 selftest cases)`
   );
 }

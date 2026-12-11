@@ -68,8 +68,54 @@ Thirteen defects, eleven of them found by reading code that the test suite alrea
   fields (a stale `REFUND_FULL` on a reopened dispute is a ruling that no longer stands still able to move
   money through the settlement gate), and an overturn moves no money by itself.
 
-Evidence: `functions` suite 1715/1715; rules suite 149 tests (CI-pinned); battery 124/125, the one failure
-being the JDK-only lint; guards 125. Probes recorded per story in `prd.json`.
+### REM-122 — a rules helper declared in one match block and called from another
+
+Found by CI, after this batch's first push, which is the point worth recording: the local battery was green
+because the rules suite needs a JVM this environment does not have, and because no guard in the repository
+knew that Firestore scopes a function to its enclosing `match` block.
+
+`changesIdentityField()` and `isVerifiedIdentity()` were written inside `match /worker_kyc/{userId}` and called
+from the `users` rules roughly 470 lines below. The file COMPILED — the emulator only resolves the name when
+the branch is evaluated — so the defect appeared as four rules failures that read like a permissions bug:
+account erasure, ordinary profile edits, account creation, and a verified worker rewriting their approved name.
+The worst is ordinary profile edits: the rule intended to freeze identity fields ONLY once verified instead
+refused every profile update for every user, and the same failure denied account creation. Both helpers are
+hoisted to the documents scope.
+
+`scripts/check_rules_function_scope.mjs` (7 selftests) now parses the brace structure, builds the scope tree
+and fails when a declared function is called from a scope that cannot see it. Reverting the fix makes it print
+the same four call sites the emulator printed (712, 719 twice, 729).
+
+Also in this pass, two defects of my own that CI exposed in REM-120's surface:
+
+- The refunds-disabled gate ran AFTER the resolution policy, so an operator touching a refund while
+  `REFUNDS_ENABLED` is false was told "this needs evidence on file" — a demand they could satisfy, for an
+  operation that would still be refused. The gate now answers first, because "the feature is switched off" is
+  the true and actionable reason.
+- `resolutionType` became required, but the client contract declares it optional. It is optional again, and an
+  ABSENT one is read as `NO_ACTION` — the outcome that takes nothing from anybody and moves no money — so a
+  missing field can never silently become a refund or a suspension. An unknown value is still refused.
+
+Second round on the same story, because hoisting the helpers made the file compile and CI then failed
+differently: `evaluation error at L719`/`L730` instead of `Function not found`. `isVerifiedIdentity` read
+only `worker_kyc`, while the admin review also writes `users/{uid}.workerKycStatus` and the app treats that
+flag as the answer -- so an account carrying the APPROVED flag with no `worker_kyc` document was treated as
+unverified and could rename itself. The predicate now reads both.
+
+Two of the three remaining failures were FIXTURES asserting the opposite of the rule: they used the
+globally KYC-approved `OWNER` account while describing an ordinary or unverified person, so the erase test
+claimed a verified profile could be self-erased and the ordinary-profile-edits test renamed a verified
+account. Both now build the account they actually mean, and each also asserts the verified half, so the
+pair cannot drift into "everything is allowed". The third assertion was mine and simply wrong: it required
+a brand-new UNVERIFIED account to be refused a profile carrying a name -- that is sign-up, and it must
+succeed. It now pins the delete-and-recreate route instead.
+
+`check_identity_fields_protected` was extended to prove the predicate reads both sources; pointed at the
+worker_kyc-only version it names the consequence.
+
+Evidence: `functions` suite 1715/1715; rules suite 149 tests (CI-pinned); battery 121/122 `check_*` (the
+failure is the JDK-only lint); guards 126. Probes recorded per story in `prd.json`. The rules suite is
+CI-only here, so the proof for REM-122 is the published `ci-logs-rules` log from the fixing commit.
 
 ## 2026-11-24 — ninth pass: the SOS desk could acknowledge an emergency and never close it
 

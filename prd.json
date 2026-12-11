@@ -10922,6 +10922,47 @@
       "reviewer": "R09",
       "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
       "verification_note": "evidence: functions suite 1715/1715 (24 in adminAuditFailSafe, of which the pin moved 12 -> 15 and all three new sites returned null from `enclosingTry`). check_handler_registration finds 58 registry entries; check_capability_enforcement reports 25 gated callables across 14 of 25 capabilities; check_admin_audit_written reports 28 admin-gated. The emulator suites are CI-only."
+    },
+    {
+      "id": "REM-122",
+      "phase": 12,
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "depends_on": [
+        "REM-120"
+      ],
+      "title": "Two rules helpers were declared inside a match block and called from another, so every write they guarded was denied",
+      "description": "`changesIdentityField()` and `isVerifiedIdentity()` were written as part of the REM-120 work, and both were placed inside `match /worker_kyc/{userId}` while being called from the `users` rules roughly 470 lines below. A Firestore rules function is visible only to the match block that declares it and that block's descendants, so both calls raised `Function not found error` at evaluation time. The rules COMPILED -- the emulator only reports the missing name when the branch is evaluated -- so the defect surfaced as four rules-suite failures that read like a permissions bug: `not ok 27` (account erasure), `not ok 31` (ordinary profile edits), `not ok 33` (account creation) and `not ok 143` (a verified worker rewriting their KYC-approved name). The worst of the four is `not ok 31`: the rule that was supposed to only FREEZE identity fields once verified instead refused EVERY profile update for EVERY user, and the identical failure hit account creation, so a brand-new account could not be created at all. This was not a subtle policy error -- the app would have been unusable -- and it passed local review because no guard in the repository knew what a rules scope is, and because the rules suite can only fail on paths it happens to exercise. Both helpers are moved to the outer `match /databases/{database}/documents` scope. `scripts/check_rules_function_scope.mjs` now parses the brace structure of `firestore.rules`, builds the scope tree, and fails when any declared function is called from a scope that cannot see it. SECOND ROUND, same story: after the helpers were hoisted the file compiled, and the emulator's next complaint was different -- `evaluation error at L719:24` / `L730:24` rather than `Function not found`. Three rules tests were still red, and the cause was `isVerifiedIdentity` reading ONLY `worker_kyc`. The admin review also writes `users/{uid}.workerKycStatus`, and the app treats that flag as the answer, so an account carrying the APPROVED flag with no `worker_kyc` document was treated as unverified and could rename itself. Two of the three tests were fixtures that used the globally KYC-approved `OWNER` account while describing an ordinary or unverified person: the erase test asserted a verified profile COULD be self-erased (which is the hole the rule closes), and the ordinary-profile-edits test renamed a verified account (which must be refused). Both now build the account they actually mean, and each asserts the verified half of the same rule so the pair cannot drift. The third test was new in this batch and its second assertion was simply wrong -- it required a brand-new UNVERIFIED account to be refused a profile carrying a name, which is sign-up and must succeed; it now asserts the delete-and-recreate route is refused instead.",
+      "goal": "A rules helper must be callable from every rule that references it; a call the compiler cannot resolve must fail the build, not the first user who exercises that branch.",
+      "scope": [
+        "firestore.rules",
+        "scripts/check_rules_function_scope.mjs",
+        ".github/workflows/ci.yml",
+        "rules-test/firestore.rules.test.mjs",
+        "scripts/check_identity_fields_protected.mjs"
+      ],
+      "files_likely_affected": [
+        "firestore.rules",
+        "scripts/check_rules_function_scope.mjs",
+        ".github/workflows/ci.yml",
+        "rules-test/firestore.rules.test.mjs",
+        "scripts/check_identity_fields_protected.mjs"
+      ],
+      "acceptance_criteria": [
+        "`changesIdentityField` and `isVerifiedIdentity` are declared at the outer documents scope and are visible to both the `users` rules and the `worker_kyc` rules.",
+        "No other rules function is called from a scope that cannot see it.",
+        "A guard fails, naming the call line and the declaring match block, when a function is moved back inside a match block.",
+        "The guard's own selftests exercise the cross-scope call, the hoisted fix, deeper-scope visibility, sibling shadowing, builtins, and comments.",
+        "`isVerifiedIdentity` reads both `worker_kyc` and `users/{uid}.workerKycStatus`, so an account approved through either path has its identity fields frozen.",
+        "Rules fixtures that describe an ordinary or unverified account do not reuse the globally KYC-approved seed account, and each identity test asserts the verified half of the same rule as well as the ordinary half."
+      ],
+      "implementation": "The two functions and their explanatory comment block were extracted from inside `match /worker_kyc/{userId}` and re-inserted immediately before it, at the four-space indentation the other outer helpers use. `isKycClientSubmitted()` stayed where it was: it is used only inside `worker_kyc`, so its narrow scope is correct and is left alone deliberately rather than by accident. `check_rules_function_scope.mjs` strips comments while preserving offsets, records the open match-block stack at every line, records each `function name(` with the stack it was declared under, then resolves every `name(` call site against the functions of that name and checks ancestor-or-self visibility. Match paths such as `/users/{uid}` contain braces that are path captures, not block delimiters; the parser blanks them before counting braces, which is the bug the first draft of the guard had and its selftests now pin. Builtins (`exists`, `get`, `hasAny`, ...) and any name that is not a declared function are ignored: proving those is the compiler's job, and this guard exists to catch MISPLACEMENT.",
+      "verification": "functions 1715/1715; check_rules_function_scope 7/7 selftests; check_identity_fields_protected 4 selftests; battery 121/122 check_* (the failure is check_lint_report, which needs a JDK). Rules suite verification is CI-only: the proof is the `ci-logs-rules` branch the workflow publishes, read by commit.",
+      "evidence_required": "The guard must fail on the original layout and pass on the fixed one, and the failure must name the same call sites the emulator named.",
+      "source_finding": "CI run 48636042828, rules suite: four failures with `Function not found error: Name: [isVerifiedIdentity]` / `[changesIdentityField]`",
+      "reviewer": "R09",
+      "review_report": "docs/SKILLS_EXCHANGE_REMAINING_WORK.md",
+      "verification_note": "evidence: reverting firestore.rules to the pre-fix layout makes check_rules_function_scope print 4 out-of-scope calls at lines 712, 719 (twice) and 729, each naming `/databases/{database}/documents > /worker_kyc/{userId}` as the declaration site -- the same call sites CI failed on. Restoring the fix prints `OK (23 functions, 157 call sites, all in scope)`. The rules suite itself is CI-only: this environment has no JVM, so the emulator cannot be run locally and the rules run that proves the repair is the CI run on the follow-up commit. Second round: point check_identity_fields_protected at the worker_kyc-only predicate and it reports that the profile flag is unread, naming the consequence; the pre-fix tree also fails its selftest 4 for the same reason. The rules suite can only be run under a JVM, which this environment does not have, so the verification for this story is the published rules log from the CI run on the fixing commit -- not a local run."
     }
   ],
   "current_story": "MSG-001",
@@ -11044,5 +11085,5 @@
     "RVW-015"
   ],
   "blocked_stories": [],
-  "last_updated": "2026-11-24"
+  "last_updated": "2026-12-10"
 }

@@ -162,7 +162,14 @@ export function decideResolution(input: ResolutionInput): ResolutionDecision {
       message: `A resolution must be one of ${RESOLUTION_STATUSES.join(", ")}.`,
     };
   }
-  const type = String(input.resolutionType ?? "").trim().toUpperCase() as ResolutionType;
+  // `resolutionType` is OPTIONAL in the client contract (`CallableContracts.kt`),
+  // and an absent one is read as `NO_ACTION` -- the outcome that takes nothing from anybody and moves no
+  // money. That default is the safety property, not a convenience: the field being missing can never
+  // silently become a refund, a release or a suspension. A CONTRADICTORY or unknown value is still
+  // refused, because "I did not say" and "I said something nobody recognises" are different states and
+  // only the second one indicates a caller bug worth failing loudly.
+  const rawType = String(input.resolutionType ?? "").trim().toUpperCase();
+  const type = (rawType === "" ? "NO_ACTION" : rawType) as ResolutionType;
   if (!RESOLUTION_TYPES.includes(type)) {
     return {
       permitted: false,

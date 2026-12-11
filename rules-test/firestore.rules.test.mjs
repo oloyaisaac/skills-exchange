@@ -539,14 +539,33 @@ test("doorstep PIN material is unreachable from every client, admin included", a
 // ---------------------------------------------------------------- R07-P2-02 erasure
 
 test("the account owner can erase their own data only with a fresh sign-in", async () => {
-  await assertFails(deleteDoc(doc(as(OWNER, staleAuth()), "users", OWNER)));
-  await assertFails(deleteDoc(doc(as(OWNER, staleAuth()), "worker_kyc", OWNER)));
-  await assertFails(deleteDoc(doc(as(STRANGER, freshAuth()), "users", OWNER)));
+  // REM-122: the erase path is about an UNVERIFIED account leaving under its own steam. OWNER is seeded
+  // as KYC-APPROVED, and a verified identity is deliberately NOT self-erasable (otherwise deleting the
+  // profile and recreating it sheds the approved legal name). Account erasure for a verified worker runs
+  // through `deleteMyAccount`, which writes with the Admin SDK and clears `worker_kyc` too. Using OWNER
+  // here asserted that a verified account COULD shed its own profile, which is the hole the rule closes.
+  const ERASER = "uid_self_erase";
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users", ERASER), { fullName: "Leaving Person", phoneNumber: "+256700000010" });
+    // Not approved: `worker_kyc` exists but the status is the in-progress one a new applicant has.
+    await setDoc(doc(db, "worker_kyc", ERASER), { kycStatus: "PENDING" });
+    await setDoc(doc(db, "worker_training", ERASER), { status: "IN_PROGRESS", totalModules: 3 });
+    await setDoc(doc(db, "providers", ERASER), { name: "Leaving Person" });
+  });
 
-  await assertSucceeds(deleteDoc(doc(as(OWNER, freshAuth()), "users", OWNER)));
-  await assertSucceeds(deleteDoc(doc(as(OWNER, freshAuth()), "worker_kyc", OWNER)));
-  await assertSucceeds(deleteDoc(doc(as(OWNER, freshAuth()), "worker_training", OWNER)));
-  await assertSucceeds(deleteDoc(doc(as(OWNER, freshAuth()), "providers", OWNER)));
+  await assertFails(deleteDoc(doc(as(ERASER, staleAuth()), "users", ERASER)));
+  await assertFails(deleteDoc(doc(as(ERASER, staleAuth()), "worker_kyc", ERASER)));
+  await assertFails(deleteDoc(doc(as(STRANGER, freshAuth()), "users", ERASER)));
+
+  await assertSucceeds(deleteDoc(doc(as(ERASER, freshAuth()), "users", ERASER)));
+  await assertSucceeds(deleteDoc(doc(as(ERASER, freshAuth()), "worker_kyc", ERASER)));
+  await assertSucceeds(deleteDoc(doc(as(ERASER, freshAuth()), "worker_training", ERASER)));
+  await assertSucceeds(deleteDoc(doc(as(ERASER, freshAuth()), "providers", ERASER)));
+
+  // And the half that matters for a verified worker: the profile is NOT self-erasable, because deleting
+  // and recreating it would shed the name the KYC was approved against.
+  await assertFails(deleteDoc(doc(as(OWNER, freshAuth()), "users", OWNER)));
 });
 
 test("nobody can grant themselves a privileged flag", async () => {
@@ -580,13 +599,35 @@ test("SEC-1: a user cannot rewrite the payout number or reset the cool-off clock
 test("SEC-1: ordinary profile edits are still allowed, which is why this fix costs nothing", async () => {
   // The client's `saveUserIdentity` writes exactly these fields. If the fix blocked them, profile sync
   // would break -- so this test is the guard against over-tightening.
-  const db = as(OWNER, freshAuth());
-  await assertSucceeds(updateDoc(doc(db, "users", OWNER), { fullName: "New Name" }));
-  await assertSucceeds(updateDoc(doc(db, "users", OWNER), { district: "Kira" }));
-  await assertSucceeds(updateDoc(doc(db, "users", OWNER), { avatarUrl: "https://example.test/a.jpg" }));
+  //
+  // REM-122: this used to run as OWNER, and OWNER is seeded `worker_kyc/{OWNER}.kycStatus = APPROVED`
+  // in `beforeEach` so that the worker-progress rules somewhere else have an approved worker. That made
+  // this test claim to be about an ORDINARY (unverified) account while actually using a VERIFIED one --
+  // and once identity fields really are frozen for verified accounts, it asserted the opposite of the
+  // rule. A verified account editing `fullName` SHOULD be refused; that is the whole feature, and the
+  // dedicated test below checks it. What this test exists to prove is that an ordinary, unverified
+  // person can still edit their own profile, so it uses one.
+  const ORDINARY = "uid_ordinary_profile";
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "users", ORDINARY), {
+      fullName: "Ordinary Person",
+      phoneNumber: "+256700000009",
+      district: "Nakawa",
+    });
+  });
+
+  const db = as(ORDINARY, freshAuth());
+  await assertSucceeds(updateDoc(doc(db, "users", ORDINARY), { fullName: "New Name" }));
+  await assertSucceeds(updateDoc(doc(db, "users", ORDINARY), { district: "Kira" }));
+  await assertSucceeds(updateDoc(doc(db, "users", ORDINARY), { avatarUrl: "https://example.test/a.jpg" }));
   // `phoneNumber` is written by the client at sign-in, before any verification exists. It must stay
   // writable: it is the *claim*, while `phoneVerified` is the server's *conclusion* about it.
-  await assertSucceeds(updateDoc(doc(db, "users", OWNER), { phoneNumber: "+256700000001" }));
+  await assertSucceeds(updateDoc(doc(db, "users", ORDINARY), { phoneNumber: "+256700000009" }));
+
+  // And the other half of the same claim: for an account that IS verified, the identity fields are the
+  // ones that are frozen. Asserted here so the pair cannot drift into "everything is allowed".
+  await assertFails(updateDoc(doc(as(OWNER, freshAuth()), "users", OWNER), { fullName: "Claimed By Someone" }));
+  await assertSucceeds(updateDoc(doc(as(OWNER, freshAuth()), "users", OWNER), { district: "Kira" }));
 });
 
 test("SEC-1: a brand-new account cannot be created already verified for payout", async () => {
@@ -2410,10 +2451,21 @@ test("a verified worker cannot rewrite the name their KYC was approved against",
   await assertFails(
     updateDoc(doc(as(WORKER_UID, freshAuth()), "users", WORKER_UID), { fullName: "Someone Else Entirely" })
   );
-  // Nor by creating a fresh document that already carries a different name.
-  await assertFails(
+  // The other half of the same rule, and the one that actually matters: a verified account cannot SHED
+  // the profile and write a fresh one, which is the delete-and-recreate route around the update rule.
+  // Both halves are refused, so the name the KYC was approved against cannot be replaced by any client
+  // sequence -- only by `requestDataCorrection`, which goes through the Admin SDK with a record.
+  await assertFails(deleteDoc(doc(as(WORKER_UID, freshAuth()), "users", WORKER_UID)));
+
+  // NOT asserted here: that a brand-new account cannot create a profile carrying a name. It must be able
+  // to -- that is sign-up, and the person supplies their own name on the very first write. `beforeEach`
+  // comments and `saveUserIdentity` both rely on it. An earlier draft of this test asserted the opposite
+  // and was simply wrong; it passed review because a test that fails closed looks like a passing test
+  // until something exercises the allowed path.
+  await assertSucceeds(
     setDoc(doc(as("uid_new_identity", freshAuth()), "users", "uid_new_identity"), {
       fullName: "A Brand New Person",
+      phoneNumber: "+256700000011",
     })
   );
 
