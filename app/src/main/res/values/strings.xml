@@ -251,7 +251,7 @@
     <string name="drawer_invite_title">Invite friends</string>
     <string name="drawer_invite_sub">Share your code and see who joined</string>
 
-    <string name="empty_no_workers_title">We couldn't find a worker</string>
+    <string name="empty_no_workers_title">We couldn\'t find a worker</string>
     <string name="empty_no_workers_at_all">There are no workers on Skills Exchange yet. Please check again soon.</string>
     <string name="empty_nothing_in_area">There are workers, but none in this area yet. Try a nearby area.</string>
     <string name="empty_none_available">Workers are listed, but none are available right now. Try again later, or look at everyone.</string>

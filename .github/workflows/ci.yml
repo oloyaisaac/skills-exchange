@@ -463,6 +463,13 @@ jobs:
       - run: node scripts/check_architecture_guards.mjs
       - run: node scripts/check_query_limits.mjs --selftest
       - run: node scripts/check_query_limits.mjs
+      # The resource string that broke the Android build. `mergeDebugResources` aborted on an
+      # unescaped apostrophe, so the unit-test task never ran, no TEST-*.xml was written, and the
+      # job reported only "exit code 1" -- two jobs failed for one character and the actual error
+      # was not visible anywhere in the checks UI. This reads the files as TEXT on purpose: a parser
+      # normalises the exact characters AAPT rejects.
+      - run: node scripts/check_string_resources.mjs --selftest
+      - run: node scripts/check_string_resources.mjs
       - run: node scripts/check_consent_version.mjs
       # A compliance table that claims a consent capability the code does not have. The
       # "optional marketing consent" row said IMPLEMENTED and described an UNWIRED pure core; ROPA.md
