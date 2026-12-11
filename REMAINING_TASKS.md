@@ -1,7 +1,7 @@
 # REMAINING TASKS — VERIFIED STATUS
 
-**Verification date:** 2026-11-30
-**Verified against:** `main` @ `4541aea` (`remaining impl`)
+**Verification date:** 2026-12-11
+**Verified against:** `arena/15535ed2-skills-exchange` @ `e1b9e193`, plus **CI runs `48868121702` / `48868121749` / `48860487842`**
 **Method:** source code read directly. No claim below is taken from a prior report, changelog or
 progress note in this file.
 
@@ -30,12 +30,15 @@ progress note in this file.
 | Capability | Available? | Consequence |
 |---|---|---|
 | Node.js / npm | ✅ | `functions/` build and tests run |
-| `functions` `npm test` | ✅ | 2032/2032 pass |
+| `functions` `npm test` | ✅ | **2218/2218** pass; coverage **1933/1933** at 97.21% (floors met) |
 | JRE (Temurin 25.0.5.1 via PyPI) | ✅ | `java` runs — but it is **JRE-only**: there is no `javac` |
 | Kotlin compiler 2.2.10 (via npm) | ✅ | Logic and contract sources compile and their assertions execute — `verification/kotlin-check/run.sh`, **56/56** |
 | Gradle / AGP | ❌ | The distribution and every plugin host are unreachable (`SSL_ERROR_SYSCALL`), so no Gradle task runs |
 | Android SDK / androidx / device | ❌ | No `android.jar` or `.aar` exists on disk and Google Maven is blocked, so there is **no AAPT2, no manifest merge, no dexing, no APK, no device run** |
-| Firestore emulator | ❌ | Its jar is hosted on `storage.googleapis.com`, which is blocked; `rules-test/` cannot run here |
+| Firestore emulator, **locally** | ❌ | Its jar is hosted on `storage.googleapis.com`, blocked in this sandbox |
+| Firestore emulator, **in CI** | ✅ | **It runs.** `48860487842` executed 174 Firestore assertions (log in `ci-logs-rules`). The two rows are different environments and conflating them was an error in earlier reporting |
+| Storage emulator uploads | ❌ | Re-measured this milestone: 13/13 upload tests fail `storage/unknown` before any rule is consulted (REM-014) |
+| Android build (Gradle/AGP/SDK), **in CI** | ✅ | `Compile and unit tests` and `Release build (R8 + shrink)` both pass at `887b6ace`. Locally still ❌ |
 | MTN MoMo sandbox | ❌ | No live payment E2E |
 
 The JDK row changed in the 2026-11-24 verification round: a JRE is now obtainable, which is what made a
@@ -207,6 +210,21 @@ run, because the service account does not exist yet.
 | 18 (payment E2E) | Needs an MTN MoMo sandbox credential |
 | 19 (Google sign-in) | Needs a device or emulator |
 | ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 175 tests on every PR (174 + a must-succeed regression test added in this milestone). |
+
+### SEC-010 migration: blocked on owner authority, not on engineering
+
+These are the three things between "the rules are verified" and "the rules may be deployed". Each is
+**deliberately not done** here; see `docs/security/SEC_010_MIGRATION_READINESS.md`.
+
+| Item | Blocked by | Ready when |
+|---|---|---|
+| Inventory live administrator claims | No credentials reach production or staging from any environment this work ran in. `scripts/inventory-admin-claims.cjs` is written, tested (33 unit + 4 cross-check), and read-only. | The owner runs it with their own credentials and brings back the output |
+| Decide whether the ≤1h revocation window is acceptable | A demoted administrator's existing ID token still satisfies `firestore.rules` for up to one hour; only two money callables consult `revoked_sessions`. Closing it in the rules costs a document read on every request. | Owner decision: accept, or scope the rules change |
+| Provision role-scoped claims **before** deploying the rules | Deploying first turns a correctly-scoped administrator into one who cannot reach their queue, and it looks like a bug. Each row needs a named approver (`ADMIN_ROLE_PROVISIONING.md`). | Roster populated and approved; claims re-provisioned and read back |
+
+**Also unverified and not claimed:** REM-014's two Storage acceptance criteria (uploads are refused by the
+emulator before any rule runs), and any behaviour on a real device — the Android checks that pass are CI's
+Gradle build and JVM tests, not a phone.
 
 ### To go to production, in order
 
