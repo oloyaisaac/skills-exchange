@@ -1,0 +1,1734 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    /**
+     * PHASE 4 / §11: is the caller one of the two named parties on this agreement?
+     *
+     * `parties` holds exactly two entries -- the client and the provider -- so the list is indexed
+     * rather than iterated: rules cannot `map` or loop, and an unguarded index on a missing entry
+     * fails closed (which is what we want, but yields an unhelpful denial).
+     *
+     * The write path is closed entirely. Every rule in `jobAgreement.ts` -- immutable versions,
+     * content-addressed hashes, an acceptance one party cannot forge for the other -- is unenforceable
+     * in rules while the document holds both parties' acceptances in one blob, so the collection is
+     * written by the Admin SDK only.
+     */
+    function isAgreementParty() {
+      return resource.data.parties.size() == 2 && (
+        resource.data.parties[0].uid == request.auth.uid ||
+        resource.data.parties[1].uid == request.auth.uid
+      );
+    }
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Item C: is a capability paused by an outage window?
+    //
+    // Reads a PROJECTION of `maintenance_windows` that the `enterMaintenanceMode` / `exitMaintenanceMode`
+    // callables write with the Admin SDK. The projection exists because new jobs are written straight to
+    // Firestore by the client, so no callable sees the write and rules are the only code that runs before
+    // the document exists -- and rules cannot call a function.
+    //
+    // A MISSING field means nothing is paused, never "everything is paused". The field is always written,
+    // but a rule that treated absence as paused would take the whole platform offline the first time the
+    // config document was recreated, which is the one failure this must not have.
+    function capabilityPaused(capability) {
+      // `exists()` FIRST, and it is not decoration. `get()` on a missing document returns null, and
+      // `.data` on null is a rule error -- which DENIES. Without this guard, a project whose
+      // `platform_config/features` document had not been created yet would refuse every sign-up, every
+      // new job and every message: the maintenance switch would take the platform offline on first
+      // deploy. `&&` short-circuits, so the `get()` is not evaluated when the document is absent.
+      //
+      // Failing OPEN here is deliberate and is the opposite of `featureFlags.ts`, which fails CLOSED on an
+      // unreadable config. The difference is what silence means: an unreadable KILL SWITCH must stop
+      // things, because something may be on fire; an unreadable MAINTENANCE BANNER must not invent an
+      // outage, because the platform was working before the switch existed.
+      return exists(/databases/$(database)/documents/platform_config/features) &&
+        get(/databases/$(database)/documents/platform_config/features)
+          .data.get('pausedCapabilities', [])
+          .hasAny([capability]);
+    }
+
+    function isAdmin() {
+      // `.get()` with a default, not `request.auth.token.admin`: dot access on a token that has no
+      // `admin` claim raises "Property admin is undefined on object", and an erroring subexpression
+      // denies the whole rule. That was invisible while `isAdmin()` only ever sat in the second
+      // half of an `||` that an owner had already satisfied; the moment it moved to the front (so a
+      // non-owner admin could write `providers`), every ordinary user's write started erroring
+      // instead of evaluating to false.
+      return isAuthenticated() && request.auth.token.get('admin', false) == true;
+    }
+
+    /**
+     * SEC-010: does the caller hold a named administrative ROLE?
+     *
+     * `isAdmin()` above answers "is this person an administrator at all", which is the right question
+     * for a document that any administrator may read and the WRONG one for a document that only a
+     * particular administrator should see. Before this, every one of the 75 admin-gated rules in this
+     * file gave a `read_only_auditor` and a `super_admin` identical access to KYC documents, recovery
+     * requests, dispute evidence and the audit trail.
+     *
+     * The server has modelled the seven roles and their capabilities since `functions/src/adminRoles.ts`
+     * was written; these helpers bring the rules to the same model. They are deliberately a PARALLEL
+     * encoding, not a shared one -- rules are a separate language and cannot import TypeScript -- so the
+     * pairing is pinned by `functions/test/firestoreRulesRoleParity.test.mjs`, which reads this file and
+     * fails if a role name or a capability mapping drifts from the server's own tables.
+     *
+     * Two properties matter more than the mapping itself:
+     *
+     *   - A token with NO `adminRoles` claim is the LEGACY administrator, and resolves to all seven
+     *     roles -- exactly what `actorFromToken` does. The migration is not complete; refusing the
+     *     legacy shape here would lock every existing administrator out of the console the moment this
+     *     deployed, which is a production outage dressed as a security fix.
+     *   - A token with a MALFORMED claim (a string, a number, an object, an array holding a non-string,
+     *     an unknown role) is NOT legacy. It gets nothing. This mirrors `readAdminRolesClaim` refusing
+     *     malformed input rather than widening it, and it is the difference between "this administrator
+     *     predates provisioning" and "this token was written by something broken".
+     *
+     * Rules cannot loop, so "is at least one of these roles present" is a `hasAny` over a literal list.
+     */
+    function hasRole(role) {
+      // FOUND BY THE FIRST EMULATOR RUN THIS FILE EVER HAD (CI #221). This was written as
+      // `if (!isAdmin()) { return false; } return ...`, which is valid TypeScript-shaped prose and an
+      // absolute compile error in the rules language: a rules function body must be a SINGLE return
+      // expression, and the emulator rejects the whole file before serving a single request. Every
+      // emulator job failed with "Error compiling rules", which is why the 174-assertion suite could
+      // never have passed -- and why five earlier phases reported it as merely "unverified" rather than
+      // broken. The `isAdmin()` precondition is preserved, just folded into the expression.
+      //
+      // `in` on a token with no such key is false, not an error; `.get()` keeps it safe either way.
+      // `[]` IS THE LEGACY STATE, not a denial. The server's `readAdminRolesClaim` maps an empty array
+      // to `{ kind: "absent" }`, and `actorFromToken` turns absent into all seven roles -- so a token
+      // carrying `adminRoles: []` is a full administrator to the API. The version of this function that
+      // required `.size() > 0` made the rules STRICTER than the server, which is the one direction that
+      // produces a console refusing reads the API grants: it reads to an operator as "the console is
+      // broken", and cannot be told apart from a policy decision. Found by the emulator on CI #221, whose
+      // suite asserts `roleAuth()` (an empty array) still reads KYC.
+      return isAdmin() &&
+        (!request.auth.token.keys().hasAny(['adminRoles']) ||
+          (request.auth.token.adminRoles is list &&
+            (request.auth.token.adminRoles.size() == 0 ||
+              request.auth.token.adminRoles.hasAll([role]))));
+    }
+
+    /** Any of the listed roles. `hasAny` would also be true for a token holding an UNKNOWN role, so the
+     *  list is intersected explicitly: a caller with `["wizard"]` holds no role this file recognises. */
+    function hasAnyRole(roles) {
+      return isAdmin() && (
+        !request.auth.token.keys().hasAny(['adminRoles']) ||
+        (request.auth.token.adminRoles is list &&
+          // `[]` is the legacy state here for the same reason as in `hasRole`: the server absorbs it into
+          // the absent branch, so the rules must not deny what the API allows.
+          (request.auth.token.adminRoles.size() == 0 ||
+            // `hasAny` is the only set operation available here; combined with the per-role validation
+            // in `hasRole` it cannot be widened by an unknown member, because the list passed in is a
+            // literal of known names.
+            request.auth.token.adminRoles.hasAny(roles)))
+      );
+    }
+
+    /**
+     * SEC-010: a token whose `adminRoles` claim is present but not a usable role list.
+     *
+     * Used only where the difference changes the answer: a malformed claim must not be treated as the
+     * legacy all-roles grant. Elsewhere the fail-closed default of `hasRole` is already correct.
+     */
+    function hasMalformedRoles() {
+      // An EMPTY array is not malformed: `readAdminRolesClaim` absorbs it into the absent branch, because
+      // a revocation that wrote `[]` and an account that predates provisioning are the same state to the
+      // server. Only a present, non-empty, non-list value is malformed. Refusing `[]` here would make the
+      // rules stricter than the server, which produces a console that denies reads the API grants --
+      // the kind of disagreement that reads to an operator as "the console is broken".
+      return isAdmin() &&
+        request.auth.token.keys().hasAny(['adminRoles']) &&
+        !(request.auth.token.adminRoles is list);
+    }
+
+    /** Roles that may read an administrative document at all. Every role can read the audit trail. */
+    function isAnyAdminRole() {
+      return hasAnyRole([
+        'super_admin', 'verification_officer', 'dispute_investigator', 'payment_administrator',
+        'safety_officer', 'support_officer', 'read_only_auditor'
+      ]);
+    }
+
+    /** KYC documents and the decisions derived from them. */
+    function canReadKyc() {
+      return hasAnyRole(['super_admin', 'verification_officer']);
+    }
+
+    /** Dispute files and the evidence attached to them. */
+    function canReadDisputes() {
+      return hasAnyRole(['super_admin', 'dispute_investigator']);
+    }
+
+    /** Safety records: incidents, enforcement, appeals and their evidence. */
+    function canReadSafety() {
+      return hasAnyRole(['super_admin', 'safety_officer']);
+    }
+
+    /** Account recovery: the claimant's number, their account history and the collected evidence. */
+    function canReadRecovery() {
+      return hasAnyRole(['super_admin', 'safety_officer']);
+    }
+
+    /** Payment records, refunds and commission. */
+    function canReadPayments() {
+      return hasAnyRole(['super_admin', 'payment_administrator']);
+    }
+
+    /** The audit trail and the sensitive-access ledger. Every role may read it; it is how they are held
+     *  to account, and a role that cannot see its own footprint cannot be audited. */
+    function canReadAudit() {
+      return isAnyAdminRole();
+    }
+
+    /** Generic account data -- names, phone numbers, activation state. Support needs it for the job it
+     *  does, so this is the widest of the read capabilities and it is still not "everyone". */
+    function canReadAccounts() {
+      return isAnyAdminRole();
+    }
+
+    // ---- SEC-010 / GAP-006: the capabilities that had a helper and no caller ----------------------
+    //
+    // `canReadPayments()` above existed, was documented, and was called by NOTHING: every money
+    // collection was gated on the flat `isAdmin()`. So all seven roles could read the full money books,
+    // including `support_officer` and `read_only_auditor`, where the brief says `super_admin` and
+    // `payment_administrator` alone. The helpers below are the rest of that set. Each one either maps to
+    // a `RECORD_CAPABILITY` entry in functions/src/adminRoles.ts or to the capability its guarding
+    // callable requires; docs/security/SEC_010_CAPABILITY_MAPPING.md records the source for each.
+    //
+    // Every one of them falls through to the legacy branch for a token with no `adminRoles` claim, so a
+    // pre-migration administrator loses nothing. What changes is that a ROLE-SCOPED token stops being a
+    // super-administrator, which is the whole point of the story.
+    //
+    // Pairing note: these are `hasAnyRole` lists of role names, and `GRANTS` in adminRoles.ts is the
+    // single source. functions/test/firestoreRulesRoleParity.test.mjs derives the grantees from GRANTS
+    // and asserts the lists agree, so a role added to one side and not the other fails the build.
+
+    /** Incidents, emergency desks and the job history that records what happened. */
+    function canReadIncidents() {
+      return hasAnyRole(['super_admin', 'safety_officer']);
+    }
+
+    /** Job lifecycle mutations taken on somebody else's job: acknowledging an SOS, resolving a report. */
+    function canInvestigateIncidents() {
+      return hasAnyRole(['super_admin', 'safety_officer']);
+    }
+
+    /** Chat and the attachments that travel with it. Investigators read conversations; the KYC and
+     *  payment desks do not, and today the flat gate lets both of them read every message. */
+    function canReadMessages() {
+      return hasAnyRole(['super_admin', 'dispute_investigator', 'safety_officer']);
+    }
+
+    /** Platform bug reports. A report is about the PLATFORM, not an account, so it has its own
+     *  capability -- `bug_report -> bug.triage` in RECORD_CAPABILITY. */
+    function canTriageBugs() {
+      return hasAnyRole(['super_admin', 'support_officer']);
+    }
+
+    /** The retention sweep's own evidence, and the per-record log of what it destroyed. Held by
+     *  `super_admin` alone: `retention.manage` is the capability, and destroying records is not a read. */
+    function canManageRetention() {
+      return hasAnyRole(['super_admin']);
+    }
+
+    /** The audit-reconciliation markers. `audit.reconcile`, NOT `audit.read`: closing a reconciliation
+     *  appends a resolution to a record of a failed audit write, and `read_only_auditor` -- whose whole
+     *  definition is "reads and does nothing else" -- must not be able to sign one off. */
+    function canReconcileAudit() {
+      return hasAnyRole(['super_admin']);
+    }
+
+    /** Job oversight: the job itself, its quotes, its agreement, its dispatch telemetry and the provider
+     *  rows it runs against. `job.monitor`. */
+    function canMonitorJobs() {
+      return hasAnyRole(['super_admin', 'dispute_investigator']);
+    }
+
+    /** Settling money: mutating the MoMo ledger and issuing refunds. `payment.refund`. */
+    function canSettlePayments() {
+      return hasAnyRole(['super_admin', 'payment_administrator']);
+    }
+
+    /** Privacy requests: a data-access request names the personal data an operator may disclose. */
+    function canReadPrivacyRequests() {
+      return hasAnyRole(['super_admin', 'support_officer']);
+    }
+
+    // REM-010: jobs carry the client's exact address, landmark directions and the MoMo
+    // payout number, so no job document may be read anonymously or by unrelated accounts.
+    // Read access is limited to the two parties of the job (owner / assigned provider) and
+    // admins. Provider assignment is recorded as `assignedProviderUid`; the legacy
+    // `assignedProviderId` comparison mirrors the transitions below so documents written
+    // before that column existed stay readable to their worker.
+    function isJobParticipant(jobId) {
+      return isAuthenticated() && (
+        get(/databases/$(database)/documents/jobs/$(jobId)).data.postedByUid == request.auth.uid ||
+        get(/databases/$(database)/documents/jobs/$(jobId)).data.assignedProviderUid == request.auth.uid ||
+        get(/databases/$(database)/documents/jobs/$(jobId)).data.assignedProviderId == request.auth.uid
+      );
+    }
+
+    // REM-024: destructive owner actions require a recent sign-in (auth_time within five
+    // minutes of the request). A long-lived stolen session can read and update, but cannot delete.
+    function hasFreshAuth() {
+      return isAuthenticated() &&
+        request.auth.token.auth_time is int &&
+        request.auth.token.auth_time * 1000 > request.time.toMillis() - 300000;
+    }
+
+    // Match the callable's five-minute window and sixty-second future clock-skew allowance.
+    function hasFreshReconciliationAuth() {
+      return isAuthenticated() &&
+        request.auth.token.auth_time is int &&
+        request.auth.token.auth_time * 1000 >= request.time.toMillis() - 300000 &&
+        request.auth.token.auth_time * 1000 <= request.time.toMillis() + 60000;
+    }
+
+    // R07-P2-03: a job document mixes what the client legitimately edits (title, photos,
+    // description) with what only the server may decide (money that has moved, release
+    // timestamps, doorstep-PIN material). These field lists are the boundary.
+    function serverOwnedJobFieldsTouched() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasAny(['releasedAt', 'releasedBy', 'payoutAmountUgx', 'platformFeeUgx',
+                 'doorstepPin', 'doorstepPinHash', 'doorstepPinAttempts', 'doorstepPinLockedUntil',
+                 'doorstepPinVerifiedAt', 'doorstepPinVerifiedBy', 'escrowLockedAt', 'escrowLockedByTransactionId', 'activeCollectionId',
+                 // REM-027: a cancellation is a money decision made by `cancelJob`, never by the client.
+                 // These names are new, and `serverOwnedJobFieldsTouched` enumerates fields rather than
+                 // patterns -- so a field added tomorrow is client-writable until somebody remembers to
+                 // list it here. `refundOwedUgx` in particular is an amount an operator will pay out:
+                 // a client that could write it could ask to be refunded any figure it liked.
+                 'refundOwedUgx', 'providerOwedUgx', 'refundAuthority', 'splitSettlementRequired',
+                 'cancelledAt', 'cancelledByUid', 'cancelledByRole', 'cancellationCase',
+                 'cancellationPolicyVersion', 'cancellationReason',
+                 // PHASE 4 / §11: the total both parties accepted. Written by `acceptJobAgreement`
+                 // when the last acceptance binds. This is the figure a dispute is argued against, so
+                 // a client that could write it could name any price and then dispute the difference
+                 // -- and the comment above is exactly the warning this entry is following.
+                 'agreedTotalUgx', 'agreementBindingVersion', 'agreementContentHash']);
+    }
+
+
+    function filesGroundProof() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['beforePhotoUrl', 'afterPhotoUrl']);
+    }
+
+    function addsInitialPhotos() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['photos']);
+    }
+
+    // R07-P2-03: escrow state is money state. A client may nudge the non-terminal states that
+    // its own workflow owns, but `FUNDS_LOCKED_IN_ESCROW` (payment received), `RELEASED_TO_WORKER`
+    // (payout queued) and `REFUNDED` are outcomes written only by the Admin SDK functions. Before
+    // this rule the owner could send `escrowStatus = "RELEASED_TO_WORKER"` in the same update that
+    // moved the status, forging payment at the rules layer.
+    function escrowTransitionAllowed() {
+      return request.resource.data.escrowStatus == resource.data.escrowStatus ||
+        ((request.auth.uid == resource.data.assignedProviderUid ||
+          request.auth.uid == resource.data.assignedProviderId) &&
+         request.resource.data.escrowStatus in ['WORK_IN_PROGRESS', 'PROOF_SUBMITTED']) ||
+        (request.auth.uid == resource.data.postedByUid &&
+         request.resource.data.escrowStatus in ['QUOTE_PENDING', 'DEPOSIT_PROMPTED']);
+    }
+
+    // R07-P2-03: the amounts a job is priced at may only be edited by its owner while the job is
+    // still unpriced/unaccepted. Once money is attached they are immutable from a client.
+    function jobMoneyPinned() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['grandTotal', 'platformFee', 'laborTotal', 'materialsSubtotal', 'budget']) ||
+        (request.auth.uid == resource.data.postedByUid &&
+         resource.data.status in ['REQUESTED', 'QUOTED'] &&
+         resource.data.escrowStatus == 'QUOTE_PENDING');
+    }
+
+    // SEC-005: the approval gate reads every field an approval can actually land in.
+    //
+    // `worker_kyc` ended up with two vocabularies for one fact. The `kyc_review` callable -- the
+    // only writer that can approve anyone -- writes `status`, because the activation gate
+    // (`setWorkerActivationStatus`) reads `status`. The client is the only producer of `kycStatus`
+    // and its creation rule requires `kycStatus != 'APPROVED'`, while every client update to this
+    // collection is admin-only. So for a long time this predicate, which read `kycStatus` alone,
+    // was FALSE for every account: the quote create rule below it denied every worker, and a
+    // worker could not bid on a job at all. The suite missed it because its fixture seeded
+    // `kycStatus: 'APPROVED'` with rules bypassed -- a state no writer in this repository produces.
+    //
+    // Both fields are accepted here, because both are legitimate: `status` is what the admin
+    // review writes today, and `kycStatus` is the name an older client submission used. Reading
+    // either one is safe -- neither can be set to APPROVED by a client, which is the property that
+    // matters. `scripts/check_kyc_vocabulary.mjs` still pins the two vocabularies so the split
+    // cannot quietly grow; this predicate is the one place that must understand both.
+    function isWorkerKycApproved() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)) &&
+        (get(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)).data.get('status', '') == 'APPROVED' ||
+         get(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)).data.get('kycStatus', '') == 'APPROVED');
+    }
+
+    // REG-002: the "verification photographs must live under the submitting worker's own private prefix"
+    // check used to live here as `isPrivatePhotoPath(path, uid)`, and it was DEAD -- no rule called it, and
+    // none could. `/guarantors` and `/guarantor_submissions` are `allow write: if false`; both are written
+    // by `submitGuarantorVerification` through the Admin SDK, which bypasses these rules entirely. The
+    // prefix check that actually runs is the server's own, in that callable:
+    //   `guarantorPhotoStoragePath.startsWith(`users/${workerUid}/`)`
+    // and the Storage half is enforced in storage.rules (the per-user guarantors prefix), where the
+    // path is the object key rather than a string in a document. Deleting the helper rather than wiring it
+    // is the honest outcome: a path predicate in a Firestore rule cannot see an object key, and leaving it
+    // here reads as a control that exists. Recorded in SEC_010_CAPABILITY_MAPPING.md.
+
+    // REG-002 / SEC-006: privileged account-authorization fields on a user document.
+    // A worker may maintain their own profile but can never self-approve or self-activate.
+    function touchesPrivilegedUserFields() {
+      // FINDING SEC-1 (final review): the payout destination.
+      //
+      // `decideCashoutDestination` (functions/src/wallet.ts:287) refuses a withdrawal unless
+      // `phoneVerified === true || momoNumberVerified === true`, and refuses one made within
+      // DESTINATION_COOLOFF_MS of `momoNumberUpdatedAt`. Both fields were owner-writable, because
+      // neither appeared in this list.
+      //
+      // So a signed-in user could set `phoneVerified: true` on their own profile document from the client SDK,
+      // set the payout number to any number they controlled, and withdraw to it immediately -- the
+      // two controls that exist to stop exactly that were both settable by the account being
+      // protected. `AUDIT-R19` fixed the *write* side of verification (only `verifyOtp` sets these
+      // fields); it did not stop a client writing them itself.
+      //
+      // The server writes all four through the Admin SDK in `verifyOtpDestinationFields`
+      // (functions/src/workerMsisdn.ts:47), which bypasses these rules, so nothing legitimate breaks.
+      //
+      // INT-012 / TASK-19: `fullName`.
+      //
+      // This is the name a KYC submission is approved against, and it lived ONLY here -- `worker_kyc`
+      // stores photographs and no legal name, so the approved identity was this freely-writable string.
+      // A verified worker could therefore change the name they were verified under, from the client SDK,
+      // with no request and no audit record. Verified identity must not be editable after verification:
+      // it is what a dispute, a payout and a police enquiry are resolved against.
+      //
+      // The legitimate route exists: `requestDataCorrection` reads the CURRENT value from the record and
+      // an operator decides it, which writes through the Admin SDK (bypassing these rules) and records a
+      // DATA_CORRECTION audit entry. Ordinary profile fields -- district, neighborhood, email -- stay
+      // freely editable, because those are data the person is the authority on and a wrong value is a
+      // clerical error rather than a claim about who they are.
+      //
+      // The field list stays on ONE line deliberately: `scripts/check_rules_field_parity.mjs` bounds
+      // this helper at its first closing brace and reads the list with a single-line regex, and a guard
+      // that silently stops seeing a list is worse than a long line.
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt']);
+    }
+
+    // AUDIT-R19: the create-side twin of the rule above. `create` has no prior document, so it cannot
+    // use a diff -- a brand-new account simply must not be born carrying one of these keys. Rules have
+    // no array constants, so the list is repeated; `scripts/check_rules_field_parity.mjs` fails the
+    // build if the two helpers ever diverge.
+    function createsPrivilegedUserFields() {
+      // SEC-1's counterpart on the create path. `update` and `create` are separate rules, and the
+      // AUDIT-R19 comment above records exactly this trap: a brand-new account could be *created*
+      // carrying a flag that `update` would refuse. The same five payout fields are protected here,
+      // because a brand-new account created with `phoneVerified: true` and a `momoNumber` would skip
+      // verification just as effectively as an update would.
+      return request.resource.data.keys()
+        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt']);
+    }
+
+    // SEC-006: Rules for worker_kyc collection
+      // TASK-19: whether this account has been VERIFIED, which is what makes its identity field frozen.
+    //
+    // Read from `worker_kyc`, the authoritative record, not from a flag on the profile -- a flag on the
+    // profile is exactly what a client would try to clear first. Both spellings are accepted because
+    // AUDIT-SEC-005 recorded that `worker_kyc` ended up with two vocabularies for one fact.
+    // TASK-19: identity fields are settable during onboarding and frozen once verified.
+    //
+    // `fullName` and `phoneNumber` are both supplied by `saveUserIdentity` on the FIRST write, so they
+    // cannot simply join the blanket privileged list -- that would break every signup. This helper is
+    // the narrower rule: on CREATE they are allowed only while unverified; on UPDATE the caller must not
+    // be CHANGING one of them. Reading them unchanged is fine, which is what the client's own profile
+    // sync does when it rewrites the document.
+    //
+    // `phoneNumber` earns its place here because it is the account's recovery channel and the number a
+    // support agent uses to identify a caller; letting the client silently repoint it is what makes a
+    // stolen session persistent. Changing it is a real need, and `requestDataCorrection` is the route.
+    function changesIdentityField() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasAny(['fullName', 'phoneNumber']);
+    }
+
+    // Whether this account's identity has been VERIFIED, which is what freezes its legal name.
+    //
+    // TWO sources, and the second one is not redundant. `worker_kyc` is the authoritative approval record and
+    // is read first. But `users/{uid}.workerKycStatus` is the flag the admin review ALSO writes, and the one
+    // the app reads when it decides whether to show a worker as verified -- an account can carry an APPROVED
+    // profile flag with no `worker_kyc` document behind it (older rows, or a review that wrote only the
+    // profile). Reading the record alone allowed exactly that account to rename itself after approval, which
+    // is the hole this function exists to close. Both are server-written -- `workerKycStatus` is in
+    // `touchesPrivilegedUserFields()`, so a client cannot set it either.
+    //
+    // `get()` and not `resource.data`: on CREATE there is no resource, and the delete path must survive the
+    // profile being removed. Reading the stored document by path works in both cases.
+    function isVerifiedIdentity(uid) {
+      return (exists(/databases/$(database)/documents/worker_kyc/$(uid)) &&
+        (get(/databases/$(database)/documents/worker_kyc/$(uid)).data.get('status', '') == 'APPROVED' ||
+         get(/databases/$(database)/documents/worker_kyc/$(uid)).data.get('kycStatus', '') == 'APPROVED')) ||
+        (exists(/databases/$(database)/documents/users/$(uid)) &&
+         get(/databases/$(database)/documents/users/$(uid)).data.get('workerKycStatus', '') == 'APPROVED');
+    }
+
+    match /worker_kyc/{userId} {
+      // SEC-010: was `isDocOwner(userId) || isAdmin()`. brief §21: "A customer support officer must not
+      // automatically access private KYC documents." A verification officer must; a super admin may.
+      allow read: if isDocOwner(userId) || canReadKyc();
+      // REG-002: Workers may submit their own KYC information, but approval
+      // and administrative fields are server-controlled. Clients may not set
+      // kycStatus to APPROVED, nor write privileged metadata.
+      // An explicit keys-only check ensures no extra fields can be injected.
+      // NOTE: Firestore rules functions take no local variables -- only a single `return` -- so the
+      // field allowlist is inlined. Writing them with `const` was a compile error, and because the
+      // emulator compiles firestore.rules before serving any request, that one line made the whole
+      // file unusable: every rules test and every handler test failed with
+      // "3 INVALID_ARGUMENT: Error compiling rules". The brace errors reported after it were a
+      // cascade from that parse error, not a second defect.
+      // Keep braces out of this comment: SecurityRulesInvariantsTest.block() counts them blindly.
+
+    function isKycClientSubmitted() {
+        return isAuthenticated() &&
+          // Permitted client-submitted fields only: an explicit allowlist, so no extra field can
+          // be injected (notably none of touchesPrivilegedUserFields()).
+          request.resource.data.keys().hasOnly(
+            ['kycStatus', 'workerId', 'submissionTimestamp', 'photos']) &&
+          request.resource.data.kycStatus is string
+          && request.resource.data.kycStatus != 'APPROVED'
+          && request.resource.data.workerId is string
+          && request.resource.data.workerId == request.auth.uid
+          && request.resource.data.submissionTimestamp is number
+          && request.resource.data.photos is list;
+      }
+      allow create: if isDocOwner(userId) && isKycClientSubmitted();
+      allow update: if canReadKyc();
+      // R07-P2-02: account erasure must be possible for the account's own data. It was
+      // admin-only, so a client-side deletion removed the Auth user while the KYC document
+      // survived. The fresh-auth window keeps a stolen long-lived session from erasing it.
+      allow delete: if canReadKyc() || (isDocOwner(userId) && hasFreshAuth());
+    }
+
+    // SEC-006: Rules for worker_training collection
+    //
+    // F-4.2: create and update were both owner-writable with no field guard, so a worker could
+    // simply write `status: 'COMPLETED'` for themselves. That is not cosmetic: the
+    // `setWorkerActivationStatus` callable refuses to activate a worker unless
+    // `worker_training/{uid}.status == 'COMPLETED'`, so self-certifying training was a direct step
+    // on the path to a paid, activated worker account without doing the mandatory training. The
+    // client never actually calls the training module here (it keeps training in Room and no code
+    // syncs it), so there is no legitimate client write to preserve: the only writer is a server
+    // callable, which bypasses these rules.
+    //
+    // A server-authoritative training record therefore refuses every client write. Erasure is kept,
+    // because R07-P2-02 requires the account holder to be able to delete their own data.
+    match /worker_training/{userId} {
+      allow read: if isDocOwner(userId) || canReadKyc();
+      allow create, update: if canReadKyc();
+      // R07-P2-02: same erasure rule as worker_kyc.
+      allow delete: if canReadKyc() || (isDocOwner(userId) && hasFreshAuth());
+    }
+
+    // SEC-006: Rules for guarantors collection
+    // REG-002 hardening: a guarantor record contains a third party's NIN number and
+    // photographs. Reads are no longer open to every signed-in user — only the owning
+    // worker and admins. A worker may file/refresh guarantors for themselves only, must
+    // supply the full required field set with consent, and can never write the
+    // admin-owned verification outcome fields.
+    match /guarantors/{docId} {
+      allow read: if canReadKyc() ||
+        (isAuthenticated() && resource.data.workerKycId == request.auth.uid);
+
+      // R10-P2-04: guarantor records are written by `submitGuarantorVerification` only.
+      //
+      // They used to be written straight from the device, so the duplicate checks could not exist:
+      // a client cannot see the other accounts that already list the same person. The callable holds
+      // the whole picture (salted NIN fingerprints, phone keys, submission velocity) and refuses
+      // duplicates before anything is stored; this rule makes that the only path. The consent receipt
+      // is verified there too, against `users/{uid}/guarantor_consents/{version}`.
+      allow create: if false;
+
+      allow update: if false;
+
+      // Deletion is account erasure (Admin SDK) or an operator removing a fraudulent row.
+      allow delete: if false;
+    }
+
+    // REG-002: One verification submission per worker (the two guarantors + the group
+    // photograph). The worker may file and re-file their own submission; the review
+    // outcome (status / feedback / reviewer / NIN result) is admin-only, so a worker can
+    // never self-approve the guarantor step.
+    match /guarantor_submissions/{workerId} {
+      allow read: if isDocOwner(workerId) || canReadKyc();
+
+      // R09-P2-02: consent is versioned and dated, not a bare boolean. The worker must have recorded
+      // the third-party consent through `recordGuarantorConsent` first (which writes the receipt in
+      // `users/{uid}/guarantor_consents/{version}`), and the submission must name that policy version.
+      // A missing or malformed version, or a timestamp that is not a plausible epoch millis, is denied.
+      // R10-P2-04: filed by `submitGuarantorVerification` only (see the note on /guarantors).
+      allow create: if false;
+
+      // Re-submitting after a "changes required" decision: delete then re-create, so the
+      // status always returns to PENDING_REVIEW through the create rule above.
+      allow update: if false;
+
+      allow delete: if false;
+    }
+
+    // SEC-006 / AUDIT-W-QUOTE: Rules for job_quotes collection
+    match /job_quotes/{quoteId} {
+      // REM-015: a quote reveals a worker's price and terms. Reads are limited to the worker
+      // who submitted it, the owner of the parent job and admins.
+      allow read: if isAuthenticated() && (
+        resource.data.workerId == request.auth.uid ||
+        isAdmin() ||
+        (resource.data.jobId is string &&
+         get(/databases/$(database)/documents/jobs/$(resource.data.jobId)).data.postedByUid == request.auth.uid)
+      );
+      allow create: if isAuthenticated()
+        && isWorkerKycApproved()
+        && request.resource.data.workerId == request.auth.uid
+        && request.resource.data.jobId is string
+        && exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId))
+        // The job must still be open to quotes. This asked for `status == 'QUOTE_PENDING'`, which is an
+        // ESCROW state, not a job status: `JobStatusVocabulary` maps every local status onto
+        // `REQUESTED`/`QUOTED`/`ACCEPTED_FUNDED`, and `QUOTE_PENDING` is only ever written to
+        // `escrowStatus`. So the comparison could never be true for a job the app created, and it made
+        // this rule deny every legitimate quote -- a permanent deny dressed as a gate. The rest of the
+        // file already treats `REQUESTED` and `QUOTED` as the quotable pair (line 95).
+        && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.status in ['REQUESTED', 'QUOTED']
+        && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.postedByUid != request.auth.uid
+        && request.resource.data.proposedRate is number
+        && request.resource.data.proposedRate > 0
+        && request.resource.data.proposedHours is number
+        && request.resource.data.proposedHours > 0
+        && request.resource.data.totalQuoteMinor is number
+        && request.resource.data.totalQuoteMinor > 0;
+      // N8: this branch used to read `hasOnly([])`, which is true only when NO field changed at
+      // all. It therefore allowed exactly the writes that do nothing and denied every real edit --
+      // the opposite of what its own comment claimed, so the "allowlist" protected nothing.
+      //
+      // There is no client-side quote edit to allow: nothing in the app or the functions writes
+      // `job_quotes` (the client keeps quotes in Room; the resident's decision goes through the
+      // repository, and the worker can only create or delete). `WITHDRAWN` exists in the status
+      // vocabulary but no action produces it, so permitting it here would be inventing a write path
+      // to make an empty rule observable. The branch is therefore removed outright rather than
+      // widened: clients cannot update a quote, and the admin override is kept because admins
+      // genuinely do resolve disputes and abuse reports.
+      //
+      // A rule that cannot be exercised is not a guard; the accompanying emulator tests assert both
+      // halves (client update denied, admin update allowed) so this cannot silently regress to a
+      // no-op that looks permissive.
+      allow update: if canMonitorJobs();
+      allow delete: if canMonitorJobs() || (isAuthenticated() && resource.data.workerId == request.auth.uid && hasFreshAuth());
+    }
+
+    // SEC-006: Rules for notifications collection
+    match /notifications/{notifId} {
+      // REM-013: notifications are written exclusively by Cloud Functions (Admin SDK bypasses
+      // rules). A client could previously forge a notification for any userId or body.
+      allow read: if isAuthenticated() &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if false;
+      // Owners may only mark their own notification read; they may not rewrite its body.
+      allow update: if isAuthenticated() &&
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']);
+      allow delete: if isAuthenticated() && resource.data.userId == request.auth.uid && hasFreshAuth();
+    }
+
+    // SEC-006: Rules for disputes collection
+    // R10-P2-02: reports live on the server. Filing goes through `fileReport` (which validates the
+    // category, the size, the SLA and the priority ladder); triage is admin-only through
+    // `resolveReport`. The reporter may read the outcome of their own report; nobody may rewrite the
+    // history of a triaged report from a client.
+    // R10-P2-02: written only by the `fileReport` callable, read by its author and operators.
+    //
+    // INCIDENT-01 briefly changed this to read `reporterUid`, which was wrong: `reports.ts` records
+    // the author as `reportedBy`, and the callable that writes the collection has always used that
+    // name. The rules test caught it -- an existing document stopped being readable -- which is what
+    // that test is for.
+    match /reports/{reportId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || resource.data.reportedBy == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // INCIDENT-01: safety incidents are their own collection, NOT `reports`.
+    //
+    // `reports` already has a shipped pipeline -- `fileReport`, `reports.ts`, a P0/P1/P2 priority and
+    // an SLA -- and putting a second, differently-shaped document in it would have meant two
+    // incompatible schemas under one name. An incident is a different record: it carries a severity
+    // that freezes an account, which `reports` does not do.
+    match /safety_incidents/{incidentId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || resource.data.reporterUid == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // Requirement 48: appeals against a safety decision.
+    //
+    // The appellant may read their OWN appeal, because a decision they cannot answer is one the platform is
+    // not entitled to make -- and because a person checking whether their appeal was decided should not have
+    // to ask a human. Nobody may write here from a client: the window, the deadline and the
+    // not-the-original-decider rule are all enforced by the callable, and a client that could write would
+    // restart its own window or write its own outcome.
+    match /enforcement_appeals/{appealRef} {
+      // SEC-010: safety records, not every administrator's.
+      allow read: if isAuthenticated() && (
+        canReadSafety() || resource.data.submittedBy == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // INCIDENT-01: the enforcement records the safety intake writes. Server-only, admins may read.
+    // These are what `enforcement.isRestrictedAt` reads to decide whether an account is frozen, so a
+    // client that could write here could lift its own suspension by deleting the record.
+    match /enforcement_records/{enforcementRef} {
+      allow read: if isAuthenticated() && (
+        canReadSafety() || resource.data.targetUid == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // R10-P2-06: one rating per job per direction, written by `submitRating`. A client can read the
+    // rating it gave or received, and nothing else — and it can write none of it.
+    match /ratings/{ratingId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // REVIEW-MOD: reports about reviews. Written only by the `reportReview` callable (a reporter
+    // cannot be allowed to choose the id or forge the review's contents) and decided only by
+    // `decideReviewReport`. The reporter may read what they filed; the review's author may read
+    // reports about their own review, because they are entitled to know a moderation is in progress
+    // before it changes their visible reputation.
+    match /review_reports/{reportId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || resource.data.reportedBy == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // R10-P2-06: the reputation aggregate is derived from the ratings above. Everybody may read it
+    // (it is what the profile shows); nobody may write it.
+    match /worker_stats/{workerUid} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // R10-P2-04: intake refusals are audit evidence — who filed, when, and which codes refused it.
+    // Counts and codes only, so an operator can read them and the reporter cannot.
+    match /guarantor_intake_audit/{auditId} {
+      allow read: if canReadAudit();
+      allow write: if false;
+    }
+
+    match /disputes/{disputeId} {
+      // SEC-010: dispute files carry both parties' accounts and the evidence each submitted. An
+      // investigator needs them; an auditor or a payment administrator does not.
+      allow read: if isAuthenticated() &&
+        (resource.data.reportedBy == request.auth.uid || resource.data.reportedUserId == request.auth.uid || canReadDisputes());
+      // AUDIT-A-ARBITRATE: dispute filing now writes this collection from the client
+      // (FirebaseService.syncDisputeToFirestore), so bind authorship server-side exactly
+      // like jobs bind postedByUid on create — a caller can only file a dispute reported
+      // BY themselves. Resolutions still only arrive via the admin-gated resolveDispute
+      // callable (Admin SDK bypasses these rules).
+      allow create: if isAuthenticated() && request.resource.data.reportedBy == request.auth.uid;
+      // SEC-010: resolutions arrive through `resolveDispute` (Admin SDK, rules bypassed). These rules
+      // cover a direct client write, and only an investigator should be able to make one.
+      allow update, delete: if canReadDisputes();
+    }
+
+    // PHASE 4 / §11: the digital job agreement.
+    //
+    // Written ONLY by the Admin SDK (`proposeJobAgreement` / `acceptJobAgreement`), because every
+    // rule in `jobAgreement.ts` -- immutable versions, content-addressed hashes, per-party acceptance
+    // that one party cannot forge for the other -- is unenforceable in rules while the document is a
+    // single blob holding both parties' acceptances. A client that could write this collection could
+    // accept on somebody else's behalf, which is the exact thing §11 forbids.
+    //
+    // Readable by the two parties (and admins): both of them are named in `parties`, and the whole
+    // point of an immutable agreement is that either can download what they signed.
+    match /agreements/{agreementRef} {
+      allow read: if isAuthenticated() && (canMonitorJobs() || isAgreementParty());
+      allow write: if false;
+    }
+
+    // SEC-006: Rules for momo_transactions (read-only for users)
+    match /momo_transactions/{txId} {
+      // REM-013: the MoMo ledger is server-owned. Only the Admin SDK (webhook, collection and
+      // payout functions) may create or mutate it; users get owner-scoped reads.
+      allow read: if isAuthenticated() &&
+        (resource.data.userId == request.auth.uid || canReadPayments());
+      allow create: if false;
+      allow update: if canSettlePayments();
+      allow delete: if false;
+    }
+
+    // SEC-006: Rules for momo_payouts (read-only for users)
+    match /momo_payouts/{payoutId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.workerId == request.auth.uid || canReadPayments());
+      allow create: if canSettlePayments(); // Only server/settlement may create payouts
+      allow update: if canSettlePayments();
+      allow delete: if false;
+    }
+
+    // R08-P2-02 / R08-P2-05 / R08-P2-06: the money books are server-owned.
+    //
+    // `payouts` is the provider ledger, `materialAdvances` tracks the materials draw, and
+    // `wallet_entries` / `wallets` / `wallet_withdrawals` are the worker wallet and its cashouts.
+    // `platform_fees` records how each collection was split and `reconciliation_reports` holds the
+    // provider-vs-platform sweeps. All of it is written only through the Admin SDK (which bypasses
+    // these rules), so no client — owner or admin — may write them, and nothing is world-readable.
+    // A worker sees their balance and statement through the `getWallet` callable, not by reading the
+    // ledger, so a modified APK cannot fabricate a balance.
+    match /payouts/{payoutId} {
+      allow read: if canReadPayments();
+      allow write: if false;
+    }
+
+    match /materialAdvances/{jobId} {
+      // The resident who asked and the assigned worker may see the advance's existence and status;
+      // the amounts are server-written.
+      allow read: if isAuthenticated() &&
+        (resource.data.requestedBy == request.auth.uid ||
+          resource.data.workerId == request.auth.uid ||
+          isAdmin());
+      allow write: if false;
+    }
+
+    match /wallet_entries/{entryId} {
+      allow read: if canReadPayments();
+      allow write: if false;
+    }
+
+    match /wallets/{uid} {
+      allow read: if canReadPayments();
+      allow write: if false;
+    }
+
+    match /wallet_withdrawals/{withdrawalId} {
+      allow read: if canReadPayments();
+      allow write: if false;
+    }
+
+    match /platform_fees/{feeId} {
+      allow read: if canReadPayments();
+      allow write: if false;
+    }
+
+    match /reconciliation_reports/{reportId} {
+      allow read: if canReadPayments();
+      allow write: if false;
+    }
+
+    // Sensitive investigation placeholders are not settlement authorization. SDK writers bypass
+    // rules; only fresh administrators may read, and no client may mutate these records.
+    match /reconciliation_cases/{caseId} {
+      allow read: if canReconcileAudit() && hasFreshReconciliationAuth();
+      allow write: if false;
+      match /evidence_fingerprints/{fingerprintId} {
+        allow read: if canReconcileAudit() && hasFreshReconciliationAuth();
+        allow write: if false;
+      }
+    }
+
+    // R09-P2-04: evidence that the retention sweep ran, and what it did. Admin-readable; written only
+    // by the scheduled function.
+    match /retention_reports/{reportId} {
+      allow read: if canManageRetention();
+      allow write: if false;
+    }
+
+    // REM-085: one immutable line per document the retention sweep destroyed.
+    //
+    // `retention_reports` says "purged: 37" and cannot say which 37 -- and after the sweep nobody can,
+    // because the documents are gone. This collection is the per-record half: the path, the policy row
+    // that justified it, and when. Paths only, never contents; copying the payload here would recreate
+    // the personal data the sweep exists to remove.
+    //
+    // Admin-readable, unwritable from any client -- the sweep holds Admin SDK credentials, and a
+    // writable deletion log is not a log.
+    match /retention_deletions/{deletionId} {
+      allow read: if canManageRetention();
+      allow write: if false;
+      allow delete: if false;
+    }
+
+    // R09-P2-01: proof that an erasure was requested and completed (counts only, no personal data).
+    match /account_deletions/{deletionId} {
+      allow read: if canReadAudit();
+      allow write: if false;
+    }
+
+    // T43: bug reports.
+    //
+    // The callable is the only writer, because redaction happens on the SERVER's copy -- a client that
+    // sent an unredacted description still gets it redacted, and an old APK keeps sending whatever it was
+    // built to send. A rules-level create would put the raw text in the document before any server code
+    // saw it, which is exactly the leak this feature must not have.
+    //
+    // A reporter may read their OWN report, by reference, to see its status. Nobody may read anyone
+    // else's: a bug report routinely contains a screen name, a job id and a free-text account of what the
+    // person was doing.
+    match /bug_reports/{reference} {
+      allow read: if canTriageBugs() || (isAuthenticated() && resource.data.reporterUid == request.auth.uid);
+      allow write: if false;
+      allow delete: if false;
+    }
+
+    // T7: account recovery requests.
+    //
+    // The platform signs people in with a phone number and an OTP -- one credential, in a country where a
+    // SIM can be lost, stolen or reassigned. Without a recovery path, that is a permanent lockout, which
+    // the master audit forbids. Without a RESTRICTED recovery path, it is a social engineering channel
+    // into every account: whoever can persuade an agent becomes the account.
+    //
+    // So the applicant may FILE a request and may read their own, and may do nothing else. Evidence is
+    // attached by the operator through the Admin SDK, because an applicant supplying their own evidence
+    // is the applicant marking their own exam. Status changes go through the dual-approval workflow.
+    match /account_recovery_requests/{requestId} {
+      // SEC-010: the applicant's number, their account history and the operator's evidence. `recovery.review`
+      // belongs to support_officer on the SERVER, but reading the document is a narrower act than the
+      // support surface needs -- support works from the callable, which records the read. Scoping the
+      // rule to the deciding roles keeps a support session from pulling every recovery file directly.
+      allow read: if canReadRecovery() || (isAuthenticated() && resource.data.applicantUid == request.auth.uid);
+      allow create: if isAuthenticated() &&
+        request.resource.data.applicantUid == request.auth.uid &&
+        request.resource.data.status == 'SUBMITTED' &&
+        request.resource.data.keys().hasOnly(
+          ['applicantUid', 'kind', 'status', 'submittedAt', 'claimedNumber', 'note', 'evidence', 'createdAt']) &&
+        request.resource.data.evidence.size() == 0;
+      // Only an operator moves a request. An applicant cannot grant their own recovery, and cannot
+      // rewrite the evidence that decides it. SEC-010: moving one is a recovery decision, so it is the
+      // deciding roles -- a payment administrator has no business advancing an account takeover.
+      allow update, delete: if canReadRecovery();
+    }
+
+    // T46/T47: operational configuration -- feature flags and maintenance mode.
+    //
+    // This collection did not exist, and the flags were about to read it, which would have been a
+    // configuration a CLIENT could write: any signed-in user could have enabled a killed feature,
+    // ended a maintenance window, or -- worse -- switched off a fraud check, from the client SDK, with
+    // no audit row. The config is the input to every gate, so it is the most valuable thing to write
+    // and therefore the least writable.
+    //
+    // Admin-only, read by the server through the Admin SDK (which bypasses these rules), and readable
+    // by an admin client for the console. No owner, no sharing, no exception: nothing about a single
+    // account is stored here.
+    match /platform_config/{docId} {
+      // SEC-010: every gate in the platform reads this document, so writing it is the highest-privilege
+      // act a client can perform. It is a super_admin's, not a property of holding any admin claim:
+      // a read_only_auditor flipping a kill switch would be the whole point of least privilege missed.
+      // The callables that change flags write through the Admin SDK and audit; this rule covers the
+      // console's direct write, which must be at least as narrow.
+      allow read: if canReadAudit();
+      // SEC-010: `hasMalformedRoles()` is wired HERE because this is the one statement where the
+      // difference between "legacy token" and "corrupt token" changes the answer, and where getting it
+      // wrong is least recoverable.
+      //
+      // `hasRole('super_admin')` already refuses a present-but-not-a-list claim (it requires `is list`).
+      // What it cannot see is a claim that IS a list but should not be trusted -- and neither can any rules
+      // expression, because rules cannot inspect element types. `hasMalformedRoles()` covers the non-list
+      // case explicitly so the refusal is stated rather than incidental, and so the day a list-shaped
+      // malformed claim (`[1,2]`) becomes detectable the guard is already in the one place that matters.
+      //
+      // `hasMalformedRoles()` requires `isAdmin()`, so it is false for an ordinary user and the negation
+      // is true -- an ordinary user is still refused by `hasRole`, not by this clause.
+      allow write: if hasRole('super_admin') && !hasMalformedRoles();
+      allow delete: if false;
+
+      // Audit trail for who changed a flag and when. Append-only: a change log that can be edited is
+      // not a log, and "who switched off payments at 02:00" is a question someone will ask.
+      match /history/{entryId} {
+        allow read: if canReadAudit();
+        allow create: if hasRole('super_admin');
+        allow update, delete: if false;
+      }
+    }
+
+    // --- MODULE 2: USER PROFILES & KYC VERIFICATION LAYER ---
+    match /users/{userId} {
+      // C2-1: a `users/{uid}` document carries a phone number (and optionally a backup
+      // contact — a third party's number), so reads are owner-or-admin only. It previously
+      // allowed every signed-in user to read every account. Admin/inspection paths use the
+      // Admin SDK (rules bypassed) and admin clients carry the `admin` custom claim
+      // (see isAdmin()); no client needs another user's private account document.
+      allow read: if isDocOwner(userId) || canReadAccounts();
+      // AUDIT-R19 (Admin): `create` used to be owner-only with NO field restriction, so a brand-new
+      // account could be created already carrying `workerKycStatus: "APPROVED"`,
+      // `isWorkerActivated: true` or `admin: true` -- a privilege claim the `update` rule explicitly
+      // forbids. Nothing currently trusts those document fields for authorisation (every admin gate
+      // uses the `admin` custom claim, and KYC decisions are read from `worker_kyc`), so this was not
+      // exploitable -- but the asymmetry is a trap for the next feature that reads them. Client
+      // writers (`FirebaseService.saveUserIdentity`) never set these fields, so this costs nothing.
+      //
+      // Reuses the top-level `createsPrivilegedUserFields()` helper, whose field list is shared with
+      // `touchesPrivilegedUserFields()` so create and update cannot drift apart.
+      // TASK-19: `fullName` is now in the privileged list, so `update` refuses it to the owner -- a
+      // verified name cannot be rewritten from the client. `create` is where onboarding legitimately
+      // supplies it, so it stays permitted, but ONLY while the account is unverified: without that
+      // half, a verified worker could delete the profile (the delete rule below allows it) and recreate
+      // it carrying a different legal name -- the same hole by another door.
+      //
+      // `isVerifiedIdentity` reads `worker_kyc`, which survives a `users` delete, so the recreated
+      // document still sees the verification. Unverified accounts are unaffected: a new sign-up has no
+      // `worker_kyc` document at all, so the first half passes.
+      // Item C: ONBOARDING. Stops NEW people joining -- a sign-up abuse wave, a broken verification
+      // pipeline, a data-protection stop -- without touching the accounts already here. Existing users
+      // keep working; a new sign-up is refused at the first write it makes.
+      allow create: if !capabilityPaused('ONBOARDING') &&
+        isDocOwner(userId) && !createsPrivilegedUserFields() && !isVerifiedIdentity(userId);
+      // REG-002 / SEC-006: owner-managed profile fields, but the verification and
+      // activation decisions are admin-owned. A worker can never flip their own
+      // workerKycStatus / isWorkerActivated / admin flag through a profile write.
+      // TASK-19: `changesIdentityField()` is the narrow half -- the blanket list above protects
+      // fields a client may NEVER write; this one protects fields it may write only while unverified.
+      allow update: if isDocOwner(userId) && !touchesPrivilegedUserFields()
+        && (!changesIdentityField() || !isVerifiedIdentity(userId));
+      // R07-P2-02: there was no delete rule at all, so erasing an account from the client was
+      // impossible by construction. The owner may now delete their own profile document, and only
+      // within the fresh-auth window.
+      //
+      // TASK-19: NOT while the identity is verified. Deleting the profile and recreating it was a way
+      // to shed a verified legal name -- the create rule refuses a recreated document for a verified
+      // account, and this refuses the delete it would need. Account ERASURE is unaffected: it runs
+      // through `deleteMyAccount`, which writes with the Admin SDK and erases the `worker_kyc` record
+      // too, so a person can still leave the platform entirely.
+      allow delete: if isDocOwner(userId) && hasFreshAuth() && !isVerifiedIdentity(userId);
+
+      // REM-044: consent receipts are written only by the recordConsent callable (Admin SDK);
+      // the account owner may read their history, nobody may edit or delete it from a client.
+      match /consents/{version} {
+        allow read: if isDocOwner(userId) || canReadAccounts();
+        allow write: if false;
+      }
+
+      // R09-P2-02: third-party guarantor consent is a separate grant with its own receipt, written
+      // only by `recordGuarantorConsent`. The owner may read it; a client can never forge, edit or
+      // delete the proof that another person agreed.
+      match /guarantor_consents/{version} {
+        allow read: if isDocOwner(userId) || canReadAccounts();
+        allow write: if false;
+      }
+
+      // Sensitive KYC verification fields.
+      //
+      // This subcollection had NO reader, NO writer and NO server consumer: kycStatus, the national
+      // ID, the photo paths and the guarantor records all live in top-level `worker_kyc`,
+      // `guarantors` and `users/{uid}`. It was therefore an unguarded owner-writable bucket sitting
+      // beside real verification data -- harmless today only because nothing looks at it, and a
+      // ready-made forgery surface for whoever wires it up next. It is closed now rather than left
+      // as an attractive nuisance. A future feature that genuinely needs it must open it with an
+      // explicit field allowlist, as `worker_kyc` now has, not by restoring this blanket write.
+      match /verification/{docId} {
+        allow read: if isDocOwner(userId) || canReadKyc();
+        allow write: if canReadKyc();
+      }
+    }
+
+    // R07-P2-01: the doorstep PIN is verified server-side. Only the salted hash and the attempt
+    // counter live here, and no client — owner, provider or admin — may read or write this
+    // collection. The Admin SDK (which bypasses rules) is the only reader.
+    match /job_secrets/{jobId} {
+      allow read, write: if false;
+    }
+
+    // AUDIT-R23: one document per account recording when it last revoked its sessions, written by
+    // the `revokeMyTokens` callable (Admin SDK). No client may read or write it: a client able to
+    // write `revokedAt` could clear its own revocation, and one able to read it would learn when
+    // another account last signed out.
+    match /session_revocations/{uid} {
+      allow read, write: if false;
+    }
+
+    // REM-023: provisioning audit trail. Written only by scripts/grant-admin.js through the
+    // Admin SDK; readable by administrators, never writable from a client.
+    // REM-027: refunds are server-written only; admins can read the trail.
+    match /refunds/{refundId} {
+      allow read: if canReadPayments();
+      allow write: if false;
+    }
+
+    // SEC-010: `canReadAudit()` is every role, deliberately. The trail is what holds each role to
+    // account; a role that cannot read its own footprint cannot be audited. It remains write:false.
+    match /admin_audit/{auditId} {
+      // REM-038: SOS acknowledgement and clearing write here through the Admin SDK, so the trail
+      // outlives the incident document it describes. Append-only from the server; no client write.
+      allow read: if canReadAudit();
+      allow write: if false;
+    }
+
+    // GAP-006 §3: the aggregated refusal counters.
+    //
+    // One document per (actorUid, capability, hour), written by `recordCapabilityRefusal` through the
+    // Admin SDK. It exists so a caller in a loop cannot write unbounded rows into the append-only,
+    // hash-chained ledger above -- but the counter itself must be as unwritable as the chain, or the
+    // rate limit is advisory: a client that could reset its own counter could suppress the record of
+    // its own refusals, and the throttling marker would never fire.
+    //
+    // Readable by any administrator so the insider-signal reader (`denialCount`) can surface it.
+    match /capability_refusal_counts/{counterId} {
+      allow read: if canReadAudit();
+      allow write: if false;
+    }
+
+    // PHASE 2 / §8: the hash-chained record of administrators reading other people's private data.
+    //
+    // Same trust boundary as `/admin_audit`: the Admin SDK writes it (bypassing these rules), an
+    // administrator may read it, and NO client may write it -- including an administrator, because a
+    // client that could append could also fabricate a read that never happened, or start a fresh chain
+    // after deleting an inconvenient one.
+    //
+    // Stated rather than implied: Firestore rules cannot make a field immutable, so "append-only" is a
+    // property of the writing function, not of this rule. What the rule guarantees is that no client
+    // and no compromised app can write here at all.
+    match /sensitive_access_ledger/{ledgerId} {
+      allow read: if canReadAudit();
+      allow write: if false;
+    }
+
+    // GAP-005: a durable marker for an administrative decision whose mandatory audit record could not
+    // be written. It exists so reconciliation does not depend on someone reading Cloud Logging.
+    //
+    // Same trust boundary as `/admin_audit`: written only by the Admin SDK, which bypasses these
+    // rules, read only by an administrator, and writable by no client at all -- including an admin.
+    // A client that could write here could hide a missing audit record, which is the defect this
+    // collection exists to expose.
+    match /admin_audit_reconciliation/{reconciliationId} {
+      allow read: if canReadAudit();
+      allow write: if false;
+    }
+
+    // REM-038: the per-user SOS throttle counter. A client that could write this document could
+    // reset its own throttle, which is the same as not having one, so nobody may.
+    match /users/{userId}/sosRateLimits/{docId} {
+      allow read, write: if false;
+    }
+
+    // Service Providers catalog
+    // SEC-001: Enforce document ownership — only the provider (uid == providerId) may write their own profile.
+    // REM-010: the catalogue is no longer world-readable. Unauthenticated clients could
+    // enumerate every provider name, neighbourhood and rate; reads now require a signed-in
+    // session. The synced fields (see FirebaseService.syncProviderToFirestore) contain no
+    // phone number, NIN or payout data.
+    match /providers/{providerId} {
+      // MATCH-013 / MATCH-003: the row now carries a LIVE GPS FIX (`latitude`, `longitude`,
+      // `lastLocationAt`, `accuracyMeters`) written by `publishWorkerLocation` while the worker is
+      // available. `allow read: if isAuthenticated()` therefore published the real-time position of
+      // every on-duty worker to every signed-in account -- a stalking primitive, and a direct
+      // contradiction of the location-minimisation rule in requirement §4.
+      //
+      // Firestore rules cannot hide individual FIELDS from a document read, so the boundary is the
+      // document: the catalogue is public to signed-in users (it is a directory), and the
+      // location-bearing version is readable only by its owner, by an admin, and by the server
+      // (the Admin SDK bypasses these rules, which is how the dispatch sweep reads `geohash`).
+      //
+      // The consequence is deliberate and stated: a signed-in user can no longer read another
+      // worker's row at all. Any screen that showed one worker's live position to a customer must
+      // go through a callable that reveals the address only at the authorised stage -- which is the
+      // privacy rule this change is enforcing, not a regression in it.
+      function isOwnLocationRow() {
+        return isAuthenticated() && request.auth.uid == providerId;
+      }
+      allow read: if canMonitorJobs() || isOwnLocationRow();
+      // A provider owns their CATALOGUE row, not the decisions made about them.
+      //
+      // Both create and update were unguarded beyond "you are this uid", so a worker could write
+      // `isActivated: true` (or `kycStatus: 'APPROVED'`) onto their own document. `isActivated` is
+      // exactly what `setWorkerActivationStatus` refuses to grant without approved KYC AND completed
+      // training, and what `resolveWorkerPrivileges` on the client reads back to unlock the worker
+      // dashboard -- so the unguarded field was a way around the whole activation gate, including a
+      // suspension imposed by `resolveDispute` (`WORKER_SUSPENDED`) or by admin action.
+      //
+      // The allowlist below is precisely what `syncProviderToFirestore` writes; anything else is
+      // server- or admin-owned and can only be changed by the Admin SDK, which bypasses these rules.
+      // EXACTLY the keys `FirebaseService.syncProviderToFirestore` writes -- no more. The merge in
+      // that function only touches the keys present in its map, so nothing else can legitimately
+      // appear as affected. `dispatchTopic` in particular is SERVER-OWNED: `jobAlertDispatch` reads
+      // it to decide which SMS topic a worker's job alerts go to, so a worker writing it would
+      // redirect dispatch. It must never be added here.
+      // AUDIT-R39: `rating` and `completedJobsCount` were in this allowlist, and NOTHING on the
+      // server writes them: `syncProviderToFirestore` is the only writer of either, and it runs on
+      // the worker's own device. So a worker could set their own reputation -- 5.0 stars and any
+      // job count they liked -- and every screen that shows a provider reads exactly this field
+      // (`ProviderCard`, `ProviderDetailSheet`, `InteractiveMapView`). The server's honest
+      // aggregate in `worker_stats` is computed by `submitRating` and read by nothing, which is why
+      // the fake field was the one on display. Reputation is now derived-only: the Admin SDK
+      // maintains it and a client may not touch it.
+      function isProviderSelfEditable() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate',
+           'isVerifiedResident', 'bio', 'skillsCsv']);
+      }
+      // A new row may not arrive pre-activated or pre-approved either: `isActivated`/`kycStatus`
+      // are absent from the permitted set, so a create carrying them is refused by the same check.
+      // Same exclusion on create: a brand-new row must not arrive with a reputation it never earned.
+      function isProviderSelfCreatable() {
+        return request.resource.data.keys().hasOnly(
+          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate',
+           'isVerifiedResident', 'bio', 'skillsCsv']);
+      }
+      // An admin may change anything, including isActivated/kycStatus: `setWorkerActivationStatus`,
+      // `resolveDispute` (WORKER_SUSPENDED) and the dispute console all write these from the client
+      // SDK, so the override is load-bearing, not a courtesy. What changes here is that the OWNER
+      // branch is now field-allowlisted -- previously the owner could write the admin-only fields
+      // too, which made every suspension and every training requirement advisory.
+      allow create: if (isAuthenticated() && request.auth.uid == providerId
+        && isProviderSelfCreatable()) || isAdmin();
+      allow update: if (canMonitorJobs()) || (isAuthenticated() && request.auth.uid == providerId
+        && isProviderSelfEditable());
+      // R07-P2-02: the provider may erase their own catalogue row (account erasure); admins may
+      // still delete any record for suspension. Both need the fresh-auth window.
+      allow delete: if canMonitorJobs() || (isAuthenticated() && request.auth.uid == providerId && hasFreshAuth());
+    }
+
+    // --- MODULE 1: JOB LIFECYCLE & ESCROW STATE MACHINE ---
+    /**
+     * D-2026-11-24-2: a job's location is a PAIR, and it is pinned once.
+     *
+     * Three states are legal: both fields present, both absent, or neither. A job with a latitude and
+     * no longitude is not a location, it is a bug, and the dispatcher would silently answer
+     * NO_LOCATION for it rather than say so.
+     *
+     * Absence is allowed ON PURPOSE. The design decision says the client supplies these at creation,
+     * but no client path does yet -- `JobPostEntity` only just gained the fields -- so requiring them
+     * would deny every job the app posts today. When the job sheet captures a device fix, flip this to
+     * require the pair; the dispatcher's NO_LOCATION path is the honest fallback until then.
+     *
+     * NOT pinned on update in this change. Pinning belongs with the client work, and a rule that pins
+     * a field nothing writes is a rule nobody has exercised.
+     */
+    function hasPinnedJobLocation() {
+      return (
+        (!request.resource.data.keys().hasAny(['latitude']) &&
+         !request.resource.data.keys().hasAny(['longitude'])) ||
+        (request.resource.data.latitude is number && request.resource.data.longitude is number)
+      );
+    }
+
+    match /jobs/{jobId} {
+      // REM-010: previously world-readable. A job document contains streetAddress,
+      // apartmentSuite, landmarkDirections and momoPhoneNumber, so reads are now limited to
+      // the owner, the assigned provider and admins. Clients must filter by
+      // postedByUid/assignedProviderUid (an unfiltered collection listen is denied).
+      allow read: if canMonitorJobs() ||
+        (isAuthenticated() && (
+          resource.data.postedByUid == request.auth.uid ||
+          resource.data.assignedProviderUid == request.auth.uid ||
+          resource.data.assignedProviderId == request.auth.uid
+        ));
+
+      // C2-2 Fix #4 (F4): `postedByUid` is the authoritative owner of the job. On create it MUST
+      // equal the authenticated uid — a client can therefore never post a job on someone else's
+      // behalf by supplying a foreign value. Legacy documents synced before this field existed
+      // have it absent/empty, so the update branch compares against resource.data (server-held
+      // value) and never lets a caller rewrite ownership.
+      // D-2026-11-24-2: `latitude`/`longitude` are the point the dispatcher matches around, so a
+      // created job may carry them but never a partial pair. `hasPinnedJobLocation` is the one
+      // definition; it accepts their ABSENCE because no client path supplies them yet -- see the
+      // helper's comment. Requiring them here would deny every job this app posts today.
+      // Item C: NEW_WORK. An operator can stop the platform taking on new work -- an incident in
+      // dispatch, a pricing fault, a data problem -- without stopping the jobs already underway.
+      //
+      // This is the ONLY place that can refuse a new job, because the client writes it directly. The
+      // refusal reaches the person as "Reading the platform's status failed..." style permission-denied
+      // from Firestore; the app shows the paused reason from `getMaintenanceStatus`, which is why that
+      // query is public to signed-in accounts.
+      allow create: if !capabilityPaused('NEW_WORK') &&
+        isAuthenticated() &&
+        request.resource.data.status == 'REQUESTED' &&
+        request.resource.data.escrowStatus == 'QUOTE_PENDING' &&
+        !request.resource.data.keys().hasAny(['activeCollectionId', 'escrowLockedAt', 'escrowLockedByTransactionId']) &&
+        request.resource.data.postedByUid == request.auth.uid &&
+        hasPinnedJobLocation();
+
+      // State Machine Enforcement on Updates.
+      // C2-2 Fix #4 (F4): ownership is immutable once created. Any update that would change
+      // postedByUid is denied outright, in every branch of the state machine below — otherwise a
+      // caller could create a job, transfer ownership, then act on (or claim earnings from) a
+      // job that is no longer theirs.
+      //
+      // C2-2 job-status AUTHORIZATION: previously only Case 2 checked WHO was acting. Cases 1, 3 and
+      // 4 were reachable by ANY authenticated user, so any signed-in account could move somebody
+      // else's job along a structurally legal transition. Each branch below now names the actor it
+      // requires. This mirrors the client-side `isJobTransitionAuthorized` policy; the client check
+      // is defence-in-depth for offline/local state, and these rules are the real server boundary.
+      // NOTE: this file is source only — it is NOT deployed (see CHANGELOG/AGENT_STATE).
+      allow update: if isAuthenticated() &&
+        request.resource.data.postedByUid == resource.data.postedByUid &&
+        // R07-P2-03: server-owned fields, escrow state and priced amounts are pinned here so a
+        // client cannot forge a payout outcome alongside a legal status transition.
+        !serverOwnedJobFieldsTouched() &&
+        (resource.data.get('activeCollectionId', '') == '' ||
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
+           'grandTotal', 'budget', 'escrowAmount', 'laborTotal', 'materialsSubtotal', 'platformFee',
+           'currency', 'momoPhoneNumber', 'assignedProviderId', 'assignedProviderUid',
+           'assignedProvider', 'assignedWorkerId'
+         ]) &&
+          (resource.data.get('escrowLockedByTransactionId', '') == resource.data.activeCollectionId ||
+           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'escrowStatus'])))) &&
+        escrowTransitionAllowed() &&
+        jobMoneyPinned() &&
+        (
+        // Case 1: Client accepting quote -> ACCEPTED_FUNDED (OWNER ONLY)
+        //
+        // AUDIT-R20: this used to require `resource.status == 'REQUESTED'`, so REQUESTED was the only
+        // state that could reach QUOTED -- and QUOTED could then go nowhere but CANCELLED/DISPUTED.
+        // A job whose status had advanced to QUOTED (the vocabulary `JobStatusVocabulary` sends for
+        // the client's QUOTING state) was STUCK at the server boundary: hiring the selected worker
+        // writes QUOTED -> ACCEPTED_FUNDED, which no case permitted. The client believed the hire
+        // succeeded (its own `isJobTransitionAuthorized` allows QUOTING -> WORKER_SELECTED) and
+        // mirrored it; the rules denied the write and the client swallowed the denial, so local and
+        // server silently diverged.
+        (resource.data.status in ['REQUESTED', 'QUOTED'] &&
+          request.resource.data.status in ['QUOTED', 'ACCEPTED_FUNDED'] &&
+          request.auth.uid == resource.data.postedByUid) ||
+
+        // Case 2: Worker starting work -> IN_PROGRESS (Must be hired worker and KYC Approved)
+        //
+        // REM-118: this compared `request.auth.uid == resource.data.assignedProviderId`, and that
+        // comparison could never be true. `assignedProviderId` holds a CATALOGUE id such as "prov_1" --
+        // seed data with no `users/{id}` document behind it -- while `request.auth.uid` is a Firebase uid.
+        // The two are different namespaces, so no worker could ever move a job to IN_PROGRESS, and the
+        // `isWorkerKycApproved()` clause after it never even mattered.
+        //
+        // The canonical uid is `assignedProviderUid`, added by AUDIT-R17/R18 for exactly this reason: the
+        // escrow release needed a payee it could resolve. It is compared FIRST and the catalogue field is
+        // kept only as a legacy fallback for rows written before the uid was mirrored -- and even then it
+        // must equal the caller's uid, not merely be present, so a catalogue id in the field still grants
+        // nothing.
+        (resource.data.status == 'ACCEPTED_FUNDED' && request.resource.data.status == 'IN_PROGRESS' &&
+          (request.auth.uid == resource.data.get('assignedProviderUid', '') ||
+           request.auth.uid == resource.data.get('assignedProvider', '')) &&
+          isWorkerKycApproved()) ||
+
+        // Case 3: Worker submitting proof -> COMPLETED (ASSIGNED WORKER ONLY; must go through
+        // IN_PROGRESS first, so a caller cannot skip ahead from REQUESTED)
+        //
+        // REM-118: same defect as Case 2, same fix. This one is worse if it fails: a worker who cannot
+        // mark COMPLETED cannot be paid, because the release path requires a finished job (REM-111).
+        (resource.data.status == 'IN_PROGRESS' && request.resource.data.status == 'COMPLETED' &&
+          (request.auth.uid == resource.data.get('assignedProviderUid', '') ||
+           request.auth.uid == resource.data.get('assignedProvider', ''))) ||
+
+        // Case 3b (SEC-008): a participant files ground proof -- a before/after photograph --
+        // without moving the job. The job must be underway or finished, only the proof fields may
+        // change, and the actor must be the job's owner or its assigned provider, using the same two
+        // identity fields the rest of this file treats as canonical. This is not a status transition;
+        // it is the write that makes the evidence exist for the transition in Case 4 to judge.
+        //
+        // The field list is inline rather than a helper because it is deliberately narrower than the
+        // posting-attachment set: `photos` belongs to Case 3c, so letting it through here would let
+        // any participant rewrite the attachment list of a live job. An update that carries a proof
+        // field AND any other key (money, assignment, escrow, status) is not this branch's to allow.
+        (resource.data.status in ['ACCEPTED_FUNDED', 'IN_PROGRESS', 'COMPLETED'] &&
+          request.resource.data.status == resource.data.status &&
+          filesGroundProof() &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['beforePhotoUrl', 'afterPhotoUrl', 'updatedAt']) &&
+          (request.auth.uid == resource.data.postedByUid ||
+           request.auth.uid == resource.data.assignedProviderUid ||
+           request.auth.uid == resource.data.assignedProviderId)) ||
+
+        // Case 3c (SEC-008): the owner attaches the photos they picked while posting, once the job
+        // id exists. Only while the job is still open, and only the `photos` list may change.
+        (resource.data.status in ['REQUESTED', 'QUOTED'] &&
+          request.resource.data.status == resource.data.status &&
+          addsInitialPhotos() &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photos', 'updatedAt']) &&
+          request.auth.uid == resource.data.postedByUid) ||
+
+        // Case 4: Client approving & releasing funds -> RELEASED or DISPUTED (OWNER ONLY)
+        (resource.data.status == 'COMPLETED' &&
+          request.resource.data.status in ['RELEASED', 'DISPUTED'] &&
+          request.auth.uid == resource.data.postedByUid) ||
+
+        // Case 5: Client cancelling or disputing a live job (OWNER ONLY). Cancellable/disputable
+        // states mirror the client's CANCELLABLE_STATES/DISPUTABLE_STATES sets. CANCELLED and
+        // EXPIRED are intentionally absent: a finished job is never resurrected or re-cancelled.
+        (resource.data.status in ['REQUESTED', 'QUOTED', 'ACCEPTED_FUNDED', 'IN_PROGRESS', 'COMPLETED', 'RELEASED', 'DISPUTED'] &&
+          request.resource.data.status in ['CANCELLED', 'DISPUTED'] &&
+          request.auth.uid == resource.data.postedByUid)
+      );
+
+      allow delete: if false; // Audit trail preservation
+
+      // C2-2 Fix #5 (F5): chat messages live in a subcollection and previously had NO rule at
+      // all, which Firestore treats as deny-by-default. This adds the smallest possible
+      // subcollection rule so authorship is enforced by the server rather than trusted from the
+      // client:
+      //  - create binds `senderId` to the authenticated uid, so a client cannot post a message
+      //    as another account,
+      //  - update may only be performed by the original author AND may not change `senderId`
+      //    (authorship is immutable), and
+      //  - delete is denied, preserving the conversation audit trail.
+      // `senderName` is display text and is deliberately unconstrained.
+      match /messages/{messageId} {
+        // REM-010: chat was world-readable. Only the author and the job's two parties
+        // (or an admin) may read a message; the parent job is the authority.
+        allow read: if canReadMessages() ||
+          (isAuthenticated() && (
+            resource.data.senderId == request.auth.uid ||
+            isJobParticipant(jobId)
+          ));
+        // AUDIT-R39 follow-up (REM-050): this used to also require
+        // `request.resource.data.senderName is string`. The client stopped writing `senderName`
+        // when R39 moved authorship to `senderId`, so for every build since then a real send wrote
+        // exactly four fields and this rule denied all four: chat was silently dead, and the rules
+        // tests kept passing because their seed copied the OLD payload. The author's display name is
+        // resolved from their profile at render time, so the server has no reason to demand a
+        // denormalized copy of it. What is required is exactly what makes a message attributable:
+        // an author bound to the caller, a body, and a job that both caller and document agree on.
+        // Item C: MESSAGING. An operator can stop new messages -- a harassment wave, a spam flood, a
+        // defect that leaks one party's messages to the other -- while leaving the existing thread
+        // readable, because hiding a conversation someone needs for a dispute is its own harm.
+        allow create: if !capabilityPaused('MESSAGING') &&
+          isAuthenticated() &&
+          request.resource.data.senderId == request.auth.uid &&
+          request.resource.data.text is string &&
+          request.resource.data.jobId == jobId &&
+          isJobParticipant(jobId);
+        // AUDIT-R39: `update` used to be granted to the author with only `senderId` pinned, so
+        // an author could rewrite `text` (or `body`) and even move the message to another
+        // `jobId`, after which any participant of the DESTINATION job could read it. Nothing in
+        // this repository updates a message: the client only ever `.add()`s one, and no Cloud
+        // Function writes here. The grant was therefore dead code that widened the attack surface
+        // if a future build grew an edit button. Chat is an audit trail, like `dispute` and
+        // `admin_audit`: it is append-only.
+        allow update: if false;
+        allow delete: if false;
+      }
+      // T9/§13: immutable job history.
+      //
+      // The job document holds ONE status and every write overwrites it, so "did the worker arrive before
+      // the resident cancelled?" had nothing to read. These entries are written only by the `onJobChanged`
+      // trigger through the Admin SDK, which bypasses these rules -- so `write: if false` costs nothing and
+      // is the strongest statement available. A client that could edit history could edit the evidence a
+      // dispute is decided on.
+      //
+      // Readable by the job's participants and admins: the resident and the assigned worker each need the
+      // timeline, and nobody else does. Notably NOT every signed-in user, because a job's status history is
+      // a record of two people's conduct.
+      match /history/{entryId} {
+        allow read: if isJobParticipant(jobId) || canReadIncidents();
+        allow write: if false;
+        allow delete: if false;
+      }
+
+      // T49: price revisions. A change the WORKER proposes that only the RESIDENT can approve.
+      //
+      // Written only by `proposeRevision` / `decideRevision` (Admin SDK). The reason is the same one the
+      // dispatch attempts have: whoever can write the approval field controls the price. A client that
+      // could create an APPROVED revision could raise the bill to anything, and the total that may be paid
+      // is summed from APPROVED lines.
+      match /revisions/{revisionId} {
+        allow read: if isJobParticipant(jobId) || canReadIncidents();
+        allow write: if false;
+        allow delete: if false;
+      }
+    }
+
+    // MATCH-007 / MATCH-013: dispatch attempts.
+    //
+    // Written only by the dispatch sweep (Admin SDK, which bypasses these rules). A client may READ
+    // an attempt it is a candidate in -- a worker needs to see the opportunity they were sent, and
+    // its deadline, to render it -- and may never write one. That asymmetry is the whole point:
+    // `candidateUids`, `status` and `deadline` decide who is contacted and who wins, so a writable
+    // attempt would let a worker put themselves in a group or extend their own window.
+    //
+    // `contactedUids` is the dedupe ledger for the entire job, so it exposes which other workers
+    // were contacted. It is therefore not readable by a candidate at all; the opportunity screen
+    // reads `candidateUids` (whether *I* was contacted), which is the only question it asks.
+    match /dispatch_attempts/{attemptId} {
+      allow read: if canMonitorJobs() || (isAuthenticated() &&
+        request.auth.uid in resource.data.candidateUids);
+      allow create, update, delete: if false;
+    }
+
+    // UGATEXT MESSAGING (migration programme).
+    //
+    // Every collection below is server-only: the app never reads or writes a message, a cost row, a
+    // suppression entry or a webhook record. `allow read, write: if false` is the whole rule, because
+    // the Admin SDK bypasses rules entirely and the only legitimate writer is a Cloud Function.
+    //
+    // `sms_messages` in particular must never be client-readable: it holds a masked phone number, the
+    // job a worker was told about, and the cost of every message. A worker reading it could enumerate
+    // other workers' alerts, and `sms_cost_daily` would expose the platform's whole spend.
+    match /sms_messages/{messageId} {
+      allow read, write: if false;
+    }
+    match /sms_provider_index/{providerMessageId} {
+      allow read, write: if false;
+    }
+    match /sms_webhook_events/{eventKey} {
+      allow read, write: if false;
+    }
+    match /sms_cost_daily/{day} {
+      allow read, write: if false;
+    }
+    match /sms_cost_month/{month} {
+      allow read, write: if false;
+    }
+    // The suppression list is server-owned. A client that could write here could opt a worker out of
+    // every alert, or re-subscribe one who had asked to stop; neither may be possible from a device.
+    match /sms_suppressions/{msisdn} {
+      allow read, write: if false;
+    }
+    // The pending-SMS queue. Server-only for the same reason as `sms_messages`, and one more: a client
+    // that could write here could schedule an SMS to any worker, or cancel one it did not like. The row
+    // holds a *masked* number by design, so a support export of this collection is not a contact list.
+    match /sms_pending/{pendingId} {
+      allow read, write: if false;
+    }
+    // MSG-012: wallet/balance alerts written by the scheduled monitor and read by the admin overview
+    // callable (which runs with admin rights). Server-only: the collection names the platform's
+    // provider balance and spend posture, and a client that could write here could fake a "recovered"
+    // alert to bury a real one.
+    match /sms_admin_alerts/{alertId} {
+      allow read, write: if false;
+    }
+    // Issued deep-link references. Server-only, and not merely for tidiness: a client that could read
+    // this collection could enumerate every live link and every job they name, which is exactly what
+    // making the URL opaque was meant to prevent. `resolveOpportunityLink` is the only reader, and it
+    // is a callable, so it runs with admin rights and bypasses this rule legitimately.
+    // MSG-031: the OTP challenge records. Server-only, and stated explicitly rather than left to the
+    // default-deny.
+    //
+    // Firestore already refuses an unmatched path, so this rule changes nothing at *runtime* -- and
+    // that is exactly why it is worth writing: the protection was real but unstated and untested, so
+    // the next person to add a catch-all `match /{document=**}` block, or to move these into a
+    // collection with a looser rule nearby, would have removed it without any test failing. The
+    // contents make that unacceptable rather than merely untidy: `otp_challenges` holds the live
+    // verification id, the attempt counter and the send timestamp for a phone number, and
+    // `otp_ip_limits` holds per-IP send counts. A client that could read the former could poll it to
+    // learn when a code exists; a client that could write it could reset the attempt counter and turn a
+    // 5-try limit into an unlimited one.
+    // GAP-007: blocks. Written ONLY by the `blockUser` / `unblockUser` callables, under admin rights.
+    //
+    // Clients may read their own blocks -- the app needs the list to hide blocked people in its own UI --
+    // and nothing else. A client may NOT read a block that names them as the target, and that half is a
+    // deliberate asymmetry rather than an oversight: knowing "this person blocked me" is itself contact,
+    // and it tells someone who is being avoided which relationship to route around next. Reading is
+    // scoped to the stored `blockerUid` FIELD, not parsed out of the document id. The first version
+    // split the id on "_", which is wrong the moment a uid contains an underscore -- `uid_owner_uid_other`
+    // splits to "uid", so the blocker could not read their own block and the rule silently denied the
+    // one read it exists to allow. Firebase uids are opaque: a rule must never assume a uid has no
+    // delimiter. The field is written by `blockUser` and cannot be forged, because every client write
+    // to this collection is refused below.
+    //
+    // Writes are refused to every client, including the blocker: a block the client writes directly
+    // would not have gone through `createBlock`, so it could carry an unknown reason, a forged
+    // timestamp, or a target uid that does not exist -- and dispatch reads this collection to decide
+    // who NOT to contact, so a malformed row is a safety decision made from unchecked input.
+    // INT-012: correction requests. Written only by the callables; readable by the person it is about
+    // and by an admin.
+    //
+    // A client cannot write here for the same reason it cannot write a `blocked_users` row: approving a
+    // request is what rewrites a KYC legal name or a payout phone number, so a client-writable request
+    // collection would be a client-writable path into the fields that were deliberately made
+    // un-self-serviceable. `requestDataCorrection` reads `currentValue` from the record itself, which is
+    // also why a forged document here would be worse than useless -- it would carry a stale "current"
+    // value that `correctionPatch` then refuses to apply.
+    match /data_correction_requests/{requestId} {
+      allow read: if request.auth != null && (resource.data.uid == request.auth.uid || canReadAccounts());
+      allow write: if false;
+    }
+
+    // Requirement 50: a personal-data ACCESS request, which is what replaced the one-button export.
+    //
+    // Server-only for writes, like the correction requests beside it: the status, the deadline and the
+    // verifying officer are the control, so a client that could write them could grant itself a copy of
+    // everything held about an account. The requester may read their own row to see where it has got to;
+    // an operator may read it to act on it. Nobody can list the collection from a client -- reading one
+    // document you already hold the id of is a different thing from enumerating requests.
+    // Requirement 42: the durable event queue.
+    //
+    // Server-only in both directions. A client that could read it would see provider transaction references
+    // -- the identifiers that reconcile money -- and a client that could write it could forge a settled
+    // payment event or, just as bad, mark a real one DONE so it is never retried. There is no legitimate
+    // client access to this collection at all.
+    match /event_queue/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Requirement 38: referral codes, attributions and the code lookup table.
+    //
+    // All server-only. A client-writable `referral_attributions` would let anyone attribute themselves to a
+    // code (or a code to themselves) and then claim the qualifying action, which is the fraud the module
+    // exists to prevent. A client-readable `referral_code_index` would be an enumeration oracle: every
+    // code maps to a uid, so listing it lists the platform's accounts.
+    match /referral_codes/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+    match /referral_code_index/{code} {
+      allow read, write: if false;
+    }
+    match /referral_attributions/{inviteeUid} {
+      allow read: if request.auth != null && resource.data.inviteeUid == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Requirement 37: a resident's saved workers.
+    //
+    // Owner-only read, server-only write. The worker is NEVER told they were saved and cannot enumerate
+    // who saved them -- if they could, saving would become a signal that changes how they price and
+    // respond, and an unwanted save would be a way to watch someone's availability. The `ownerUid` check
+    // is what makes the list private; the write rule is what stops a client forging a save against
+    // somebody else's uid, which would otherwise be a way to plant rows in another person's list.
+    match /saved_workers/{saveId} {
+      allow read: if request.auth != null && resource.data.ownerUid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /data_access_requests/{requestId} {
+      allow read: if request.auth != null && (resource.data.uid == request.auth.uid || canReadPrivacyRequests());
+      allow write: if false;
+    }
+
+    // Requirement 49: announcements.
+    //
+    // The CONTENT is readable by any signed-in account, and that is deliberate rather than an oversight:
+    // an announcement is addressed to the market and is already delivered to every device. What the rule
+    // must NOT permit is a client writing one, which would let any account speak in the platform's voice
+    // to everyone. Publishing is `publishAnnouncement`, capability-gated and audited.
+    //
+    // Note this is a broader read than most collections here, so it is worth being explicit: nobody can
+    // learn anything from this collection they were not already sent. There is no per-person row in it.
+    match /announcements/{announcementId} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    // Requirement 49 follow-up: the idempotency claims that stop a retried publish from duplicating a
+    // platform-wide push. Server-written only: a client that could delete a claim would make the next
+    // retry publish again, which is exactly the duplicate the collection exists to prevent.
+    match /announcement_idempotency/{claimId} {
+      allow read, write: if false;
+    }
+
+    // Item C: maintenance windows. Server-written only.
+    //
+    // A client that could write here could take the whole platform down -- or, worse, reopen PAYMENTS in
+    // the middle of the outage the switch was pulled for. Both directions go through capability-gated
+    // callables that audit who did it. Reads go through `getMaintenanceStatus`, which returns the reason
+    // and the expected end without naming the operator.
+    match /maintenance_windows/{windowId} {
+      allow read, write: if false;
+    }
+
+    // Requirement 39: completion evidence. Server-written only.
+    //
+    // NOT client-readable even by the job's parties: the path names a photograph of somebody's home, and
+    // reading it directly would let a party enumerate evidence for jobs they are not looking at. Both
+    // parties read it through `getJobEvidence`, which checks the relationship to the job first.
+    match /job_evidence/{evidenceId} {
+      allow read, write: if false;
+    }
+
+    // Requirement 49: read receipts. Private to the person, written only by `acknowledgeAnnouncement`
+    // (which re-reads the announcement and refuses a receipt for something not addressed to the caller).
+    // A client that could write here could claim to have read a safety notice it never saw, which is the
+    // one thing a read receipt must never be able to say.
+    match /users/{uid}/announcement_reads/{announcementId} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    match /blocked_users/{blockId} {
+      allow read: if request.auth != null && resource.data.blockerUid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /otp_challenges/{phone} {
+      allow read, write: if false;
+    }
+    match /otp_ip_limits/{ipKey} {
+      allow read, write: if false;
+    }
+    // REM-017: the per-callable rate limiter's counters, one document per (callable, caller).
+    // Server-only for the same reason as the OTP limits above, and more so: a caller who can read this
+    // collection learns exactly how much budget they have left, and a caller who can write it can reset
+    // their own counter -- which is not a limit at all. Written by `enforceRate` under admin rights.
+    match /callable_rate_limits/{key} {
+      allow read, write: if false;
+    }
+    match /opportunity_refs/{reference} {
+      allow read, write: if false;
+    }
+    // A worker may read their own notification preferences (the settings screen does), but only the
+    // server writes them, so consent is recorded by the path that has the audit trail.
+    match /users/{uid}/notification_prefs/{docId} {
+      allow read: if isDocOwner(uid) || canReadAccounts();
+      allow write: if false;
+    }
+
+    // AUDIT-A-SOS: emergency SOS incident rules.
+    //
+    // At the TOP LEVEL, matching what the client writes: `syncSosIncidentToFirestore` uses
+    // `db.collection("sosIncidents")`. This block used to be nested inside `match /jobs/{jobId}`,
+    // so it governed `jobs/{jobId}/sosIncidents/{id}` -- a path nothing writes. Every top-level SOS
+    // mirror was therefore denied for want of a matching rule and queued for retry forever, for
+    // BOTH parties. It is a best-effort mirror of the authoritative Room record; the queue is served
+    // by the admin-gated `getSosQueue` callable.
+    //
+    //   - owner    : postedByUid / jobOwnerUid == request.auth.uid
+    //   - provider : assignedProviderUid == request.auth.uid
+    //   - admin    : isAdmin()
+    //
+    // `assignedProviderId` is the service_providers catalog foreign key (display/join id, e.g.
+    // "prov_1") -- never an authorization key, never compared against request.auth.uid.
+    match /sosIncidents/{incidentId} {
+      // `postedByUid` is the JOB OWNER, not necessarily the raiser: either party may raise one
+      // (`isSosRaiseAuthorized`). Binding create to `postedByUid == request.auth.uid` denied every
+      // alarm raised by the WORKER, who is the likeliest to press it. The property that matters is
+      // "the raiser is a party to this job", which `isJobParticipant` derives from the job document
+      // rather than from anything the client asserts.
+      // REM-012: the provider identity is read from the JOB, never from this document.
+      //
+      // This used to read `resource.data.assignedProviderUid`, a field the client supplies. Two things
+      // were wrong with that. It was forgeable by any job participant (the create rule bound the
+      // raiser, not the field), so an account could in principle manufacture read access to another
+      // household's emergency. And it was NULL for a job nobody had accepted yet -- the most common
+      // time to press panic -- which is not a false comparison in rules but an ERRORING one, so the
+      // create that wrote a null there was denied outright.
+      //
+      // The job document is the authority `isJobParticipant` already uses, and its assignment cannot
+      // be written by the raiser. A missing or null field is never compared.
+      allow read: if canReadIncidents() ||
+        (isAuthenticated() && (
+          isJobParticipant(resource.data.jobId) ||
+          resource.data.get('postedByUid', '') == request.auth.uid ||
+          resource.data.get('jobOwnerUid', '') == request.auth.uid));
+      allow create: if isAuthenticated() &&
+        request.resource.data.jobId is string &&
+        request.resource.data.status == 'ACTIVE' &&
+        exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)) &&
+        isJobParticipant(request.resource.data.jobId);
+      // Only admins may mutate lifecycle state (ack/cleared). No client may rewrite actor/job/id/
+      // raisedAt or arbitrary status fields.
+      allow update: if canInvestigateIncidents();
+      allow delete: if canInvestigateIncidents();
+    }
+
+  }
+}

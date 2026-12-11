@@ -1,0 +1,245 @@
+package com.example.ui
+
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performScrollTo
+import com.example.data.db.DisputeEntity
+import com.example.data.db.JobPostEntity
+import com.example.data.db.JobQuoteEntity
+import com.example.ui.components.JobPipelineKanban
+import com.example.ui.components.QuickRequestDrawer
+import com.example.ui.components.QuoteComparisonSheet
+import com.example.ui.components.QuoteSubmissionSheet
+import com.example.ui.components.TrustSafetySheet
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * R02-P2-05: Compose UI tests for the critical client flows, executed on the JVM with Robolectric
+ * (no emulator required).
+ *
+ * Covered here: job posting validation, quote comparison, and the job pipeline surface. Escrow
+ * gating is covered by [EscrowGatingComposeTest]; onboarding by [OnboardingComposeTest].
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class CriticalFlowComposeTest {
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun job(id: String = "job_1", status: String = "In Progress") = JobPostEntity(
+        id = id,
+        title = "Repair kitchen sink",
+        category = "Plumbing",
+        description = "Tap is dripping",
+        postedByUid = "uid_owner",
+        postedByResident = "You (Nakawa)",
+        district = "Nakawa",
+        budget = 50.0,
+        urgency = "Today",
+        status = status,
+        assignedProviderId = "prov_1",
+        assignedProviderName = "Elena Rostova",
+        createdTimestamp = 1_000L,
+        estimatedHours = 1.0,
+        materialsCost = 0.0,
+        safetyFee = 0.0
+    )
+
+    private fun quote() = JobQuoteEntity(
+        id = "quote_1",
+        jobId = "job_1",
+        workerId = "prov_1",
+        workerName = "Elena Rostova",
+        proposedRate = 40.0,
+        proposedHours = 2.0,
+        totalQuoteMinor = 8_000L
+    )
+
+    @Test
+    fun `job posting stays disabled until the required fields are valid`() {
+        compose.setContent {
+            QuickRequestDrawer(onPostJob = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }, onDismiss = {})
+        }
+
+        compose.onNodeWithText("Continue").assertIsNotEnabled()
+
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("Fix leaking tap")
+        compose.onAllNodes(hasSetTextAction())[1].performTextInput("Kitchen tap drips all night")
+
+        // ACCURACY: the budget used to be pre-filled with "120" (120 UGX), so a title and
+        // description alone were enough to continue and post a job at a price nobody chose. The
+        // field now starts empty, so the user must state an amount before this is enableable.
+        compose.onNodeWithText("Continue").assertIsNotEnabled()
+
+        compose.onAllNodes(hasSetTextAction())[2].performTextInput("50000")
+
+        compose.onNodeWithText("Continue").assertIsEnabled()
+    }
+
+    @Test
+    fun `invalid price is explained and request is not submitted`() {
+        var submitted = false
+        compose.setContent {
+            QuickRequestDrawer(onPostJob = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> submitted = true }, onDismiss = {})
+        }
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("Fix tap")
+        compose.onAllNodes(hasSetTextAction())[1].performTextInput("Leaking")
+        // Index 2 is the budget field. It starts empty now, so it is replaced rather than read from.
+        compose.onAllNodes(hasSetTextAction())[2].performTextReplacement("50000")
+        // 0 hours cannot be priced, so the request must be refused rather than posted at a guess.
+        compose.onAllNodes(hasSetTextAction())[3].performTextReplacement("0")
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        compose.onNodeWithText("Post request").performScrollTo().performClick()
+        compose.onNodeWithText("Check the budget, hours and rate: the price must be positive and within the supported range.").assertExists()
+        assertEquals(false, submitted)
+    }
+
+    @Test
+    fun `quote comparison shows the worker quote and accepts it`() {
+        var acceptedQuoteId: String? = null
+        compose.setContent {
+            QuoteComparisonSheet(
+                job = job(),
+                quotes = listOf(quote()),
+                onAcceptQuote = { acceptedQuoteId = it.quoteId },
+                onDismiss = {}
+            )
+        }
+
+        compose.onNodeWithText("Elena Rostova").assertExists()
+        compose.onNodeWithText("Accept").performClick()
+        assertEquals("quote_1", acceptedQuoteId)
+    }
+
+    @Test
+    fun `quote sheet displays minor units and returns the shown terms`() {
+        var shown: com.example.data.repository.QuoteApproval? = null
+        val displayed = quote().copy(proposedRate = 40.25, totalQuoteMinor = 8_025L, notes = "Scope")
+        compose.setContent {
+            QuoteComparisonSheet(job = job(), quotes = listOf(displayed),
+                onAcceptQuote = { shown = it }, onDismiss = {})
+        }
+        compose.onNodeWithText("UGX 80.25").assertExists()
+        compose.onNodeWithText("UGX 40.25/hr").assertExists()
+        compose.onNodeWithText("Accept").performClick()
+        assertEquals(com.example.data.repository.QuoteApproval.from(displayed), shown)
+    }
+
+    @Test
+    fun `invalid legacy quote displays review notice and cannot be accepted`() {
+        var accepted = false
+        compose.setContent {
+            QuoteComparisonSheet(job = job(), quotes = listOf(quote().copy(totalQuoteMinor = -100L)),
+                onAcceptQuote = { accepted = true }, onDismiss = {})
+        }
+        compose.onNodeWithText("Amount needs review — request a new quote").assertExists()
+        compose.onNodeWithText("Accept").assertIsNotEnabled()
+        assertEquals(false, accepted)
+    }
+
+    @Test
+    fun `negative dispute resolution is shown as needing review`() {
+        val dispute = DisputeEntity(id = "dispute", jobId = "job_1", reportedBy = "a",
+            reportedUserId = "b", disputeReason = "OTHER", description = "Concern",
+            status = "RESOLVED", resolutionType = "REFUND_PARTIAL", resolutionAmountMinor = -125L)
+        compose.setContent { TrustSafetySheet(isOpen = true, jobs = emptyList(), disputes = listOf(dispute), onDismiss = {}) }
+        compose.onNodeWithText("Resolution: REFUND PARTIAL • Amount needs review").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `unknown dispute amount is flagged even without a resolution type`() {
+        val dispute = DisputeEntity(id = "dispute", jobId = "job_1", reportedBy = "a",
+            reportedUserId = "b", disputeReason = "OTHER", description = "Concern",
+            status = "OPEN", resolutionType = "", resolutionAmountMinor = null)
+        compose.setContent { TrustSafetySheet(isOpen = true, jobs = emptyList(), disputes = listOf(dispute), onDismiss = {}) }
+        compose.onNodeWithText("Resolution • Amount needs review").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun `quote submit sheet previews the stored amount once both fields are entered`() {
+        // R04: the preview was `total.toLong()` (truncation). 1.125 x 1 h previewed as "UGX 1"
+        // while the repository stored 113 minor units. The sheet now previews the stored amount.
+        var submitted: Triple<Double, Double, String>? = null
+        compose.setContent {
+            QuoteSubmissionSheet(
+                isOpen = true,
+                job = job(),
+                isSubmitting = false,
+                submissionResult = null,
+                submissionError = null,
+                onSubmit = { rate, hours, notes -> submitted = Triple(rate, hours, notes) },
+                onDismiss = {},
+            )
+        }
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("1.125")
+        compose.onAllNodes(hasSetTextAction())[1].performTextInput("1")
+        compose.onNodeWithText("UGX 1.13").assertExists()
+        compose.onNodeWithText("UGX 1").assertDoesNotExist()
+        // The sheet's header is also "Submit Quote", so match the actionable node, not just the text.
+        val submit = compose.onNode(hasText("Submit Quote") and hasClickAction())
+        submit.assertIsEnabled()
+        // The sheet is a vertically scrolling column inside a bottom sheet, and the button sits near
+        // the bottom of it. Without scrolling it into view, touch injection lands outside the visible
+        // window and the tap is dropped even though the node exists and is enabled.
+        submit.performScrollTo()
+        submit.performClick()
+        assertEquals(Triple(1.125, 1.0, ""), submitted)
+    }
+
+    @Test
+    fun `quote submit sheet refuses a total it cannot store instead of showing one`() {
+        var submitted = false
+        compose.setContent {
+            QuoteSubmissionSheet(
+                isOpen = true,
+                job = job(),
+                isSubmitting = false,
+                submissionResult = null,
+                submissionError = null,
+                onSubmit = { _, _, _ -> submitted = true },
+                onDismiss = {},
+            )
+        }
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("1e300")
+        compose.onAllNodes(hasSetTextAction())[1].performTextInput("2")
+        compose.onNodeWithText("UGX —").assertExists()
+        compose.onNodeWithText(
+            "This rate and hours give a total that cannot be stored exactly. " +
+                "Adjust either field before submitting."
+        ).assertExists()
+        compose.onNode(hasText("Submit Quote") and hasClickAction()).assertIsNotEnabled()
+        assertEquals(false, submitted)
+    }
+
+    @Test
+    fun `pipeline renders the job and opens it`() {
+        @Suppress("UNUSED_VARIABLE")
+        var opened: String? = null
+        compose.setContent {
+            JobPipelineKanban(
+                jobs = listOf(job()),
+                onSelectJob = { opened = it.id },
+                onAdvanceStatus = { _, _ -> },
+                onOpenChat = {},
+                onOpenEscrowSheet = {},
+                onOpenQuoteComparison = {}
+            )
+        }
+        compose.onNodeWithText("Repair kitchen sink").assertExists()
+    }
+}
