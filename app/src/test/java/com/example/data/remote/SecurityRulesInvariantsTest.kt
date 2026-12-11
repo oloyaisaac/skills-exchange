@@ -1,0 +1,248 @@
+package com.example.data.remote
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * R07: the security invariants a reader can verify from the rule files themselves.
+ *
+ * The emulator suite (`rules-test/`) executes the rules; this test is the cheap guard that also runs
+ * wherever the emulator does not, and it fails on the *shape* of the defect rather than on a single
+ * request: a public read reappearing, a server-owned field losing its pin, or an erasure rule
+ * disappearing.
+ */
+class SecurityRulesInvariantsTest {
+
+    private val firestore: String by lazy { repoFile("firestore.rules").readText() }
+    private val storage: String by lazy { repoFile("storage.rules").readText() }
+
+    /**
+     * The body of the rule block whose header line contains [header], found by brace balance.
+     *
+     * The opening brace is taken from the header line itself, so path templates like
+     * `match /users/{userId} {` are not mistaken for the body.
+     */
+    private fun block(source: String, header: String): String {
+        val start = source.indexOf(header)
+        assertTrue("missing rule block: $header", start >= 0)
+        val lineEnd = source.indexOf('\n', start).let { if (it < 0) source.length else it }
+        val open = source.lastIndexOf('{', lineEnd)
+        assertTrue("no rule body on the header line: $header", open in start..lineEnd)
+
+        var index = open
+        var depth = 0
+        val builder = StringBuilder()
+        while (index < source.length) {
+            val char = source[index]
+            if (char == '{') depth += 1
+            if (char == '}') {
+                depth -= 1
+                if (depth == 0) {
+                    builder.append(char)
+                    return builder.toString()
+                }
+            }
+            builder.append(char)
+            index += 1
+        }
+        return builder.toString()
+    }
+
+    @Test
+    fun `no Firestore collection is readable by everyone`() {
+        assertEquals(
+            "firestore.rules must contain no 'allow read: if true'",
+            0,
+            Regex("allow read\\s*:\\s*if true").findAll(firestore).count()
+        )
+        assertFalse(firestore.contains("allow read, write: if true"))
+    }
+
+    @Test
+    fun `only the public asset prefix is world-readable in Storage`() {
+        assertTrue(block(storage, "match /public/{allPaths=**}").contains("allow read: if true"))
+
+        // Walk every match block in the file; only the public prefix may allow an anonymous read.
+        val headers = storage.lines().filter { it.contains("match /") && !it.contains("match /b/{bucket}/o") }
+        assertTrue("expected several storage blocks", headers.size >= 6)
+        for (header in headers) {
+            val body = block(storage, header.trim())
+            if (body.contains("allow read: if true")) {
+                assertTrue("unexpected public read in: $header", header.contains("match /public/"))
+            }
+        }
+
+        // Avatars specifically: R07-P2-07 closed the public read.
+        for (header in listOf("match /avatars/{userId}/{allPaths=**}", "match /users/{userId}/avatars/{allPaths=**}")) {
+            val avatarBlock = block(storage, header)
+            assertFalse("$header must not be public", avatarBlock.contains("allow read: if true"))
+            assertTrue(avatarBlock.contains("allow read: if isAuthenticated()"))
+        }
+    }
+
+    @Test
+    fun `private identity prefixes stay owner-or-admin only`() {
+        for (prefix in listOf("kyc", "guarantors", "certificates")) {
+            val body = block(storage, "match /users/{userId}/$prefix/{allPaths=**}")
+            // GAP-006/SEC-010: `isAdmin()` was the flat gate; it is now the capability that actually
+            // covers identity documents (`verification_officer` or `super_admin`). Still owner-or-admin,
+            // and a NARROWER admin: a payment administrator no longer reads a stranger's NIN.
+            assertTrue(
+                "private $prefix must stay owner-or-identity-reviewer",
+                body.contains("isOwner(userId) || canReadIdentityDocuments()")
+            )
+            assertFalse(body.contains("allow read: if true"))
+        }
+    }
+
+    @Test
+    fun `the doorstep PIN is server-held and job money fields are pinned`() {
+        val secrets = block(firestore, "match /job_secrets/{jobId}")
+        assertTrue(secrets.contains("allow read, write: if false"))
+
+        val jobUpdate = firestore.substring(firestore.indexOf("match /jobs/{jobId}"))
+        for (field in listOf("releasedAt", "payoutAmountUgx", "doorstepPinHash")) {
+            assertTrue("$field must be pinned", firestore.contains(field))
+        }
+        assertTrue(jobUpdate.contains("serverOwnedJobFieldsTouched()"))
+        assertTrue(jobUpdate.contains("escrowTransitionAllowed()"))
+        assertTrue(jobUpdate.contains("jobMoneyPinned()"))
+        // The terminal escrow states are server outcomes, never client choices.
+        val escrowHelper = block(firestore, "function escrowTransitionAllowed()")
+        assertFalse("RELEASED_TO_WORKER must never be an allowed client value",
+            escrowHelper.contains("RELEASED_TO_WORKER"))
+    }
+
+    @Test
+    fun `account erasure stays possible for the owner, with a fresh sign-in`() {
+        val users = block(firestore, "match /users/{userId}")
+        assertTrue(users.contains("allow delete: if isDocOwner(userId) && hasFreshAuth()"))
+        val kyc = block(firestore, "match /worker_kyc/{userId}")
+        // GAP-006/SEC-010: the admin half of erasure is `canReadKyc()` now, not the flat claim.
+        assertTrue(
+            kyc.contains("allow delete: if canReadKyc() || (isDocOwner(userId) && hasFreshAuth())")
+        )
+        val training = block(firestore, "match /worker_training/{userId}")
+        assertTrue(training.contains("allow delete:"))
+        assertTrue(training.contains("hasFreshAuth()"))
+    }
+
+    @Test
+    fun `a worker cannot certify their own training or verification`() {
+        // F-4.2: `setWorkerActivationStatus` refuses to activate anyone whose training status is not
+        // COMPLETED, so an owner-writable `worker_training` was a direct path to an activated,
+        // paid account without the mandatory training. There is no legitimate client write: the
+        // client keeps training in Room and no code syncs it, so the only writer is the callable.
+        val training = block(firestore, "match /worker_training/{userId}")
+        assertFalse(
+            "worker_training must not be owner-writable",
+            training.contains("allow update: if isDocOwner(userId) || isAdmin()")
+        )
+        assertFalse(
+            "worker_training create must not be owner-writable",
+            training.contains("allow create: if isDocOwner(userId);")
+        )
+        // GAP-006/SEC-010: "only an admin" is now "only the identity-review capability", which is a
+        // subset of admin. Asserting the positive shape is what stops a later edit from loosening it
+        // back to an owner write while the two assertFalse checks above still pass vacuously.
+        assertTrue(
+            "only the identity-review capability may write a training record directly",
+            training.contains("allow create, update: if canReadKyc()")
+        )
+
+        // The sibling `users/{uid}/verification` bucket had no consumer at all and no field guard;
+        // it is closed rather than left as a forgery surface for the next feature to trust.
+        val verification = block(firestore, "match /verification/{docId}")
+        assertFalse(
+            "an owner-writable verification document is a forgery bucket",
+            verification.contains("allow create, update: if isDocOwner(userId) || isAdmin()")
+        )
+        assertTrue(
+            "verification writes are identity-review-only (a subset of admin since GAP-006)",
+            verification.contains("allow write: if canReadKyc()")
+        )
+    }
+
+    @Test
+    fun `a provider cannot grant themselves activation through the catalogue`() {
+        // `providers.isActivated` is what setWorkerActivationStatus refuses to grant without
+        // approved KYC and completed training, and what the client reads back to unlock the worker
+        // dashboard. The row is owner-writable, so the write had to be field-allowlisted or the
+        // whole activation gate -- including an admin suspension -- was advisory.
+        val providers = block(firestore, "match /providers/{providerId}")
+        assertFalse(
+            "a blanket owner update lets a worker set isActivated or kycStatus",
+            providers.contains("allow update: if isAuthenticated() && request.auth.uid == providerId;")
+        )
+        assertTrue(
+            "the self-editable set must be an explicit allowlist",
+            providers.contains("function isProviderSelfEditable()")
+        )
+        assertTrue(
+            "a create must not arrive pre-activated",
+            providers.contains("function isProviderSelfCreatable()")
+        )
+        // The server-owned fields must not appear in the permitted sets.
+        val editableFunction = block(firestore, "function isProviderSelfEditable()")
+        assertFalse("isActivated is server-owned", editableFunction.contains("\"isActivated\""))
+        assertFalse("kycStatus is server-owned", editableFunction.contains("\"kycStatus\""))
+        assertFalse("dispatchPhone is server-owned", editableFunction.contains("\"dispatchPhone\""))
+        // `jobAlertDispatch` reads dispatchTopic to choose which SMS topic a worker's alerts go to.
+        // It was briefly allowlisted by mistake; it must never be.
+        assertFalse("dispatchTopic is server-owned", editableFunction.contains("\"dispatchTopic\""))
+        // AUDIT-R39: `rating` and `completedJobsCount` are the reputation every screen displays, and
+        // nothing on the server writes either -- `syncProviderToFirestore` runs on the worker's own
+        // device. While they were allowlisted a worker could award themselves 5.0 stars. Reputation
+        // is derived-only now, and this is the assertion that keeps it that way.
+        assertFalse("rating is derived, never self-written", editableFunction.contains("\"rating\""))
+        assertFalse(
+            "completedJobsCount is derived, never self-written",
+            editableFunction.contains("\"completedJobsCount\"")
+        )
+
+        // The allowlist must stay a superset of the client payload, or the app's own catalogue sync
+        // is denied. `id` was missing once and CI caught it; assert it is covered explicitly.
+        assertTrue(
+            "id is written by syncProviderToFirestore and must be allowed",
+            editableFunction.contains("'id'")
+        )
+    }
+
+    @Test
+    fun `privileged fields and the money ledger stay server-owned`() {
+        assertTrue(firestore.contains("touchesPrivilegedUserFields()"))
+        assertTrue(
+            block(firestore, "match /momo_transactions/{txId}").contains("allow create: if false")
+        )
+        // GAP-006/SEC-010: settlement money is `payment_administrator` or `super_admin`, not every admin.
+        assertTrue(
+            "settlement updates must require the payment-settlement capability",
+            block(firestore, "match /momo_transactions/{txId}").contains("allow update: if canSettlePayments()")
+        )
+        assertTrue(block(firestore, "match /admin_audit/{auditId}").contains("allow write: if false"))
+        assertTrue(block(firestore, "match /refunds/{refundId}").contains("allow write: if false"))
+    }
+
+    @Test
+    fun `release hardening is switched on in the build`() {
+        val gradle = repoFile("app/build.gradle.kts").readText()
+        assertTrue(gradle.contains("isMinifyEnabled = true"))
+        assertTrue(gradle.contains("isShrinkResources = true"))
+        assertTrue(File(repoFile("app/proguard-rules.pro").path).readText().contains("com.example.data.db"))
+        val manifest = repoFile("app/src/main/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("android:allowBackup=\"false\""))
+        assertFalse("no cleartext traffic in release", manifest.contains("usesCleartextTraffic=\"true\""))
+    }
+
+    private fun repoFile(relative: String): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null) {
+            if (File(dir, "settings.gradle.kts").exists()) return File(dir, relative)
+            dir = dir.parentFile
+        }
+        return File(relative)
+    }
+}

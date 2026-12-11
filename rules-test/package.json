@@ -1,0 +1,21 @@
+{
+  "name": "skills-exchange-rules-test",
+  "private": true,
+  "version": "1.0.0",
+  "description": "R07/REM-014: Firestore and Storage security-rules tests against the local emulators",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "test:auth": "node --test --test-concurrency=1 rem022.auth.mjs rem025.identityLink.mjs"
+  },
+  "devDependencies": {
+    "@firebase/auth": "^1.10.8",
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.10.0",
+    "firebase-admin": "^14.5.1"
+  },
+  "overrides": {
+    "@grpc/grpc-js": "^1.13.6"
+  },
+  "//test:auth": "Two suites, each spawning its own Auth emulator. --test-concurrency=1 is required: node --test runs FILES in parallel by default, and two firebase-tools emulators on one machine contend for the shared hub port, so the second start fails and the first suite's tests then get ECONNREFUSED 127.0.0.1:9099. Observed in CI on 2026-11-24."
+}
