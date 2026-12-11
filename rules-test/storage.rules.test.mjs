@@ -60,7 +60,7 @@ const ADMIN_UID = "storage_admin_uid";
  * Opt-in, and inverted on purpose: the default must be "skip", so a CI job that does not set this
  * variable is never red for a reason it cannot fix. `SKIP_STORAGE_RULES_TESTS=0` turns it on.
  */
-const ENABLED = process.env.SKIP_STORAGE_RULES_TESTS !== "0";
+const ENABLED = process.env.SKIP_STORAGE_RULES_TESTS === "0";
 const skip = ENABLED ? false : "Storage uploads are rejected by the emulator in CI; see the header";
 
 /**
