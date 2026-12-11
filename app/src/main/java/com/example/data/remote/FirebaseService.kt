@@ -701,11 +701,26 @@ class FirebaseService(private val context: Context? = null) {
         emptyMap()
     }
 
-    suspend fun releaseEscrowToWorker(jobId: String, workerId: String): Pair<Boolean, String> = try {
+    /**
+     * Requirement 39: release escrow, optionally declaring why no photos were filed.
+     *
+     * `evidenceOverrideReason` is blank on the ordinary path, where the before/after pair exists and the
+     * server's gate passes on its own. When it is supplied the server records it on the job -- an override
+     * that left no trace would be indistinguishable from the missing check the gate replaces.
+     */
+    suspend fun releaseEscrowToWorker(
+        jobId: String,
+        workerId: String,
+        evidenceOverrideReason: String = ""
+    ): Pair<Boolean, String> = try {
         val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val fields = mutableListOf<Pair<String, Any?>>("jobId" to jobId, "workerId" to workerId)
+        if (evidenceOverrideReason.isNotBlank()) {
+            fields.add("evidenceOverrideReason" to evidenceOverrideReason.trim())
+        }
         val result = functions
             .getHttpsCallable("releaseEscrowToWorker")
-            .call(CallableContracts.payload("releaseEscrowToWorker", "jobId" to jobId, "workerId" to workerId))
+            .call(CallableContracts.payload("releaseEscrowToWorker", *fields.toTypedArray()))
             .await()
         @Suppress("UNCHECKED_CAST")
         val data = result.data as? Map<String, Any> ?: emptyMap()
@@ -1402,6 +1417,507 @@ class FirebaseService(private val context: Context? = null) {
             AppealOutcome.Rejected(
                 "We could not reach the server, so your appeal was NOT sent. Try again when you have a connection."
             )
+        }
+    }
+
+    /** One row of the operator's safety-appeal queue, as the server projected it. */
+    data class AppealQueueRow(
+        val appealRef: String,
+        val enforcementRef: String,
+        val submittedAt: Long,
+        val deadline: Long,
+        val msRemaining: Long,
+        val expired: Boolean,
+        /** The server already decided this operator may not act; the row states why. */
+        val actionable: Boolean,
+        val blockedReason: String
+    )
+
+    /**
+     * Item C: a capability that is paused right now.
+     *
+     * `overdue` is the field that matters: a window that promised to be over and is not is the one
+     * everybody has stopped thinking about, and it is the one an operator most needs to see.
+     */
+    data class MaintenancePause(
+        val windowId: String,
+        val capability: String,
+        val reason: String,
+        val expectedEndAt: Long,
+        val overdue: Boolean
+    )
+
+    /**
+     * Item C: what is paused, and whether THIS account may change it.
+     *
+     * `canManage` is the server's answer. The first draft inferred it from "the response contains window
+     * ids", which happened to work but meant the phone was reasoning about authorisation from the shape of
+     * a payload -- and an empty list made it guess `true`.
+     */
+    data class MaintenanceView(val pauses: List<MaintenancePause>, val canManage: Boolean)
+
+    /** Item C: what is paused across the platform. Readable by any signed-in account. */
+    suspend fun getMaintenanceStatus(): Result<MaintenanceView> {
+        val callable = "getMaintenanceStatus"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable).call(CallableContracts.payload(callable)).await()
+            val data = result.data as? Map<*, *>
+            val canManage = data?.get("canManage") as? Boolean ?: false
+            val rows = (data?.get("paused") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                MaintenancePause(
+                    // The status callable deliberately does not return window ids to the public view --
+                    // naming them would let anyone probe individual windows. The operator screen that
+                    // needs one gets it from the enter call and from the audit trail.
+                    windowId = row["windowId"] as? String ?: "",
+                    capability = row["capability"] as? String ?: "",
+                    reason = row["reason"] as? String ?: "",
+                    expectedEndAt = (row["expectedEndAt"] as? Number)?.toLong() ?: 0L,
+                    overdue = row["overdue"] as? Boolean ?: false
+                )
+            }
+            Result.success(MaintenanceView(rows, canManage))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // Quiet: the status banner is ambient, and a person opening the app to book a plumber must not
+            // be shown an error because a status call failed.
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.success(MaintenanceView(emptyList(), canManage = false))
+        }
+    }
+
+    /** Item C: pause a capability. Returns the window id, which is what reopens it. */
+    suspend fun enterMaintenanceMode(
+        capability: String,
+        reason: String,
+        expectedEndAt: Long
+    ): Pair<Boolean, String> {
+        val callable = "enterMaintenanceMode"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "capability" to capability,
+                        "reason" to reason.trim(),
+                        "expectedEndAt" to expectedEndAt
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            val id = data?.get("windowId") as? String ?: ""
+            Pair(true, "$id|${data?.get("message") as? String ?: "Paused."}")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            // The server's message is the useful one: it explains the emergency refusal or names what to fix.
+            Pair(false, CrashSafeReporting.message(e) ?: "The switch was not thrown.")
+        }
+    }
+
+    /** Item C: reopen a capability. */
+    suspend fun exitMaintenanceMode(windowId: String): Pair<Boolean, String> {
+        val callable = "exitMaintenanceMode"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "windowId" to windowId))
+                .await()
+            Pair(true, "Reopened.")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Pair(false, CrashSafeReporting.message(e) ?: "It was not reopened.")
+        }
+    }
+
+    /**
+     * Requirement 39: what completion evidence exists for a job.
+     *
+     * `canRelease` is the SERVER's answer, computed with the same predicate the release path enforces, and
+     * is rendered as given. A screen that recomputed it would eventually offer a release the server
+     * refuses -- and on this screen that means a resident pressing a button and being told no about their
+     * own money.
+     */
+    data class JobEvidence(
+        val state: String,
+        val complete: Boolean,
+        val description: String,
+        val canRelease: Boolean,
+        val beforePath: String,
+        val afterPath: String
+    )
+
+    suspend fun getJobEvidence(jobId: String): JobEvidence? {
+        val callable = "getJobEvidence"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "jobId" to jobId))
+                .await()
+            val data = result.data as? Map<*, *> ?: return null
+            JobEvidence(
+                state = data["state"] as? String ?: "UNEVIDENCED",
+                complete = data["complete"] as? Boolean ?: false,
+                description = data["description"] as? String ?: "",
+                canRelease = data["canRelease"] as? Boolean ?: false,
+                beforePath = data["before"] as? String ?: "",
+                afterPath = data["after"] as? String ?: ""
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // Null means "not known", never "no evidence". A screen must not tell a resident their worker
+            // filed nothing because the network was down.
+            Log.d("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * Requirement 40: a worker's performance record.
+     *
+     * `completionPercent` is NULL until there is enough evidence for it to mean anything, and `ratingAverage`
+     * is NULL for a worker nobody has rated. Both are null rather than zero on purpose: `0.0` is
+     * indistinguishable from "rated badly" and "new", and this market's best workers are the ones most
+     * likely to be new.
+     */
+    data class WorkerPerformance(
+        val completed: Int,
+        val cancelledByWorker: Int,
+        val cancelledByCustomer: Int,
+        val completionShown: Boolean,
+        val completionPercent: Int?,
+        val completionNote: String,
+        val ratingAverage: Double?,
+        val ratingCount: Int,
+        val isNew: Boolean,
+        val scope: String
+    )
+
+    suspend fun getWorkerPerformance(workerUid: String): WorkerPerformance? {
+        val callable = "getWorkerPerformance"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "workerUid" to workerUid))
+                .await()
+            val data = result.data as? Map<*, *> ?: return null
+            val completion = data["completion"] as? Map<*, *>
+            val rating = data["rating"] as? Map<*, *>
+            WorkerPerformance(
+                completed = (data["completed"] as? Number)?.toInt() ?: 0,
+                cancelledByWorker = (data["cancelledByWorker"] as? Number)?.toInt() ?: 0,
+                cancelledByCustomer = (data["cancelledByCustomer"] as? Number)?.toInt() ?: 0,
+                completionShown = completion?.get("shown") as? Boolean ?: false,
+                // `as? Number` then toInt: the server sends a whole number, but a JSON round-trip can
+                // hand it back as a Double and a direct cast would throw on a provider card.
+                completionPercent = (completion?.get("percent") as? Number)?.toInt(),
+                completionNote = completion?.get("notEnoughEvidence") as? String ?: "",
+                ratingAverage = (rating?.get("average") as? Number)?.toDouble(),
+                ratingCount = (rating?.get("count") as? Number)?.toInt() ?: 0,
+                isNew = rating?.get("isNew") as? Boolean ?: false,
+                scope = data["scope"] as? String ?: ""
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // Null, never a fabricated number. A card with no record is honest; a card showing 0% is a
+            // claim about a worker that this device did not receive from the server.
+            Log.d("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * Requirement 49: one announcement as this device should render it.
+     *
+     * `mustAcknowledge` and `acknowledged` are the server's, not computed here: whether an announcement may
+     * be dismissed is a rule about the announcement's priority, and a second copy of it on the phone would
+     * eventually disagree with the server that also enforces it on the read receipt.
+     */
+    data class AnnouncementItem(
+        val announcementId: String,
+        val title: String,
+        val body: String,
+        val priority: String,
+        val acknowledged: Boolean,
+        val mustAcknowledge: Boolean,
+        val endsAt: Long,
+        val publishedAt: Long
+    )
+
+    /** Requirement 49: what is showing for this account right now. Never empty means never hidden. */
+    suspend fun getAnnouncements(): Result<List<AnnouncementItem>> {
+        val callable = "getAnnouncements"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable).call(CallableContracts.payload(callable)).await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("announcements") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                AnnouncementItem(
+                    announcementId = row["announcementId"] as? String ?: return@mapNotNull null,
+                    title = row["title"] as? String ?: "",
+                    body = row["body"] as? String ?: "",
+                    priority = row["priority"] as? String ?: "ROUTINE",
+                    acknowledged = row["acknowledged"] as? Boolean ?: false,
+                    mustAcknowledge = row["mustAcknowledge"] as? Boolean ?: false,
+                    endsAt = (row["endsAt"] as? Number)?.toLong() ?: 0L,
+                    publishedAt = (row["publishedAt"] as? Number)?.toLong() ?: 0L
+                )
+            }
+            Result.success(rows)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // Quiet on purpose: announcements are ambient. A person opening the app to book a plumber must
+            // not be shown an error because a notice could not be fetched.
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.success(emptyList())
+        }
+    }
+
+    /** One announcement in the operator's history list. */
+    data class AnnouncementHistoryRow(
+        val announcementId: String,
+        val title: String,
+        val priority: String,
+        val audience: String,
+        val state: String,
+        val endsAt: Long,
+        val withdrawnReason: String
+    )
+
+    /**
+     * Requirement 49: publish an announcement.
+     *
+     * The body is validated server-side; the result says whether a push actually went out, because
+     * "recorded" and "notified" are different facts and an operator needs to know which they got.
+     */
+    suspend fun publishAnnouncement(
+        title: String,
+        body: String,
+        priority: String,
+        audience: String,
+        startsAt: Long,
+        endsAt: Long,
+        district: String = ""
+    ): Pair<Boolean, String> {
+        val callable = "publishAnnouncement"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            // `district` is omitted rather than sent blank: the contract marks it optional, and the server
+            // refuses a district on a non-district announcement. Sending "" would be a field the server has
+            // to special-case; not sending it says the same thing unambiguously.
+            val args: Array<Pair<String, Any?>> = if (district.isNotBlank()) {
+                arrayOf(
+                    "title" to title,
+                    "body" to body,
+                    "priority" to priority,
+                    "audience" to audience,
+                    "startsAt" to startsAt,
+                    "endsAt" to endsAt,
+                    "district" to district
+                )
+            } else {
+                arrayOf(
+                    "title" to title,
+                    "body" to body,
+                    "priority" to priority,
+                    "audience" to audience,
+                    "startsAt" to startsAt,
+                    "endsAt" to endsAt
+                )
+            }
+            val result = functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, *args))
+                .await()
+            val data = result.data as? Map<*, *>
+            Pair(true, data?.get("note") as? String ?: "Published.")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            // The server's message is the only useful one here: it lists the exact problems with the draft.
+            Pair(false, CrashSafeReporting.message(e) ?: "The announcement was not published.")
+        }
+    }
+
+    /** Requirement 49: withdraw one early. Not a delete -- the history keeps it with its reason. */
+    suspend fun withdrawAnnouncement(announcementId: String, reason: String): Pair<Boolean, String> {
+        val callable = "withdrawAnnouncement"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions
+                .getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "announcementId" to announcementId,
+                        "reason" to reason
+                    )
+                )
+                .await()
+            Pair(true, "Withdrawn.")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Pair(false, CrashSafeReporting.message(e) ?: "It was not withdrawn.")
+        }
+    }
+
+    /** Requirement 49: what has been announced, including what was taken back. */
+    suspend fun listAnnouncementHistory(): Result<List<AnnouncementHistoryRow>> {
+        val callable = "listAnnouncementHistory"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable).call(CallableContracts.payload(callable)).await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("items") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                AnnouncementHistoryRow(
+                    announcementId = row["announcementId"] as? String ?: return@mapNotNull null,
+                    title = row["title"] as? String ?: "",
+                    priority = row["priority"] as? String ?: "",
+                    audience = row["audience"] as? String ?: "",
+                    state = row["state"] as? String ?: "",
+                    endsAt = (row["endsAt"] as? Number)?.toLong() ?: 0L,
+                    withdrawnReason = row["withdrawalReason"] as? String ?: ""
+                )
+            }
+            Result.success(rows)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("Only a publisher can read the announcement history."))
+        }
+    }
+
+    /** Requirement 49: record that this person has seen one. Returns whether the server accepted it. */
+    suspend fun acknowledgeAnnouncement(announcementId: String): Boolean {
+        val callable = "acknowledgeAnnouncement"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "announcementId" to announcementId))
+                .await()
+            true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /** One row of the operator's personal-data access queue, as the server projected it. */
+    data class AccessQueueRow(
+        val requestId: String,
+        val uid: String,
+        val reason: String,
+        val status: String,
+        val statusLabel: String,
+        val requestedAt: Long,
+        val dueAt: Long,
+        val msRemaining: Long,
+        val overdue: Boolean,
+        /** The server already decided this operator may not verify it; the row states why. */
+        val actionable: Boolean,
+        val blockedReason: String
+    )
+
+    /**
+     * Requirement 50: the operator's queue of personal-data access requests.
+     *
+     * Same rule as the appeal queue below: `actionable` and `blockedReason` are the SERVER's answers and
+     * are rendered as given. The self-verification refusal is a rule about who may act, and a second copy
+     * of it on the phone is a second thing to get wrong.
+     */
+    suspend fun getDataAccessQueue(): Result<List<AccessQueueRow>> {
+        val callable = "getDataAccessQueue"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable).call(CallableContracts.payload(callable)).await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("rows") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                AccessQueueRow(
+                    requestId = row["requestId"] as? String ?: return@mapNotNull null,
+                    uid = row["uid"] as? String ?: "",
+                    reason = row["reason"] as? String ?: "",
+                    status = row["status"] as? String ?: "",
+                    statusLabel = row["statusLabel"] as? String ?: "",
+                    requestedAt = (row["requestedAt"] as? Number)?.toLong() ?: 0L,
+                    dueAt = (row["dueAt"] as? Number)?.toLong() ?: 0L,
+                    msRemaining = (row["msRemaining"] as? Number)?.toLong() ?: 0L,
+                    overdue = row["overdue"] as? Boolean ?: false,
+                    actionable = row["actionable"] as? Boolean ?: false,
+                    blockedReason = row["blockedReason"] as? String ?: ""
+                )
+            }
+            Result.success(rows)
+        } catch (e: FirebaseFunctionsException) {
+            Result.failure(
+                IllegalStateException(
+                    e.message ?: "Only an account that handles privacy requests can open this queue."
+                )
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server, so the list is not loaded."))
+        }
+    }
+
+    /**
+     * Requirement 48: the operator's appeal queue.
+     *
+     * The `actionable` flag and its sentence come FROM THE SERVER and are rendered as given. Recomputing
+     * them here would duplicate the conflict-of-interest rule on the client, and the two would eventually
+     * disagree -- which is how a screen ends up offering a decision the server refuses.
+     */
+    suspend fun getSafetyAppealQueue(): Result<List<AppealQueueRow>> {
+        val callable = "getSafetyAppealQueue"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable).call(CallableContracts.payload(callable)).await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("rows") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                AppealQueueRow(
+                    appealRef = row["appealRef"] as? String ?: return@mapNotNull null,
+                    enforcementRef = row["enforcementRef"] as? String ?: "",
+                    submittedAt = (row["submittedAt"] as? Number)?.toLong() ?: 0L,
+                    deadline = (row["deadline"] as? Number)?.toLong() ?: 0L,
+                    msRemaining = (row["msRemaining"] as? Number)?.toLong() ?: 0L,
+                    expired = row["expired"] as? Boolean ?: false,
+                    actionable = row["actionable"] as? Boolean ?: false,
+                    blockedReason = row["blockedReason"] as? String ?: ""
+                )
+            }
+            Result.success(rows)
+        } catch (e: FirebaseFunctionsException) {
+            Result.failure(IllegalStateException(e.message ?: "Could not load appeals."))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server, so the list is not loaded."))
         }
     }
 
@@ -2443,6 +2959,48 @@ class FirebaseService(private val context: Context? = null) {
         photoUri: Uri,
         slot: String = ProofPhotoPaths.INITIAL_PHOTOS
     ): String? = proofPhotoUploader.upload(jobId, photoUri, slot)
+
+    /**
+     * Requirement 39: upload and then RECORD the evidence on the server.
+     *
+     * Two steps, in this order, because each one is worthless without the other: the upload without the
+     * server record leaves the photograph as a client-held URL that no operator and no release decision can
+     * see, which is exactly the state this requirement exists to end.
+     *
+     * Returns the URL to store on the job row, or null when nothing was filed. Never a placeholder -- the
+     * defect this replaces assigned the literal `"img_after_repair"` and reported it as an upload.
+     */
+    suspend fun uploadCompletionEvidence(
+        jobId: String,
+        photoUri: Uri,
+        slot: String
+    ): String? {
+        val uploaded = proofPhotoUploader.uploadDetailed(jobId, photoUri, slot) ?: return null
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions
+                .getHttpsCallable("fileCompletionEvidence")
+                .call(
+                    CallableContracts.payload(
+                        "fileCompletionEvidence",
+                        "jobId" to jobId,
+                        "slot" to slot.uppercase(),
+                        // The PATH, not the URL: the server binds the photo to its job and slot by prefix.
+                        "storagePath" to uploaded.objectPath
+                    )
+                )
+                .await()
+            uploaded.downloadUrl
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // The file is uploaded but NOT recorded. Returning the URL would put a photograph on the job
+            // row that the server does not know about, and the release gate would refuse a job that looks
+            // evidenced on screen. Null is the honest answer.
+            Log.w("FirebaseService", "fileCompletionEvidence failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
 
     /**
      * REG-002: Reads back the caller's own guarantor submission so the app can show the

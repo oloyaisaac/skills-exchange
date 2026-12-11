@@ -89,6 +89,22 @@ fun EscrowAndProofSheet(
     onReleaseFunds: (() -> Unit)? = null,
     isReleasingFunds: Boolean = false,
     releaseError: String? = null,
+    /**
+     * Requirement 39: what completion evidence exists, and whether the server will allow a release.
+     *
+     * Null means "not known yet" -- the call failed or has not returned -- and is NOT the same as "no
+     * evidence". The section renders nothing in that case rather than telling a resident their worker
+     * filed nothing because the network was down.
+     */
+    evidence: com.example.data.remote.FirebaseService.JobEvidence? = null,
+    /**
+     * Requirement 39: why the resident is releasing without complete photos.
+     *
+     * Shown only when the server has said a release needs an explanation, so the ordinary path never
+     * confronts anyone with a box they do not need.
+     */
+    evidenceOverrideReason: String = "",
+    onEvidenceOverrideReasonChange: (String) -> Unit = {},
     releaseMessage: String? = null,
     onDismiss: () -> Unit,
     // R07-P2-01: only the typed PIN is sent; the server compares it with its own hash.
@@ -205,7 +221,7 @@ fun EscrowAndProofSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "MOBILE MONEY ESCROW & PROOF OF WORK",
+                        text = stringResource(R.string.escrow_mobile_money_escrow_proof_of_work),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.sp,
@@ -234,7 +250,7 @@ fun EscrowAndProofSheet(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "REGION / CURRENCY:", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate500)
+                Text(text = stringResource(R.string.escrow_region_currency), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Slate500)
                 CurrencyRegion.values().forEach { reg ->
                     val isSelected = activeRegion == reg
                     Surface(
@@ -279,13 +295,13 @@ fun EscrowAndProofSheet(
                     Icon(imageVector = Icons.Default.VerifiedUser, contentDescription = "Security", tint = SignalBlueDark)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Payment information",
+                            text = stringResource(R.string.escrow_payment_information),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = SignalBlueDark
                         )
                         Text(
-                            text = "Mobile-money payments and payouts are currently unavailable. Do not enter your mobile-money PIN in this app.",
+                            text = stringResource(R.string.escrow_mobile_money_payments_and_payouts_are),
                             fontSize = 10.sp,
                             color = SignalBlueDark.copy(alpha = 0.9f)
                         )
@@ -311,13 +327,13 @@ fun EscrowAndProofSheet(
                         Text(text = "🛠️", fontSize = 20.sp)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Labor-Only Agreement",
+                                text = stringResource(R.string.escrow_labor_only_agreement),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF1E40AF)
                             )
                             Text(
-                                text = "Customer handles all parts/materials. Platform fee applies strictly to labor.",
+                                text = stringResource(R.string.escrow_customer_handles_all_parts_materials_platform),
                                 fontSize = 11.sp,
                                 color = Color(0xFF1E3A8A)
                             )
@@ -328,7 +344,7 @@ fun EscrowAndProofSheet(
 
             // SECTION 1: Itemized Cost Breakdown Ledger
             Text(
-                text = "ITEMIZED COST LEDGER",
+                text = stringResource(R.string.escrow_itemized_cost_ledger),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 0.5.sp,
@@ -351,12 +367,12 @@ fun EscrowAndProofSheet(
                 ) {
                     Column {
                         Text(
-                            text = "Labor (${job.laborHours} hrs @ ${CurrencyRegion.format(job.laborRate, activeRegion)}/hr)",
+                            text = stringResource(R.string.escrow_labor_job_laborhours_hrs_currencyregion_format),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Slate800
                         )
-                        Text(text = "Verified specialist skilled rate", fontSize = 10.sp, color = Slate500)
+                        Text(text = stringResource(R.string.escrow_verified_specialist_skilled_rate), fontSize = 10.sp, color = Slate500)
                     }
                     Text(
                         text = CurrencyRegion.format(job.laborTotal, activeRegion),
@@ -376,7 +392,7 @@ fun EscrowAndProofSheet(
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "Materials & Store Receipts",
+                                    text = stringResource(R.string.escrow_materials_store_receipts),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Slate800
@@ -386,7 +402,7 @@ fun EscrowAndProofSheet(
                                     color = IndustrialEmeraldLight
                                 ) {
                                     Text(
-                                        text = "0% Markup",
+                                        text = stringResource(R.string.escrow_0_markup),
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = IndustrialEmeraldDark,
@@ -394,7 +410,7 @@ fun EscrowAndProofSheet(
                                     )
                                 }
                             }
-                            Text(text = "Direct pass-through store cost", fontSize = 10.sp, color = Slate500)
+                            Text(text = stringResource(R.string.escrow_direct_pass_through_store_cost), fontSize = 10.sp, color = Slate500)
                         }
                         Text(
                             text = CurrencyRegion.format(job.materialsSubtotal, activeRegion),
@@ -413,12 +429,12 @@ fun EscrowAndProofSheet(
                 ) {
                     Column {
                         Text(
-                            text = "Platform Fee (5%) & Commission (5%)",
+                            text = stringResource(R.string.escrow_platform_fee_5_commission_5),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Slate800
                         )
-                        Text(text = "10% total deductions (5% platform fee + 5% worker commission)", fontSize = 10.sp, color = Slate500)
+                        Text(text = stringResource(R.string.escrow_10_total_deductions_5_platform_fee), fontSize = 10.sp, color = Slate500)
                     }
                     Text(
                         text = CurrencyRegion.format(job.platformFee, activeRegion),
@@ -437,7 +453,7 @@ fun EscrowAndProofSheet(
                     ) {
                         Column {
                             Text(
-                                text = "⚠️ Emergency Material Add-on (${job.emergencyAddonStatus})",
+                                text = stringResource(R.string.escrow_emergency_material_add_on_job_emergencyaddonstat),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (job.emergencyAddonStatus == "APPROVED") IndustrialEmeraldDark else AmberUrgent
@@ -445,7 +461,7 @@ fun EscrowAndProofSheet(
                             Text(text = job.emergencyAddonReason.ifBlank { "Parts purchase" }, fontSize = 10.sp, color = Slate500)
                         }
                         Text(
-                            text = "+${CurrencyRegion.format(job.emergencyAddonAmount, activeRegion)}",
+                            text = stringResource(R.string.escrow_currencyregion_format_job_emergencyaddonamount_a),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (job.emergencyAddonStatus == "APPROVED") IndustrialEmeraldDark else AmberUrgent
@@ -463,13 +479,13 @@ fun EscrowAndProofSheet(
                 ) {
                     Column {
                         Text(
-                            text = "TOTAL ESCROW REQUIRED",
+                            text = stringResource(R.string.escrow_total_escrow_required),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.5.sp,
                             color = Slate600
                         )
-                        Text(text = "Locked securely in Mobile Money Escrow", fontSize = 10.sp, color = Slate500)
+                        Text(text = stringResource(R.string.escrow_locked_securely_in_mobile_money_escrow), fontSize = 10.sp, color = Slate500)
                     }
                     Text(
                         text = CurrencyRegion.format(currentGrandTotal, activeRegion),
@@ -497,14 +513,14 @@ fun EscrowAndProofSheet(
                         ) {
                             Icon(imageVector = Icons.Default.Warning, contentDescription = "Alert", tint = Color(0xFFD97706))
                             Text(
-                                text = "Emergency Material Expense Authorization",
+                                text = stringResource(R.string.escrow_emergency_material_expense_authorization),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF92400E)
                             )
                         }
                         Text(
-                            text = "Worker requested ${CurrencyRegion.format(job.emergencyAddonAmount, activeRegion)} for '${job.emergencyAddonReason}'.",
+                            text = stringResource(R.string.escrow_worker_requested_currencyregion_format_job_emerg),
                             fontSize = 12.sp,
                             color = Color(0xFF78350F),
                             modifier = Modifier.padding(top = 4.dp)
@@ -522,7 +538,7 @@ fun EscrowAndProofSheet(
                                 shape = RoundedCornerShape(6.dp),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Slate300)
                             ) {
-                                Text(text = "Decline", fontSize = 12.sp, color = Slate700)
+                                Text(text = stringResource(R.string.escrow_decline), fontSize = 12.sp, color = Slate700)
                             }
                             Button(
                                 onClick = { onRespondEmergencyAddon(true) },
@@ -530,7 +546,7 @@ fun EscrowAndProofSheet(
                                 shape = RoundedCornerShape(6.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = IndustrialEmerald)
                             ) {
-                                Text(text = "Approve & Lock Funds", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(text = stringResource(R.string.escrow_approve_lock_funds), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -555,7 +571,7 @@ fun EscrowAndProofSheet(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Request Emergency Material Add-on (Worker)",
+                        text = stringResource(R.string.escrow_request_emergency_material_add_on_worker),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Slate800
@@ -598,18 +614,18 @@ fun EscrowAndProofSheet(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(imageVector = Icons.Default.VpnKey, contentDescription = "PIN", tint = SignalBlue)
-                            Text(text = "Doorstep Arrival PIN Verification", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                            Text(text = stringResource(R.string.escrow_doorstep_arrival_pin_verification), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Slate900)
                         }
                         if (job.isDoorstepVerified) {
                             Surface(shape = RoundedCornerShape(12.dp), color = IndustrialEmeraldLight) {
-                                Text(text = "VERIFIED", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                Text(text = stringResource(R.string.escrow_verified), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                             }
                         }
                     }
 
                     if (job.isDoorstepVerified) {
                         Text(
-                            text = "Doorstep PIN verified by the server. This alone does not prove physical presence.",
+                            text = stringResource(R.string.escrow_doorstep_pin_verified_by_the_server),
                             fontSize = 11.sp,
                             color = IndustrialEmeraldDark,
                             fontWeight = FontWeight.SemiBold
@@ -638,7 +654,7 @@ fun EscrowAndProofSheet(
                                             doorstepPinError = ""
                                         }
                                     },
-                                    placeholder = { Text("Enter doorstep PIN, not MoMo PIN", fontSize = 11.sp) },
+                                    placeholder = { Text(stringResource(R.string.escrow_enter_doorstep_pin_not_momo_pin), fontSize = 11.sp) },
                                     modifier = Modifier.weight(1f),
                                     singleLine = true,
                                     shape = RoundedCornerShape(6.dp)
@@ -659,7 +675,7 @@ fun EscrowAndProofSheet(
                                     shape = RoundedCornerShape(6.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
                                 ) {
-                                    Text("Verify PIN", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.escrow_verify_pin), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                             if (doorstepPinError.isNotBlank()) {
@@ -679,7 +695,7 @@ fun EscrowAndProofSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(text = "🛒 Early Parts Purchase Advance", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate800)
+                                Text(text = stringResource(R.string.escrow_early_parts_purchase_advance), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate800)
                                 Text(
                                     // PAY-004: the old text ended "Receipt upload verified." No receipt
                                     // was ever uploaded -- the approval wrote a hard-coded placeholder
@@ -714,7 +730,7 @@ fun EscrowAndProofSheet(
                                     shape = RoundedCornerShape(6.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = IndustrialEmerald)
                                 ) {
-                                    Text("Approve", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.escrow_approve), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
                             } else if (!job.materialAdvanceRequested && job.materialAdvanceStatus != "DISBURSED") {
                                 OutlinedButton(
@@ -722,7 +738,7 @@ fun EscrowAndProofSheet(
                                     shape = RoundedCornerShape(6.dp),
                                     border = androidx.compose.foundation.BorderStroke(1.dp, SignalBlue)
                                 ) {
-                                    Text("Request 50%", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
+                                    Text(stringResource(R.string.escrow_request_50), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
                                 }
                             }
                         }
@@ -742,7 +758,7 @@ fun EscrowAndProofSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(text = "🛡️ Safety Firewall & Emergency Panic", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate800)
+                            Text(text = stringResource(R.string.escrow_safety_firewall_emergency_panic), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate800)
                             Text(
                                 // R10-P2-03: was "Live GPS broadcasted to emergency contacts & security",
                                 // which claimed a delivery nobody had confirmed. The dispatch outcome is
@@ -864,7 +880,7 @@ fun EscrowAndProofSheet(
             // Existing quotes still use the legacy customer-surcharge formula. Do not present a
             // calculated payout, booked fee or tax reserve until the new policy is implemented.
             Text(
-                text = "Fee and payout breakdown is unavailable while the payment policy is being updated.",
+                text = stringResource(R.string.escrow_fee_and_payout_breakdown_is_unavailable),
                 fontSize = 11.sp,
                 color = Slate700,
                 modifier = Modifier.padding(bottom = 12.dp)
@@ -872,7 +888,7 @@ fun EscrowAndProofSheet(
 
             // SECTION 3: Neutral Vault & Payment Trust Mode Selector
             Text(
-                text = "PAYMENT OPTIONS",
+                text = stringResource(R.string.escrow_payment_options),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 0.5.sp,
@@ -886,7 +902,7 @@ fun EscrowAndProofSheet(
                     .padding(top = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(text = "Select payment option:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate700)
+                Text(text = stringResource(R.string.escrow_select_payment_option), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate700)
 
                 val modes = listOf(
                     Triple("FULL_ESCROW", "Mobile money (unavailable)", "Payment integration is not available yet."),
@@ -938,9 +954,9 @@ fun EscrowAndProofSheet(
                     ) {
                         Icon(imageVector = Icons.Default.Warning, contentDescription = "Warning", tint = AmberUrgent)
                         Column {
-                            Text(text = "⚠️ Cash Settlement Disclaimer", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = AmberUrgent)
+                            Text(text = stringResource(R.string.escrow_cash_settlement_disclaimer), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = AmberUrgent)
                             Text(
-                                text = "Cash is paid directly between customer and worker; the platform does not confirm that cash was paid.",
+                                text = stringResource(R.string.escrow_cash_is_paid_directly_between_customer),
                                 fontSize = 10.sp,
                                 color = AmberUrgent
                             )
@@ -1003,17 +1019,17 @@ fun EscrowAndProofSheet(
                     phoneNumber = it
                     onUpdatePaymentChannel(selectedChannel, it)
                 },
-                label = { Text("Mobile Money Phone Number (+256)", fontSize = 11.sp) },
+                label = { Text(stringResource(R.string.escrow_mobile_money_phone_number_256), fontSize = 11.sp) },
                 // N7: this field is pre-filled from the job, which used to be a hard-coded number
                 // belonging to nobody. It is now the resident's own number, and may legitimately be
                 // empty when no number is saved -- say so instead of showing a silent blank box.
                 placeholder = if (payFromNumberNotSaved) {
-                    { Text("Enter the number to pay from", fontSize = 11.sp) }
+                    { Text(stringResource(R.string.escrow_enter_the_number_to_pay_from), fontSize = 11.sp) }
                 } else {
                     null
                 },
                 supportingText = if (payFromNumberNotSaved) {
-                    { Text("No number saved on your profile yet.", fontSize = 10.sp) }
+                    { Text(stringResource(R.string.escrow_no_number_saved_on_your_profile), fontSize = 10.sp) }
                 } else {
                     null
                 },
@@ -1028,6 +1044,77 @@ fun EscrowAndProofSheet(
             )
 
             Spacer(modifier = Modifier.height(16.dp))
+
+            // Requirement 39: completion evidence, separate from the arrival PIN.
+            //
+            // WHY IT SITS HERE, ABOVE THE RELEASE BUTTON. The PIN proves somebody turned up; this is what
+            // the resident is actually being asked to pay for. Before it existed, the "proof" shown on
+            // this screen came from a URL the device had written about itself and the server had never
+            // seen, and releasing money required nothing at all.
+            val evidenceNow = evidence
+            if (evidenceNow != null) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (evidenceNow.complete) Emerald50 else Amber100,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = stringResource(R.string.evidence_title),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Slate900
+                        )
+                        // The server's sentence, rendered as written: it says which photo is missing, or
+                        // that the pair is too far apart to read as one visit.
+                        Text(text = evidenceNow.description, fontSize = 11.sp, color = Slate700)
+                        // The two ticks, in the order of the visit. A word rather than a colour alone,
+                        // because a green box with no label is invisible in sunlight.
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = stringResource(
+                                    if (evidenceNow.beforePath.isNotBlank()) {
+                                        R.string.evidence_before_filed
+                                    } else {
+                                        R.string.evidence_before_missing
+                                    }
+                                ),
+                                fontSize = 10.5.sp,
+                                color = Slate700
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (evidenceNow.afterPath.isNotBlank()) {
+                                        R.string.evidence_after_filed
+                                    } else {
+                                        R.string.evidence_after_missing
+                                    }
+                                ),
+                                fontSize = 10.5.sp,
+                                color = Slate700
+                            )
+                        }
+                        if (!evidenceNow.canRelease) {
+                            // Only when the server has said no. The resident may still release by saying
+                            // why -- their camera may have failed, or they may have watched the work
+                            // themselves -- and the reason is recorded on the job.
+                            Text(
+                                text = stringResource(R.string.evidence_override_help),
+                                fontSize = 10.5.sp,
+                                color = Slate600
+                            )
+                            OutlinedTextField(
+                                value = evidenceOverrideReason,
+                                onValueChange = onEvidenceOverrideReasonChange,
+                                label = {
+                                    Text(stringResource(R.string.evidence_override_label), fontSize = 11.sp)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
 
             // R02-P2-01: server release feedback, shown before the state-specific controls.
             if (releaseError != null) {
@@ -1119,13 +1206,13 @@ fun EscrowAndProofSheet(
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "Cash settlement recorded",
+                                text = stringResource(R.string.escrow_cash_settlement_recorded),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Slate800
                             )
                             Text(
-                                text = "Cash payment agreement recorded. This does not confirm that cash has been paid.",
+                                text = stringResource(R.string.escrow_cash_payment_agreement_recorded_this_does),
                                 fontSize = 11.sp,
                                 color = Slate600
                             )
@@ -1139,7 +1226,7 @@ fun EscrowAndProofSheet(
                             shape = RoundedCornerShape(6.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
                         ) {
-                            Text(text = "Begin Labor (Start Work in Progress)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(text = stringResource(R.string.escrow_begin_labor_start_work_in_progress), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1159,8 +1246,8 @@ fun EscrowAndProofSheet(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(imageVector = Icons.Default.CheckCircle, contentDescription = "Locked", tint = IndustrialEmeraldDark)
                                 Column {
-                                    Text(text = "Escrow Funds Locked!", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
-                                    Text(text = "A locked status is recorded. Payment history may require reconciliation.", fontSize = 11.sp, color = IndustrialEmeraldDark)
+                                    Text(text = stringResource(R.string.escrow_escrow_funds_locked), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
+                                    Text(text = stringResource(R.string.escrow_a_locked_status_is_recorded_payment), fontSize = 11.sp, color = IndustrialEmeraldDark)
                                 }
                             }
                         }
@@ -1175,7 +1262,7 @@ fun EscrowAndProofSheet(
                             shape = RoundedCornerShape(6.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
                         ) {
-                            Text(text = "Begin Labor (Start Work in Progress)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(text = stringResource(R.string.escrow_begin_labor_start_work_in_progress), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1212,7 +1299,7 @@ fun EscrowAndProofSheet(
 
                     if (!canSubmitProof) {
                         Text(
-                            text = "📷 Ground proof verification rule: at least 1 'after' photo must be filed by the assigned worker before proof can be submitted.",
+                            text = stringResource(R.string.escrow_ground_proof_verification_rule_at_least),
                             fontSize = 11.sp,
                             color = AmberUrgent,
                             fontWeight = FontWeight.SemiBold,
@@ -1238,7 +1325,7 @@ fun EscrowAndProofSheet(
                         ) {
                             Icon(imageVector = Icons.Default.RateReview, contentDescription = "Review", tint = AmberUrgent)
                             Text(
-                                text = "Ground proof photos attached. Resident can inspect and authorize release or file a quality dispute.",
+                                text = stringResource(R.string.escrow_ground_proof_photos_attached_resident_can),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AmberUrgent
@@ -1259,7 +1346,7 @@ fun EscrowAndProofSheet(
                         ) {
                             Icon(imageVector = Icons.Default.Gavel, contentDescription = "Dispute", modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(text = "Raise Dispute", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(text = stringResource(R.string.escrow_raise_dispute), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
 
                         Button(
@@ -1313,14 +1400,14 @@ fun EscrowAndProofSheet(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(imageVector = Icons.Default.Gavel, contentDescription = "Dispute Active", tint = Color.Red)
                                 Text(
-                                    text = "⚖️ Platform Dispute & Evidence Arbitration Active",
+                                    text = stringResource(R.string.escrow_platform_dispute_evidence_arbitration_active),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color(0xFF991B1B)
                                 )
                             }
                             Text(
-                                text = "Ground photos, before/after timestamps, itemized cost receipts, and in-app chat logs are under platform review.",
+                                text = stringResource(R.string.escrow_ground_photos_before_after_timestamps_itemized),
                                 fontSize = 11.sp,
                                 color = Color(0xFF7F1D1D)
                             )
@@ -1331,7 +1418,7 @@ fun EscrowAndProofSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Status: Evidence under AI arbitration",
+                                    text = stringResource(R.string.escrow_status_evidence_under_ai_arbitration),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF991B1B)
@@ -1371,8 +1458,8 @@ fun EscrowAndProofSheet(
                             ) {
                                 Icon(imageVector = Icons.Default.Verified, contentDescription = "Released", tint = IndustrialEmeraldDark)
                                 Column {
-                                    Text(text = "Release recorded — payout needs review", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
-                                    Text(text = "A release record does not confirm that the worker received payment.", fontSize = 11.sp, color = IndustrialEmeraldDark)
+                                    Text(text = stringResource(R.string.escrow_release_recorded_payout_needs_review), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
+                                    Text(text = stringResource(R.string.escrow_a_release_record_does_not_confirm), fontSize = 11.sp, color = IndustrialEmeraldDark)
                                 }
                             }
                         }
@@ -1392,7 +1479,7 @@ fun EscrowAndProofSheet(
                                 Icon(imageVector = Icons.Default.Star, contentDescription = "Rate", tint = AmberUrgent, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Rate ${job.assignedProviderName ?: "Worker"}",
+                                    text = stringResource(R.string.escrow_rate_worker, job.assignedProviderName ?: stringResource(R.string.escrow_role_worker)),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1412,11 +1499,11 @@ fun EscrowAndProofSheet(
             containerColor = Slate900,
             titleContentColor = Color.White,
             textContentColor = Slate300,
-            title = { Text(text = "Mobile money payment", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            title = { Text(text = stringResource(R.string.escrow_mobile_money_payment), fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "If a payment request is available, your mobile-money provider may send an authorization prompt. Enter your PIN only in your provider's prompt, never in this app. No prompt has been sent by opening this screen.",
+                        text = stringResource(R.string.escrow_if_a_payment_request_is_available),
                         fontSize = 12.sp,
                         color = Color.White
                     )
@@ -1475,7 +1562,7 @@ fun EscrowAndProofSheet(
             },
             dismissButton = {
                 TextButton(onClick = { showUssdPushModal = false }) {
-                    Text(text = "Cancel", color = Slate500)
+                    Text(text = stringResource(R.string.escrow_cancel), color = Slate500)
                 }
             }
         )
@@ -1485,11 +1572,11 @@ fun EscrowAndProofSheet(
     if (showEmergencyAddonDialog) {
         AlertDialog(
             onDismissRequest = { showEmergencyAddonDialog = false },
-            title = { Text("Request Material Expense Add-on", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+            title = { Text(stringResource(R.string.escrow_request_material_expense_add_on), fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "If unexpected parts or fittings are required during site labor, request authorization from customer.",
+                        text = stringResource(R.string.escrow_if_unexpected_parts_or_fittings_are),
                         fontSize = 11.sp,
                         color = Slate600
                     )
@@ -1497,7 +1584,7 @@ fun EscrowAndProofSheet(
                     OutlinedTextField(
                         value = addonAmountText,
                         onValueChange = { addonAmountText = it },
-                        label = { Text("Expense Amount ($)", fontSize = 11.sp) },
+                        label = { Text(stringResource(R.string.escrow_expense_amount), fontSize = 11.sp) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1505,7 +1592,7 @@ fun EscrowAndProofSheet(
                     OutlinedTextField(
                         value = addonReasonText,
                         onValueChange = { addonReasonText = it },
-                        label = { Text("Reason / Parts Description", fontSize = 11.sp) },
+                        label = { Text(stringResource(R.string.escrow_reason_parts_description), fontSize = 11.sp) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1521,12 +1608,12 @@ fun EscrowAndProofSheet(
                     colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
                     shape = RoundedCornerShape(6.dp)
                 ) {
-                    Text(text = "Send Request to Resident", fontSize = 12.sp)
+                    Text(text = stringResource(R.string.escrow_send_request_to_resident), fontSize = 12.sp)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showEmergencyAddonDialog = false }) {
-                    Text(text = "Cancel", color = Slate600)
+                    Text(text = stringResource(R.string.escrow_cancel), color = Slate600)
                 }
             }
         )
@@ -1561,19 +1648,19 @@ fun EscrowAndProofSheet(
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(imageVector = Icons.Default.Gavel, contentDescription = "Dispute", tint = Color.Red)
-                    Text("File Escrow Quality Dispute", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.escrow_file_escrow_quality_dispute), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Describe the defect or unfinished work. Payment status and any refund require review.",
+                        text = stringResource(R.string.escrow_describe_the_defect_or_unfinished_work),
                         fontSize = 11.sp,
                         color = Slate600
                     )
 
                     // DISP-002: Reason selector
-                    Text("Reason", fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.escrow_reason), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         DisputeReason.entries.forEach { reason ->
                             Row(
@@ -1602,7 +1689,7 @@ fun EscrowAndProofSheet(
                             disputeReasonText = it
                             disputeError = ""
                         },
-                        label = { Text("Description / Details", fontSize = 11.sp) },
+                        label = { Text(stringResource(R.string.escrow_description_details), fontSize = 11.sp) },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 3,
                         enabled = !isSubmittingDispute,
@@ -1623,7 +1710,7 @@ fun EscrowAndProofSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(imageVector = Icons.Default.CameraAlt, contentDescription = "Evidence", tint = Slate600, modifier = Modifier.size(18.dp))
-                            Text(text = "Counter-evidence photos from site inspection", fontSize = 10.sp, color = Slate700)
+                            Text(text = stringResource(R.string.escrow_counter_evidence_photos_from_site_inspection), fontSize = 10.sp, color = Slate700)
                         }
                     }
 
@@ -1640,7 +1727,7 @@ fun EscrowAndProofSheet(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(imageVector = Icons.Default.CheckCircle, contentDescription = "Success", tint = Color(0xFF4CAF50), modifier = Modifier.size(18.dp))
-                                Text(text = "Dispute submitted successfully. Funds are now frozen pending review.", fontSize = 10.sp, color = Color(0xFF2E7D32))
+                                Text(text = stringResource(R.string.escrow_dispute_submitted_successfully_funds_are_now), fontSize = 10.sp, color = Color(0xFF2E7D32))
                             }
                         }
                     }
@@ -1690,7 +1777,7 @@ fun EscrowAndProofSheet(
                     },
                     enabled = !isSubmittingDispute
                 ) {
-                    Text(text = "Cancel", color = Slate600)
+                    Text(text = stringResource(R.string.escrow_cancel), color = Slate600)
                 }
             }
         )
@@ -1733,7 +1820,7 @@ fun EscrowAndProofSheet(
                         tint = AmberUrgent
                     )
                     Text(
-                        text = "Rate ${job.assignedProviderName ?: "Worker"}",
+                        text = stringResource(R.string.escrow_rate_worker, job.assignedProviderName ?: stringResource(R.string.escrow_role_worker)),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -1742,7 +1829,7 @@ fun EscrowAndProofSheet(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "How was your experience? Your honest feedback keeps the community trustworthy.",
+                        text = stringResource(R.string.escrow_how_was_your_experience_your_honest),
                         fontSize = 11.sp,
                         color = Slate600
                     )
@@ -1784,7 +1871,7 @@ fun EscrowAndProofSheet(
                             reviewText = it
                             ratingError = ""
                         },
-                        label = { Text("Write a review (optional)", fontSize = 11.sp) },
+                        label = { Text(stringResource(R.string.escrow_write_a_review_optional), fontSize = 11.sp) },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 3,
                         enabled = !isSubmittingRating,
@@ -1834,7 +1921,7 @@ fun EscrowAndProofSheet(
                     },
                     enabled = !isSubmittingRating
                 ) {
-                    Text(text = "Cancel", color = Slate600)
+                    Text(text = stringResource(R.string.escrow_cancel), color = Slate600)
                 }
             }
         )

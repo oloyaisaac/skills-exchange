@@ -133,7 +133,7 @@ fun TopHeaderBar(
                                     .rotate(rotation)
                             )
                             Text(
-                                text = "Locating...",
+                                text = stringResource(R.string.topheaderbar_locating),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = SignalBlue
@@ -200,7 +200,7 @@ fun TopHeaderBar(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = "Use Current Location",
+                                        text = stringResource(R.string.topheaderbar_use_current_location),
                                         color = if (gpsState.isPermissionGranted) IndustrialEmeraldLight else Color.White,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp
@@ -211,7 +211,7 @@ fun TopHeaderBar(
                                             color = IndustrialEmerald
                                         ) {
                                             Text(
-                                                text = "GPS LIVE",
+                                                text = stringResource(R.string.topheaderbar_gps_live),
                                                 color = Color.White,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.ExtraBold,
@@ -246,7 +246,7 @@ fun TopHeaderBar(
 
                     // Section Label: Manual Neighborhoods
                     Text(
-                        text = "OR CHOOSE NEIGHBORHOOD",
+                        text = stringResource(R.string.topheaderbar_or_choose_neighborhood),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Slate500,
@@ -329,7 +329,7 @@ fun TopHeaderBar(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "$unreadNotificationCount",
+                            text = stringResource(R.string.topheaderbar_unreadnotificationcount),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White

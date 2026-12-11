@@ -392,6 +392,19 @@ function moduleReachabilityProblems(files) {
  * and the guard's contract is that the number can only go DOWN by wiring.
  */
 const KNOWN_UNWIRED_MODULES = [
+  // Requirement 43: operator tooling, not a deployed path. It is consumed by `scripts/verify_restore.mjs`,
+  // which runs on an operator's machine against a scratch project, never inside a Cloud Function. Wiring it
+  // into index.ts would export a callable that answers "is this restore good" to any authenticated caller --
+  // a function that should not exist on the platform at all. Listed rather than deleted because it is
+  // real, tested and used; it just has no entry point in the deployed bundle, by design.
+  "restoreValidation.ts",
+  // Real-world failure scenarios 3 and 8. Both are PURE decision modules with no callable yet: the callables
+  // that would use them (`fileIncapacityReport`, `reportImpersonation`) need an operator queue UI that does
+  // not exist, and wiring a callable that writes records nobody can read is worse than not wiring it. The
+  // logic, its tests and the wording are the parts that must not be improvised later under pressure; the
+  // transport is the part that needs a screen. Listed here so the gap is visible rather than implied.
+  "workerIncapacity.ts",
+  "supportImpersonation.ts",
   "commission.ts",
   "consentLedger.ts",
   "reconciliation.ts",

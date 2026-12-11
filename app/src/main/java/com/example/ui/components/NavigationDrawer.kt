@@ -113,6 +113,38 @@ fun AppNavigationDrawer(
     onOpenInviteFriends: () -> Unit = {},
     /** Requirement 48: the appeal route, so a restricted account has somewhere to answer from. */
     onOpenSafetyAppeal: () -> Unit = {},
+    /**
+     * Requirement 48: the operator's appeal queue. A separate entry from `onOpenSafetyAppeal` because the
+     * two audiences are opposites: one is the person under restriction asking for review, the other is a
+     * reviewer deciding it. Sharing an entry would show one to the other.
+     */
+    onOpenAppealQueue: () -> Unit = {},
+    /**
+     * Requirement 50: the queue of personal-data access requests. Operator-only in practice -- the
+     * callable behind it requires `privacy.request.read` -- so this is another entry most accounts will
+     * never be able to load anything from.
+     */
+    onOpenDataAccessQueue: () -> Unit = {},
+    /** Requirement 49: what the platform has told people. Every account can read its own list. */
+    onOpenAnnouncements: () -> Unit = {},
+    /**
+     * Requirement 49: how many notices are unread.
+     *
+     * A number rather than a dot, because the badge is the only thing that tells a person whether a
+     * CRITICAL notice they dismissed without reading is still waiting for them. A dot would be satisfied
+     * by the same dismissal it exists to see through.
+     */
+    unreadAnnouncements: Int = 0,
+    /** Requirement 49: the publisher's half. `announcement.publish` is held by `super_admin` only. */
+    onOpenAnnouncementComposer: () -> Unit = {},
+    /**
+     * Item C: the maintenance switch.
+     *
+     * Visible to everyone, usable by almost nobody: `platform.maintenance` is held by `super_admin`, and
+     * the server enforces it. Showing the entry is deliberate -- a person who can see the switch and not
+     * use it knows who to ask, while one who sees nothing assumes the platform has no such control.
+     */
+    onOpenMaintenanceMode: () -> Unit = {},
     onOpenBugReport: () -> Unit = {},
     /**
      * T44: Suggest an Improvement. Distinct from a bug on purpose, and distinct from a support ticket:
@@ -178,14 +210,14 @@ fun AppNavigationDrawer(
 
                                 Column {
                                     Text(
-                                        text = "SKILLS EXCHANGE",
+                                        text = stringResource(R.string.navigationdr_skills_exchange),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         letterSpacing = 0.5.sp,
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "Hyperlocal Resident Network",
+                                        text = stringResource(R.string.navigationdr_hyperlocal_resident_network),
                                         fontSize = 10.sp,
                                         color = Slate500
                                     )
@@ -399,7 +431,7 @@ fun AppNavigationDrawer(
                     // 3. Theme Selector
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "APPEARANCE & THEME",
+                            text = stringResource(R.string.navigationdr_appearance_theme),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate500,
@@ -455,7 +487,7 @@ fun AppNavigationDrawer(
                     // 4. Menu Actions
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "ACCOUNT & SERVICES",
+                            text = stringResource(R.string.navigationdr_account_services),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate500,
@@ -704,6 +736,74 @@ fun AppNavigationDrawer(
                             }
                         )
 
+                        // Item C: the maintenance switch.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Build,
+                            title = stringResource(R.string.drawer_maintenance_title),
+                            subtitle = stringResource(R.string.drawer_maintenance_sub),
+                            onClick = {
+                                onDismiss()
+                                onOpenMaintenanceMode()
+                            }
+                        )
+
+                        // Requirement 49: announcements, in both directions.
+                        //
+                        // Two entries rather than one because the audiences are opposite: every account may
+                        // read what it has been told, and only a publisher may address the market. The
+                        // composer is visible here for the same reason the operator queues are -- the
+                        // capability behind it refuses anyone else, so showing it discloses nothing.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Notifications,
+                            title = stringResource(R.string.drawer_announcements_title),
+                            subtitle = stringResource(R.string.drawer_announcements_sub),
+                            badgeText = if (unreadAnnouncements > 0) unreadAnnouncements.toString() else null,
+                            badgeColor = RedDanger,
+                            onClick = {
+                                onDismiss()
+                                onOpenAnnouncements()
+                            }
+                        )
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Campaign,
+                            title = stringResource(R.string.drawer_announcement_compose_title),
+                            subtitle = stringResource(R.string.drawer_announcement_compose_sub),
+                            onClick = {
+                                onDismiss()
+                                onOpenAnnouncementComposer()
+                            }
+                        )
+
+                        // Requirement 50: answering requests for a copy of one's own data.
+                        //
+                        // The queue is the operator half of a statutory right. Visibility only, exactly as
+                        // the two above: `getDataAccessQueue` requires `privacy.request.read`, so an ordinary
+                        // account that opened this would be refused by the server rather than shown data.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Person,
+                            title = stringResource(R.string.drawer_access_queue_title),
+                            subtitle = stringResource(R.string.drawer_access_queue_sub),
+                            onClick = {
+                                onDismiss()
+                                onOpenDataAccessQueue()
+                            }
+                        )
+
+                        // Requirement 48: deciding appeals against safety restrictions.
+                        //
+                        // UI visibility only, like the desk above it: `getSafetyAppealQueue` and
+                        // `decideSafetyAppeal` both require `incident.investigate`, so an ordinary account
+                        // that opened this would be refused by the server rather than shown anything.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Gavel,
+                            title = stringResource(R.string.drawer_appeal_queue_title),
+                            subtitle = stringResource(R.string.drawer_appeal_queue_sub),
+                            onClick = {
+                                onDismiss()
+                                onOpenAppealQueue()
+                            }
+                        )
+
                         // Requirement 50: the general-purpose "back up my data" entry is REMOVED.
                         //
                         // It offered a share-sheet of local tables -- a file the ordinary user could send
@@ -769,7 +869,7 @@ fun AppNavigationDrawer(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sign Out of Account", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.navigationdr_sign_out_of_account), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         Button(
@@ -787,7 +887,7 @@ fun AppNavigationDrawer(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sign In / Register", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.navigationdr_sign_in_register), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -797,7 +897,7 @@ fun AppNavigationDrawer(
                         // 1.0.0. A bug report anchored to a version the build never produced is
                         // untraceable, and the owner's screenshot is now evidence of a version that
                         // does not exist. Read the version the build actually stamped in.
-                        text = "Skills Exchange App v${BuildConfig.VERSION_NAME} • Hyperlocal Network",
+                        text = stringResource(R.string.navigationdr_skills_exchange_app_v_buildconfig_version),
                         fontSize = 10.sp,
                         color = Slate500,
                         modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)

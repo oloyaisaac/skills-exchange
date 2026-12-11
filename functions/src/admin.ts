@@ -75,7 +75,22 @@ export type AdminAuditAction =
   // DECIDE is the operator action and shares the dispute-appeal shape, but it is a separate value because the
   // two are governed by different modules and a narrower capability (`incident.investigate`). Folding them
   // together would make "which appeals did this officer decide" unanswerable across the two pipelines.
-  | "SAFETY_APPEAL_DECIDE";
+  | "SAFETY_APPEAL_DECIDE"
+  // Requirement 49: an announcement was published, or withdrawn.
+  //
+  // Separate values from every other operator action because an announcement is the only act on this
+  // platform that addresses an AUDIENCE rather than a person -- and the only one that cannot be recalled
+  // from anyone who has already read it. "What did we announce, who said it, and did we take any of it
+  // back" has to be answerable from the audit trail alone.
+  // Item C: the maintenance switch was pulled or released.
+  //
+  // Separate from every other operator action because this is the only one that changes what the WHOLE
+  // market can do, and because the two halves have different consequences: entering is an outage with a
+  // promise attached, and exiting reopens a path that was closed for a reason worth remembering.
+  | "MAINTENANCE_ENTERED"
+  | "MAINTENANCE_EXITED"
+  | "ANNOUNCEMENT_PUBLISHED"
+  | "ANNOUNCEMENT_WITHDRAWN";
 
 export interface AdminAuditInput {
   action?: unknown;

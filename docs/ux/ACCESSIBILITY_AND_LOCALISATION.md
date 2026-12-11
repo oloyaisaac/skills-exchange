@@ -73,7 +73,7 @@ awaiting review like everything else here. A mistranslation no longer means a co
 a person agreed to something other than what they were shown. Review this text first, and record who
 reviewed it and when.
 
-**The remaining debt is 605 inline sentences** across 129 composables. `scripts/check_ui_copy.mjs`
+**The remaining debt is 179 inline sentences** across 134 composables. `scripts/check_ui_copy.mjs`
 records that number as a baseline and **fails the build if it rises** — so new copy must be a resource
 even while the old copy is still inline. Lowering the baseline is the unfinished half of R12-P2-01.
 
@@ -85,6 +85,22 @@ checked by `scripts/check_audit_numbers.mjs` on every run rather than typed by h
 Luganda (`values-lg`), Kinyarwanda and pseudo-locales are **not** started. The guard requires every
 string in `values/` to exist in each locale that does exist, so a locale cannot be left half-done; it
 cannot invent the missing languages.
+
+**Why Luganda is still absent, stated plainly.** Luganda is the most-spoken local language in the primary
+market and is the right first translation. It is not here because producing it correctly needs a native
+speaker, and 606 machine- or agent-drafted Luganda strings would be worse than English: a user who reads
+a wrong word for "escrow", "refund" or "guarantor" in a money or verification flow is misled in their own
+language, which is a harder failure to notice than English they can at least identify as English. The
+translation is **BLOCKED on a reviewer**, not on engineering. The mechanics are now in place and waiting
+for it: `app/src/main/res/xml/locales_config.xml` lists the languages the system picker offers, and
+`scripts/check_locale_config.mjs` refuses a tag with no folder, a folder with no tag, and a config that
+omits English. Adding Luganda is: create `values-lg/strings.xml` with every key, add `<locale
+android:name="lg"/>`, run the guard. The guard will not let the result be half-done.
+
+**Language switching now has a mechanism.** Before this, `values-sw` shipped but nothing told Android the
+app supported more than one language: the Android 13+ per-app language picker offered only "System
+default", so a Swahili speaker had to change their whole phone. Declaring `android:localeConfig` is the
+difference between *having* a translation and *shipping* the language.
 
 ## 4. Adding a locale
 

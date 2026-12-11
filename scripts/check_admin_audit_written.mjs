@@ -46,6 +46,14 @@ function allSourceText() {
 
 /** Admin-gated callables that CHANGE something, and so must leave an audit record. */
 const MUST_AUDIT = [
+  // Item C: the maintenance switch changes what the whole market can do, immediately. Both halves are
+  // audited -- entering is the outage, and exiting reopens a path that was closed for a reason.
+  "enterMaintenanceMode",
+  "exitMaintenanceMode",
+  // Requirement 49: publishing an announcement addresses an audience in the platform's voice, and it can
+  // never be recalled from anyone who has read it. Withdrawing one changes what the market is being told.
+  "publishAnnouncement",
+  "withdrawAnnouncement",
   // Requirement 48: deciding an appeal overturns (or upholds) a restriction on a person's account, and an
   // OVERTURNED outcome lifts a suspension. That is a decision about somebody's livelihood, so it must leave
   // an audit attribution like every other one.
@@ -173,6 +181,17 @@ const KNOWN_UNAUDITED = [
  * records fails the build until its author decides which of the three categories it belongs to.
  */
 const MUST_AUDIT_READ = [
+  // Requirement 50: naming who has asked for a copy of their own records is itself a disclosure, and an
+  // account probing the queue without the capability is the event that matters most.
+  "getDataAccessQueue",
+  // Requirement 49: the history names who addressed whom and why a notice was retracted.
+  "listAnnouncementHistory",
+  // Item C: the status read is public, but for an operator it discloses which windows are open and their
+  // ids -- the handles that reopen the platform. Reading that is a decision worth attributing.
+  "getMaintenanceStatus",
+  // Requirement 48: the appeal queue discloses that specific people are under a safety restriction, and
+  // the read is recorded per operator so "who looked at the safety queue" has an answer.
+  "getSafetyAppealQueue",
   "getDisputesQueue",
   // The same argument, and it was missed for the same reason: this returns live emergencies with the
   // precise GPS of people who pressed SOS. A location cannot be reissued, and the ledger could not even
@@ -537,6 +556,11 @@ for (const name of MUST_AUDIT) {
   // "audit recorded before anything happened", and the guard would become something to argue with
   // instead of trust. Listing it keeps the guard strict: it still requires a real write first.
   const writes = [
+    // Requirement 49: `ref.set(...)` on a freshly minted document reference is a write, and the announcements
+    // module uses it for both publish (create) and withdraw (merge). Without this spelling the guard would
+    // report a correct post-write audit as intent-only, and the temptation would be to reorder the code to
+    // satisfy the checker -- which is the exact failure mode this file exists to prevent.
+    ".set(",
     "update(",
     "delete(",
     "performEscrowRefund(",
@@ -622,7 +646,7 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // adding `checkAdminCaller`: dropping that one line took the total from 22 to 19 and the guard still
 // printed OK. A pinned number forces a re-read whenever the detected set changes, in either direction.
 // REM-121: 28 after `appealDispute` (raise is party-authenticated, decide gates on `dispute.decide`).
-const EXPECTED_GATED_TOTAL = 30;
+const EXPECTED_GATED_TOTAL = 38;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +

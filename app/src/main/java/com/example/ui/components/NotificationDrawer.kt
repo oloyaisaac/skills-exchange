@@ -24,6 +24,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.db.NotificationEntity
 import com.example.ui.theme.*
 import com.example.util.SystemNotificationHelper
@@ -64,7 +66,7 @@ fun NotificationDrawer(
                 ) {
                     Icon(imageVector = Icons.Default.Notifications, contentDescription = "Alerts", tint = SignalBlue)
                     Text(
-                        text = "NEIGHBORHOOD ACTIVITY ALERTS",
+                        text = stringResource(R.string.notification_neighborhood_activity_alerts),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.sp,
@@ -128,7 +130,7 @@ fun NotificationDrawer(
                             shape = RoundedCornerShape(6.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
                         ) {
-                            Text("Enable", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.notification_enable), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         IconButton(
@@ -176,7 +178,7 @@ fun NotificationDrawer(
                 ) {
                     Icon(imageVector = Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Trigger Test OS Notification", fontSize = 11.sp)
+                    Text(stringResource(R.string.notification_trigger_test_os_notification), fontSize = 11.sp)
                 }
             }
 

@@ -236,3 +236,114 @@ export function applyAppealOutcome(record: EnforcementRecord, appeal: Appeal): E
   }
   return record;
 }
+
+/**
+ * Requirement 48: what an operator needs to see about an appeal, and whether they may act on it.
+ *
+ * THE GAP THIS FILLS. `decideSafetyAppeal` was writable and unreachable: nothing in the codebase could
+ * LIST pending appeals, so an operator could only decide one if somebody told them its reference out of
+ * band. A decision function nobody can find work for is not a working decision process, and the person
+ * who filed the appeal simply waits.
+ *
+ * This lives here, with the rest of the appeal rules, rather than in the callable, because the interesting
+ * part is not the query -- it is deciding what an operator is ALLOWED to do with each row, and a mistake
+ * there either blocks a legitimate reviewer or lets the original decision-maker review their own decision.
+ *
+ * `conflict` is the important field. `checkAppealDecidable` already refuses SELF_REVIEW at decision time,
+ * and this surfaces the SAME fact up front so the queue can say "you cannot decide this one" instead of
+ * offering a button that fails. Two places computing it differently would eventually disagree, and the
+ * disagreement would land on the person whose income the decision controls -- so this calls the shared
+ * predicate rather than re-deriving it.
+ */
+export interface AppealQueueRow {
+  appealRef: string;
+  enforcementRef: string;
+  /** Who filed it. Operators do not need their statement to triage; they need to know it exists. */
+  submittedBy: string;
+  submittedAt: number;
+  deadline: number;
+  /** Decided already, so it belongs in history rather than the queue. */
+  decided: boolean;
+  outcome?: AppealOutcome;
+  /** Milliseconds until the window shuts. Negative once it has. */
+  msRemaining: number;
+  /** The window has closed; a decision now would be refused as WINDOW_CLOSED. */
+  expired: boolean;
+  /**
+   * True when THIS operator must not decide it, because they issued the original decision or they filed
+   * the appeal. A queue row that offers an action the server will refuse is a trap.
+   */
+  conflict: boolean;
+  /** Whether `decideAppeal` would accept a decision from this operator right now. */
+  actionable: boolean;
+  /** A sentence an operator can act on. Empty when actionable. */
+  blockedReason: string;
+}
+
+/**
+ * Project one appeal for a specific operator.
+ *
+ * `record` may be undefined when the underlying enforcement record has been deleted or never existed; that
+ * is reported as blocked rather than thrown, because a queue that throws on one bad row shows the operator
+ * nothing at all -- and the bad row is exactly the one somebody needs to see.
+ */
+export function toAppealQueueRow(input: {
+  appeal: Appeal;
+  record: EnforcementRecord | undefined;
+  operatorUid: string;
+  now: number;
+}): AppealQueueRow {
+  const { appeal, record, operatorUid, now } = input;
+  const decided = appeal.outcome !== undefined;
+  const msRemaining = appeal.deadline - now;
+  const expired = !decided && msRemaining <= 0;
+
+  let conflict = false;
+  let blockedReason = "";
+  if (decided) {
+    blockedReason = "already decided";
+  } else if (!record) {
+    blockedReason = "the decision this appeals no longer exists";
+  } else if (operatorUid === record.actorUid) {
+    conflict = true;
+    blockedReason = "you issued the decision being appealed";
+  } else if (operatorUid === appeal.submittedBy) {
+    conflict = true;
+    blockedReason = "you filed this appeal";
+  } else if (expired) {
+    blockedReason = "the appeal window has closed";
+  } else if (!record.appealable) {
+    blockedReason = "the decision was issued as final";
+  }
+
+  return {
+    appealRef: appeal.appealRef,
+    enforcementRef: appeal.enforcementRef,
+    submittedBy: appeal.submittedBy,
+    submittedAt: appeal.submittedAt,
+    deadline: appeal.deadline,
+    decided,
+    ...(appeal.outcome === undefined ? {} : { outcome: appeal.outcome }),
+    msRemaining,
+    expired,
+    conflict,
+    actionable: blockedReason === "",
+    blockedReason,
+  };
+}
+
+/**
+ * Order a queue so the most urgent appeal is first.
+ *
+ * Urgency is TIME REMAINING, not time filed. An appeal filed three weeks ago with two days left is less
+ * urgent than one filed yesterday that closes tomorrow, and a queue sorted by arrival time -- the obvious
+ * choice -- buries the deadlines. Rows that cannot be actioned by this operator are pushed to the end so
+ * they do not occupy the top of a list somebody is working through.
+ */
+export function sortAppealQueue(rows: readonly AppealQueueRow[]): AppealQueueRow[] {
+  return [...rows].sort((a, b) => {
+    if (a.decided !== b.decided) return a.decided ? 1 : -1;
+    if (a.actionable !== b.actionable) return a.actionable ? -1 : 1;
+    return a.msRemaining - b.msRemaining;
+  });
+}

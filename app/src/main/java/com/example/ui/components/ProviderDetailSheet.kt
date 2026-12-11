@@ -54,6 +54,13 @@ fun ProviderDetailSheet(
     reviewReportIsError: Boolean = false,
     onDismissReviewReport: () -> Unit = {},
     districtJobStats: Map<String, Int> = emptyMap(),
+    /**
+     * Requirement 40: completions and attributed cancellations, loaded when this sheet opens.
+     *
+     * Null while loading or when the call fails, and the section then says nothing rather than showing
+     * zeroes. A row of zeros is a claim about a worker's record; "not loaded" is not.
+     */
+    performance: com.example.data.remote.FirebaseService.WorkerPerformance? = null,
     onEndorseSkill: (String) -> Unit,
     onRequestJob: (ServiceProviderEntity) -> Unit,
     onReportUser: (ReportEntity) -> Unit = {},
@@ -92,12 +99,12 @@ fun ProviderDetailSheet(
     if (isReportDialogOpen) {
         AlertDialog(
             onDismissRequest = { isReportDialogOpen = false },
-            title = { Text("Report User") },
+            title = { Text(stringResource(R.string.provdet_report_user)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // R10-P2-02: the category is one the server accepts, chosen from a list rather
                     // than typed — a free-text reason cannot drive a priority or an SLA.
-                    Text("Why are you reporting ${provider.name}?", fontSize = 12.sp, color = Slate600)
+                    Text(stringResource(R.string.provdet_why_are_you_reporting_provider_name), fontSize = 12.sp, color = Slate600)
                     ReportCategories.ALL.forEach { category ->
                         FilterChip(
                             selected = reportReason == category,
@@ -108,7 +115,7 @@ fun ProviderDetailSheet(
                     OutlinedTextField(
                         value = reportDescription,
                         onValueChange = { reportDescription = it },
-                        label = { Text("What happened? (required)") },
+                        label = { Text(stringResource(R.string.provdet_what_happened_required)) },
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -136,12 +143,12 @@ fun ProviderDetailSheet(
                     // A report needs a category and a sentence: the server refuses anything shorter.
                     enabled = reportReason.isNotBlank() && reportDescription.trim().length >= 10
                 ) {
-                    Text("Submit Report")
+                    Text(stringResource(R.string.provdet_submit_report))
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = { isReportDialogOpen = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.provdet_cancel))
                 }
             }
         )
@@ -204,7 +211,7 @@ fun ProviderDetailSheet(
                         color = SignalBlue
                     )
                     Text(
-                        text = "📍 ${provider.neighborhood} • ${provider.residenceYears} yrs verified resident",
+                        text = stringResource(R.string.provdet_provider_neighborhood_provider_residenceyears_yr),
                         fontSize = 12.sp,
                         color = Slate600,
                         modifier = Modifier.padding(top = 2.dp)
@@ -213,13 +220,13 @@ fun ProviderDetailSheet(
 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "${CurrencyRegion.format(provider.hourlyRate, activeRegion)}/hr",
+                        text = stringResource(R.string.provdet_currencyregion_format_provider_hourlyrate_active),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Black,
                         color = IndustrialEmeraldDark
                     )
                     Text(
-                        text = "Labor Rate",
+                        text = stringResource(R.string.provdet_labor_rate),
                         fontSize = 10.sp,
                         color = Slate500,
                         fontWeight = FontWeight.SemiBold
@@ -251,7 +258,7 @@ fun ProviderDetailSheet(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "Verified Resident",
+                            text = stringResource(R.string.provdet_verified_resident),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = IndustrialEmeraldDark
@@ -331,7 +338,7 @@ fun ProviderDetailSheet(
 
             // Bio & Background
             Text(
-                text = "ABOUT NEIGHBOR PROVIDER",
+                text = stringResource(R.string.provdet_about_neighbor_provider),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = Slate500,
@@ -395,7 +402,7 @@ fun ProviderDetailSheet(
                                 modifier = Modifier.size(12.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Unlock", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.provdet_unlock), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         Surface(
@@ -404,7 +411,7 @@ fun ProviderDetailSheet(
                             contentColor = Color.White
                         ) {
                             Text(
-                                text = "ACTIVE",
+                                text = stringResource(R.string.provdet_active),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -429,7 +436,7 @@ fun ProviderDetailSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "DISTRICT WORK HISTORY & COVERAGE",
+                            text = stringResource(R.string.provdet_district_work_history_coverage),
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate500,
@@ -437,7 +444,110 @@ fun ProviderDetailSheet(
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             Icon(Icons.Default.Shield, contentDescription = null, tint = Emerald600, modifier = Modifier.size(11.dp))
-                            Text("Address Privacy Protected", fontSize = 10.sp, color = Emerald600, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.provdet_address_privacy_protected), fontSize = 10.sp, color = Emerald600, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Requirement 40: the record that "4.9 (42)" does not carry.
+                    //
+                    // THREE NUMBERS, EACH LABELLED AS ITSELF. Completions, cancellations by the customer
+                    // and cancellations by the worker are separate facts. A single "success rate" would
+                    // hide the distinction that matters most here: in this market a resident commonly
+                    // books several people and picks one, and those cancellations are not the worker's
+                    // fault. `getWorkerPerformance` keeps them apart and excludes the customer's from the
+                    // rate, so this section must not recombine them into one number.
+                    //
+                    // A HIDDEN RATE STAYS HIDDEN. Below five decided jobs the server declines to compute
+                    // one; the note it returns is rendered instead of a percentage, because a worker with
+                    // one completed job showing "100%" will collapse on their second.
+                    val perf = performance
+                    if (perf != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = Blue50,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.performance_completed),
+                                        fontSize = 10.sp,
+                                        color = Slate600
+                                    )
+                                    Text(
+                                        text = perf.completed.toString(),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Slate900
+                                    )
+                                    Text(
+                                        text = if (perf.completionShown) {
+                                            stringResource(
+                                                R.string.performance_rate,
+                                                perf.completionPercent ?: 0
+                                            )
+                                        } else {
+                                            // The server's own sentence. It explains the threshold rather
+                                            // than leaving an unexplained dash.
+                                            perf.completionNote
+                                        },
+                                        fontSize = 10.sp,
+                                        color = Slate500
+                                    )
+                                }
+                            }
+                            if (perf.cancelledByCustomer > 0) {
+                                Surface(
+                                    color = Slate100,
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.performance_customer_cancelled),
+                                            fontSize = 10.sp,
+                                            color = Slate600
+                                        )
+                                        Text(
+                                            text = perf.cancelledByCustomer.toString(),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate800
+                                        )
+                                        // Said explicitly, because a number that looks like a black mark
+                                        // is not one: this is the customer changing their mind.
+                                        Text(
+                                            text = stringResource(R.string.performance_not_counted),
+                                            fontSize = 10.sp,
+                                            color = Slate500
+                                        )
+                                    }
+                                }
+                            }
+                            if (perf.cancelledByWorker > 0) {
+                                Surface(
+                                    color = Slate100,
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.performance_worker_cancelled),
+                                            fontSize = 10.sp,
+                                            color = Slate600
+                                        )
+                                        Text(
+                                            text = perf.cancelledByWorker.toString(),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate800
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -472,7 +582,7 @@ fun ProviderDetailSheet(
                         }
                     } else {
                         Text(
-                            text = "No job history yet in records",
+                            text = stringResource(R.string.provdet_no_job_history_yet_in_records),
                             fontSize = 11.sp,
                             color = Slate500,
                             modifier = Modifier.padding(vertical = 8.dp)
@@ -483,7 +593,7 @@ fun ProviderDetailSheet(
 
             // Endorsement Section
             Text(
-                text = "COMMUNITY SKILL ENDORSEMENTS (${provider.endorsementsCount})",
+                text = stringResource(R.string.provdet_community_skill_endorsements_provider_endorsemen),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = Slate500,
@@ -626,7 +736,7 @@ fun ProviderDetailSheet(
                 onClick = { isReportDialogOpen = true },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(text = "Report User", fontSize = 12.sp, color = Color.Red)
+                Text(text = stringResource(R.string.provdet_report_user), fontSize = 12.sp, color = Color.Red)
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -699,7 +809,7 @@ private fun ReviewRow(review: com.example.data.db.RatingEntity, onReport: () -> 
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "${review.rating}/5",
+                        text = stringResource(R.string.provdet_review_rating_5),
                         fontSize = 11.sp,
                         color = Slate500
                     )

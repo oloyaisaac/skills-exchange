@@ -24,7 +24,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
+import { addDoc, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..");
@@ -2551,6 +2551,84 @@ test("referral collections: server-only, and a client cannot award itself a refe
 // worker did not, so if the worker could read it, saving would become a signal that changes how they
 // respond -- and an unwanted save would be a way to monitor someone's availability. The test below proves
 // BOTH halves: the owner can read their own list, and nobody else can, including the worker who was saved.
+// Requirement 49: announcements are addressed to the market, so the CONTENT is readable by any signed-in
+// account -- but only the server may write one. A client that could write here could speak in the
+// platform's voice to everybody, which is the misuse the whole capability exists to prevent.
+test("announcements: any signed-in account may read, no client may write", async () => {
+  const ANYONE = "uid_any_customer";
+  const IMPERSONATOR = "uid_impersonator";
+  const ANNOUNCEMENT = "ann_water_points";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "announcements", ANNOUNCEMENT), {
+      title: "Water points closed tomorrow",
+      body: "The district water points are closed for repair tomorrow from 8am until 6pm.",
+      priority: "IMPORTANT",
+      audience: "EVERYONE",
+      district: "",
+      startsAt: 1,
+      endsAt: 2,
+      publishedBy: "admin_1",
+      publishedAt: 1,
+      withdrawnAt: 0,
+    });
+  });
+
+  await assertSucceeds(getDoc(doc(as(ANYONE, freshAuth()), "announcements", ANNOUNCEMENT)));
+  // Signed out: not addressed to them, and the list is not public web content.
+  await assertFails(getDoc(doc(anon(), "announcements", ANNOUNCEMENT)));
+
+  // Nobody may publish by writing the collection directly.
+  await assertFails(
+    setDoc(doc(as(IMPERSONATOR, freshAuth()), "announcements", "ann_forged"), {
+      title: "Platform is closing",
+      body: "This message was not written by the platform but would look like it was.",
+      priority: "CRITICAL",
+      audience: "EVERYONE",
+      district: "",
+      startsAt: 1,
+      endsAt: 2,
+      publishedBy: IMPERSONATOR,
+      publishedAt: 1,
+      withdrawnAt: 0,
+    })
+  );
+  // Nor may anyone edit or withdraw one from a device.
+  await assertFails(
+    updateDoc(doc(as(IMPERSONATOR, freshAuth()), "announcements", ANNOUNCEMENT), { title: "edited" })
+  );
+  await assertFails(deleteDoc(doc(as(IMPERSONATOR, freshAuth()), "announcements", ANNOUNCEMENT)));
+});
+
+// Requirement 49: a read receipt is private to the person it is about. If another account could read it,
+// read state would become a way to watch who is paying attention to safety notices; if anyone could write
+// it, an account could claim to have read a notice it never saw.
+test("announcement_reads: private to the reader, and no client may write a receipt", async () => {
+  const READER = "uid_reader";
+  const NOSY = "uid_nosy";
+  const ANNOUNCEMENT = "ann_water_points";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), `users/${READER}/announcement_reads`, ANNOUNCEMENT), {
+      acknowledgedAt: 1,
+    });
+  });
+
+  const path = `users/${READER}/announcement_reads`;
+  await assertSucceeds(getDoc(doc(as(READER, freshAuth()), path, ANNOUNCEMENT)));
+  await assertFails(getDoc(doc(as(NOSY, freshAuth()), path, ANNOUNCEMENT)));
+  await assertFails(getDoc(doc(anon(), path, ANNOUNCEMENT)));
+
+  // A forged receipt -- including one the reader writes for themselves -- is refused. The server records
+  // these only after re-reading the announcement and confirming it was addressed to the caller.
+  await assertFails(
+    setDoc(doc(as(READER, freshAuth()), path, "ann_never_seen"), { acknowledgedAt: 1 })
+  );
+  await assertFails(
+    setDoc(doc(as(NOSY, freshAuth()), path, ANNOUNCEMENT), { acknowledgedAt: 1 })
+  );
+});
+
 test("saved_workers: only the resident who saved can read it, and no client can write it", async () => {
   const OWNER = "uid_saver";
   const OTHER_RESIDENT = "uid_other_resident";
@@ -3029,5 +3107,246 @@ test("the assigned worker can start and finish the work they were hired for", as
   // Nor may the owner mark work complete on the worker's behalf.
   await assertFails(
     updateDoc(doc(as(OWNER, freshAuth()), "jobs", "job_flow_2"), { status: "COMPLETED", updatedAt: 4 })
+  );
+});
+
+// Requirement 39: completion evidence is server-written and server-read only.
+//
+// Even the job's own parties cannot read it directly. The path names a photograph of somebody's home, and
+// direct read access would let a party enumerate evidence for jobs they are not currently looking at.
+// Both parties go through `getJobEvidence`, which checks the relationship to the job first.
+test("job_evidence: no client may read or write it, not even the job's own parties", async () => {
+  const RESIDENT = "uid_evidence_resident";
+  const WORKER = "uid_evidence_worker";
+  const STRANGER = "uid_evidence_stranger";
+  const EVIDENCE = "job_evid_1__AFTER";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "job_evidence", EVIDENCE), {
+      jobId: "job_evid_1",
+      slot: "AFTER",
+      storagePath: "proof/job_evid_1/after_proof/b.jpg",
+      filedAt: 1,
+      filedBy: WORKER,
+    });
+  });
+
+  for (const who of [RESIDENT, WORKER, STRANGER]) {
+    await assertFails(getDoc(doc(as(who, freshAuth()), "job_evidence", EVIDENCE)));
+  }
+  await assertFails(getDoc(doc(anon(), "job_evidence", EVIDENCE)));
+
+  // A client filing its own "evidence" is the historical defect -- `img_after_repair` was written from the
+  // device and displayed as proof. The record is written by `fileCompletionEvidence` only.
+  await assertFails(
+    setDoc(doc(as(WORKER, freshAuth()), "job_evidence", "job_evid_1__BEFORE"), {
+      jobId: "job_evid_1",
+      slot: "BEFORE",
+      storagePath: "img_before_repair",
+      filedAt: 1,
+      filedBy: WORKER,
+    })
+  );
+  await assertFails(deleteDoc(doc(as(RESIDENT, freshAuth()), "job_evidence", EVIDENCE)));
+});
+
+// Item C: maintenance windows are the single most consequential switch on the platform.
+//
+// A client that could write here could take the whole market down -- or, worse, reopen PAYMENTS in the
+// middle of the outage the switch was pulled for. Both directions are capability-gated callables.
+test("maintenance_windows: no client may read or write them", async () => {
+  const OPERATOR_LOOKALIKE = "uid_claims_to_be_admin";
+  const WINDOW = "mw_payments";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "maintenance_windows", WINDOW), {
+      capability: "PAYMENTS",
+      reason: "MTN mobile money is refusing collections, so no money can be taken or released.",
+      startedAt: 1,
+      expectedEndAt: 2,
+      startedBy: "operator_1",
+      endedAt: 0,
+      endedBy: "",
+    });
+  });
+
+  await assertFails(getDoc(doc(as(OPERATOR_LOOKALIKE, freshAuth()), "maintenance_windows", WINDOW)));
+  await assertFails(getDoc(doc(anon(), "maintenance_windows", WINDOW)));
+
+  // Pulling the switch, or quietly releasing it, from a device is refused.
+  await assertFails(
+    setDoc(doc(as(OPERATOR_LOOKALIKE, freshAuth()), "maintenance_windows", "mw_forged"), {
+      capability: "PAYMENTS",
+      reason: "forged",
+      startedAt: 1,
+      expectedEndAt: 2,
+      startedBy: OPERATOR_LOOKALIKE,
+      endedAt: 0,
+      endedBy: "",
+    })
+  );
+  await assertFails(
+    updateDoc(doc(as(OPERATOR_LOOKALIKE, freshAuth()), "maintenance_windows", WINDOW), {
+      endedAt: 99,
+      endedBy: OPERATOR_LOOKALIKE,
+    })
+  );
+  await assertFails(deleteDoc(doc(as(OPERATOR_LOOKALIKE, freshAuth()), "maintenance_windows", WINDOW)));
+});
+
+// Item C: NEW_WORK is enforced HERE and nowhere else, because the client writes a new job straight to
+// Firestore -- no callable ever sees the write.
+test("Item C: a paused NEW_WORK capability refuses a new job and allows the existing ones", async () => {
+  const owner = as("uid_owner", freshAuth());
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "platform_config", "features"), {
+      pausedCapabilities: ["NEW_WORK"],
+    });
+  });
+
+  await assertFails(
+    setDoc(doc(owner, "jobs", "job_new"), {
+      postedByUid: "uid_owner",
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+    })
+  );
+
+  // Clearing the projection reopens the platform: the mirror is written in BOTH directions by the
+  // callables, and a stale mirror would keep the market closed after the operator said it was open.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "platform_config", "features"), {
+      pausedCapabilities: [],
+    });
+  });
+
+  await assertSucceeds(
+    setDoc(doc(owner, "jobs", "job_ok"), {
+      postedByUid: "uid_owner",
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+    })
+  );
+});
+
+test("Item C: a MISSING pausedCapabilities field means open, not closed", async () => {
+  // The dangerous default. If absence meant "paused", recreating the config document would take the whole
+  // platform offline with no switch having been pulled.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "platform_config", "features"), { flags: {} });
+  });
+
+  await assertSucceeds(
+    setDoc(doc(as("uid_owner", freshAuth()), "jobs", "job_missing_field"), {
+      postedByUid: "uid_owner",
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+    })
+  );
+});
+
+// Item C: MESSAGING and ONBOARDING, enforced where the writes actually happen.
+//
+// Both are client-written Firestore paths -- chat is `.add()`ed under the job, and a new account writes its
+// own `users/{uid}` profile -- so rules are the only code that runs before either document exists.
+
+test("Item C: a paused MESSAGING capability refuses a new message but leaves the thread readable", async () => {
+  const member = as("uid_worker", freshAuth());
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "jobs", "job_chat"), {
+      postedByUid: "uid_client",
+      assignedProviderUid: "uid_worker",
+      status: "IN_PROGRESS",
+    });
+    // An existing message must stay readable: hiding a conversation someone needs for a dispute is its
+    // own harm, and the whole point of pausing MESSAGING is to stop NEW traffic.
+    await setDoc(doc(db, "jobs", "job_chat", "messages", "msg_old"), {
+      senderId: "uid_client",
+      text: "I am outside",
+      jobId: "job_chat",
+    });
+    await setDoc(doc(db, "platform_config", "features"), { pausedCapabilities: ["MESSAGING"] });
+  });
+
+  await assertFails(
+    addDoc(collection(member, "jobs", "job_chat", "messages"), {
+      senderId: "uid_worker",
+      text: "On my way",
+      jobId: "job_chat",
+    })
+  );
+  await assertSucceeds(getDoc(doc(member, "jobs", "job_chat", "messages", "msg_old")));
+});
+
+test("Item C: a paused ONBOARDING capability refuses a NEW account and leaves existing ones alone", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users", "uid_existing"), { fullName: "Existing Person" });
+    await setDoc(doc(db, "platform_config", "features"), { pausedCapabilities: ["ONBOARDING"] });
+  });
+
+  await assertFails(
+    setDoc(doc(as("uid_newcomer", freshAuth()), "users", "uid_newcomer"), {
+      fullName: "New Person",
+    })
+  );
+
+  // The people already here keep working. Pausing ONBOARDING must not freeze the existing market.
+  const existing = as("uid_existing", freshAuth());
+  await assertSucceeds(
+    updateDoc(doc(existing, "users", "uid_existing"), { fullName: "Existing Person Renamed" })
+  );
+});
+
+test("Item C: with NO config document at all, the platform is OPEN (fail-open on a missing banner)", async () => {
+  // The dangerous default in the other direction. If a missing `platform_config/features` denied writes,
+  // the first deploy of this feature would refuse every sign-up, every job and every message -- the
+  // maintenance switch taking the platform down by being absent.
+  await assertSucceeds(
+    setDoc(doc(as("uid_fresh", freshAuth()), "users", "uid_fresh"), { fullName: "Fresh Person" })
+  );
+});
+
+test("Item C: reopening one capability does not reopen or close the others", async () => {
+  const owner = as("uid_owner2", freshAuth());
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    // PAYMENTS still paused; MESSAGING reopened. A single shared boolean would get this wrong, which is
+    // why the projection is an array of capabilities.
+    await setDoc(doc(context.firestore(), "platform_config", "features"), {
+      pausedCapabilities: ["PAYMENTS"],
+    });
+  });
+
+  await assertSucceeds(
+    setDoc(doc(owner, "jobs", "job_fine"), {
+      postedByUid: "uid_owner2",
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+    })
+  );
+});
+
+// Requirement 49 follow-up: the idempotency claim that stops a retried publish duplicating a push.
+test("announcement_idempotency: no client may read, write or delete a claim", async () => {
+  const operatorLookalike = as("uid_claims_admin", freshAuth());
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "announcement_idempotency", "claim-1"), {
+      announcementId: "a1",
+      publishedBy: "operator_1",
+      claimedAt: 1,
+    });
+  });
+
+  // Reading a claim would reveal which notices exist before they are published.
+  await assertFails(getDoc(doc(operatorLookalike, "announcement_idempotency", "claim-1")));
+  // Deleting one is the attack: the next transport retry would publish the same notice again.
+  await assertFails(deleteDoc(doc(operatorLookalike, "announcement_idempotency", "claim-1")));
+  await assertFails(
+    setDoc(doc(operatorLookalike, "announcement_idempotency", "claim-2"), { announcementId: "a2" })
   );
 });

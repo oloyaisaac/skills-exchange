@@ -12,6 +12,8 @@ import {
   isAccessOverdue,
   mayProduceExport,
   refuseAccessRequest,
+  sortAccessQueue,
+  toAccessQueueRow,
 } from "../lib/dataAccessRequest.js";
 
 const NOW = 1_700_000_000_000;
@@ -162,4 +164,137 @@ test("REQ-50: the requester-facing words are plain, and a refusal says what happ
   for (const jargon of ["dsar", "subject access", "api", "endpoint", "export pipeline"]) {
     assert.equal(words.includes(jargon), false, `"${jargon}" must not reach the person`);
   }
+});
+
+// --- Operator queue (Req 50) -----------------------------------------------------------------------
+//
+// The gap these cover: `decideDataAccessRequest` always needed a `requestId`, and no callable ever
+// produced one. Every test below is about the queue telling an operator the truth -- what is waiting,
+// what is late, and which rows they personally must not touch.
+
+function requestRow(over = {}) {
+  return {
+    requestId: "dar-abc",
+    uid: "worker-1",
+    reason: "COPY_OF_MY_DATA",
+    status: "RECEIVED",
+    dueAt: 1_000_000,
+    requestedAt: 100,
+    verifiedBy: "",
+    verifiedAt: 0,
+    deliveryRef: "",
+    deliveredAt: 0,
+    refusalReason: "",
+    cancelledAt: 0,
+    ...over,
+  };
+}
+
+test("toAccessQueueRow: an open, in-date request is actionable and says nothing", () => {
+  const row = toAccessQueueRow({ request: requestRow(), operatorUid: "officer-1", now: 500 });
+  assert.equal(row.actionable, true);
+  assert.equal(row.blockedReason, "");
+  assert.equal(row.overdue, false);
+  assert.equal(row.msRemaining, 999_500);
+  assert.equal(row.statusLabel, "We have your request");
+});
+
+test("toAccessQueueRow: an operator's OWN request is blocked, because nobody verifies themselves", () => {
+  const row = toAccessQueueRow({ request: requestRow(), operatorUid: "worker-1", now: 500 });
+  assert.equal(row.conflict, true);
+  assert.equal(row.actionable, false);
+  assert.match(row.blockedReason, /your own request/);
+});
+
+test("toAccessQueueRow: past the deadline is reported as overdue, not silently closed", () => {
+  const row = toAccessQueueRow({ request: requestRow(), operatorUid: "officer-1", now: 1_000_001 });
+  assert.equal(row.overdue, true);
+  assert.equal(row.msRemaining, -1);
+  // Still actionable: the platform running out of time is not a decision.
+  assert.equal(row.actionable, true);
+});
+
+test("toAccessQueueRow: a delivered request carries a plain reason it cannot be decided", () => {
+  const row = toAccessQueueRow({
+    request: requestRow({ status: "DELIVERED" }),
+    operatorUid: "officer-1",
+    now: 500,
+  });
+  assert.equal(row.actionable, false);
+  assert.equal(row.overdue, false);
+  assert.match(row.blockedReason, /sent your information/);
+});
+
+test("toAccessQueueRow: nothing left to decide is said in the requester's own words", () => {
+  for (const [status, expected] of [
+    ["REFUSED", "could not carry this out"],
+    ["CANCELLED", "you cancelled this request"],
+    ["DELIVERED", "sent your information"],
+  ]) {
+    const row = toAccessQueueRow({ request: requestRow({ status }), operatorUid: "o", now: 500 });
+    assert.equal(row.actionable, false, status);
+    assert.match(row.blockedReason, new RegExp(expected), status);
+  }
+});
+
+test("toAccessQueueRow: VERIFIED is not finished -- the copy still has to go out", () => {
+  // The row most likely to breach: identity was checked and nothing was sent. Calling it "nothing left
+  // to decide" would have hidden the only remaining work.
+  const row = toAccessQueueRow({
+    request: requestRow({ status: "VERIFIED" }),
+    operatorUid: "officer-1",
+    now: 500,
+  });
+  assert.equal(row.actionable, false);
+  assert.match(row.blockedReason, /copy still has to be sent/);
+});
+
+test("toAccessQueueRow: a VERIFIED request past its deadline is still overdue", () => {
+  const row = toAccessQueueRow({
+    request: requestRow({ status: "VERIFIED" }),
+    operatorUid: "officer-1",
+    now: 1_000_001,
+  });
+  assert.equal(row.overdue, true);
+});
+
+test("sortAccessQueue: actionable first, then overdue before urgent", () => {
+  const closed = toAccessQueueRow({
+    request: requestRow({ requestId: "closed", status: "REFUSED" }),
+    operatorUid: "o",
+    now: 500,
+  });
+  const overdue = toAccessQueueRow({
+    request: requestRow({ requestId: "overdue", dueAt: 10 }),
+    operatorUid: "o",
+    now: 500,
+  });
+  const soon = toAccessQueueRow({
+    request: requestRow({ requestId: "soon", dueAt: 600 }),
+    operatorUid: "o",
+    now: 500,
+  });
+  assert.equal(closed.actionable, false);
+  assert.equal(overdue.overdue, true);
+  assert.deepEqual(
+    sortAccessQueue([closed, soon, overdue]).map((r) => r.requestId),
+    ["overdue", "soon", "closed"]
+  );
+});
+
+test("sortAccessQueue: equal urgency falls back to the oldest request first", () => {
+  const rows = [
+    { requestId: "newer", actionable: true, overdue: false, msRemaining: 10, requestedAt: 900 },
+    { requestId: "older", actionable: true, overdue: false, msRemaining: 10, requestedAt: 100 },
+  ];
+  assert.deepEqual(sortAccessQueue(rows).map((r) => r.requestId), ["older", "newer"]);
+});
+
+test("sortAccessQueue: does not mutate the caller's array", () => {
+  const rows = [
+    { requestId: "a", actionable: false, overdue: false, msRemaining: 5, requestedAt: 1 },
+    { requestId: "b", actionable: true, overdue: false, msRemaining: 5, requestedAt: 1 },
+  ];
+  sortAccessQueue(rows);
+  assert.equal(rows[0].requestId, "a");
 });

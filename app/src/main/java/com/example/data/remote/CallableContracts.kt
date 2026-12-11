@@ -129,6 +129,81 @@ object CallableContracts {
                 "statement" to CallableValueType.STRING
             )
         ),
+        // The queue that makes `decideSafetyAppeal` reachable. Without it an operator needed an appeal
+        // reference from outside the system, so the decision function existed and nobody could find work
+        // for it. Takes no fields: the caller's capability decides what they see.
+        CallableContract(name = "getSafetyAppealQueue"),
+        // Requirement 50: the mirror image of the appeal queue, for the same reason. `decideDataAccessRequest`
+        // takes a requestId and nothing produced one, so a statutory thirty-day deadline was being met from
+        // memory. No fields: the operator's capability selects the rows, and each row is projected for them.
+        CallableContract(name = "getDataAccessQueue"),
+        // Requirement 49: announcements. The read takes no fields -- audience membership is resolved from the
+        // server's own records, because a phone that could say "I am a worker" could opt into notices that
+        // were not addressed to it.
+        CallableContract(name = "getAnnouncements"),
+        CallableContract(
+            name = "acknowledgeAnnouncement",
+            required = mapOf("announcementId" to CallableValueType.STRING)
+        ),
+        // The operator half. Publishing carries the whole draft so the server can validate it in one place;
+        // the client's checks are a courtesy, and the server's are the control.
+        CallableContract(
+            name = "publishAnnouncement",
+            required = mapOf(
+                "title" to CallableValueType.STRING,
+                "body" to CallableValueType.STRING,
+                "priority" to CallableValueType.STRING,
+                "audience" to CallableValueType.STRING,
+                "startsAt" to CallableValueType.NUMBER,
+                "endsAt" to CallableValueType.NUMBER
+            ),
+            optional = mapOf("district" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "withdrawAnnouncement",
+            required = mapOf(
+                "announcementId" to CallableValueType.STRING,
+                "reason" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(name = "listAnnouncementHistory"),
+        // Item C: the maintenance switch. `expectedEndAt` is an absolute instant, computed from the
+        // operator's "ends in N hours" at the moment of entering, so a long-open form cannot declare a
+        // window that is already over.
+        CallableContract(
+            name = "enterMaintenanceMode",
+            required = mapOf(
+                "capability" to CallableValueType.STRING,
+                "reason" to CallableValueType.STRING,
+                "expectedEndAt" to CallableValueType.NUMBER
+            )
+        ),
+        CallableContract(
+            name = "exitMaintenanceMode",
+            required = mapOf("windowId" to CallableValueType.STRING)
+        ),
+        CallableContract(name = "getMaintenanceStatus"),
+        // Requirement 39: completion evidence, recorded server-side. `storagePath` is the Storage OBJECT
+        // PATH, not a download URL -- the server binds the photo to its job and slot by prefix, which a URL
+        // cannot express.
+        CallableContract(
+            name = "fileCompletionEvidence",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "slot" to CallableValueType.STRING,
+                "storagePath" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            name = "getJobEvidence",
+            required = mapOf("jobId" to CallableValueType.STRING)
+        ),
+        // Requirement 40: the worker's record, including completions and attributed cancellations. The
+        // client used to read `worker_stats` directly, which holds a rating aggregate and nothing else.
+        CallableContract(
+            name = "getWorkerPerformance",
+            required = mapOf("workerUid" to CallableValueType.STRING)
+        ),
         CallableContract(
             name = "decideSafetyAppeal",
             required = mapOf(
@@ -165,7 +240,13 @@ object CallableContracts {
                 "jobId" to CallableValueType.STRING,
                 "workerId" to CallableValueType.STRING
             ),
-            optional = mapOf("provider" to CallableValueType.STRING)
+            optional = mapOf(
+                "provider" to CallableValueType.STRING,
+                // Requirement 39: why the resident is releasing without complete completion photos.
+                // Only sent when they choose to; the server records it on the job, so the exception is
+                // visible afterwards rather than silently permitted by a missing check.
+                "evidenceOverrideReason" to CallableValueType.STRING
+            )
         ),
         // T49: price revisions. A worker proposes, the RESIDENT decides -- the approval is what makes a
         // change billable, so these are the two callables that move an invoice's total.

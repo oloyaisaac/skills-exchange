@@ -94,7 +94,7 @@ fun ProviderCard(
                                         modifier = Modifier.size(10.dp)
                                     )
                                     Text(
-                                        text = "VERIFIED RESIDENT",
+                                        text = stringResource(R.string.providercard_verified_resident),
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = IndustrialEmeraldDark
@@ -113,7 +113,7 @@ fun ProviderCard(
                     )
 
                     Text(
-                        text = "📍 ${provider.neighborhood} (${provider.residenceYears} yrs resident) • ${provider.distanceMiles} mi away",
+                        text = stringResource(R.string.providercard_provider_neighborhood_provider_residenceyears_yr),
                         fontSize = 10.sp,
                         color = Slate500,
                         modifier = Modifier.padding(top = 1.dp)
@@ -131,7 +131,7 @@ fun ProviderCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "per hour",
+                        text = stringResource(R.string.providercard_per_hour),
                         fontSize = 10.sp,
                         color = Slate500,
                         fontWeight = FontWeight.SemiBold
@@ -193,7 +193,7 @@ fun ProviderCard(
                             Text(
                                 // The count is what makes the average readable: 5.0 from one review is
                                 // not the same claim as 5.0 from forty.
-                                text = "(${stats.count})",
+                                text = stringResource(R.string.providercard_stats_count),
                                 fontSize = 10.sp,
                                 color = Slate500
                             )
@@ -245,7 +245,7 @@ fun ProviderCard(
                             modifier = Modifier.size(11.dp)
                         )
                         Text(
-                            text = "${provider.endorsementsCount} endorsed",
+                            text = stringResource(R.string.providercard_provider_endorsementscount_endorsed),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = IndustrialEmeraldDark
@@ -295,7 +295,7 @@ fun ProviderCard(
                     contentPadding = PaddingValues(vertical = 5.dp)
                 ) {
                     Text(
-                        text = "Trust Profile",
+                        text = stringResource(R.string.providercard_trust_profile),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface

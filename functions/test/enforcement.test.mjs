@@ -10,6 +10,8 @@ import {
   isRestrictedAt,
   restrictedCapabilities,
   submitAppeal,
+  toAppealQueueRow,
+  sortAppealQueue,
 } from "../lib/enforcement.js";
 
 const T0 = 1_800_000_000_000;
@@ -304,4 +306,166 @@ test("REQ-48: the administrator who issued a decision cannot decide the appeal a
     () => decideAppeal(appeal, freeze, { outcome: "OVERTURNED", decidedBy: "officer-1", decidedAt: 6_000 }),
     /SELF_REVIEW/
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// Requirement 48: the operator queue. `decideSafetyAppeal` was writable and unreachable because
+// nothing could LIST appeals, so an operator needed a reference from outside the system.
+// ---------------------------------------------------------------------------------------------
+
+function freezeRecord(overrides = {}) {
+  return {
+    ...buildEnforcement({
+      enforcementRef: "SAFETY-1",
+      targetUid: "worker-1",
+      action: "SUSPENSION",
+      policyRef: "SAFETY_INCIDENT",
+      evidenceRef: "inc-1",
+      actorUid: "officer-1",
+      issuedAt: 1_000,
+      expiresAt: 1_000 + 72 * 3_600_000,
+      appealable: true,
+    }),
+    ...overrides,
+  };
+}
+
+function appealFor(overrides = {}) {
+  return {
+    appealRef: "APL-1",
+    enforcementRef: "SAFETY-1",
+    submittedBy: "worker-1",
+    submittedAt: 5_000,
+    deadline: 5_000 + 28 * 24 * 3_600_000,
+    ...overrides,
+  };
+}
+
+test("REQ-48 queue: an unrelated operator gets an actionable row", () => {
+  const row = toAppealQueueRow({
+    appeal: appealFor(),
+    record: freezeRecord(),
+    operatorUid: "officer-2",
+    now: 10_000,
+  });
+  assert.equal(row.actionable, true);
+  assert.equal(row.conflict, false);
+  assert.equal(row.blockedReason, "");
+  assert.ok(row.msRemaining > 0);
+});
+
+test("REQ-48 queue: the officer who issued the decision cannot decide the appeal", () => {
+  // The queue must say so UP FRONT. Offering a button that the server refuses is a trap, and the person
+  // waiting for the appeal pays for the round trip.
+  const row = toAppealQueueRow({
+    appeal: appealFor(),
+    record: freezeRecord(),
+    operatorUid: "officer-1",
+    now: 10_000,
+  });
+  assert.equal(row.actionable, false);
+  assert.equal(row.conflict, true);
+  assert.match(row.blockedReason, /issued the decision/);
+});
+
+test("REQ-48 queue: the appellant cannot decide their own appeal", () => {
+  const row = toAppealQueueRow({
+    appeal: appealFor(),
+    record: freezeRecord(),
+    operatorUid: "worker-1",
+    now: 10_000,
+  });
+  assert.equal(row.actionable, false);
+  assert.equal(row.conflict, true);
+  assert.match(row.blockedReason, /filed this appeal/);
+});
+
+test("REQ-48 queue: a closed window is reported, not silently offered", () => {
+  const row = toAppealQueueRow({
+    appeal: appealFor({ deadline: 9_000 }),
+    record: freezeRecord(),
+    operatorUid: "officer-2",
+    now: 10_000,
+  });
+  assert.equal(row.expired, true);
+  assert.equal(row.actionable, false);
+  assert.match(row.blockedReason, /window has closed/);
+});
+
+test("REQ-48 queue: an already-decided appeal belongs in history, not the queue", () => {
+  const row = toAppealQueueRow({
+    appeal: appealFor({ outcome: "OVERTURNED", decidedBy: "officer-2", decidedAt: 6_000 }),
+    record: freezeRecord(),
+    operatorUid: "officer-2",
+    now: 10_000,
+  });
+  assert.equal(row.decided, true);
+  assert.equal(row.actionable, false);
+  assert.equal(row.outcome, "OVERTURNED");
+});
+
+test("REQ-48 queue: a missing enforcement record blocks the row rather than throwing", () => {
+  // A queue that throws on one bad row shows the operator NOTHING, and the bad row is exactly the one
+  // somebody needs to look at.
+  const row = toAppealQueueRow({
+    appeal: appealFor({ enforcementRef: "SAFETY-GONE" }),
+    record: undefined,
+    operatorUid: "officer-2",
+    now: 10_000,
+  });
+  assert.equal(row.actionable, false);
+  assert.match(row.blockedReason, /no longer exists/);
+});
+
+test("REQ-48 queue: urgency is time REMAINING, not time filed", () => {
+  // Sorted by arrival, a three-week-old appeal with two days left hides behind a fresh one. The deadline
+  // is the thing that runs out, so it is the thing that orders the work.
+  const now = 1_000_000;
+  const oldButClosingSoon = toAppealQueueRow({
+    appeal: appealFor({ appealRef: "APL-OLD", submittedAt: 1_000, deadline: now + 2 * 3_600_000 }),
+    record: freezeRecord(),
+    operatorUid: "officer-2",
+    now,
+  });
+  const freshWithWeeksLeft = toAppealQueueRow({
+    appeal: appealFor({ appealRef: "APL-NEW", submittedAt: now - 1_000, deadline: now + 20 * 24 * 3_600_000 }),
+    record: freezeRecord(),
+    operatorUid: "officer-2",
+    now,
+  });
+  const sorted = sortAppealQueue([freshWithWeeksLeft, oldButClosingSoon]);
+  assert.equal(sorted[0].appealRef, "APL-OLD", "the one closing soonest must come first");
+});
+
+test("REQ-48 queue: rows this operator cannot action sink below the ones they can", () => {
+  const now = 10_000;
+  const mine = toAppealQueueRow({
+    appeal: appealFor({ appealRef: "APL-CONFLICT", deadline: now + 3_600_000 }),
+    record: freezeRecord(), // operator is the issuer -> conflict
+    operatorUid: "officer-1",
+    now,
+  });
+  const other = toAppealQueueRow({
+    appeal: appealFor({ appealRef: "APL-OK", deadline: now + 5 * 3_600_000 }),
+    record: freezeRecord(),
+    operatorUid: "officer-2",
+    now,
+  });
+  const sorted = sortAppealQueue([mine, other]);
+  assert.equal(sorted[0].appealRef, "APL-OK");
+  assert.equal(sorted[1].actionable, false);
+});
+
+test("REQ-48 queue: every blocked row carries a sentence, never an empty reason", () => {
+  const cases = [
+    { appeal: appealFor({ deadline: 1 }), record: freezeRecord(), uid: "officer-2", label: "expired" },
+    { appeal: appealFor({ outcome: "UPHELD" }), record: freezeRecord(), uid: "officer-2", label: "decided" },
+    { appeal: appealFor(), record: undefined, uid: "officer-2", label: "missing record" },
+    { appeal: appealFor(), record: freezeRecord(), uid: "officer-1", label: "conflict" },
+  ];
+  for (const { appeal, record, uid, label } of cases) {
+    const row = toAppealQueueRow({ appeal, record, operatorUid: uid, now: 10_000 });
+    assert.equal(row.actionable, false, label);
+    assert.ok(row.blockedReason.length > 0, `${label} must explain why`);
+  }
 });

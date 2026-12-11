@@ -29,7 +29,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.remote.TranscribedVoiceJob
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
@@ -183,7 +185,7 @@ fun JobPhotoPicker(
                     onClick = { showPicker = true },
                     shape = RoundedCornerShape(6.dp)
                 ) {
-                    Text("Add photo", fontSize = 11.sp)
+                    Text(stringResource(R.string.quickreq_add_photo), fontSize = 11.sp)
                 }
             }
         }
@@ -218,11 +220,11 @@ fun PhotoPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismissRequest,
-        title = { Text("Select photos") },
+        title = { Text(stringResource(R.string.quickreq_select_photos)) },
         text = {
             Column {
                 if (selectedList.isEmpty()) {
-                    Text("No photos selected yet.", fontSize = 12.sp, color = Slate500)
+                    Text(stringResource(R.string.quickreq_no_photos_selected_yet), fontSize = 12.sp, color = Slate500)
                 } else {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(selectedList) { uri ->
@@ -243,7 +245,7 @@ fun PhotoPickerDialog(
                     onUrisSelected(selectedList)
                     onDismissRequest()
                 }
-            ) { Text("Done") }
+            ) { Text(stringResource(R.string.quickreq_done)) }
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -254,9 +256,9 @@ fun PhotoPickerDialog(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         }
-                    ) { Text("Add") }
+                    ) { Text(stringResource(R.string.quickreq_add)) }
                 }
-                TextButton(onClick = onDismissRequest) { Text("Cancel") }
+                TextButton(onClick = onDismissRequest) { Text(stringResource(R.string.quickreq_cancel)) }
             }
         }
     )
@@ -285,7 +287,7 @@ fun AppointmentsDatePicker(
         ) {
             Text(displayDate, fontSize = 12.sp)
             if (selectedDate <= 0) {
-                Text("  (pick date)", color = Slate500, fontSize = 12.sp)
+                Text(stringResource(R.string.quickreq_pick_date), color = Slate500, fontSize = 12.sp)
             }
         }
 
@@ -317,7 +319,7 @@ fun AppointmentsDatePicker(
                     ) { Text("OK") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showPicker = false }) { Text("Cancel") }
+                    TextButton(onClick = { showPicker = false }) { Text(stringResource(R.string.quickreq_cancel)) }
                 }
             ) {
                 DatePicker(state = datePickerState)
@@ -349,7 +351,7 @@ fun AppointmentsTimePicker(
         ) {
             Text(displayTime, fontSize = 12.sp)
             if (selectedTime <= 0) {
-                Text("  (pick time)", color = Slate500, fontSize = 12.sp)
+                Text(stringResource(R.string.quickreq_pick_time), color = Slate500, fontSize = 12.sp)
             }
         }
 
@@ -365,7 +367,7 @@ fun AppointmentsTimePicker(
             )
             AlertDialog(
                 onDismissRequest = { showPicker = false },
-                title = { Text("Pick time") },
+                title = { Text(stringResource(R.string.quickreq_pick_time_2)) },
                 text = { TimePicker(state = timeState) },
                 confirmButton = {
                     TextButton(
@@ -385,7 +387,7 @@ fun AppointmentsTimePicker(
                     ) { Text("OK") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showPicker = false }) { Text("Cancel") }
+                    TextButton(onClick = { showPicker = false }) { Text(stringResource(R.string.quickreq_cancel)) }
                 }
             )
         }
@@ -406,8 +408,8 @@ fun AddressDetailsRow(
         OutlinedTextField(
             value = streetAddress,
             onValueChange = onStreetAddressChange,
-            label = { Text("Street address / road") },
-            placeholder = { Text("e.g. Main Street, near City Park") },
+            label = { Text(stringResource(R.string.quickreq_street_address_road)) },
+            placeholder = { Text(stringResource(R.string.quickreq_e_g_main_street_near_city)) },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(6.dp),
             singleLine = true
@@ -416,8 +418,8 @@ fun AddressDetailsRow(
         OutlinedTextField(
             value = apartmentSuite,
             onValueChange = onApartmentSuiteChange,
-            label = { Text("Apartment / suite / building") },
-            placeholder = { Text("e.g. 2B, Green Apartments") },
+            label = { Text(stringResource(R.string.quickreq_apartment_suite_building)) },
+            placeholder = { Text(stringResource(R.string.quickreq_e_g_2b_green_apartments)) },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(6.dp),
             singleLine = true
@@ -426,8 +428,8 @@ fun AddressDetailsRow(
         OutlinedTextField(
             value = landmarkDirections,
             onValueChange = onLandmarkDirectionsChange,
-            label = { Text("Landmark & directions") },
-            placeholder = { Text("e.g. blue gate, near the mango tree") },
+            label = { Text(stringResource(R.string.quickreq_landmark_directions)) },
+            placeholder = { Text(stringResource(R.string.quickreq_e_g_blue_gate_near_the)) },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(6.dp),
             singleLine = false
@@ -630,7 +632,7 @@ fun QuickRequestDrawer(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "POST MICRO-JOB REQUEST",
+                        text = stringResource(R.string.quickreq_post_micro_job_request),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = SignalBlue
@@ -638,7 +640,7 @@ fun QuickRequestDrawer(
                     Text(
                         // T48: was `Slate900`, a hardcoded near-black, so this heading vanished
                         // against the dark surface.
-                        text = "Step $step of 3",
+                        text = stringResource(R.string.quickreq_step_step_of_3),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -679,15 +681,14 @@ fun QuickRequestDrawer(
                 if (voiceFilledForm) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Filled in from your recording. Check every field before posting: " +
-                            "speech recognition can mishear names, amounts and addresses.",
+                        text = stringResource(R.string.quickreq_voice_review),
                         fontSize = 11.sp,
                         color = Slate600
                     )
                 }
                 Spacer(Modifier.height(12.dp))
 
-                Text("Category", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
+                Text(stringResource(R.string.quickreq_category), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
                 Spacer(Modifier.height(4.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(categories) { item ->
@@ -703,8 +704,8 @@ fun QuickRequestDrawer(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Title") },
-                    placeholder = { Text("e.g. Fix leaking kitchen tap") },
+                    label = { Text(stringResource(R.string.quickreq_title)) },
+                    placeholder = { Text(stringResource(R.string.quickreq_e_g_fix_leaking_kitchen_tap)) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
@@ -712,8 +713,8 @@ fun QuickRequestDrawer(
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("Description") },
-                    placeholder = { Text("What needs to be done?") },
+                    label = { Text(stringResource(R.string.quickreq_description)) },
+                    placeholder = { Text(stringResource(R.string.quickreq_what_needs_to_be_done)) },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 3
                 )
@@ -722,14 +723,14 @@ fun QuickRequestDrawer(
                     OutlinedTextField(
                         value = budgetText,
                         onValueChange = { budgetText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                        label = { Text("Budget (UGX)") },
+                        label = { Text(stringResource(R.string.quickreq_budget_ugx)) },
                         // ACCURACY: never pre-fill an amount the user did not state. An empty field
                         // here is deliberate, and the supporting text explains why.
-                        placeholder = { Text("Enter what you will pay") },
+                        placeholder = { Text(stringResource(R.string.quickreq_enter_what_you_will_pay)) },
                         // Only explain an empty field when a recording actually filled the form;
                         // otherwise it is just a normal empty input.
                         supportingText = if (budgetText.isBlank() && voiceFilledForm) {
-                            { Text("No amount was heard. Enter it yourself.", fontSize = 10.sp) }
+                            { Text(stringResource(R.string.quickreq_no_amount_was_heard_enter_it), fontSize = 10.sp) }
                         } else {
                             null
                         },
@@ -740,7 +741,7 @@ fun QuickRequestDrawer(
                     OutlinedTextField(
                         value = laborHoursText,
                         onValueChange = { laborHoursText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                        label = { Text("Hours") },
+                        label = { Text(stringResource(R.string.quickreq_hours)) },
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
@@ -749,13 +750,13 @@ fun QuickRequestDrawer(
                 OutlinedTextField(
                     value = laborRateText,
                     onValueChange = { laborRateText = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                    label = { Text("Rate (UGX/hour)") },
+                    label = { Text(stringResource(R.string.quickreq_rate_ugx_hour)) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
 
                 Spacer(Modifier.height(8.dp))
-                Text("Urgency", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
+                Text(stringResource(R.string.quickreq_urgency), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     urgencies.forEach { option ->
                         FilterChip(
@@ -767,7 +768,7 @@ fun QuickRequestDrawer(
                 }
 
                 Spacer(Modifier.height(8.dp))
-                Text("Materials", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
+                Text(stringResource(R.string.quickreq_materials), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("RESIDENT", "PROVIDER", "NONE_NEEDED").forEach { option ->
                         FilterChip(
@@ -785,7 +786,7 @@ fun QuickRequestDrawer(
             }
 
             if (step == 2) {
-                Text("Job site", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
+                Text(stringResource(R.string.quickreq_job_site), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
                 Spacer(Modifier.height(4.dp))
                 AddressDetailsRow(
                     streetAddress = streetAddress,
@@ -797,7 +798,7 @@ fun QuickRequestDrawer(
                 )
 
                 Spacer(Modifier.height(10.dp))
-                Text("When (optional)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
+                Text(stringResource(R.string.quickreq_when_optional), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppointmentsDatePicker(
@@ -821,7 +822,7 @@ fun QuickRequestDrawer(
                 )
 
                 Spacer(Modifier.height(10.dp))
-                Text("Job type", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
+                Text(stringResource(R.string.quickreq_job_type), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
                 Spacer(Modifier.height(4.dp))
                 JobTypeSelector(
                     jobType = jobType,
@@ -832,7 +833,7 @@ fun QuickRequestDrawer(
             }
 
             if (step == 3) {
-                Text("Review", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
+                Text(stringResource(R.string.quickreq_review), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate600)
                 Spacer(Modifier.height(6.dp))
                 ReviewRow("Category", category)
                 ReviewRow("Title", title)
@@ -848,9 +849,7 @@ fun QuickRequestDrawer(
                 }
                 if (overBudget) {
                     Text(
-                        text = "This total is higher than the budget you entered, because the hours " +
-                            "and hourly rate add up to more than it. Reduce the hours or the rate, " +
-                            "or raise the budget.",
+                        text = stringResource(R.string.quickreq_over_budget),
                         color = MaterialTheme.colorScheme.error,
                         fontSize = 11.sp
                     )
@@ -871,7 +870,7 @@ fun QuickRequestDrawer(
                 }
                 ReviewRow("Photos", if (photoUris.isEmpty()) "none" else "${photoUris.size} selected (uploaded with the request)")
                 if (pricingError) {
-                    Text("Check the budget, hours and rate: the price must be positive and within the supported range.", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.quickreq_check_the_budget_hours_and_rate), color = MaterialTheme.colorScheme.error)
                 }
                 if (postError != null) {
                     Spacer(Modifier.height(6.dp))
@@ -889,7 +888,7 @@ fun QuickRequestDrawer(
                         onClick = { step -= 1 },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(8.dp)
-                    ) { Text("Back") }
+                    ) { Text(stringResource(R.string.quickreq_back)) }
                 }
                 Button(
                     enabled = canContinue,

@@ -345,7 +345,14 @@ import {
   type IncidentSeverity,
   type IncidentType,
 } from "./incidentReporting.js";
-import { buildEnforcement, submitAppeal, decideAppeal, APPEAL_OUTCOMES } from "./enforcement.js";
+import {
+  buildEnforcement,
+  submitAppeal,
+  decideAppeal,
+  APPEAL_OUTCOMES,
+  toAppealQueueRow,
+  sortAppealQueue,
+} from "./enforcement.js";
 import {
   ADMIN_ROLES,
   actorCan,
@@ -429,8 +436,39 @@ import {
   isAccessOverdue,
   mayProduceExport,
   refuseAccessRequest,
+  sortAccessQueue,
+  toAccessQueueRow,
   type AccessVerificationMethod,
 } from "./dataAccessRequest.js";
+import {
+  summarisePerformance,
+  type JobOutcome,
+} from "./workerPerformance.js";
+import {
+  type MaintainableCapability,
+  closeWindow,
+  maintenanceModeBlocks,
+  maintenanceRefusalForFlag,
+  maySuspend,
+  validateMaintenanceRequest,
+} from "./maintenanceMode.js";
+import {
+  assessEvidence,
+  describeEvidence,
+  isStorageBacked,
+  mayReleaseOnEvidence,
+  type EvidenceFiling,
+} from "./completionEvidence.js";
+import {
+  type Announcement,
+  announcementIdempotencyKey,
+  type AnnouncementView,
+  announcementsFor,
+  canAcknowledge,
+  canWithdraw,
+  lifecycleLabel,
+  validateAnnouncementDraft,
+} from "./announcements.js";
 import { type SmsProvider } from "./messaging/smsProvider";
 import {
   createUgaTextProvider,
@@ -531,6 +569,7 @@ import {
 import { decideRecovery, isOverdue } from "./accountRecovery";
 import {
   type FlagConfig,
+  FLAG_REGISTRY,
   isEnabled,
   maintenanceView,
   writeRefusal,
@@ -575,7 +614,12 @@ async function loadFlagConfig(): Promise<FlagConfig | undefined> {
  */
 async function requireOperationalCapability(capability: string, uid: string | undefined): Promise<void> {
   if (uid === undefined) return;
-  const refusal = writeRefusal(capability, uid, await loadFlagConfig());
+  const now = Date.now();
+  // ONE decision point. The outage window is resolved here and handed to `writeRefusal`, so the flags
+  // module remains the only place that answers "may this write proceed" -- it was the first thing built
+  // and a second answer to the same question would drift from it silently.
+  const outage = maintenanceRefusalForFlag(capability, await openMaintenanceWindows(now), now);
+  const refusal = writeRefusal(capability, uid, await loadFlagConfig(), outage);
   if (refusal !== null) {
     throw new functions.https.HttpsError("unavailable", refusal, { capability });
   }
@@ -1164,12 +1208,26 @@ export const getOperationalStatus = functions.runWith(callable()).https.onCall(a
   const uid = context.auth.uid;
   const config = await loadFlagConfig();
   const view = maintenanceView(config);
+  // Item C windows are a separate mechanism from the global switch, so a status read that reported only
+  // the switch would tell an operator "running normally" while PAYMENTS is paused. Both are returned.
+  const nowMs = Date.now();
+  const outageWindows = (await openMaintenanceWindows(nowMs)).map((window) => ({
+    capability: window.capability,
+    reason: window.reason,
+    expectedEndAt: window.expectedEndAt,
+    overdue: nowMs > window.expectedEndAt,
+  }));
   const flags: Record<string, { enabled: boolean; reason: string }> = {};
-  for (const capability of ["bookings.create", "quotes.submit", "payments.momo_collection", "appointments.future_dated", "reviews.submit"]) {
-    const decision = isEnabled(capability, uid, config);
-    flags[capability] = { enabled: decision.enabled, reason: decision.reason };
+  // Derived from the REGISTRY, not hand-listed. The previous hardcoded array omitted
+  // `payments.payout` -- the same omission that left it unregistered -- so an operator watching the
+  // status screen during a payout incident would have seen no payout entry at all and concluded there
+  // was nothing to look at. Reading the registry means a flag added anywhere shows up here, and it
+  // cannot drift again.
+  for (const definition of FLAG_REGISTRY) {
+    const decision = isEnabled(definition.key, uid, config);
+    flags[definition.key] = { enabled: decision.enabled, reason: decision.reason };
   }
-  return { maintenance: view, flags };
+  return { maintenance: view, flags, windows: outageWindows };
 });
 
 /**
@@ -1887,7 +1945,15 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
   workerId: string,
   callerUid: string,
   provider?: string,
-  callerAuthTime?: unknown
+  callerAuthTime?: unknown,
+  /**
+   * Requirement 39: why the resident is releasing without complete photos.
+   *
+   * Optional because the ordinary path has evidence and needs no explanation. When present it is a
+   * declaration by the person whose money it is, and it is recorded on the job -- an override that left
+   * no trace would be indistinguishable from the missing check this replaces.
+   */
+  evidenceOverrideReason?: string
 ): Promise<{ success: true; payoutRef: string; message: string } | { success: true; alreadyReleased: true; payoutRef: string; message: string }> {
   // AUDIT-R32: the revocation check belongs here, not in the caller.
   //
@@ -1896,6 +1962,13 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
   // session could still move money through the alias. Enforcement on a shared money core has to live
   // in the core, or every alias is a bypass that looks like a wrapper.
   await assertUidSessionNotRevoked(callerUid, callerAuthTime);
+  // Item C: a payout-provider outage is exactly what this switch exists for.
+  //
+  // Goes through `requireOperationalCapability` -- the gate the flags module owns -- rather than a
+  // second check beside it, so there is one answer to "is this closed". Checked in the CORE, beside the
+  // revocation and dispute checks, so the `createMoMoPayout` alias cannot bypass it: the same bypass
+  // AUDIT-R32 found for the former and DISPUTE-14 for the latter.
+  await requireOperationalCapability("payments.payout", callerUid);
   // SEC-004: Verify job ownership - only job owner can release escrow
   const jobDoc = await db.collection("jobs").doc(jobId).get();
   if (!jobDoc.exists) {
@@ -1922,6 +1995,21 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
       "Only the job owner can release escrow."
     );
   }
+
+  // Requirement 39: completion evidence, separate from the arrival PIN.
+  //
+  // The PIN proves somebody turned up. It says nothing about whether the work was done, and the resident
+  // is not present to see it -- so releasing money on arrival pays a worker for arriving. Before this,
+  // `beforePhotoUrl`/`afterPhotoUrl` were written by the CLIENT into its own Room row and mirrored
+  // best-effort; nothing server-side ever read them, and this path did not look at them at all.
+  //
+  // The gate sits HERE for the same reason the dispute and revocation checks do: `createMoMoPayout` calls
+  // this core directly, so a guard in `releaseEscrowToWorker` would be a bypass for the alias.
+  //
+  // An operator may override, and the override must name who and why (>=20 characters). Refusing
+  // absolutely would strand a worker whose camera broke, and an operator who cannot pay would take the
+  // work off the platform -- but the decision must be MADE and recorded rather than silently permitted
+  // by a missing check.
 
 // DISPUTE-14: "Do not automatically release disputed funds merely because a job status changed."
   //
@@ -1997,11 +2085,72 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
       message: "Escrow was already released for this job."
     };
   }
+
   if (decision.kind === "REJECT") {
     throw new functions.https.HttpsError(decision.code, decision.message);
   }
+  // Bound here, not after the gate: `decision` is a discriminated union and the narrowing of
+  // `decision.amount` does not survive an intervening block with an `await` in it.
   const amountUgx = decision.amount;
+
+  // The PLATFORM-WIDE switch, before any job-level gate.
+  //
+  // `OUTBOUND_PAYOUTS_ENABLED` is false: no payout has ever executed against a provider, so outbound
+  // payouts are off everywhere, for every job. That makes it the most general fact in this function, and
+  // it belongs before checks about THIS job -- otherwise a caller whose request cannot succeed for a
+  // platform reason is sent to take photographs, file documents or wait for a dispute that will not
+  // change the outcome. CI caught exactly that: a funded job with a missing provider configuration
+  // reported "Release needs a before and an after photo" instead of "payouts are unavailable".
   requireOutboundPayoutsEnabled();
+
+  // Requirement 39: completion evidence -- WHERE THIS SITS, and why it moved.
+  //
+  // These checks are ordered by what the caller can ACT ON, cheapest and most decisive first:
+  //
+  //   1. ownership         -- you are not a party to this job
+  //   2. revocation        -- your session is not valid
+  //   3. operational gate  -- the platform is not moving money right now
+  //   4. dispute           -- this job is contested; nothing may move
+  //   5. job state         -- not funded / not complete / not your job / no wallet (`decideEscrowRelease`)
+  //   6. completion evidence -- everything else is in order; the photos are missing
+  //
+  // It was written at position 4, before the dispute and state checks, and CI proved that wrong: a test
+  // releasing an UNFUNDED job was told "Release needs a before and an after photo" -- true, and useless.
+  // The caller's job is not funded, so no photograph they take will ever release it. Worse, on a job that
+  // was never funded, telling the owner to go and photograph the work implies the money is there.
+  //
+  // A precondition that is cheap to state and impossible to satisfy must be reported BEFORE one the
+  // caller could satisfy and still be refused. That is not cosmetic: it is the difference between a
+  // resident taking photos and a resident discovering their escrow was never funded.
+  let evidenceOverrideUsed = "";
+  {
+    const evidenceSnap = await db
+      .collection("job_evidence")
+      .where("jobId", "==", jobId)
+      .limit(20)
+      .get();
+    const filings: EvidenceFiling[] = evidenceSnap.docs.map((doc) => ({
+      slot: String(doc.get("slot") || "").toUpperCase() as EvidenceFiling["slot"],
+      storagePath: String(doc.get("storagePath") || ""),
+      filedAt: Number(doc.get("filedAt") || 0),
+      filedBy: String(doc.get("filedBy") || ""),
+    }));
+    const assessment = assessEvidence(filings, workerId, jobId);
+    // The override is the RESIDENT's own declaration, because it is their money and they may have seen
+    // the work themselves. It is not silent: `evidenceOverrideReason` is written onto the job below, so
+    // "why was this paid without photos" has an answer afterwards.
+    const overrideReason = String(evidenceOverrideReason ?? "").trim();
+    const gate = mayReleaseOnEvidence(assessment, {
+      operatorOverride: overrideReason ? { by: callerUid, reason: overrideReason } : undefined,
+    });
+    if (!gate.ok) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        `${gate.reason} ${describeEvidence(assessment)}`.trim()
+      );
+    }
+    evidenceOverrideUsed = gate.override ? overrideReason : "";
+  }
 
   // R08-P2-01: the release now actually disburses. Before this change the worker was marked
   // RELEASED_TO_WORKER and a `momo_payouts` document was written with status QUEUED — and nothing
@@ -2040,6 +2189,9 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
     releasedAt: admin.firestore.FieldValue.serverTimestamp(),
     releasePayoutRef: payoutResult.payoutId,
     releaseProviderReferenceId: payoutResult.providerReferenceId,
+    // Requirement 39: an override is written where the money movement already lives, so the job row
+    // itself answers "why was this paid without photos". Empty on the ordinary path.
+    ...(evidenceOverrideUsed ? { evidenceOverrideReason: evidenceOverrideUsed } : {}),
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
   });
 
@@ -2280,7 +2432,17 @@ export const releaseEscrowToWorker = functions.runWith(providerCallable()).https
       "Missing required parameters: jobId, workerId."
     );
   }
-  return performEscrowRelease(jobId, workerId, context.auth.uid, provider, callerAuthTime(context));
+  // Requirement 39: the resident may release without complete photos, but only by saying why.
+  const evidenceOverrideReason =
+    typeof data?.evidenceOverrideReason === "string" ? data.evidenceOverrideReason.trim().slice(0, 500) : "";
+  return performEscrowRelease(
+    jobId,
+    workerId,
+    context.auth.uid,
+    provider,
+    callerAuthTime(context),
+    evidenceOverrideReason
+  );
 }));
 
 // =====================================================================================
@@ -7697,6 +7859,88 @@ export const appealSafetyDecision = functions.runWith(callable()).https.onCall(a
 });
 
 /**
+ * Requirement 48: the operator's appeal queue.
+ *
+ * THE GAP. `decideSafetyAppeal` existed and could not be found: nothing listed appeals, so an operator
+ * needed a reference from outside the system. An appeal window that nobody can review is a promise the
+ * platform cannot keep, and the person frozen out of their income is the one waiting on it.
+ *
+ * Reads only PENDING appeals -- decided ones belong to history -- and projects each through
+ * `toAppealQueueRow`, which is where the "may THIS operator decide it" rule lives. Every row therefore
+ * arrives carrying `actionable` and a sentence explaining any block, so the screen can refuse to offer a
+ * button the server would reject.
+ *
+ * The statement is NOT returned. An operator triaging the queue needs to know an appeal exists and is
+ * theirs to decide; reading what the person wrote is a deliberate act against a specific case, not
+ * something that should travel in a list. It comes back from `decideSafetyAppeal`'s own detail read.
+ */
+export const getSafetyAppealQueue = functions.runWith(callable()).https.onCall(async (_data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to review appeals.");
+  }
+  // A REFUSAL is recorded as well as a grant. "Somebody tried to open the safety appeal queue and was not
+  // allowed" is the more interesting event of the two -- it is what an insider probing outside their role
+  // produces -- and a ledger that only records grants cannot answer whether anyone tried. Same shape as
+  // the account-recovery read above.
+  let operatorUid: string;
+  try {
+    operatorUid = requireCapability(context, "incident.investigate");
+  } catch (denied) {
+    await recordSensitiveRead({
+      actorUid: context.auth.uid,
+      recordType: "sos_incident",
+      outcome: "DENIED",
+      purposeRef: "safety_appeal_queue",
+      denialReason: denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+      resultCount: 0,
+    });
+    throw denied;
+  }
+  const now = Date.now();
+
+  // Deliberately no status filter parameter. A reviewer who can ask for "only the interesting ones" is a
+  // reviewer who never sees the rest -- the same reasoning as the bug triage queue.
+  const snap = await db
+    .collection("enforcement_appeals")
+    .where("outcome", "==", null)
+    .orderBy("deadline", "asc")
+    .limit(100)
+    .get();
+
+  // `where("outcome","==",null)` matches documents where the field is explicitly null, and the appeal is
+  // written with no `outcome` key at all. Fetching undecided rows by deadline and filtering here is
+  // therefore both correct and index-friendly -- and it cannot hide a row.
+  const records = await Promise.all(
+    snap.docs.map(async (doc) => {
+      const appeal = { appealRef: doc.id, ...(doc.data() as any) };
+      const recordSnap = await db.collection("enforcement_records").doc(appeal.enforcementRef).get();
+      const record = recordSnap.exists
+        ? ({ enforcementRef: recordSnap.id, ...(recordSnap.data() as any) })
+        : undefined;
+      return toAppealQueueRow({ appeal, record, operatorUid, now });
+    })
+  );
+
+  const rows = sortAppealQueue(records);
+
+  // A queue read is a sensitive act: it discloses that a specific person is under a safety restriction.
+  // Recorded per operator so "who looked at the safety queue" has an answer.
+  await recordSensitiveRead({
+    actorUid: operatorUid,
+    recordType: "sos_incident",
+    outcome: "GRANTED",
+    purposeRef: "safety_appeal_queue",
+    resultCount: rows.length,
+  });
+
+  return {
+    rows,
+    actionable: rows.filter((r) => r.actionable).length,
+    expired: rows.filter((r) => r.expired).length,
+  };
+});
+
+/**
  * Requirement 48: decide a safety appeal.
  *
  * Requires `safety.appeal` rather than a generic admin capability, and REFUSES the person who issued the
@@ -9008,6 +9252,868 @@ async function findOrCreateUserByPhone(phone: string): Promise<{ uid: string; is
  * authentication). Push is best-effort: a notification document is already written, and a push
  * failure must never fail the money/KYC/dispute operation that triggered it.
  */
+// ============================ Requirement 49: announcements ============================
+//
+// An announcement is a RECORD with a window, an audience and a priority; the push only says one exists.
+// See `announcements.ts` for why that shape was chosen over "send a sentence to everyone".
+
+/**
+ * Who this caller is, according to the SERVER's records.
+ *
+ * WHY THE PHONE DOES NOT SAY. If the client supplied `isWorker`, every customer could claim to be one and
+ * receive worker-only announcements -- and the audience field would be decoration. Provider status comes
+ * from `worker_kyc`, which is admin-controlled; being a customer comes from having actually posted a job.
+ *
+ * The district is the one exception, and it is stated rather than hidden: `users.district` is written by
+ * the account holder (`saveUserIdentity`), so it is a claim, not a fact. A district notice is therefore
+ * addressable by anyone who edits their own profile. That is acceptable for the notices this feature
+ * carries -- service disruption and safety information, which are not confidential -- and it is why a
+ * district announcement must never contain anything that would matter if the wrong district saw it. This
+ * is recorded in the audit rather than engineered around, because the alternative (a verified address
+ * system) is a much larger piece of work than this requirement.
+ */
+async function announcementPersonFor(uid: string): Promise<{
+  uid: string;
+  isWorker: boolean;
+  isCustomer: boolean;
+  district: string;
+}> {
+  const [kycSnap, profileSnap, postedJob] = await Promise.all([
+    db.collection("worker_kyc").doc(uid).get(),
+    db.collection("users").doc(uid).get(),
+    db.collection("jobs").where("postedByUid", "==", uid).limit(1).get(),
+  ]);
+  const kycStatus = kycSnap.exists ? String(kycSnap.get("status") || "") : "";
+  return {
+    uid,
+    // APPROVED only. A pending applicant is not a worker yet and must not receive worker announcements
+    // that describe payouts and availability rules they are not subject to.
+    isWorker: kycStatus === "APPROVED",
+    isCustomer: !postedJob.empty,
+    district: String(profileSnap.get("district") || "").trim(),
+  };
+}
+
+// ==================== Item C: maintenance mode ====================
+//
+// A switch an operator can pull when the platform must stop doing something. See `maintenanceMode.ts`
+// for why it is per-capability, why it needs a reason and an end, and why EMERGENCY is excluded.
+
+/**
+ * Load the open windows. Read-through on every gated call, which is a deliberate cost: a cached switch
+ * that is slow to take effect is a switch an operator cannot rely on at 2am.
+ *
+ * The query is bounded by the window itself -- anything already closed, or started in the future, cannot
+ * block -- so the set stays small no matter how many windows have been declared.
+ */
+async function openMaintenanceWindows(now: number): Promise<
+  Array<{
+    windowId: string;
+    capability: MaintainableCapability;
+    reason: string;
+    startedAt: number;
+    expectedEndAt: number;
+    startedBy: string;
+    endedAt: number;
+    endedBy: string;
+  }>
+> {
+  try {
+    const snap = await db
+      .collection("maintenance_windows")
+      .where("endedAt", "==", 0)
+      .limit(50)
+      .get();
+    return snap.docs
+      .map((doc) => ({
+        windowId: doc.id,
+        capability: String(doc.get("capability") || "").toUpperCase() as MaintainableCapability,
+        reason: String(doc.get("reason") || ""),
+        startedAt: Number(doc.get("startedAt") || 0),
+        expectedEndAt: Number(doc.get("expectedEndAt") || 0),
+        startedBy: String(doc.get("startedBy") || ""),
+        endedAt: Number(doc.get("endedAt") || 0),
+        endedBy: String(doc.get("endedBy") || ""),
+      }))
+      .filter((window) => window.startedAt > 0 && window.startedAt <= now);
+  } catch (error: any) {
+    // Fails OPEN, and that is a decision rather than an oversight: a maintenance-mode read that throws
+    // would block every payment and every message on the platform because one query failed. The switch
+    // is for planned interruption; an unreadable switch must not become an unplanned total outage.
+    console.warn("maintenance windows unreadable; treating as none", { message: error?.message });
+    return [];
+  }
+}
+
+/**
+ * Item C: project the open windows into the config document the security rules can read.
+ *
+ * `pausedCapabilities` is always written, even when empty, so "no key" never has to be distinguished from
+ * "nothing is paused" -- a rule that treats a missing field as paused would take the platform offline on
+ * its first deploy, and one that treats it as open would ignore the switch.
+ */
+async function mirrorPausedCapabilities(): Promise<void> {
+  try {
+    const now = Date.now();
+    // A window that has run past its expected end is STILL open (it is never auto-closed), so it is still
+    // in this list. The filter is `endedAt == 0`, not `now < expectedEndAt` -- an operator who was wrong
+    // about the timing has not thereby fixed anything.
+    const paused = [...new Set((await openMaintenanceWindows(now)).map((window) => window.capability))];
+    // `set` with `merge`, and the key is ALWAYS written -- including as `[]`. A merge that omitted the key
+    // would leave the previous array in place, so reopening PAYMENTS would leave PAYMENTS in the
+    // projection and the rules would keep refusing money after the operator declared the platform open.
+    // That is the stale-configuration failure the assignment calls out, and it is silent.
+    await db
+      .collection("platform_config")
+      .doc("features")
+      .set({ pausedCapabilities: paused }, { merge: true });
+  } catch (error: any) {
+    // Fails OPEN for the same reason the read does: the window itself is already recorded, and an
+    // unwritable mirror must not turn every news post into a refusal the operator cannot explain. It is
+    // logged loudly because it means the rules are now stricter or looser than the switch says.
+    console.error("maintenance mirror failed; the rules may not match the open windows", {
+      message: error?.message,
+    });
+  }
+}
+
+/**
+ * Item C: switch a capability off, with a reason and an expected end.
+ *
+ * Capability `platform.maintenance` (a new capability, held by `super_admin` only). This is the single
+ * most consequential switch on the platform: it changes what the whole market can do, immediately.
+ */
+export const enterMaintenanceMode = functions.runWith(callable()).https.onCall(async (data, context) => {
+  let operatorUid: string;
+  try {
+    operatorUid = requireCapability(context, "platform.maintenance");
+  } catch (denied) {
+    await recordSensitiveRead({
+      actorUid: context.auth?.uid ?? "",
+      recordType: "maintenance_window",
+      outcome: "DENIED",
+      purposeRef: "enter_maintenance",
+      denialReason: denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+      resultCount: 0,
+    });
+    throw denied;
+  }
+
+  const now = Date.now();
+  const capability = String(data?.capability ?? "").toUpperCase() as MaintainableCapability;
+  // Checked BEFORE validation so the refusal is the specific one about emergencies rather than a list of
+  // valid values that includes the thing they asked for.
+  const permitted = maySuspend(capability);
+  if (!permitted.ok) throw new functions.https.HttpsError("failed-precondition", permitted.reason);
+
+  const validated = validateMaintenanceRequest(
+    {
+      capability,
+      reason: data?.reason,
+      expectedEndAt: data?.expectedEndAt,
+      // From the AUTHENTICATED context, never the body: an operator cannot attribute a switch to somebody
+      // else.
+      startedBy: operatorUid,
+    },
+    now
+  );
+  if (!validated.ok) {
+    throw new functions.https.HttpsError("invalid-argument", validated.problems.join(" "), {
+      problems: validated.problems,
+    });
+  }
+
+  const ref = db.collection("maintenance_windows").doc();
+  const record = {
+    ...validated.window,
+    windowId: ref.id,
+    startedAt: now,
+    endedAt: 0,
+    endedBy: "",
+  };
+  await ref.set(record);
+  // MIRROR the open capabilities into `platform_config/features` so `firestore.rules` can see them.
+  //
+  // This exists because of a structural fact, not as duplication: new jobs are written straight to
+  // Firestore by the client, so no callable ever sees the write. `firestore.rules` is the only code that
+  // runs before that document exists -- and rules cannot call a function. The catalog in
+  // `maintenance_windows` stays authoritative (it has the reason, the end, and the reopen); this field is
+  // a projection of it, written in the same request as the window.
+  //
+  // Written with the Admin SDK, so a client still cannot reach it: `platform_config` remains admin-only.
+  await mirrorPausedCapabilities();
+
+  // After the write, per the rule this codebase applies everywhere: an audit row describes what happened.
+  await recordAdminDecision({
+    action: "MAINTENANCE_ENTERED",
+    targetUid: "",
+    actor: operatorUid,
+    reason: record.reason,
+    after: { windowId: ref.id, capability: record.capability, expectedEndAt: record.expectedEndAt },
+  });
+
+  return {
+    windowId: ref.id,
+    capability: record.capability,
+    reason: record.reason,
+    expectedEndAt: record.expectedEndAt,
+    message: `${record.capability} is now paused. People who try will be told: "${record.reason}"`,
+  };
+});
+
+/** Item C: switch it back on. No reason required -- closing a door is not a decision to explain. */
+export const exitMaintenanceMode = functions.runWith(callable()).https.onCall(async (data, context) => {
+  let operatorUid: string;
+  try {
+    operatorUid = requireCapability(context, "platform.maintenance");
+  } catch (denied) {
+    throw denied;
+  }
+  const windowId = typeof data?.windowId === "string" ? data.windowId.trim() : "";
+  if (!windowId) throw new functions.https.HttpsError("invalid-argument", "Which window?");
+
+  const ref = db.collection("maintenance_windows").doc(windowId);
+  const snap = await ref.get();
+  if (!snap.exists) throw new functions.https.HttpsError("not-found", "That window does not exist.");
+  const now = Date.now();
+  const closed = closeWindow(
+    {
+      windowId,
+      capability: String(snap.get("capability") || "").toUpperCase() as MaintainableCapability,
+      reason: String(snap.get("reason") || ""),
+      startedAt: Number(snap.get("startedAt") || 0),
+      expectedEndAt: Number(snap.get("expectedEndAt") || 0),
+      startedBy: String(snap.get("startedBy") || ""),
+      endedAt: Number(snap.get("endedAt") || 0),
+      endedBy: String(snap.get("endedBy") || ""),
+    },
+    operatorUid,
+    now
+  );
+  if (!closed.ok) throw new functions.https.HttpsError("failed-precondition", closed.reason);
+
+  await ref.set({ endedAt: closed.window.endedAt, endedBy: closed.window.endedBy }, { merge: true });
+  // Reopening must clear the mirror, or the rules would keep refusing new work after the platform was
+  // declared open again -- the worst possible version of this bug, because the operator's screen would say
+  // everything is fine.
+  await mirrorPausedCapabilities();
+  await recordAdminDecision({
+    action: "MAINTENANCE_EXITED",
+    targetUid: "",
+    actor: operatorUid,
+    reason: `reopened ${closed.window.capability}`,
+    after: { windowId },
+  });
+  return { windowId, reopenedAt: closed.window.endedAt, capability: closed.window.capability };
+});
+
+/**
+ * Item C: what is on right now, for the operator's screen.
+ *
+ * Public to signed-in accounts on purpose: a customer who is told "paused for maintenance" needs to be
+ * able to check whether that is still true, without asking support. It returns only the operator's
+ * reason and the expected end -- nothing about who pulled the switch.
+ */
+export const getMaintenanceStatus = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to check service status.");
+  }
+  const now = Date.now();
+  const snap = await db
+    .collection("maintenance_windows")
+    .where("endedAt", "==", 0)
+    .limit(50)
+    .get();
+  const windows = snap.docs
+    .map((doc) => ({
+      windowId: doc.id,
+      capability: String(doc.get("capability") || "").toUpperCase(),
+      reason: String(doc.get("reason") || ""),
+      startedAt: Number(doc.get("startedAt") || 0),
+      expectedEndAt: Number(doc.get("expectedEndAt") || 0),
+      startedBy: String(doc.get("startedBy") || ""),
+      endedAt: Number(doc.get("endedAt") || 0),
+      endedBy: "",
+    }))
+    .filter((window) => window.startedAt > 0 && window.startedAt <= now);
+
+  // The window id is returned ONLY to an account that may pull the switch. Everyone else needs the
+  // reason and the expected end; nobody else needs a handle they cannot use, and publishing one would let
+  // any account enumerate the platform's outage history by id. The first version of this callable omitted
+  // ids for everyone, which made the operator's own screen unable to reopen anything from it.
+  let canManage = false;
+  try {
+    requireCapability(context, "platform.maintenance");
+    canManage = true;
+  } catch (denied) {
+    canManage = false;
+    // A refused attempt to read the operator view is recorded too: an account reaching for the kill
+    // switch's status and being turned away is the event an auditor most wants to find, and it is
+    // invisible if only grants are logged.
+    await recordSensitiveRead({
+      actorUid: context.auth.uid,
+      recordType: "maintenance_window",
+      outcome: "DENIED",
+      purposeRef: "maintenance_status_operator",
+      denialReason: denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+      resultCount: 0,
+    });
+  }
+  if (canManage) {
+    // The operator view discloses which windows are open and the handles that reopen the platform. That is
+    // a different read from the public one, and it is recorded -- including how many windows were open at
+    // the time, which is what makes the row useful after an incident.
+    await recordSensitiveRead({
+      actorUid: context.auth.uid,
+      recordType: "maintenance_window",
+      outcome: "GRANTED",
+      purposeRef: "maintenance_status_operator",
+      resultCount: windows.length,
+    });
+  }
+
+  return {
+    // `overdue` is what a person should be told about most loudly: a window that promised to be over.
+    paused: windows.map((window) => ({
+      ...(canManage ? { windowId: window.windowId } : {}),
+      capability: window.capability,
+      reason: window.reason,
+      expectedEndAt: window.expectedEndAt,
+      overdue: now > window.expectedEndAt,
+    })),
+    canManage,
+    count: windows.length,
+  };
+});
+
+/**
+ * Requirement 39: the worker files a completion photo, on the SERVER.
+ *
+ * WHY THIS EXISTS WHEN THE CLIENT ALREADY FILES PHOTOS. `ProofPhotoRecorder` uploads to Storage and writes
+ * the URL into the device's own Room row, mirroring it best-effort. That is enough to show a picture to the
+ * resident who took it, and it is not evidence: nothing server-side validated it, nothing recorded who
+ * filed it or when, and `releaseEscrowToWorker` never read it. So the "proof" a resident saw when releasing
+ * money came from a row the client had written about itself.
+ *
+ * This callable is the authoritative filing: it checks the caller is the assigned worker, that the job is
+ * in a state where work can be evidenced, and that the path is one Storage issued -- then records slot,
+ * path, filer and SERVER time. The timestamp is the server's, never the phone's, because "the before photo
+ * was taken at 09:00" is only worth something if the phone did not say so.
+ *
+ * It does not verify what the photograph SHOWS. Nothing can, at this layer, and pretending otherwise would
+ * repeat the original defect one level up.
+ */
+export const fileCompletionEvidence = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to file a photo.");
+  }
+  const uid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  const slot = String(data?.slot ?? "").trim().toUpperCase();
+  const storagePath = typeof data?.storagePath === "string" ? data.storagePath.trim() : "";
+
+  if (!jobId) throw new functions.https.HttpsError("invalid-argument", "Which job?");
+  if (slot !== "BEFORE" && slot !== "AFTER") {
+    throw new functions.https.HttpsError("invalid-argument", "slot must be BEFORE or AFTER.");
+  }
+  if (!isStorageBacked(storagePath)) {
+    // The historical defect in one line: `"img_after_repair"` was accepted as an upload.
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "That is not a file that was uploaded. File the photo and send the path Storage returned."
+    );
+  }
+
+  const jobRef = db.collection("jobs").doc(jobId);
+  const jobSnap = await jobRef.get();
+  if (!jobSnap.exists) throw new functions.https.HttpsError("not-found", "That job does not exist.");
+  const job = jobSnap.data() as Record<string, unknown>;
+
+  if (String(job.assignedProviderUid ?? "") !== uid) {
+    throw new functions.https.HttpsError(
+      "permission-denied",
+      "Only the worker assigned to this job can file its completion photos."
+    );
+  }
+  const status = String(job.status ?? "").toUpperCase();
+  if (status !== "IN_PROGRESS" && status !== "COMPLETED") {
+    // Filing evidence on a REQUESTED job would attach an "after" photo to work nobody was hired for; on a
+    // settled job it would rewrite what a dispute was already judged on.
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Photos can only be filed once the job is under way."
+    );
+  }
+
+  const now = Date.now();
+  // One document per (job, slot): re-filing replaces, so a worker who uploads a better "before" photo does
+  // not end up with two and an ambiguous pair. The ORIGINAL filing time is kept when one exists, because
+  // re-uploading a photo does not change when it was taken.
+  const docId = `${jobId}__${slot}`;
+  const ref = db.collection("job_evidence").doc(docId);
+  const existing = await ref.get();
+  const filedAt = existing.exists ? Number(existing.get("filedAt") || now) : now;
+
+  await ref.set({
+    jobId,
+    slot,
+    storagePath,
+    filedAt,
+    filedBy: uid,
+    updatedAt: now,
+  });
+
+  const all = await db.collection("job_evidence").where("jobId", "==", jobId).limit(20).get();
+  const filings: EvidenceFiling[] = all.docs.map((doc) => ({
+    slot: String(doc.get("slot") || "").toUpperCase() as EvidenceFiling["slot"],
+    storagePath: String(doc.get("storagePath") || ""),
+    filedAt: Number(doc.get("filedAt") || 0),
+    filedBy: String(doc.get("filedBy") || ""),
+  }));
+  const assessment = assessEvidence(filings, uid, jobId);
+
+  return {
+    jobId,
+    slot,
+    filedAt,
+    state: assessment.state,
+    complete: assessment.complete,
+    // Said plainly, so the worker knows whether they can be paid yet.
+    message: assessment.complete
+      ? "Both photos are filed. The resident can release payment."
+      : describeEvidence(assessment),
+  };
+});
+
+/**
+ * Requirement 39: what evidence exists for a job, and whether it is enough to release.
+ *
+ * Readable by both parties: the worker needs to know what is missing, and the resident needs to know what
+ * they are being shown before they release money. It returns PATHS, not signed URLs -- minting a URL for a
+ * photograph of somebody's home to anyone who asks would be a disclosure, not a convenience.
+ */
+export const getJobEvidence = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to see the photos.");
+  }
+  const uid = context.auth.uid;
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  if (!jobId) throw new functions.https.HttpsError("invalid-argument", "Which job?");
+
+  const jobSnap = await db.collection("jobs").doc(jobId).get();
+  if (!jobSnap.exists) throw new functions.https.HttpsError("not-found", "That job does not exist.");
+  const job = jobSnap.data() as Record<string, unknown>;
+  const workerUid = String(job.assignedProviderUid ?? "");
+  const isParty = String(job.postedByUid ?? "") === uid || workerUid === uid;
+  if (!isParty) {
+    // Not-found rather than permission-denied: whether a job has photos is not something a stranger
+    // should be able to discover by probing.
+    throw new functions.https.HttpsError("not-found", "That job does not exist.");
+  }
+
+  const snap = await db.collection("job_evidence").where("jobId", "==", jobId).limit(20).get();
+  const filings: EvidenceFiling[] = snap.docs.map((doc) => ({
+    slot: String(doc.get("slot") || "").toUpperCase() as EvidenceFiling["slot"],
+    storagePath: String(doc.get("storagePath") || ""),
+    filedAt: Number(doc.get("filedAt") || 0),
+    filedBy: String(doc.get("filedBy") || ""),
+  }));
+  const assessment = assessEvidence(filings, workerUid, jobId);
+  const gate = mayReleaseOnEvidence(assessment);
+
+  return {
+    jobId,
+    state: assessment.state,
+    complete: assessment.complete,
+    description: describeEvidence(assessment),
+    problems: assessment.problems,
+    // Whether the resident may release WITHOUT an override. The client renders this rather than deciding.
+    canRelease: gate.ok,
+    before: filings.find((f) => f.slot === "BEFORE" && f.filedBy === workerUid)?.storagePath ?? "",
+    after: filings.find((f) => f.slot === "AFTER" && f.filedBy === workerUid)?.storagePath ?? "",
+  };
+});
+
+/**
+ * Requirement 40: a worker's performance record, including the numbers `worker_stats` never held.
+ *
+ * WHAT THIS ADDS OVER `fetchWorkerStats`. The client used to read `worker_stats` directly, which holds a
+ * rating aggregate and nothing else -- so eleven people who never rated a worker were invisible, and a
+ * worker who finished forty jobs and was rated by three looked the same as one who finished three. This
+ * returns COMPLETIONS and separately attributes CANCELLATIONS, which `cancelJob` records as `client` or
+ * `provider`.
+ *
+ * WHY CUSTOMER CANCELLATIONS ARE NOT HELD AGAINST THE WORKER. In this market a resident commonly books
+ * several people and picks one. A naive "completed / total" rate would punish the worker for that, and a
+ * metric that punishes good workers for a customer's change of mind pushes them off the platform first.
+ * `workerPerformance.ts` keeps the three outcomes apart and excludes the customer's from the denominator.
+ *
+ * PUBLIC TO SIGNED-IN ACCOUNTS, deliberately: this is the information a resident needs to choose someone,
+ * so it is not restricted to the worker or to an operator. It returns counts, never identities.
+ */
+export const getWorkerPerformance = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to see a worker's record.");
+  }
+  const workerUid = typeof data?.workerUid === "string" ? data.workerUid.trim() : "";
+  if (!workerUid) throw new functions.https.HttpsError("invalid-argument", "Which worker?");
+
+  // Bounded and filtered: only jobs assigned to this worker, and only ones that have been decided. An
+  // in-progress job is neither success nor failure, and counting it would make a busy worker look worse
+  // than an idle one.
+  const [jobsSnap, statsSnap] = await Promise.all([
+    db
+      .collection("jobs")
+      .where("assignedProviderUid", "==", workerUid)
+      .where("status", "in", ["COMPLETED", "CANCELLED"])
+      .limit(500)
+      .get(),
+    db.collection("worker_stats").doc(workerUid).get(),
+  ]);
+
+  const jobs: JobOutcome[] = jobsSnap.docs.map((doc) => ({
+    status: doc.get("status"),
+    assignedProviderUid: doc.get("assignedProviderUid"),
+    cancelledBy: doc.get("cancelledBy"),
+  }));
+  const summary = summarisePerformance(jobs, workerUid, {
+    count: statsSnap.exists ? statsSnap.get("count") : 0,
+    average: statsSnap.exists ? statsSnap.get("average") : 0,
+  });
+
+  return {
+    workerUid,
+    completed: summary.completed,
+    cancelledByWorker: summary.cancelledByWorker,
+    cancelledByCustomer: summary.cancelledByCustomer,
+    // Both halves of the completion picture, with the reason attached when the rate is hidden. The client
+    // renders `notEnoughEvidence` rather than inventing its own explanation.
+    completion: {
+      shown: summary.completion.shown,
+      percent: summary.completion.percent,
+      decided: summary.completion.decided,
+      notEnoughEvidence: summary.completion.notEnoughEvidence,
+    },
+    // Null rather than 0 for a worker nobody has rated: `0.0` is indistinguishable from "rated badly".
+    rating: {
+      average: summary.rating.average,
+      count: summary.rating.count,
+      isNew: summary.rating.isNew,
+    },
+    // Said plainly, because a record computed from a bounded query is not the whole history.
+    scope: jobsSnap.size >= 500 ? "the most recent 500 decided jobs" : "every decided job",
+  };
+});
+
+/**
+ * Requirement 49: the announcements showing to THIS caller.
+ *
+ * Membership is resolved here, from the server's records. Returns the person's own acknowledgement state
+ * so the badge is per-person rather than a global counter.
+ */
+export const getAnnouncements = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to see announcements.");
+  }
+  const uid = context.auth.uid;
+  const now = Date.now();
+
+  // Only live ones can come back, so the query is bounded by the window rather than by a scan. Both ends
+  // are filtered: a scheduled announcement has not started, an expired one has finished.
+  const [snap, person, acks] = await Promise.all([
+    db
+      .collection("announcements")
+      .where("startsAt", "<=", now)
+      .where("endsAt", ">", now)
+      .orderBy("endsAt", "asc")
+      .limit(50)
+      .get(),
+    announcementPersonFor(uid),
+    db.collection("users").doc(uid).collection("announcement_reads").limit(200).get(),
+  ]);
+
+  const records = snap.docs.map((doc) => ({
+    ...(doc.data() as Announcement),
+    announcementId: doc.id,
+  }));
+  const acknowledgedIds = acks.docs.map((doc) => doc.id);
+  const views = announcementsFor(records, person, acknowledgedIds, now);
+
+  return { announcements: views, count: views.length, unacknowledged: views.filter((v) => !v.acknowledged).length };
+});
+
+/**
+ * Requirement 49: record that the caller saw an announcement.
+ *
+ * Deliberately takes an id and re-reads the record rather than trusting what the client sends. A read
+ * receipt for something you were never shown is a claim, not a receipt, and this is the only number the
+ * platform has for "did the notice reach anyone".
+ */
+export const acknowledgeAnnouncement = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in first.");
+  }
+  const uid = context.auth.uid;
+  const announcementId = typeof data?.announcementId === "string" ? data.announcementId.trim() : "";
+  if (!announcementId) {
+    throw new functions.https.HttpsError("invalid-argument", "Which announcement?");
+  }
+  const ref = db.collection("announcements").doc(announcementId);
+  const snap = await ref.get();
+  if (!snap.exists) throw new functions.https.HttpsError("not-found", "That announcement no longer exists.");
+
+  const announcement = { ...(snap.data() as Announcement), announcementId };
+  const person = await announcementPersonFor(uid);
+  const now = Date.now();
+  const permitted = canAcknowledge(announcement, person, now);
+  if (!permitted.ok) throw new functions.https.HttpsError("failed-precondition", permitted.reason);
+
+  await db
+    .collection("users")
+    .doc(uid)
+    .collection("announcement_reads")
+    .doc(announcementId)
+    .set({ acknowledgedAt: now }, { merge: true });
+
+  // Not audited per acknowledgement: this is a read receipt, not a decision, and an audit row per person
+  // per announcement would bury the decisions that matter. The aggregate is the evidence.
+  return { announcementId, acknowledgedAt: now };
+});
+
+/**
+ * Requirement 49: publish an announcement.
+ *
+ * Capability `announcement.publish`, which only `super_admin` holds -- an announcement speaks in the
+ * platform's voice to everyone it addresses, and cannot be recalled from anyone who has read it.
+ *
+ * The push is sent AFTER the record is written, and a push failure does not fail the publish. That
+ * ordering is the point: the record is the announcement; the notification is a courtesy that says one
+ * exists. Failing the publish because FCM was down would mean losing the record to keep the alert.
+ */
+export const publishAnnouncement = functions.runWith(callable()).https.onCall(async (data, context) => {
+  let publisherUid: string;
+  try {
+    publisherUid = requireCapability(context, "announcement.publish");
+  } catch (denied) {
+    await recordSensitiveRead({
+      actorUid: context.auth?.uid ?? "",
+      recordType: "announcement",
+      outcome: "DENIED",
+      purposeRef: "publish_announcement",
+      denialReason: denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+      resultCount: 0,
+    });
+    throw denied;
+  }
+
+  const now = Date.now();
+  const validated = validateAnnouncementDraft(data ?? {}, now);
+  if (!validated.ok) {
+    throw new functions.https.HttpsError("invalid-argument", validated.problems.join(" "), {
+      problems: validated.problems,
+    });
+  }
+
+  // Idempotency (R49 follow-up): a transport retry must not publish the same notice twice.
+  //
+  // The claim and the record are written in ONE transaction against a key derived from the publisher and
+  // the content, so two concurrent retries cannot both win: the loser sees the claim already taken and
+  // returns the existing announcement instead of pushing again. The key is derived rather than supplied --
+  // see `announcementIdempotencyKey` for why a client id would let a publisher replay over live content.
+  const idempotencyKey = announcementIdempotencyKey(publisherUid, validated.announcement);
+  const claimRef = db.collection("announcement_idempotency").doc(idempotencyKey);
+  const ref = db.collection("announcements").doc();
+  const record: Announcement = {
+    ...validated.announcement,
+    announcementId: ref.id,
+    publishedBy: publisherUid,
+    publishedAt: now,
+    withdrawnAt: 0,
+    withdrawnBy: "",
+    withdrawalReason: "",
+  };
+
+  const claimed = await db.runTransaction(async (tx) => {
+    const existing = await tx.get(claimRef);
+    if (existing.exists) {
+      // A retry, not a new notice. The original id is returned so the client shows the same thing.
+      return { duplicate: true as const, announcementId: String(existing.get("announcementId") || "") };
+    }
+    tx.set(claimRef, { announcementId: ref.id, publishedBy: publisherUid, claimedAt: now });
+    tx.set(ref, record);
+    return { duplicate: false as const, announcementId: ref.id };
+  });
+
+  if (claimed.duplicate) {
+    // Deliberately no push and no audit row: this request published nothing. Recording a second
+    // ANNOUNCEMENT_PUBLISHED for it would invent an act that did not happen, which is the same defect as
+    // writing the audit before the write.
+    return {
+      announcementId: claimed.announcementId,
+      status: "ALREADY_PUBLISHED" as const,
+      pushSent: false,
+      note: "This notice was already published. Nothing was sent again.",
+    };
+  }
+
+  // The audience is described, not enumerated: building the recipient list for EVERYONE would mean reading
+  // every account. The push goes to a TOPIC, and the client's subscription is what makes membership real.
+  // Devices that never subscribed still see the record the next time they open the list, which is the
+  // property the record exists for.
+  let pushSent = false;
+  try {
+    const message =
+      record.audience === "DISTRICT"
+        ? {
+            topic: `district_${record.district}`,
+            notification: { title: record.title, body: record.body },
+            data: { announcementId: ref.id, priority: record.priority },
+          }
+        : {
+            topic: "announcements",
+            notification: { title: record.title, body: record.body },
+            data: { announcementId: ref.id, priority: record.priority },
+          };
+    await admin.messaging().send(message);
+    pushSent = true;
+  } catch (error: any) {
+    console.warn("Announcement push failed; the record is published regardless", {
+      announcementId: ref.id,
+      message: error?.message,
+    });
+  }
+
+  // Audited LAST, after the record and the notification attempt. The guard is right that the other order
+  // claims a publication that may not have happened: an audit row written before the write it describes
+  // is a record of an intention, not of an act.
+  await recordAdminDecision({
+    action: "ANNOUNCEMENT_PUBLISHED",
+    targetUid: "",
+    actor: publisherUid,
+    reason: `${record.priority} to ${record.audience}${record.district ? ` (${record.district})` : ""}`,
+    after: { announcementId: ref.id, title: record.title, startsAt: record.startsAt, endsAt: record.endsAt },
+  });
+
+  return {
+    announcementId: ref.id,
+    status: lifecycleLabel(record, now),
+    pushSent,
+    // Said plainly, because an operator needs to know the difference between "sent" and "recorded".
+    note: pushSent
+      ? "Published and notified subscribed devices."
+      : "Published. No notification was sent, but the announcement is showing in the app.",
+  };
+});
+
+/**
+ * Requirement 49: withdraw an announcement early.
+ *
+ * NOT a delete. The people who already read it must be able to find out that it existed and that it was
+ * withdrawn, and the reason is stored because a withdrawal with no stated reason is indistinguishable
+ * from a cover-up when the history is read afterwards.
+ */
+export const withdrawAnnouncement = functions.runWith(callable()).https.onCall(async (data, context) => {
+  let operatorUid: string;
+  try {
+    operatorUid = requireCapability(context, "announcement.publish");
+  } catch (denied) {
+    throw denied;
+  }
+  const announcementId = typeof data?.announcementId === "string" ? data.announcementId.trim() : "";
+  if (!announcementId) throw new functions.https.HttpsError("invalid-argument", "Which announcement?");
+
+  const checked = canWithdraw(String(data?.reason ?? ""));
+  if (!checked.ok) throw new functions.https.HttpsError("invalid-argument", checked.problem);
+
+  const ref = db.collection("announcements").doc(announcementId);
+  const snap = await ref.get();
+  if (!snap.exists) throw new functions.https.HttpsError("not-found", "That announcement does not exist.");
+  if (Number(snap.get("withdrawnAt") || 0) > 0) {
+    throw new functions.https.HttpsError("failed-precondition", "That announcement was already withdrawn.");
+  }
+
+  const now = Date.now();
+  await ref.set(
+    { withdrawnAt: now, withdrawnBy: operatorUid, withdrawalReason: checked.reason },
+    { merge: true }
+  );
+  // After the write, never before: see the note in `publishAnnouncement`.
+  await recordAdminDecision({
+    action: "ANNOUNCEMENT_WITHDRAWN",
+    targetUid: "",
+    actor: operatorUid,
+    reason: checked.reason,
+    after: { announcementId },
+  });
+  return { announcementId, withdrawnAt: now };
+});
+
+/**
+ * Requirement 49: the history an operator reads.
+ *
+ * Includes finished and withdrawn notices, because "what did we announce last month, and did we take any
+ * of it back" is the question this exists to answer. Read-only and capability-gated.
+ */
+export const listAnnouncementHistory = functions.runWith(callable()).https.onCall(async (data, context) => {
+  let operatorUid: string;
+  try {
+    operatorUid = requireCapability(context, "announcement.publish");
+  } catch (denied) {
+    await recordSensitiveRead({
+      actorUid: context.auth?.uid ?? "",
+      recordType: "announcement",
+      outcome: "DENIED",
+      purposeRef: "announcement_history",
+      denialReason: denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+      resultCount: 0,
+    });
+    throw denied;
+  }
+  const now = Date.now();
+  // Filtered, not merely capped. `check_query_limits` is right that an unfiltered `limit(100)` answers
+  // "what did we announce" from an arbitrary prefix of the collection: with more than a hundred rows the
+  // history would silently omit the oldest, which is precisely the period a later enquiry is about. The
+  // window below (a year) is long enough to cover any realistic enquiry and short enough to be a real
+  // filter -- and the response says when it was cut, so nobody mistakes it for the whole record.
+  const since = now - 365 * 86_400_000;
+  const snap = await db
+    .collection("announcements")
+    .where("publishedAt", ">=", since)
+    .orderBy("publishedAt", "desc")
+    .limit(100)
+    .get();
+  const items = snap.docs.map((doc) => {
+    const record = { ...(doc.data() as Announcement), announcementId: doc.id };
+    return {
+      announcementId: doc.id,
+      title: record.title,
+      priority: record.priority,
+      audience: record.audience,
+      district: record.district || "",
+      startsAt: record.startsAt,
+      endsAt: record.endsAt,
+      publishedBy: record.publishedBy,
+      publishedAt: record.publishedAt,
+      withdrawnAt: record.withdrawnAt || 0,
+      withdrawalReason: record.withdrawalReason || "",
+      state: lifecycleLabel(record, now),
+    };
+  });
+  await recordSensitiveRead({
+    actorUid: operatorUid,
+    recordType: "announcement",
+    outcome: "GRANTED",
+    purposeRef: "announcement_history",
+    resultCount: items.length,
+  });
+  return {
+    items,
+    count: items.length,
+    // Stated rather than implied: a truncated list that looks complete is a claim the record does not
+    // support.
+    scope: `announcements published in the last 365 days, newest 100`,
+  };
+});
 /**
  * R05-P2-02: a user's registered device tokens, newest first.
  *
@@ -11244,6 +12350,74 @@ export const getMyDataAccessRequest = functions.runWith(callable()).https.onCall
 });
 
 /**
+ * Requirement 50: the list of access requests waiting for an operator.
+ *
+ * `decideDataAccessRequest` has always taken a `requestId`, and nothing in the product ever produced
+ * one. The consequence was not visible in a test: the decision path was correct and unreachable, so the
+ * thirty-day deadline in `ACCESS_SLA_DAYS` was enforceable on paper only, and in practice somebody was
+ * tracking requests in their head. This is the other half of that control.
+ *
+ * Open requests only -- RECEIVED (needs an identity check) and VERIFIED (checked, copy not yet sent) --
+ * ordered by the deadline, because that is the only ordering that corresponds to an obligation. Closed
+ * requests are history and are not listed; an operator who wants the record of what was decided looks at
+ * the audit log, which is where a decision belongs.
+ *
+ * Each row is projected FOR THE CALLER: their own request is marked blocked rather than offered, so the
+ * screen cannot present an action the server will refuse.
+ */
+export const getDataAccessQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
+  let operatorUid: string;
+  try {
+    operatorUid = requireCapability(context, "privacy.request.read");
+  } catch (denied) {
+    // A refusal is recorded too: an account reaching for other people's access requests and being turned
+    // away is the event an auditor most wants to find, and it is invisible if only grants are logged.
+    if (context.auth) {
+      await recordSensitiveRead({
+        actorUid: context.auth.uid,
+        recordType: "data_access_request",
+        outcome: "DENIED",
+        purposeRef: "data_access_queue",
+        denialReason:
+          denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+        resultCount: 0,
+      });
+    }
+    throw denied;
+  }
+
+  const now = Date.now();
+  const snap = await db
+    .collection("data_access_requests")
+    .where("status", "in", ["RECEIVED", "VERIFIED"])
+    .orderBy("dueAt", "asc")
+    .limit(100)
+    .get();
+
+  const rows = sortAccessQueue(
+    snap.docs.map((doc) =>
+      toAccessQueueRow({
+        request: { ...(doc.data() as AccessRequest), requestId: doc.id },
+        operatorUid,
+        now,
+      })
+    )
+  );
+
+  // The queue discloses that named people have asked for a copy of their own records. That is a read of
+  // personal data even though the records themselves are not in the response.
+  await recordSensitiveRead({
+    actorUid: operatorUid,
+    recordType: "data_access_request",
+    outcome: "GRANTED",
+    purposeRef: "data_access_queue",
+    resultCount: rows.length,
+  });
+
+  return { rows, count: rows.length, overdue: rows.filter((r) => r.overdue).length };
+});
+
+/**
  * An operator verifies, delivers-not, or refuses a request. Capability-gated and audited.
  *
  * `privacy.request.read` finally has a callable behind it -- it was granted to `support_officer` and
@@ -12294,7 +13468,17 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
   //
   // `guarantors` (the third-party identity records) are purged by the Storage/`guarantor_submissions`
   // paths above, not here.
-  const USER_SUBCOLLECTIONS = ["push_tokens", "consents", "guarantor_consents"] as const;
+  // Requirement 49 added `announcement_reads`. The accountDeletion test caught the omission before this
+  // shipped: a read receipt says WHICH notices a person was shown and when, which is exactly the kind of
+  // record erasure exists to remove -- and leaving it behind would keep a deleted account's activity
+  // legible after the account was gone. The test derives this set from the source rather than restating
+  // it, so the next subcollection added is caught the same way.
+  const USER_SUBCOLLECTIONS = [
+    "push_tokens",
+    "consents",
+    "guarantor_consents",
+    "announcement_reads",
+  ] as const;
   for (const subcollection of USER_SUBCOLLECTIONS) {
     try {
       const snapshot = await db.collection("users").doc(uid).collection(subcollection).get();

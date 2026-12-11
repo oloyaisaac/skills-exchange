@@ -38,6 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.AmberUrgent
 import com.example.ui.theme.IndustrialEmerald
 import com.example.ui.theme.IndustrialEmeraldDark
@@ -136,8 +138,7 @@ fun AdminDisputeArbitrationSheet(
             )
             inlineError?.let { Text(it, fontSize = 11.5.sp, color = RedDanger) }
             if (arbitrationResult is com.example.ui.viewmodel.SkillsExchangeViewModel.ArbitrationResult.Success) {
-                Text(
-                    "Decision recorded.",
+                Text(stringResource(R.string.admindispute_decision_recorded),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = IndustrialEmeraldDark
@@ -243,7 +244,7 @@ private fun AdminArbCloseButton(onDismiss: () -> Unit) {
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Slate900)
     ) {
-        Text("Close", fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.admindispute_close), fontWeight = FontWeight.Bold)
     }
 }
 
@@ -271,7 +272,7 @@ private fun AdminArbHeaderRow(
             shape = RoundedCornerShape(8.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            Text("Refresh", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.admindispute_refresh), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -306,7 +307,7 @@ private fun AdminArbQueueRow(dispute: Map<String, Any>, onClick: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Dispute $disputeId",
+                    text = stringResource(R.string.admindispute_dispute_disputeid),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = Slate900,
@@ -390,18 +391,18 @@ private fun AdminArbDetailCard(
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text("Back to queue", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.admindispute_back_to_queue), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
-            Text(text = "Dispute $disputeId", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
+            Text(text = stringResource(R.string.admindispute_dispute_disputeid), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
             AdminArbDetailRow("Job", jobId)
             AdminArbDetailRow("Reported by", reportedBy)
             AdminArbDetailRow("Reported worker", reportedUserId)
             AdminArbDetailRow("Reason", reason.replace('_', ' '))
             AdminArbDetailRow("Status", status.replace('_', ' '))
-            Text("Filed: $createdLabel", fontSize = 10.5.sp, color = Slate600)
+            Text(stringResource(R.string.admindispute_filed_createdlabel), fontSize = 10.5.sp, color = Slate600)
             if (description.isNotBlank()) AdminArbBox("Statement: $description")
             if (evidence.isNotBlank()) {
-                Text(text = "Evidence: $evidence", fontSize = 10.sp, color = Slate500, lineHeight = 14.sp)
+                Text(text = stringResource(R.string.admindispute_evidence_evidence), fontSize = 10.sp, color = Slate500, lineHeight = 14.sp)
             }
             AdminArbResolutionSection(
                 selectedResolution = selectedResolution,
@@ -443,7 +444,7 @@ private fun AdminArbResolutionSection(
         status: String?
     ) -> Unit
 ) {
-    Text("Resolution", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Slate700)
+    Text(stringResource(R.string.admindispute_resolution), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Slate700)
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(modifier = Modifier.weight(1f)) {
             AdminArbResolutionChip(
@@ -470,7 +471,7 @@ private fun AdminArbResolutionSection(
             )
         }
     }
-    Text("Resolution type", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Slate700)
+    Text(stringResource(R.string.admindispute_resolution_type), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Slate700)
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(modifier = Modifier.weight(1f)) {
             AdminArbResolutionTypeChip(
@@ -507,7 +508,7 @@ private fun AdminArbResolutionSection(
         OutlinedTextField(
             value = amountText,
             onValueChange = onAmountChange,
-            label = { Text("Refund amount (UGX)") },
+            label = { Text(stringResource(R.string.admindispute_refund_amount_ugx)) },
             enabled = !isSubmitting,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
@@ -517,7 +518,7 @@ private fun AdminArbResolutionSection(
     OutlinedTextField(
         value = adminNotes,
         onValueChange = onNotesChange,
-        label = { Text("Admin notes (sent to both parties)") },
+        label = { Text(stringResource(R.string.admindispute_admin_notes_sent_to_both_parties)) },
         enabled = !isSubmitting,
         minLines = 2,
         modifier = Modifier.fillMaxWidth()
@@ -545,7 +546,7 @@ private fun AdminArbResolutionSection(
             fontWeight = FontWeight.Bold
         )
     }
-    if (isSubmitting) Text("Submitting decision...", fontSize = 10.5.sp, color = Slate500)
+    if (isSubmitting) Text(stringResource(R.string.admindispute_submitting_decision), fontSize = 10.5.sp, color = Slate500)
 }
 
 
