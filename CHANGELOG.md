@@ -1,3 +1,17 @@
+## 2026-11-24 — The Android build passes on a real runner, after failing three times
+
+**`success` on `2ae72cf`, [run 48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236), 7m.** Debug APK built and uploaded (28 MB); release build R8-shrunk and uploaded; 928 JVM unit tests across 72 classes pass; lint passes; coverage meets its floor.
+
+Getting there was the work. Each of the three failed runs exposed a defect that no local check could see:
+
+- **Malformed resource XML in both locales.** A scripted edit inserted keys after an opening tag rather than a closing one. Well-formed XML, so `xml.etree` and every structural guard passed — but AAPT2 generated no id for `common_close`/`common_refresh`, and five sheets died with `Unresolved reference`. Repaired, and `check_string_resources.mjs` now compares opening against closing tags per line, demonstrated to fail on the reproduced corruption.
+- **Three genuine compile errors in code that had never been compiled.** A required `purposeRef` argument added but one call site left behind; a `@Composable` lost during cleanup; `stringResource()` invoked inside `scope.launch {}`. The post-decision refresh now reuses `lastDisputePurpose`, so it cannot write a fabricated purpose to the sensitive-read ledger.
+- **Two test expectations that were wrong rather than the code.** The sanitised-escape assertion contradicted the server's own `sanitizeReason` (U+001B is Cc and becomes a space, not Cf and deleted); the contract test omitted a required field and so passed for the wrong reason.
+
+- **Divergence resolved without force.** The remote branch's six pre-squash commits and this branch's six post-squash commits were joined with an `ours` merge, justified by a checked fact — `tree(8f92c411) == tree(16640b8) == e1262289`. No file changed, nothing was deleted, and the push was a fast-forward. See D-2026-11-24-46.
+
+**Areas A and B are still not complete.** Compilation, packaging and JVM tests are now proven; physical-device behaviour is not, and remains the single open blocker.
+
 ## 2026-11-24 — Worker activation audit: the reason that was never sent, and the buttons that were never there
 
 The open defect from the verification round: `setWorkerActivationStatus` recorded `reason: data?.reason`

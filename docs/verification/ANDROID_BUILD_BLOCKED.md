@@ -1,9 +1,71 @@
-# Android build: BLOCKED in the remediation sandbox
+# Android build: verified on a real runner
 
-**Status: BLOCKED here. Not blocked in general — there is a reproducible path, described below.**
+**Status: BUILT AND TESTED on commit `2ae72cf` — [run 48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236), `success`, 7m.**
 
-This note exists because "compilation was impossible" is a claim that has to be backed by evidence
-rather than asserted, and because the next person to pick this up should not have to rediscover it.
+The debug APK is built, not inferred. Everything below the historical section is the record of how that
+was established and what each step actually proves.
+
+## The run
+
+| Item | Value |
+| --- | --- |
+| Commit tested | `2ae72cf03382e29f7c13e14b197f3dbce145cf90` |
+| Workflow run | [48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236) (push) |
+| Second green run | [48778465479](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778465479) (pull_request, same commit) |
+| Result | `success`, 7 minutes |
+| Artifacts | `debug-apk` (28 MB), `android-release-check` (5.7 MB), `android-test-reports`, `android-lint`, `android-coverage`, `room-schemas` |
+
+Every step, in order, from the API's own step list:
+
+| Step | Result |
+| --- | --- |
+| Set up JDK 21 (temurin) | success |
+| Install Android SDK | success |
+| Set up Gradle (wrapper `gradle-9.5.0`) | success |
+| Generate throwaway signing key | success |
+| **`Assemble release`** (R8 shrink, signed with the throwaway key) | success |
+| Report shrink evidence / Publish size metrics / Upload release artefact | success |
+| **`Compile debug Kotlin`** | success |
+| **`Assemble debug APK`** (AAPT2 resource linking, manifest merge, D8 dexing) | success |
+| Upload debug APK | success |
+| Upload generated Room schemas | success |
+| Cache + Pre-fetch the Robolectric runtime jar | success |
+| **`Run JVM unit tests`** (928 tests across 72 classes) | success |
+| **`Android Lint`** + **`Gate on lint errors`** | success |
+| **`Unit-test coverage (JaCoCo)`** + `jacocoTestCoverageVerification` | success |
+| Upload lint report / test reports / coverage report | success |
+
+`Annotate Kotlin compile errors`, `Annotate AAPT2 and manifest errors` and `Annotate failed unit tests`
+are `skipped`, which is the correct outcome: they only run on failure.
+
+## What went wrong first, and why it counts
+
+The build did not pass on the first attempt. It failed three times, and each failure was a real defect
+that every local check had missed. They are recorded because the gap between "passes locally" and
+"passes a compiler" is the whole point of this task.
+
+| Run | Failure | Real cause |
+| --- | --- | --- |
+| [48775489559](https://github.com/oloyaisaac/skills-exchange/actions/runs/48775489559) | `compileDebugKotlin`, 10 errors | A scripted string edit inserted keys *after an opening tag* instead of after a closing one. The XML stayed well-formed, so every structural check passed, but AAPT2 emitted no id for `common_close`/`common_refresh` and five sheets failed with `Unresolved reference`. The same edit left a duplicated `@Composable`. |
+| [48776594735](https://github.com/oloyaisaac/skills-exchange/actions/runs/48776594735) | `compileDebugKotlin`, 4 errors | `loadDisputesQueue()` called with no argument after it gained a required `purposeRef`; `AdminArbHeaderRow` had genuinely lost its `@Composable` when the duplicate was removed; `stringResource()` called inside `scope.launch {}`, which is not a composable context. |
+| [48776605816](https://github.com/oloyaisaac/skills-exchange/actions/runs/48776605816) | `Run JVM unit tests`, 2 failures | Both were **wrong test expectations**: one asserted a sanitised reason that contradicted the server's own `sanitizeReason`, the other omitted a now-required field so it passed for the wrong reason. |
+
+That last row is the one worth keeping. A test that has never been executed is not evidence. The local
+harness asserted the correct escape behaviour while the JUnit copy asserted the prettier, wrong one, and
+only a real runner compared them.
+
+## What this does and does not prove
+
+**Proves.** On `2ae72cf`, the project compiles with Kotlin 2.2.10 and AGP 9.3.2 against SDK 37, AAPT2
+links every resource in both locales, the manifest merges, D8 dexes, the debug APK packages and uploads,
+R8 shrinks a release build, 928 JVM unit tests pass, lint passes with no errors, and coverage meets its
+floor.
+
+**Does not prove.** Nothing here ran on a physical device or an emulator. Robolectric is a JVM harness
+that simulates Android; it is not a phone. Areas A and B still need device testing — see
+`AGENT_STATE.md` for what remains, and note that a green CI run must not be read as device verification.
+
+## The sandbox limit, for the record
 
 ## What was tried, and what happened
 
@@ -104,8 +166,24 @@ export ANDROID_HOME="$HOME/Android/Sdk"        # or set sdk.dir in local.propert
 
 ## What this means for Areas A and B
 
-They are **not** marked complete. Their Android verification is BLOCKED on the debug build above.
-What has been verified is recorded in `AGENT_STATE.md`: the logic executes correctly, the sheets and
-contracts are type-correct Kotlin, every string key resolves, and the backend suite passes 2032/2032.
-What has not been verified is that the app links, packages, installs and behaves — and until a real
-build and a real device run happen, that gap stays open and visible.
+The **compile and package** half is now done and proven: their sheets compile, the APK links and builds,
+and their unit tests run and pass on a real runner.
+
+They are still **not** marked complete, and the reason has narrowed to exactly one thing: **no physical
+device has run them.** Everything they do — reporting a worker as incapacitated and seeing the job pause,
+the payment freeze, escrow release, report retrieval and withdrawal, the admin queue, the support-number
+check, the impersonation flow — is behaviour on a phone, and a JVM unit test cannot confirm it. Robolectric
+simulates the framework; it does not simulate a handset, a network, or a person tapping a button twice.
+
+So the honest split is:
+
+| Dimension | Status |
+| --- | --- |
+| Kotlin compilation | **PASSED** on `2ae72cf` |
+| Resource linking, manifest merge, D8, APK packaging | **PASSED** on `2ae72cf` |
+| JVM unit tests (928) | **PASSED** on `2ae72cf` |
+| Lint, coverage floor | **PASSED** on `2ae72cf` |
+| Physical-device behaviour | **NOT DONE** — needs a device or emulator session |
+
+The device run is the remaining blocker for Areas A and B, and it is external: it needs hardware this
+environment does not have. It is recorded as open in `AGENT_STATE.md` rather than quietly dropped.

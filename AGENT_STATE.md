@@ -1,3 +1,17 @@
+## 2026-11-24 — The Android build passes on a real runner, and it earned it
+
+**Result: [run 48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236), `success`, 7m, on `2ae72cf`.** A debug APK is built and uploaded (28 MB), a release build is R8-shrunk and uploaded, 928 JVM unit tests across 72 classes pass, lint passes, coverage meets its floor. Full step table and what it does and does not prove: `docs/verification/ANDROID_BUILD_BLOCKED.md`.
+
+It failed three times first, and the failures are the substance of this entry rather than an embarrassment to be omitted. All three were real and none was visible to any check that existed:
+
+1. **Malformed resources.** A scripted edit inserted strings after `app_loading`'s opening tag instead of its closing tag. The XML remained well-formed, so every structural check passed; AAPT2 emitted no id for `common_close`/`common_refresh` and five sheets failed with `Unresolved reference`. Fixed in both locales, and `check_string_resources.mjs` now counts opening against closing tags per line — demonstrated to fail on the exact reproduced corruption.
+2. **Three compile errors nothing had ever compiled.** `loadDisputesQueue()` called without its new required `purposeRef`; `AdminArbHeaderRow` genuinely missing `@Composable`; `stringResource()` called inside `scope.launch {}`. The first is now refreshed with the purpose the queue was opened under, kept in `lastDisputePurpose`, because a placeholder purpose would write a false row to the sensitive-read ledger.
+3. **Two tests that were wrong, not the code.** One asserted `normalize("suspend\u001b[31m now") == "suspend now"`; the server's own `sanitizeReason` yields `"suspend [31m now"` because U+001B is Cc, which collapses to a space, not Cf, which is deleted. Verified by running the real function. The other asserted a wrongly-typed field was refused but omitted a now-required field, so it passed for the wrong reason.
+
+**The lesson worth keeping:** the local harness asserted the correct escape behaviour while the JUnit copy asserted the prettier wrong one, and only a real runner compared them. A test that has never executed is not evidence.
+
+**Areas A and B:** compile, package and JVM-test verification is now PASSED. They remain NOT complete on one narrow, external point — **no physical device has run them**. That is recorded as the open blocker rather than assumed away.
+
 ## 2026-11-24 — Worker activation audit closed; the Android pipeline found to be working
 
 **Task 1 — the audit defect, fixed.** `setWorkerActivationStatus` recorded `reason: data?.reason` and the

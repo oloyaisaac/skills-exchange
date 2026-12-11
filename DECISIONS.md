@@ -1,3 +1,22 @@
+### D-2026-11-24-46 - The branch histories are joined with an `ours` merge, never a force-push
+
+**Context.** The remote branch `arena/15535ed2-skills-exchange` holds six commits made before PR #219 was
+squash-merged. This branch was built on the squash commit `16640b8`, so the two diverged at `f52ebba`.
+A plain push was rejected as non-fast-forward, and a force-push would have deleted the six remote commits.
+
+**Decision.** Join the histories with `git merge -s ours`, which creates a merge commit that changes no
+file. This is safe only because of a fact that was checked rather than assumed: `tree(8f92c411) ==
+tree(16640b8) == e1262289`, and `16640b8` is an ancestor of this branch. The remote therefore contains
+nothing this tree lacks, and `ours` discards nothing — it records that fact.
+
+**Consequence.** The push becomes a fast-forward; no force, nothing deleted, every commit on both sides
+stays reachable, and no file changes. A candidate merge of the remote's content was tried first and
+abandoned: it produced 20+ conflicts across workflows, records and five sheets, every one of them an
+artefact of comparing pre-squash history with post-squash history rather than a real disagreement.
+
+**What this rules out.** `--force` and `--force-with-lease` remain forbidden on this branch. If a future
+divergence cannot be resolved this way, the correct move is to stop and ask, not to overwrite.
+
 ### D-2026-11-24-45 - A reason is required for the two actions where its absence is the finding
 
 **Context.** `setWorkerActivationStatus` wrote `data?.reason` and the client could never send one. The
