@@ -1,14 +1,18 @@
 /**
- * TEMPORARY diagnostic (do not merge). Which subexpression of the `jobs` update rule raises a RULE
- * EVALUATION ERROR rather than returning false, on a job document that lacks optional fields?
+ * TEMPORARY diagnostic (do not merge). Isolates the expression that raises the rules EVALUATION
+ * ERROR reported at L1276:24 on `jobs` update.
  *
- * Why this matters: an erroring rule denies, so every "assertFails" assertion guarding the deny
- * still passes -- the defect is invisible to the suite but shows in the emulator log as
- * "evaluation error at L1276". An operator hitting it cannot distinguish "you may not" from
- * "this rule is broken", and a future edit that moves the erroring term could turn a deny into a
- * permanent lockout.
+ * The previous version of this file was useless and I am recording why: it performed operations that
+ * SHOULD be denied. "permission-denied" is returned both when a rule evaluates to false AND when it
+ * throws, so the two cases could not tell a correct denial from a broken rule -- the diagnostic
+ * reported "denied" for both and proved nothing.
+ *
+ * A rule error is only visible when the operation should SUCCEED. So each case below performs an
+ * update the rules permit, on a document shaped to exercise one candidate term. If the update is
+ * refused, that term is erroring.
  */
 import test from "node:test";
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +21,7 @@ import { doc, setDoc } from "firebase/firestore";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PROJECT = "demo-skills-exchange";
+const OWNER = "owner_uid";
 let env;
 
 test.before(async () => {
@@ -27,44 +32,42 @@ test.before(async () => {
 });
 test.after(async () => { await env?.cleanup(); });
 
-// The shape that matters: a REQUESTED job with NO escrowStatus, NO activeCollectionId, NO
-// assignedProviderUid. `jobMoneyPinned()` reads resource.data.escrowStatus and
-// `escrowTransitionAllowed()` reads resource.data.assignedProviderUid as bare property accesses.
-const minimal = { postedByUid: "owner_uid", status: "REQUESTED", budget: 50000 };
+const seed = (id, data) =>
+  env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), "jobs", id), data));
 
-import assert from "node:assert/strict";
+/**
+ * A QUOTED job with no `activeCollectionId` and no `escrowLockedByTransactionId`.
+ * The owner changing `title` is a benign edit that must be ALLOWED by the final "same status"
+ * case... except that case requires a status in the list and specific field sets. So instead this
+ * exercises the guarded prefix: postedByUid unchanged, no server-owned field touched, and the
+ * `resource.data.get('activeCollectionId','') == ''` branch taken (true) -- which is where the
+ * bare `resource.data.activeCollectionId` on the OTHER side of that || would NOT be evaluated.
+ */
+const quotedBare = { postedByUid: OWNER, status: "QUOTED", budget: 50000,
+                     grandTotal: 55000, platformFee: 5000, laborTotal: 50000, materialsSubtotal: 0 };
 
-test("DIAG minimal REQUESTED job: owner edits an unrelated field", async () => {
-  await env.withSecurityRulesDisabled(async (ctx) => {
-    await setDoc(doc(ctx.firestore(), "jobs", "job_diag_min"), minimal);
-  });
-  const db = env.authenticatedContext("owner_uid").firestore();
+test("DIAG owner advances QUOTED -> ACCEPTED_FUNDED on a job with no collection fields", async () => {
+  await seed("job_diag_a", quotedBare);
+  const db = env.authenticatedContext(OWNER).firestore();
   try {
-    await setDoc(doc(db, "jobs", "job_diag_min"), { ...minimal, title: "edited" }, { merge: true });
-    console.log("DIAG[minimal] RESULT: SUCCEEDED");
+    await setDoc(doc(db, "jobs", "job_diag_a"), { ...quotedBare, status: "ACCEPTED_FUNDED" }, { merge: true });
+    console.log("DIAG[a] RESULT: SUCCEEDED");
   } catch (e) {
-    console.log("DIAG[minimal] RESULT: " + e.code);
+    console.log("DIAG[a] RESULT: " + e.code);
   }
 });
 
-test("DIAG fully-populated job: owner edits an unrelated field", async () => {
-  const full = { ...minimal, escrowStatus: "QUOTE_PENDING", activeCollectionId: "col_1",
-                 assignedProviderUid: "worker_uid", assignedProviderId: "worker_uid",
-                 grandTotal: 55000, platformFee: 5000, laborTotal: 50000, materialsSubtotal: 0 };
-  await env.withSecurityRulesDisabled(async (ctx) => {
-    await setDoc(doc(ctx.firestore(), "jobs", "job_diag_full"), full);
-  });
-  const db = env.authenticatedContext("owner_uid").firestore();
+test("DIAG owner advances QUOTED -> ACCEPTED_FUNDED with activeCollectionId absent but escrow set", async () => {
+  await seed("job_diag_b", { ...quotedBare, escrowStatus: "QUOTE_PENDING" });
+  const db = env.authenticatedContext(OWNER).firestore();
   try {
-    await setDoc(doc(db, "jobs", "job_diag_full"), { ...full, title: "edited" }, { merge: true });
-    console.log("DIAG[full] RESULT: SUCCEEDED");
+    await setDoc(doc(db, "jobs", "job_diag_b"), { ...quotedBare, escrowStatus: "QUOTE_PENDING", status: "ACCEPTED_FUNDED" }, { merge: true });
+    console.log("DIAG[b] RESULT: SUCCEEDED");
   } catch (e) {
-    console.log("DIAG[full] RESULT: " + e.code);
+    console.log("DIAG[b] RESULT: " + e.code);
   }
 });
 
-// Fail on purpose so the workflow's "Publish the rules log on failure" step runs and the
-// DIAG lines above land in the ci-logs-rules branch, which is readable from the sandbox.
 test("DIAG publish the log (intentional failure)", () => {
   assert.fail("INTENTIONAL: publish the rules log so the DIAG results can be read");
 });
