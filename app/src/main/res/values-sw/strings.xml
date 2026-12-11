@@ -1429,10 +1429,8 @@
     <!-- REM-098: the optional consent purpose, offered separately from the required agreement. -->
     <string name="consent_stop_marketing">Acha ujumbe wa matangazo</string>
     <string name="consent_stop_marketing_note">Hii haiathiri akaunti yako wala makubaliano yako na masharti.</string>
-    <!-- Scenario 3: DRAFT Swahili, on the same terms as the rest of this file. Written for this
-         round and NOT reviewed by a native speaker. The emergency notice is the one paragraph here
-         that a professional translator must review before release: a mistranslation of "this app
-         cannot send help" is worse than showing English, because it reads as a reassurance. -->
+    <!-- Scenario 3. DRAFT Swahili, NOT reviewer-checked. The notice is the ONE paragraph a translator must
+         check before release: mistranslating "this app cannot send help" reads as reassurance. -->
     <string name="incapacity_title">Mtu hawezi kuendelea na kazi hii</string>
     <string name="incapacity_emergency_heading">Ikiwa hii ni dharura ya kiafya, piga simu ya gari la wagonjwa kwanza</string>
     <string name="incapacity_emergency_body">Programu hii haiwezi kukupigia huduma za dharura, na hakuna mtu anayetumwa. Ikiwa mtu amejeruhiwa, hajui chochote, au yuko hatarini, piga 999 au nenda hospitali iliyo karibu sasa. Tumia skrini hii baada ya hapo, au wakati mtu mwingine anapiga simu.</string>
@@ -1465,7 +1463,7 @@
     <string name="incapacity_open_action">Mtu hawezi kuendelea na kazi hii</string>
     <!-- Scenario 3: DRAFT Swahili, on the same terms as the rest of this file. -->
     <string name="incapacity_desk_title">Dawati la hali ya kushindwa kuendelea</string>
-    <string name="incapacity_desk_subtitle">Kazi zilizosimamishwa kwa sababu mtu hakuweza kuendelea. Kufungua ripoti kunarekodiwa.</string>
+    <string name="incapacity_desk_subtitle">Kazi zilizosimamishwa. Kufungua ripoti kunarekodiwa.</string>
     <string name="incapacity_desk_loading">Inapakia ripoti…</string>
     <string name="incapacity_desk_empty">Hakuna ripoti wazi.</string>
     <string name="incapacity_desk_job">Kazi</string>
@@ -1476,4 +1474,39 @@
     <string name="drawer_incapacity_title">Dawati la hali ya kushindwa kuendelea</string>
     <string name="drawer_incapacity_sub_empty">Hakuna ripoti wazi</string>
     <string name="drawer_incapacity_sub_count">Ripoti %1$d wazi</string>
+    <!-- Scenario 8: DRAFT Swahili, on the same terms as the rest of this file. -->
+    <string name="impersonation_title">Namba hii ni yetu kweli?</string>
+    <string name="impersonation_intro">Andika namba iliyokupigia, tutakuambia ikiwa ni yetu.</string>
+    <string name="impersonation_number_label">Namba iliyokupigia</string>
+    <string name="impersonation_number_hint">Weka namba ya nchi ikiwa unayo, kwa mfano +256…</string>
+    <string name="impersonation_check">Angalia namba hii</string>
+    <string name="impersonation_checking">Inaangalia…</string>
+    <string name="impersonation_ours_heading">Hiyo ni namba yetu ya msaada</string>
+    <string name="impersonation_not_ours_heading">Hiyo namba si yetu</string>
+    <string name="impersonation_cannot_tell_heading">Hatukuweza kuangalia namba hiyo</string>
+    <string name="impersonation_never_asks_heading">Jibu lolote liwe, kumbuka hili</string>
+    <string name="impersonation_report_title">Ripoti simu hii</string>
+    <string name="impersonation_report_intro">Tuambie kilichotokea. Ikiwa pesa tayari imetoka kwenye akaunti yako, sema hivyo — hilo linaenda kwenye foleni ya udanganyifu kwanza.</string>
+    <string name="impersonation_lost_money">Nilituma au nilipoteza pesa</string>
+    <string name="impersonation_shared_pin">Nilimpa PIN yangu ya Mobile Money</string>
+    <string name="impersonation_shared_code">Nilimsomea msimbo kutoka kwenye simu yangu</string>
+    <string name="impersonation_attacker_number">Namba aliyotumia (si lazima)</string>
+    <string name="impersonation_note_label">Walikuuliza nini? (si lazima)</string>
+    <string name="impersonation_note_hint">Usibandike msimbo au PIN hapa. Ikiwa ulifanya hivyo, itaondolewa.</string>
+    <string name="impersonation_submit_report">Tuma ripoti hii</string>
+    <string name="impersonation_reporting">Inatuma…</string>
+    <string name="impersonation_report_filed">Asante. Ripoti yako iko nasi.</string>
+    <string name="impersonation_report_failed">Ripoti haikuweza kutumwa. Tafadhali jaribu tena.</string>
+    <string name="impersonation_report_ref">Kumbukumbu</string>
+    <string name="impersonation_contact_phone">Namba ya msaada</string>
+    <string name="impersonation_contact_email">Barua pepe</string>
+    <string name="impersonation_contact_unavailable">Maelezo ya mawasiliano ya msaada hayapatikani katika toleo hili. Tumia Msaada na Usaidizi kwenye programu.</string>
+    <string name="impersonation_desk_title">Dawati la udanganyifu</string>
+    <string name="impersonation_desk_subtitle">Ripoti za wadanganyifu. Pesa zilizopotea kwanza.</string>
+    <string name="impersonation_desk_empty">Hakuna ripoti wazi.</string>
+    <string name="impersonation_desk_loading">Inapakia ripoti…</string>
+    <string name="impersonation_desk_fraud_badge">PESA IMEPOTEA</string>
+    <string name="impersonation_desk_waiting">Inasubiri dakika %1$d</string>
+    <string name="impersonation_desk_refresh">Onyesha upya</string>
+    <string name="impersonation_open_action">Mtu alidai kuwa msaada</string>
 </resources>

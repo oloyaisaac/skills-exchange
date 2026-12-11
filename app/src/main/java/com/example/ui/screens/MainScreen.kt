@@ -236,6 +236,10 @@ fun MainScreen(
     // one would submit against nothing.
     var incapacityJob by remember { mutableStateOf<JobPostEntity?>(null) }
     var isIncapacityDeskOpen by remember { mutableStateOf(false) }
+    // Scenario 8: the "was that really you?" screen. Reachable from Help and Support, and from the report
+    // button on a channel a person is already looking at.
+    var isImpersonationOpen by remember { mutableStateOf(false) }
+    var isImpersonationDeskOpen by remember { mutableStateOf(false) }
     var isInviteFriendsOpen by remember { mutableStateOf(false) }
     // Which screen the person was on when they hit the bug. Passed to the sheet so the operator does not
     // have to ask the first question of every report.
@@ -300,6 +304,9 @@ fun MainScreen(
     // REM-023: no local unlock; the server decides whether this account is an operator.
     val isAdminUnlocked by viewModel.isAdminVerified.collectAsStateWithLifecycle()
     val incapacityQueue by viewModel.incapacityQueue.collectAsStateWithLifecycle()
+    val impersonationQueue by viewModel.impersonationQueue.collectAsStateWithLifecycle()
+    val impersonationQueueLoading by viewModel.impersonationQueueLoading.collectAsStateWithLifecycle()
+    val impersonationQueueError by viewModel.impersonationQueueError.collectAsStateWithLifecycle()
     val incapacityQueueLoading by viewModel.incapacityQueueLoading.collectAsStateWithLifecycle()
     val incapacityQueueError by viewModel.incapacityQueueError.collectAsStateWithLifecycle()
     val adminQueue by viewModel.adminVerificationQueue.collectAsStateWithLifecycle()
@@ -1266,6 +1273,12 @@ fun MainScreen(
             viewModel.loadIncapacityQueue()
         },
         incapacityOpenCount = incapacityQueue.size,
+        // Scenario 8: anyone can ask whether a number is ours, signed in or not once past authentication.
+        onOpenImpersonationCheck = { isImpersonationOpen = true },
+        onOpenImpersonationDesk = {
+            isImpersonationDeskOpen = true
+            viewModel.loadImpersonationQueue()
+        },
         // AUDIT-A-ARBITRATE: dispute arbitration console entry.
         onOpenAdminArbitration = { isAdminArbitrationOpen = true },
         // R10-P2-02: the safety desk.
@@ -1337,6 +1350,23 @@ fun MainScreen(
             viewModel.submitAdminDecision(userId, decision, feedback, onResult)
         },
         onDismiss = { isAdminQueueOpen = false }
+    )
+
+    // Scenario 8: the impersonation sheet. Deliberately reachable WITHOUT an operator: a targeted person
+    // needs the answer immediately, and that is the one thing this screen can give them.
+    SupportImpersonationSheet(
+        isOpen = isImpersonationOpen,
+        onDismiss = { isImpersonationOpen = false }
+    )
+
+    // Scenario 8: the operator's impersonation queue.
+    ImpersonationDeskSheet(
+        isOpen = isImpersonationDeskOpen,
+        rows = impersonationQueue,
+        isLoading = impersonationQueueLoading,
+        error = impersonationQueueError,
+        onRefresh = { viewModel.loadImpersonationQueue() },
+        onDismiss = { isImpersonationDeskOpen = false }
     )
 
     // Scenario 3: the incapacity desk, beside the SOS desk it complements.

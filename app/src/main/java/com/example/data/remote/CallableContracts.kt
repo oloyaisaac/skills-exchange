@@ -313,6 +313,28 @@ object CallableContracts {
             name = "getIncapacityQueue",
             optional = mapOf("status" to CallableValueType.STRING)
         ),
+        // Scenario 8: impersonation. The contact read takes no arguments; the number check takes the number
+        // the user typed and NOTHING ELSE -- in particular not the configured number, so the client cannot
+        // "check" a number against a value it supplied itself.
+        CallableContract(name = "getSupportContact", required = emptyMap()),
+        CallableContract(
+            name = "checkSupportNumber",
+            required = mapOf("claimedNumber" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "reportSupportImpersonation",
+            optional = mapOf(
+                "lostMoney" to CallableValueType.BOOLEAN,
+                "sharedPin" to CallableValueType.BOOLEAN,
+                "sharedCode" to CallableValueType.BOOLEAN,
+                "attackerContact" to CallableValueType.STRING,
+                "note" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            name = "getImpersonationQueue",
+            optional = mapOf("status" to CallableValueType.STRING)
+        ),
         // T7: account recovery. The only callable reachable while SIGNED OUT, because a locked-out person
         // by definition cannot sign in.
         CallableContract(

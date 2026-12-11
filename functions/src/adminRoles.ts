@@ -266,7 +266,12 @@ export type SensitiveRecord =
   // DETAIL view carries the reporter's own words and the job, and a support officer opening it is reading
   // somebody's emergency. Recorded so "who looked at this person's report, and why" has an answer -- the
   // same standard `sos_incident` is held to.
-  | "worker_incapacity";
+  | "worker_incapacity"
+  // Scenario 8: an impersonation report. A person who has just been targeted describes what they were asked
+  // for, and often pastes the code or number involved. Reading that is reading an account of a fraud attempt
+  // against a named person, and it can contain what the attacker knows about them. Recorded for the same
+  // reason as an SOS: "who looked at this, and why" must have an answer.
+  | "support_impersonation";
 
 const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   kyc_document: "kyc.document.read",
@@ -285,6 +290,9 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   // "somebody may be hurt right now", and giving the queue a different capability would mean an officer
   // trusted with an SOS could not see the medical emergency reported ten minutes later.
   worker_incapacity: "incident.read",
+  // Scenario 8: same capability as the other two emergency desks, and for the same reason -- a report where
+  // money has ALREADY moved is the most urgent thing in the queue, not a routine support ticket.
+  support_impersonation: "incident.read",
   // NOTE: the invoice view reuses `payment_record` rather than adding a type. An invoice IS a payment
   // record, and a second type for the same fact would split the trail an auditor reads.
 

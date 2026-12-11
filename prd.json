@@ -11855,7 +11855,7 @@
       "phase": 11,
       "title": "Someone impersonates customer support",
       "priority": "HIGH",
-      "status": "IN_PROGRESS",
+      "status": "VERIFICATION_PENDING",
       "depends_on": [],
       "description": "Failure scenario 8. The dominant mobile-money fraud in this market: a caller claiming to be support asks for a PIN, an SMS code, or a fee. The app had no anti-impersonation wording anywhere and showed a hardcoded placeholder number. `supportImpersonation.ts` adds the never-asks sentence (also appended to payout notices, where it matters), binds each OTP to one purpose so a phished code cannot be repurposed to approve a payout, refuses money-adjacent actions initiated by an inbound call, and answers 'is this number you?'. 21 tests.",
       "goal": "The lie becomes useless: a code cannot be repurposed, a number can be checked, and the sentence is in front of the user at the moment it matters",
@@ -11863,7 +11863,15 @@
         "include": [
           "functions/src/supportImpersonation.ts",
           "functions/test/supportImpersonation.test.mjs",
-          "app/src/main/res/values/strings.xml"
+          "functions/src/index.ts (getSupportContact, checkSupportNumber, reportSupportImpersonation, getImpersonationQueue)",
+          "functions/src/admin.ts (IMPERSONATION_REPORTED)",
+          "functions/src/adminRoles.ts (support_impersonation sensitive record)",
+          "functions/test/callables/supportImpersonationFlow.test.mjs",
+          "app/src/main/java/com/example/ui/components/SupportImpersonationSheet.kt",
+          "app/src/main/java/com/example/ui/components/IncapacityDeskSheet.kt (ImpersonationDeskSheet)",
+          "app/src/main/java/com/example/util/SupportCheckLogic.kt",
+          "app/src/test/java/com/example/SupportCheckLogicTest.kt",
+          "app/src/main/res/values/strings.xml + values-sw"
         ],
         "exclude": [
           "caller authentication, which no product can do over a phone line"
@@ -11875,10 +11883,10 @@
         "payout confirmation cannot be started by an inbound call",
         "a near-miss number is not accepted as ours"
       ],
-      "verification": "21 node:test cases",
+      "verification": "42 node:test cases (21 pure core + 21 callable integration) + 5 JVM tests. Kotlin has NOT been compiled (no local JDK) and no device test has run.",
       "evidence_required": "Removing the purpose check must fail a test",
       "notes": "Two real bugs were found by its own tests, both in the dangerous direction: `00256...` and bare `256...` were classified NOT_OURS, i.e. the tool told a targeted user that the real support line was an impostor. Fixed with explicit international-prefix handling and a `sameNumber` comparison that tolerates one country code but never guesses a country. No callable or UI yet.",
-      "verification_note": "Done: pure module with 21 passing tests, plus the never-asks sentence shipped as 3 string resources. Not done: no callable, no UI for the number check, and the hardcoded placeholder support number in AccountComplianceDialog is still a placeholder rather than a server value."
+      "verification_note": "WIRED as of this round. BACKEND (verified: tsc clean, 2032/2032 unit tests, 124/125 guards — the one failure is the JDK-only lint report): four callables. `getSupportContact` serves the number AND the never-asks sentence together, from `platform_config/support_contact`, so a screen cannot show one without the other and a leaked number is corrected server-side instead of needing a release. `checkSupportNumber` answers OURS / NOT_OURS / CANNOT_TELL — three answers, because forcing an un-runnable check into 'not us' tells somebody their genuine line is an impostor, and forcing it into 'us' clears a scammer. `reportSupportImpersonation` classifies FRAUD_LOSS > ACCOUNT_AT_RISK > ADVICE, redacts the note BEFORE truncating (a pasted code must not survive into the queue), and writes an audit row. `getImpersonationQueue` is `incident.read`, sorts FRAUD_LOSS first server-side, and records GRANTED and DENIED reads to `sensitive_access_ledger`. REAL BUG FOUND AND FIXED: `sameNumber` compared DIGITS ONLY, so a foreign number ending in our digits — `+44256700000001`, `+1256700000001`, `+999256700000001` — was reported as OUR SUPPORT LINE. That is the single worst answer this feature can give, and it was live in the pure module's own 21 tests. Fixed by refusing when both sides claim a country and they disagree, and by stripping a country code only from the INTERNATIONAL side; a bare national number with identical digits still matches (it may genuinely be ours) while `0700000001` still does not. Twelve regression assertions added, including four that were OURS before the fix. UI (NOT compiled, NOT device-tested): `SupportImpersonationSheet` (sentence first, three-state verdict, report form always available), `ImpersonationDeskSheet` (operator queue), a drawer entry placed ABOVE the bug report because the person looking for it is mid-fraud, and an operator desk entry. Decisions that can be wrong are extracted into `SupportCheckLogic` with 5 JVM tests. STILL OPEN: no Firestore rules for `support_impersonation_reports` (Firestore denies undeclared paths, but that is implicit and untested here, unlike the incapacity collection); `codeMayBeUsedFor` — the per-purpose OTP binding the story also covers — is implemented and tested as a pure decision but NOT yet consulted by `sendOtp`/`verifyOtp`, so that half of the scenario is still unwired; no Luganda strings; no device verification."
     }
   ],
   "current_story": "MSG-001",

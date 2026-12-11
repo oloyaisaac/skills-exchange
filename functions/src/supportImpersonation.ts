@@ -232,11 +232,33 @@ export function sameNumber(left: string, right: string): boolean {
   const b = right.replace(/^\+/, "");
   if (a.length === 0 || b.length === 0) return false;
   if (a === b) return true;
-  // Only when one side is the other plus a leading country code (1-3 digits) and the remainder is long
-  // enough to be a real subscriber number.
-  const [shorter, longer] = a.length < b.length ? [a, b] : [b, a];
-  if (longer.endsWith(shorter) && shorter.length >= 9 && longer.length - shorter.length <= 3) return true;
-  return false;
+
+  // BOTH SIDES EXPRESSED A COUNTRY, AND THEY DISAGREE: not the same number.
+  //
+  // This check did not exist, and its absence was a real defect found while wiring the callable: the
+  // function below compared only the DIGITS, so `+44256700000001` (a UK number) "matched" `+256700000001`
+  // (ours) because the UK string ends with our digits and the prefix happened to be two characters long.
+  // `classifyInboundNumber` would then answer "That is our support line" about an attacker's number --
+  // the single worst answer this module can give, and the precise scenario it exists to prevent.
+  //
+  // A leading `+` is a claim about the country. Two different claims cannot be the same line, whatever the
+  // digits look like.
+  const leftInternational = left.trim().startsWith("+");
+  const rightInternational = right.trim().startsWith("+");
+  if (leftInternational && rightInternational) return false;
+
+  // ONE SIDE IS INTERNATIONAL, THE OTHER IS NOT. Tolerate ONE leading country code (1-3 digits) on the
+  // international side only, and never guess which country a bare number belongs to.
+  //
+  // This is deliberately narrower than "strip up to three digits from either side". Because we only ever
+  // strip from the side that HAS a country code, a bare local number (`700000001`) can still match when its
+  // digits are identical -- which they are, for a real Ugandan subscriber number -- while a foreign country
+  // code cannot be stripped off to manufacture a match.
+  const [international, national] = leftInternational ? [a, b] : [b, a];
+  if (national.length < 9) return false;
+  if (!international.endsWith(national)) return false;
+  const strippedCode = international.slice(0, international.length - national.length);
+  return strippedCode.length >= 1 && strippedCode.length <= 3 && /^\d+$/.test(strippedCode);
 }
 
 /**

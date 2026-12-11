@@ -945,15 +945,7 @@
     <string name="consent_stop_marketing">Stop marketing messages</string>
     <string name="consent_stop_marketing_note">This does not affect your account or your agreement to the terms.</string>
 
-    <!-- Scenario 3: a worker becomes incapacitated during a job.
-
-         THE ORDER OF THESE STRINGS IS DELIBERATE. The first thing the sheet says is how to get an ambulance,
-         because the platform CANNOT SEND ONE. Everything about pausing the job, freezing the money and
-         suspending the timer comes after, and none of it may be mistaken for a dispatch.
-
-         Note the absence of any string that claims help is coming. There is no "we are on our way", no
-         "assistance has been dispatched", no "an agent will call you". The server's `emergencyNotice` says the
-         same thing, and this screen shows the server's words rather than its own so the two cannot drift. -->
+    <!-- Scenario 3. No string here may imply help is coming: the app cannot send any. -->
     <string name="incapacity_title">Someone cannot continue the job</string>
     <string name="incapacity_emergency_heading">If this is a medical emergency, call an ambulance first</string>
     <string name="incapacity_emergency_body">This app cannot call emergency services for you, and no one is being sent. If someone is hurt, unconscious, or in danger, call 999 or the nearest hospital now. Use this screen after that, or while someone else makes the call.</string>
@@ -986,7 +978,7 @@
     <string name="incapacity_open_action">Someone cannot continue this job</string>
     <!-- Scenario 3: the operator's incapacity desk. -->
     <string name="incapacity_desk_title">Incapacity desk</string>
-    <string name="incapacity_desk_subtitle">Jobs paused because someone could not continue. Opening a report is recorded.</string>
+    <string name="incapacity_desk_subtitle">Paused jobs. Opening a report is recorded.</string>
     <string name="incapacity_desk_loading">Loading reports…</string>
     <string name="incapacity_desk_empty">No open reports.</string>
     <string name="incapacity_desk_job">Job</string>
@@ -997,4 +989,39 @@
     <string name="drawer_incapacity_title">Incapacity desk</string>
     <string name="drawer_incapacity_sub_empty">No open reports</string>
     <string name="drawer_incapacity_sub_count">%1$d open report(s)</string>
+    <!-- Scenario 8: someone impersonates customer support. -->
+    <string name="impersonation_title">Is this number really us?</string>
+    <string name="impersonation_intro">Type the number that called you, and we will tell you whether it is ours.</string>
+    <string name="impersonation_number_label">The number that called you</string>
+    <string name="impersonation_number_hint">Include the country code if you have it, for example +256…</string>
+    <string name="impersonation_check">Check this number</string>
+    <string name="impersonation_checking">Checking…</string>
+    <string name="impersonation_ours_heading">That is our support number</string>
+    <string name="impersonation_not_ours_heading">That number is not ours</string>
+    <string name="impersonation_cannot_tell_heading">We could not check that number</string>
+    <string name="impersonation_never_asks_heading">Whatever the answer, remember this</string>
+    <string name="impersonation_report_title">Report this call</string>
+    <string name="impersonation_report_intro">Tell us what happened. If money has already left your account, say so — that goes to the fraud queue first.</string>
+    <string name="impersonation_lost_money">I sent money or lost money</string>
+    <string name="impersonation_shared_pin">I gave them my Mobile Money PIN</string>
+    <string name="impersonation_shared_code">I read them a code from my phone</string>
+    <string name="impersonation_attacker_number">The number they used (optional)</string>
+    <string name="impersonation_note_label">What did they ask for? (optional)</string>
+    <string name="impersonation_note_hint">Do not paste a code or a PIN here. If you already did, it will be removed.</string>
+    <string name="impersonation_submit_report">Send this report</string>
+    <string name="impersonation_reporting">Sending…</string>
+    <string name="impersonation_report_filed">Thank you. Your report is with us.</string>
+    <string name="impersonation_report_failed">The report could not be sent. Please try again.</string>
+    <string name="impersonation_report_ref">Reference</string>
+    <string name="impersonation_contact_phone">Support line</string>
+    <string name="impersonation_contact_email">Email</string>
+    <string name="impersonation_contact_unavailable">Support contact details are not available in this build. Use Help and Support in the app.</string>
+    <string name="impersonation_desk_title">Impersonation desk</string>
+    <string name="impersonation_desk_subtitle">Reports of impostors. Money lost comes first.</string>
+    <string name="impersonation_desk_empty">No open reports.</string>
+    <string name="impersonation_desk_loading">Loading reports…</string>
+    <string name="impersonation_desk_fraud_badge">MONEY LOST</string>
+    <string name="impersonation_desk_waiting">Waiting %1$d min</string>
+    <string name="impersonation_desk_refresh">Refresh</string>
+    <string name="impersonation_open_action">Someone claimed to be support</string>
 </resources>

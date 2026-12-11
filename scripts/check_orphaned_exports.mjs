@@ -403,7 +403,7 @@ const KNOWN_UNWIRED_MODULES = [
   // not exist, and wiring a callable that writes records nobody can read is worse than not wiring it. The
   // logic, its tests and the wording are the parts that must not be improvised later under pressure; the
   // transport is the part that needs a screen. Listed here so the gap is visible rather than implied.
-  "supportImpersonation.ts",
+
   "commission.ts",
   "consentLedger.ts",
   "reconciliation.ts",

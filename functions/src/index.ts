@@ -568,7 +568,14 @@ import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acce
 import { buildClosedNotice, planAttemptClosing } from "./matching/opportunity";
 import { decideDecline } from "./matching/decline";
 import { buildHistoryEntry } from "./jobHistory";
-import { buildBugReport, buildSuggestion, canTransition, isTriageOverdue } from "./bugReporting";
+import { buildBugReport, buildSuggestion, canTransition, isTriageOverdue, redact } from "./bugReporting";
+import {
+  SUPPORT_NEVER_ASKS,
+  classifyInboundNumber,
+  classifyImpersonationReport,
+  supportContactDisplay,
+  type SupportContact,
+} from "./supportImpersonation";
 import {
   approveRevision,
   billableLines,
@@ -610,6 +617,38 @@ const db = admin.firestore();
  * Deliberately uncached. This is read on the write paths that matter and a stale kill switch is exactly
  * the thing an incident cannot afford; the document is a single small read.
  */
+/**
+ * The support contact block, from configuration.
+ *
+ * A SEPARATE DOCUMENT from the flag config on purpose: the flag config is written on every maintenance
+ * toggle and read by a dozen paths, while this changes perhaps twice a year. Sharing a document would mean a
+ * mistyped maintenance update could blank the support number, and a blank support number at the moment
+ * somebody is being impersonated is exactly when the number matters.
+ *
+ * Returns `undefined` rather than throwing. `supportContactDisplay` renders an explicit "unavailable" block
+ * for a missing document, which is honest; throwing here would make the HELP screen fail for everyone
+ * whenever the configuration was missing, and the help screen is where they go to find out they are being
+ * scammed.
+ */
+async function loadSupportContact(): Promise<SupportContact | undefined> {
+  try {
+    const snap = await db.collection("platform_config").doc("support_contact").get();
+    if (!snap.exists) return undefined;
+    const raw = snap.data() as Record<string, unknown>;
+    return {
+      phone: typeof raw.phone === "string" ? raw.phone : "",
+      whatsapp: typeof raw.whatsapp === "string" ? raw.whatsapp : "",
+      email: typeof raw.email === "string" ? raw.email : "",
+      region: typeof raw.region === "string" ? raw.region : "UG",
+      version: typeof raw.version === "number" ? raw.version : 1,
+    };
+  } catch (error) {
+    // Best-effort in the same direction as a missing document: no contact block is better than a stale one.
+    console.error("loadSupportContact: could not read the support contact", error);
+    return undefined;
+  }
+}
+
 async function loadFlagConfig(): Promise<FlagConfig | undefined> {
   try {
     const snap = await db.collection("platform_config").doc("features").get();
@@ -8205,6 +8244,204 @@ export const getIncapacityQueue = functions.runWith(callable()).https.onCall(asy
  * `disputeResolution`'s different rules. Sharing one callable would mean sharing one decider, and the person
  * who froze an account must not be the person who reviews the freeze.
  */
+/**
+ * Scenario 8: the support contact block, including the "we never ask" sentence.
+ *
+ * EVERY signed-in account can read this, and that is the point. The alternative -- a number baked into the
+ * APK -- is the attack: it cannot be changed when it leaks, and a build shipped a year ago still shows a
+ * number support no longer uses. Reading it from the server means one value to correct, and it means the
+ * sentence travels WITH the number so no screen can display one without the other.
+ *
+ * What it deliberately does NOT do: it does not tell the caller whether a particular inbound call was really
+ * from support. Nothing can, over a phone line. It gives them the number to compare against, which is the
+ * only question that has an answer.
+ */
+export const getSupportContact = functions.runWith(callable()).https.onCall(async (_data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to see our support details.");
+  }
+  // Configuration lives beside the feature flags so an operator can correct the number without a release.
+  // A missing document is NOT an error here: `supportContactDisplay` renders an explicit "unavailable" block
+  // rather than inventing a number, because a wrong number is an attacker's asset.
+  const contact = await loadSupportContact();
+  return supportContactDisplay(contact);
+});
+
+/**
+ * "Is this number really you?" -- the check a targeted user actually wants.
+ *
+ * Rate-limited with the rest of the abuse surface because it is a free oracle otherwise: someone could
+ * script it to discover which numbers are ours, which is a small step toward a better impersonation script.
+ * The rate limit is the ordinary `rateLimited` wrapper, not a special one.
+ *
+ * The answer names the number the user typed in their own framing ("that is us" / "that is not us") and never
+ * echoes a different number back, so a mistyped digit does not get "corrected" into a plausible one.
+ */
+export const checkSupportNumber = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to check a number.");
+  }
+  const claimed = typeof data?.claimedNumber === "string" ? data.claimedNumber.trim() : "";
+  if (claimed.length === 0) {
+    throw new functions.https.HttpsError("invalid-argument", "Type the number you want to check.");
+  }
+  if (claimed.length > 40) {
+    // Long enough for any formatting a person could paste, short enough that nobody streams a document here.
+    throw new functions.https.HttpsError("invalid-argument", "That is too long to be a phone number.");
+  }
+
+  const contact = await loadSupportContact();
+  return classifyInboundNumber({ claimedNumber: claimed, configured: contact });
+});
+
+/**
+ * Report that somebody impersonated support.
+ *
+ * THE QUEUE THAT MATTERS is the one where money has already moved, and `classifyImpersonationReport` makes
+ * that distinction. This callable stores the report, its severity and the recommended actions, and puts a
+ * FRAUD_LOSS report in front of an operator through the existing triage path rather than the bug queue --
+ * a fraud case waiting behind a hundred defect reports is how the loss becomes unrecoverable.
+ *
+ * WHAT IS NOT STORED: the note is redacted of anything that looks like a secret before it is written. A
+ * person reporting a scam may paste the code they were tricked into sharing, and storing that would put a
+ * live credential in a support queue -- turning a report INTO the breach it describes.
+ */
+export const reportSupportImpersonation = functions
+  .runWith(callable())
+  .https.onCall(rateLimited("reportSupportImpersonation", async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to report this.");
+  }
+  const uid = context.auth.uid;
+
+  const lostMoney = data?.lostMoney === true;
+  const sharedPin = data?.sharedPin === true;
+  const sharedCode = data?.sharedCode === true;
+  const attackerContact =
+    typeof data?.attackerContact === "string" ? data.attackerContact.trim().slice(0, 40) : "";
+  const rawNote = typeof data?.note === "string" ? data.note.trim() : "";
+
+  // Redact first, truncate second: truncating first can cut a secret in half and leave the visible half
+  // looking like a number that is not one, which defeats the pattern match. `redact` is the same function
+  // the bug reporter uses on its diagnostics -- reusing it rather than writing a second one is what keeps a
+  // secret from being caught in one path and missed in the other.
+  const note = redact(rawNote).slice(0, 2_000);
+
+  const classification = classifyImpersonationReport({ lostMoney, sharedPin, sharedCode, attackerContact });
+  const reportId = db.collection("support_impersonation_reports").doc().id;
+  const now = Date.now();
+
+  await db.collection("support_impersonation_reports").doc(reportId).set({
+    reportId,
+    reportedByUid: uid,
+    lostMoney,
+    sharedPin,
+    sharedCode,
+    attackerContact,
+    note,
+    severity: classification.severity,
+    recommendedActions: classification.actions,
+    status: "OPEN",
+    createdAt: now,
+  });
+
+  // An audit row, because a report against a claimed member of staff is a report about the platform itself
+  // and must survive the account that raised it.
+  await recordAdminDecision({
+    action: "IMPERSONATION_REPORTED",
+    actor: uid,
+    targetUid: uid,
+    reason: `Report ${reportId}: ${classification.severity}`,
+    after: { reportId, severity: classification.severity },
+  });
+
+  return {
+    reportId,
+    severity: classification.severity,
+    // The user is told the same sentence again. The moment someone has just been targeted is the moment the
+    // words are worth repeating, and it is the server's copy rather than the client's so the two cannot drift.
+    neverAsks: SUPPORT_NEVER_ASKS,
+    message:
+      classification.severity === "FRAUD_LOSS"
+        ? "Thank you. We have flagged this as fraud involving a loss and it goes to the fraud queue now. " +
+          "If your Mobile Money balance or PIN changed, contact your network provider as well -- we cannot " +
+          "reverse a payment made outside the app."
+        : "Thank you for telling us. Reporting this helps us warn other people about the same number.",
+  };
+  }));
+
+/**
+ * The operator's impersonation queue.
+ *
+ * `incident.read` -- the same capability as the SOS and incapacity desks, because this is the third
+ * emergency queue and an officer trusted with one is trusted with the others. Sorted with FRAUD_LOSS first:
+ * a report where money has already moved is a loss, not advice.
+ */
+export const getImpersonationQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
+  let operatorUid: string;
+  try {
+    operatorUid = requireCapability(context, "incident.read");
+  } catch (denied) {
+    if (context.auth) {
+      await recordSensitiveRead({
+        actorUid: context.auth.uid,
+        recordType: "support_impersonation",
+        outcome: "DENIED",
+        purposeRef: "impersonation_queue",
+        denialReason:
+          denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+        resultCount: 0,
+      });
+    }
+    throw denied;
+  }
+
+  const status = typeof data?.status === "string" ? data.status.trim().toUpperCase() : "OPEN";
+  const allowed = ["OPEN", "CLOSED", "ALL"];
+  if (!allowed.includes(status)) {
+    throw new functions.https.HttpsError("invalid-argument", `status must be one of ${allowed.join(", ")}.`);
+  }
+
+  let query: FirebaseFirestore.Query = db.collection("support_impersonation_reports");
+  if (status !== "ALL") {
+    query = query.where("status", "==", status);
+  }
+  const snap = await query.get();
+
+  const rows = snap.docs.map((doc) => {
+    const row = doc.data();
+    return {
+      reportId: row.reportId || doc.id,
+      severity: row.severity,
+      status: row.status,
+      attackerContact: row.attackerContact || "",
+      createdAt: row.createdAt,
+      waitingMinutes: Math.max(0, Math.round((Date.now() - (row.createdAt || 0)) / 60_000)),
+      // The note IS returned: an operator cannot act on "someone called me" without knowing what was asked
+      // for. Unlike the incapacity queue there is no medical detail to withhold, and the note is already
+      // redacted of secrets at write time.
+      note: row.note || "",
+    };
+  });
+
+  const severityRank: Record<string, number> = { FRAUD_LOSS: 0, ACCOUNT_AT_RISK: 1, ADVICE: 2 };
+  rows.sort((left, right) => {
+    const bySeverity = (severityRank[left.severity] ?? 9) - (severityRank[right.severity] ?? 9);
+    // Oldest first within a severity, so a loss is not overtaken by a later loss.
+    return bySeverity !== 0 ? bySeverity : (left.createdAt || 0) - (right.createdAt || 0);
+  });
+
+  await recordSensitiveRead({
+    actorUid: operatorUid,
+    recordType: "support_impersonation",
+    outcome: "GRANTED",
+    purposeRef: `impersonation_queue:${status}`,
+    resultCount: rows.length,
+  });
+
+  return { rows, count: rows.length, fraudLoss: rows.filter((row) => row.severity === "FRAUD_LOSS").length };
+});
+
 export const appealSafetyDecision = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to appeal a decision.");

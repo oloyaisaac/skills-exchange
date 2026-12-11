@@ -97,7 +97,11 @@ export type AdminAuditAction =
   // raising it freezes a resident's escrow and stops the timers on their job. The person who did that may
   // be the resident or the worker, so the record must name them without pretending an administrator acted.
   // "Why did this job stop for two days" is answerable from this row and nothing else.
-  | "INCAPACITY_REPORTED";
+  | "INCAPACITY_REPORTED"
+  // Scenario 8: a report that somebody claimed to be platform staff. Like the incapacity raise, this is a
+  // PARTY action rather than an operator one -- it is filed by the person who was targeted -- and it is
+  // recorded because a report about a claimed member of staff is a report about the platform itself.
+  | "IMPERSONATION_REPORTED";
 
 export interface AdminAuditInput {
   action?: unknown;
@@ -169,6 +173,7 @@ export const ADMIN_AUDIT_ACTIONS: readonly AdminAuditAction[] = [
   "ANNOUNCEMENT_PUBLISHED",
   "ANNOUNCEMENT_WITHDRAWN",
   "INCAPACITY_REPORTED",
+  "IMPERSONATION_REPORTED",
 ] as const;
 
 export function buildAdminAuditRecord(input: AdminAuditInput, now: number): AdminAuditRecord {

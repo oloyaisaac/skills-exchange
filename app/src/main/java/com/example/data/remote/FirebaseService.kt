@@ -1997,6 +1997,123 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * Scenario 8: the support contact block, from the SERVER.
+     *
+     * THE POINT OF THIS METHOD IS WHERE THE NUMBER COMES FROM. A number compiled into the APK cannot be
+     * corrected after it leaks, and a build from a year ago keeps showing a line support has stopped using --
+     * which is precisely the asset an impersonator needs. Reading it here means one place to fix it, and the
+     * "we never ask" sentence arrives WITH the number so no screen can show one without the other.
+     *
+     * Returns null on failure rather than inventing anything. The sheet renders an explicit "you cannot check
+     * numbers right now" state, because a wrong number is worse than no number.
+     */
+    suspend fun getSupportContact(): Result<Map<String, Any>?> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("getSupportContact")
+            .call(CallableContracts.payload("getSupportContact"))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        Result.success(result.data as? Map<String, Any>)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.w("FirebaseService", "getSupportContact failed: ${e.javaClass.simpleName}")
+        Result.success(null)
+    }
+
+    /**
+     * Scenario 8: "is this number really you?", answered by the server.
+     *
+     * The client sends ONLY the number the person typed. It does not send the configured number and it does
+     * not compare anything locally, because a client-side comparison is one a patched or older build can get
+     * wrong on the side that matters -- and "not us" printed next to our real number is the answer an
+     * attacker wants the tool to give.
+     */
+    suspend fun checkSupportNumber(claimedNumber: String): Result<Pair<String, String>> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("checkSupportNumber")
+            .call(CallableContracts.payload("checkSupportNumber", "claimedNumber" to claimedNumber))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val verdict = data["verdict"] as? String ?: "CANNOT_TELL"
+        val message = data["message"] as? String ?: "We could not check that number."
+        Result.success(verdict to message)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.w("FirebaseService", "checkSupportNumber failed: ${e.javaClass.simpleName}")
+        // NOT a failure message: a broken check must not read as "not us", because that would tell a person
+        // the real support line is an impostor. `CANNOT_TELL` is the only honest answer when the check fails.
+        Result.success("CANNOT_TELL" to "We could not check that number. Do not share a PIN or a code with anyone.")
+    }
+
+    /**
+     * Scenario 8: report that somebody impersonated support.
+     *
+     * Returns the severity so the sheet can say something true about what happens next: a loss goes to the
+     * fraud queue immediately, and the message must not imply the payment can be reversed, because the
+     * platform cannot reverse a transfer made outside it.
+     */
+    suspend fun reportSupportImpersonation(
+        lostMoney: Boolean,
+        sharedPin: Boolean,
+        sharedCode: Boolean,
+        attackerContact: String,
+        note: String
+    ): Triple<String?, String, String?> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("reportSupportImpersonation")
+            .call(
+                CallableContracts.payload(
+                    "reportSupportImpersonation",
+                    "lostMoney" to lostMoney,
+                    "sharedPin" to sharedPin,
+                    "sharedCode" to sharedCode,
+                    "attackerContact" to attackerContact.ifBlank { null },
+                    "note" to note.ifBlank { null }
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        Triple(
+            data["reportId"] as? String,
+            data["message"] as? String ?: "Thank you for telling us.",
+            data["neverAsks"] as? String
+        )
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.w("FirebaseService", "reportSupportImpersonation failed: ${e.javaClass.simpleName}")
+        Triple(null, CrashSafeReporting.message(e) ?: "The report could not be filed.", null)
+    }
+
+    /**
+     * Scenario 8: the operator's impersonation queue. FRAUD_LOSS rows come first, sorted by the server.
+     */
+    suspend fun getImpersonationQueue(status: String = "OPEN"): Result<List<Map<String, Any>>> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("getImpersonationQueue")
+            .call(CallableContracts.payload("getImpersonationQueue", "status" to status))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        @Suppress("UNCHECKED_CAST")
+        val rows = (data["rows"] as? List<*>)?.mapNotNull { it as? Map<String, Any> } ?: emptyList()
+        Result.success(rows)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.w("FirebaseService", "getImpersonationQueue failed: ${e.javaClass.simpleName}")
+        Result.failure(IllegalStateException(e.message ?: "Could not load the queue."))
+    }
+
+    /**
      * Scenario 3: reload a report the person raised, so reopening the sheet shows its real state.
      *
      * The sheet needs this because the alternative is a screen that always starts blank: a resident who

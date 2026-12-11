@@ -1,3 +1,40 @@
+## 2026-11-24 — Scenario 8: support impersonation, wired, and one live bug in the matcher
+
+`supportImpersonation.ts` had 21 passing tests and **zero importers**. The app showed no number, checked
+nothing, and had no way to report a call. Meanwhile the module's own number matcher would have cleared an
+attacker.
+
+- **The matcher bug, first, because it is the serious one.** `sameNumber` compared DIGITS ONLY, with a comment
+  saying it stripped "a leading country code". It stripped the leading 1–3 characters of *the longer string*,
+  whoever owned them. So `+44256700000001` (a UK number), `+1256700000001`, `+999256700000001` and
+  `+254256700000001` all ended in our digits and were all reported as **"That is our support line."** A
+  targeted person asking the tool about a scammer's number would have been told it was genuine. The 21 existing
+  tests passed throughout, because none of them tried a foreign country code. Fixed: two international claims
+  that disagree are never the same line; a country code is stripped only from the side that *claims* a
+  country; a bare national number with identical digits still matches (it may genuinely be ours) while
+  `0700000001` still does not. Four regression cases added, each of which returned OURS before the fix.
+- **Four callables.** `getSupportContact` serves the number **with** the never-asks sentence in the same
+  response, so no screen can render one without the other, and from `platform_config/support_contact` so a
+  leaked number is corrected server-side rather than needing a release. `checkSupportNumber` answers `OURS` /
+  `NOT_OURS` / `CANNOT_TELL` — three answers, because collapsing the third tells a person their genuine line
+  is an impostor (into NOT_OURS) or clears a scammer (into OURS). `reportSupportImpersonation` ranks
+  FRAUD_LOSS over ACCOUNT_AT_RISK over ADVICE and **redacts before truncating**, so a pasted code cannot
+  survive into the queue and turn the report into the breach it describes. `getImpersonationQueue` is
+  `incident.read`, sorts loss-first **on the server**, and records GRANTED *and* DENIED reads.
+- **UI (written, NOT compiled, NOT device-tested).** `SupportImpersonationSheet` shows the sentence before the
+  input, keeps a three-state verdict, and always offers the report — even when the number was ambiguous,
+  because the ambiguity is about the number, not about whether the caller was suspicious. `ImpersonationDeskSheet`
+  for operators. The drawer entry sits **above** the bug report: the person looking for it is mid-fraud, and
+  burying it under "Report a bug" is the delay the attacker is counting on.
+- **Honest limits, stated on screen.** Nothing claims a payment can be reversed; the platform cannot reverse a
+  transfer made outside it, and saying otherwise would keep somebody from calling their network provider,
+  which is the only party that sometimes can.
+
+Verified: `tsc` clean, **2032/2032** backend tests, **124/125** guards (the failure is the JDK-only lint
+report). Not verified: the Kotlin has never been compiled here. Still open: `codeMayBeUsedFor` (the
+per-purpose OTP binding that is the other half of this scenario) is a tested pure decision that **no OTP path
+consults yet**, and there are no Firestore rules for the new collection.
+
 ## 2026-11-24 — Scenario 3: worker incapacitation, wired end to end
 
 The pure module had 25 passing tests and **nothing could file a report**. A resident whose worker collapsed

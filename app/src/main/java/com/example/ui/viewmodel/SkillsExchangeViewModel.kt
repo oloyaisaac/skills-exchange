@@ -1839,6 +1839,36 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    // --- Scenario 8: the impersonation desk ------------------------------------------------------------
+    private val _impersonationQueue = MutableStateFlow<List<Map<String, Any>>>(emptyList())
+    val impersonationQueue: StateFlow<List<Map<String, Any>>> = _impersonationQueue.asStateFlow()
+
+    private val _impersonationQueueLoading = MutableStateFlow(false)
+    val impersonationQueueLoading: StateFlow<Boolean> = _impersonationQueueLoading.asStateFlow()
+
+    private val _impersonationQueueError = MutableStateFlow<String?>(null)
+    val impersonationQueueError: StateFlow<String?> = _impersonationQueueError.asStateFlow()
+
+    /**
+     * Load impersonation reports for an operator.
+     *
+     * The ordering is the SERVER's (FRAUD_LOSS first, oldest-first within a severity) and is not re-sorted
+     * here: a report where money has already moved is a loss with a clock on it, and duplicating that rule on
+     * the client is how the two copies eventually disagree.
+     */
+    fun loadImpersonationQueue(status: String = "OPEN") {
+        viewModelScope.launch {
+            _impersonationQueueLoading.value = true
+            _impersonationQueueError.value = null
+            firebaseService.getImpersonationQueue(status)
+                .onSuccess { rows -> _impersonationQueue.value = rows }
+                .onFailure { error ->
+                    _impersonationQueueError.value = error.message ?: "Could not load the queue."
+                }
+            _impersonationQueueLoading.value = false
+        }
+    }
+
     /**
      * ADMIN DESK: acknowledge the incident as reviewed.
      * Server callable enforces the admin claim; this boundary is the client-side

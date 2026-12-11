@@ -59,7 +59,7 @@ reader would have taken the word to mean administrators are held to their roles.
 kept because the mistakes are the useful part — each one was a plausible choice that would have been
 wrong. What is true on 2026-11-24, measured:
 
-- `requireCapability` exists and works, and it is now enforced at **37** call sites, for **17** of the
+- `requireCapability` exists and works, and it is now enforced at **38** call sites, for **17** of the
   27 declared capabilities (`announcement.publish`, `audit.read`, `audit.reconcile`, `bug.triage`,
   `dispute.decide`, `dispute.read`, `incident.investigate`, `incident.read`, `payment.refund`,
   `platform.maintenance`, `privacy.request.read`, `recovery.review`, `review.moderate`, `role.assign`,

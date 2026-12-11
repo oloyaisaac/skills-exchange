@@ -72,6 +72,9 @@ const PINNED_GATES = {
   // a live SOS -- an officer trusted with one emergency is trusted with the other, and giving this queue a
   // separate capability would mean the person who answers the SOS cannot see the collapse reported after it.
   getIncapacityQueue: ["incident.read"],
+  // Scenario 8: the fraud queue. Same capability as the other emergency desks; a report where money has
+  // already moved is the most urgent row in any of them.
+  getImpersonationQueue: ["incident.read"],
   getIncapacityReport: ["incident.read"],
   // T7: account recovery review. Gated on `recovery.review` -- held by support, who collect the
   // evidence -- while `recovery.decide` goes to safety, so the second approver is a different person.
