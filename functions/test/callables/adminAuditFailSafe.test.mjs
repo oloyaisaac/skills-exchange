@@ -489,8 +489,20 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     // dispute is already ESCALATED), an upheld appeal (STANDS -- the original decision was always live), and
     // an overturned one (STANDS -- the prior resolution is withdrawn and cannot be un-withdrawn). None sits
     // inside a try; all three were walked with `enclosingTry` and returned null.
-    15,
-    `expected 15 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+    //
+    // 17 since Requirement 50 added `decideDataAccessRequest`, which has TWO: VERIFY and REFUSE. Both sit
+    // directly in the callable body with no surrounding try, so a failure to attribute propagates, and the
+    // status write in the SAME branch is a separate awaited call -- meaning a throw from the audit leaves
+    // the request's status already moved. That ordering is deliberate and matches `dataCorrection`: the
+    // status write is the thing being attributed, so the record of who did it must be attempted after it
+    // and its failure must not be swallowed. Re-walked with `enclosingTry`; both returned null.
+    // 18 since Requirement 48 added `decideSafetyAppeal`, which records the operator's decision on an appeal
+    // against a safety restriction. It sits directly in the callable body with no surrounding try, so a failure
+    // to attribute propagates -- and it is deliberately the LAST write, after the appeal and the enforcement
+    // record have both moved, so the trail cannot claim a decision that a later failure would leave unapplied.
+    // Re-walked with `enclosingTry`; returned null.
+    18,
+    `expected 18 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 

@@ -1,3 +1,41 @@
+## 2026-12-11 — Task 43 / Task 44: the bug report gets a door, the drawer gets structure
+
+Three defects, each one a thing that was **built and unreachable** — the class the audit calls worst,
+because a feature nobody can reach still scores as done on any dashboard.
+
+- **REM-146:** `bugReporting.ts`, the `submitBugReport` callable and the operator triage queue were
+  complete and correct since REM-116, and **no screen called any of it**. `grep -n bugReport
+  app/src/main/java` returned three matches: the callable contract, and two lines of the service wrapper
+  around it. So a person with a broken app still had no path, wrote a one-star review instead (exactly
+  what REM-116 exists to prevent), and the triage queue — correct, tested, escalated at 48 hours — was
+  permanently empty. Now `BugReportSheet.kt` behind a drawer entry under **Help & Support**, wired through
+  `SkillsExchangeViewModel.submitBugReport` to the existing service call. The sheet shows the **server's**
+  reference and treats a null as failure: a 200 with no reference means nothing was stored, and telling
+  someone "reported" when it was not is the single most damaging thing the screen could do.
+- **REM-147:** the drawer was one flat list — an operator console sat between *Job history* and *Data
+  backup* — and **Suggest an Improvement did not exist in any form**. A person with an idea had to file it
+  as a bug. It is now a separate door: a separate collection, its own status vocabulary, and — the part
+  that matters — **no 48-hour triage SLA**. Routing an idea into the defect queue would have made every
+  suggestion look like a missed fix deadline from the second day, and the SLA number operators are judged
+  on would drift upward for reasons nobody could act on. `buildSuggestion` **reuses** `redact()`,
+  `sanitiseDiagnostics()` and `makeReference()` rather than copying them; a test proves it by failing when
+  the redaction call is removed.
+- **Task 44 grouping:** Help & Support (bug, suggestion) and Operator Tools (admin queue, SOS desk,
+  arbitration, safety desk) are now labelled sections. **No entry was removed**, and the operator group
+  moved below the person's own records rather than between them.
+
+**Guards that fired on this work, all correctly:** `check_contracts_are_called` refused `submitSuggestion`
+as registered-but-uncalled — the exact defect class this round fixes, on the new code; `check_firestore_indexes`
+refused the new query until `improvement_suggestions(reporterUid, createdAt)` was declared;
+`check_ui_copy` refused the drawer strings until they were translated into `values-sw`; and it refused my
+**character counters**, which is the guard being right for a reason I did not expect — it cannot tell a
+digit from a sentence, and a guard that guessed would eventually guess wrong.
+
+**Measured:** functions **1722/1722** (was 1715; +7 for suggestions), guards **121/122** with the
+unchanged `check_lint_report` environment failure, `prd.json` **329 stories** agreeing row for row with
+TASKS.md. Kotlin is **static-only** verified: there is no JDK or SDK in this environment, so the UI is
+reviewed, not compiled, and this line says so rather than letting "implemented" imply "installed".
+
 ## REM-109 … REM-121 — master audit rounds 1–2
 
 Thirteen defects, eleven of them found by reading code that the test suite already reported green.

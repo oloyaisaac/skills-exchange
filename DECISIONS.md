@@ -2343,3 +2343,74 @@ with authority says which model is live, a job still cannot record which policy 
 
 **Consequence.** The duplication is closed; the story is not. Charging a fee under an unapproved
 policy remains **NOT READY FOR PRODUCTION**.
+
+## D-2026-12-11-a: a suggestion is not a bug, and it does not inherit the bug queue's SLA
+
+**Decision.** Suggested improvements get their own collection (`improvement_suggestions`), their own
+status vocabulary (SUBMITTED / UNDER_REVIEW / PLANNED / DECLINED / DELIVERED) and their own callable.
+They do **not** become an eleventh entry in `BUG_CATEGORIES`.
+
+**Why the cheap option is wrong.** It was tempting: one more chip and the sheet, the callable and the
+triage queue are all reused for free. But `isTriageOverdue` escalates a `SUBMITTED` item after 48 hours,
+and that is correct for a defect — something is broken and someone is waiting. A suggestion has no defect
+and nothing is broken, so on day three every idea becomes an SLA breach for an operator who has nothing to
+fix. The number that measures "we fix defects fast enough" would then drift upward permanently, for reasons
+no one could act on, and the fix would be to raise the SLA — which is how a meaningful metric dies.
+
+**What is reused rather than copied.** Redaction (`redact`), the diagnostics allowlist
+(`sanitiseDiagnostics`) and the reference generator (`makeReference`) — because a suggestion can contain a
+pasted token exactly as easily as a bug report, and a person dictating a reference over a bad line needs
+the same unambiguous alphabet. A test removes the redaction call and asserts the failure, so the reuse is
+enforced rather than assumed.
+
+**What is deliberately not promised.** The status the suggester can receive includes "Not planned right
+now". Collecting ideas and never saying what happened to them teaches people to stop sending them; the
+honest alternative is a small vocabulary that includes a no.
+
+**Consequence.** Two collections, two callables, two sets of statuses to keep consistent. Accepted: the
+alternative is a metric that lies and a queue nobody can clear.
+
+## D-2026-12-11-b: an in-app bug report is filed only when the server returns a reference
+
+**Decision.** `BugReportSheet` shows success **only** when the callable returns a reference string. An
+empty or missing reference is rendered as a failure with a retry, never as a filed report.
+
+**Why.** The reference is not decoration: it is the only thing that lets the person follow up, and it is
+minted server-side at the moment the document is written (`bug_reports/{reference}`). A 200 with no
+reference therefore cannot mean "stored" — at best it means something changed in the contract. A UI that
+rounded that to success would tell a person their defect was recorded and then lose it, which is worse than
+an honest failure because they stop trying. The same rule is applied to `submitSuggestion`.
+
+**Consequence.** A backend regression that drops the reference surfaces as visible failure rather than
+silent loss. That is the intended trade: a wrong error is recoverable, a false confirmation is not.
+
+## D-2026-12-11-c: Task 44 groups the drawer; it does not delete entries
+
+**Decision.** The hamburger gained labelled sections — Help & Support, Operator Tools — and **every
+existing entry survived**. The four operator surfaces moved from between the resident's own records to a
+group below them.
+
+**Why the constraint matters.** "Tidy the menu" is the easiest place in an app to quietly remove a control
+someone depends on, and the brief says to preserve useful entries. Reordering is reversible and visible;
+removal is neither. The operator group also moved *below* the person's own records because a resident
+looking for their job history should not have to read past an admin console to find it.
+
+**Consequence.** The drawer is longer than a designer would like. That is a real cost and it is recorded
+rather than optimised away by cutting a control.
+
+## D-2026-12-11-d: the remaining 22 remediations are registered, not implemented
+
+**Decision.** The master audit minted REM-124 … REM-147. Twenty-two are `NOT_STARTED` and this round
+implemented the two that were self-contained: REM-146 (the bug screen) and REM-147 (the drawer and the
+suggestion path). The rest stay open, each with a note naming the file and the observation that proves the
+gap.
+
+**Why this is stated as a decision rather than left implicit.** The brief forbids a written document
+standing in for completed work. Registering a story is not doing it. The audit document initially claimed
+these were "registered in prd.json" when they were not, and that claim is recorded in §15 as an error
+rather than edited away, because the same re-derive-don't-trust-the-prose method is what catches everything
+else in the report.
+
+**Consequence.** `prd.json` is 329 stories; `TASKS.md` agrees row for row (`check_story_status`) and
+`docs/traceability.md`'s area table carries the matching REM count, 122 → 146 (`check_story_coverage`).
+Nothing in this round is claimed as production-ready.

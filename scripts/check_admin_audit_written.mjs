@@ -46,6 +46,10 @@ function allSourceText() {
 
 /** Admin-gated callables that CHANGE something, and so must leave an audit record. */
 const MUST_AUDIT = [
+  // Requirement 48: deciding an appeal overturns (or upholds) a restriction on a person's account, and an
+  // OVERTURNED outcome lifts a suspension. That is a decision about somebody's livelihood, so it must leave
+  // an audit attribution like every other one.
+  "decideSafetyAppeal",
   "reviewWorkerApplication",
   "setWorkerActivationStatus",
   "resolveDispute",
@@ -189,6 +193,12 @@ const MUST_AUDIT_READ = [
   // reading someone's invoice outside a dispute is exactly the "who looked at whose money" question the
   // ledger answers, so the read is recorded.
   "getJobInvoiceView",
+  // Requirement 50: verifying an access request releases a copy of EVERYTHING the platform holds about a
+  // person, and refusing one denies a statutory right. Both are decisions about somebody else's account
+  // with a consequence they cannot see from inside the app, so both are attributed. It is in this list
+  // rather than MUST_AUDIT_READ because it also WRITES the request's status -- a read classification here
+  // would have described only half of what the callable does.
+  "decideDataAccessRequest",
 ];
 
 /** Admin-gated callables that only READ, and disclose nothing private. Listed so the set is closed. */
@@ -612,7 +622,7 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // adding `checkAdminCaller`: dropping that one line took the total from 22 to 19 and the guard still
 // printed OK. A pinned number forces a re-read whenever the detected set changes, in either direction.
 // REM-121: 28 after `appealDispute` (raise is party-authenticated, decide gates on `dispute.decide`).
-const EXPECTED_GATED_TOTAL = 28;
+const EXPECTED_GATED_TOTAL = 30;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +

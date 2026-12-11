@@ -113,6 +113,31 @@ object CallableContracts {
                 "evidenceRefs" to CallableValueType.LIST
             )
         ),
+        // Requirement 48: the appeal a frozen account can now make, and the decision on it.
+        //
+        // Both were unreachable before this: `enforcement.ts` modelled appeals from the start, and
+        // `reportIncident` writes `appealable: true`, but no screen and no callable ever opened a route. The
+        // statement is optional because a person may want to appeal the moment they are frozen; the
+        // rationale is required and long, because an outcome with no reason is not reviewable by the person
+        // it is about.
+        CallableContract(
+            name = "appealSafetyDecision",
+            required = mapOf(
+                "enforcementRef" to CallableValueType.STRING
+            ),
+            optional = mapOf(
+                "statement" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            name = "decideSafetyAppeal",
+            required = mapOf(
+                "appealRef" to CallableValueType.STRING,
+                "outcome" to CallableValueType.STRING,
+                "rationale" to CallableValueType.STRING
+            ),
+            optional = mapOf()
+        ),
         // AUDIT-A-SOS / REM-038: the two admin desk actions are SERVER decisions. They write the
         // append-only `admin_audit` line and the incident's lifecycle state, and the caller's admin
         // claim is checked there. The desk used to reach neither: it wrote its own Room row and told
@@ -155,6 +180,20 @@ object CallableContracts {
                 "description" to CallableValueType.STRING
             ),
             optional = mapOf("diagnostics" to CallableValueType.MAP)
+        ),
+        // T44: suggested improvements. A separate callable from `submitBugReport` because it is a separate
+        // collection with its own lifecycle -- a suggestion has no triage SLA and nothing was ever working,
+        // so filing it as a defect would make every idea look like a missed fix deadline.
+        CallableContract(
+            name = "submitSuggestion",
+            required = mapOf(
+                "title" to CallableValueType.STRING,
+                "description" to CallableValueType.STRING
+            ),
+            optional = mapOf(
+                "area" to CallableValueType.STRING,
+                "diagnostics" to CallableValueType.MAP
+            )
         ),
         // T7: account recovery. The only callable reachable while SIGNED OUT, because a locked-out person
         // by definition cannot sign in.
@@ -306,7 +345,48 @@ object CallableContracts {
             name = "getSosDispatchStatus",
             required = mapOf("incidentId" to CallableValueType.STRING)
         ),
-        CallableContract(name = "exportMyData"),
+        // Requirement 50: the export answers a VERIFIED access request, so the request id is required.
+        // Before this it took no argument at all, which is the shape of a button rather than a control.
+        CallableContract(
+            name = "exportMyData",
+            required = mapOf("requestId" to CallableValueType.STRING)
+        ),
+        // Requirement 38: referral foundation. No reward amounts are configured, and nothing here pays.
+        CallableContract(name = "getMyReferralCode"),
+        CallableContract(
+            name = "acceptReferral",
+            required = mapOf("code" to CallableValueType.STRING)
+        ),
+        CallableContract(name = "getMyReferrals"),
+        // Requirement 37: saved workers. The worker is never told, so there is no counterpart callable.
+        CallableContract(
+            name = "toggleSavedWorker",
+            required = mapOf("providerId" to CallableValueType.STRING),
+            optional = mapOf("save" to CallableValueType.BOOLEAN)
+        ),
+        CallableContract(name = "getSavedWorkers"),
+        // Requirement 50: ask for a copy, then read or cancel your own request.
+        CallableContract(
+            name = "requestDataAccess",
+            required = mapOf("reason" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "getMyDataAccessRequest",
+            required = mapOf("requestId" to CallableValueType.STRING),
+            optional = mapOf("action" to CallableValueType.STRING)
+        ),
+        // Operator side. `privacy.request.read` finally gates a callable.
+        CallableContract(
+            name = "decideDataAccessRequest",
+            required = mapOf(
+                "requestId" to CallableValueType.STRING,
+                "action" to CallableValueType.STRING
+            ),
+            optional = mapOf(
+                "method" to CallableValueType.STRING,
+                "reason" to CallableValueType.STRING
+            )
+        ),
         // R09-P2-02: the third-party guarantor grant. `confirmed` must be true — the server refuses
         // anything else — and the count is validated against the policy maximum server-side.
         CallableContract(

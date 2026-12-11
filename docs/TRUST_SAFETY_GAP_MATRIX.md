@@ -59,10 +59,11 @@ reader would have taken the word to mean administrators are held to their roles.
 kept because the mistakes are the useful part — each one was a plausible choice that would have been
 wrong. What is true on 2026-11-24, measured:
 
-- `requireCapability` exists and works, and it is now enforced at **25** call sites, for **14** of the
+- `requireCapability` exists and works, and it is now enforced at **27** call sites, for **15** of the
   25 declared capabilities (`audit.read`, `audit.reconcile`, `bug.triage`, `dispute.decide`,
-  `dispute.read`, `incident.investigate`, `incident.read`, `payment.refund`, `recovery.review`,
-  `review.moderate`, `role.assign`, `user.read`, `user.suspend`, `verification.review`). **0** admin callables still authorise on the flat
+  `dispute.read`, `incident.investigate`, `incident.read`, `payment.refund`, `privacy.request.read`,
+  `recovery.review`, `review.moderate`, `role.assign`, `user.read`, `user.suspend`,
+  `verification.review`). **0** admin callables still authorise on the flat
   `admin: true` claim: every administrative callable now names the capability it needs.
 - Three further callables — `getRefundStatus`, `readRefundStatus`, `getSosDispatchStatus` — took the
   admin claim as **one of several admitted parties**: the requester, the job owner or the reporter can

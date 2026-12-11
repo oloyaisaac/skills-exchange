@@ -2354,50 +2354,231 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    // ============ Requirement 48: appealing a safety decision ============
+
     /**
-     * R09-P2-03: the data-subject access export.
+     * The appeal screen's state.
      *
-     * The request has to be startable from inside the app — the policy promises "full export in
-     * standard JSON ... through the in-app settings", and until now nothing called the callable that
-     * builds it. The JSON is produced on the server; this only carries it to the share sheet so the
-     * account holder can save it.
+     * Kept here rather than in the composable because the outcome is a SERVER fact: whether the appeal was
+     * sent is not something the screen can decide, and a person relying on it to lift a freeze must not be
+     * shown a confirmation the server never gave.
      */
-    val dataExportState = MutableStateFlow(DataExportState.IDLE)
-    val dataExportMessage = MutableStateFlow<String?>(null)
-    val dataExportJson = MutableStateFlow<String?>(null)
+    data class SafetyAppealState(
+        val enforcementRef: String = "",
+        val statement: String = "",
+        val isSending: Boolean = false,
+        val filedMessage: String? = null,
+        val errorMessage: String? = null
+    )
 
-    fun resetDataExportState() {
-        if (dataExportState.value == DataExportState.WORKING) return
-        dataExportState.value = DataExportState.IDLE
-        dataExportMessage.value = null
-        dataExportJson.value = null
+    private val _safetyAppeal = MutableStateFlow(SafetyAppealState())
+    val safetyAppeal: StateFlow<SafetyAppealState> = _safetyAppeal.asStateFlow()
+
+    /**
+     * Whether the appeal sheet is showing.
+     *
+     * A separate flag rather than "the reference is non-empty": the sheet must OPEN with an empty field, which
+     * is the thing the person has to fill in. Deriving visibility from content meant the screen was invisible
+     * until the first character was typed -- into a field nobody could see.
+     */
+    private val _isSafetyAppealOpen = MutableStateFlow(false)
+    val isSafetyAppealOpen: StateFlow<Boolean> = _isSafetyAppealOpen.asStateFlow()
+
+    fun openSafetyAppeal(enforcementRef: String = "") {
+        _safetyAppeal.value = SafetyAppealState(enforcementRef = enforcementRef)
+        _isSafetyAppealOpen.value = true
     }
 
-    /** R09: the share sheet has taken the file, so the payload is dropped (never kept in UI state). */
-    fun consumeDataExportJson() {
-        dataExportJson.value = null
+    /** Typing a reference must not re-open or reset the sheet -- it only updates the field. */
+    fun setSafetyAppealReference(text: String) {
+        _safetyAppeal.value = _safetyAppeal.value.copy(enforcementRef = text, errorMessage = null)
     }
 
-    fun exportMyData() {
-        if (dataExportState.value == DataExportState.WORKING) return
-        if (currentAuthenticatedUid() == null) {
-            dataExportState.value = DataExportState.FAILED
-            dataExportMessage.value = "Sign in first — an export can only be built for an account."
+    fun setSafetyAppealStatement(text: String) {
+        _safetyAppeal.value = _safetyAppeal.value.copy(statement = text, errorMessage = null)
+    }
+
+    fun closeSafetyAppeal() {
+        _safetyAppeal.value = SafetyAppealState()
+        _isSafetyAppealOpen.value = false
+    }
+
+    /**
+     * Send the appeal.
+     *
+     * The reference is required and is never invented: an appeal against a decision the person cannot name is
+     * an appeal nobody can decide. `isSending` is cleared in a `finally` so a failed call cannot leave the
+     * button disabled forever.
+     */
+    fun submitSafetyAppeal() {
+        val state = _safetyAppeal.value
+        if (state.isSending) return
+        if (state.enforcementRef.isBlank()) {
+            _safetyAppeal.value = state.copy(
+                errorMessage = "Enter the reference from the message about your restriction."
+            )
             return
         }
-        dataExportState.value = DataExportState.WORKING
-        dataExportMessage.value = null
+        _safetyAppeal.value = state.copy(isSending = true, errorMessage = null)
         viewModelScope.launch {
-            val json = firebaseService.exportMyData()
-            if (json.isNullOrBlank()) {
-                dataExportState.value = DataExportState.FAILED
-                dataExportMessage.value =
-                    "We could not build your export just now. Nothing was sent; please try again."
+            try {
+                when (val outcome = firebaseService.appealSafetyDecision(
+                    enforcementRef = state.enforcementRef.trim(),
+                    statement = state.statement
+                )) {
+                    is FirebaseService.AppealOutcome.Filed ->
+                        _safetyAppeal.value = _safetyAppeal.value.copy(
+                            isSending = false, filedMessage = outcome.message
+                        )
+                    is FirebaseService.AppealOutcome.Rejected ->
+                        _safetyAppeal.value = _safetyAppeal.value.copy(
+                            isSending = false, errorMessage = outcome.reason
+                        )
+                }
+            } finally {
+                _safetyAppeal.value = _safetyAppeal.value.copy(isSending = false)
+            }
+        }
+    }
+
+    // ============ Requirement 41: structured discovery filters ============
+
+    /** The filter the resident has set. Empty by default, so nothing is hidden without their asking. */
+    val discoveryFilter = MutableStateFlow(com.example.data.WorkerFilter.Criteria())
+
+    fun setDiscoveryFilter(criteria: com.example.data.WorkerFilter.Criteria) {
+        discoveryFilter.value = criteria
+    }
+
+    fun clearDiscoveryFilter() {
+        discoveryFilter.value = com.example.data.WorkerFilter.Criteria()
+    }
+
+    // The empty explanation is computed in the discovery screen directly from the same provider list the
+    // filter runs over. Routing it through the view model would let the two halves read different lists.
+
+    // ============ Requirement 38: invite codes (foundation, no rewards payable) ============
+
+    val referralCode = MutableStateFlow<String?>(null)
+    val referralSummary = MutableStateFlow<Map<String, Any?>>(emptyMap())
+    val referralMessage = MutableStateFlow<String?>(null)
+    val referralLoading = MutableStateFlow(false)
+
+    fun loadReferrals() {
+        if (currentAuthenticatedUid() == null) {
+            referralCode.value = null
+            referralMessage.value = "Sign in to see your invite code."
+            return
+        }
+        referralLoading.value = true
+        referralMessage.value = null
+        viewModelScope.launch {
+            referralCode.value = firebaseService.getMyReferralCode()
+            referralSummary.value = firebaseService.getMyReferrals()
+            referralLoading.value = false
+        }
+    }
+
+    /**
+     * Accept an invitation. On success the summary is reloaded rather than incremented locally: the count
+     * is a server fact, and a local increment could show a referral that the attribution rules refused.
+     */
+    fun acceptReferral(code: String) {
+        if (code.isBlank()) {
+            referralMessage.value = "Enter the code from the person who invited you."
+            return
+        }
+        viewModelScope.launch {
+            referralLoading.value = true
+            val (ok, message) = firebaseService.acceptReferral(code.trim().uppercase())
+            referralMessage.value = message
+            if (ok) referralSummary.value = firebaseService.getMyReferrals()
+            referralLoading.value = false
+        }
+    }
+
+    // ============ Requirement 37: saved workers ============
+
+    /** The resident's saved workers, or empty. Empty is a real state the screen explains, not an error. */
+    val savedWorkers = MutableStateFlow<List<Map<String, Any?>>>(emptyList())
+    val savedWorkersLoading = MutableStateFlow(false)
+    val savedWorkersMessage = MutableStateFlow<String?>(null)
+
+    fun loadSavedWorkers() {
+        if (currentAuthenticatedUid() == null) {
+            savedWorkers.value = emptyList()
+            savedWorkersMessage.value = "Sign in to see the workers you have saved."
+            return
+        }
+        savedWorkersLoading.value = true
+        savedWorkersMessage.value = null
+        viewModelScope.launch {
+            val rows = firebaseService.getSavedWorkers()
+            savedWorkers.value = rows
+            savedWorkersLoading.value = false
+        }
+    }
+
+    /**
+     * Save or unsave, then REFRESH from the server rather than flipping the local row.
+     *
+     * A local flip would show a saved state the server refused (a suspended worker cannot be saved), which
+     * is the same class of defect as an export that reports success without a reference.
+     */
+    fun toggleSavedWorker(providerId: String, save: Boolean) {
+        viewModelScope.launch {
+            val (ok, message) = firebaseService.toggleSavedWorker(providerId, save)
+            savedWorkersMessage.value = message
+            if (ok) loadSavedWorkers()
+        }
+    }
+
+    /**
+     * Requirement 50: asking for a copy of your own information, which is what replaced the button.
+     *
+     * The old flow called `exportMyData` and handed the JSON straight to a share sheet. That is gone, and
+     * so is the callable's willingness to answer it: the server now refuses unless the caller holds a
+     * VERIFIED access request. The phone no longer mints copies — it asks, an officer confirms it is
+     * really you, and the copy is produced against that request.
+     *
+     * The state here is deliberately smaller than the old export state. There is no "ready" and no
+     * payload, because a request produces a REQUEST, not a file: the copy arrives through support once
+     * identity has been confirmed. A state machine with a DONE that downloads something would put the
+     * button back.
+     */
+    val dataAccessState = MutableStateFlow(DataAccessRequestState.IDLE)
+    val dataAccessMessage = MutableStateFlow<String?>(null)
+    val dataAccessRequestId = MutableStateFlow<String?>(null)
+
+    fun resetDataAccessState() {
+        if (dataAccessState.value == DataAccessRequestState.WORKING) return
+        dataAccessState.value = DataAccessRequestState.IDLE
+        dataAccessMessage.value = null
+        dataAccessRequestId.value = null
+    }
+
+    /**
+     * Ask for a copy. Free text is not required: the reason is a choice, so the platform records WHY
+     * without asking a person to compose a sentence about their own data.
+     */
+    fun requestDataAccess(reason: String = "COPY_OF_MY_DATA") {
+        if (dataAccessState.value == DataAccessRequestState.WORKING) return
+        if (currentAuthenticatedUid() == null) {
+            dataAccessState.value = DataAccessRequestState.FAILED
+            dataAccessMessage.value = "Sign in first — we can only send information to the account holder."
+            return
+        }
+        dataAccessState.value = DataAccessRequestState.WORKING
+        dataAccessMessage.value = null
+        viewModelScope.launch {
+            val outcome = firebaseService.requestDataAccess(reason)
+            dataAccessRequestId.value = outcome.first
+            if (outcome.first == null) {
+                dataAccessState.value = DataAccessRequestState.FAILED
+                dataAccessMessage.value = outcome.second
             } else {
-                dataExportJson.value = json
-                dataExportState.value = DataExportState.DONE
-                dataExportMessage.value =
-                    "Your export is ready. Save it somewhere private — it contains your personal data."
+                dataAccessState.value = DataAccessRequestState.RECORDED
+                dataAccessMessage.value = outcome.second
             }
         }
     }
@@ -2630,9 +2811,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         // R09: consent and export state belong to the account that produced them.
         privacyConsentState.value = PrivacyConsentState.IDLE
         privacyConsentMessage.value = null
-        dataExportState.value = DataExportState.IDLE
-        dataExportMessage.value = null
-        dataExportJson.value = null
+        dataAccessState.value = DataAccessRequestState.IDLE
+        dataAccessMessage.value = null
+        dataAccessRequestId.value = null
     }
 
     // --- REG-003: WORKER BACKUP CONTACT ---
@@ -3915,6 +4096,56 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /**
+     * T43: file a bug report and hand back the reference number.
+     *
+     * WHY THIS IS A SUSPEND FUNCTION RETURNING A PAIR rather than a UiState flow like the safety-incident
+     * reporter above.
+     *
+     * The bug sheet needs the reference number *in the same interaction* that submitted it -- it renders
+     * the reference as the sheet's final content, and the person may copy it before dismissing. A state
+     * flow would make the sheet observe a value that could be reset by navigating away, and the one thing
+     * that must not be lost is the reference. Returning it directly also lets the sheet decide what to
+     * show on failure without a second screen of state.
+     *
+     * `FirebaseService.submitBugReport` already refuses to report success when the server returns no
+     * reference -- a 200 without one means nothing was stored -- so the `null` half of this pair is
+     * genuinely "not filed", never "filed but we forgot the number".
+     *
+     * Sign-in is checked here rather than in the sheet so there is exactly one place that decides what
+     * "cannot report" means.
+     */
+    suspend fun submitBugReport(
+        category: String,
+        title: String,
+        description: String,
+        screen: String
+    ): Pair<String?, String> {
+        if (currentAuthenticatedUid() == null) {
+            return null to "Sign in first so we can reach you about the report."
+        }
+        return firebaseService.submitBugReport(category, title, description, screen)
+    }
+
+    /**
+     * T44: send a suggested improvement, returning its reference.
+     *
+     * Same shape as [submitBugReport] and for the same reason -- the sheet renders the reference as its
+     * final content, so it must be held by the interaction rather than by an observable state that a
+     * navigation could reset.
+     */
+    suspend fun submitSuggestion(
+        title: String,
+        description: String,
+        area: String,
+        screen: String
+    ): Pair<String?, String> {
+        if (currentAuthenticatedUid() == null) {
+            return null to "Sign in first so we can credit the idea to you."
+        }
+        return firebaseService.submitSuggestion(title, description, area, screen)
+    }
+
+    /**
      * INCIDENT-01: clear the last safety-report outcome.
      *
      * Separate from opening the sheet: the outcome is shown *on* the sheet, so dismissing it closes the
@@ -4402,8 +4633,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
  */
 enum class PrivacyConsentState { IDLE, RECORDING, RECORDED, FAILED }
 
-/** R09-P2-03: the subject-access export's state. */
-enum class DataExportState { IDLE, WORKING, DONE, FAILED }
+/**
+ * Requirement 50: the state of a personal-data ACCESS REQUEST.
+ *
+ * There is no `READY` and no payload on purpose. The old enum had a `DONE` that meant "a file exists in
+ * this app's cache, ready to share", and that state is exactly the general-purpose export the brief
+ * removes. `RECORDED` means the request exists and has a deadline -- nothing has been handed over yet,
+ * because an officer has to confirm who is asking first.
+ */
+enum class DataAccessRequestState { IDLE, WORKING, RECORDED, FAILED }
 
 /** R10-P2-03: how long the app keeps asking the server for a dispatch outcome (5 × 3s). */
 private const val SOS_DISPATCH_POLLS = 5

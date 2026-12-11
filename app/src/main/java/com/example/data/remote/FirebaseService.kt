@@ -605,6 +605,52 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * T44: send a suggested improvement, returning the reference the person can quote.
+     *
+     * Same contract shape as [submitBugReport] and for the same reason: a null reference means NOTHING WAS
+     * STORED. A 200 without one must never be shown as success -- the person would stop trying, and the
+     * idea would be lost with a confirmation on screen saying otherwise.
+     */
+    suspend fun submitSuggestion(
+        title: String,
+        description: String,
+        area: String,
+        screen: String
+    ): Pair<String?, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val diagnostics = mapOf(
+            "appVersion" to BuildConfig.VERSION_NAME,
+            "appBuild" to BuildConfig.VERSION_CODE.toString(),
+            "androidVersion" to android.os.Build.VERSION.RELEASE.orEmpty(),
+            "deviceModel" to android.os.Build.MODEL.orEmpty(),
+            "screen" to screen,
+            "locale" to java.util.Locale.getDefault().toString()
+        )
+        val result = functions
+            .getHttpsCallable("submitSuggestion")
+            .call(
+                CallableContracts.payload(
+                    "submitSuggestion",
+                    "title" to title,
+                    "description" to description,
+                    "area" to area,
+                    "diagnostics" to diagnostics
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val reference = data["reference"] as? String
+        if (reference != null) {
+            Pair(reference, "Thanks. Your reference is $reference.")
+        } else {
+            Pair(null, "The idea could not be recorded. Please try again.")
+        }
+    } catch (e: Exception) {
+        Pair(null, CrashSafeReporting.message(e) ?: "The idea could not be recorded.")
+    }
+
+    /**
      * T7: request account recovery. Works while SIGNED OUT -- that is the entire point.
      *
      * Returns a single message regardless of whether an account exists at that number. The client must not
@@ -1300,6 +1346,103 @@ class FirebaseService(private val context: Context? = null) {
             IncidentSubmissionOutcome.Rejected(
                 "We could not reach the server, so the report was not filed. If you are in danger, call the police."
             )
+        }
+    }
+
+    /** The outcome of appealing a safety decision, in the three shapes the screen renders. */
+    sealed class AppealOutcome {
+        data class Filed(val appealRef: String, val message: String) : AppealOutcome()
+        data class Rejected(val reason: String) : AppealOutcome()
+    }
+
+    /**
+     * Requirement 48: appeal a safety freeze.
+     *
+     * This exists because `reportIncident` freezes an account (with `appealable: true`) and nothing could
+     * appeal it: `enforcement.ts` had `submitAppeal` and `decideAppeal` and neither was ever reachable, so a
+     * worker suspended by a report had no route at all. A decision a person cannot answer is not one the
+     * platform is entitled to make.
+     *
+     * `enforcementRef` is what the person was shown when they were told about the restriction. The server
+     * decides whether they are the subject; this never guesses.
+     */
+    suspend fun appealSafetyDecision(
+        enforcementRef: String,
+        statement: String? = null
+    ): AppealOutcome {
+        val callable = "appealSafetyDecision"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "enforcementRef" to enforcementRef,
+                        "statement" to statement?.takeIf { it.isNotBlank() }
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            AppealOutcome.Filed(
+                appealRef = data?.get("appealRef") as? String ?: "",
+                message = data?.get("message") as? String
+                    ?: "Your appeal is recorded. Someone who was not involved will review it."
+            )
+        } catch (e: FirebaseFunctionsException) {
+            AppealOutcome.Rejected(
+                e.message?.takeIf { it.isNotBlank() }
+                    ?: "We could not send that appeal. Check the reference and try again."
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            // Never claim an appeal was sent when it was not: the person is relying on this to lift a freeze,
+            // and a false confirmation would make them wait for a review that is not happening.
+            AppealOutcome.Rejected(
+                "We could not reach the server, so your appeal was NOT sent. Try again when you have a connection."
+            )
+        }
+    }
+
+    /**
+     * Requirement 48: decide a safety appeal. Always arrives through the admin desk, and the server refuses
+     * the administrator who issued the original decision.
+     */
+    suspend fun decideSafetyAppeal(
+        appealRef: String,
+        outcome: String,
+        rationale: String
+    ): Result<String> {
+        val callable = "decideSafetyAppeal"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "appealRef" to appealRef,
+                        "outcome" to outcome,
+                        "rationale" to rationale
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            val lifted = data?.get("restrictionLifted") as? Boolean ?: false
+            Result.success(
+                if (lifted) {
+                    "Recorded. The restriction is lifted and the person can be told."
+                } else {
+                    "Recorded. The restriction stays in place and the person can be told why."
+                }
+            )
+        } catch (e: FirebaseFunctionsException) {
+            Result.failure(IllegalStateException(e.message ?: "The decision was not recorded."))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server. Nothing was changed."))
         }
     }
 
@@ -2689,12 +2832,12 @@ class FirebaseService(private val context: Context? = null) {
      * The JSON is produced entirely on the server (third-party NINs masked, storage paths dropped), so
      * the client cannot add to or invent the contents of the export.
      */
-    suspend fun exportMyData(): String? {
+    suspend fun exportMyData(requestId: String): String? {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions
                 .getHttpsCallable("exportMyData")
-                .call(CallableContracts.payload("exportMyData"))
+                .call(CallableContracts.payload("exportMyData", "requestId" to requestId))
                 .await()
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any?> ?: return null
@@ -2705,6 +2848,209 @@ class FirebaseService(private val context: Context? = null) {
             // The message can carry a project id or a URL; the class name cannot.
             Log.e("FirebaseService", "exportMyData failed: ${e.javaClass.simpleName}")
             null
+        }
+    }
+
+    /**
+     * Requirement 50: ask for a copy of your own information.
+     *
+     * Returns the request id and the sentence to show the person. The sentence is the SERVER's, so the app
+     * cannot upgrade a refusal into a promise -- the same rule as the bug-report reference.
+     */
+    suspend fun requestDataAccess(reason: String): Pair<String?, String> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("requestDataAccess")
+                .call(CallableContracts.payload("requestDataAccess", "reason" to reason))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: emptyMap()
+            val requestId = data["requestId"] as? String
+            if (requestId == null) {
+                Pair(null, "We could not record the request. Please try again.")
+            } else {
+                Pair(
+                    requestId,
+                    "We have your request. We will confirm it is you before we send anything, " +
+                        "and answer within 30 days."
+                )
+            }
+        } catch (e: Exception) {
+            Pair(null, CrashSafeReporting.message(e) ?: "We could not record the request.")
+        }
+    }
+
+    /**
+     * Requirement 50: where has MY request got to?
+     *
+     * Reading your own request is the other half of asking: a request with a deadline the person cannot
+     * see is one they cannot tell has been missed. `CANCEL` is the same callable because it is the same
+     * relationship to the same record, and splitting it would mean two authorisation paths to keep in
+     * step.
+     */
+    suspend fun getMyDataAccessRequest(requestId: String, cancel: Boolean = false): Pair<String?, String> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val args = mutableMapOf<String, Any>("requestId" to requestId)
+            if (cancel) args["action"] = "CANCEL"
+            val result = functions
+                .getHttpsCallable("getMyDataAccessRequest")
+                .call(CallableContracts.payload("getMyDataAccessRequest", *args.toList().toTypedArray()))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: emptyMap()
+            val label = data["statusLabel"] as? String
+            Pair(label ?: (data["status"] as? String), "")
+        } catch (e: Exception) {
+            Pair(null, CrashSafeReporting.message(e) ?: "We could not check your request.")
+        }
+    }
+
+    /**
+     * Requirement 50: the operator half — verify or refuse an access request.
+     *
+     * Gated server-side by `privacy.request.read`, which until now was granted to `support_officer` and
+     * gated no callable at all. The result carries the outcome, never an optimistic one.
+     */
+    suspend fun decideDataAccessRequest(
+        requestId: String,
+        action: String,
+        method: String = "",
+        reason: String = ""
+    ): Pair<Boolean, String> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val args = mutableMapOf<String, Any>("requestId" to requestId, "action" to action)
+            if (method.isNotBlank()) args["method"] = method
+            if (reason.isNotBlank()) args["reason"] = reason
+            val result = functions
+                .getHttpsCallable("decideDataAccessRequest")
+                .call(CallableContracts.payload("decideDataAccessRequest", *args.toList().toTypedArray()))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: emptyMap()
+            val status = data["status"] as? String
+            if (status == null) {
+                Pair(false, "The request was not updated. Please try again.")
+            } else {
+                Pair(true, "Request is now $status.")
+            }
+        } catch (e: Exception) {
+            Pair(false, CrashSafeReporting.message(e) ?: "The request was not updated.")
+        }
+    }
+
+    /** Requirement 38: the caller's own invite code. Never anybody else's. */
+    suspend fun getMyReferralCode(): String? {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("getMyReferralCode")
+                .call(CallableContracts.payload("getMyReferralCode"))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: emptyMap()
+            data["code"] as? String
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "getMyReferralCode failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * Requirement 38: accept an invitation.
+     *
+     * The refusal sentence comes from the server, so the app cannot turn a blocked self-referral into a
+     * success message.
+     */
+    suspend fun acceptReferral(code: String): Pair<Boolean, String> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions
+                .getHttpsCallable("acceptReferral")
+                .call(CallableContracts.payload("acceptReferral", "code" to code))
+                .await()
+            Pair(true, "Invitation accepted. Thank you.")
+        } catch (e: Exception) {
+            Pair(false, CrashSafeReporting.message(e) ?: "We could not use that invite code.")
+        }
+    }
+
+    /** Requirement 38: counts only. The server returns no list of invitees, by design. */
+    suspend fun getMyReferrals(): Map<String, Any?> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("getMyReferrals")
+                .call(CallableContracts.payload("getMyReferrals"))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            (result.data as? Map<String, Any?>) ?: emptyMap()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "getMyReferrals failed: ${e.javaClass.simpleName}")
+            emptyMap()
+        }
+    }
+
+    /**
+     * Requirement 37: save or unsave a worker.
+     *
+     * Returns the server's `saved` flag rather than assuming success: the server refuses a suspended or
+     * unverified provider, and the button must reflect that rather than showing a saved state that does
+     * not exist.
+     */
+    suspend fun toggleSavedWorker(providerId: String, save: Boolean): Pair<Boolean, String> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("toggleSavedWorker")
+                .call(
+                    CallableContracts.payload(
+                        "toggleSavedWorker",
+                        "providerId" to providerId,
+                        "save" to save
+                    )
+                )
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: emptyMap()
+            if (data["saved"] == true) {
+                Pair(true, if (save) "Saved. Only you can see this list." else "Removed from your saved workers.")
+            } else {
+                Pair(false, "We could not change your saved workers.")
+            }
+        } catch (e: Exception) {
+            Pair(false, CrashSafeReporting.message(e) ?: "We could not change your saved workers.")
+        }
+    }
+
+    /**
+     * Requirement 37: the resident's saved list.
+     *
+     * Returns plain maps keyed by the fields the screen renders. `district` is coarse on purpose -- the
+     * brief forbids revealing a worker's precise location, and a favourites list is not a reason to.
+     */
+    suspend fun getSavedWorkers(): List<Map<String, Any?>> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("getSavedWorkers")
+                .call(CallableContracts.payload("getSavedWorkers"))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: emptyMap()
+            @Suppress("UNCHECKED_CAST")
+            (data["workers"] as? List<Map<String, Any?>>) ?: emptyList()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "getSavedWorkers failed: ${e.javaClass.simpleName}")
+            emptyList()
         }
     }
 

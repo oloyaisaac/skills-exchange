@@ -37,7 +37,7 @@ smaller reason**, and that distinction is the whole value of this review.
 | 9 | Backend & integrations | FAIL — build red, no FCM send, unthrottled webhook | **PASS** (build verified by CI, not locally — see §3) | 49 https handlers; FCM sends at `index.ts:1968, 2076, 4151`; refund/payout paths provider-gated |
 | 10 | QA & testing | FAIL — 355 tests could not execute | **PASS** | CI executes the Android unit suite, 37 backend `.test.mjs`, and the rules emulator suite on every PR |
 | 11 | Performance & reliability | FAIL — **no telemetry**; offline queue never replays | **STILL FAIL** | no Crashlytics/Analytics/Perf dependency anywhere in `app/build.gradle.kts`; offline replay fixed in **area 23** |
-| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 205 string resources used at 171 `stringResource` sites across 2 locales; 607 inline sentences across eight spellings, frozen by `check_ui_copy.mjs` at a 612 baseline (no slack — the counter fails on the 613th); the privacy policy's five sections are now resources in both locales; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
+| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 311 string resources used at 277 `stringResource` sites across 2 locales; 605 inline sentences across eight spellings, frozen by `check_ui_copy.mjs` at a 612 baseline (no slack — the counter fails on the 613th); the privacy policy's five sections are now resources in both locales; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
 | 13 | Documentation & traceability | FAIL — 81 "BUILD SUCCESSFUL" claims, `file:///d:/` links | **PASS** | `check_doc_links` — 114 links resolve, no host-absolute; `check_onboarding_docs` names CI as the compiler |
 
 **Result: 11 of 13 domains now PASS or are verified fixed elsewhere; 2 do not.** I have to be
@@ -49,7 +49,7 @@ and the table never supported it:
 | **PASS** | 1, 2, 3, 4, 5, 7, 8, 9, 10, 13 | 10 |
 | **PASS** — fixed, verified in area 15's report rather than re-derived here | 6 | 1 |
 | **STILL FAIL** — no crash/ANR/analytics dependency anywhere in the build | 11 | 1 |
-| **IMPROVED, not passing** — 607 inline sentences across eight spellings remain (§5d/§5e) and there is no TalkBack pass; the privacy policy and the navigation drawer are now translated; the *size* defect is fixed and a second locale exists, but the domain is not. The privacy policy itself is inlined and monolingual | 12 | 1 |
+| **IMPROVED, not passing** — 605 inline sentences across eight spellings remain (§5d/§5e) and there is no TalkBack pass; the privacy policy and the navigation drawer are now translated; the *size* defect is fixed and a second locale exists, but the domain is not. The privacy policy itself is inlined and monolingual | 12 | 1 |
 
 So: **11 pass, 2 do not**, and neither of the two is what blocks release. The decisive reason
 remains §2 — a deploy credential that has never existed.
