@@ -93,7 +93,11 @@ class CallableContractTest {
 
     @Test
     fun `payloads with no fields are allowed only for callables that take none`() {
-        assertEquals(emptyMap<String, Any>(), CallableContracts.payload("exportMyData"))
+        // Requirement 50 changed `exportMyData` from a no-field call to one that carries a requestId, so it
+        // is no longer an example of this. `getMyReferralCode` (Requirement 38) genuinely takes nothing:
+        // the code is derived server-side from the caller's uid, so a payload with fields would be a sign
+        // somebody had started passing an identity in.
+        assertEquals(emptyMap<String, Any>(), CallableContracts.payload("getMyReferralCode"))
         try {
             CallableContracts.payload("sendOtp")
             fail("sendOtp requires phoneNumber")

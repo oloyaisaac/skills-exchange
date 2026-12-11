@@ -55,6 +55,10 @@ const PINNED_GATES = {
   // resident appealing a resolution must not need an operator capability.
   appealDispute: ["dispute.decide"],
   refundEscrow: ["payment.refund"],
+  // Requirement 48: deciding an appeal against a safety restriction. `incident.investigate` rather than
+  // `user.suspend`, because reviewing a decision is investigating it -- and because the capability that
+  // FREEZES an account should not also be the one that clears the freeze.
+  decideSafetyAppeal: ["incident.investigate"],
   getSosQueue: ["incident.read"],
   // T7: account recovery review. Gated on `recovery.review` -- held by support, who collect the
   // evidence -- while `recovery.decide` goes to safety, so the second approver is a different person.
@@ -62,6 +66,9 @@ const PINNED_GATES = {
   // T43: the defect queue. A separate capability from  because a bug report is about the
   // platform, not an account.
   triageBugReports: ["bug.triage"],
+  // Requirement 50: `privacy.request.read` was granted to `support_officer` and gated NO callable, so it
+  // looked like a control while doing nothing. Deciding an access request is what it now covers.
+  decideDataAccessRequest: ["privacy.request.read"],
   // T49: the invoice view. Party-scoped for the two parties; an admin falls back to `user.read`.
   getJobInvoiceView: ["user.read"],
   getSafetyMetrics: ["incident.read"],

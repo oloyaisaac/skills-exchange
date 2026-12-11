@@ -284,3 +284,120 @@ export function isTriageOverdue(status: BugStatus, createdAt: number, now: numbe
   if (status !== "SUBMITTED") return false;
   return now - createdAt > slaHours * 3_600_000;
 }
+
+/**
+ * T44: a suggested improvement.
+ *
+ * WHY THIS IS NOT A BUG CATEGORY.
+ *
+ * A bug report says "this is broken and here is how to reproduce it". A suggestion says "this could be
+ * better", and it has no repro steps, no severity and no expectation that anything was ever working.
+ * Folding suggestions into `BUG_CATEGORIES` was the cheap option and it is wrong for a specific reason: the
+ * bug queue has a 48-hour triage SLA (`isTriageOverdue`). A suggestion is not overdue at 48 hours -- there
+ * is no defect to fix -- so every suggestion would appear as a missed SLA, and the SLA number that
+ * operators are judged on would drift upward for reasons nobody could act on. That is the same failure as
+ * treating a support ticket as a chat message.
+ *
+ * So it is a separate collection with its own short lifecycle, and it deliberately reuses the parts that
+ * ARE identical: the same redaction (a suggestion can contain a pasted token just as easily), the same
+ * reference format (a person reading a number aloud needs the same unambiguous alphabet), and the same
+ * diagnostics allowlist.
+ */
+
+/** Where a suggestion is in its life. Shorter than a bug's: accepted, or not. */
+export const SUGGESTION_STATUSES = [
+  "SUBMITTED",
+  "UNDER_REVIEW",
+  "PLANNED",
+  "DECLINED",
+  "DELIVERED",
+] as const;
+export type SuggestionStatus = (typeof SUGGESTION_STATUSES)[number];
+
+/** The words a suggester sees. "PLANNED" must be a real commitment, so it is not offered lightly. */
+export const SUGGESTION_STATUS_LABELS: Record<SuggestionStatus, string> = {
+  SUBMITTED: "Received",
+  UNDER_REVIEW: "We are considering it",
+  PLANNED: "Planned for a coming release",
+  DECLINED: "Not planned right now",
+  DELIVERED: "Shipped",
+};
+
+export interface SuggestionInput {
+  title: string;
+  description: string;
+  /** Which part of the product the idea concerns. Free text, but short. */
+  area?: string;
+  diagnostics?: Record<string, unknown>;
+}
+
+export interface Suggestion {
+  title: string;
+  description: string;
+  area: string;
+  status: SuggestionStatus;
+  reference: string;
+  createdAt: number;
+  diagnostics: DiagnosticResult;
+}
+
+/**
+ * Validate and build a suggestion, or say exactly what is wrong.
+ *
+ * The bar is deliberately lower than a bug's: a person with a good idea should not have to write twenty
+ * characters of justification before the idea is recorded at all. But an empty idea is not recordable --
+ * "make it better" cannot be planned.
+ */
+export function buildSuggestion(
+  input: SuggestionInput,
+  now: number,
+  sequence: number
+): { ok: true; suggestion: Suggestion } | { ok: false; problems: string[] } {
+  const problems: string[] = [];
+  const title = (input.title ?? "").trim();
+  const description = (input.description ?? "").trim();
+  const area = (input.area ?? "").trim().slice(0, 40);
+
+  if (title.length < 5) {
+    problems.push("Give the idea a short title, at least five characters.");
+  }
+  if (title.length > 120) {
+    problems.push("Keep the title under 120 characters.");
+  }
+  if (description.length < 10) {
+    problems.push("Add a sentence about what would work better.");
+  }
+  if (description.length > 4000) {
+    problems.push("Keep the description under 4000 characters.");
+  }
+  if (problems.length > 0) return { ok: false, problems };
+
+  // `makeReference` narrows on BugCategory only to slice three characters off it. "IDE" is the prefix a
+  // person reads as "improvement", and it cannot collide with a bug whose category starts "IDE" because no
+  // BUG_CATEGORIES entry does.
+  return {
+    ok: true,
+    suggestion: {
+      title: redact(title),
+      description: redact(description),
+      area,
+      status: "SUBMITTED",
+      reference: makeReference("IDE" as BugCategory, now, sequence),
+      createdAt: now,
+      diagnostics: sanitiseDiagnostics(input.diagnostics),
+    },
+  };
+}
+
+/** Legal suggestion moves. `DELIVERED` is terminal; `PLANNED` may fall back to review, not to nowhere. */
+const SUGGESTION_TRANSITIONS: Record<SuggestionStatus, readonly SuggestionStatus[]> = {
+  SUBMITTED: ["UNDER_REVIEW", "DECLINED"],
+  UNDER_REVIEW: ["PLANNED", "DECLINED"],
+  PLANNED: ["DELIVERED", "UNDER_REVIEW"],
+  DECLINED: ["UNDER_REVIEW"],
+  DELIVERED: [],
+};
+
+export function canTransitionSuggestion(from: SuggestionStatus, to: SuggestionStatus): boolean {
+  return SUGGESTION_TRANSITIONS[from]?.includes(to) ?? false;
+}

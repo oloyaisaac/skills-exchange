@@ -988,3 +988,41 @@ REM-001, which still needs a JDK and Android SDK to verify.
   fabricates a location; identity surfaces set `FLAG_SECURE`.
 - Compose UI tests now cover onboarding (incl. state restoration), job posting, quoting and escrow
   gating and run in CI on the JVM.
+
+## 19. Master Audit, Tasks 43 and 44 (2026-12-11)
+
+The master production-readiness assignment (2026-12-11) restated Task 43 and Task 44 with the detail
+below. Both are recorded here as product requirements; their implementation state is in `prd.json`
+(REM-146, REM-147) and is **not** a claim of production readiness.
+
+### 19.1 Task 43 — in-app bug reporting
+
+A person must be able to report a defect **from inside the app**, reachable from the hamburger menu under
+Help & Support, and receive something they can quote back.
+
+- Fields: title, description, and a category. Screenshots and comments are part of the requirement;
+  screenshots are **not yet built** (REM-135).
+- Automatic diagnostics: app version, Android version, device model, time, current screen, last error
+  code, crash reference, network type. **Never** passwords, OTPs or payment secrets — the server holds the
+  allowlist and redacts secret-shaped values, so an old APK cannot bypass it.
+- A unique reference per report, in an alphabet that can be dictated (no `0`/`O`, no `1`/`I`/`L`).
+- Statuses the reporter can see: Received, Under investigation, Fixed, Closed. The delivered vocabulary is
+  larger and states "we could not reproduce it" honestly rather than closing silently.
+- Bug reports are **separate from safety incidents and from disputes**. A defect is not an emergency and a
+  dispute is a disagreement between two parties; conflating any two of them loses the urgency of the first.
+
+### 19.2 Task 44 — hamburger grouping and Suggest an Improvement
+
+- The hamburger is grouped rather than one flat list. Sections carry labels and every **useful entry is
+  preserved** — reordering is acceptable, removal is not.
+- Help & Support contains **Report a Bug** and **Suggest an Improvement**.
+- An improvement suggestion is a **distinct product concept** from a bug. It carries no repro steps and no
+  severity, it must not inherit a defect triage SLA, and the reporter may honestly be told an idea is not
+  planned. The record and its statuses are separate from `bug_reports`.
+- Neither path may hold real credentials; both inherit the same redaction.
+
+### 19.3 Task 49 / Task 50 constraints restated (unchanged)
+
+No record download and no financial statement download in Task 49. No general-purpose data download in
+Task 50. Identity changes continue to go through the Task 19 correction process. Clients and workers both
+remain **free to register**; no charge is introduced without approval.

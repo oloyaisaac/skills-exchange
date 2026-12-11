@@ -233,7 +233,12 @@ export type SensitiveRecord =
   // recorded rather than merely permitted.
   | "account_recovery"
   // T43: a bug report -- a screen, a job id and a free-text account of what the person was doing.
-  | "bug_report";
+  | "bug_report"
+  // Requirement 50: a personal-data access request. Deciding one is not a read of a dispute or a payment;
+  // it is the act that authorises releasing a copy of everything held about an account. Recording it as
+  // `payment_record` or `dispute_evidence` would stamp a false type into the trail, which is the defect
+  // this union already carries a comment about from the SOS case.
+  | "data_access_request";
 
 const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   kyc_document: "kyc.document.read",
@@ -243,6 +248,7 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   sos_incident: "incident.read",
   account_recovery: "recovery.review",
   bug_report: "bug.triage",
+  data_access_request: "privacy.request.read",
   // NOTE: the invoice view reuses `payment_record` rather than adding a type. An invoice IS a payment
   // record, and a second type for the same fact would split the trail an auditor reads.
 

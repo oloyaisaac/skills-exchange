@@ -1,3 +1,38 @@
+## 2026-12-11 — Task 43 and Task 44: two features built and unreachable
+
+Working tree holds REM-146, REM-147 and the audit document. **Nothing committed or pushed**; no deploy, no
+live Firestore change, no real SMS, no payment. Kotlin is **static-only** — no JDK or SDK here.
+
+**Where the tree stands.** Branch `arena/15535ed2-skills-exchange` off `3a40682`. `prd.json` is **329
+stories** (was 305) and agrees row for row with `TASKS.md`, enforced by `check_story_status`.
+
+| id | what it was |
+|---|---|
+| REM-146 | The bug-report backend was complete — builder, callable, triage queue, 48-hour escalation, secret redaction, allowlisted diagnostics — and **nothing in the app called it**. `grep -n bugReport app/src/main/java` returned three matches, all in the contract and the service wrapper. A person with a broken app still had no path and wrote a one-star review, which is precisely the outcome REM-116 was built to prevent. |
+| REM-147 | The drawer was one flat list with an operator console between *Job history* and *Data backup*, and **Suggest an Improvement did not exist**. An idea had to be filed as a defect — into a queue with a 48-hour SLA that a suggestion can never meet. |
+
+**What is now reachable.** `BugReportSheet.kt` and `ImprovementSuggestionSheet.kt`, both hosted by
+`MainScreen.kt` and both behind drawer entries under a Help & Support section; Operator Tools is its own
+group below the person's own records, and **no entry was removed**. A suggestion is a separate collection
+with its own statuses and **no triage SLA** — the reasoning is D-2026-12-11-a in `DECISIONS.md`.
+
+**What is deliberately not claimed.** The UI is reviewed, not compiled. `check_lint_report` fails exactly
+as it did before this round, because it needs `./gradlew :app:lintDebug` and there is no JDK. The
+screenshot upload Task 43 asks for is **not built** (REM-135); the sheet collects text and diagnostics only.
+
+**Guards that fired, all correctly:** `check_contracts_are_called` refused `submitSuggestion` as
+registered-but-uncalled (the defect class this round is about, on the new code);
+`check_firestore_indexes` refused the new query until the composite index was declared; `check_ui_copy`
+refused the drawer strings until translated, and then refused two **character counters** — it cannot tell a
+digit from a sentence, and a guard that guessed would eventually guess wrong.
+
+**Measured, not estimated:** functions **1722/1722**, guards **121/122** (the one failure is
+`check_lint_report`, unchanged and environmental), `prd.json` **329**, traceability `REM` count 122 → 146, contracts 63 registered / 57 invoked,
+indexes 17 needed / 17 declared.
+
+**Next task.** REM-144 — a dispute carries a Firestore id and no human-readable reference, which is
+confirmed by an empty grep of `disputeWorkflow.ts`. It is self-contained, needs no external decision, and
+it is the case type most likely to be quoted on a phone call.
 
 ## 2026-11-24 — master systems audit, rounds 1–2 (uncommitted)
 

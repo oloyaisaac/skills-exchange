@@ -1,0 +1,157 @@
+#!/usr/bin/env node
+/**
+ * A resource string that Android's compiler cannot parse fails the whole build, and nothing in this
+ * repository checked for it.
+ *
+ * THE BUG THIS EXISTS FOR. A single string shipped as:
+ *
+ *     <string name="empty_no_workers_title">We couldn't find a worker</string>
+ *
+ * and `:app:mergeDebugResources` failed with:
+ *
+ *     Invalid unicode escape sequence in string
+ *     string/empty_no_workers_title does not contain a valid string resource
+ *
+ * The cost was not one string. It aborted the resource merge, so the unit-test task never ran, so no
+ * `TEST-*.xml` was written, so the workflow's own "annotate failed tests" step found nothing to say --
+ * and the job reported `Process completed with exit code 1` with no compiler output at all. Two other
+ * jobs failed for the same root cause. It took a full CI round-trip to discover, because a well-formed
+ * XML file and a well-formed *resource* are different things: `xml.etree` parses it happily, and every
+ * node-based guard in this repository reads these files as text and never notices.
+ *
+ * WHY A BACKSLASH IS NEEDED. AAPT treats `'` as a quoting character and `\` as an escape introducer. An
+ * unescaped apostrophe makes the following character look like an escape sequence, which is why the
+ * error says "unicode escape" about an English word. `\'` is the correct form; `&apos;` also works and
+ * is what the existing strings in this repository use.
+ *
+ * THE RULES, each of which is a real AAPT failure rather than a style preference:
+ *
+ *   1. an unescaped `'` (apostrophe) in the text -- this is the failure that started all of it;
+ *   2. a trailing odd number of backslashes, which escapes the closing tag;
+ *   3. `%` that is not part of a valid format specifier (`%1$s`, `%d`, `%%`), which fails formatting.
+ *
+ * A raw `"` is deliberately NOT flagged. XML text may contain it, AAPT accepts it, and four existing
+ * strings in this repository rely on it; a rule that fails on content the compiler accepts is a rule
+ * people switch off. (An earlier draft of this file did flag it, and reported four false positives.)
+ *
+ * The check reads the files as TEXT rather than parsing them, deliberately: a parser normalises exactly
+ * the characters this is looking for. That is the same property that let the original bug through.
+ *
+ * `--selftest` proves it can fail on a bad file and pass on a good one.
+ */
+import { readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+
+const ROOT = process.cwd();
+const FILES = [
+  "app/src/main/res/values/strings.xml",
+  "app/src/main/res/values-sw/strings.xml",
+];
+
+/** One `<string ...>text</string>` per entry, with its line number. */
+function entries(text) {
+  const out = [];
+  const lines = text.split("\n");
+  lines.forEach((line, index) => {
+    const m = /<string\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/string>/.exec(line);
+    if (m) out.push({ name: m[1], body: m[2], line: index + 1 });
+  });
+  return out;
+}
+
+/**
+ * Problems with one string body, in AAPT's terms.
+ *
+ * `body` is the raw text between the tags, with XML entities still as written -- `&apos;` is legal and
+ * must NOT be flagged, so entity decoding happens only after the raw-character checks that would be
+ * masked by it.
+ */
+export function problems(body) {
+  const issues = [];
+
+  // Strip legal entities first, so `&apos;` is never mistaken for a raw apostrophe.
+  const withoutEntities = body.replace(/&(?:apos|quot|amp|lt|gt|#\d+|#x[0-9a-fA-F]+);/g, "X");
+
+  // An odd number of backslashes immediately before the end escapes the closing tag.
+  const trailing = /\\+$/.exec(withoutEntities);
+  if (trailing && trailing[0].length % 2 === 1) {
+    issues.push("ends with an unescaped backslash, which escapes the closing tag");
+  }
+
+  // Walk the body so an escaped apostrophe (\\') is not counted, but a bare one is.
+  let escaped = false;
+  let apostrophes = 0;
+  for (const ch of withoutEntities) {
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (ch === "'") apostrophes += 1;
+  }
+  if (apostrophes > 0) {
+    issues.push(
+      `${apostrophes} unescaped apostrophe(s) -- write \\' or &apos;, or AAPT reads the next character as an escape`
+    );
+  }
+
+  // `%` must introduce a real specifier or be doubled.
+  for (const match of withoutEntities.matchAll(/%(?!%|\d+\$[sdf]|[sdf])/g)) {
+    issues.push(`'%' at offset ${match.index} is not a valid format specifier (use %% for a literal)`);
+  }
+
+  return issues;
+}
+
+export function check(files) {
+  const failures = [];
+  for (const relative of files) {
+    const path = join(ROOT, relative);
+    if (!existsSync(path)) continue;
+    for (const { name, body, line } of entries(readFileSync(path, "utf8"))) {
+      for (const problem of problems(body)) {
+        failures.push(`${relative}:${line} ${name}: ${problem}`);
+      }
+    }
+  }
+  return failures;
+}
+
+function selftest() {
+  const cases = [
+    { body: "We couldn't find a worker", expect: 1, why: "the bug this exists for" },
+    { body: "We couldn\\'t find a worker", expect: 0, why: "escaped apostrophe" },
+    { body: "We couldn&apos;t find a worker", expect: 0, why: "entity apostrophe" },
+    { body: "Show %1$d worker(s)", expect: 0, why: "a real format specifier" },
+    { body: "5% off", expect: 1, why: "bare percent is a broken specifier" },
+    { body: 'No "before" photo was filed for this job.', expect: 0, why: "a raw double quote is legal XML text" },
+    { body: "Plain sentence with no tricks.", expect: 0, why: "ordinary copy" },
+    { body: "Ends with a backslash \\", expect: 1, why: "escapes the closing tag" },
+  ];
+  let bad = 0;
+  for (const { body, expect, why } of cases) {
+    const found = problems(body).length;
+    const ok = expect === 0 ? found === 0 : found > 0;
+    console.log(`${ok ? "ok  " : "FAIL"}  ${JSON.stringify(body)} -- ${why}`);
+    if (!ok) bad += 1;
+  }
+  return bad;
+}
+
+if (process.argv.includes("--selftest")) {
+  const bad = selftest();
+  console.log(bad === 0 ? "\nselftest: all cases behave" : `\nselftest: ${bad} case(s) wrong`);
+  process.exit(bad === 0 ? 0 : 1);
+}
+
+const failures = check(FILES);
+if (failures.length === 0) {
+  console.log("check_string_resources: OK (every resource string is one AAPT can compile)");
+  process.exit(0);
+}
+console.error("check_string_resources: FAILED");
+for (const failure of failures) console.error(`  - ${failure}`);
+process.exit(1);

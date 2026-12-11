@@ -2432,6 +2432,218 @@ test("data_correction_requests: readable by the subject and an admin, writable b
   );
 });
 
+// REQUIREMENT 48: an appeal is readable by its author only, and writable by nobody.
+//
+// The appeal is the answer to a decision made against the reader. Reading it back is a right; changing it is
+// not, because the deadline and the conflict-of-interest rule live in the callable.
+test("enforcement_appeals: only the appellant reads it, and no client writes", async () => {
+  const APPELLANT = "uid_appealing_worker";
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "enforcement_appeals", "APL-SAFETY-1"), {
+      appealRef: "APL-SAFETY-1",
+      enforcementRef: "SAFETY-1",
+      submittedBy: APPELLANT,
+      submittedAt: 1,
+      deadline: 2,
+    });
+  });
+
+  await assertSucceeds(getDoc(doc(as(APPELLANT, freshAuth()), "enforcement_appeals", "APL-SAFETY-1")));
+  // The person the decision was AGAINST may not read somebody else's appeal, and neither may a stranger.
+  await assertFails(getDoc(doc(as(WORKER, freshAuth()), "enforcement_appeals", "APL-SAFETY-1")));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "enforcement_appeals", "APL-SAFETY-1")));
+  await assertFails(getDoc(doc(anon(), "enforcement_appeals", "APL-SAFETY-1")));
+  // Nor may the appellant rewrite their own deadline or record an outcome.
+  await assertFails(
+    updateDoc(doc(as(APPELLANT, freshAuth()), "enforcement_appeals", "APL-SAFETY-1"), {
+      outcome: "OVERTURNED",
+    })
+  );
+});
+
+// REQUIREMENT 42: the durable event queue is server-only.
+//
+// A client-readable queue leaks provider transaction references (the identifiers that reconcile money), and a
+// client-writable one could forge a settled payment event or mark a real one DONE so it is never retried.
+test("event_queue: no client can read or write it, not even an admin", async () => {
+  const UID = "uid_queue_reader";
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "event_queue", "evt_deadbeef"), {
+      eventId: "evt_deadbeef",
+      source: "PAYMENT_WEBHOOK",
+      status: "PENDING",
+      attempts: 1,
+      providerRef: "TXN-12345",
+      nextAttemptAt: 1,
+    });
+  });
+
+  await assertFails(getDoc(doc(as(UID, freshAuth()), "event_queue", "evt_deadbeef")));
+  await assertFails(getDoc(doc(anon(), "event_queue", "evt_deadbeef")));
+  // An operator does not read the raw queue from a client either -- the monitoring view is server-built.
+  await assertFails(getDoc(doc(as(ADMIN, adminAuth()), "event_queue", "evt_deadbeef")));
+  await assertFails(
+    setDoc(doc(as(UID, freshAuth()), "event_queue", "evt_forged"), {
+      eventId: "evt_forged",
+      source: "PAYMENT_WEBHOOK",
+      status: "DONE",
+    })
+  );
+  // Marking a real event DONE from a client would silence the retry that is meant to recover it.
+  await assertFails(
+    updateDoc(doc(as(UID, freshAuth()), "event_queue", "evt_deadbeef"), { status: "DONE" })
+  );
+});
+
+// REQUIREMENT 38: referral codes, attributions and the code lookup table.
+//
+// The lookup table is the sharp one: every code maps to a uid, so a client-readable index would be an
+// enumeration oracle for the entire platform. And a client-writable attribution would let anyone award
+// themselves a referral -- which is the fraud the module exists to prevent, so the write rule IS the
+// control.
+test("referral collections: server-only, and a client cannot award itself a referral", async () => {
+  const OWNER = "uid_ref_owner";
+  const STRANGER = "uid_ref_stranger";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "referral_codes", OWNER), {
+      uid: OWNER,
+      code: "ABCDEFG",
+      salt: 0,
+    });
+    await setDoc(doc(context.firestore(), "referral_code_index", "ABCDEFG"), { uid: OWNER });
+    await setDoc(doc(context.firestore(), "referral_attributions", "uid_invitee"), {
+      referrerUid: OWNER,
+      inviteeUid: "uid_invitee",
+      qualifying: false,
+    });
+  });
+
+  // You may see your own code.
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "referral_codes", OWNER)));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "referral_codes", OWNER)));
+  // The index is not readable at all: reading it would enumerate accounts.
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "referral_code_index", "ABCDEFG")));
+  await assertFails(getDoc(doc(as(OWNER, freshAuth()), "referral_code_index", "ABCDEFG")));
+
+  // The invitee may see their attribution; the referrer may not.
+  await assertSucceeds(getDoc(doc(as("uid_invitee", freshAuth()), "referral_attributions", "uid_invitee")));
+  await assertFails(getDoc(doc(as(OWNER, freshAuth()), "referral_attributions", "uid_invitee")));
+
+  // And nobody can award themselves a referral, or edit one to qualifying.
+  await assertFails(
+    setDoc(doc(as(STRANGER, freshAuth()), "referral_attributions", "uid_ref_stranger"), {
+      referrerUid: OWNER,
+      inviteeUid: "uid_ref_stranger",
+      qualifying: true,
+    })
+  );
+  await assertFails(
+    updateDoc(doc(as("uid_invitee", freshAuth()), "referral_attributions", "uid_invitee"), {
+      qualifying: true,
+    })
+  );
+});
+
+// REQUIREMENT 37: a resident's saved workers are private to them.
+//
+// The privacy property is the whole feature. A saved worker is a relationship the resident chose and the
+// worker did not, so if the worker could read it, saving would become a signal that changes how they
+// respond -- and an unwanted save would be a way to monitor someone's availability. The test below proves
+// BOTH halves: the owner can read their own list, and nobody else can, including the worker who was saved.
+test("saved_workers: only the resident who saved can read it, and no client can write it", async () => {
+  const OWNER = "uid_saver";
+  const OTHER_RESIDENT = "uid_other_resident";
+  const SAVED_WORKER = "uid_saved_worker";
+  const SAVE = `${OWNER}__prov_plumber`;
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "saved_workers", SAVE), {
+      ownerUid: OWNER,
+      providerId: "prov_plumber",
+      providerUid: SAVED_WORKER,
+      savedAt: 1,
+      hireCount: 2,
+    });
+  });
+
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "saved_workers", SAVE)));
+  // The worker who was saved must NOT be able to see that they were saved.
+  await assertFails(getDoc(doc(as(SAVED_WORKER, freshAuth()), "saved_workers", SAVE)));
+  // Nor another resident.
+  await assertFails(getDoc(doc(as(OTHER_RESIDENT, freshAuth()), "saved_workers", SAVE)));
+  await assertFails(getDoc(doc(anon(), "saved_workers", SAVE)));
+
+  // No client may write a save -- including planting one in somebody else's list.
+  await assertFails(
+    setDoc(doc(as(OWNER, freshAuth()), "saved_workers", `${OWNER}__prov_other`), {
+      ownerUid: OWNER,
+      providerId: "prov_other",
+      savedAt: 1,
+      hireCount: 99,
+    })
+  );
+  await assertFails(
+    setDoc(doc(as(OTHER_RESIDENT, freshAuth()), "saved_workers", `${OWNER}__prov_planted`), {
+      ownerUid: OWNER,
+      providerId: "prov_planted",
+      savedAt: 1,
+    })
+  );
+  // And the derived hire count cannot be edited, because it is what labels a "repeat hire".
+  await assertFails(
+    updateDoc(doc(as(OWNER, freshAuth()), "saved_workers", SAVE), { hireCount: 99 })
+  );
+});
+
+// REQUIRMENT 50: a personal-data access request replaced the one-button export.
+//
+// This is the collection that controls whether a copy of EVERYTHING held about a person may leave the
+// building, so the rule is the same shape as the correction collection beside it and for a sharper
+// reason: if a client could write `status`, it could set its own request to VERIFIED and then call the
+// export itself. The server-only write rule is what makes the officer's verification the only path.
+test("data_access_requests: readable by the subject and an admin, writable by no client", async () => {
+  const SUBJECT = "uid_requester";
+  const STRANGER = "uid_stranger";
+  const REQ = "acc_20261124_abc123";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "data_access_requests", REQ), {
+      requestId: REQ,
+      uid: SUBJECT,
+      reason: "COPY_OF_MY_DATA",
+      status: "RECEIVED",
+      requestedAt: 1,
+      dueAt: 2,
+    });
+  });
+
+  await assertSucceeds(getDoc(doc(as(SUBJECT, freshAuth()), "data_access_requests", REQ)));
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "data_access_requests", REQ)));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "data_access_requests", REQ)));
+  await assertFails(getDoc(doc(anon(), "data_access_requests", REQ)));
+
+  // The requester cannot grant themselves a copy by writing VERIFIED, which is the whole point.
+  await assertFails(
+    updateDoc(doc(as(SUBJECT, freshAuth()), "data_access_requests", REQ), { status: "VERIFIED" })
+  );
+  // Nor can an admin bypass the callable from a client: the status moves through the audited path only.
+  await assertFails(
+    updateDoc(doc(as(ADMIN, adminAuth()), "data_access_requests", REQ), { status: "VERIFIED" })
+  );
+  // And no client can open a request against somebody else's account.
+  await assertFails(
+    setDoc(doc(as(STRANGER, freshAuth()), "data_access_requests", "acc_forged"), {
+      requestId: "acc_forged",
+      uid: SUBJECT,
+      reason: "COPY_OF_MY_DATA",
+      status: "VERIFIED",
+      requestedAt: 1,
+      dueAt: 2,
+    })
+  );
+});
+
 // TASK-19 / INT-012: verified identity must not be freely editable after verification.
 test("a verified worker cannot rewrite the name their KYC was approved against", async () => {
   // `fullName` is the ONLY place an approved legal name is stored -- `worker_kyc` carries photographs and

@@ -39,7 +39,6 @@ import com.example.ui.viewmodel.ReportUiState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.ui.viewmodel.IncidentUiState
 import com.example.ui.viewmodel.KycSubmissionUiState
-import com.example.util.DataBackupHelper
 import com.example.util.LocationHelper
 import com.example.util.NetworkConnectivityObserver
 import com.example.util.NotificationRouting
@@ -227,7 +226,15 @@ fun MainScreen(
     var isQuoteComparisonOpen by remember { mutableStateOf(false) }
     var quoteComparisonJob by remember { mutableStateOf<JobPostEntity?>(null) }
 
-    var isDataBackupOpen by remember { mutableStateOf(false) }
+    // T43 / T44: the two Phase-12 doors. They were absent entirely -- see BugReportSheet's header for
+    // why an unwired backend is worse than a missing one (it looks implemented on a dashboard).
+    var isBugReportOpen by remember { mutableStateOf(false) }
+    var isImprovementOpen by remember { mutableStateOf(false) }
+    var isSavedWorkersOpen by remember { mutableStateOf(false) }
+    var isInviteFriendsOpen by remember { mutableStateOf(false) }
+    // Which screen the person was on when they hit the bug. Passed to the sheet so the operator does not
+    // have to ask the first question of every report.
+    var bugReportScreen by remember { mutableStateOf("main") }
     var isPrivacyPolicyOpen by remember { mutableStateOf(false) }
     var isAccountDeletionOpen by remember { mutableStateOf(false) }
     // R06-P2-03: linking Google sign-in to the current account (one person, one wallet).
@@ -311,6 +318,12 @@ fun MainScreen(
     val incidentState by viewModel.incidentState.collectAsStateWithLifecycle()
     val filedIncident = incidentState as? IncidentUiState.Filed
 
+    // Requirement 48: the appeal route. Reachable from the drawer, which is where somebody who has just been
+    // told their account is restricted will look -- and it is the ONLY route, because `reportIncident` can
+    // restrict an account and, until now, gave the person no way to answer.
+    val safetyAppeal by viewModel.safetyAppeal.collectAsStateWithLifecycle()
+    val isSafetyAppealOpen by viewModel.isSafetyAppealOpen.collectAsStateWithLifecycle()
+
     SafetyIncidentSheet(
         isOpen = isIncidentSheetOpen,
         type = incidentType,
@@ -338,6 +351,19 @@ fun MainScreen(
             incidentNarrative = ""
         },
         onDismiss = { isIncidentSheetOpen = false }
+    )
+
+    SafetyAppealSheet(
+        isOpen = isSafetyAppealOpen,
+        enforcementRef = safetyAppeal.enforcementRef,
+        statement = safetyAppeal.statement,
+        isSending = safetyAppeal.isSending,
+        filedMessage = safetyAppeal.filedMessage,
+        errorMessage = safetyAppeal.errorMessage,
+        onReferenceChange = { viewModel.setSafetyAppealReference(it) },
+        onStatementChange = { viewModel.setSafetyAppealStatement(it) },
+        onSubmit = { viewModel.submitSafetyAppeal() },
+        onDismiss = { viewModel.closeSafetyAppeal() }
     )
 
     // AUDIT-A-ARBITRATE: admin dispute arbitration console.
@@ -606,15 +632,57 @@ fun MainScreen(
                             )
                                 }
                                 MobileTab.Providers, MobileTab.Map -> {
-                                    ProviderListContent(
-                                        providers = providers,
+                                    // Requirement 41: filtered discovery. The filter and the empty
+                                    // explanation are derived from the SAME provider list, so the message
+                                    // can never describe a list that is no longer on screen.
+                                    val discoveryFilter by viewModel.discoveryFilter.collectAsStateWithLifecycle()
+                                    val filteredProviders = remember(providers, discoveryFilter) {
+                                        com.example.data.WorkerFilter.apply(providers, discoveryFilter)
+                                    }
+                                    val emptyExplanation = remember(providers, discoveryFilter) {
+                                        com.example.data.WorkerFilter.explainEmpty(providers, discoveryFilter)
+                                    }
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        // Deliberately NO second filter bar here. `FilterBar` already sits above
+                                        // this branch and owns category, radius and verified, and its rate drawer
+                                        // owns price. Adding the controls again inside the tab put two sets of the
+                                        // same switches on one screen, which is worse than either alone -- so this
+                                        // uses the filter STATE those controls write, and only renders the result
+                                        // and the explanation.
+                                        DiscoveryControls(
+                                            availableNowOnly = discoveryFilter.availableNowOnly,
+                                            onToggleAvailableNow = {
+                                                viewModel.setAvailableNowOnly(!discoveryFilter.availableNowOnly)
+                                            },
+                                            sort = discoveryFilter.sort,
+                                            onSortChange = { viewModel.setDiscoverySort(it) }
+                                        )
+                                        if (filteredProviders.isEmpty()) {
+                                            NoWorkersFound(
+                                                explanation = emptyExplanation,
+                                                // The relaxation is applied by the view model, which owns both
+                                                // halves of the criteria. Rebuilding the criteria here would need
+                                                // this screen to know which half holds each constraint -- the
+                                                // coupling that produced the duplicate state in the first place.
+                                                onRelax = { suggestion -> viewModel.relaxDiscovery(suggestion.reason) },
+                                                onClearFilters = { viewModel.clearDiscoveryFilter() },
+                                                onRequestHelp = {
+                                                    bugReportScreen = "providers"
+                                                    isBugReportOpen = true
+                                                }
+                                            )
+                                        } else {
+                                            ProviderListContent(
+                                                providers = filteredProviders,
                                         onViewProfile = { viewModel.selectProvider(it) },
                                         onQuickRequest = { viewModel.selectProvider(it) },
                                         isAuthenticated = isAuthenticated,
                                         onTriggerAuth = { viewModel.triggerAuthFlow(it) },
-                                        workerStats = workerStats,
-                                        onLoadWorkerStats = { viewModel.loadWorkerStats(it) }
-                                    )
+                                                workerStats = workerStats,
+                                                onLoadWorkerStats = { viewModel.loadWorkerStats(it) }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1087,7 +1155,20 @@ fun MainScreen(
         // R10-P2-02: the safety desk.
         onOpenSafetyDesk = { isSafetyDeskOpen = true },
         onOpenSafetyIncident = { isIncidentSheetOpen = true },
-        onOpenDataBackup = { isDataBackupOpen = true },
+        onOpenInviteFriends = {
+            viewModel.loadReferrals()
+            isInviteFriendsOpen = true
+        },
+        onOpenSafetyAppeal = { viewModel.openSafetyAppeal("") },
+        onOpenSavedWorkers = {
+            viewModel.loadSavedWorkers()
+            isSavedWorkersOpen = true
+        },
+        onOpenBugReport = {
+            bugReportScreen = "tab:${activeMobileTab.id.lowercase()}"
+            isBugReportOpen = true
+        },
+        onSuggestImprovement = { isImprovementOpen = true },
         onOpenPrivacyPolicy = { isPrivacyPolicyOpen = true },
         onOpenDeleteAccount = {
             viewModel.resetAccountDeletionState()
@@ -1259,48 +1340,87 @@ fun MainScreen(
         }
     )
 
-    DataBackupDialog(
-        isOpen = isDataBackupOpen,
-        onDismiss = { isDataBackupOpen = false },
-        providers = providers,
-        jobs = jobs
+    // T43: Report a Bug. The backend (submitBugReport + triageBugReports + the diagnostics allowlist and
+    // secret redaction in bugReporting.ts) has been complete for several rounds; this is the first caller.
+    BugReportSheet(
+        isOpen = isBugReportOpen,
+        onDismiss = { isBugReportOpen = false },
+        currentScreen = bugReportScreen,
+        onSubmit = { category, title, description, screen ->
+            viewModel.submitBugReport(category, title, description, screen)
+        }
+    )
+
+    // Requirement 38: invite foundation.
+    val referralCode by viewModel.referralCode.collectAsStateWithLifecycle()
+    val referralSummary by viewModel.referralSummary.collectAsStateWithLifecycle()
+    val referralMessage by viewModel.referralMessage.collectAsStateWithLifecycle()
+    val referralLoading by viewModel.referralLoading.collectAsStateWithLifecycle()
+    InviteFriendsSheet(
+        isOpen = isInviteFriendsOpen,
+        onDismiss = { isInviteFriendsOpen = false },
+        referralCode = referralCode,
+        summary = referralSummary,
+        isLoading = referralLoading,
+        message = referralMessage,
+        onAcceptCode = { code -> viewModel.acceptReferral(code) },
+        onReload = { viewModel.loadReferrals() }
+    )
+
+    // Requirement 37: saved workers. Loaded when opened rather than kept live, so a stale list cannot
+    // outlive the account it belonged to.
+    val savedWorkers by viewModel.savedWorkers.collectAsStateWithLifecycle()
+    val savedWorkersLoading by viewModel.savedWorkersLoading.collectAsStateWithLifecycle()
+    val savedWorkersMessage by viewModel.savedWorkersMessage.collectAsStateWithLifecycle()
+    SavedWorkersSheet(
+        isOpen = isSavedWorkersOpen,
+        onDismiss = { isSavedWorkersOpen = false },
+        workers = savedWorkers,
+        isLoading = savedWorkersLoading,
+        message = savedWorkersMessage,
+        onUnsave = { providerId -> viewModel.toggleSavedWorker(providerId, save = false) },
+        onFindWorkers = {
+            isSavedWorkersOpen = false
+            viewModel.setMobileTab(MobileTab.Providers)
+        }
+    )
+
+    // T44: Suggest an Improvement. Deliberately a separate door from the bug sheet: a suggestion has no
+    // "what broke", no diagnostics and no SLA, and pretending otherwise buries it in a defect queue.
+    ImprovementSuggestionSheet(
+        isOpen = isImprovementOpen,
+        onDismiss = { isImprovementOpen = false },
+        currentScreen = bugReportScreen,
+        onSubmit = { title, description, area, screen ->
+            viewModel.submitSuggestion(title, description, area, screen)
+        }
     )
 
     // R09: the privacy sheet records consent, offers the export and records withdrawal — it is no
     // longer a sheet that ends in a dismissal.
     val privacyConsentState by viewModel.privacyConsentState.collectAsStateWithLifecycle()
     val privacyConsentMessage by viewModel.privacyConsentMessage.collectAsStateWithLifecycle()
-    val dataExportState by viewModel.dataExportState.collectAsStateWithLifecycle()
-    val dataExportMessage by viewModel.dataExportMessage.collectAsStateWithLifecycle()
-    val dataExportJson by viewModel.dataExportJson.collectAsStateWithLifecycle()
-    val shareContext = LocalContext.current
-    LaunchedEffect(dataExportJson) {
-        val json = dataExportJson
-        if (!json.isNullOrBlank()) {
-            DataBackupHelper.exportAndShareFile(
-                shareContext,
-                json,
-                "SkillsExchange_MyData"
-            )
-            // Handed to the share sheet once; the state stays DONE so the button reads "Export again".
-            viewModel.consumeDataExportJson()
-        }
-    }
+    // Requirement 50: no payload is collected and nothing is shared. Asking produces a REQUEST; the copy
+    // comes through support once identity is confirmed, which is why there is no JSON state to observe.
+    val dataAccessState by viewModel.dataAccessState.collectAsStateWithLifecycle()
+    val dataAccessMessage by viewModel.dataAccessMessage.collectAsStateWithLifecycle()
+    val dataAccessRequestId by viewModel.dataAccessRequestId.collectAsStateWithLifecycle()
     PrivacyAndTermsSheet(
         isOpen = isPrivacyPolicyOpen,
         consentState = privacyConsentState,
         consentMessage = privacyConsentMessage,
-        exportState = dataExportState,
-        exportMessage = dataExportMessage,
+        accessState = dataAccessState,
+        accessMessage = dataAccessMessage,
+        accessRequestId = dataAccessRequestId,
         policyVersion = viewModel.privacyPolicyVersion,
         onAccept = viewModel::acceptPrivacyPolicy,
         onWithdraw = viewModel::withdrawConsent,
         onStopMarketing = viewModel::withdrawOptionalConsent,
-        onExportData = viewModel::exportMyData,
+        onRequestDataAccess = { viewModel.requestDataAccess() },
         onDismiss = {
             isPrivacyPolicyOpen = false
             viewModel.resetPrivacyConsentState()
-            viewModel.resetDataExportState()
+            viewModel.resetDataAccessState()
         }
     )
 

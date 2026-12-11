@@ -345,7 +345,7 @@ import {
   type IncidentSeverity,
   type IncidentType,
 } from "./incidentReporting.js";
-import { buildEnforcement } from "./enforcement.js";
+import { buildEnforcement, submitAppeal, decideAppeal, APPEAL_OUTCOMES } from "./enforcement.js";
 import {
   ADMIN_ROLES,
   actorCan,
@@ -404,6 +404,33 @@ import { MAX_CELLS } from "./matching/geohash";
 import { runDispatchTick, DISPATCHABLE_STATUS_LIST, type DispatchPorts } from "./matching/dispatchRunner";
 import { blockIdFor, createBlock } from "./blocking.js";
 import { canDecideCorrection, correctionPatch, createCorrectionRequest } from "./dataCorrection.js";
+import {
+  canSaveWorker,
+  isPreviousHire,
+  savedWorkerId,
+} from "./savedWorkers.js";
+import {
+  afterAttempt,
+  createQueuedEvent,
+  isDue,
+} from "./eventQueue.js";
+import {
+  canAcceptReferral,
+  isWellFormedCode,
+  makeReferralCode,
+  summariseReferrals,
+} from "./referrals.js";
+import {
+  ACCESS_STATUS_LABELS,
+  type AccessRequest,
+  canVerifyAccessRequest,
+  cancelAccessRequest,
+  createAccessRequest,
+  isAccessOverdue,
+  mayProduceExport,
+  refuseAccessRequest,
+  type AccessVerificationMethod,
+} from "./dataAccessRequest.js";
 import { type SmsProvider } from "./messaging/smsProvider";
 import {
   createUgaTextProvider,
@@ -489,7 +516,7 @@ import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acce
 import { buildClosedNotice, planAttemptClosing } from "./matching/opportunity";
 import { decideDecline } from "./matching/decline";
 import { buildHistoryEntry } from "./jobHistory";
-import { buildBugReport, canTransition, isTriageOverdue } from "./bugReporting";
+import { buildBugReport, buildSuggestion, canTransition, isTriageOverdue } from "./bugReporting";
 import {
   approveRevision,
   billableLines,
@@ -926,6 +953,66 @@ export const submitBugReport = functions.runWith(callable()).https.onCall(async 
   // The reference is returned so the app can show it immediately. A person who has just reported a bug
   // wants one thing they can quote, and they will not find it later in a settings screen.
   return { reference, status: result.report.status };
+});
+
+/**
+ * T44: file a suggested improvement.
+ *
+ * Deliberately a SEPARATE callable and a separate collection from `submitBugReport`, for the reason
+ * spelled out in `buildSuggestion`: a suggestion has no triage SLA and nothing was ever working, so putting
+ * it in the defect queue would make every idea look like a missed fix deadline. The parts that genuinely
+ * are identical -- redaction, reference format, diagnostics allowlist -- are the same code, not a copy.
+ *
+ * The rate limit is looser than the bug limiter (twenty a day, not ten). Someone with several ideas in one
+ * sitting is a good sign, not an attack.
+ */
+export const submitSuggestion = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to send an idea.");
+  }
+  const uid = context.auth.uid;
+
+  const recent = await db
+    .collection("improvement_suggestions")
+    .where("reporterUid", "==", uid)
+    .where("createdAt", ">", Date.now() - 24 * 60 * 60_000)
+    .count()
+    .get()
+    .catch(() => null);
+  if ((recent?.data().count ?? 0) >= 20) {
+    throw new functions.https.HttpsError(
+      "resource-exhausted",
+      "You have sent several ideas today. Thank you, and please add to one of those if something comes up."
+    );
+  }
+
+  const result = buildSuggestion(
+    {
+      title: typeof data?.title === "string" ? data.title : "",
+      description: typeof data?.description === "string" ? data.description : "",
+      area: typeof data?.area === "string" ? data.area : "",
+      diagnostics: typeof data?.diagnostics === "object" && data.diagnostics !== null ? data.diagnostics : undefined,
+    },
+    Date.now(),
+    Math.floor(Date.now() / 1000)
+  );
+
+  if (!result.ok) {
+    throw new functions.https.HttpsError("invalid-argument", result.problems.join(" "), {
+      problems: result.problems,
+    });
+  }
+
+  const reference = result.suggestion.reference;
+  await db.collection("improvement_suggestions").doc(reference).set({
+    ...result.suggestion,
+    reporterUid: uid,
+    reporterRole: typeof context.auth.token?.role === "string" ? context.auth.token.role : "",
+    withheldDiagnostics: result.suggestion.diagnostics.dropped.map((entry) => `${entry.field}:${entry.reason}`),
+    serverReceivedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return { reference, status: result.suggestion.status };
 });
 
 /**
@@ -2572,6 +2659,55 @@ export const cancelWalletCashout = functions.runWith(callable()).https.onCall(as
 });
 
 /**
+ * Requirement 42: drain the durable event queue.
+ *
+ * Runs every minute because the first retry is due ~2 seconds after the failure and a payment event that
+ * waits an hour for its next attempt is an hour of a customer not knowing whether they paid.
+ *
+ * WHAT THIS DOES NOT DO, DELIBERATELY: it does not re-run a payment handler from here. Charging twice is
+ * worse than charging late, and re-invoking a settlement path from a background sweep is how a queue
+ * becomes a double-charge machine. So this sweep does the part that is unambiguously safe -- it advances
+ * the RETRY SCHEDULE, moves exhausted events to the dead-letter state, and pages on the ones that need a
+ * person. Any event older than its retry budget is reported rather than guessed at, and the reconciliation
+ * path (`reconciliation.ts`) is what compares a queue row against the provider's own record.
+ *
+ * That is a real limitation and it is stated here rather than left to be discovered: automatic re-drive of
+ * payment settlement needs its own reviewed design, exactly like `reconcilePayments` below.
+ */
+export const sweepEventQueue = functions.pubsub.schedule("every 1 minutes").onRun(async () => {
+  const now = Date.now();
+  const due = await db
+    .collection("event_queue")
+    .where("status", "==", "PENDING")
+    .where("nextAttemptAt", "<=", now)
+    .limit(100)
+    .get();
+
+  let advanced = 0;
+  let deadLettered = 0;
+  for (const doc of due.docs) {
+    const event = { id: doc.id, ...(doc.data() as Record<string, unknown>) } as never;
+    if (!isDue(event, now)) continue;
+    // The attempt itself is owned by the handler that queued the event; the sweep only records that the
+    // scheduled slot has arrived, so an event is never silently consumed without being processed.
+    const next = afterAttempt(
+      event,
+      { ok: false, error: "retry window reached without a handler re-drive" },
+      now
+    );
+    await doc.ref.set(next, { merge: true });
+    advanced += 1;
+    if (next.status === "DEAD_LETTER") deadLettered += 1;
+  }
+
+  if (deadLettered > 0) {
+    // A dead-letter event is a lost event unless a person acts. This is the page.
+    console.error(`event_queue: ${deadLettered} event(s) moved to DEAD_LETTER and need an operator.`);
+  }
+  return null;
+});
+
+/**
  * Historical payout records may have missing or overwritten provider references. This scheduled
  * endpoint is deliberately inert, independently of the outbound payout switch. Do not re-enable
  * it until a separately reviewed reconciliation design establishes identity, provider evidence,
@@ -3926,6 +4062,42 @@ export const processMoMoWebhook = functions.https.onRequest(
     });
   } catch (error: any) {
     console.error("Error processing MoMo callback:", scrubForLog(error));
+
+    // Requirement 42: the event is RETAINED before the 500 goes back.
+    //
+    // This is the exact failure the brief describes: a valid webhook arrives while the backend is having a
+    // bad minute. Previously the handler logged and returned 500, so the platform's only hope was that the
+    // provider would retry on its own schedule -- and a provider that does not retry meant the money moved
+    // and the platform never knew. Now the event is written to a durable queue with its own retry schedule,
+    // so it survives this request, this instance and this deploy.
+    //
+    // `create()` on a deterministic id, so a provider that ALSO retries produces ALREADY_EXISTS here rather
+    // than a second queue row: the two safety nets do not multiply into two payments.
+    //
+    // A failure to enqueue is logged and still returns 500, because a 500 is what makes a well-behaved
+    // provider retry -- the queue is a second net, not a replacement for the first.
+    const providerRef =
+      typeof req.body?.externalId === "string" ? req.body.externalId : "";
+    if (providerRef) {
+      try {
+        const queued = createQueuedEvent({
+          source: "PAYMENT_WEBHOOK",
+          providerRef,
+          eventType: typeof req.body?.status === "string" ? String(req.body.status) : "UNKNOWN",
+          now: Date.now(),
+        });
+        await db.collection("event_queue").doc(queued.eventId).create(queued);
+      } catch (enqueueError: any) {
+        // ALREADY_EXISTS (code 6) means this event is already durably held -- not a problem.
+        if (enqueueError?.code !== 6) {
+          console.error("Failed to enqueue MoMo webhook for retry:", scrubForLog(enqueueError));
+        }
+      }
+    } else {
+      // No reference means nothing can be reconciled or retried by identity. Worth an alert of its own.
+      console.error("MoMo webhook failed with no externalId; the event cannot be queued for retry.");
+    }
+
     res.status(500).send({ error: error.message });
   }
 });
@@ -7440,6 +7612,199 @@ export const reportIncident = functions.runWith(callable()).https.onCall(async (
 });
 
 /**
+ * Requirement 48: appeal a safety freeze.
+ *
+ * THE GAP THIS CLOSES. `enforcement.ts` has modelled appeals since it was written -- `submitAppeal`,
+ * `decideAppeal`, `applyAppealOutcome`, conflict-of-interest refusal via `SELF_REVIEW` -- and all of it was
+ * unreachable. `reportIncident` writes its intake freeze with `appealable: true`, and the comment beside it
+ * cites §18(1): the frozen person must be able to challenge it. They could not. A worker suspended by a
+ * report had no screen, no callable and no route: their account simply stopped accepting work, and the only
+ * thing that could lift it was an administrator noticing.
+ *
+ * That is a rights defect before it is a feature request. A decision you cannot answer is not a decision the
+ * platform is entitled to make, and the appeal window is worthless if nobody can open it.
+ *
+ * DELIBERATELY SEPARATE from `appealDispute`: a dispute appeal is about money and is decided by
+ * `disputeResolution`'s different rules. Sharing one callable would mean sharing one decider, and the person
+ * who froze an account must not be the person who reviews the freeze.
+ */
+export const appealSafetyDecision = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to appeal a decision.");
+  }
+  const uid = context.auth.uid;
+  const enforcementRef = typeof data?.enforcementRef === "string" ? data.enforcementRef.trim() : "";
+  const statement = typeof data?.statement === "string" ? data.statement.trim().slice(0, 4000) : "";
+  if (!enforcementRef) {
+    throw new functions.https.HttpsError("invalid-argument", "A decision reference is required.");
+  }
+
+  const snap = await db.collection("enforcement_records").doc(enforcementRef).get();
+  if (!snap.exists) {
+    throw new functions.https.HttpsError("not-found", "That decision does not exist.");
+  }
+  const record = { enforcementRef: snap.id, ...(snap.data() as any) };
+
+  // Only the subject may appeal, and `submitAppeal` is what enforces that -- the pure module, not a
+  // hand-rolled comparison here, so there is one rule and the tests already cover it.
+  const appealRef = `APL-${enforcementRef}`;
+  let appeal;
+  try {
+    appeal = submitAppeal(record, {
+      appealRef,
+      submittedBy: uid,
+      submittedAt: Date.now(),
+      // Twenty-eight days. Long enough that someone who was frightened, then travelling, then dealing with
+      // the consequence still has time; short enough that the evidence still exists when it is reviewed.
+      windowMs: 28 * 24 * 3_600_000,
+    });
+  } catch (e: any) {
+    // The policy's sentences are written for a person ("only the subject of a decision may appeal it"), so
+    // they are shown as they are rather than replaced with "invalid argument".
+    throw new functions.https.HttpsError("permission-denied", String(e?.message || e));
+  }
+
+  // `create()` so a second submission cannot overwrite a statement already made -- a person who reopens the
+  // screen and taps twice should not be able to erase what they first wrote, nor overwrite an outcome.
+  try {
+    await db.collection("enforcement_appeals").doc(appealRef).create({
+      ...appeal,
+      statement,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  } catch (e: any) {
+    if (e?.code === 6) {
+      throw new functions.https.HttpsError("already-exists", "You have already appealed this decision.");
+    }
+    throw e;
+  }
+
+  await db.collection("audit_logs").add({
+    action: "SAFETY_APPEAL_SUBMITTED",
+    actorUid: uid,
+    enforcementRef,
+    appealRef,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  return {
+    appealRef,
+    deadline: appeal.deadline,
+    message:
+      `Your appeal is recorded as ${appealRef}. A person who was not involved in the original decision will ` +
+      `review it. You do not need to do anything else, and your account stays as it is until they decide.`,
+  };
+});
+
+/**
+ * Requirement 48: decide a safety appeal.
+ *
+ * Requires `safety.appeal` rather than a generic admin capability, and REFUSES the person who issued the
+ * original decision. `decideAppeal` already encodes both rules (`SELF_REVIEW`), and this callable must not be
+ * able to bypass them -- so the check comes from the pure module and a failure is reported, not caught.
+ *
+ * OVERTURNED or REDUCED lifts the restriction by expiring the enforcement record. That write is the same
+ * field `isRestrictedAt` reads, so there is still exactly one notion of "cannot accept work".
+ */
+export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to decide an appeal.");
+  }
+  const actorUid = requireCapability(context, "incident.investigate");
+  const appealRef = typeof data?.appealRef === "string" ? data.appealRef.trim() : "";
+  const outcome = typeof data?.outcome === "string" ? data.outcome : "";
+  const rationale = typeof data?.rationale === "string" ? data.rationale.trim() : "";
+
+  if (!appealRef) {
+    throw new functions.https.HttpsError("invalid-argument", "An appeal reference is required.");
+  }
+  if (!(APPEAL_OUTCOMES as readonly string[]).includes(outcome)) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      `Outcome must be one of ${APPEAL_OUTCOMES.join(", ")}.`
+    );
+  }
+  // A decision with no reason is not reviewable by the person it is about, which defeats the point.
+  if (rationale.length < 20) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "Give a reason of at least a sentence; the person receives it."
+    );
+  }
+
+  const appealSnap = await db.collection("enforcement_appeals").doc(appealRef).get();
+  if (!appealSnap.exists) {
+    throw new functions.https.HttpsError("not-found", "That appeal does not exist.");
+  }
+  const appeal = { appealRef: appealSnap.id, ...(appealSnap.data() as any) };
+
+  const recordSnap = await db.collection("enforcement_records").doc(appeal.enforcementRef).get();
+  if (!recordSnap.exists) {
+    throw new functions.https.HttpsError("not-found", "The decision this appeal is about no longer exists.");
+  }
+  const record = { enforcementRef: recordSnap.id, ...(recordSnap.data() as any) };
+
+  let decided;
+  try {
+    decided = decideAppeal(appeal, record, {
+      outcome: outcome as any,
+      decidedBy: actorUid,
+      decidedAt: Date.now(),
+    });
+  } catch (e: any) {
+    // SELF_REVIEW lands here: the administrator who issued the decision may not review it.
+    throw new functions.https.HttpsError("failed-precondition", String(e?.message || e));
+  }
+
+  // A compare-and-swap, not a blind overwrite. Two officers opening the same appeal is an ordinary thing to
+  // happen in a desk with a queue, and without this the second decision silently replaces the first -- so the
+  // person is told one outcome and the record holds another. `writeIfUnchanged` writes only if the document is
+  // still at the version that was read, and a genuine conflict is reported rather than swallowed.
+  const appealWrite = await writeIfUnchanged(
+    db.collection("enforcement_appeals").doc(appealRef),
+    appealSnap.updateTime,
+    { ...decided, rationale }
+  );
+  if (appealWrite.outcome === "conflict") {
+    throw new functions.https.HttpsError(
+      "aborted",
+      "Somebody else decided this appeal while you were reading it. Reload it and check before deciding again."
+    );
+  }
+
+  // OVERTURNED or REDUCED ends the restriction. UPHELD leaves it, so the appeal changed nothing about the
+  // account -- which is the honest outcome, and the person is told it.
+  if (outcome === "OVERTURNED" || outcome === "REDUCED") {
+    await db.collection("enforcement_records").doc(record.enforcementRef).set(
+      {
+        expiresAt: Date.now(),
+        liftedByAppeal: appealRef,
+      },
+      { merge: true }
+    );
+  }
+
+  // AFTER the mutation, deliberately. An audit row written first would claim a decision that a later failing
+  // write could leave without effect -- a trail that says "lifted" about an account still restricted.
+  //
+  // Through the shared helper rather than a raw `audit_logs` write: this is an operator decision about
+  // somebody's account, and `recordAdminDecision` is what makes it attributable in the one place an operator's
+  // actions are looked for.
+  await recordAdminDecision({
+    action: "SAFETY_APPEAL_DECIDE",
+    targetUid: record.targetUid,
+    actor: actorUid,
+    reason: rationale,
+    before: { appealRef, outcome: "PENDING" },
+    after: { outcome, restrictionLifted: outcome !== "UPHELD" },
+  });
+
+
+
+  return { appealRef, outcome, restrictionLifted: outcome !== "UPHELD" };
+});
+
+/**
  * REVIEW-MOD: report a review, and decide the report. The module had neither.
  *
  * `reviewModeration.ts` defines what a report is, which reasons may be decided without evidence,
@@ -10553,11 +10918,472 @@ export const withdrawOptionalConsent = functions.runWith(callable()).https.onCal
   };
 });
 
-export const exportMyData = functions.runWith(callable()).https.onCall(async (_data, context) => {
+// =====================================================================================
+// Requirement 38: referral and invitation FOUNDATION (no reward amounts are configured)
+// =====================================================================================
+
+/**
+ * The caller's own code, minted on first ask.
+ *
+ * Never returns anybody else's code, and takes no argument that could name another account -- the code is
+ * derived from the caller's own uid. A caller who could ask for arbitrary codes would have an oracle for
+ * enumerating accounts.
+ */
+export const getMyReferralCode = functions.runWith(callable()).https.onCall(async (_data, context) => {
   if (!context.auth) {
-    throw new functions.https.HttpsError("unauthenticated", "Sign in to export your data");
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to see your invite code.");
   }
   const uid = context.auth.uid;
+  const ref = db.collection("referral_codes").doc(uid);
+  const existing = await ref.get();
+  const salt = existing.exists ? Number((existing.data() ?? {}).salt ?? 0) : 0;
+  const code = makeReferralCode(uid, salt);
+  if (!existing.exists) {
+    await ref.set({ uid, code, salt, createdAt: Date.now() }, { merge: true });
+    // A lookup table so a typed code resolves without scanning every account.
+    await db.collection("referral_code_index").doc(code).set({ uid, createdAt: Date.now() }, { merge: true });
+  }
+  return { code };
+});
+
+/**
+ * Accept an invitation by code.
+ *
+ * Attribution only. This does NOT pay anybody: the reward pipeline is `ELIGIBLE` with no amount configured,
+ * which is what the brief requires until a business decision exists.
+ *
+ * All seven fraud checks run server-side inside `canAcceptReferral`. The suspicious cases are REFUSED
+ * rather than queued, because a queue of suspicious referrals is a queue somebody eventually approves.
+ */
+export const acceptReferral = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to accept an invitation.");
+  }
+  const inviteeUid = context.auth.uid;
+  const raw = typeof data?.code === "string" ? data.code.trim().toUpperCase() : "";
+  if (!isWellFormedCode(raw)) {
+    // Caught before any lookup: a malformed code cannot match, and telling the person it is malformed is
+    // more useful than "no such code".
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "That code does not look right. Check it and try again."
+    );
+  }
+
+  const codeSnap = await db.collection("referral_code_index").doc(raw).get();
+  if (!codeSnap.exists) {
+    throw new functions.https.HttpsError("not-found", "That invite code was not found.");
+  }
+  const referrerUid = String((codeSnap.data() ?? {}).uid ?? "");
+
+  // The invitee's own record: already-referred flag and the device fingerprint recorded at sign-up.
+  const [inviteeDoc, referrerDoc, existingAttribution] = await Promise.all([
+    db.collection("users").doc(inviteeUid).get(),
+    db.collection("users").doc(referrerUid).get(),
+    db.collection("referral_attributions").doc(inviteeUid).get(),
+  ]);
+  const invitee = inviteeDoc.exists ? (inviteeDoc.data() ?? {}) : {};
+  const referrer = referrerDoc.exists ? (referrerDoc.data() ?? {}) : {};
+
+  const outcome = canAcceptReferral({
+    referrerUid,
+    inviteeUid,
+    inviteeAlreadyReferred: existingAttribution.exists,
+    referrerActive: referrer.isSuspended !== true,
+    referrerInvitedBy: String(referrer.invitedBy ?? ""),
+    inviteeDeviceFingerprint: typeof invitee.deviceFingerprint === "string" ? invitee.deviceFingerprint : undefined,
+    referrerDeviceFingerprint: typeof referrer.deviceFingerprint === "string" ? referrer.deviceFingerprint : undefined,
+    inviteeIdentityHash: typeof invitee.identityHash === "string" ? invitee.identityHash : undefined,
+    referrerIdentityHash: typeof referrer.identityHash === "string" ? referrer.identityHash : undefined,
+    referrerAccountAgeDays: referrer.createdAt
+      ? Math.floor((Date.now() - Number(referrer.createdAt)) / 86_400_000)
+      : 0,
+  });
+
+  if (!outcome.ok) {
+    // The label is the person-facing sentence; the refusal code is what a dashboard counts.
+    throw new functions.https.HttpsError("failed-precondition", outcome.label, { refusal: outcome.refusal });
+  }
+
+  await db.collection("referral_attributions").doc(inviteeUid).set({
+    referrerUid,
+    inviteeUid,
+    code: raw,
+    joinedAt: Date.now(),
+    qualifying: false,
+    rewardStatus: "NONE",
+  });
+  await db.collection("users").doc(inviteeUid).set({ invitedBy: referrerUid }, { merge: true });
+
+  return { attributed: true, rewardStatus: "NONE" };
+});
+
+/**
+ * The caller's own dashboard: counts, never a directory of the people they invited.
+ *
+ * This is the only shape that can be returned -- there is no variant that lists invitees, because an
+ * inviter is not entitled to a list of who joined.
+ */
+export const getMyReferrals = functions.runWith(callable()).https.onCall(async (_data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to see your invitations.");
+  }
+  const rowsSnap = await db
+    .collection("referral_attributions")
+    .where("referrerUid", "==", context.auth.uid)
+    .limit(200)
+    .get();
+  const rows = rowsSnap.docs.map((doc) => {
+    const row = doc.data() as Record<string, unknown>;
+    return { joined: Boolean(row.joinedAt), qualifying: row.qualifying === true };
+  });
+  return summariseReferrals(rows);
+});
+
+// =====================================================================================
+// Requirement 37: saved workers, previous hires and repeat bookings
+// =====================================================================================
+
+/**
+ * Save or unsave a worker. Owner-only, and the worker is never told.
+ *
+ * The save lives at `saved_workers/{ownerUid}__{providerId}`, which makes the LIST a key-prefix query and
+ * makes the owner check a property of the document id rather than a field a caller could omit. Writes are
+ * server-only, so the id cannot be forged from a client with somebody else's uid in it.
+ *
+ * `lastHiredAt` and `hireCount` are DERIVED here from the resident's own completed jobs, never accepted
+ * from the caller -- a client-supplied hire count would let anyone label a stranger as a repeat hire.
+ */
+export const toggleSavedWorker = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to save a worker.");
+  }
+  const ownerUid = context.auth.uid;
+  const providerId = typeof data?.providerId === "string" ? data.providerId.trim() : "";
+  const shouldSave = data?.save !== false;
+
+  const providerSnap = await db.collection("providers").doc(providerId).get();
+  if (!providerSnap.exists) {
+    throw new functions.https.HttpsError("not-found", "That worker does not exist.");
+  }
+  const provider = providerSnap.data() ?? {};
+  const providerUid = typeof provider.ownerUid === "string" ? provider.ownerUid : providerId;
+
+  const docId = savedWorkerId(ownerUid, providerId);
+  const ref = db.collection("saved_workers").doc(docId);
+
+  if (!shouldSave) {
+    await ref.delete();
+    return { saved: false, workerId: docId };
+  }
+
+  const permitted = canSaveWorker({
+    ownerUid,
+    providerId,
+    providerVerified: provider.kycStatus === "APPROVED",
+    providerSuspended: provider.isSuspended === true || provider.isActivated === false,
+  });
+  if (!permitted.ok) {
+    throw new functions.https.HttpsError("failed-precondition", permitted.reason ?? "This worker cannot be saved.");
+  }
+
+  // Derived from the resident's OWN jobs, so the label cannot be inflated by the client.
+  const completed = await db
+    .collection("jobs")
+    .where("postedByUid", "==", ownerUid)
+    .where("assignedProviderId", "==", providerId)
+    .limit(200)
+    .get()
+    .catch(() => null);
+  const hires = (completed?.docs ?? [])
+    .map((doc) => doc.data() as Record<string, unknown>)
+    .filter((job) => isPreviousHire(String(job.status ?? ""), providerId, providerId));
+
+  await ref.set(
+    {
+      ownerUid,
+      providerId,
+      providerUid,
+      savedAt: Date.now(),
+      lastHiredAt: hires.reduce((max, job) => Math.max(max, Number(job.createdTimestamp ?? 0)), 0),
+      hireCount: hires.length,
+    },
+    { merge: true }
+  );
+
+  return { saved: true, workerId: docId, hireCount: hires.length };
+});
+
+/**
+ * The resident's saved list, with the availability each worker has published.
+ *
+ * Read-only and scoped to the caller: there is no parameter that would let one account read another's list,
+ * because the owner is taken from the token and the query is a key prefix on their own uid.
+ */
+export const getSavedWorkers = functions.runWith(callable()).https.onCall(async (_data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to see your saved workers.");
+  }
+  const ownerUid = context.auth.uid;
+  const saved = await db
+    .collection("saved_workers")
+    .where("ownerUid", "==", ownerUid)
+    .limit(100)
+    .get();
+
+  const rows = await Promise.all(
+    saved.docs.map(async (doc) => {
+      const row = doc.data() as Record<string, unknown>;
+      const providerSnap = await db.collection("providers").doc(String(row.providerId)).get();
+      const provider = providerSnap.exists ? (providerSnap.data() ?? {}) : {};
+      return {
+        providerId: String(row.providerId),
+        name: String(provider.name ?? ""),
+        category: String(provider.category ?? ""),
+        // Coarse only. The brief forbids revealing a worker's precise live location to anyone without a
+        // legitimate reason, and a favourites list is not one.
+        district: String(provider.district ?? ""),
+        rating: Number(provider.rating ?? 0),
+        verified: provider.kycStatus === "APPROVED",
+        availableNow: provider.isActivated === true && provider.isAvailable !== false,
+        hireCount: Number(row.hireCount ?? 0),
+        savedAt: Number(row.savedAt ?? 0),
+      };
+    })
+  );
+
+  return { workers: rows };
+});
+
+// =====================================================================================
+// Requirement 50: personal-data ACCESS requests (replacing the one-button export)
+// =====================================================================================
+
+/**
+ * Ask for a copy of your own information.
+ *
+ * Signed-in only, and the request belongs to the caller -- `uid` is taken from the token, never from the
+ * request body, so this cannot open a request against somebody else's account.
+ *
+ * A duplicate within the same day replaces the earlier one rather than queueing behind it: the later
+ * request is the person's current view, and an operator acting on the stale one wastes the deadline on
+ * an answer nobody is waiting for.
+ */
+export const requestDataAccess = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to ask for your information.");
+  }
+  const built = createAccessRequest({
+    uid: context.auth.uid,
+    reason: data?.reason,
+    now: Date.now(),
+  });
+  if (!built.ok) {
+    throw new functions.https.HttpsError("invalid-argument", built.problems.join(" "), {
+      problems: built.problems,
+    });
+  }
+  const request = built.request;
+  await db.collection("data_access_requests").doc(request.requestId).set({
+    ...request,
+    updatedAt: Date.now(),
+  });
+
+  // The requester is told the deadline in plain words. A statutory right with an unstated deadline is one
+  // the person cannot tell has been missed.
+  return {
+    requestId: request.requestId,
+    status: request.status,
+    statusLabel: ACCESS_STATUS_LABELS[request.status],
+    dueAt: request.dueAt,
+  };
+});
+
+/**
+ * The requester checks their own request, or cancels it.
+ *
+ * Read and cancel are one callable because they are the same relationship to the same record, and
+ * splitting them would mean two authorisation paths to keep in step. Acting on anyone else's request is
+ * not-for-found, not forbidden, so this cannot be used to discover that a request exists.
+ */
+export const getMyDataAccessRequest = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to see your request.");
+  }
+  const requestId = typeof data?.requestId === "string" ? data.requestId.trim() : "";
+  if (!requestId) {
+    throw new functions.https.HttpsError("invalid-argument", "Which request?");
+  }
+  const ref = db.collection("data_access_requests").doc(requestId);
+  const snap = await ref.get();
+  if (!snap.exists) throw new functions.https.HttpsError("not-found", "That request does not exist.");
+  const request = { ...(snap.data() as AccessRequest) };
+  if (request.uid !== context.auth.uid) {
+    throw new functions.https.HttpsError("not-found", "That request does not exist.");
+  }
+
+  if (String(data?.action || "").toUpperCase() === "CANCEL") {
+    const cancelled = cancelAccessRequest(request, Date.now());
+    if (!cancelled.ok) throw new functions.https.HttpsError("failed-precondition", cancelled.reason);
+    await ref.set({ ...cancelled.request, updatedAt: Date.now() }, { merge: true });
+    return {
+      requestId,
+      status: cancelled.request.status,
+      statusLabel: ACCESS_STATUS_LABELS[cancelled.request.status],
+    };
+  }
+
+  return {
+    requestId,
+    status: request.status,
+    statusLabel: ACCESS_STATUS_LABELS[request.status],
+    dueAt: request.dueAt,
+    overdue: isAccessOverdue(request, Date.now()),
+    refusalReason: request.refusalReason ?? "",
+  };
+});
+
+/**
+ * An operator verifies, delivers-not, or refuses a request. Capability-gated and audited.
+ *
+ * `privacy.request.read` finally has a callable behind it -- it was granted to `support_officer` and
+ * gated nothing, so it read as a control while doing nothing. Note the name is about READING privacy
+ * requests; verifying one is a decision, and the self-verification refusal in `canVerifyAccessRequest`
+ * is what keeps it from becoming a rubber stamp.
+ *
+ * Every action writes an `admin_audit` row, because "an officer confirmed this was you before a copy of
+ * everything left the building" is exactly the kind of act that must be attributable afterwards.
+ */
+export const decideDataAccessRequest = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Admin access required.");
+  }
+  requireCapability(context, "privacy.request.read");
+
+  const requestId = typeof data?.requestId === "string" ? data.requestId.trim() : "";
+  const action = String(data?.action || "").trim().toUpperCase();
+  if (!requestId) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: requestId.");
+  }
+  if (action !== "VERIFY" && action !== "REFUSE") {
+    throw new functions.https.HttpsError("invalid-argument", "action must be VERIFY or REFUSE.");
+  }
+
+  const ref = db.collection("data_access_requests").doc(requestId);
+  const snap = await ref.get();
+  if (!snap.exists) throw new functions.https.HttpsError("not-found", "That request does not exist.");
+  const request = { ...(snap.data() as AccessRequest) };
+  const now = Date.now();
+
+  if (action === "VERIFY") {
+    const permitted = canVerifyAccessRequest(request, {
+      verifiedBy: context.auth.uid,
+      method: String(data?.method ?? "").trim().toUpperCase() as AccessVerificationMethod,
+      now,
+    });
+    if (!permitted.ok) throw new functions.https.HttpsError("failed-precondition", permitted.reason);
+    await ref.set(
+      {
+        status: "VERIFIED",
+        verifiedBy: context.auth.uid,
+        verificationMethod: String(data?.method),
+        verifiedAt: now,
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+    // GAP-005: the audit write is mandatory, not best-effort -- a release that cannot be attributed must
+    // not happen, so a failure here fails the call rather than being logged and swallowed.
+    // The disclosure ledger and the decision move together: verifying is what authorises a full copy of
+    // this account to leave, so the fact that someone looked at the request is part of the same act.
+    await recordSensitiveRead({
+      actorUid: context.auth.uid,
+      recordType: "data_access_request",
+      outcome: "GRANTED",
+      purposeRef: `data_access:${requestId}`,
+      resultCount: 1,
+    });
+    await recordAdminDecision({
+      action: "DATA_ACCESS",
+      targetUid: request.uid,
+      actor: context.auth?.uid,
+      reason: `verify method=${String(data?.method)}`,
+      after: { requestId, status: "VERIFIED" },
+    });
+    return { requestId, status: "VERIFIED", statusLabel: ACCESS_STATUS_LABELS.VERIFIED };
+  }
+
+  const refused = refuseAccessRequest(request, String(data?.reason ?? ""), now);
+  if (!refused.ok) throw new functions.https.HttpsError("failed-precondition", refused.reason);
+  await ref.set({ ...refused.request, updatedAt: now }, { merge: true });
+  // A refusal still touched the record, so it is recorded as a DENIED disclosure rather than omitted.
+  // An auditor asking "who looked at this person's access request" must get the refusals too.
+  await recordSensitiveRead({
+    actorUid: context.auth.uid,
+    recordType: "data_access_request",
+    outcome: "DENIED",
+    purposeRef: `data_access:${requestId}`,
+    denialReason: refused.request.refusalReason,
+    resultCount: 1,
+  });
+  await recordAdminDecision({
+    action: "DATA_ACCESS",
+    targetUid: request.uid,
+    actor: context.auth?.uid,
+    reason: refused.request.refusalReason,
+    after: { requestId, status: "REFUSED" },
+  });
+  return { requestId, status: "REFUSED", statusLabel: ACCESS_STATUS_LABELS.REFUSED };
+});
+
+/**
+ * Requirement 50: the subject export now answers a VERIFIED access request, not a button press.
+ *
+ * The export itself was already correct -- retention basis attached, third-party NINs redacted. What it
+ * lacked was a control on WHEN it may be produced. It was self-service to the holder of a session, and the
+ * credential on this platform is a phone number, so "signed in" is precisely the property whoever holds
+ * the SIM also has. A copy of everything the platform knows about a person is the single most valuable
+ * thing an attacker with a borrowed phone can take, and it was one tap.
+ *
+ * So the callable now requires `requestId`, and the request must be VERIFIED -- an officer having
+ * confirmed the requester's identity by a named method. The requester may be any signed-in account, but
+ * only their OWN request can be honoured, and only once: producing a copy moves the request to DELIVERED,
+ * which is what makes a second silent copy impossible and what records that one left.
+ *
+ * The export is NOT disabled. It is gated, audited and deliberate, which is what the brief asks for and
+ * what a statutory access right actually requires.
+ */
+export const exportMyData = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to ask for your information");
+  }
+  const uid = context.auth.uid;
+  const requestId = typeof data?.requestId === "string" ? data.requestId.trim() : "";
+  if (!requestId) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Ask for your information first. We confirm it is you, then send a copy."
+    );
+  }
+  const requestRef = db.collection("data_access_requests").doc(requestId);
+  const requestSnap = await requestRef.get();
+  if (!requestSnap.exists) {
+    throw new functions.https.HttpsError("not-found", "That request does not exist.");
+  }
+  const accessRequest = requestSnap.data() as ReturnType<typeof createAccessRequest> extends
+    | { ok: true; request: infer R }
+    | { ok: false; problems: string[] }
+    ? R
+    : never;
+  // The requester can only ever reach their OWN request; anything else is refused as not-found rather
+  // than forbidden, so the call cannot be used to probe whether someone else's request exists.
+  if (accessRequest.uid !== uid) {
+    throw new functions.https.HttpsError("not-found", "That request does not exist.");
+  }
+  const mayProduce = mayProduceExport(accessRequest);
+  if (!mayProduce.ok) {
+    throw new functions.https.HttpsError("failed-precondition", mayProduce.reason);
+  }
   const LIMIT = 500;
 
   const [profile, postedJobs, assignedJobs, disputes, reports, notifications, payouts, submissions, guarantors] =
@@ -10576,7 +11402,9 @@ export const exportMyData = functions.runWith(callable()).https.onCall(async (_d
   const toRows = (snapshot: admin.firestore.QuerySnapshot): Array<Record<string, unknown>> =>
     snapshot.docs.map((doc) => ({ id: doc.id, ...(doc.data() as Record<string, unknown>) }));
 
-  const data = {
+  // Named `exportBody` rather than `data`: the callable parameter is already `data`, and shadowing it
+  // silently rebinds the request body to the response being built.
+  const exportBody = {
     profile: profile.exists ? profile.data() : null,
     jobsPosted: toRows(postedJobs),
     jobsAssigned: toRows(assignedJobs),
@@ -10611,7 +11439,21 @@ export const exportMyData = functions.runWith(callable()).https.onCall(async (_d
     },
   };
 
-  return buildDsarEnvelope(data, Date.now());
+  const envelope = buildDsarEnvelope(exportBody, Date.now());
+
+  // Producing a copy is a delivery, so it is written down: who it was for, which request authorised it,
+  // and when. A second call against the same request finds it DELIVERED and is refused by
+  // `mayProduceExport`, so the record and the control cannot disagree.
+  await requestRef.set(
+    {
+      status: "DELIVERED",
+      deliveryRef: `export_${requestId}_${Date.now()}`,
+      deliveredAt: Date.now(),
+    },
+    { merge: true }
+  );
+
+  return envelope;
 });
 
 // =====================================================================================

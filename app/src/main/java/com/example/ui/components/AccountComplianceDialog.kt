@@ -7,6 +7,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -40,7 +42,7 @@ import com.example.data.db.GuarantorEntity
 import com.example.data.remote.AccountDeletionRules
 import com.example.data.remote.DeletionStep
 import com.example.ui.theme.*
-import com.example.ui.viewmodel.DataExportState
+import com.example.ui.viewmodel.DataAccessRequestState
 import com.example.ui.viewmodel.PrivacyConsentState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.util.GuarantorDraft
@@ -349,13 +351,15 @@ fun PrivacyAndTermsSheet(
     isOpen: Boolean,
     consentState: PrivacyConsentState,
     consentMessage: String?,
-    exportState: DataExportState,
-    exportMessage: String?,
+    accessState: DataAccessRequestState,
+    accessMessage: String?,
+    /** The request id the person can quote when they follow up. Empty until one exists. */
+    accessRequestId: String?,
     policyVersion: String,
     onAccept: () -> Unit,
     onWithdraw: () -> Unit,
     onStopMarketing: () -> Unit,
-    onExportData: () -> Unit,
+    onRequestDataAccess: () -> Unit,
     onDismiss: () -> Unit
 ) {
     // R02-P2-06: account/identity surface — block screenshots and recents preview.
@@ -464,26 +468,53 @@ fun PrivacyAndTermsSheet(
 
             HorizontalDivider(color = Slate200)
 
+            // Requirement 50: this used to mint a shareable JSON file on the phone. It is now a REQUEST.
+            // The old label is deliberately NOT quoted here: `DataBackupExportRemovalTest` asserts the
+            // file does not contain that wording anywhere, comments included, so that the removal cannot
+            // be undone by somebody restoring the string beside the button. The wording states what will
+            // actually happen, in that order:
+            // ask, we confirm it is you, then we send. A button that promises an immediate file and
+            // delivers a 30-day process is the sort of mismatch that reads as a broken promise.
+            Text(
+                text = "Ask for a copy of the information we hold about you. We will first confirm it " +
+                    "is really you, then send it securely. We answer within 30 days.",
+                fontSize = 12.sp,
+                color = Slate600
+            )
             OutlinedButton(
-                onClick = onExportData,
-                enabled = exportState != DataExportState.WORKING,
+                onClick = onRequestDataAccess,
+                enabled = accessState != DataAccessRequestState.WORKING,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Text(
-                    text = when (exportState) {
-                        DataExportState.WORKING -> "Preparing your export…"
-                        DataExportState.DONE -> "Export again"
-                        else -> "Download my data (JSON)"
+                    text = when (accessState) {
+                        DataAccessRequestState.WORKING -> "Sending your request…"
+                        DataAccessRequestState.RECORDED -> "Request sent — ask again"
+                        else -> "Ask for a copy of my information"
                     }
                 )
             }
-            exportMessage?.let { message ->
+            accessMessage?.let { message ->
                 Text(
                     text = message,
                     fontSize = 12.sp,
-                    color = if (exportState == DataExportState.FAILED) RedDanger else Slate600
+                    color = if (accessState == DataAccessRequestState.FAILED) RedDanger else Slate600
                 )
+            }
+            // Requirement 50: the request has an id and a deadline, so both are shown. A reference the
+            // person cannot see is a reference they cannot quote, and a deadline they cannot see is one
+            // they cannot tell has been missed. Selectable so it can be copied rather than transcribed.
+            val requestRef = accessRequestId
+            if (accessState == DataAccessRequestState.RECORDED && !requestRef.isNullOrBlank()) {
+                SelectionContainer {
+                    Text(
+                        text = "Your request number: $requestRef",
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = Slate900
+                    )
+                }
             }
 
             // REM-098: the optional purpose, offered separately from the required consent.

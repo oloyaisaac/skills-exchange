@@ -52,6 +52,13 @@ export type AdminAuditAction =
   // without the account holder's live consent (they asked, but they do not get to decide), so it needs
   // its own action rather than being folded into a generic profile edit.
   | "DATA_CORRECTION"
+  // Requirement 50: an operator verified (or refused) a personal-data ACCESS request.
+  //
+  // Its own action rather than part of `DATA_CORRECTION`: allowing a correction is a write to one field,
+  // while granting access releases a copy of everything the platform holds about a person. They are the
+  // two halves of the same statutory right and they are not the same risk, and an audit trail that
+  // conflated them could not answer "who released a full copy of this account, and to whom".
+  | "DATA_ACCESS"
   // T43: an operator moved a bug report through its lifecycle. Recorded because "who marked this fixed"
   // is the question a reporter asking about their report is really asking, and because a "FIXED" that
   // nobody can attribute is a claim rather than a fact.
@@ -62,7 +69,13 @@ export type AdminAuditAction =
   | "DISPUTE_APPEAL_RAISE"
   // REM-121: the appeal decided. An OVERTURN WITHDRAWS a resolution, so this is the record that a
   // decision which had released or refunded money no longer stands.
-  | "DISPUTE_APPEAL_DECIDE";
+  | "DISPUTE_APPEAL_DECIDE"
+  // Requirement 48: a safety restriction was appealed, or an appeal against one was decided.
+  //
+  // DECIDE is the operator action and shares the dispute-appeal shape, but it is a separate value because the
+  // two are governed by different modules and a narrower capability (`incident.investigate`). Folding them
+  // together would make "which appeals did this officer decide" unanswerable across the two pipelines.
+  | "SAFETY_APPEAL_DECIDE";
 
 export interface AdminAuditInput {
   action?: unknown;
@@ -112,6 +125,7 @@ export const ADMIN_AUDIT_ACTIONS: readonly AdminAuditAction[] = [
   "RECONCILIATION_COMPLETE",
   "REVIEW_MODERATION",
   "DATA_CORRECTION",
+  "DATA_ACCESS",
   "REFUND",
   "BUG_TRIAGE",
   "DISPUTE_APPEAL_RAISE",

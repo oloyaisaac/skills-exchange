@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import {
   DIAGNOSTIC_FIELDS,
   STATUS_LABELS,
+  SUGGESTION_STATUS_LABELS,
   buildBugReport,
+  buildSuggestion,
   canTransition,
+  canTransitionSuggestion,
   isTriageOverdue,
   makeReference,
   redact,
@@ -164,4 +167,85 @@ test("T43: an untriaged report goes overdue, so the queue has an escalation trig
   assert.equal(isTriageOverdue("SUBMITTED", 0, day * 3), true);
   assert.equal(isTriageOverdue("SUBMITTED", 0, 3_600_000), false);
   assert.equal(isTriageOverdue("TRIAGED", 0, day * 30), false, "a triaged report is not an SLA breach");
+});
+
+// ---------------------------------------------------------------------------------------------
+// T44: suggestions. A separate builder from `buildBugReport`, and the tests prove the separation is
+// real rather than a rename.
+// ---------------------------------------------------------------------------------------------
+
+const validIdea = {
+  title: "Let me save a worker I want to hire again",
+  description: "I have used the same plumber three times and I have to search for him every time.",
+  area: "Hiring",
+};
+
+test("T44: a well-formed suggestion is accepted and carries a readable reference", () => {
+  const result = buildSuggestion(validIdea, 1_700_000_000_000, 7);
+  assert.equal(result.ok, true, result.ok ? "" : result.problems.join(" | "));
+  assert.equal(result.suggestion.status, "SUBMITTED");
+  assert.match(result.suggestion.reference, /^IDE-\d{6}-/, "an improvement reference must be identifiable as one");
+  assert.equal(result.suggestion.area, "Hiring");
+});
+
+test("T44: a suggestion's reference cannot be mistaken for a bug's", () => {
+  const bug = buildBugReport(valid, 1_700_000_000_000, 7);
+  const idea = buildSuggestion(validIdea, 1_700_000_000_000, 7);
+  assert.equal(bug.ok, true);
+  assert.notEqual(
+    bug.report.reference.slice(0, 3),
+    idea.suggestion.reference.slice(0, 3),
+    "the two must not share a prefix, or an operator reading a reference aloud cannot tell them apart"
+  );
+  assert.equal(idea.suggestion.reference.slice(0, 3), "IDE");
+});
+
+test("T44: an empty idea is refused, with a reason a person can act on", () => {
+  const result = buildSuggestion({ title: "", description: "" }, 1, 1);
+  assert.equal(result.ok, false);
+  assert.ok(result.problems.length >= 2, "both the title and the description should be named");
+  assert.ok(
+    result.problems.every((p) => p.length > 15),
+    "each refusal must explain itself; 'invalid input' on an idea form is itself a bad experience"
+  );
+});
+
+test("T44: a suggestion inherits the same secret redaction as a bug report", () => {
+  // Not a copy of the test above: this proves the REUSE. If someone later forks a suggestion-specific
+  // builder and forgets `redact`, this fails.
+  const jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+  const result = buildSuggestion(
+    { title: "Add a shortcut", description: `I pasted my token ${jwt} into the chat and it stayed.` },
+    1,
+    1
+  );
+  assert.equal(result.ok, true);
+  assert.doesNotMatch(result.suggestion.description, /eyJhbGciOiJSUzI1NiJ9/);
+});
+
+test("T44: a suggestion has no 48-hour SLA, so it can never appear in the bug escalation queue", () => {
+  // The whole reason for a separate collection. `isTriageOverdue` is keyed on BugStatus; a suggestion that
+  // reached it would be reported overdue forever, and the SLA metric would mean nothing.
+  const result = buildSuggestion(validIdea, 0, 1);
+  assert.equal(result.ok, true);
+  assert.equal(isTriageOverdue("SUBMITTED", 0, 30 * 24 * 3_600_000), true, "a BUG is overdue after 30 days");
+  // The suggestion's own status has no overdue concept at all.
+  assert.equal(Object.prototype.hasOwnProperty.call(SUGGESTION_STATUS_LABELS, "SUBMITTED"), true);
+  assert.equal("overdue" in result.suggestion, false);
+});
+
+test("T44: an idea can move to PLANNED and then DELIVERED, but a delivered idea is terminal", () => {
+  assert.equal(canTransitionSuggestion("SUBMITTED", "UNDER_REVIEW"), true);
+  assert.equal(canTransitionSuggestion("UNDER_REVIEW", "PLANNED"), true);
+  assert.equal(canTransitionSuggestion("PLANNED", "DELIVERED"), true);
+  assert.equal(canTransitionSuggestion("DELIVERED", "UNDER_REVIEW"), false, "delivered is terminal");
+  assert.equal(canTransitionSuggestion("SUBMITTED", "DELIVERED"), false, "cannot skip review");
+  assert.equal(canTransitionSuggestion("DECLINED", "UNDER_REVIEW"), true, "a declined idea can be reconsidered");
+});
+
+test("T44: the suggester-facing words never claim a decision that was not made", () => {
+  // A platform that collects ideas and says nothing about them teaches people to stop sending them.
+  assert.equal(SUGGESTION_STATUS_LABELS.SUBMITTED, "Received");
+  assert.match(SUGGESTION_STATUS_LABELS.DECLINED, /not planned/i);
+  assert.match(SUGGESTION_STATUS_LABELS.PLANNED, /planned/i);
 });

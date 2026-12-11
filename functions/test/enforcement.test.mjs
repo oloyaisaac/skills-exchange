@@ -220,3 +220,88 @@ test("an outcome-less appeal cannot be applied", () => {
   const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
   assert.throws(() => applyAppealOutcome(s, a), /no outcome/);
 });
+
+// ---------------------------------------------------------------------------------------------
+// Requirement 48: the appeal route the safety freeze writes `appealable: true` for, and that
+// nothing could reach until `appealSafetyDecision` existed.
+// ---------------------------------------------------------------------------------------------
+
+test("REQ-48: a safety freeze is appealable, and its subject can file an appeal", () => {
+  // `reportIncident` writes the intake freeze with this exact shape. If the two ever disagree, a person is
+  // told they can appeal a decision that `submitAppeal` will refuse, which is worse than no promise at all.
+  const freeze = buildEnforcement({
+    enforcementRef: "SAFETY-abc123",
+    targetUid: "worker-1",
+    action: "SUSPENSION",
+    policyRef: "SAFETY_INCIDENT",
+    evidenceRef: "abc123",
+    actorUid: "system:safety-intake",
+    issuedAt: 1_000,
+    expiresAt: 1_000 + 72 * 3_600_000,
+    appealable: true,
+  });
+
+  const appeal = submitAppeal(freeze, {
+    appealRef: "APL-SAFETY-abc123",
+    submittedBy: "worker-1",
+    submittedAt: 5_000,
+    windowMs: 28 * 24 * 3_600_000,
+  });
+
+  assert.equal(appeal.enforcementRef, "SAFETY-abc123");
+  assert.equal(appeal.outcome, undefined, "filing an appeal decides nothing");
+  assert.ok(appeal.deadline > 5_000);
+});
+
+test("REQ-48: somebody other than the restricted person cannot appeal it for them", () => {
+  const freeze = buildEnforcement({
+    enforcementRef: "SAFETY-abc123",
+    targetUid: "worker-1",
+    action: "SUSPENSION",
+    policyRef: "SAFETY_INCIDENT",
+    evidenceRef: "abc123",
+    actorUid: "system:safety-intake",
+    issuedAt: 1_000,
+    expiresAt: 2_000,
+    appealable: true,
+  });
+
+  // A stranger appealing on someone's behalf would let a third party choose what statement is submitted, and
+  // would let an account farm appeals against other people's restrictions.
+  assert.throws(
+    () =>
+      submitAppeal(freeze, {
+        appealRef: "APL-1",
+        submittedBy: "worker-2",
+        submittedAt: 5_000,
+        windowMs: 1_000,
+      }),
+    /only the subject/
+  );
+});
+
+test("REQ-48: the administrator who issued a decision cannot decide the appeal against it", () => {
+  const freeze = buildEnforcement({
+    enforcementRef: "SAFETY-abc123",
+    targetUid: "worker-1",
+    action: "SUSPENSION",
+    policyRef: "SAFETY_INCIDENT",
+    evidenceRef: "abc123",
+    actorUid: "officer-1",
+    issuedAt: 1_000,
+    expiresAt: 2_000,
+    appealable: true,
+  });
+  const appeal = submitAppeal(freeze, {
+    appealRef: "APL-1",
+    submittedBy: "worker-1",
+    submittedAt: 5_000,
+    windowMs: 1_000,
+  });
+
+  // Self-review is the failure mode that makes an appeal meaningless while looking like one.
+  assert.throws(
+    () => decideAppeal(appeal, freeze, { outcome: "OVERTURNED", decidedBy: "officer-1", decidedAt: 6_000 }),
+    /SELF_REVIEW/
+  );
+});

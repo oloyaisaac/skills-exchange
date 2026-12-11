@@ -452,6 +452,20 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Requirement 48: appeals against a safety decision.
+    //
+    // The appellant may read their OWN appeal, because a decision they cannot answer is one the platform is
+    // not entitled to make -- and because a person checking whether their appeal was decided should not have
+    // to ask a human. Nobody may write here from a client: the window, the deadline and the
+    // not-the-original-decider rule are all enforced by the callable, and a client that could write would
+    // restart its own window or write its own outcome.
+    match /enforcement_appeals/{appealRef} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || resource.data.submittedBy == request.auth.uid
+      );
+      allow write: if false;
+    }
+
     // INCIDENT-01: the enforcement records the safety intake writes. Server-only, admins may read.
     // These are what `enforcement.isRestrictedAt` reads to decide whether an account is frozen, so a
     // client that could write here could lift its own suspension by deleting the record.
@@ -1249,6 +1263,58 @@ service cloud.firestore {
     // also why a forged document here would be worse than useless -- it would carry a stale "current"
     // value that `correctionPatch` then refuses to apply.
     match /data_correction_requests/{requestId} {
+      allow read: if request.auth != null && (resource.data.uid == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    // Requirement 50: a personal-data ACCESS request, which is what replaced the one-button export.
+    //
+    // Server-only for writes, like the correction requests beside it: the status, the deadline and the
+    // verifying officer are the control, so a client that could write them could grant itself a copy of
+    // everything held about an account. The requester may read their own row to see where it has got to;
+    // an operator may read it to act on it. Nobody can list the collection from a client -- reading one
+    // document you already hold the id of is a different thing from enumerating requests.
+    // Requirement 42: the durable event queue.
+    //
+    // Server-only in both directions. A client that could read it would see provider transaction references
+    // -- the identifiers that reconcile money -- and a client that could write it could forge a settled
+    // payment event or, just as bad, mark a real one DONE so it is never retried. There is no legitimate
+    // client access to this collection at all.
+    match /event_queue/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Requirement 38: referral codes, attributions and the code lookup table.
+    //
+    // All server-only. A client-writable `referral_attributions` would let anyone attribute themselves to a
+    // code (or a code to themselves) and then claim the qualifying action, which is the fraud the module
+    // exists to prevent. A client-readable `referral_code_index` would be an enumeration oracle: every
+    // code maps to a uid, so listing it lists the platform's accounts.
+    match /referral_codes/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+    match /referral_code_index/{code} {
+      allow read, write: if false;
+    }
+    match /referral_attributions/{inviteeUid} {
+      allow read: if request.auth != null && resource.data.inviteeUid == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Requirement 37: a resident's saved workers.
+    //
+    // Owner-only read, server-only write. The worker is NEVER told they were saved and cannot enumerate
+    // who saved them -- if they could, saving would become a signal that changes how they price and
+    // respond, and an unwanted save would be a way to watch someone's availability. The `ownerUid` check
+    // is what makes the list private; the write rule is what stops a client forging a save against
+    // somebody else's uid, which would otherwise be a way to plant rows in another person's list.
+    match /saved_workers/{saveId} {
+      allow read: if request.auth != null && resource.data.ownerUid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /data_access_requests/{requestId} {
       allow read: if request.auth != null && (resource.data.uid == request.auth.uid || isAdmin());
       allow write: if false;
     }
