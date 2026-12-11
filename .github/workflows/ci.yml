@@ -290,7 +290,7 @@ jobs:
           # rule is consulted. The claim is re-verified rather than assumed; the gate stays because a
           # permanently red job for something no rule can fix trains people to ignore red.
           npx firebase emulators:exec --config firebase.json --only firestore,storage \
-            --project demo-skills-exchange "npm --prefix rules-test test; node --test rules-test/diag.rules.mjs 2>&1 | grep -E 'DIAG\[' " 2>&1 | tee "$RUNNER_TEMP/rules.log"
+            --project demo-skills-exchange "npm --prefix rules-test test; node --test rules-test/diag.rules.mjs" 2>&1 | tee "$RUNNER_TEMP/rules.log"
           grep -E "^# (tests|pass|fail) " "$RUNNER_TEMP/rules.log"
           # AUDIT-R25: `fail 0` alone is what a suite that ran NOTHING prints. The handler job
           # already pins an exact pass count for exactly this reason; the rules job did not, so a
