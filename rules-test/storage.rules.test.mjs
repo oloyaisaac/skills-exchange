@@ -254,6 +254,71 @@ test("a National ID is readable by its owner and an admin, and by nobody else", 
   assert.ok(byAdmin.byteLength > 0, "an admin reviewer must be able to read a National ID");
 });
 
+test("a read_only_auditor cannot read a National ID, and an identity role can", { skip }, async () => {
+  // SEC-010, Storage half -- executed, not inspected.
+  //
+  // The Firestore side of SEC-010 narrowed the `worker_kyc` DOCUMENT to super_admin and
+  // verification_officer. The OBJECT behind it was still gated on the flat `admin` claim, so an auditor
+  // -- whose whole definition is "reads audit evidence and nothing else" -- could fetch the photograph
+  // the narrower rule was protecting. The document rule was therefore decorative for any admin.
+  //
+  // Both directions are asserted here, because a rule that refuses EVERYONE would pass the negative half
+  // and break the review console.
+  const path = `users/${OWNER_UID}/kyc/national_id_roles.jpg`;
+  await uploadString(ref(as("owner"), path), BYTES, IMAGE);
+
+  // The roles that hold `kyc.document.read` can review the document.
+  for (const role of ["super_admin", "verification_officer"]) {
+    const reviewer = clientFor(`reviewer_${role}_uid`, { admin: true, adminRoles: [role] });
+    const bytes = await getBytes(ref(reviewer.storage, path));
+    assert.ok(bytes.byteLength > 0, `a ${role} must be able to read a National ID`);
+  }
+
+  // Every other admin role is refused. These are the accounts the old blanket rule let through.
+  for (const role of [
+    "read_only_auditor",
+    "payment_administrator",
+    "support_officer",
+    "dispute_investigator",
+    "safety_officer",
+  ]) {
+    const outsider = clientFor(`outsider_${role}_uid`, { admin: true, adminRoles: [role] });
+    await assert.rejects(
+      getBytes(ref(outsider.storage, path)),
+      `${role} must NOT be able to read a National ID`
+    );
+  }
+});
+
+test("a legacy administrator (admin claim, no adminRoles) still reviews documents", { skip }, async () => {
+  // The pre-migration account. `hasAnyRole` returns true when `adminRoles` is ABSENT, which is what keeps
+  // the only real operators working during a rolling deploy. Pinned because it is the clause most likely
+  // to be "tidied away" by someone reading `hasAnyRole` without its comment -- and removing it would lock
+  // every existing administrator out of the review console on the day it deployed.
+  const path = `users/${OWNER_UID}/kyc/national_id_legacy.jpg`;
+  await uploadString(ref(as("owner"), path), BYTES, IMAGE);
+  const legacy = clientFor(ADMIN_UID, { admin: true });
+  const bytes = await getBytes(ref(legacy.storage, path));
+  assert.ok(bytes.byteLength > 0, "a pre-migration administrator must still be able to review");
+});
+
+test("a MALFORMED adminRoles claim cannot read a National ID", { skip }, async () => {
+  // A claim that is present but not a usable role list must not be read as the legacy all-roles grant.
+  // `adminRoles: "super_admin"` is the shape a buggy writer produces, and it must fail closed.
+  const path = `users/${OWNER_UID}/kyc/national_id_malformed.jpg`;
+  await uploadString(ref(as("owner"), path), BYTES, IMAGE);
+  for (const claim of ["super_admin", [1, 2], ["wizard"], {}]) {
+    const broken = clientFor(`broken_${JSON.stringify(claim).slice(0, 8)}_uid`, {
+      admin: true,
+      adminRoles: claim,
+    });
+    await assert.rejects(
+      getBytes(ref(broken.storage, path)),
+      `a malformed adminRoles claim (${JSON.stringify(claim)}) must not read a National ID`
+    );
+  }
+});
+
 test("a signed-in stranger cannot write into another user's KYC folder", { skip }, async () => {
   // The write half of SEC-003. `allow write: if isOwner(userId) || isAdmin()` is the whole boundary:
   // `accountDeletion` purges this prefix as personal data, so a foreign write is both a disclosure

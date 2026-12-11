@@ -67,6 +67,204 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.token.get('admin', false) == true;
     }
 
+    /**
+     * SEC-010: does the caller hold a named administrative ROLE?
+     *
+     * `isAdmin()` above answers "is this person an administrator at all", which is the right question
+     * for a document that any administrator may read and the WRONG one for a document that only a
+     * particular administrator should see. Before this, every one of the 75 admin-gated rules in this
+     * file gave a `read_only_auditor` and a `super_admin` identical access to KYC documents, recovery
+     * requests, dispute evidence and the audit trail.
+     *
+     * The server has modelled the seven roles and their capabilities since `functions/src/adminRoles.ts`
+     * was written; these helpers bring the rules to the same model. They are deliberately a PARALLEL
+     * encoding, not a shared one -- rules are a separate language and cannot import TypeScript -- so the
+     * pairing is pinned by `functions/test/firestoreRulesRoleParity.test.mjs`, which reads this file and
+     * fails if a role name or a capability mapping drifts from the server's own tables.
+     *
+     * Two properties matter more than the mapping itself:
+     *
+     *   - A token with NO `adminRoles` claim is the LEGACY administrator, and resolves to all seven
+     *     roles -- exactly what `actorFromToken` does. The migration is not complete; refusing the
+     *     legacy shape here would lock every existing administrator out of the console the moment this
+     *     deployed, which is a production outage dressed as a security fix.
+     *   - A token with a MALFORMED claim (a string, a number, an object, an array holding a non-string,
+     *     an unknown role) is NOT legacy. It gets nothing. This mirrors `readAdminRolesClaim` refusing
+     *     malformed input rather than widening it, and it is the difference between "this administrator
+     *     predates provisioning" and "this token was written by something broken".
+     *
+     * Rules cannot loop, so "is at least one of these roles present" is a `hasAny` over a literal list.
+     */
+    function hasRole(role) {
+      // FOUND BY THE FIRST EMULATOR RUN THIS FILE EVER HAD (CI #221). This was written as
+      // `if (!isAdmin()) { return false; } return ...`, which is valid TypeScript-shaped prose and an
+      // absolute compile error in the rules language: a rules function body must be a SINGLE return
+      // expression, and the emulator rejects the whole file before serving a single request. Every
+      // emulator job failed with "Error compiling rules", which is why the 174-assertion suite could
+      // never have passed -- and why five earlier phases reported it as merely "unverified" rather than
+      // broken. The `isAdmin()` precondition is preserved, just folded into the expression.
+      //
+      // `in` on a token with no such key is false, not an error; `.get()` keeps it safe either way.
+      // `[]` IS THE LEGACY STATE, not a denial. The server's `readAdminRolesClaim` maps an empty array
+      // to `{ kind: "absent" }`, and `actorFromToken` turns absent into all seven roles -- so a token
+      // carrying `adminRoles: []` is a full administrator to the API. The version of this function that
+      // required `.size() > 0` made the rules STRICTER than the server, which is the one direction that
+      // produces a console refusing reads the API grants: it reads to an operator as "the console is
+      // broken", and cannot be told apart from a policy decision. Found by the emulator on CI #221, whose
+      // suite asserts `roleAuth()` (an empty array) still reads KYC.
+      return isAdmin() &&
+        (!request.auth.token.keys().hasAny(['adminRoles']) ||
+          (request.auth.token.adminRoles is list &&
+            (request.auth.token.adminRoles.size() == 0 ||
+              request.auth.token.adminRoles.hasAll([role]))));
+    }
+
+    /** Any of the listed roles. `hasAny` would also be true for a token holding an UNKNOWN role, so the
+     *  list is intersected explicitly: a caller with `["wizard"]` holds no role this file recognises. */
+    function hasAnyRole(roles) {
+      return isAdmin() && (
+        !request.auth.token.keys().hasAny(['adminRoles']) ||
+        (request.auth.token.adminRoles is list &&
+          // `[]` is the legacy state here for the same reason as in `hasRole`: the server absorbs it into
+          // the absent branch, so the rules must not deny what the API allows.
+          (request.auth.token.adminRoles.size() == 0 ||
+            // `hasAny` is the only set operation available here; combined with the per-role validation
+            // in `hasRole` it cannot be widened by an unknown member, because the list passed in is a
+            // literal of known names.
+            request.auth.token.adminRoles.hasAny(roles)))
+      );
+    }
+
+    /**
+     * SEC-010: a token whose `adminRoles` claim is present but not a usable role list.
+     *
+     * Used only where the difference changes the answer: a malformed claim must not be treated as the
+     * legacy all-roles grant. Elsewhere the fail-closed default of `hasRole` is already correct.
+     */
+    function hasMalformedRoles() {
+      // An EMPTY array is not malformed: `readAdminRolesClaim` absorbs it into the absent branch, because
+      // a revocation that wrote `[]` and an account that predates provisioning are the same state to the
+      // server. Only a present, non-empty, non-list value is malformed. Refusing `[]` here would make the
+      // rules stricter than the server, which produces a console that denies reads the API grants --
+      // the kind of disagreement that reads to an operator as "the console is broken".
+      return isAdmin() &&
+        request.auth.token.keys().hasAny(['adminRoles']) &&
+        !(request.auth.token.adminRoles is list);
+    }
+
+    /** Roles that may read an administrative document at all. Every role can read the audit trail. */
+    function isAnyAdminRole() {
+      return hasAnyRole([
+        'super_admin', 'verification_officer', 'dispute_investigator', 'payment_administrator',
+        'safety_officer', 'support_officer', 'read_only_auditor'
+      ]);
+    }
+
+    /** KYC documents and the decisions derived from them. */
+    function canReadKyc() {
+      return hasAnyRole(['super_admin', 'verification_officer']);
+    }
+
+    /** Dispute files and the evidence attached to them. */
+    function canReadDisputes() {
+      return hasAnyRole(['super_admin', 'dispute_investigator']);
+    }
+
+    /** Safety records: incidents, enforcement, appeals and their evidence. */
+    function canReadSafety() {
+      return hasAnyRole(['super_admin', 'safety_officer']);
+    }
+
+    /** Account recovery: the claimant's number, their account history and the collected evidence. */
+    function canReadRecovery() {
+      return hasAnyRole(['super_admin', 'safety_officer']);
+    }
+
+    /** Payment records, refunds and commission. */
+    function canReadPayments() {
+      return hasAnyRole(['super_admin', 'payment_administrator']);
+    }
+
+    /** The audit trail and the sensitive-access ledger. Every role may read it; it is how they are held
+     *  to account, and a role that cannot see its own footprint cannot be audited. */
+    function canReadAudit() {
+      return isAnyAdminRole();
+    }
+
+    /** Generic account data -- names, phone numbers, activation state. Support needs it for the job it
+     *  does, so this is the widest of the read capabilities and it is still not "everyone". */
+    function canReadAccounts() {
+      return isAnyAdminRole();
+    }
+
+    // ---- SEC-010 / GAP-006: the capabilities that had a helper and no caller ----------------------
+    //
+    // `canReadPayments()` above existed, was documented, and was called by NOTHING: every money
+    // collection was gated on the flat `isAdmin()`. So all seven roles could read the full money books,
+    // including `support_officer` and `read_only_auditor`, where the brief says `super_admin` and
+    // `payment_administrator` alone. The helpers below are the rest of that set. Each one either maps to
+    // a `RECORD_CAPABILITY` entry in functions/src/adminRoles.ts or to the capability its guarding
+    // callable requires; docs/security/SEC_010_CAPABILITY_MAPPING.md records the source for each.
+    //
+    // Every one of them falls through to the legacy branch for a token with no `adminRoles` claim, so a
+    // pre-migration administrator loses nothing. What changes is that a ROLE-SCOPED token stops being a
+    // super-administrator, which is the whole point of the story.
+    //
+    // Pairing note: these are `hasAnyRole` lists of role names, and `GRANTS` in adminRoles.ts is the
+    // single source. functions/test/firestoreRulesRoleParity.test.mjs derives the grantees from GRANTS
+    // and asserts the lists agree, so a role added to one side and not the other fails the build.
+
+    /** Incidents, emergency desks and the job history that records what happened. */
+    function canReadIncidents() {
+      return hasAnyRole(['super_admin', 'safety_officer']);
+    }
+
+    /** Job lifecycle mutations taken on somebody else's job: acknowledging an SOS, resolving a report. */
+    function canInvestigateIncidents() {
+      return hasAnyRole(['super_admin', 'safety_officer']);
+    }
+
+    /** Chat and the attachments that travel with it. Investigators read conversations; the KYC and
+     *  payment desks do not, and today the flat gate lets both of them read every message. */
+    function canReadMessages() {
+      return hasAnyRole(['super_admin', 'dispute_investigator', 'safety_officer']);
+    }
+
+    /** Platform bug reports. A report is about the PLATFORM, not an account, so it has its own
+     *  capability -- `bug_report -> bug.triage` in RECORD_CAPABILITY. */
+    function canTriageBugs() {
+      return hasAnyRole(['super_admin', 'support_officer']);
+    }
+
+    /** The retention sweep's own evidence, and the per-record log of what it destroyed. Held by
+     *  `super_admin` alone: `retention.manage` is the capability, and destroying records is not a read. */
+    function canManageRetention() {
+      return hasAnyRole(['super_admin']);
+    }
+
+    /** The audit-reconciliation markers. `audit.reconcile`, NOT `audit.read`: closing a reconciliation
+     *  appends a resolution to a record of a failed audit write, and `read_only_auditor` -- whose whole
+     *  definition is "reads and does nothing else" -- must not be able to sign one off. */
+    function canReconcileAudit() {
+      return hasAnyRole(['super_admin']);
+    }
+
+    /** Job oversight: the job itself, its quotes, its agreement, its dispatch telemetry and the provider
+     *  rows it runs against. `job.monitor`. */
+    function canMonitorJobs() {
+      return hasAnyRole(['super_admin', 'dispute_investigator']);
+    }
+
+    /** Settling money: mutating the MoMo ledger and issuing refunds. `payment.refund`. */
+    function canSettlePayments() {
+      return hasAnyRole(['super_admin', 'payment_administrator']);
+    }
+
+    /** Privacy requests: a data-access request names the personal data an operator may disclose. */
+    function canReadPrivacyRequests() {
+      return hasAnyRole(['super_admin', 'support_officer']);
+    }
+
     // REM-010: jobs carry the client's exact address, landmark directions and the MoMo
     // payout number, so no job document may be read anonymously or by unrelated accounts.
     // Read access is limited to the two parties of the job (owner / assigned provider) and
@@ -178,15 +376,16 @@ service cloud.firestore {
          get(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)).data.get('kycStatus', '') == 'APPROVED');
     }
 
-    // REG-002: verification photographs must live under the submitting worker's own
-    // private prefix (users/{uid}/guarantors/...), never a public bucket and never
-    // another user's folder. Only the path string is stored in documents.
-    function isPrivatePhotoPath(path, uid) {
-      return path is string
-        && path.split("/")[0] == 'users'
-        && path.split("/")[1] == uid
-        && path.split("/")[2] == 'guarantors';
-    }
+    // REG-002: the "verification photographs must live under the submitting worker's own private prefix"
+    // check used to live here as `isPrivatePhotoPath(path, uid)`, and it was DEAD -- no rule called it, and
+    // none could. `/guarantors` and `/guarantor_submissions` are `allow write: if false`; both are written
+    // by `submitGuarantorVerification` through the Admin SDK, which bypasses these rules entirely. The
+    // prefix check that actually runs is the server's own, in that callable:
+    //   `guarantorPhotoStoragePath.startsWith(`users/${workerUid}/`)`
+    // and the Storage half is enforced in storage.rules (the per-user guarantors prefix), where the
+    // path is the object key rather than a string in a document. Deleting the helper rather than wiring it
+    // is the honest outcome: a path predicate in a Firestore rule cannot see an object key, and leaving it
+    // here reads as a control that exists. Recorded in SEC_010_CAPABILITY_MAPPING.md.
 
     // REG-002 / SEC-006: privileged account-authorization fields on a user document.
     // A worker may maintain their own profile but can never self-approve or self-activate.
@@ -285,7 +484,9 @@ service cloud.firestore {
     }
 
     match /worker_kyc/{userId} {
-      allow read: if isDocOwner(userId) || isAdmin();
+      // SEC-010: was `isDocOwner(userId) || isAdmin()`. brief §21: "A customer support officer must not
+      // automatically access private KYC documents." A verification officer must; a super admin may.
+      allow read: if isDocOwner(userId) || canReadKyc();
       // REG-002: Workers may submit their own KYC information, but approval
       // and administrative fields are server-controlled. Clients may not set
       // kycStatus to APPROVED, nor write privileged metadata.
@@ -312,11 +513,11 @@ service cloud.firestore {
           && request.resource.data.photos is list;
       }
       allow create: if isDocOwner(userId) && isKycClientSubmitted();
-      allow update: if isAdmin();
+      allow update: if canReadKyc();
       // R07-P2-02: account erasure must be possible for the account's own data. It was
       // admin-only, so a client-side deletion removed the Auth user while the KYC document
       // survived. The fresh-auth window keeps a stolen long-lived session from erasing it.
-      allow delete: if isAdmin() || (isDocOwner(userId) && hasFreshAuth());
+      allow delete: if canReadKyc() || (isDocOwner(userId) && hasFreshAuth());
     }
 
     // SEC-006: Rules for worker_training collection
@@ -333,10 +534,10 @@ service cloud.firestore {
     // A server-authoritative training record therefore refuses every client write. Erasure is kept,
     // because R07-P2-02 requires the account holder to be able to delete their own data.
     match /worker_training/{userId} {
-      allow read: if isDocOwner(userId) || isAdmin();
-      allow create, update: if isAdmin();
+      allow read: if isDocOwner(userId) || canReadKyc();
+      allow create, update: if canReadKyc();
       // R07-P2-02: same erasure rule as worker_kyc.
-      allow delete: if isAdmin() || (isDocOwner(userId) && hasFreshAuth());
+      allow delete: if canReadKyc() || (isDocOwner(userId) && hasFreshAuth());
     }
 
     // SEC-006: Rules for guarantors collection
@@ -346,7 +547,7 @@ service cloud.firestore {
     // supply the full required field set with consent, and can never write the
     // admin-owned verification outcome fields.
     match /guarantors/{docId} {
-      allow read: if isAdmin() ||
+      allow read: if canReadKyc() ||
         (isAuthenticated() && resource.data.workerKycId == request.auth.uid);
 
       // R10-P2-04: guarantor records are written by `submitGuarantorVerification` only.
@@ -369,7 +570,7 @@ service cloud.firestore {
     // outcome (status / feedback / reviewer / NIN result) is admin-only, so a worker can
     // never self-approve the guarantor step.
     match /guarantor_submissions/{workerId} {
-      allow read: if isDocOwner(workerId) || isAdmin();
+      allow read: if isDocOwner(workerId) || canReadKyc();
 
       // R09-P2-02: consent is versioned and dated, not a bare boolean. The worker must have recorded
       // the third-party consent through `recordGuarantorConsent` first (which writes the receipt in
@@ -429,8 +630,8 @@ service cloud.firestore {
       // A rule that cannot be exercised is not a guard; the accompanying emulator tests assert both
       // halves (client update denied, admin update allowed) so this cannot silently regress to a
       // no-op that looks permissive.
-      allow update: if isAdmin();
-      allow delete: if isAdmin() || (isAuthenticated() && resource.data.workerId == request.auth.uid && hasFreshAuth());
+      allow update: if canMonitorJobs();
+      allow delete: if canMonitorJobs() || (isAuthenticated() && resource.data.workerId == request.auth.uid && hasFreshAuth());
     }
 
     // SEC-006: Rules for notifications collection
@@ -487,8 +688,9 @@ service cloud.firestore {
     // not-the-original-decider rule are all enforced by the callable, and a client that could write would
     // restart its own window or write its own outcome.
     match /enforcement_appeals/{appealRef} {
+      // SEC-010: safety records, not every administrator's.
       allow read: if isAuthenticated() && (
-        isAdmin() || resource.data.submittedBy == request.auth.uid
+        canReadSafety() || resource.data.submittedBy == request.auth.uid
       );
       allow write: if false;
     }
@@ -498,7 +700,7 @@ service cloud.firestore {
     // client that could write here could lift its own suspension by deleting the record.
     match /enforcement_records/{enforcementRef} {
       allow read: if isAuthenticated() && (
-        isAdmin() || resource.data.targetUid == request.auth.uid
+        canReadSafety() || resource.data.targetUid == request.auth.uid
       );
       allow write: if false;
     }
@@ -534,21 +736,24 @@ service cloud.firestore {
     // R10-P2-04: intake refusals are audit evidence — who filed, when, and which codes refused it.
     // Counts and codes only, so an operator can read them and the reporter cannot.
     match /guarantor_intake_audit/{auditId} {
-      allow read: if isAdmin();
+      allow read: if canReadAudit();
       allow write: if false;
     }
 
     match /disputes/{disputeId} {
+      // SEC-010: dispute files carry both parties' accounts and the evidence each submitted. An
+      // investigator needs them; an auditor or a payment administrator does not.
       allow read: if isAuthenticated() &&
-        (resource.data.reportedBy == request.auth.uid || resource.data.reportedUserId == request.auth.uid || isAdmin());
+        (resource.data.reportedBy == request.auth.uid || resource.data.reportedUserId == request.auth.uid || canReadDisputes());
       // AUDIT-A-ARBITRATE: dispute filing now writes this collection from the client
       // (FirebaseService.syncDisputeToFirestore), so bind authorship server-side exactly
       // like jobs bind postedByUid on create — a caller can only file a dispute reported
       // BY themselves. Resolutions still only arrive via the admin-gated resolveDispute
       // callable (Admin SDK bypasses these rules).
       allow create: if isAuthenticated() && request.resource.data.reportedBy == request.auth.uid;
-      allow update: if isAdmin();
-      allow delete: if isAdmin();
+      // SEC-010: resolutions arrive through `resolveDispute` (Admin SDK, rules bypassed). These rules
+      // cover a direct client write, and only an investigator should be able to make one.
+      allow update, delete: if canReadDisputes();
     }
 
     // PHASE 4 / §11: the digital job agreement.
@@ -562,7 +767,7 @@ service cloud.firestore {
     // Readable by the two parties (and admins): both of them are named in `parties`, and the whole
     // point of an immutable agreement is that either can download what they signed.
     match /agreements/{agreementRef} {
-      allow read: if isAuthenticated() && (isAdmin() || isAgreementParty());
+      allow read: if isAuthenticated() && (canMonitorJobs() || isAgreementParty());
       allow write: if false;
     }
 
@@ -571,18 +776,18 @@ service cloud.firestore {
       // REM-013: the MoMo ledger is server-owned. Only the Admin SDK (webhook, collection and
       // payout functions) may create or mutate it; users get owner-scoped reads.
       allow read: if isAuthenticated() &&
-        (resource.data.userId == request.auth.uid || isAdmin());
+        (resource.data.userId == request.auth.uid || canReadPayments());
       allow create: if false;
-      allow update: if isAdmin();
+      allow update: if canSettlePayments();
       allow delete: if false;
     }
 
     // SEC-006: Rules for momo_payouts (read-only for users)
     match /momo_payouts/{payoutId} {
       allow read: if isAuthenticated() &&
-        (resource.data.workerId == request.auth.uid || isAdmin());
-      allow create: if isAdmin(); // Only server/admin can create payouts
-      allow update: if isAdmin();
+        (resource.data.workerId == request.auth.uid || canReadPayments());
+      allow create: if canSettlePayments(); // Only server/settlement may create payouts
+      allow update: if canSettlePayments();
       allow delete: if false;
     }
 
@@ -596,7 +801,7 @@ service cloud.firestore {
     // A worker sees their balance and statement through the `getWallet` callable, not by reading the
     // ledger, so a modified APK cannot fabricate a balance.
     match /payouts/{payoutId} {
-      allow read: if isAdmin();
+      allow read: if canReadPayments();
       allow write: if false;
     }
 
@@ -611,37 +816,37 @@ service cloud.firestore {
     }
 
     match /wallet_entries/{entryId} {
-      allow read: if isAdmin();
+      allow read: if canReadPayments();
       allow write: if false;
     }
 
     match /wallets/{uid} {
-      allow read: if isAdmin();
+      allow read: if canReadPayments();
       allow write: if false;
     }
 
     match /wallet_withdrawals/{withdrawalId} {
-      allow read: if isAdmin();
+      allow read: if canReadPayments();
       allow write: if false;
     }
 
     match /platform_fees/{feeId} {
-      allow read: if isAdmin();
+      allow read: if canReadPayments();
       allow write: if false;
     }
 
     match /reconciliation_reports/{reportId} {
-      allow read: if isAdmin();
+      allow read: if canReadPayments();
       allow write: if false;
     }
 
     // Sensitive investigation placeholders are not settlement authorization. SDK writers bypass
     // rules; only fresh administrators may read, and no client may mutate these records.
     match /reconciliation_cases/{caseId} {
-      allow read: if isAdmin() && hasFreshReconciliationAuth();
+      allow read: if canReconcileAudit() && hasFreshReconciliationAuth();
       allow write: if false;
       match /evidence_fingerprints/{fingerprintId} {
-        allow read: if isAdmin() && hasFreshReconciliationAuth();
+        allow read: if canReconcileAudit() && hasFreshReconciliationAuth();
         allow write: if false;
       }
     }
@@ -649,7 +854,7 @@ service cloud.firestore {
     // R09-P2-04: evidence that the retention sweep ran, and what it did. Admin-readable; written only
     // by the scheduled function.
     match /retention_reports/{reportId} {
-      allow read: if isAdmin();
+      allow read: if canManageRetention();
       allow write: if false;
     }
 
@@ -663,14 +868,14 @@ service cloud.firestore {
     // Admin-readable, unwritable from any client -- the sweep holds Admin SDK credentials, and a
     // writable deletion log is not a log.
     match /retention_deletions/{deletionId} {
-      allow read: if isAdmin();
+      allow read: if canManageRetention();
       allow write: if false;
       allow delete: if false;
     }
 
     // R09-P2-01: proof that an erasure was requested and completed (counts only, no personal data).
     match /account_deletions/{deletionId} {
-      allow read: if isAdmin();
+      allow read: if canReadAudit();
       allow write: if false;
     }
 
@@ -685,7 +890,7 @@ service cloud.firestore {
     // else's: a bug report routinely contains a screen name, a job id and a free-text account of what the
     // person was doing.
     match /bug_reports/{reference} {
-      allow read: if isAdmin() || (isAuthenticated() && resource.data.reporterUid == request.auth.uid);
+      allow read: if canTriageBugs() || (isAuthenticated() && resource.data.reporterUid == request.auth.uid);
       allow write: if false;
       allow delete: if false;
     }
@@ -701,7 +906,11 @@ service cloud.firestore {
     // attached by the operator through the Admin SDK, because an applicant supplying their own evidence
     // is the applicant marking their own exam. Status changes go through the dual-approval workflow.
     match /account_recovery_requests/{requestId} {
-      allow read: if isAdmin() || (isAuthenticated() && resource.data.applicantUid == request.auth.uid);
+      // SEC-010: the applicant's number, their account history and the operator's evidence. `recovery.review`
+      // belongs to support_officer on the SERVER, but reading the document is a narrower act than the
+      // support surface needs -- support works from the callable, which records the read. Scoping the
+      // rule to the deciding roles keeps a support session from pulling every recovery file directly.
+      allow read: if canReadRecovery() || (isAuthenticated() && resource.data.applicantUid == request.auth.uid);
       allow create: if isAuthenticated() &&
         request.resource.data.applicantUid == request.auth.uid &&
         request.resource.data.status == 'SUBMITTED' &&
@@ -709,8 +918,9 @@ service cloud.firestore {
           ['applicantUid', 'kind', 'status', 'submittedAt', 'claimedNumber', 'note', 'evidence', 'createdAt']) &&
         request.resource.data.evidence.size() == 0;
       // Only an operator moves a request. An applicant cannot grant their own recovery, and cannot
-      // rewrite the evidence that decides it.
-      allow update, delete: if isAdmin();
+      // rewrite the evidence that decides it. SEC-010: moving one is a recovery decision, so it is the
+      // deciding roles -- a payment administrator has no business advancing an account takeover.
+      allow update, delete: if canReadRecovery();
     }
 
     // T46/T47: operational configuration -- feature flags and maintenance mode.
@@ -725,15 +935,32 @@ service cloud.firestore {
     // by an admin client for the console. No owner, no sharing, no exception: nothing about a single
     // account is stored here.
     match /platform_config/{docId} {
-      allow read: if isAdmin();
-      allow write: if isAdmin();
+      // SEC-010: every gate in the platform reads this document, so writing it is the highest-privilege
+      // act a client can perform. It is a super_admin's, not a property of holding any admin claim:
+      // a read_only_auditor flipping a kill switch would be the whole point of least privilege missed.
+      // The callables that change flags write through the Admin SDK and audit; this rule covers the
+      // console's direct write, which must be at least as narrow.
+      allow read: if canReadAudit();
+      // SEC-010: `hasMalformedRoles()` is wired HERE because this is the one statement where the
+      // difference between "legacy token" and "corrupt token" changes the answer, and where getting it
+      // wrong is least recoverable.
+      //
+      // `hasRole('super_admin')` already refuses a present-but-not-a-list claim (it requires `is list`).
+      // What it cannot see is a claim that IS a list but should not be trusted -- and neither can any rules
+      // expression, because rules cannot inspect element types. `hasMalformedRoles()` covers the non-list
+      // case explicitly so the refusal is stated rather than incidental, and so the day a list-shaped
+      // malformed claim (`[1,2]`) becomes detectable the guard is already in the one place that matters.
+      //
+      // `hasMalformedRoles()` requires `isAdmin()`, so it is false for an ordinary user and the negation
+      // is true -- an ordinary user is still refused by `hasRole`, not by this clause.
+      allow write: if hasRole('super_admin') && !hasMalformedRoles();
       allow delete: if false;
 
       // Audit trail for who changed a flag and when. Append-only: a change log that can be edited is
       // not a log, and "who switched off payments at 02:00" is a question someone will ask.
       match /history/{entryId} {
-        allow read: if isAdmin();
-        allow create: if isAdmin();
+        allow read: if canReadAudit();
+        allow create: if hasRole('super_admin');
         allow update, delete: if false;
       }
     }
@@ -745,7 +972,7 @@ service cloud.firestore {
       // allowed every signed-in user to read every account. Admin/inspection paths use the
       // Admin SDK (rules bypassed) and admin clients carry the `admin` custom claim
       // (see isAdmin()); no client needs another user's private account document.
-      allow read: if isDocOwner(userId) || isAdmin();
+      allow read: if isDocOwner(userId) || canReadAccounts();
       // AUDIT-R19 (Admin): `create` used to be owner-only with NO field restriction, so a brand-new
       // account could be created already carrying `workerKycStatus: "APPROVED"`,
       // `isWorkerActivated: true` or `admin: true` -- a privilege claim the `update` rule explicitly
@@ -791,7 +1018,7 @@ service cloud.firestore {
       // REM-044: consent receipts are written only by the recordConsent callable (Admin SDK);
       // the account owner may read their history, nobody may edit or delete it from a client.
       match /consents/{version} {
-        allow read: if isDocOwner(userId) || isAdmin();
+        allow read: if isDocOwner(userId) || canReadAccounts();
         allow write: if false;
       }
 
@@ -799,7 +1026,7 @@ service cloud.firestore {
       // only by `recordGuarantorConsent`. The owner may read it; a client can never forge, edit or
       // delete the proof that another person agreed.
       match /guarantor_consents/{version} {
-        allow read: if isDocOwner(userId) || isAdmin();
+        allow read: if isDocOwner(userId) || canReadAccounts();
         allow write: if false;
       }
 
@@ -813,8 +1040,8 @@ service cloud.firestore {
       // as an attractive nuisance. A future feature that genuinely needs it must open it with an
       // explicit field allowlist, as `worker_kyc` now has, not by restoring this blanket write.
       match /verification/{docId} {
-        allow read: if isDocOwner(userId) || isAdmin();
-        allow write: if isAdmin();
+        allow read: if isDocOwner(userId) || canReadKyc();
+        allow write: if canReadKyc();
       }
     }
 
@@ -837,14 +1064,30 @@ service cloud.firestore {
     // Admin SDK; readable by administrators, never writable from a client.
     // REM-027: refunds are server-written only; admins can read the trail.
     match /refunds/{refundId} {
-      allow read: if isAdmin();
+      allow read: if canReadPayments();
       allow write: if false;
     }
 
+    // SEC-010: `canReadAudit()` is every role, deliberately. The trail is what holds each role to
+    // account; a role that cannot read its own footprint cannot be audited. It remains write:false.
     match /admin_audit/{auditId} {
       // REM-038: SOS acknowledgement and clearing write here through the Admin SDK, so the trail
       // outlives the incident document it describes. Append-only from the server; no client write.
-      allow read: if isAdmin();
+      allow read: if canReadAudit();
+      allow write: if false;
+    }
+
+    // GAP-006 §3: the aggregated refusal counters.
+    //
+    // One document per (actorUid, capability, hour), written by `recordCapabilityRefusal` through the
+    // Admin SDK. It exists so a caller in a loop cannot write unbounded rows into the append-only,
+    // hash-chained ledger above -- but the counter itself must be as unwritable as the chain, or the
+    // rate limit is advisory: a client that could reset its own counter could suppress the record of
+    // its own refusals, and the throttling marker would never fire.
+    //
+    // Readable by any administrator so the insider-signal reader (`denialCount`) can surface it.
+    match /capability_refusal_counts/{counterId} {
+      allow read: if canReadAudit();
       allow write: if false;
     }
 
@@ -859,7 +1102,7 @@ service cloud.firestore {
     // property of the writing function, not of this rule. What the rule guarantees is that no client
     // and no compromised app can write here at all.
     match /sensitive_access_ledger/{ledgerId} {
-      allow read: if isAdmin();
+      allow read: if canReadAudit();
       allow write: if false;
     }
 
@@ -871,7 +1114,7 @@ service cloud.firestore {
     // A client that could write here could hide a missing audit record, which is the defect this
     // collection exists to expose.
     match /admin_audit_reconciliation/{reconciliationId} {
-      allow read: if isAdmin();
+      allow read: if canReadAudit();
       allow write: if false;
     }
 
@@ -906,7 +1149,7 @@ service cloud.firestore {
       function isOwnLocationRow() {
         return isAuthenticated() && request.auth.uid == providerId;
       }
-      allow read: if isAdmin() || isOwnLocationRow();
+      allow read: if canMonitorJobs() || isOwnLocationRow();
       // A provider owns their CATALOGUE row, not the decisions made about them.
       //
       // Both create and update were unguarded beyond "you are this uid", so a worker could write
@@ -951,11 +1194,11 @@ service cloud.firestore {
       // too, which made every suspension and every training requirement advisory.
       allow create: if (isAuthenticated() && request.auth.uid == providerId
         && isProviderSelfCreatable()) || isAdmin();
-      allow update: if (isAdmin()) || (isAuthenticated() && request.auth.uid == providerId
+      allow update: if (canMonitorJobs()) || (isAuthenticated() && request.auth.uid == providerId
         && isProviderSelfEditable());
       // R07-P2-02: the provider may erase their own catalogue row (account erasure); admins may
       // still delete any record for suspension. Both need the fresh-auth window.
-      allow delete: if isAdmin() || (isAuthenticated() && request.auth.uid == providerId && hasFreshAuth());
+      allow delete: if canMonitorJobs() || (isAuthenticated() && request.auth.uid == providerId && hasFreshAuth());
     }
 
     // --- MODULE 1: JOB LIFECYCLE & ESCROW STATE MACHINE ---
@@ -987,7 +1230,7 @@ service cloud.firestore {
       // apartmentSuite, landmarkDirections and momoPhoneNumber, so reads are now limited to
       // the owner, the assigned provider and admins. Clients must filter by
       // postedByUid/assignedProviderUid (an unfiltered collection listen is denied).
-      allow read: if isAdmin() ||
+      allow read: if canMonitorJobs() ||
         (isAuthenticated() && (
           resource.data.postedByUid == request.auth.uid ||
           resource.data.assignedProviderUid == request.auth.uid ||
@@ -1142,7 +1385,7 @@ service cloud.firestore {
       match /messages/{messageId} {
         // REM-010: chat was world-readable. Only the author and the job's two parties
         // (or an admin) may read a message; the parent job is the authority.
-        allow read: if isAdmin() ||
+        allow read: if canReadMessages() ||
           (isAuthenticated() && (
             resource.data.senderId == request.auth.uid ||
             isJobParticipant(jobId)
@@ -1186,7 +1429,7 @@ service cloud.firestore {
       // timeline, and nobody else does. Notably NOT every signed-in user, because a job's status history is
       // a record of two people's conduct.
       match /history/{entryId} {
-        allow read: if isJobParticipant(jobId) || isAdmin();
+        allow read: if isJobParticipant(jobId) || canReadIncidents();
         allow write: if false;
         allow delete: if false;
       }
@@ -1198,7 +1441,7 @@ service cloud.firestore {
       // could create an APPROVED revision could raise the bill to anything, and the total that may be paid
       // is summed from APPROVED lines.
       match /revisions/{revisionId} {
-        allow read: if isJobParticipant(jobId) || isAdmin();
+        allow read: if isJobParticipant(jobId) || canReadIncidents();
         allow write: if false;
         allow delete: if false;
       }
@@ -1216,7 +1459,7 @@ service cloud.firestore {
     // were contacted. It is therefore not readable by a candidate at all; the opportunity screen
     // reads `candidateUids` (whether *I* was contacted), which is the only question it asks.
     match /dispatch_attempts/{attemptId} {
-      allow read: if isAdmin() || (isAuthenticated() &&
+      allow read: if canMonitorJobs() || (isAuthenticated() &&
         request.auth.uid in resource.data.candidateUids);
       allow create, update, delete: if false;
     }
@@ -1306,7 +1549,7 @@ service cloud.firestore {
     // also why a forged document here would be worse than useless -- it would carry a stale "current"
     // value that `correctionPatch` then refuses to apply.
     match /data_correction_requests/{requestId} {
-      allow read: if request.auth != null && (resource.data.uid == request.auth.uid || isAdmin());
+      allow read: if request.auth != null && (resource.data.uid == request.auth.uid || canReadAccounts());
       allow write: if false;
     }
 
@@ -1358,7 +1601,7 @@ service cloud.firestore {
     }
 
     match /data_access_requests/{requestId} {
-      allow read: if request.auth != null && (resource.data.uid == request.auth.uid || isAdmin());
+      allow read: if request.auth != null && (resource.data.uid == request.auth.uid || canReadPrivacyRequests());
       allow write: if false;
     }
 
@@ -1435,7 +1678,7 @@ service cloud.firestore {
     // A worker may read their own notification preferences (the settings screen does), but only the
     // server writes them, so consent is recorded by the path that has the audit trail.
     match /users/{uid}/notification_prefs/{docId} {
-      allow read: if isDocOwner(uid) || isAdmin();
+      allow read: if isDocOwner(uid) || canReadAccounts();
       allow write: if false;
     }
 
@@ -1471,7 +1714,7 @@ service cloud.firestore {
       //
       // The job document is the authority `isJobParticipant` already uses, and its assignment cannot
       // be written by the raiser. A missing or null field is never compared.
-      allow read: if isAdmin() ||
+      allow read: if canReadIncidents() ||
         (isAuthenticated() && (
           isJobParticipant(resource.data.jobId) ||
           resource.data.get('postedByUid', '') == request.auth.uid ||
@@ -1483,8 +1726,8 @@ service cloud.firestore {
         isJobParticipant(request.resource.data.jobId);
       // Only admins may mutate lifecycle state (ack/cleared). No client may rewrite actor/job/id/
       // raisedAt or arbitrary status fields.
-      allow update: if isAdmin();
-      allow delete: if isAdmin();
+      allow update: if canInvestigateIncidents();
+      allow delete: if canInvestigateIncidents();
     }
 
   }

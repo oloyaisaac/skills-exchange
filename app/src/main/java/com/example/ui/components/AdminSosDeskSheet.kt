@@ -88,6 +88,23 @@ fun AdminSosDeskSheet(
     queue: List<SosIncidentEntity>,
     isLoading: Boolean,
     isAdminUnlocked: Boolean,
+    /**
+     * GAP-006: whether the server will honour `incident.read` for this operator.
+     *
+     * The desk's queue comes from a callable gated on `incident.read`, so an operator without it sees no
+     * rows at all. The flag exists so the desk can SAY that, rather than showing an empty queue that reads
+     * as "no emergencies" -- which, on an emergency desk, is the most dangerous possible ambiguity.
+     */
+    // GAP-006: `true` while the capability answer is still in flight, so the desk can say "checking"
+    // instead of telling an operator their role withholds the list when nobody has looked yet.
+    accessPending: Boolean = false,
+    canAcknowledgeIncidents: Boolean = true,
+    /**
+     * GAP-006: whether the server will honour `incident.investigate`, which the acknowledge and resolve
+     * transitions need. `incident.read` and `incident.investigate` are separate grants: an auditor may see
+     * the queue and must not be able to clear an incident.
+     */
+    canInvestigateIncidents: Boolean = true,
     error: String?,
     onUnlockOperator: () -> Unit = {},
     onRefresh: () -> Unit,
@@ -137,6 +154,18 @@ fun AdminSosDeskSheet(
                 ) {
                     Text(stringResource(R.string.sos_desk_unlock), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 }
+            } else if (accessPending) {
+                // Before answering, say we are asking. The alternative is the `!canAcknowledgeIncidents`
+                // branch, which tells an operator their permissions are wrong when the truth is that the
+                // check has not returned -- on an emergency desk, the worst moment to be told that.
+                SosDeskBox(stringResource(R.string.sos_desk_checking_access))
+            } else if (!canAcknowledgeIncidents) {
+                // GAP-006: the queue itself is gated on `incident.read`, so this operator sees no rows.
+                // A blank emergency desk reads as "nothing is happening", which is the worst possible
+                // wrong answer -- say plainly that the role is what is withholding the list.
+                SosDeskBox(stringResource(R.string.sos_desk_no_incident_read))
+            } else if (!canInvestigateIncidents) {
+                SosDeskBox(stringResource(R.string.sos_desk_no_investigate))
             } else {
                 SosDeskBox(stringResource(R.string.sos_desk_trust_body))
             }
@@ -159,7 +188,7 @@ fun AdminSosDeskSheet(
                         successNote = null
                         onRefresh()
                     },
-                    enabled = isAdminUnlocked && pendingId == null,
+                    enabled = isAdminUnlocked && canAcknowledgeIncidents && pendingId == null,
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(if (isLoading) stringResource(R.string.sos_desk_refreshing) else stringResource(R.string.common_refresh), fontSize = 11.5.sp)
@@ -177,7 +206,7 @@ fun AdminSosDeskSheet(
                 queue.forEach { incident ->
                     SosIncidentRow(
                         incident = incident,
-                        actionsEnabled = isAdminUnlocked && pendingId == null,
+                        actionsEnabled = isAdminUnlocked && canInvestigateIncidents && pendingId == null,
                         isPending = pendingId == incident.id,
                         onAcknowledge = {
                             inlineError = null

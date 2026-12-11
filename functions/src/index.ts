@@ -273,7 +273,7 @@ import {
   type IncapacityReport,
 } from "./workerIncapacity";
 import { isFreshAuth, buildRevocationRecord } from "./session";
-import { isTokenRevoked, REVOKED_MESSAGE } from "./sessionRevocation";
+import { isTokenRevoked, isTokenRevokedStrict, REVOKED_MESSAGE } from "./sessionRevocation";
 import { readWorkerMsisdn, verifyOtpDestinationFields } from "./workerMsisdn";
 import { decideEscrowRelease } from "./escrowRelease";
 import { gradeEscrowSweep, escrowSweepLine, type EscrowJobView } from "./escrowAlerting";
@@ -380,6 +380,7 @@ import {
   actorFromToken,
   canChangeRoles,
   capabilitiesFor,
+  readAdminRolesClaim,
   type AdminCapability,
 } from "./adminRoles.js";
 import {
@@ -596,6 +597,17 @@ import {
 } from "./jobInvoicing";
 import { decideRecovery, isOverdue } from "./accountRecovery";
 import {
+  type RefusalReason,
+  findRepeatedDenials,
+  isConsequential,
+  refusalLedgerId,
+  planRefusal,
+  refusalCounterId,
+  refusalEvent,
+  refusalHourBucket,
+  refusalReasonFor,
+} from "./capabilityRefusal";
+import {
   type FlagConfig,
   FLAG_REGISTRY,
   isEnabled,
@@ -721,7 +733,7 @@ export const reviewAccountRecovery = functions.runWith(callable()).https.onCall(
   // interesting event of the two -- it is what an insider probing outside their role produces -- and a
   // ledger that only records grants cannot answer whether anyone tried.
   try {
-    requireCapability(context, "recovery.review");
+    await requireCapability(context, "recovery.review");
   } catch (denied) {
     await recordSensitiveRead({
       actorUid: context.auth.uid,
@@ -785,6 +797,261 @@ export const reviewAccountRecovery = functions.runWith(callable()).https.onCall(
  * worker proposes can reach an invoice on its own -- which is the property that makes "approved revisions"
  * mean something rather than being a label on a screen.
  */
+/**
+ * SAFETY-014: the final decision on an account recovery, with separation of duties.
+ *
+ * `reviewAccountRecovery` above is a READER: it reports what `decideRecovery` would conclude and records
+ * who read the request. Nothing wrote a decision, so `recovery.decide` -- declared in the grant matrix and
+ * granted to `safety_officer` -- was enforced at zero call sites, and the two-person rule the matrix
+ * documents (support_officer opens, safety_officer decides) did not exist in code at all.
+ *
+ * Three properties this callable is responsible for, none of which the pure core can enforce because it
+ * has no view of who is asking or of concurrent writers:
+ *
+ *   1. SEPARATION OF DUTIES. The operator applying the decision must not be the one who reviewed it, and
+ *      must not be the applicant. Enforced against `reviewedBy`/`reviewLog` on the request document,
+ *      server-side, so a crafted client cannot skip the step.
+ *   2. CONCURRENCY. Two operators deciding at once must not both succeed. The status transition is a
+ *      Firestore transaction that re-reads and re-checks the status, so the second writer loses.
+ *   3. IDEMPOTENCY. A retried decision for an already-decided request returns the recorded outcome
+ *      instead of writing a second decision -- a network retry must not look like a different verdict.
+ *
+ * The decision itself is NOT re-implemented here: `decideRecovery` is called, and its `requiresDualApproval`
+ * is honoured rather than trusted to the UI.
+ */
+
+/** Statuses a decision may act on. A request already GRANTED/REFUSED/WITHDRAWN is not decidable. */
+const RECOVERY_DECIDABLE: readonly string[] = ["SUBMITTED", "AWAITING_EVIDENCE", "UNDER_REVIEW"];
+
+/** The recorded reviewers on a request, whoever wrote them. Tolerates both shapes the code has used. */
+function recoveryReviewers(request: Record<string, unknown>): Set<string> {
+  const out = new Set<string>();
+  if (typeof request.reviewedBy === "string" && request.reviewedBy !== "") out.add(request.reviewedBy);
+  const log = request.reviewLog;
+  if (Array.isArray(log)) {
+    for (const entry of log) {
+      const uid = (entry as Record<string, unknown>)?.reviewedBy;
+      if (typeof uid === "string" && uid !== "") out.add(uid);
+    }
+  }
+  return out;
+}
+
+/** The applicant of a recovery, under either field name the writers have used. */
+function recoveryApplicant(request: Record<string, unknown>): string {
+  const applicant = request.applicantUid ?? request.requestedBy ?? request.uid;
+  return typeof applicant === "string" ? applicant : "";
+}
+
+export const decideAccountRecovery = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to decide a recovery request.");
+  }
+
+  // `recovery.decide`, not `recovery.review`. The grant matrix separates them deliberately: support
+  // officer holds review and NOT decide, safety officer holds decide. A refusal is recorded, because
+  // "support tried to decide a recovery" is exactly the insider signal the ledger exists for.
+  let actorUid: string;
+  try {
+    actorUid = await requireCapability(context, "recovery.decide");
+  } catch (denied) {
+    await recordSensitiveRead({
+      actorUid: context.auth.uid,
+      recordType: "account_recovery",
+      outcome: "DENIED",
+      purposeRef: `recovery_decide:${typeof data?.requestId === "string" ? data.requestId.slice(0, 80) : ""}`,
+      denialReason: denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+      resultCount: 0,
+    });
+    throw denied;
+  }
+
+  const requestId = typeof data?.requestId === "string" ? data.requestId.trim() : "";
+  if (!requestId) throw new functions.https.HttpsError("invalid-argument", "requestId is required.");
+
+  const reason = sanitizeReason(data?.reason);
+  if (reason.length < REASON_MIN_LENGTH) {
+    // The decision is delivered to the person whose account it is, and an unexplained denial of an
+    // account recovery is the thing they will escalate. Same rule as the admin audit builder.
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      `Give a reason of at least ${REASON_MIN_LENGTH} characters; the person receives it.`
+    );
+  }
+
+  const requestRef = db.collection("account_recovery_requests").doc(requestId);
+
+  const outcome = await db.runTransaction(async (tx): Promise<{
+    alreadyDecided: boolean;
+    status: string;
+    decidedBy: string;
+    /** Present on a fresh grant; a replay has no applicant to report. */
+    applicant?: string;
+    score?: number;
+    requiresDualApproval?: boolean;
+  }> => {
+    const snap = await tx.get(requestRef);
+    if (!snap.exists) throw new functions.https.HttpsError("not-found", "That recovery request does not exist.");
+    const request = snap.data() as Record<string, unknown>;
+    const status = String(request.status ?? "");
+
+    // Idempotency: a replayed decision reports what was already recorded rather than overwriting it.
+    if (status === "GRANTED" || status === "REFUSED") {
+      if (String(request.decidedBy ?? "") === actorUid) {
+        return { alreadyDecided: true, status, decidedBy: actorUid };
+      }
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        `This request was already ${status.toLowerCase()} by another operator.`
+      );
+    }
+    if (!RECOVERY_DECIDABLE.includes(status)) {
+      throw new functions.https.HttpsError("failed-precondition", `A ${status.toLowerCase()} request cannot be decided.`);
+    }
+
+    // SEPARATION OF DUTIES, against the server's own record of who reviewed it.
+    const applicant = recoveryApplicant(request);
+    if (applicant !== "" && applicant === actorUid) {
+      throw new functions.https.HttpsError("permission-denied", "You cannot decide your own recovery request.");
+    }
+    const reviewers = recoveryReviewers(request);
+    if (reviewers.has(actorUid)) {
+      await recordSensitiveRead({
+        actorUid,
+        recordType: "account_recovery",
+        outcome: "DENIED",
+        purposeRef: `recovery_decide:self_review:${requestId.slice(0, 64)}`,
+        denialReason: "SELF_REVIEW: the reviewing operator cannot also decide",
+        resultCount: 0,
+      }).catch(() => undefined);
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "A second operator must decide a recovery that you reviewed. Ask another safety officer to decide it."
+      );
+    }
+
+    const decision = decideRecovery(
+      {
+        kind: String(request.kind) as never,
+        status: status as never,
+        evidence: Array.isArray(request.evidence) ? (request.evidence as never) : [],
+        submittedAt: Number(request.submittedAt) || 0,
+      },
+      Date.now()
+    );
+
+    // The core's own verdict, honoured rather than overridden: an instant grant would skip the objection
+    // window, and a below-threshold grant would be an account takeover with a signature on it.
+    if (decision.kind !== "GRANT") {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        `The request cannot be granted yet: ${decision.reason}`
+      );
+    }
+    // `requiresDualApproval` is a property of the DECISION (the core says so), and the reviewer check
+    // above is what makes a second operator real for exactly those kinds.
+    if (decision.requiresDualApproval && reviewers.size === 0) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "This recovery needs a recorded review by a different operator before it can be granted."
+      );
+    }
+
+    tx.set(
+      requestRef,
+      {
+        status: "GRANTED",
+        decidedBy: actorUid,
+        decidedAt: Date.now(),
+        decisionReason: reason,
+        decisionScore: decision.score,
+        requiresDualApproval: decision.requiresDualApproval,
+      },
+      { merge: true }
+    );
+
+    return {
+      alreadyDecided: false,
+      status: "GRANTED",
+      decidedBy: actorUid,
+      applicant,
+      score: decision.score,
+      requiresDualApproval: decision.requiresDualApproval,
+    };
+  });
+
+  // The durable record, written AFTER the transaction that granted the recovery.
+  //
+  // The ordering makes this a STANDS case, not a ROLLBACK one: the status write is already committed and
+  // the applicant is about to be told, so the decision cannot be silently un-made. But it must not be
+  // silently UN-RECORDED either -- the first version of this code used `.catch(() => undefined)` and the
+  // admin-audit guard caught it, correctly. A grant of control over someone's account that nobody can be
+  // shown to have made is the exact record an insider would want missing.
+  //
+  // So: on failure, write the attempt to the reconciliation queue and tell the operator, in those words,
+  // that the grant STANDS. `recovery.decide` is a sensitive operation and pretending it failed would be
+  // worse than either outcome -- the operator would retry against a request that is already granted.
+  if (!outcome.alreadyDecided) {
+    try {
+      await recordAdminDecision({
+        action: "RECOVERY_DECIDE",
+        targetUid: recoveryAuditTarget(outcome.applicant, requestId),
+        actor: actorUid,
+        reason,
+        after: { requestId, status: "GRANTED", requiresDualApproval: outcome.requiresDualApproval },
+      });
+    } catch (error) {
+      await recordAuditReconciliation({
+        operation: "RECOVERY_DECIDE",
+        entityType: "account_recovery_requests",
+        entityId: requestId,
+        actor: actorUid,
+        targetUid: recoveryAuditTarget(outcome.applicant, requestId),
+        before: { status: outcome.status === "GRANTED" ? "UNDER_REVIEW" : outcome.status },
+        after: { status: "GRANTED", requiresDualApproval: outcome.requiresDualApproval },
+        // The grant cannot be undone -- the applicant is being told they have their account back, and
+        // re-adding evidence to a request does not re-close an objection window that has already passed.
+        // Recorded honestly as "no compensation attempted" rather than as a failed rollback.
+        compensation: "not_required",
+        externalEffectPossible: true,
+        auditError: error,
+      });
+      throw new functions.https.HttpsError(
+        "internal",
+        "The recovery was GRANTED, but the decision could not be recorded in the audit trail. The grant " +
+          "stands -- do not retry it. An operator must reconcile the audit record.",
+        { code: "AUDIT_WRITE_FAILED" }
+      );
+    }
+    await recordSensitiveRead({
+      actorUid,
+      recordType: "account_recovery",
+      outcome: "GRANTED",
+      purposeRef: `recovery_decide:${requestId.slice(0, 64)}`,
+      resultCount: 1,
+    });
+  }
+
+  return outcome;
+});
+
+/**
+ * The audit target for a recovery decision.
+ *
+ * It must satisfy the audit builder's uid shape, and it must name the ACCOUNT whose control changed, not
+ * a phrase composed around a client-supplied request id -- the audit trail is not a place to put
+ * attacker-influenced text. When the request was filed signed-out there is no applicant uid, so the
+ * request id stands in as a stable synthetic subject, prefixed and sanitised into the same shape.
+ */
+function recoveryAuditTarget(applicant: string | undefined, requestId: string): string {
+  // A replay carries no applicant; only a fresh grant reaches here, but the type is honest about both.
+  if (applicant !== undefined && /^[A-Za-z0-9_-]{6,128}$/.test(applicant)) return applicant;
+  const sanitised = requestId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 100);
+  // The builder requires at least six characters; a short id is padded rather than rejected, because
+  // losing the decision is worse than a synthetic subject the reconciliation queue can resolve.
+  return `rec_${sanitised}`.padEnd(8, "0");
+}
+
 export const proposeRevision = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to propose a change.");
   const workerUid = context.auth.uid;
@@ -899,7 +1166,7 @@ export const getJobInvoiceView = functions.runWith(callable()).https.onCall(asyn
     // T49: a refused read is recorded too -- an account trying to open an invoice it is not party to is
     // the more interesting event of the two, and a ledger that only records grants cannot answer it.
     try {
-      requireCapability(context, "user.read");
+      await requireCapability(context, "user.read");
     } catch (denied) {
       await recordSensitiveRead({
         actorUid: uid,
@@ -1130,7 +1397,7 @@ export const triageBugReports = functions.runWith(callable()).https.onCall(async
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to triage reports.");
   }
-  const actorUid = requireCapability(context, "bug.triage");
+  const actorUid = await requireCapability(context, "bug.triage");
 
   const reference = typeof data?.reference === "string" ? data.reference.trim() : "";
   if (!reference) {
@@ -3130,7 +3397,7 @@ export const refundEscrow = functions.runWith(providerCallable()).https.onCall(
   // escrow, and a read-only auditor certainly does not. The unauth/unauthenticated distinction is
   // preserved inside `requireCapability` via `authorizeAdmin`, which returns the same codes this
   // handler used to raise by hand.
-  requireCapability(context, "payment.refund");
+  await requireCapability(context, "payment.refund");
   const { jobId, amount, reason } = data || {};
   const result = await performEscrowRefund(
     jobId,
@@ -3372,7 +3639,12 @@ export const readRefundStatus = functions.runWith(callable()).https.onCall(async
   const refund = refundSnap.data() as Record<string, unknown>;
 
   const callerUid = context.auth.uid;
-  let allowed = hasAdminClaim(context.auth.token) || String(refund.requestedBy || "") === callerUid;
+  // Same narrowing as `getRefundStatus`: the party paths are untouched, the administrator path is
+  // `payment.read`. A caller who is neither the requester nor the job's owner and does not hold the
+  // capability is refused, which is the behaviour a read-only auditor should have had all along.
+  let allowed =
+    actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context)) ||
+    String(refund.requestedBy || "") === callerUid;
   if (!allowed && refund.jobId) {
     const jobSnap = await db.collection("jobs").doc(String(refund.jobId)).get();
     allowed = jobSnap.exists && String(jobSnap.get("postedByUid") || "") === callerUid;
@@ -3414,7 +3686,14 @@ export const getRefundStatus = functions.runWith(callable()).https.onCall(async 
   const refund = refundSnap.data() as Record<string, unknown>;
 
   const callerUid = context.auth.uid;
-  const isAdmin = hasAdminClaim(context.auth.token);
+  // SEC-010/I: the admin branch is `payment.read`, not "any administrator".
+  //
+  // This callable is party-scoped: the requester and the job's owner reach it without any administrative
+  // claim at all, and that is unchanged. But the third path -- "I am an administrator, show me this
+  // person's refund" -- disclosed a payment record to a verification officer or a safety officer who have
+  // no payment role. `actorCan` is the additive check the rest of this file uses: a legacy token (no
+  // `adminRoles`) keeps every capability, and a role-bearing token is held to its roles immediately.
+  const isAdmin = actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context));
   let allowed = isAdmin || String(refund.requestedBy || "") === callerUid;
   if (!allowed && refund.jobId) {
     const jobSnap = await db.collection("jobs").doc(String(refund.jobId)).get();
@@ -3861,6 +4140,8 @@ export const monitorStuckEscrow = functions.pubsub.schedule("every 60 minutes").
  *   * `configuration` -- the SMS provider is misconfigured
  *   * `wallet_balance` -- the provider balance is low
  *   * `audit_chain_broken` -- the tamper-evident trail failed verification (verifyAuditChains)
+ *   * `REPEATED_REFUSAL` -- one administrator refused repeatedly (alertRepeatedRefusals, every 15m)
+ *   * `REFUSAL_SWEEP_FAILED` -- the refusal monitor itself could not run, so nothing is being watched
  *
  * Exported so `scripts/check_alert_kinds.mjs` can compare it against the kinds actually written: a
  * new alert kind that nobody adds here is an alert nobody sees, and that failure is silent by
@@ -3872,6 +4153,11 @@ export const ALERT_KINDS_VISIBLE_TO_OPERATORS = [
   "SAFETY_INCIDENT_CRITICAL",
   "configuration",
   "audit_chain_broken",
+  // GAP-006 §3.4: the insider-signal page, and the page that says the insider-signal monitor is dead.
+  // The second is the one people forget: a monitor whose OWN failure is invisible is indistinguishable
+  // from a quiet night, and that is precisely how a burst goes unreported.
+  "REPEATED_REFUSAL",
+  "REFUSAL_SWEEP_FAILED",
 ] as const;
 
 /**
@@ -3908,7 +4194,7 @@ export const assignAdminRole = functions.runWith(callable()).https.onCall(async 
   // the throw, best-effort, because the refusal itself must still reach the caller.
   let operatorUid: string;
   try {
-    operatorUid = requireCapability(context, "role.assign");
+    operatorUid = await requireCapability(context, "role.assign");
   } catch (error) {
     const attempted = Array.isArray(data?.roles) ? data.roles.filter((r: unknown) => typeof r === "string") : [];
     await recordRoleChangeAudit({
@@ -3990,14 +4276,51 @@ export const assignAdminRole = functions.runWith(callable()).https.onCall(async 
 
   await admin.auth().setCustomUserClaims(targetUid, buildAdminClaims(userRecord.customClaims, nextRoles));
 
-  // The change is in the token now, but the OLD token stays valid until it expires -- so the caller
-  // is told the effective time rather than being told it is already done.
+  // GAP-006 / F2: close the stale-token window.
+  //
+  // `setCustomUserClaims` changes what the NEXT token says. The target's current ID token keeps its old
+  // claims until it expires -- up to an hour -- and during that hour a REVOKED administrator still holds
+  // every capability they had, because every gate in this file reads the token. The previous version
+  // returned a note saying "revoke their sessions if that must be immediate", which put the most
+  // security-sensitive half of a revocation in the hands of the operator who had just been told the
+  // change succeeded.
+  //
+  // Two writes, and both are needed:
+  //   - `revokeRefreshTokens` stops a NEW token being minted with the old claims;
+  //   - the `revoked_sessions` record makes the ALREADY-ISSUED token observable, so
+  //     `assertUidSessionNotRevoked` can refuse it before its expiry.
+  //
+  // Order matters. The claims are written first (so the account is not left locked out if the revocation
+  // fails), then the revocation. A failure here is reported, not swallowed: the operator must know the
+  // target may still be holding the old capabilities.
+  let sessionsRevoked = true;
+  let sessionRevocationError: string | undefined;
+  try {
+    await admin.auth().revokeRefreshTokens(targetUid);
+    const revocation = buildRevocationRecord(targetUid, "ROLE_CHANGE", Date.now());
+    await db.collection(REVOCATION_COLLECTION).doc(targetUid).set(
+      {
+        uid: targetUid,
+        revokedAt: revocation.revokedAt,
+        reason: revocation.reason,
+        updatedAtTimestamp: revocation.revokedAt,
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    sessionsRevoked = false;
+    sessionRevocationError = error instanceof Error ? error.message : String(error);
+    console.error("ROLE CHANGE: session revocation failed", { targetUid, error: sessionRevocationError });
+  }
+
   return {
     success: true,
     targetUid,
     roles: nextRoles,
-    // Custom claims take effect on the next token refresh; until then the old claims are honoured.
-    note: "Claims apply when the target's token next refreshes. Revoke their sessions if that must be immediate.",
+    sessionsRevoked,
+    note: sessionsRevoked
+      ? "Claims and the session revocation are applied; the target must sign in again for the new claims to take effect."
+      : "Claims are written but the session could not be revoked. The target may hold their previous capabilities until their current token expires (up to one hour). Retry, or ask them to sign out.",
   };
 });
 
@@ -4084,6 +4407,136 @@ async function recordRoleChangeAudit(input: {
  * night until somebody fixed it, and an alarm that fires for a known-benign cause is how the real one
  * gets ignored.
  */
+/**
+ * GAP-006 §3.4: the repeated-refusal alert.
+ *
+ * `sensitiveAccess.denialCount` was written for this in the access-ledger work and never called: the ledger
+ * only records reads that were ALLOWED or specially recorded, so counting it would have measured nothing.
+ * The refusal counter is the honest source -- one document per (actor, capability, hour) carrying a rising
+ * `count`, which is the shape that survives a loop.
+ *
+ * Runs every 15 minutes so a burst is noticed while it is still happening. The counter buckets by hour, so
+ * the rule looks at the current bucket and the previous one: a 60-120 minute window, not the 15 minutes the
+ * spec first imagined. The alert states the window it actually covered rather than implying a precision the
+ * data does not have.
+ *
+ * Deliberately reads COUNTERS, not the chain. The chain is capped per actor per hour on purpose, so a
+ * determined actor's entry count there stops rising exactly when the signal gets interesting.
+ *
+ * A read failure alerts. A monitor that fails closed and says nothing is indistinguishable from a quiet
+ * night, which is the failure mode this repository keeps rediscovering.
+ */
+export const alertRepeatedRefusals = functions.pubsub.schedule("every 15 minutes").onRun(async () => {
+  const now = Date.now();
+  const currentBucket = refusalHourBucket(now);
+  const windowBuckets = [currentBucket - 1, currentBucket];
+  const THRESHOLD = 5;
+
+  // Two equality filters, not a range: the counter id embeds the bucket but the FIELD does too, so the
+  // server can select the two buckets directly. Deliberately not a collection scan.
+  //
+  // The page size is the honest limit of this monitor and is therefore REPORTED, not swallowed. One
+  // counter row exists per (actor, capability, hour); 500 rows is 500 distinct actors-times-capabilities
+  // in a single hour, which is far above the number of administrators this platform will ever have. If it
+  // is ever reached, the run says so instead of silently monitoring a prefix of the hour -- the same
+  // "monitor that lies" shape the audit-chain sweep's row cap exists to avoid.
+  const REFUSAL_PAGE_SIZE = 500;
+  let rows: Array<{ actorUid: string; capability: string; hourBucket: number; count: number }> = [];
+  let truncated = false;
+  try {
+    for (const bucket of windowBuckets) {
+      const snap = await db
+        .collection("capability_refusal_counts")
+        .where("hourBucket", "==", bucket)
+        .limit(REFUSAL_PAGE_SIZE)
+        .get();
+      if (snap.size >= REFUSAL_PAGE_SIZE) truncated = true;
+      for (const doc of snap.docs) {
+        const data = doc.data() as Record<string, unknown>;
+        const actorUid = typeof data.actorUid === "string" ? data.actorUid : "";
+        const capability = typeof data.capability === "string" ? data.capability : "";
+        const count = Number(data.count ?? 0);
+        if (!actorUid || !capability || !Number.isFinite(count)) continue;
+        rows.push({ actorUid, capability, hourBucket: bucket, count });
+      }
+    }
+  } catch (error) {
+    console.error("REFUSAL ALERT: could not read the refusal counters", { error: String(error) });
+    const day = new Date(now).toISOString().slice(0, 10);
+    await db.collection("sms_admin_alerts").doc(`refusal_sweep_failed_${day}`).set(
+      {
+        kind: "REFUSAL_SWEEP_FAILED",
+        severity: "warning",
+        title: "Refusal alerting is not running",
+        body:
+          "The repeated-refusal sweep could not read its counters, so a burst of refused administrative " +
+          "actions would go unnoticed. Check Firestore availability, then re-run.",
+        createdAt: now,
+        acknowledgedAt: null,
+      },
+      { merge: true }
+    );
+    return null;
+  }
+
+  if (truncated) {
+    // Loud, because the alternative is an operator believing a quiet console means nobody was refused.
+    console.error(
+      `REFUSAL SWEEP TRUNCATED: a bucket held at least ${REFUSAL_PAGE_SIZE} counter rows, so the busiest ` +
+        "actors may not have been examined. The page size needs raising before this monitor can be trusted."
+    );
+  }
+
+  const findings = findRepeatedDenials(rows, windowBuckets, THRESHOLD);
+  if (findings.length === 0) {
+    // A line even when quiet: silence cannot be told from a dead monitor. `truncated` is in the line so a
+    // reader of the logs can tell "nothing happened" from "we only looked at part of it".
+    console.info(
+      `refusal sweep: 0 repeated-denial findings across ${rows.length} counter rows ` +
+        `(buckets ${windowBuckets.join(",")})${truncated ? " [TRUNCATED]" : ""}`
+    );
+    return null;
+  }
+
+  const day = new Date(now).toISOString().slice(0, 10);
+  for (const finding of findings) {
+    // Deterministic id: one page per actor per hour bucket, so a re-run inside the same window updates the
+    // existing page instead of paging again. The bucket is an absolute hour number, so it already encodes
+    // the day -- an outage that skips runs still produces the same id for the same hour.
+    const id = `repeated_refusal_${finding.actorUid}_${finding.toBucket}`;
+    await db.collection("sms_admin_alerts").doc(id).set(
+      {
+        kind: "REPEATED_REFUSAL",
+        severity: "warning",
+        title: `${finding.denials} refused administrative actions`,
+        body:
+          `An administrator was refused ${finding.denials} times in a 1-2 hour window ` +
+          `(hours ending ${new Date(finding.toBucket * 3_600_000).toISOString()}). ` +
+          `Capabilities: ${finding.capabilities.join(", ")}. ` +
+          "One refusal is usually a mistake. Repeated refusals against the same capability are an " +
+          "insider-signal: check whether the account still needs its role, and whether someone is " +
+          "probing for access they already lost.",
+        actorUid: finding.actorUid,
+        findingCount: finding.denials,
+        windowBuckets,
+        createdAt: now,
+        acknowledgedAt: null,
+      },
+      { merge: true }
+    );
+    // The log line is the fallback channel: if the alert document cannot be written, the only remaining
+    // evidence is the log. It is emitted whatever the write did, so the signal is never solely in a document
+    // that may have failed.
+    console.error("REPEATED_REFUSAL", {
+      actorUid: finding.actorUid,
+      denials: finding.denials,
+      capabilities: finding.capabilities,
+      day,
+    });
+  }
+  return null;
+});
+
 export const verifyAuditChains = functions.pubsub.schedule("every 24 hours").onRun(async () => {
   const now = Date.now();
   const reads: LedgerRead[] = [];
@@ -5027,6 +5480,165 @@ async function recordSensitiveRead(input: {
 }
 
 /**
+ * GAP-006 §3: record an authorization REFUSAL.
+ *
+ * Called from `requireCapability`'s refusal path. Two tiers, per `capabilityRefusal.planRefusal`:
+ *
+ *   - a CONSEQUENTIAL capability gets a full-fidelity entry in the hash-chained ledger, capped per actor
+ *     per hour so a loop cannot flood an append-only collection;
+ *   - everything else increments a counter keyed `(actorUid, capability, hour)`, producing one document
+ *     with a rising count instead of thousands of rows.
+ *
+ * THREE PROPERTIES, each of which is the whole reason this is not inlined at the call sites:
+ *
+ *   1. It NEVER throws, and the caller throws the refusal regardless. An audit write that fails must not
+ *      turn a denial into a success. That is enforced by `requireCapability`'s ordering -- the refusal is
+ *      thrown after this returns, never conditioned on it -- and by this function swallowing only its OWN
+ *      failure while logging it at ERROR.
+ *   2. A failure leaves a DURABLE marker. Swallowing silently is the defect `adminAuditFailSafe` exists
+ *      for; a refused operation that nobody recorded is exactly the blind spot this feature removes. The
+ *      marker goes to `admin_audit_reconciliation`, whose rules are `write: false` and which already
+ *      exists for "the audit could not be written".
+ *   3. Nothing client-supplied reaches the trail. The actor is from `context.auth`; the capability and
+ *      the operation are server constants; there is no target uid and no payload.
+ */
+
+async function recordCapabilityRefusal(input: {
+  actorUid: string;
+  capability: string;
+  operation: string;
+  reason: RefusalReason;
+}): Promise<void> {
+  const now = Date.now();
+  try {
+    if (typeof input.actorUid !== "string" || input.actorUid.trim() === "") {
+      // A refusal with no actor is an unauthenticated caller. There is nobody to attribute it to, and
+      // writing an anonymous row into a per-actor chain would corrupt the chain's key. Logged, not
+      // recorded -- the refusal itself still reaches the caller.
+      console.warn("CAPABILITY REFUSAL with no actor", { capability: input.capability, operation: input.operation });
+      return;
+    }
+
+    const hourBucket = refusalHourBucket(now);
+    const counterRef = db.collection("capability_refusal_counts").doc(
+      refusalCounterId(input.actorUid, input.capability, hourBucket)
+    );
+
+    // ONE transaction for the counter and, when the tier calls for it, the chain.
+    //
+    // The first version read the counter, planned outside a transaction, and wrote it back. Two refusals
+    // arriving together both read `count: 4`, both wrote `5`, and the trail lost one. That is not cosmetic:
+    // the alerting rule fires on this count, so a lost increment is a lost detection, and `entriesThisHour`
+    // is the cap that stops a loop flooding the chain -- under-counting it lets the loop through.
+    //
+    // Firestore retries a conflicting transaction, so the read inside it is the only read that counts. The
+    // refusal still happens regardless of the outcome; that property is enforced by the caller, not here.
+    // Only a capability that can reach the chain needs a ledger ref. `undefined` for an aggregated-only
+    // refusal keeps the transaction from reading a document it will never write.
+    const ledgerRef = isConsequential(input.capability)
+      ? db.collection("sensitive_access_ledger").doc(refusalLedgerId(input.actorUid, now))
+      : undefined;
+
+    await db.runTransaction(async (tx) => {
+      // Read BOTH documents this transaction will touch before writing either. Firestore requires all
+      // reads before the first write, and reading them together is also what makes the counter and the
+      // chain head agree.
+      const counterSnap = await tx.get(counterRef);
+      const entriesThisHour = Number(counterSnap.get("entriesThisHour") ?? 0);
+      const suppressedSoFar = Number(counterSnap.get("suppressed") ?? 0);
+      const totalCount = Number(counterSnap.get("count") ?? 0) + 1;
+
+      const plan = planRefusal({
+        actorUid: input.actorUid,
+        capability: input.capability,
+        now,
+        entriesThisHour,
+        suppressedSoFar,
+      });
+
+      const counterWrite = {
+        actorUid: input.actorUid,
+        capability: input.capability,
+        hourBucket,
+        count: totalCount,
+        lastAt: now,
+        // Distinct operations that were refused, capped: an investigator wants "what was attempted",
+        // not an unbounded list a client could grow.
+        operations: admin.firestore.FieldValue.arrayUnion(input.operation.slice(0, 96)),
+        entriesThisHour: plan.tier === "ledger" ? entriesThisHour + 1 : entriesThisHour,
+        suppressed: plan.tier === "ledger-throttled" ? plan.suppressCount : suppressedSoFar,
+      };
+
+      if (plan.tier !== "ledger") {
+        // `counter`: an inconsequential capability, aggregated only.
+        // `ledger-throttled`: past the per-actor-per-hour cap, so the counter IS the marker -- one
+        // document saying "N more attempts", and nothing appended to the chain.
+        tx.set(counterRef, counterWrite, { merge: true });
+        return;
+      }
+
+      // Full fidelity. Chained with the same `appendAudit` the sensitive-read path uses, so
+      // `verifyAuditChains` reads it without a second implementation.
+      const ledgerSnap = await tx.get(ledgerRef!);
+      const existing = (ledgerSnap.exists ? (ledgerSnap.get("entries") as AuditEntry[] | undefined) : undefined) ?? [];
+      const event = refusalEvent({
+        actorUid: input.actorUid,
+        capability: input.capability,
+        reason: input.reason,
+        operation: input.operation,
+      });
+      const ledger = appendAudit(existing, { ...event, at: now } as never);
+      const head = ledger[ledger.length - 1];
+      tx.set(
+        ledgerRef!,
+        {
+          actorUid: input.actorUid,
+          day: new Date(now).toISOString().slice(0, 10),
+          entries: ledger,
+          headHash: head.hash,
+          headSeq: head.seq,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      tx.set(counterRef, counterWrite, { merge: true });
+    });
+  } catch (error) {
+    // The refusal STILL happens -- the caller throws it after this returns. What must not happen is that
+    // the failure vanishes: a durable marker goes to the reconciliation queue, which is the same place a
+    // failed mandatory audit goes, and it is protected by `write: false` in the rules.
+    const detail = error instanceof Error ? error.message : String(error);
+    console.error("AUDIT WRITE FAILED - capability refusal not recorded", {
+      capability: input.capability,
+      operation: input.operation,
+      reason: input.reason,
+      error: detail,
+    });
+    try {
+      await db.collection("admin_audit_reconciliation").add({
+        operation: "CAPABILITY_REFUSAL",
+        entityType: "capability_refusal",
+        entityId: `${input.actorUid}_${input.capability}`.slice(0, 200),
+        actor: input.actorUid,
+        reason: "AUDIT_WRITE_FAILED",
+        detail: detail.slice(0, 500),
+        at: now,
+        // Not a decision that altered anything: the refusal was applied regardless.
+        compensation: "not_required",
+        externalEffectPossible: false,
+      });
+    } catch (markerError) {
+      // Nothing left to try. Log both, so the failure is at least visible in the log sink even though
+      // it is not durable in Firestore. The refusal itself is unaffected.
+      console.error("AUDIT WRITE FAILED - refusal reconciliation marker also failed", {
+        capability: input.capability,
+        error: markerError instanceof Error ? markerError.message : String(markerError),
+      });
+    }
+  }
+}
+
+/**
  * ADMIN-001: Helper to verify caller has admin custom claim.
  *
  * ADMIN-005: the one implementation of this decision now lives in
@@ -5056,23 +5668,81 @@ function isAdmin(context: functions.https.CallableContext): boolean {
  * The refusal names the capability rather than saying "permission-denied", because an operator needs to
  * know which grant is missing, and a vague refusal gets escalated as a bug.
  */
-function requireCapability(
+async function requireCapability(
   context: functions.https.CallableContext,
   capability: AdminCapability
-): string {
+): Promise<string> {
   const admin = authorizeAdmin(context);
+
+  // GAP-006 / F2: refuse a token issued BEFORE the caller's last revocation.
+  //
+  // `admin.auth().revokeRefreshTokens` only stops a NEW token being minted. An already-issued ID token --
+  // and every capability it carries -- keeps working until it expires, up to an hour. For a demoted
+  // administrator that hour is the whole attack: the role change is applied, the operator is told they
+  // are demoted, and for sixty minutes every one of the 40 capability checks below still reads the OLD
+  // `adminRoles` claim and grants what the demotion removed.
+  //
+  // The check lives HERE rather than in each callable for the reason `createMoMoPayout` taught this
+  // repository: enforcement on a shared authorisation core has to live in the core, or every call site
+  // becomes a bypass that looks like a wrapper. One check, forty callables, no exceptions.
+  //
+  // `auth_time` is set by the identity provider when the token was minted and cannot be forged by a
+  // client, so it is the only trustworthy "how old is this token" signal. `assertAdminSessionNotRevoked`
+  // refuses a token that carries none: every real ID token has one, so its absence means the token did
+  // not come from the provider's sign-in path. (The lenient variant used on the money path allows an
+  // undatable token; that is the right trade for a worker withdrawing their own earnings and the wrong
+  // one here, which is why there are two functions rather than one flag.)
+  await assertAdminSessionNotRevoked(admin, callerAuthTime(context));
   // The uid comes from the authenticated context, not from the token object: a token that carries only
   // the `admin` claim (which is what the emulator fixture and some local paths hand over) would otherwise
   // resolve to null and refuse a legitimate administrator.
   if (!actorCan(context.auth?.token, capability, admin)) {
     const actor = actorFromToken(context.auth?.token, admin);
     const held = actor ? [...capabilitiesFor(actor.roles)].sort().join(", ") : "none";
+    const token = context.auth?.token as Record<string, unknown> | undefined;
+
+    // GAP-006 §3: a refusal of a capability is itself an event worth keeping. The write is ATTEMPTED
+    // first and the refusal is thrown afterwards, unconditionally: an audit failure must never turn a
+    // denied operation into a successful one. `recordCapabilityRefusal` cannot throw, and leaves a
+    // durable reconciliation marker if its own write fails.
+    await recordCapabilityRefusal({
+      actorUid: admin,
+      capability,
+      operation: currentOperationName(),
+      reason: refusalReasonFor({
+        hasAdminClaim: true,
+        revoked: token?.adminRevoked === true,
+        malformedRoles: readAdminRolesClaim(token?.adminRoles).kind === "malformed",
+      }),
+    });
+
     throw new functions.https.HttpsError(
       "permission-denied",
       `This action needs the "${capability}" capability. You hold: ${held}.`
     );
   }
   return admin;
+}
+
+/**
+ * The name of the callable currently executing, for an audit row.
+ *
+ * `requireCapability` is a shared helper, so it cannot see which callable called it. A stack frame is the
+ * only source, and it is read defensively: the operation is a convenience for an investigator ("WHAT was
+ * attempted"), so a frame that cannot be parsed degrades to `unknown` rather than failing an audit write.
+ * Never `data` -- nothing client-supplied reaches the trail.
+ */
+function currentOperationName(): string {
+  const stack = new Error().stack ?? "";
+  // A compiled deployment frame reads `at exports.getName (/srv/lib/index.js:...)` or
+  // `at getName (/workspace/lib/index.js:...)`. Both put the exported name after `exports.` or `at `.
+  for (const line of stack.split("\n").slice(1)) {
+    const exported = /at exports\.(\w+)/.exec(line);
+    if (exported) return exported[1];
+    const plain = /at (?:async )?(\w+)\s*\(/.exec(line);
+    if (plain && plain[1] !== "requireCapability" && plain[1] !== "currentOperationName") return plain[1];
+  }
+  return "unknown";
 }
 
 /**
@@ -5088,6 +5758,21 @@ function authorizeAdmin(context: functions.https.CallableContext): string {
   return caller.value;
 }
 
+/**
+ * SEC-010/I: the administrator's uid, or `undefined` -- without throwing for a non-administrator.
+ *
+ * `authorizeAdmin` above is the right gate for a callable whose ONLY callers are administrators. It is
+ * the wrong one for a PARTY-SCOPED callable, where the same body must serve "the requester", "the job's
+ * owner" and "an administrator", and a throw on the third path would refuse the other two.
+ *
+ * Returns `undefined` for an anonymous caller too: `actorCan` treats a missing uid as "no claim", and
+ * the party checks below are what decide access in that case.
+ */
+function adminUidOrUndefined(context: functions.https.CallableContext): string | undefined {
+  const caller = checkAdminCaller(context);
+  return caller.ok ? caller.value : undefined;
+}
+
 
 /**
  * Open an immutable investigation placeholder. This does not access the named subject, validate
@@ -5099,7 +5784,7 @@ export const openReconciliationCase = functions.runWith(callable()).https.onCall
 
   // REM-097: `audit.reconcile`. Opening a case starts an investigation of a reconciliation gap; it
   // names its own author (`openedBy`) and is part of the audit record rather than a read of it.
-  requireCapability(context, "audit.reconcile");
+  await requireCapability(context, "audit.reconcile");
   if (!isFreshAuth(context.auth?.token?.auth_time, Date.now())) {
     throw new functions.https.HttpsError("failed-precondition", "Recent administrator authentication required.");
   }
@@ -5132,7 +5817,7 @@ export const recordReconciliationEvidenceFingerprint = functions.runWith(callabl
 
   // REM-097: `audit.reconcile`, the same capability as the case it belongs to. An evidence fingerprint
   // is what a reconciliation is later decided on, so writing one is writing the record.
-  requireCapability(context, "audit.reconcile");
+  await requireCapability(context, "audit.reconcile");
   if (!isFreshAuth(context.auth?.token?.auth_time, Date.now())) {
     throw new functions.https.HttpsError("failed-precondition", "Recent administrator authentication required.");
   }
@@ -5246,7 +5931,7 @@ export const completeAuditReconciliation = functions.runWith(callable()).https.o
 
   // REM-097: `audit.reconcile`. This is the sign-off that says a gap in the audit chain was examined and
   // resolved; the most consequential of the three, and the one most obviously not a read.
-  requireCapability(context, "audit.reconcile");
+  await requireCapability(context, "audit.reconcile");
   const reconciliationId = typeof data?.reconciliationId === "string" ? data.reconciliationId.trim() : "";
   const resolutionNote = typeof data?.resolutionNote === "string" ? data.resolutionNote.trim() : "";
 
@@ -5383,7 +6068,7 @@ export const getPendingVerificationQueue = functions.runWith(callable()).https.o
   // of the review, not the documents themselves. `kyc.document.read` would be wrong in both directions:
   // it would refuse the reviewer who has to work the queue, and it would imply this callable discloses
   // an ID document, which it does not.
-  requireCapability(context, "verification.review");
+  await requireCapability(context, "verification.review");
   const requested = typeof data?.limit === "number" && data.limit > 0 ? data.limit : 50;
   const limit = Math.min(Math.floor(requested), 100);
   const now = Date.now();
@@ -5493,7 +6178,7 @@ export const reviewWorkerApplication = functions.runWith(callable()).https.onCal
   // REM-096: `verification.review`. This is the KYC decision that unlocks a worker's ability to bid;
   // the role that owns it is `verification_officer`, and a role with no verification duty has no reason
   // to read a national ID and rule on it.
-  requireCapability(context, "verification.review");
+  await requireCapability(context, "verification.review");
   const { userId, decision, feedback } = data;
   if (!userId || !decision) {
     throw new functions.https.HttpsError(
@@ -5698,9 +6383,9 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
   // read, and the guard that pins this matrix would have had to trust the call. Written out, the two
   // branches are visible to a reviewer and to `scripts/check_capability_enforcement.mjs`.
   if (activate) {
-    requireCapability(context, "verification.review");
+    await requireCapability(context, "verification.review");
   } else {
-    requireCapability(context, "user.suspend");
+    await requireCapability(context, "user.suspend");
   }
 
   // TRAIN-003: Enforce activation gate - KYC approved + training completed required
@@ -5880,7 +6565,7 @@ export const getGuarantorSubmission = functions.runWith(callable()).https.onCall
   // REM-096: `verification.review` for the queue and the decision. This one returns a masked NIN -- the
   // reviewer has to identify the guarantor to rule on them -- so it is the review's evidence, not a
   // general document read.
-  requireCapability(context, "verification.review");
+  await requireCapability(context, "verification.review");
   const workerIdResult = readWorkerId(data);
   if (!workerIdResult.ok) {
     throw new functions.https.HttpsError(workerIdResult.code, workerIdResult.message);
@@ -5949,7 +6634,7 @@ export const reviewGuarantorSubmission = functions.runWith(callable()).https.onC
 
   // REM-096: `verification.review`. This approves or rejects a worker's guarantors and writes NIN
   // fingerprints, so it is the same decision surface as the worker application itself.
-  requireCapability(context, "verification.review");
+  await requireCapability(context, "verification.review");
   const validated = validateGuarantorReviewInput(data, adminUid);
   if (!validated.ok) {
     throw new functions.https.HttpsError(validated.code, validated.message);
@@ -6532,7 +7217,7 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
   rateLimited("resolveDispute", async (data, context) => {
   // `dispute.decide`, not merely "is an administrator". A support officer can read a dispute without
   // deciding it, and deciding one already moves escrow when the resolution is a refund.
-  requireCapability(context, "dispute.decide");
+  await requireCapability(context, "dispute.decide");
 
   const { disputeId, resolution, resolutionType, resolutionAmount, adminNotes } = data;
   if (!disputeId || !resolution) {
@@ -6880,7 +7565,7 @@ export const getDisputesQueue = functions.runWith(callable()).https.onCall(async
 
   // REM-096: `dispute.read`. Every dispute's statements, evidence references and payment records,
   // returned to any holder of the flat claim; the role designed for it is `dispute_investigator`.
-  requireCapability(context, "dispute.read");
+  await requireCapability(context, "dispute.read");
   // PHASE 2 / §8: reading other people's dispute evidence is a SENSITIVE READ, and it is now recorded.
   //
   // What this callable did: returned every dispute -- both parties' statements, evidence references and
@@ -7037,7 +7722,7 @@ export const appealDispute = functions.runWith(callable()).https.onCall(
     }
 
     if (action === "decide") {
-      requireCapability(context, "dispute.decide");
+      await requireCapability(context, "dispute.decide");
       const outcome = String(data?.outcome ?? "").trim().toUpperCase();
       if (outcome !== "UPHELD" && outcome !== "OVERTURNED") {
         throw new functions.https.HttpsError(
@@ -7467,7 +8152,7 @@ export const getReportsQueue = functions.runWith(callable()).https.onCall(async 
   // REM-096: `incident.read`. This is the safety desk's queue: reports with an SLA deadline, whose
   // `breachingSla` flag is what tells a desk it is falling behind. Same capability as the SOS queue
   // because it is the same desk -- `getSafetyMetrics` already counts these rows.
-  requireCapability(context, "incident.read");
+  await requireCapability(context, "incident.read");
   const status = typeof data?.status === "string" ? data.status : "";
   let query = db.collection("reports").orderBy("createdAt", "desc");
   if (status) query = query.where("status", "==", status);
@@ -7493,7 +8178,7 @@ export const resolveReport = functions.runWith(callable()).https.onCall(async (d
   // REM-096: `incident.investigate`, matching `acknowledgeSos`. This is the decision on a filed safety
   // report -- forward-only, attributed, recorded by `decideTriage`. A capability that reads the queue
   // is not the one that closes a report on it.
-  requireCapability(context, "incident.investigate");
+  await requireCapability(context, "incident.investigate");
   const reportId = typeof data?.reportId === "string" ? data.reportId.trim() : "";
   const status = String(data?.status ?? "").toUpperCase() as ReportStatus;
   if (!reportId) {
@@ -7676,10 +8361,17 @@ export const getSosDispatchStatus = functions.runWith(callable()).https.onCall(a
     throw new functions.https.HttpsError("not-found", "That alert is not on the server yet.");
   }
   const uid = context.auth.uid;
+  // SEC-010/I: the administrator branch is `incident.read`, not "any administrator".
+  //
+  // An SOS incident document carries precise GPS, the district and the people involved at the moment
+  // somebody pressed the button. The two parties to the alert need it for obvious reasons; the
+  // administrative path was open to a payment administrator or a verification officer, whose roles have
+  // nothing to do with a live emergency. `sos_incident` is already a distinct `SensitiveRecord` for the
+  // access ledger for this same reason.
   const isParty =
     snapshot.get("postedByUid") === uid ||
     snapshot.get("assignedProviderUid") === uid ||
-    isAdmin(context);
+    actorCan(context.auth.token, "incident.read", adminUidOrUndefined(context));
   if (!isParty) {
     throw new functions.https.HttpsError("permission-denied", "This alert is not yours.");
   }
@@ -8114,7 +8806,7 @@ export const getIncapacityReport = functions.runWith(callable()).https.onCall(as
   }
   let holdsIncidentRead = false;
   try {
-    requireCapability(context, "incident.read");
+    await requireCapability(context, "incident.read");
     holdsIncidentRead = true;
   } catch {
     holdsIncidentRead = false;
@@ -8207,7 +8899,7 @@ export const getIncapacityQueue = functions.runWith(callable()).https.onCall(asy
   // grants cannot answer whether anyone tried. Same shape as `getDataAccessQueue`.
   let operatorUid: string;
   try {
-    operatorUid = requireCapability(context, "incident.read");
+    operatorUid = await requireCapability(context, "incident.read");
   } catch (denied) {
     if (context.auth) {
       await recordSensitiveRead({
@@ -8414,7 +9106,7 @@ export const reportSupportImpersonation = functions
 export const getImpersonationQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
   let operatorUid: string;
   try {
-    operatorUid = requireCapability(context, "incident.read");
+    operatorUid = await requireCapability(context, "incident.read");
   } catch (denied) {
     if (context.auth) {
       await recordSensitiveRead({
@@ -8570,7 +9262,7 @@ export const getSafetyAppealQueue = functions.runWith(callable()).https.onCall(a
   // the account-recovery read above.
   let operatorUid: string;
   try {
-    operatorUid = requireCapability(context, "incident.investigate");
+    operatorUid = await requireCapability(context, "incident.investigate");
   } catch (denied) {
     await recordSensitiveRead({
       actorUid: context.auth.uid,
@@ -8640,7 +9332,22 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to decide an appeal.");
   }
-  const actorUid = requireCapability(context, "incident.investigate");
+  // SAFETY-013: `appeal.decide`, not `incident.investigate`.
+  //
+  // This callable decides whether a sanction stands, which is a different act from investigating the
+  // incident that produced it. The grant matrix already distinguishes them: `appeal.decide` belongs to
+  // `dispute_investigator`, while `safety_officer` holds `incident.investigate` and deliberately does
+  // NOT hold `appeal.decide`. Authorizing on `incident.investigate` therefore let a safety officer decide
+  // an appeal the matrix reserves to a dispute investigator -- a pure capability mismatch, provable
+  // without any migration.
+  //
+  // Consequence, stated because it is a real reduction in who can act: after this change a
+  // `safety_officer` can no longer decide appeals. That is the intended least privilege, and
+  // `dispute_investigator` (the role the matrix names) can. `super_admin` can always act.
+  //
+  // Self-review remains banned separately, in `enforcement.decideAppeal` (SELF_REVIEW when the decider
+  // issued the sanction or submitted the appeal), so this is not the only integrity check on the path.
+  const actorUid = await requireCapability(context, "appeal.decide");
   const appealRef = typeof data?.appealRef === "string" ? data.appealRef.trim() : "";
   const outcome = typeof data?.outcome === "string" ? data.outcome : "";
   const rationale = typeof data?.rationale === "string" ? data.rationale.trim() : "";
@@ -8830,7 +9537,7 @@ export const decideReviewReport = functions.runWith(callable()).https.onCall(asy
 
   // REM-096: `review.moderate`. This changes a review's visibility AND the subject's reputation
   // aggregate, so it is moderation rather than support.
-  requireCapability(context, "review.moderate");
+  await requireCapability(context, "review.moderate");
   const reportId = typeof data?.reportId === "string" ? data.reportId.trim() : "";
   const outcome = String(data?.outcome || "").trim() as ModerationOutcome;
   const rationale = String(data?.rationale || "");
@@ -8985,7 +9692,7 @@ function millisOf(value: unknown): number {
 export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async (data, context) => {
   // REM-093: `incident.read`. Aggregate counts, but they are counts OF emergencies and they carry
   // the per-incident rows this desk works from.
-  requireCapability(context, "incident.read");
+  await requireCapability(context, "incident.read");
   const requestedDays = Number(data?.windowDays);
   const windowDays =
     Number.isFinite(requestedDays) && requestedDays > 0 && requestedDays <= 365 ? Math.floor(requestedDays) : 30;
@@ -9074,7 +9781,7 @@ export const getSosQueue = functions.runWith(callable()).https.onCall(async (dat
   // `payment_administrator`, whose role has no incident capability at all -- could read the location
   // of a person who pressed SOS. The read itself is already recorded (see `recordSensitiveRead`
   // below); recording it was never the same as restricting it.
-  requireCapability(context, "incident.read");
+  await requireCapability(context, "incident.read");
 
   // PHASE 2: the SOS queue is a SENSITIVE READ and it is now recorded, for the same reason the dispute
   // queue is.
@@ -9197,7 +9904,7 @@ export const acknowledgeSos = functions.runWith(callable()).https.onCall(async (
   // The ordering is deliberate: `requireCapability` runs `authorizeAdmin` first, so a caller holding
   // no admin claim at all still gets the same `permission-denied` this handler used to raise itself.
   // Nobody's existing refusal changes reason; a role-holding administrator's allowed set narrows.
-  requireCapability(context, "incident.investigate");
+  await requireCapability(context, "incident.investigate");
   const caller = checkAdminCaller(context);
   if (!caller.ok) {
     throw new functions.https.HttpsError(caller.code, caller.message);
@@ -9251,7 +9958,7 @@ export const resolveSosIncident = functions.runWith(callable()).https.onCall(asy
   // REM-093: same capability as acknowledging. Closing an emergency is not a lesser act than
   // opening one on the desk's behalf, and a role granted one without the other could acknowledge an
   // incident it can never clear -- a queue that only ever grows.
-  requireCapability(context, "incident.investigate");
+  await requireCapability(context, "incident.investigate");
   const caller = checkAdminCaller(context);
   if (!caller.ok) {
     throw new functions.https.HttpsError(caller.code, caller.message);
@@ -10072,7 +10779,7 @@ async function mirrorPausedCapabilities(): Promise<void> {
 export const enterMaintenanceMode = functions.runWith(callable()).https.onCall(async (data, context) => {
   let operatorUid: string;
   try {
-    operatorUid = requireCapability(context, "platform.maintenance");
+    operatorUid = await requireCapability(context, "platform.maintenance");
   } catch (denied) {
     await recordSensitiveRead({
       actorUid: context.auth?.uid ?? "",
@@ -10151,7 +10858,7 @@ export const enterMaintenanceMode = functions.runWith(callable()).https.onCall(a
 export const exitMaintenanceMode = functions.runWith(callable()).https.onCall(async (data, context) => {
   let operatorUid: string;
   try {
-    operatorUid = requireCapability(context, "platform.maintenance");
+    operatorUid = await requireCapability(context, "platform.maintenance");
   } catch (denied) {
     throw denied;
   }
@@ -10229,7 +10936,7 @@ export const getMaintenanceStatus = functions.runWith(callable()).https.onCall(a
   // ids for everyone, which made the operator's own screen unable to reopen anything from it.
   let canManage = false;
   try {
-    requireCapability(context, "platform.maintenance");
+    await requireCapability(context, "platform.maintenance");
     canManage = true;
   } catch (denied) {
     canManage = false;
@@ -10579,7 +11286,7 @@ export const acknowledgeAnnouncement = functions.runWith(callable()).https.onCal
 export const publishAnnouncement = functions.runWith(callable()).https.onCall(async (data, context) => {
   let publisherUid: string;
   try {
-    publisherUid = requireCapability(context, "announcement.publish");
+    publisherUid = await requireCapability(context, "announcement.publish");
   } catch (denied) {
     await recordSensitiveRead({
       actorUid: context.auth?.uid ?? "",
@@ -10701,7 +11408,7 @@ export const publishAnnouncement = functions.runWith(callable()).https.onCall(as
 export const withdrawAnnouncement = functions.runWith(callable()).https.onCall(async (data, context) => {
   let operatorUid: string;
   try {
-    operatorUid = requireCapability(context, "announcement.publish");
+    operatorUid = await requireCapability(context, "announcement.publish");
   } catch (denied) {
     throw denied;
   }
@@ -10743,7 +11450,7 @@ export const withdrawAnnouncement = functions.runWith(callable()).https.onCall(a
 export const listAnnouncementHistory = functions.runWith(callable()).https.onCall(async (data, context) => {
   let operatorUid: string;
   try {
-    operatorUid = requireCapability(context, "announcement.publish");
+    operatorUid = await requireCapability(context, "announcement.publish");
   } catch (denied) {
     await recordSensitiveRead({
       actorUid: context.auth?.uid ?? "",
@@ -11992,7 +12699,7 @@ export const resolveOpportunityLink = functions.runWith(
  */
 export const getSmsMessagingOverview = functions.runWith(providerCallable({ secrets: UGATEXT_SECRETS }))
   .https.onCall(async (_data, context) => {
-    requireCapability(context, "audit.read");
+    await requireCapability(context, "audit.read");
     const provider = ugatextProviderFromSecrets();
     const store = firestoreStore(db as any);
     const now = Date.now();
@@ -12310,7 +13017,7 @@ export const decideDataCorrection = functions.runWith(callable()).https.onCall(a
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Admin access required.");
   }
-  requireCapability(context, "user.suspend");
+  await requireCapability(context, "user.suspend");
 
   const requestId = typeof data?.requestId === "string" ? data.requestId.trim() : "";
   const outcome = String(data?.outcome || "").trim().toUpperCase();
@@ -13054,7 +13761,7 @@ export const getMyDataAccessRequest = functions.runWith(callable()).https.onCall
 export const getDataAccessQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
   let operatorUid: string;
   try {
-    operatorUid = requireCapability(context, "privacy.request.read");
+    operatorUid = await requireCapability(context, "privacy.request.read");
   } catch (denied) {
     // A refusal is recorded too: an account reaching for other people's access requests and being turned
     // away is the event an auditor most wants to find, and it is invisible if only grants are logged.
@@ -13118,7 +13825,7 @@ export const decideDataAccessRequest = functions.runWith(callable()).https.onCal
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Admin access required.");
   }
-  requireCapability(context, "privacy.request.read");
+  await requireCapability(context, "privacy.request.read");
 
   const requestId = typeof data?.requestId === "string" ? data.requestId.trim() : "";
   const action = String(data?.action || "").trim().toUpperCase();
@@ -13323,7 +14030,15 @@ export const exportMyData = functions.runWith(callable()).https.onCall(async (da
 export const getAdminAccess = functions.runWith(callable()).https.onCall(async (_data, context) => {
   const decision = evaluateAdminAccess(context);
   if (!decision.ok) throw new functions.https.HttpsError(decision.code, decision.message);
-  return { admin: decision.admin };
+  // GAP-006 / F4: the console is told what it may render, not just whether the account is an
+  // administrator. `admin` is unchanged for older clients; the rest is additive.
+  return {
+    admin: decision.admin,
+    provisioned: decision.provisioned,
+    malformed: decision.malformed,
+    capabilities: decision.capabilities,
+    roles: decision.roles,
+  };
 });
 
 // =====================================================================================
@@ -13334,7 +14049,7 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
    * AUDIT-R24: write the operator's decision to `admin_audit` before the caller returns.
    *
    * `admin_audit` already existed and `firestore.rules` makes it admin-readable and never
-   * client-writable, but only `scripts/grant-admin.js` ever wrote to it -- so every console decision
+   * client-writable, but only `scripts/grant-admin.cjs` ever wrote to it -- so every console decision
    * changed what an account could do with no record of who decided it. Suspending a worker removes the
    * job alerts that are their income, and KYC approval unlocks bidding; both were unattributable.
    *
@@ -13473,7 +14188,9 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
     /** The administrative operation that could not be audited. */
     operation: string;
     /** The kind of entity the decision changed, and its id. */
-    entityType: "worker_kyc" | "providers" | "disputes" | "guarantor_submissions" | "refunds";
+    // SAFETY-014 added `account_recovery_requests`: a recovery decision that cannot be attributed is the
+    // same class of event as an unattributable refund, and belongs in the same reconciliation queue.
+    entityType: "worker_kyc" | "providers" | "disputes" | "guarantor_submissions" | "refunds" | "account_recovery_requests";
     entityId: string;
     /** What the audit record would have said. */
     actor: string | undefined;
@@ -13848,6 +14565,35 @@ async function assertSessionNotRevoked(context: functions.https.CallableContext)
  * one handler meant the `createMoMoPayout` alias -- a documented wrapper around the same core --
  * bypassed it entirely. The core now enforces, so a wrapper cannot forget.
  */
+/**
+ * GAP-006: the same check for an ADMINISTRATIVE path, with the strict dating rule.
+ *
+ * Identical to `assertUidSessionNotRevoked` except that a token carrying no `auth_time` is refused rather
+ * than allowed. Only a real ID token has one, and an administrative act is exactly where "we could not
+ * date this token" must not read as "fine". The money path keeps the lenient variant on purpose.
+ */
+async function assertAdminSessionNotRevoked(uid: string, authTime: unknown): Promise<void> {
+  try {
+    const snap = await db.collection(REVOCATION_COLLECTION).doc(uid).get();
+    // No record: this account has never been revoked, so there is nothing to compare against. Not a
+    // fail-open -- absence of a revocation is evidence of no revocation.
+    if (!snap.exists) return;
+    if (isTokenRevokedStrict(snap.get("revokedAt"), authTime)) {
+      throw new functions.https.HttpsError("unauthenticated", REVOKED_MESSAGE);
+    }
+  } catch (error) {
+    if (error instanceof functions.https.HttpsError) throw error;
+    // A READ FAILURE is different from a missing record: the record may exist and be unreadable. On an
+    // administrative path that must refuse rather than allow, which is the one place this repository's
+    // usual fail-open-on-read-error trade-off is made the other way round.
+    console.error("ADMIN SESSION: revocation check unavailable, refusing", { uid });
+    throw new functions.https.HttpsError(
+      "unavailable",
+      "Could not verify the session. Try again in a moment."
+    );
+  }
+}
+
 /** The `auth_time` claim, or undefined when a test context carries no token. */
 function callerAuthTime(context: functions.https.CallableContext): unknown {
   return (context.auth?.token as { auth_time?: unknown } | undefined)?.auth_time;

@@ -1284,8 +1284,13 @@ class SkillsExchangeRepository(
         db.serviceProviderDao().incrementEndorsements(providerId)
     }
 
-    /** REM-023: server-verified admin gate; the UI must not unlock on a local boolean. */
-    suspend fun checkAdminAccess(): Boolean {
+    /**
+     * REM-023 / GAP-006: server-verified operator access, with the capabilities the server will honour.
+     *
+     * The UI must not unlock on a local boolean, and it must not render a control the server would refuse;
+     * both come from this one answer.
+     */
+    suspend fun checkAdminAccess(): com.example.data.remote.AdminAccess {
         return firebaseService.checkAdminAccess()
     }
 

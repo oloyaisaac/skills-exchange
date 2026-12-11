@@ -60,16 +60,35 @@ class FirestoreUsersReadPrivacyTest {
 
     @Test
     fun `user documents are readable by their owner`() {
+        // SEC-010: this pinned `allow read: if isDocOwner(userId) || isAdmin();` exactly. That is the
+        // DEFECT the milestone exists to remove -- flat isAdmin() let a read_only_auditor, a support agent
+        // and a payment administrator all read any account, where the server's table says only the roles
+        // holding user.read may. The capability is `user.read` and it happens to be every role today, so the
+        // gate is `canReadAccounts()`, which is `isAnyAdminRole()`; the guarantee this test exists for is
+        // that the OWNER still reads their own document, and that is asserted on its own below rather than
+        // bundled with the exact string.
+        val block = usersBlock()
         assertTrue(
             "The owning user must still be able to read their own document",
-            usersBlock().contains("allow read: if isDocOwner(userId) || isAdmin();")
+            block.contains("isDocOwner(userId)")
+        )
+        assertTrue(
+            "The admin branch must be the capability gate, not the flat claim",
+            block.contains("canReadAccounts()")
         )
     }
 
     @Test
     fun `admin read capability is preserved`() {
         val text = rulesFile().readText()
-        assertTrue("admin reads must remain possible", usersBlock().contains("isAdmin()"))
+        // SEC-010: was `usersBlock().contains("isAdmin()")`. The read branch is now `canReadAccounts()`,
+        // which resolves to `isAnyAdminRole()` -> `hasAnyRole(...)` -> `isAdmin()`, so the claim is still
+        // consulted -- but asserting the literal string would pin the flat gate back. The intent is "an
+        // administrator can still read", and `canReadAccounts()` is that statement.
+        assertTrue(
+            "admin reads must remain possible",
+            usersBlock().let { it.contains("canReadAccounts()") || it.contains("isAdmin()") }
+        )
         assertTrue("the admin helper must still exist", text.contains("function isAdmin()"))
         // The claim must be read with `.get()`, NOT dot access. Dot access on a token that has no
         // `admin` claim raises "Property admin is undefined on object", and an erroring

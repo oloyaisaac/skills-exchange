@@ -58,7 +58,10 @@ const PINNED_GATES = {
   // Requirement 48: deciding an appeal against a safety restriction. `incident.investigate` rather than
   // `user.suspend`, because reviewing a decision is investigating it -- and because the capability that
   // FREEZES an account should not also be the one that clears the freeze.
-  decideSafetyAppeal: ["incident.investigate"],
+  // SAFETY-013: was "incident.investigate". The grant matrix gives `appeal.decide` to
+  // `dispute_investigator` and withholds it from `safety_officer`; authorizing a decision on the
+  // investigation capability let a safety officer decide an appeal reserved to an investigator.
+  decideSafetyAppeal: ["appeal.decide"],
   getSafetyAppealQueue: ["incident.investigate"],
   getDataAccessQueue: ["privacy.request.read"],
   publishAnnouncement: ["announcement.publish"],
@@ -79,6 +82,10 @@ const PINNED_GATES = {
   // T7: account recovery review. Gated on `recovery.review` -- held by support, who collect the
   // evidence -- while `recovery.decide` goes to safety, so the second approver is a different person.
   reviewAccountRecovery: ["recovery.review"],
+  // SAFETY-014: the writer, distinct from the reader above. `recovery.decide` was declared in the grant
+  // matrix and enforced at ZERO call sites until this callable existed -- the matrix described a
+  // two-person recovery that no code performed.
+  decideAccountRecovery: ["recovery.decide"],
   // T43: the defect queue. A separate capability from  because a bug report is about the
   // platform, not an account.
   triageBugReports: ["bug.triage"],
@@ -135,7 +142,7 @@ const PINNED_PARTY_SCOPED = {
   getSosDispatchStatus: "the reporter, the assigned provider, or an administrator",
 };
 
-const FLAT_GATE = /(isAdmin|authorizeAdmin)\s*\(\s*context\s*\)|checkAdminCaller\s*\(|hasAdminClaim\s*\(\s*context/;
+const FLAT_GATE = /(isAdmin|authorizeAdmin)\s*\(\s*context\s*\)|checkAdminCaller\s*\(|hasAdminClaim\s*\(\s*context|actorCan\s*\([^)]*"[a-z.]+"/;
 
 /**
  * What makes a pinned callable still party-scoped: the admin test is a DISJUNCT, not the whole gate.
@@ -150,7 +157,27 @@ const FLAT_GATE = /(isAdmin|authorizeAdmin)\s*\(\s*context\s*\)|checkAdminCaller
  * OR the party". That is stricter, and it is still only a shape test -- `test/callables` carries the
  * behavioural proof that a requester can read their own refund and a stranger cannot.
  */
-const PARTY_DISJUNCTION = /isAdmin\b[^;]{0,80}\|\||\|\|[^;]{0,80}\bisAdmin\b|hasAdminClaim\s*\([^;]{0,80}\|\||\|\|[^;]{0,80}hasAdminClaim\s*\(/;
+const PARTY_ADMIN_TEST = String.raw`(?:\bisAdmin\b|hasAdminClaim\s*\(|actorCan\s*\([^)]*"[a-z.]+")`;
+const PARTY_DISJUNCTION = new RegExp(
+  `${PARTY_ADMIN_TEST}[^;]{0,120}\\|\\||\\|\\|[^;]{0,120}${PARTY_ADMIN_TEST}`
+);
+
+/**
+ * A capability-scoped admin test, e.g. `actorCan(token, "payment.read", adminUidOrUndefined(context))`.
+ *
+ * Recognised as an admin test for a party-scoped callable because it is STRICTLY NARROWER than the flat
+ * claim: it admits only an administrator whose token carries the named capability. A party-scoped
+ * callable that uses one still admits the requester and the job's owner through its other disjuncts, so
+ * the shape the pin exists to protect -- "an administrator, OR the party" -- is intact and the
+ * administrator branch is now held to a role.
+ *
+ * Added when `getRefundStatus`, `readRefundStatus` and `getSosDispatchStatus` were narrowed from
+ * `isAdmin`/`hasAdminClaim` to `payment.read`/`incident.read` (item I of the milestone). The pin fired,
+ * correctly: it could not see the new spelling. Deleting the pin would have removed the only check that
+ * these three still serve a party; widening it keeps that check and adds the narrower spelling to what
+ * it accepts.
+ */
+const CAPABILITY_SCOPED_ADMIN_TEST = /actorCan\s*\([^)]*"[a-z.]+"/;
 
 /** The body of one `export const name = ... https.onCall(...)` declaration. */
 function callableBody(source, name) {
@@ -293,6 +320,42 @@ function selftest() {
     const { gates, flat } = measure(source);
     fail("a party-scoped callable must not be counted as gated", !gates.has("party_scoped"));
     fail("a party-scoped callable must not be counted as flat-admin", !flat.includes("party_scoped"));
+  }
+
+  // A capability-scoped PARTY callable: the admin branch is narrower than the flat claim, and the party
+  // branches still admit the requester. This is `readRefundStatus` after item I of the milestone.
+  {
+    const source = wrap(
+      "cap_party",
+      "  let allowed =\n" +
+        '    actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context)) ||\n' +
+        '    String(refund.requestedBy || "") === callerUid;'
+    );
+    const { flat } = measure(source);
+    fail(
+      "a capability-scoped admin test must be recognised as an admin test (so the pin can check its shape)",
+      FLAT_GATE.test(source)
+    );
+    fail(
+      "its admin test must read as part of a disjunction, not as the whole gate",
+      PARTY_DISJUNCTION.test(source)
+    );
+    // It is an admin surface by this guard's measure only if it is NOT pinned party-scoped; the pin is
+    // what suppresses the flat count, so an UNPINNED callable of this shape must still be reported.
+    fail("an unpinned capability-scoped party callable must be reported as flat", flat.includes("cap_party"));
+  }
+
+  // The regression the widening must not introduce: a capability-scoped test with NO party disjunct is
+  // an admin surface, and must not be mistaken for a party-scoped one.
+  {
+    const source = wrap(
+      "cap_admin_only",
+      '  const allowed = actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context));'
+    );
+    fail(
+      "a capability-scoped test alone is not a party disjunction",
+      !PARTY_DISJUNCTION.test(source)
+    );
   }
 
   // An unbounded regex must not attribute one callable's gate to the next one.

@@ -62,12 +62,22 @@ test("the claim must be the boolean true — a lookalike never unlocks the conso
   }
 });
 
-test("the answer carries no claims dump, only the boolean", () => {
-  // The client needs a gate, not an introspection API. A response that echoed the token would hand
-  // every signed-in user a readable copy of their own claims and any future claim added to them.
+test("the answer carries no claims dump, only the administration claims", () => {
+  // The client needs a gate and what it may render, not an introspection API. A response that echoed the
+  // token would hand every signed-in user a readable copy of any future claim added to it.
+  //
+  // GAP-006 widened this from `{ok, admin}` to report effective capabilities, because a support_officer
+  // and a super_admin both received `admin: true` and the console showed both every control. The
+  // no-leak property is unchanged and is what this asserts: `email` and `role` never appear, and the
+  // key set is exactly the five the contract names.
   const decision = evaluateAdminAccess({
     auth: { token: { admin: true, email: "ops@example.com", role: "superuser" } },
   });
-  assert.deepEqual(Object.keys(decision).sort(), ["admin", "ok"]);
-  assert.equal(JSON.stringify(decision), '{"ok":true,"admin":true}');
+  assert.deepEqual(Object.keys(decision).sort(), ["admin", "capabilities", "malformed", "ok", "provisioned", "roles"]);
+  const serialised = JSON.stringify(decision);
+  assert.equal(serialised.includes("ops@example.com"), false, "the email must not be echoed");
+  assert.equal(serialised.includes("superuser"), false, "an unrelated claim must not be echoed");
+  // A legacy token (no adminRoles) holds all seven roles. That is the documented pre-migration state.
+  assert.equal(decision.provisioned, false);
+  assert.equal(decision.roles.length, 7);
 });

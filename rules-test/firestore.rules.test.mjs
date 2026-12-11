@@ -3465,3 +3465,111 @@ test("support_impersonation_reports: no client may read, create, update or delet
   await assertFails(deleteDoc(doc(reporter, "support_impersonation_reports", "report-1")));
   await assertFails(deleteDoc(doc(operatorLookalike, "support_impersonation_reports", "report-1")));
 });
+
+// ---------------------------------------------------------------------------------------------------
+// SEC-010: administrators are not interchangeable.
+//
+// Every rule below was `isAdmin()` before this change, which gave a `read_only_auditor` the same access
+// as a `super_admin` to identity documents, dispute files, safety records, recovery requests and the
+// kill switch. These cases are written in the SERVER's vocabulary: a role token is
+// `{ admin: true, adminRoles: [...] }`, and an absent `adminRoles` is the legacy administrator who
+// resolves to all seven (the pre-migration state, preserved deliberately until the migration flag is
+// set). Each pair asserts the permit AND the denial, because a rule that says yes to everything passes
+// half a test.
+// ---------------------------------------------------------------------------------------------------
+
+const roleAuth = (...roles) => ({ admin: true, adminRoles: roles, auth_time: nowSeconds() });
+
+test("SEC-010: a verification officer reads KYC; a support officer does not", async () => {
+  const verifier = as("verifier_uid", roleAuth("verification_officer"));
+  const support = as("support_uid", roleAuth("support_officer"));
+  const auditor = as("auditor_uid", roleAuth("read_only_auditor"));
+
+  // Seeded above: worker_kyc/{OWNER} and {WORKER} carry kycStatus APPROVED.
+  await assertSucceeds(getDoc(doc(verifier, "worker_kyc", OWNER)));
+  // brief §21, verbatim: "A customer support officer must not automatically access private KYC documents."
+  await assertFails(getDoc(doc(support, "worker_kyc", OWNER)));
+  await assertFails(getDoc(doc(auditor, "worker_kyc", OWNER)));
+});
+
+test("SEC-010: the legacy administrator still reads KYC (absent adminRoles)", async () => {
+  // The migration is not complete. Refusing this locks every existing administrator out of the console
+  // the moment the rules deploy -- a production outage dressed as a security fix.
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "worker_kyc", OWNER)));
+  // An empty array is the same state to the server, so it must be the same state here.
+  await assertSucceeds(getDoc(doc(as(ADMIN, roleAuth()), "worker_kyc", OWNER)));
+});
+
+test("SEC-010: a malformed adminRoles claim is refused, not widened", async () => {
+  // `readAdminRolesClaim` refuses these shapes. If the rules treated them as legacy they would be a
+  // superuser in the console while the API refused them -- the two layers disagreeing about who exists.
+  const malformed = [
+    { admin: true, adminRoles: "verification_officer", auth_time: nowSeconds() },
+    { admin: true, adminRoles: 5, auth_time: nowSeconds() },
+    { admin: true, adminRoles: { role: "super_admin" }, auth_time: nowSeconds() },
+  ];
+  for (const [index, token] of malformed.entries()) {
+    await assertFails(getDoc(doc(as(`malformed_${index}`, token), "worker_kyc", OWNER)));
+  }
+});
+
+test("SEC-010: an unknown role grants nothing", async () => {
+  const wizard = as("wizard_uid", roleAuth("wizard"));
+  await assertFails(getDoc(doc(wizard, "worker_kyc", OWNER)));
+  await assertFails(getDoc(doc(wizard, "admin_audit", "a1")));
+});
+
+test("SEC-010: platform_config is writable by super_admin only", async () => {
+  // Every gate in the platform reads this document. A read_only_auditor ending a maintenance window or
+  // switching off a fraud check is the whole point of least privilege missed.
+  const superAdmin = as("super_uid", roleAuth("super_admin"));
+  const auditor = as("auditor_uid", roleAuth("read_only_auditor"));
+  const payment = as("payment_uid", roleAuth("payment_administrator"));
+
+  await assertSucceeds(setDoc(doc(superAdmin, "platform_config", "features"), { pausedCapabilities: [] }));
+  await assertFails(setDoc(doc(auditor, "platform_config", "features"), { pausedCapabilities: [] }));
+  await assertFails(setDoc(doc(payment, "platform_config", "features"), { pausedCapabilities: [] }));
+  // Reading it stays admin-wide: every role needs to know whether the platform is in a window.
+  await assertSucceeds(getDoc(doc(auditor, "platform_config", "features")));
+});
+
+test("SEC-010: the audit trail is readable by every role and writable by none", async () => {
+  // A role that cannot read its own footprint cannot be audited.
+  for (const role of [
+    "super_admin", "verification_officer", "dispute_investigator",
+    "payment_administrator", "safety_officer", "support_officer", "read_only_auditor",
+  ]) {
+    await assertSucceeds(getDoc(doc(as(`auditor_${role}`, roleAuth(role)), "admin_audit", "a1")));
+  }
+  // And still unwritable, including by a super_admin: the trail is the Admin SDK's.
+  await assertFails(
+    setDoc(doc(as("super_uid", roleAuth("super_admin")), "admin_audit", "a2"), { action: "GRANT" })
+  );
+});
+
+test("SEC-010/G: refusal counters are readable by administrators and writable by none", async () => {
+  // GAP-006 §3. The counter is the rate limit's state. A client that could write it could reset its own
+  // count and suppress the record of its own refusals, which makes the throttling marker never fire --
+  // so it is as unwritable as the hash chain it protects.
+  const auditor = as("auditor_uid", roleAuth("read_only_auditor"));
+  const superAdmin = as("super_uid", roleAuth("super_admin"));
+
+  // Seeded through the Admin SDK in production; here the default rules-test context writes it.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "capability_refusal_counts", "op_role.assign_2026-11-24"), {
+      actorUid: "op", capability: "role.assign", count: 7,
+    });
+  });
+
+  await assertSucceeds(getDoc(doc(auditor, "capability_refusal_counts", "op_role.assign_2026-11-24")));
+  await assertSucceeds(getDoc(doc(superAdmin, "capability_refusal_counts", "op_role.assign_2026-11-24")));
+  await assertFails(getDoc(doc(as(OWNER, freshAuth()), "capability_refusal_counts", "op_role.assign_2026-11-24")));
+  // Nobody writes it, including a super_admin: the Admin SDK does, and it bypasses these rules.
+  await assertFails(
+    setDoc(doc(superAdmin, "capability_refusal_counts", "forged"), { actorUid: "x", capability: "role.assign", count: 0 })
+  );
+  await assertFails(
+    updateDoc(doc(superAdmin, "capability_refusal_counts", "op_role.assign_2026-11-24"), { count: 0 })
+  );
+});

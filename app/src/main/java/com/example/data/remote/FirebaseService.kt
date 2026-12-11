@@ -3870,26 +3870,35 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
-     * REM-023: ask the server whether the signed-in account actually holds the admin claim.
-     * Never trust a local flag for this decision.
+     * REM-023 / GAP-006: ask the server what this account may do.
+     *
+     * Never trust a local flag for this decision, and never infer it from an exception either: the previous
+     * version returned `false` for EVERY failure, including a network blip, so an operator whose phone
+     * dropped signal was shown "you are not an administrator". `AdminAccess.Unavailable` is a distinct
+     * state precisely so the UI can say "could not check" instead of asserting something false.
+     *
+     * Returns the rich model rather than a boolean because the console needs to know WHICH controls to
+     * render. A `support_officer` and a `super_admin` both used to receive `true` and were shown all 26.
      */
-    suspend fun checkAdminAccess(): Boolean {
+    suspend fun checkAdminAccess(): AdminAccess {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions
                 .getHttpsCallable("getAdminAccess")
                 .call(CallableContracts.payload("getAdminAccess"))
                 .await()
-            @Suppress("UNCHECKED_CAST")
-            val data = result.data as? Map<String, Any?> ?: return false
-            data["admin"] == true
+            AdminAccessParser.parse(result.data)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             Log.e("FirebaseService", "checkAdminAccess failed: ${CrashSafeReporting.message(e)}")
-            false
+            AdminAccessParser.fromFailure(errorCodeOf(e))
         }
     }
+
+    /** The callable error code, if this exception carries one. Never the message: it can name internals. */
+    private fun errorCodeOf(e: Exception): String? =
+        (e as? com.google.firebase.functions.FirebaseFunctionsException)?.code?.name?.lowercase()
 
     suspend fun getPendingVerificationQueue(): List<Map<String, Any>> {
         return try {

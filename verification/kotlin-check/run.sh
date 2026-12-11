@@ -30,7 +30,12 @@ need npm   "npm is required to fetch the Kotlin compiler"
 if [ ! -d "$KC" ]; then
   echo "== installing kotlin-compiler 2.2.10 (matches libs.versions.toml) into $WORK/kc"
   mkdir -p "$WORK/kc"
-  ( cd "$WORK/kc" && npm install --silent --no-audit --no-fund kotlin-compiler@2.2.10 )
+  # `--prefix` and a package.json, deliberately: `npm install` in a bare directory with no package.json
+  # exits 0 and writes NOTHING under npm 10+, so the previous form reported success and then failed at
+  # compile time with "Could not find or load main class org.jetbrains.kotlin.cli.jvm.K2JVMCompiler" --
+  # a toolchain error that reads like a source error. `npm init` first, then install into that prefix.
+  ( cd "$WORK/kc" && npm init -y >/dev/null 2>&1 && npm install --silent --no-audit --no-fund kotlin-compiler@2.2.10 )
+  [ -f "$KC/lib/kotlin-stdlib.jar" ] || { echo "kotlin-compiler install produced no $KC/lib — check the npm registry" >&2; exit 2; }
 fi
 KOTLIN_CP="$KC/lib/*"
 STDLIB="$KC/lib/kotlin-stdlib.jar"

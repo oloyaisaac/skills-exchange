@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ButtonDefaults
@@ -22,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,6 +76,17 @@ fun AdminDisputeArbitrationSheet(
     arbitrationResult: com.example.ui.viewmodel.SkillsExchangeViewModel.ArbitrationResult?,
     selectedDispute: Map<String, Any>?,
     onRefresh: (purposeRef: String) -> Unit,
+    // GAP-006: reading the dispute file needs `dispute.read`, deciding one needs `dispute.decide`.
+    //
+    // This sheet had NO gate at all -- not even the admin boolean. Every operator who could open the
+    // drawer could open a dispute and press Submit on a resolution the server refuses with
+    // `permission-denied`, and a `support_officer` (who holds `dispute.read` but not `dispute.decide`)
+    // was shown a working-looking decision form for a power they do not have.
+    //
+    // Default true, not false: a missing argument must not lock a real dispute investigator out of their
+    // queue. The server is still the boundary; this only decides what the console offers.
+    canReadDisputes: Boolean = true,
+    canDecideDisputes: Boolean = true,
     errorMessage: String? = null,
     onSelectDispute: (Map<String, Any>) -> Unit,
     onClearSelection: () -> Unit,
@@ -94,6 +107,23 @@ fun AdminDisputeArbitrationSheet(
     // The server refuses this queue without a stated reason and records the refusal in the sensitive-read
     // ledger. The field is therefore part of loading the queue, not an optional annotation.
     var purposeRef by remember(isOpen) { mutableStateOf("") }
+
+    // Say WHY the queue is unavailable, rather than showing an empty list. An operator whose role lacks
+    // `dispute.read` would otherwise see "0 dispute(s) pending" and conclude there is no dispute to
+    // handle -- on a queue where a missed file means someone is waiting on a decision.
+    if (!canReadDisputes) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            // No separate title string: the message IS the explanation, and a title that says
+            // "Dispute arbitration" above a sentence saying you cannot open it adds nothing the operator
+            // needs and another resource to keep in two locales.
+            text = { Text(stringResource(R.string.admindispute_no_dispute_read)) },
+            confirmButton = {
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
+            },
+        )
+        return
+    }
 
     // No automatic load on open: there is no reason to record until the operator types one, and the
     // previous auto-refresh is what made the missing purpose invisible -- it failed instantly and the
@@ -160,6 +190,7 @@ fun AdminDisputeArbitrationSheet(
                 AdminArbDetailCard(
                     dispute = selectedDispute,
                     isSubmitting = isSubmitting,
+                    canDecideDisputes = canDecideDisputes,
                     onBack = {
                         inlineError = null
                         isSubmitting = false
@@ -385,6 +416,9 @@ private fun AdminArbDetailRow(key: String, value: String) {
 private fun AdminArbDetailCard(
     dispute: Map<String, Any>,
     isSubmitting: Boolean,
+    // GAP-006: passed down from the sheet, not re-resolved here -- the capability is read once at the
+    // top and every child that offers a decision control gets the same answer.
+    canDecideDisputes: Boolean,
     onBack: () -> Unit,
     onSubmit: (
         resolution: String,
@@ -452,6 +486,7 @@ private fun AdminArbDetailCard(
                 isSubmitting = isSubmitting,
                 disputeId = disputeId,
                 status = status,
+                canDecideDisputes = canDecideDisputes,
                 onSubmit = onSubmit
             )
         }
@@ -472,6 +507,10 @@ private fun AdminArbResolutionSection(
     isSubmitting: Boolean,
     disputeId: String,
     status: String,
+    // GAP-006: `dispute.decide`. The parent holds it; this section renders the decision form, so it has
+    // to receive it rather than resolve it again. Default true keeps a caller that predates the gate
+    // working, and the server still refuses the call.
+    canDecideDisputes: Boolean = true,
     onSubmit: (
         resolution: String,
         resolutionType: String?,
@@ -540,6 +579,20 @@ private fun AdminArbResolutionSection(
             )
         }
     }
+    if (!canDecideDisputes) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = stringResource(R.string.admindispute_no_dispute_decide),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(8.dp)
+            )
+        }
+    }
     if (selectedResolutionType == "REFUND_FULL" || selectedResolutionType == "REFUND_PARTIAL") {
         OutlinedTextField(
             value = amountText,
@@ -570,7 +623,7 @@ private fun AdminArbResolutionSection(
                 status
             )
         },
-        enabled = !isSubmitting && disputeId != "-",
+        enabled = !isSubmitting && disputeId != "-" && canDecideDisputes,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(6.dp),
         colors = ButtonDefaults.buttonColors(containerColor = IndustrialEmerald),

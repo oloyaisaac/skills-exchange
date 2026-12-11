@@ -7,7 +7,9 @@ import org.junit.Test
 /**
  * AUDIT-R39: operator state outlived the operator's session.
  *
- * `isAdminVerified` is a plain `MutableStateFlow(false)` that flips only inside `verifyAdminAccess`.
+ * `isAdminVerified` WAS a plain `MutableStateFlow(false)` that flipped only inside `verifyAdminAccess`.
+ * GAP-006 replaced it with `adminAccess`, a model carrying the capability set and role names, and
+ * `isAdminVerified` is now derived from it -- so there is no settable flag left that logout could forget.
  * `logoutUser` cleared seventeen other state holders and not this one, so after an administrator
  * signed out the flag stayed true. The next account to sign in on that device saw the "Operator"
  * badge in the navigation drawer and an unlocked console:
@@ -65,9 +67,25 @@ class AdminSessionStateTest {
     @Test
     fun `signing out clears the operator flag`() {
         val body = logoutBody()
+        // GAP-006 moved the operator state from a boolean into `adminAccess`, a model that also carries
+        // the capability set and the role names. `isAdminVerified` is now DERIVED from it rather than an
+        // independent flag, so the flag cannot be assigned at all -- there is no setter to forget.
+        //
+        // Asserting the derived-state FIX rather than the old identifier: logout must put the model back
+        // to `Loading`, which is what makes `isAdminVerified` read false. Pinning the literal
+        // `isAdminVerified.value = false` would now pass by accident if the line were dead code, and
+        // would fail the moment the state was legitimately refactored -- which is what happened.
+        val clearsTheModel = body.contains("adminAccess.value = com.example.data.remote.AdminAccess.Loading") ||
+            body.contains("adminAccess.value = AdminAccess.Loading")
         assertTrue(
-            "logoutUser() must clear isAdminVerified, or the next account inherits operator access",
-            body.contains("isAdminVerified.value = false")
+            "logoutUser() must reset adminAccess to Loading, or the next account inherits operator access",
+            clearsTheModel
+        )
+        // And the derived flag must stay derived -- a stored boolean that logout forgets is the original bug.
+        assertTrue(
+            "isAdminVerified must remain derived from adminAccess so it cannot hold a stale grant",
+            viewModel.contains("val isAdminVerified: kotlinx.coroutines.flow.StateFlow<Boolean> = adminAccess") ||
+                viewModel.contains("val isAdminVerified: StateFlow<Boolean> = adminAccess")
         )
     }
 
@@ -93,6 +111,10 @@ class AdminSessionStateTest {
     @Test
     fun `the flag cannot be set from the client without a server answer`() {
         // The reason clearing on logout is the whole fix: there is no local path that grants it.
+        // GAP-006 made this stronger, not weaker: the flag is now derived from `adminAccess`, and
+        // `adminAccess` is only ever set from `repository.checkAdminAccess()` (a server answer) or to
+        // `Loading` (cleared). There is no assignment that could grant access, so this loop should find
+        // either zero assignments or only the two permitted shapes.
         val assignments = viewModel.lines()
             .filter { it.contains("isAdminVerified.value =") }
             .map { it.trim() }

@@ -86,7 +86,7 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 2052" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 2214" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -120,7 +120,7 @@ jobs:
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 203" "/tmp/callables.log"
+          grep -qx "# pass 285" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)
@@ -298,8 +298,8 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 177" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 167" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 187" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 174" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
@@ -501,6 +501,28 @@ jobs:
       # docstrings said "the admin overview already reads it".
       - run: node scripts/check_alert_kinds.mjs --selftest
       - run: node scripts/check_alert_kinds.mjs
+      # GAP-006: a documented command that names a file which does not exist. `grant-admin.js` was
+      # renamed to `.cjs` and the rename was complete; the requirement's provisioning procedure still
+      # showed the old path, so an operator following it exactly got MODULE_NOT_FOUND from the
+      # document that tells them how to create an administrator.
+      - run: node scripts/check_documented_commands.mjs
+      # GAP-006: the dispute sheet had NO capability gate at all, so a support officer was offered a
+      # decision form the server refuses. This asserts every operator sheet takes a capability it uses.
+      - run: node scripts/check_admin_sheets_capability_gated.mjs
+      # GAP-006: the SOS Acknowledge button was gated on `incident.read` while the server enforces
+      # `incident.investigate` -- one word apart, on an emergency screen. This reads BOTH sides.
+      - run: node scripts/check_admin_capability_parity.mjs
+      # GAP-006: `hasMalformedRoles()`, `canReadPayments()` and two more were defined, documented and
+      # called by NO rule -- so SEC-010's role table described enforcement that did not exist. A ratchet:
+      # a fifth dead helper fails, and wiring one in fails until its pin is removed.
+      - run: node scripts/check_rules_helpers_called.mjs
+      - run: node scripts/check_rules_are_expressions.mjs --selftest
+      - run: node scripts/check_rules_are_expressions.mjs
+      - run: node scripts/check_firestore_rules_admin_gating.mjs --selftest
+      # SEC-010/GAP-006: 49 administrative `allow` statements across 38 collections were gated on the flat
+      # `isAdmin()`, which every role passes -- so a support officer could read the money books and a
+      # verification officer could read any national ID. This fails on any statement that goes back.
+      - run: node scripts/check_firestore_rules_admin_gating.mjs
       - run: node scripts/check_no_pii_logs.mjs --selftest
       - run: node scripts/check_no_pii_logs.mjs
       - run: node scripts/check_backup_policy.mjs

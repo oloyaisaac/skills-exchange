@@ -25,7 +25,17 @@ import { createHash } from "node:crypto";
 
 import { canAccessEvidence, type AdminActor, type SensitiveRecord } from "./adminRoles.js";
 
-export const AUDIT_ACTIONS = ["READ_SENSITIVE_RECORD", "EXPORT_RECORD", "ROLE_CHANGE", "RETENTION_DELETE"] as const;
+export const AUDIT_ACTIONS = [
+  "READ_SENSITIVE_RECORD",
+  "EXPORT_RECORD",
+  "ROLE_CHANGE",
+  "RETENTION_DELETE",
+  // GAP-006 §3: an authorization refusal. Its own action rather than `READ_SENSITIVE_RECORD` with a
+  // `DENIED` outcome, because a refusal reads nothing -- nothing was disclosed. Filing it as a read
+  // would make every "how many sensitive records were disclosed" query wrong, and the trail's whole
+  // value is that its categories mean something.
+  "CAPABILITY_REFUSED",
+] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 export type AuditOutcome = "GRANTED" | "DENIED";

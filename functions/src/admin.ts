@@ -6,6 +6,8 @@
 // device. The callable below lets the client ask the server whether the signed-in account actually
 // holds the claim, and the provisioning script leaves an audit record.
 
+import { LEGACY_ADMIN_ROLES, capabilitiesFor, readAdminRolesClaim } from "./adminRoles";
+
 export interface AdminAuditRecord {
   action: AdminAuditAction;
   targetUid: string;
@@ -23,7 +25,7 @@ export interface AdminAuditRecord {
 /**
  * AUDIT-R24: every administrative decision that changes what an account can do.
  *
- * `GRANT`/`REVOKE` are custom-claim provisioning (scripts/grant-admin.js). The rest are the console
+ * `GRANT`/`REVOKE` are custom-claim provisioning (scripts/grant-admin.cjs). The rest are the console
  * actions, which until now recorded NO actor at all: a worker could be suspended -- losing the job
  * alerts that are their income -- with nothing anywhere naming the operator or the reason.
  */
@@ -76,6 +78,9 @@ export type AdminAuditAction =
   // two are governed by different modules and a narrower capability (`incident.investigate`). Folding them
   // together would make "which appeals did this officer decide" unanswerable across the two pipelines.
   | "SAFETY_APPEAL_DECIDE"
+  // SAFETY-014: the final decision on an account recovery. Its own action rather than reusing
+  // DATA_ACCESS, because a recovery changes who controls an account and the audit must name that act.
+  | "RECOVERY_DECIDE"
   // Requirement 49: an announcement was published, or withdrawn.
   //
   // Separate values from every other operator action because an announcement is the only act on this
@@ -129,14 +134,76 @@ export function hasAdminClaim(token: unknown): boolean {
  * Returns the answer rather than throwing, so the caller maps it to HttpsError and a test can assert
  * on a value instead of on a thrown runtime error.
  */
+/**
+ * GAP-006 / F4: what the console may show, and whether the account is on legacy access.
+ *
+ * The callable used to return `{ admin: boolean }` and nothing else. That is a gate, not an answer to the
+ * question the console actually has: a `support_officer` and a `super_admin` both received `true` and both
+ * were shown all 26 admin controls, so a restricted operator could press buttons the server would refuse.
+ * The client had no way to render "you may read this, not edit it" because the server never said which
+ * capabilities it would honour.
+ *
+ * What it returns now:
+ *   - `admin`                  the existing gate, unchanged, so old clients keep working;
+ *   - `provisioned`            false means the account holds NO `adminRoles` claim and is resolving to
+ *                              LEGACY_ADMIN_ROLES. The console can say so instead of implying the operator
+ *                              was deliberately scoped;
+ *   - `capabilities`           exactly the capabilities the server will honour for this token, sorted.
+ *                              Computed with `capabilitiesFor`, the same table `requireCapability` uses, so
+ *                              the client cannot offer an action the server refuses.
+ *   - `roles`                  the role names. This is NOT a secret -- the caller is the holder of the
+ *                              token, and a client that does not know its own role set cannot render a
+ *                              role-appropriate console -- but the milestone asked for no unnecessary
+ *                              leakage, so it is the role NAMES only and only for the caller's own token.
+ *   - `malformed`              true when the `adminRoles` claim is present but unusable. `admin` stays
+ *                              true (it reflects the claim) while `capabilities` is EMPTY, because that is
+ *                              what the server will do: `actorFromToken` returns null for such a token, so
+ *                              every capability check refuses it. Reporting `admin: true` with an empty
+ *                              capability list is the honest answer, and the client shows an error rather
+ *                              than a console that fails button by button.
+ */
 export function evaluateAdminAccess(context: { auth?: { token?: unknown } } | null | undefined):
-  | { ok: true; admin: boolean }
+  | {
+      ok: true;
+      admin: boolean;
+      provisioned: boolean;
+      malformed: boolean;
+      capabilities: string[];
+      roles: string[];
+    }
   | { ok: false; code: "unauthenticated"; message: string } {
   if (!context || !context.auth) {
     return { ok: false, code: "unauthenticated", message: "Sign in to check operator access" };
   }
-  // Deliberately returns only the boolean: the client needs a gate, not a claims dump.
-  return { ok: true, admin: hasAdminClaim(context.auth.token) };
+  const token = context.auth.token;
+  const admin = hasAdminClaim(token);
+  if (!admin) {
+    // Not an administrator: the old response shape, plus empty detail. A non-admin must not learn the
+    // capability vocabulary from a probe -- the list would tell them what an administrator can do and
+    // which roles exist, which is reconnaissance, not a feature.
+    return { ok: true, admin: false, provisioned: false, malformed: false, capabilities: [], roles: [] };
+  }
+
+  const declared = readAdminRolesClaim((token as Record<string, unknown> | undefined)?.adminRoles);
+  if (declared.kind === "malformed") {
+    // The claim is present and unusable. The SERVER refuses this token entirely (`actorFromToken` returns
+    // null), so the console must not offer anything. Saying `admin: true, capabilities: []` describes
+    // exactly that: the account holds the claim and none of it is honoured.
+    return { ok: true, admin: true, provisioned: true, malformed: true, capabilities: [], roles: [] };
+  }
+
+  const roles = declared.kind === "absent" ? [...LEGACY_ADMIN_ROLES] : [...declared.roles];
+  return {
+    ok: true,
+    admin: true,
+    // `absent` is the pre-migration state. An EMPTY array is absorbed into `absent` by the parser, which
+    // is the documented behaviour -- so both report `provisioned: false`, and the console states that the
+    // operator is on legacy access rather than pretending a role set was chosen.
+    provisioned: declared.kind === "roles",
+    malformed: false,
+    capabilities: [...capabilitiesFor(roles)].sort(),
+    roles: roles.sort(),
+  };
 }
 
 export const ADMIN_AUDIT_ACTIONS: readonly AdminAuditAction[] = [
@@ -168,6 +235,7 @@ export const ADMIN_AUDIT_ACTIONS: readonly AdminAuditAction[] = [
   // adding a sixth action made the test exercise the list. The comment stays so the next person adding an
   // action checks BOTH places -- and the test that compares the two is the real fix.
   "SAFETY_APPEAL_DECIDE",
+  "RECOVERY_DECIDE",
   "MAINTENANCE_ENTERED",
   "MAINTENANCE_EXITED",
   "ANNOUNCEMENT_PUBLISHED",

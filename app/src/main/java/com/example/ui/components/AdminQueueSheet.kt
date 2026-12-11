@@ -62,7 +62,19 @@ fun AdminVerificationQueueSheet(
     isOpen: Boolean,
     queue: List<Map<String, Any>>,
     isLoading: Boolean,
+    /**
+     * Whether the SERVER confirmed this account is an operator at all. This is the console gate, not a
+     * permission: it answers "may this device show the desk", not "may this operator approve".
+     */
     isAdminUnlocked: Boolean,
+    /**
+     * GAP-006: whether the server will honour `verification.review`. A `support_officer` reaches this
+     * sheet's queue through `recovery.review` but cannot review a worker application, and used to be shown
+     * an enabled Approve button that the callable then refused.
+     */
+    canReviewVerification: Boolean = true,
+    /** GAP-006: whether the server will honour `user.suspend`, which the activation switch needs. */
+    canSuspendUser: Boolean = true,
     onUnlockOperator: () -> Unit = {},
     onRefresh: () -> Unit,
     onSubmitDecision: (userId: String, decision: String, feedback: String, onResult: (Boolean) -> Unit) -> Unit,
@@ -108,7 +120,11 @@ fun AdminVerificationQueueSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             AdminQueueTitle()
-            AdminQueueBanner(isAdminUnlocked, onUnlockOperator)
+            AdminQueueBanner(
+                isAdminUnlocked = isAdminUnlocked,
+                canReviewVerification = canReviewVerification,
+                onUnlockOperator = onUnlockOperator
+            )
             AdminQueueHeaderRow(
                 queueSize = queue.size,
                 isLoading = isLoading,
@@ -130,7 +146,7 @@ fun AdminVerificationQueueSheet(
                     val key = row.adminQueueUserId().orEmpty()
                     AdminVerificationRow(
                         row = row,
-                        actionsEnabled = isAdminUnlocked && pendingUser == null,
+                        actionsEnabled = isAdminUnlocked && canReviewVerification && pendingUser == null,
                         feedback = feedbackByUser[key].orEmpty(),
                         onFeedbackChange = { value ->
                             feedbackByUser = feedbackByUser + (key to value)
@@ -165,7 +181,14 @@ fun AdminVerificationQueueSheet(
                         },
                         onSetActivation = { activate ->
                             val reason = reasonByUser[key].orEmpty()
-                            if (!ActivationReasonLogic.isSubmittable(reason)) {
+                            // GAP-006: the switch needs `user.suspend`, which is a different capability
+                            // from `verification.review`. An operator who may approve documents but not
+                            // suspend an income is told which grant is missing instead of watching the
+                            // callable refuse with the same sentence a server bug would produce.
+                            if (!canSuspendUser) {
+                                inlineError = "Changing a worker's activation needs the \"user.suspend\" " +
+                                    "capability. Your role does not include it."
+                            } else if (!ActivationReasonLogic.isSubmittable(reason)) {
                                 inlineError = ActivationReasonLogic.guidance()
                             } else {
                                 inlineError = null
@@ -204,10 +227,24 @@ private fun AdminQueueTitle() {
 }
 
 @Composable
-private fun AdminQueueBanner(isAdminUnlocked: Boolean, onUnlockOperator: () -> Unit) {
+private fun AdminQueueBanner(
+    isAdminUnlocked: Boolean,
+    canReviewVerification: Boolean = true,
+    onUnlockOperator: () -> Unit
+) {
     AdminQueueBox(
-        if (!isAdminUnlocked) "Operator access is locked. Rows come only from the admin-gated callable; decisions stay disabled until unlock."
-        else "Server-enforced queue: masked IDs + private paths only. Decisions run through reviewWorkerApplication."
+        when {
+            !isAdminUnlocked ->
+                "Operator access is locked. Rows come only from the admin-gated callable; decisions stay disabled until unlock."
+            // GAP-006: the honest state. The operator IS authorized to be here; their role simply does not
+            // include reviewing applications. Saying so is better than an enabled button that is refused,
+            // and better than an unexplained disabled one, which reads as a bug.
+            !canReviewVerification ->
+                "Your role can open this queue but not decide on it. Approving or rejecting needs the "
+                    .plus("verification.review capability; ask an administrator to grant it.")
+            else ->
+                "Server-enforced queue: masked IDs + private paths only. Decisions run through reviewWorkerApplication."
+        }
     )
     if (!isAdminUnlocked) {
         OutlinedButton(

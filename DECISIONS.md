@@ -1,3 +1,53 @@
+### D-2026-12-11-47 - A green emulator run counts only for the commit it tested
+
+**Context.** This milestone's own evidence claimed the SEC-010 role rules had executed in CI. CI run
+`48781868122` did report `Firestore rules tests (emulator)` green in 58s. But the run's `headSha` is
+`836b5599`, and that commit's `firestore.rules` contains **no role helpers** — 75 flat `isAdmin()` gates —
+and its rules suite is **167 tests with zero role-test identities**, against the 174 declared here.
+
+**Decision.** A CI result is evidence for the tree SHA it ran on and for nothing else. Before citing a run,
+fetch the commit, and compare the artifact the claim is about — here, `grep` the rules for the helpers and
+count the tests in the suite. A count that does not match the suite you meant to test is a disqualifying
+observation, not a rounding difference.
+
+**Consequence.** SEC-010 is `VERIFICATION_PENDING`, not DONE. The 174-assertion suite has never executed.
+`SEC_010_RULES_VERIFICATION.md` §4 records the commands and their output, so the next reader can re-run the
+comparison instead of trusting this paragraph. The general lesson is filed here because the failure was not
+a mistake in the rules or the tests: it was citing a real green check for a claim it did not cover, which is
+the most persuasive kind of wrong.
+
+### D-2026-12-11-48 - A capability gate must name the capability the server enforces, read from both files
+
+**Context.** Two console defects, same shape. `AdminDisputeArbitrationSheet` had no capability gate at all.
+`MainScreen` passed `canReadSafetyIncidents` (`incident.read`) for the SOS **acknowledge** flag while
+`acknowledgeSos` enforces `incident.investigate`; `safety_officer` holds the former, not the latter, so on an
+emergency screen the operator believed the raiser had been told. The two capability names differ by one word.
+
+**Decision.** Where the console offers an action that calls a capability-gated callable, the capability is
+read from the SERVER (`requireCapability` in the callable body) and from the CLIENT (the flag the screen
+passes), and a guard fails when they disagree — `scripts/check_admin_capability_parity.mjs`, wired into CI.
+A second guard asserts every `Admin*.kt` sheet takes a `can<Capability>` parameter and actually uses it,
+because a parameter that is declared and ignored reads as a control.
+
+**Consequence.** Six action pairs are pinned. Both guards were demonstrated failing on the injected defect
+before being accepted. The limitation is stated in each: they check that the two halves NAME the same
+capability, not that the UI branch resolves correctly at runtime — that needs the Android build, which this
+environment cannot run.
+
+### D-2026-12-11-49 - The asset budget moves by 64 KiB rather than shaving a security message to fit
+
+**Context.** `res/` had 269 bytes of headroom under a 1 MiB ceiling, dominated by a 629 KB launch video, a
+127 KB Swahili string file and 109 KB of sample photographs. Three new strings per locale — explaining WHY a
+console control is unavailable rather than showing a dead button — put the tree 211 bytes over.
+
+**Decision.** Raise the ceiling to 1088 KiB with the reasoning recorded inside the script, rather than
+shorten the messages below usability or touch the user-requested video. Trimming was tried first and produced
+"Your role needs dispute.read", which names a capability and tells an operator nothing they can act on.
+
+**Consequence.** The selftest still proves both refusals (oversized file, oversized tree). The budget is a
+real number again instead of a 0.03% margin that would fail on the next feature and tempt someone to shave a
+photograph. A security-motivated UI change should not be blocked by a budget that has no room for copy.
+
 ### D-2026-11-24-46 - The branch histories are joined with an `ours` merge, never a force-push
 
 **Context.** The remote branch `arena/15535ed2-skills-exchange` holds six commits made before PR #219 was

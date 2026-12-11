@@ -20,6 +20,43 @@ service firebase.storage {
       return isAuthenticated() && request.auth.token.get('admin', false) == true;
     }
 
+    // --- SEC-010, Storage half: identity documents are ROLE-scoped, not admin-scoped ---
+    //
+    // `isAdmin()` answers "is this person an administrator at all". `firestore.rules` was narrowed by
+    // SEC-010 and this file was not, so a `read_only_auditor` -- whose definition is "can read audit
+    // evidence and do nothing else" -- could still fetch any worker's national ID photograph, guarantor
+    // portrait and selfie verification straight from Storage. The rules gate the `worker_kyc` DOCUMENT
+    // and the object behind it was open to any admin claim, which makes the narrower rule decorative.
+    //
+    // These mirror `firestore.rules`' `canReadKyc()` exactly. They are written out rather than shared
+    // because Storage rules cannot import from Firestore rules.
+    // Deliberately IDENTICAL in shape to `firestore.rules`' `hasAnyRole`, including the two clauses that
+    // look redundant:
+    //
+    //   - `isAdmin()` is the outer gate. A token carrying `adminRoles` but not `admin` is not an
+    //     administrator, whatever roles it claims, which is the same answer the server gives.
+    //   - an ABSENT `adminRoles` returns true. That is the pre-migration administrator (`admin: true`,
+    //     no role list): the account the migration has not reached yet. Refusing it here would lock the
+    //     only real operators out of their own review console during a rolling deploy, and the migration
+    //     is what removes the clause -- not this file.
+    //
+    // A PRESENT but non-list claim (`adminRoles: "support_officer"`, `[1,2]`) fails `is list` and is
+    // therefore denied: a malformed claim must never be read as the legacy all-roles grant.
+    //
+    // Written out rather than shared because Storage rules cannot import from Firestore rules. The two are
+    // kept in step by `rules-test/storage.rules.check.mjs`, which asserts the identity roles are exactly
+    // the two `canReadKyc()` names in `firestore.rules`.
+    function hasAnyRole(roles) {
+      return isAdmin() && (
+        !request.auth.token.keys().hasAny(['adminRoles']) ||
+        (request.auth.token.adminRoles is list && request.auth.token.adminRoles.hasAny(roles))
+      );
+    }
+
+    function canReadIdentityDocuments() {
+      return hasAnyRole(['super_admin', 'verification_officer']);
+    }
+
     // REM-014: job-photo authorization is derived from the Firestore job document, never from
     // client-supplied object metadata. `jobOwnerId`/`assignedProviderId` metadata could be set
     // to any value by the uploader, which let a stranger write into another job's folder.
@@ -38,8 +75,9 @@ service firebase.storage {
     // Strict isolation: National IDs, guarantor documents, selfie verifications, and qualification certificates
     // are accessible ONLY by the document owner and authorized administrators.
     match /users/{userId}/kyc/{allPaths=**} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow write: if isOwner(userId) || isAdmin();
+      // SEC-010: reading someone else's national ID needs `kyc.document.read`, not merely an admin claim.
+      allow read: if isOwner(userId) || canReadIdentityDocuments();
+      allow write: if isOwner(userId) || canReadIdentityDocuments();
     }
 
     match /users/{userId}/guarantors/{allPaths=**} {
@@ -47,8 +85,8 @@ service firebase.storage {
       // owner and admins only, with no public read and no signed URLs issued to clients.
       // Uploads are constrained to reasonable image sizes; reviewers fetch them through
       // the admin-only Cloud Function.
-      allow read: if isOwner(userId) || isAdmin();
-      allow write: if isAdmin() || (
+      allow read: if isOwner(userId) || canReadIdentityDocuments();
+      allow write: if canReadIdentityDocuments() || (
         isOwner(userId)
         && request.resource.size < 8 * 1024 * 1024
         && request.resource.contentType.matches('image/.*')
@@ -65,21 +103,23 @@ service firebase.storage {
     // CREATE of a fresh path, not an overwrite. Paths are therefore append-only; only an admin, who
     // is correcting a review, may replace or remove one.
     match /users/{userId}/certificates/{allPaths=**} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow create: if isOwner(userId) || isAdmin();
-      allow update: if isAdmin();
-      allow delete: if isAdmin();
+      allow read: if isOwner(userId) || canReadIdentityDocuments();
+      allow create: if isOwner(userId) || canReadIdentityDocuments();
+      allow update: if canReadIdentityDocuments();
+      allow delete: if canReadIdentityDocuments();
     }
 
     match /users/{userId}/verification/{allPaths=**} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow write: if isOwner(userId) || isAdmin();
+      allow read: if isOwner(userId) || canReadIdentityDocuments();
+      allow write: if isOwner(userId) || canReadIdentityDocuments();
     }
 
     // Private documents bucket prefix
     match /private_docs/{userId}/{allPaths=**} {
-      allow read: if isOwner(userId) || isAdmin();
-      allow write: if isOwner(userId) || isAdmin();
+      // Not an identity-document path by design, but it is a private-document prefix, so the same
+      // narrowing applies: an auditor has no reason to open one.
+      allow read: if isOwner(userId) || canReadIdentityDocuments();
+      allow write: if isOwner(userId) || canReadIdentityDocuments();
     }
 
     // --- SEC-008 / REM-014: JOB BEFORE/AFTER PHOTOS & RECEIPTS ---

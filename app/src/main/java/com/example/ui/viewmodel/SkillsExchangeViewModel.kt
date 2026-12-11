@@ -4091,18 +4091,74 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         reportResolutionMessage.value = null
     }
 
-    /** REM-023: true only after the server confirms the signed-in account holds the admin claim. */
-    val isAdminVerified = MutableStateFlow(false)
+    /**
+     * REM-023 / GAP-006: what the server says this account may do.
+     *
+     * Started as a boolean that flipped only inside `verifyAdminAccess`. It is now the full model, because
+     * a boolean cannot express the difference between "not an administrator", "we could not reach the
+     * server", and "an administrator who may read KYC but not refund". `Loading` is the initial value on
+     * purpose: the console must not render from an unknown state.
+     */
+    val adminAccess = MutableStateFlow<com.example.data.remote.AdminAccess>(com.example.data.remote.AdminAccess.Loading)
+
+    /** True only after the server confirms the account is an operator. Kept for existing call sites. */
+    val isAdminVerified: kotlinx.coroutines.flow.StateFlow<Boolean> = adminAccess
+        .map { it is com.example.data.remote.AdminAccess.Granted && !it.malformed }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false)
 
     fun verifyAdminAccess() {
         viewModelScope.launch {
-            val verified = repository.checkAdminAccess()
-            isAdminVerified.value = verified
-            if (verified) {
+            val access = repository.checkAdminAccess()
+            adminAccess.value = access
+            if (access is com.example.data.remote.AdminAccess.Granted && !access.malformed) {
                 loadAdminVerificationQueue()
             }
         }
     }
+
+    /**
+     * Re-check after a suspected stale token.
+     *
+     * A role change made by another administrator does not reach this device until its ID token refreshes,
+     * so an operator can hold a token that says `super_admin` for up to an hour after being demoted. The
+     * server refuses the capability the moment the token is refreshed, and this asks it again on demand
+     * (a foreground, a failed call) rather than waiting for expiry. `adminAccess` goes back to `Loading`
+     * first so the console does not keep rendering the previous answer while the check is in flight.
+     */
+    fun refreshAdminAccess() {
+        adminAccess.value = com.example.data.remote.AdminAccess.Loading
+        verifyAdminAccess()
+    }
+
+    /**
+     * Check operator access when the drawer opens, if a check has not already answered.
+     *
+     * The check used to run ONLY when an operator pressed "unlock" inside a sheet, so `adminAccess` was
+     * `Loading` for the whole of a normal session and the drawer had nothing to render a subtitle from.
+     * Refreshing on drawer open is cheap (one callable), answers before the operator can act on the
+     * subtitle, and re-runs after a session change -- which is what makes a role change by another
+     * administrator visible without waiting for the ID token to expire.
+     *
+     * Deliberately NOT a silent background poll: a callable per foreground, per minute, for every
+     * ordinary user would be load for a console most accounts never open.
+     */
+    fun refreshAdminAccessOnDrawerOpen() {
+        if (!hasSignedInUser()) return
+        val current = adminAccess.value
+        // A resolved answer is re-used; `Unavailable` and `Loading` are retried, because the first is a
+        // failure that may now succeed and the second is an answer we never got.
+        if (current is com.example.data.remote.AdminAccess.Granted ||
+            current is com.example.data.remote.AdminAccess.NotAdmin
+        ) {
+            return
+        }
+        verifyAdminAccess()
+    }
+
+    /** Whether a signed-in account exists, without throwing if it does not. */
+    private fun hasSignedInUser(): Boolean =
+        runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser != null }
+            .getOrDefault(false)
 
     fun loadAdminVerificationQueue() {
         // AUDIT-A-CONSOLE: guard overlapping refreshes; the callable stays the authorizer.
@@ -5034,7 +5090,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // the SOS queue holds live emergency incidents with their locations, the dispute queue
             // holds two other people's arbitration, and `selectedDispute`/`arbitrationResult` hold a
             // decision in progress. None of it belongs to the next account on the device.
-            isAdminVerified.value = false
+            // GAP-006: the whole model is cleared, not just the boolean. The capability set and the role
+            // names belong to the previous operator and must not survive into the next account's session.
+            adminAccess.value = com.example.data.remote.AdminAccess.Loading
             adminVerificationQueue.value = emptyList()
             _adminSosQueue.value = emptyList()
             _adminSosError.value = null

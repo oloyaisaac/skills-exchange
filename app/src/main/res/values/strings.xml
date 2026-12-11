@@ -154,6 +154,12 @@
          frozen at 607 and a new screen must not add to it. -->
     <string name="sos_desk_locked_body">Operator access is locked. Incidents arrive only from the admin-gated queue, and acknowledging stays disabled until the server confirms this account.</string>
     <string name="sos_desk_trust_body">Server-enforced queue. Acknowledging tells the raiser a human has seen the alarm; resolving closes it. Both run through the admin-gated callables.</string>
+    <!-- GAP-006: the honest states. `incident.read` and `incident.investigate` are separate grants, so an
+         operator can legitimately see the desk and be unable to clear an incident. Saying which grant is
+         missing beats an empty queue that reads as "no emergencies" on an emergency desk. -->
+    <string name="sos_desk_no_incident_read">Your role does not include the \"incident.read\" capability, so no incidents are shown. Ask an administrator to grant it if you need this desk.</string>
+    <string name="sos_desk_checking_access">Checking your access…</string>
+    <string name="sos_desk_no_investigate">You can see this queue but not act on it. Acknowledging and resolving need the \"incident.investigate\" capability.</string>
     <string name="sos_desk_unlock">Unlock operator console on this device</string>
     <string name="sos_desk_none_active">No active incidents</string>
     <string name="sos_desk_active_count">%1$d active incident(s)</string>
@@ -713,6 +719,8 @@
     <string name="admindispute_purpose_hint">e.g. ticket reference</string>
     <string name="admindispute_purpose_label">Reason</string>
     <string name="admindispute_back_to_queue">Back to queue</string>
+    <string name="admindispute_no_dispute_read">Your role needs dispute.read to open the dispute queue.</string>
+    <string name="admindispute_no_dispute_decide">Your role can read but not decide: deciding needs dispute.decide.</string>
     <string name="admindispute_decision_recorded">Decision recorded.</string>
     <string name="admindispute_dispute_disputeid">Dispute $disputeId</string>
     <string name="admindispute_evidence_evidence">Evidence: $evidence</string>
@@ -1010,4 +1018,6 @@
     <string name="impersonation_desk_fraud_badge">MONEY LOST</string>
     <string name="impersonation_desk_waiting">Waiting %1$d min</string>
     <string name="impersonation_open_action">Someone claimed to be support</string>
+    <string name="drawer_sub_needs_incident_read">Your role does not include incident read access, so this desk shows nothing.</string>
+    <string name="drawer_sub_needs_verification_review">Your role can open this queue but not review applications.</string>
 </resources>

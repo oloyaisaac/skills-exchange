@@ -34,6 +34,7 @@ import com.example.R
 import com.example.data.db.UserProfileEntity
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
+import com.example.data.remote.has
 
 /**
  * Extract initials from a full name string.
@@ -87,6 +88,16 @@ fun AppNavigationDrawer(
      * the host decides the unlock; the backend `admin` claim stays the authorizer.
      */
     isAdminUnlocked: Boolean = false,
+    /**
+     * GAP-006: what the server said this account may do, so the drawer can show the honest subtitle.
+     *
+     * The drawer previously had one bit. An operator whose role excluded `incident.read` saw the SOS desk
+     * entry exactly like a safety officer's and entered an empty desk; one whose role excluded
+     * `verification.review` saw "0 pending" instead of "your role cannot review". Both read as the
+     * product being broken rather than the role being scoped. Defaults to `Loading` so the drawer never
+     * asserts a capability before the server has answered.
+     */
+    adminAccess: com.example.data.remote.AdminAccess = com.example.data.remote.AdminAccess.Loading,
     adminPendingCount: Int = 0,
     onOpenAdminQueue: () -> Unit = {},
     // REM-040: SOS desk. The count is shown so an active emergency is visible from the drawer,
@@ -714,6 +725,11 @@ fun AppNavigationDrawer(
                             title = stringResource(R.string.drawer_sos_title),
                             subtitle = when {
                                 !isAdminUnlocked -> stringResource(R.string.drawer_admin_sub_locked)
+                                // GAP-006: the queue is gated on `incident.read`. An operator without it
+                                // enters an EMPTY emergency desk, which reads as "nothing is happening".
+                                // Saying the role is what withholds the list is the only safe subtitle.
+                                !adminAccess.has(com.example.data.remote.AdminCapability.INCIDENT_READ) ->
+                                    stringResource(R.string.drawer_sub_needs_incident_read)
                                 adminActiveSosCount > 0 ->
                                     stringResource(R.string.drawer_sos_sub_count, adminActiveSosCount)
                                 else -> stringResource(R.string.drawer_sos_sub_empty)
@@ -738,6 +754,8 @@ fun AppNavigationDrawer(
                             title = stringResource(R.string.drawer_incapacity_title),
                             subtitle = if (!isAdminUnlocked) {
                                 stringResource(R.string.drawer_admin_sub_locked)
+                            } else if (!adminAccess.has(com.example.data.remote.AdminCapability.INCIDENT_READ)) {
+                                stringResource(R.string.drawer_sub_needs_incident_read)
                             } else if (incapacityOpenCount > 0) {
                                 stringResource(R.string.drawer_incapacity_sub_count, incapacityOpenCount)
                             } else {
@@ -769,11 +787,14 @@ fun AppNavigationDrawer(
                         DrawerMenuItem(
                             icon = Icons.Outlined.AdminPanelSettings,
                             title = stringResource(R.string.drawer_admin_title),
-                            subtitle = if (isAdminUnlocked) {
-                                if (adminPendingCount > 0) {
+                            subtitle = when {
+                                !isAdminUnlocked -> stringResource(R.string.drawer_admin_sub_locked)
+                                !adminAccess.has(com.example.data.remote.AdminCapability.VERIFICATION_REVIEW) ->
+                                    stringResource(R.string.drawer_sub_needs_verification_review)
+                                adminPendingCount > 0 ->
                                     stringResource(R.string.drawer_admin_sub_count, adminPendingCount)
-                                } else stringResource(R.string.drawer_admin_sub_empty)
-                            } else stringResource(R.string.drawer_admin_sub_locked),
+                                else -> stringResource(R.string.drawer_admin_sub_empty)
+                            },
                             badgeText = stringResource(
                                 if (isAdminUnlocked) R.string.drawer_admin_badge_open
                                 else R.string.drawer_admin_badge_locked

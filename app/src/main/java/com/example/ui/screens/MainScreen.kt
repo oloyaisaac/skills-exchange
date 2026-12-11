@@ -46,6 +46,7 @@ import com.example.util.NotificationTarget
 import com.example.util.MobileTab
 import com.example.util.SystemNotificationHelper
 import androidx.compose.material3.MaterialTheme
+import com.example.data.remote.has
 
 /** MAP-001: the destinations that own the map pane, so the answer cannot drift from the `when`s. */
 private val MAP_TABS = setOf(MobileTab.Providers, MobileTab.Map)
@@ -303,6 +304,62 @@ fun MainScreen(
     var isAdminSosDeskOpen by remember { mutableStateOf(false) }
     // REM-023: no local unlock; the server decides whether this account is an operator.
     val isAdminUnlocked by viewModel.isAdminVerified.collectAsStateWithLifecycle()
+    // GAP-006: the console gate and the capability gates are separate. `isAdminUnlocked` answers "is this
+    // an operator at all"; these answer "may this operator perform THIS act". The server is still the
+    // boundary -- each is rendered from the capability list `getAdminAccess` returned, which is computed
+    // with the same table `requireCapability` consults.
+    val adminAccess by viewModel.adminAccess.collectAsStateWithLifecycle()
+    // `dispute.read` and `dispute.decide` are separate capabilities held by different roles on purpose:
+    // a support officer investigates, a dispute investigator decides. Collapsing them into one flag would
+    // hand the investigator's power to whoever can read the file.
+    val canReadDisputes = adminAccess.has(com.example.data.remote.AdminCapability.DISPUTE_READ)
+    val canDecideDisputes = adminAccess.has(com.example.data.remote.AdminCapability.DISPUTE_DECIDE)
+    val canReviewVerification = adminAccess.let {
+        it is com.example.data.remote.AdminAccess.Granted &&
+            it.has(com.example.data.remote.AdminCapability.VERIFICATION_REVIEW)
+    }
+    val canSuspendUser = adminAccess.let {
+        it is com.example.data.remote.AdminAccess.Granted &&
+            it.has(com.example.data.remote.AdminCapability.USER_SUSPEND)
+    }
+    val canReadSafetyIncidents = adminAccess.let {
+        it is com.example.data.remote.AdminAccess.Granted &&
+            it.has(com.example.data.remote.AdminCapability.INCIDENT_READ)
+    }
+    val canInvestigateIncidents = adminAccess.let {
+        it is com.example.data.remote.AdminAccess.Granted &&
+            it.has(com.example.data.remote.AdminCapability.INCIDENT_INVESTIGATE)
+    }
+    // GAP-006: ACKNOWLEDGING an incident is `incident.investigate`, not `incident.read`.
+    //
+    // The server enforces `incident.investigate` on BOTH `acknowledgeSos` and `resolveSosIncident`.
+    // This screen passed `canReadSafetyIncidents` for the acknowledge flag, so a `safety_officer` --
+    // who holds `incident.read` and not `incident.investigate` -- was offered a working Acknowledge
+    // button that the server refuses. That is the exact defect the dispute sheet had, in the sheet
+    // next door, and it survived the first pass because the two capability names differ by one word.
+    //
+    // On an emergency desk the failure is worse than a dead button: the operator believes the raiser
+    // has been told, and nobody is coming.
+    val canAcknowledgeIncidents = canInvestigateIncidents
+    // The malformed-claim state: the server refuses EVERY capability check for such a token, so the
+    // console must say so rather than render a grid of controls that each fail in turn.
+    val adminAccessMalformed = adminAccess.let {
+        it is com.example.data.remote.AdminAccess.Granted && it.malformed
+    }
+    val adminAccessUnavailableReason = adminAccess.let {
+        (it as? com.example.data.remote.AdminAccess.Unavailable)?.reason
+    }
+    // GAP-006: "we have not asked yet" is NOT "your role lacks it".
+    //
+    // `AdminAccess.Loading` is the state before `refreshAdminAccessOnDrawerOpen` answers, and a failed check
+    // is `Unavailable`. Every capability flag reads false in both, which is correct -- nothing may be
+    // offered on an unanswered question -- but a sheet that renders "your role needs dispute.read" while the
+    // check is still in flight tells an operator their permissions are wrong when the truth is that we have
+    // not looked. On the SOS desk that message is the worst possible thing to show during an emergency.
+    val adminAccessPending = adminAccess is com.example.data.remote.AdminAccess.Loading
+    val adminAccessLegacy = adminAccess.let {
+        it is com.example.data.remote.AdminAccess.Granted && !it.provisioned && !it.malformed
+    }
     val incapacityQueue by viewModel.incapacityQueue.collectAsStateWithLifecycle()
     val impersonationQueue by viewModel.impersonationQueue.collectAsStateWithLifecycle()
     val impersonationQueueLoading by viewModel.impersonationQueueLoading.collectAsStateWithLifecycle()
@@ -1223,6 +1280,13 @@ fun MainScreen(
         )
     }
 
+    // GAP-006: answer the authorisation question when the drawer opens, not only when an operator presses
+    // "unlock" inside a sheet. Without this the drawer has no capability answer for a normal session and
+    // cannot render an honest subtitle. Re-used while a resolved answer stands; retried after a failure.
+    LaunchedEffect(isNavigationDrawerOpen) {
+        if (isNavigationDrawerOpen) viewModel.refreshAdminAccessOnDrawerOpen()
+    }
+
     AppNavigationDrawer(
         isOpen = isNavigationDrawerOpen,
         onDismiss = { viewModel.setNavigationDrawerOpen(false) },
@@ -1262,6 +1326,7 @@ fun MainScreen(
         },
         // AUDIT-A-CONSOLE: operator queue entry (locked by default; backend claim authorizes).
         isAdminUnlocked = isAdminUnlocked,
+        adminAccess = adminAccess,
         adminPendingCount = adminQueue.size,
         onOpenAdminQueue = { isAdminQueueOpen = true },
         // REM-040: SOS desk entry, action count included so a page is visible from the drawer.
@@ -1345,7 +1410,9 @@ fun MainScreen(
         queue = adminQueue,
         isLoading = isAdminQueueLoading,
         isAdminUnlocked = isAdminUnlocked,
-        onUnlockOperator = { viewModel.verifyAdminAccess() },
+        canReviewVerification = canReviewVerification,
+        canSuspendUser = canSuspendUser,
+        onUnlockOperator = { viewModel.refreshAdminAccess() },
         onRefresh = { viewModel.loadAdminVerificationQueue() },
         onSubmitDecision = { userId, decision, feedback, onResult ->
             viewModel.submitAdminDecision(userId, decision, feedback, onResult)
@@ -1390,6 +1457,9 @@ fun MainScreen(
         queue = adminSosQueue,
         isLoading = adminSosLoading,
         isAdminUnlocked = isAdminUnlocked,
+        accessPending = adminAccessPending,
+        canAcknowledgeIncidents = canAcknowledgeIncidents,
+        canInvestigateIncidents = canInvestigateIncidents,
         error = adminSosError,
         onUnlockOperator = { viewModel.verifyAdminAccess() },
         onRefresh = { viewModel.loadAdminSosQueue() },
@@ -1410,6 +1480,10 @@ fun MainScreen(
         arbitrationResult = arbitrationResult,
         selectedDispute = selectedArbitrationDispute,
         onRefresh = { purpose -> viewModel.loadDisputesQueue(purpose) },
+        // GAP-006: `dispute.read` to open the file, `dispute.decide` to resolve it. The sheet had no gate
+        // at all before this, so a support officer was offered a decision form the server refuses.
+        canReadDisputes = canReadDisputes,
+        canDecideDisputes = canDecideDisputes,
         errorMessage = adminDisputeError,
         onSelectDispute = { viewModel.selectDispute(it) },
         onClearSelection = { viewModel.clearSelectedDispute() },

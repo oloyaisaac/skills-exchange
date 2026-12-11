@@ -1,3 +1,40 @@
+## GAP-006 administrator security milestone — final state (2026-12-11)
+
+**Nothing deployed. No claims changed, no migration flag set, no account provisioned, nothing pushed.**
+
+| Story | Status | Why |
+| --- | --- | --- |
+| SEC-012 (malformed claim) | **DONE** | `readAdminRolesClaim` refuses a present-but-not-a-list claim; `[]` still resolves to the legacy grant on purpose. 9 tests. |
+| SAFETY-013 (`appeal.decide`) | **DONE** | Capability enforced on the appeal decision; 8 tests. |
+| SAFETY-014 (`recovery.decide`) | **DONE** | Decision requires the capability and refuses self-review; 18 tests. |
+| SEC-011 (provisioning) | **VERIFICATION_PENDING** | Core computes both claims; the CLI now audits the ATTEMPT before writing and promotes to APPLIED only after read-back, aborting before any claim if the audit fails. 33 tests, 5 pinning that order. **No real account was ever provisioned.** |
+| SEC-010 (rules) | **VERIFICATION_PENDING** | Role-scoped predicates written and the Storage half added late (a `read_only_auditor` could fetch national IDs). **The 174-assertion suite has never executed.** The CI run previously cited as proof tested commit `836b5599`, which has no role helpers and a 167-test suite with zero role actors — see `SEC_010_RULES_VERIFICATION.md` §4. |
+| GAP-006 (whole) | **IN_PROGRESS** | Refusal auditing, the repeated-denial monitor, session revocation on the admin gate and the capability-aware console are all in code and tested on the backend. **Android has never compiled.** |
+
+**Fixed during the final audit, in this milestone's own output:** `requireCapability` honoured a demoted
+administrator's token for up to an hour (now refuses a token issued at or before the revocation record, with
+a strict variant for admin paths); the refusal counter lost increments under concurrency (now one
+transaction); the dispute sheet had no capability gate; the SOS Acknowledge button was gated on
+`incident.read` while the server wants `incident.investigate`; and the two new alert kinds were written and
+never fetched, so the monitor reported into a mailbox nobody read.
+
+**Measured in this sandbox:** backend 2214/2214 (285 callables), pure core 1929/1929 at 97.21%, provisioning
+33/33, guards 130/130, guard selftests 100/100.
+
+**Blocked, with the exact requirement:**
+
+1. **Firestore/Storage rules emulator.** `storage.googleapis.com` (the emulator jar) is unreachable, no JDK is
+   installed, and npm's only JDK route fetches from `download.oracle.com`, also unreachable; `firebase-tools`
+   ships no jar. Run `npx firebase emulators:exec --config firebase.json --only firestore,storage --project
+   demo-skills-exchange "npm --prefix rules-test test"` on a commit containing these rules; expect
+   `# tests 187 / # pass 174 / # fail 0 / # skipped 13`. **The 13 skipped are Storage tests and are not
+   passes.**
+2. **Android.** No SDK, no Gradle distribution (`services.gradle.org` unreachable), no dist cache, and
+   pushing is outside this milestone's authority — so CI has not seen these Kotlin files either. 28 JVM tests
+   written, none run. The console must not be described as compiled or tested until `Android build` is green
+   on a commit that contains it.
+3. **Deployment.** Rules, the scheduled monitor and the new alert kinds exist only in the repository.
+
 ## MSG-028..031 — launch work, after the production-readiness investigation (2026-11-24)
 
 **STILL NOT DEPLOYED. Nothing has been sent, deployed, committed or pushed.** Every fix below is code
@@ -136,7 +173,7 @@ tests, and was never wired into the path that needed it. MSG-002/004 (*documente
 MSG-005 (*called, effect never written*), and **MSG-013** (`smsWordingViolations` tested, never applied
 to a send, so a PII-leaking template would have shipped green).
 
-The repository has 131 guards covering collection, counts, rules parity and doc freshness. **None of them
+The repository has 137 guards covering collection, counts, rules parity and doc freshness. **None of them
 asks "is this tested helper reachable from production?"** A guard that lists helpers whose only callers
 are their own tests would have caught all four defects before a reviewer did.
 
