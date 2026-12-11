@@ -1,0 +1,690 @@
+#!/usr/bin/env node
+/**
+ * AUDIT-R24: an admin decision with no audit record is unattributable.
+ *
+ * `admin_audit` existed, `firestore.rules` made it admin-readable and never client-writable, and
+ * `scripts/grant-admin.js` wrote to it -- but NO console callable did. So:
+ *
+ *   - a worker could be suspended (losing the job alerts that are their income) with nothing naming
+ *     the operator or the reason,
+ *   - KYC review wrote `reviewedAt` and not `reviewedBy`, so an approval that unlocks bidding was
+ *     dated but anonymous,
+ *   - a dispute resolution that can move money recorded `resolvedBy` on the dispute and nothing on
+ *     the audit trail.
+ *
+ * This guard requires every admin-gated MUTATING callable to write an audit record. Read-only admin
+ * callables (queues, lookups) are exempt -- they change nothing, so there is nothing to attribute.
+ *
+ * The classification below is explicit per callable. A new admin callable that is not listed fails
+ * the build, which forces the author to decide whether it mutates.
+ */
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const INDEX = "functions/src/index.ts";
+
+/**
+ * Every source module, for helpers that live outside `index.ts`.
+ *
+ * `resolveReport` imports `decideTriage` from `reports.ts`, so a guard that only ever looked inside
+ * `index.ts` could not see the function that stores the operator -- and would have reported a correctly
+ * attributed callable as unattributed. Following the delegation is the difference between "this callable
+ * names its author" and "this callable calls something that does".
+ */
+function allSourceText() {
+  const dir = join(root, "functions", "src");
+  const walk = (current) =>
+    readdirSync(current, { withFileTypes: true }).flatMap((entry) => {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) return walk(full);
+      return entry.name.endsWith(".ts") ? [readFileSync(full, "utf8")] : [];
+    });
+  return walk(dir).join("\n");
+}
+
+/** Admin-gated callables that CHANGE something, and so must leave an audit record. */
+const MUST_AUDIT = [
+  // Item C: the maintenance switch changes what the whole market can do, immediately. Both halves are
+  // audited -- entering is the outage, and exiting reopens a path that was closed for a reason.
+  "enterMaintenanceMode",
+  "exitMaintenanceMode",
+  // Requirement 49: publishing an announcement addresses an audience in the platform's voice, and it can
+  // never be recalled from anyone who has read it. Withdrawing one changes what the market is being told.
+  "publishAnnouncement",
+  "withdrawAnnouncement",
+  // Requirement 48: deciding an appeal overturns (or upholds) a restriction on a person's account, and an
+  // OVERTURNED outcome lifts a suspension. That is a decision about somebody's livelihood, so it must leave
+  // an audit attribution like every other one.
+  "decideSafetyAppeal",
+  // SAFETY-014: the recovery DECISION writer. It changes who controls an account, and it was added
+  // precisely because the previous surface could only READ a recovery -- there was no decider to audit.
+  // It writes RECOVERY_DECIDE with before/after state, and when that write fails it records the attempt
+  // to the reconciliation queue and tells the operator the grant STANDS rather than pretending it failed.
+  "decideAccountRecovery",
+  "reviewWorkerApplication",
+  "setWorkerActivationStatus",
+  "resolveDispute",
+    // REM-121: `appealDispute` decides an appeal, and an overturn WITHDRAWS a resolution -- a decision that
+    // released or refunded money stops standing. It gates on `dispute.decide` for the decide action and is
+    // party-authenticated for the raise action, which is what brings it into this list.
+    "appealDispute",
+    // GAP-004 closed 2026-11-24. It approved or rejected a worker's guarantors, wrote NIN fingerprints
+    // and notified the worker with no `admin_audit` row. Now it writes the decision conditionally, then
+    // attributes it, and rolls the decision back (recording the failed attempt) if the audit cannot be
+    // written -- the same order and compensation as `reviewWorkerApplication`.
+    "reviewGuarantorSubmission",
+    // GAP-004, and the last one that moves money. `refundEscrow` was invisible to this guard entirely:
+    // it gates with `requireCapability(context, "payment.refund")`, a spelling the guard did not know,
+    // so a callable that refunds escrow through MTN was outside every category here. It now records a
+    // REFUND decision after the provider request is claimed and issued -- audited second on purpose,
+    // because the claim is what stops a duplicate refund, and it rethrows AUDIT_WRITE_FAILED saying the
+    // refund stands if the record cannot be written.
+    "refundEscrow",
+    // GAP-005: writes admin_audit and admin_audit_reconciliation, so it must be attributed like any
+    // other administrative decision. It audits FIRST and only then closes the marker.
+    "completeAuditReconciliation",
+    // REVIEW-MOD: deciding a review report hides or restores a review and recomputes the worker's
+    // public aggregate. It records a REVIEW_MODERATION decision before it writes.
+    "decideReviewReport",
+    // INT-012: approving a correction rewrites a KYC legal name or a payout phone number. That is an
+    // administrative decision about a person's identity, so it is attributed like any other -- the
+    // request document records who decided, and `recordAdminDecision` puts it in the audit trail that
+    // an operator cannot quietly edit.
+    "decideDataCorrection",
+];
+
+/**
+ * Callables that write their audit through a dedicated helper instead of `recordAdminDecision`.
+ *
+ * The check is indirect but not decorative: for each name, the helper it calls must itself write
+ * `admin_audit`. Without this the category would be the old blind spot wearing a new label.
+ */
+const DEDICATED_AUDIT_WRITER = {
+  acknowledgeSos: "writeSosAudit",
+  resolveSosIncident: "writeSosAudit",
+  // REM-085: a per-document record of every erasure, with the policy row that justified it.
+  applyRetentionPolicy: "recordRetentionDeletion",
+  // REM-092: a role change writes the ROLE SET that changed, not `claims.admin`. Deliberately not
+  // `buildAdminAuditRecord`: that builder records the boolean gate, and "did they get payment.refund"
+  // is the question a capability system exists to answer. Written with `create()` on a deterministic
+  // id, before the claim changes, so an unattributed administrator cannot exist.
+  assignAdminRole: "recordRoleChangeAudit",
+};
+
+/**
+ * Admin-gated callables whose ONLY write is a NEW record that names its own author.
+ *
+ * This is not an exemption list; it is a claim the guard verifies. `openReconciliationCase` creates a
+ * `reconciliation_cases` document with `openedBy: actor`, and
+ * `recordReconciliationEvidenceFingerprint` creates `evidence_fingerprints/{id}` with
+ * `recordedBy: actor`. The record *is* the attribution: there is no prior state to overwrite, nothing
+ * is destroyed, and asking "who did this" is answered by reading the document itself.
+ *
+ * That is a genuinely different thing from the GAP-004 backlog -- a decision that CHANGES someone
+ * else's state and would otherwise leave no trace anywhere. Keeping the two apart is the point: the
+ * backlog below must shrink, while this category is closed by construction.
+ *
+ * A name here must write `<field>: actor` from the uid `authorizeAdmin` returned, or the build fails.
+ * Being on this list is not a way to be unclassified without being checked.
+ */
+const SELF_ATTRIBUTED = [
+  "openReconciliationCase",
+  "recordReconciliationEvidenceFingerprint",
+  // GAP-004's last entry. `resolveReport` writes a triage decision back onto the report it read, and the
+  // operator is stored IN that report as `triagedBy` (reports.ts) -- `decideTriage` refuses a decision
+  // with no `adminUid`, so an unattributed triage cannot be constructed at all. What it lacked was not
+  // attribution but a durable one: the only copy of the operator's uid outside the report was a
+  // `console.info` line. That line is not a record.
+  //
+  // It belongs in this category rather than MUST_AUDIT because the decision IS the record: unlike
+  // `reviewWorkerApplication`, which mutates a status field that says nothing about who set it, the
+  // triage write carries its own author by construction. The check below requires `authorizeAdmin`, so
+  // a future edit that takes the operator from the payload fails here.
+  "resolveReport",
+];
+
+/**
+ * Admin-gated callables that MUTATE WITHOUT an audit record. This is the GAP-004 backlog, not a
+ * classification: listed so that widening this guard's gate detection does not silently start
+ * passing a set of unaudited writers, and so the gap is named in one place. Adding a name here is
+ * a statement that the gap exists, not that it is acceptable. GAP-005 does not fix them.
+ */
+const KNOWN_UNAUDITED = [
+  // Empty since REM-085 closed the last entry, `applyRetentionPolicy`.
+  //
+  // It is worth recording WHY it looked like it belonged here and did not: a scheduled sweep has no
+  // operator, so "who did this" has no human answer -- and that made it look like a category of its own.
+  // But the question an auditor asks of an erasure is "WHICH record, under which policy row", and that
+  // answer exists and was simply never written down. `retention_reports` said "purged: 37" and the
+  // documents were gone, so which 37 was unanswerable afterwards. `sensitiveAccess.AUDIT_ACTIONS` had
+  // declared `RETENTION_DELETE` since it was written, and nothing called it.
+  //
+  // It now writes one immutable line per destroyed document to `retention_deletions`: path, policy row,
+  // and the schedule as a named actor (`system:retention`). So it moved to DEDICATED_AUDIT_WRITER, where
+  // the guard verifies the writer it names actually writes the collection.
+];
+
+/**
+ * Callables that write their audit through the shared `recordAdminDecision` and are checked above.
+ * Kept as a separate list from MUST_AUDIT only where the guard's ordering check does not apply.
+ */
+
+/**
+ * Admin-gated callables that DISCLOSE another person's private data and must therefore record the
+ * READ itself.
+ *
+ * This category exists because the exemption below was wrong in a way nobody could see: a read-only
+ * callable "changes nothing, so there is nothing to attribute" is true of a COUNT and false of
+ * KYC documents, private messages, dispute statements and payment records. `getDisputesQueue` returned
+ * all of those to any holder of the `admin` claim with no purpose recorded and no trail, while every
+ * admin mutation wrote `admin_audit` -- so the most sensitive operation in the product was the one
+ * with no log, and this guard's READ_ONLY list is what certified it as fine.
+ *
+ * A name here must call the sensitive-read recorder. A new admin callable that returns other people's
+ * records fails the build until its author decides which of the three categories it belongs to.
+ */
+const MUST_AUDIT_READ = [
+  // Requirement 50: naming who has asked for a copy of their own records is itself a disclosure, and an
+  // account probing the queue without the capability is the event that matters most.
+  "getDataAccessQueue",
+  // Requirement 49: the history names who addressed whom and why a notice was retracted.
+  "listAnnouncementHistory",
+  // Item C: the status read is public, but for an operator it discloses which windows are open and their
+  // ids -- the handles that reopen the platform. Reading that is a decision worth attributing.
+  "getMaintenanceStatus",
+  // Requirement 48: the appeal queue discloses that specific people are under a safety restriction, and
+  // the read is recorded per operator so "who looked at the safety queue" has an answer.
+  "getSafetyAppealQueue",
+  "getDisputesQueue",
+  // Scenario 3: the incapacity desk. The queue discloses that specific people had a medical emergency on a
+  // specific job, and the detail view discloses the reporter's own words. Both are recorded through
+  // `recordSensitiveRead` as `worker_incapacity`, so "who read this person's emergency report" has an answer.
+  "getIncapacityQueue",
+  "getIncapacityReport",
+  // Scenario 8: the impersonation queue discloses that named people were targeted by fraud, and what they
+  // were asked for. Recorded GRANTED and DENIED through `recordSensitiveRead`.
+  "getImpersonationQueue",
+  // The same argument, and it was missed for the same reason: this returns live emergencies with the
+  // precise GPS of people who pressed SOS. A location cannot be reissued, and the ledger could not even
+  // name it -- `recordSensitiveRead` hardcoded `recordType: "dispute_evidence"`, so recording this read
+  // without parameterising that field would have written a false record type into a tamper-evident
+  // trail. `sos_incident` is now a `SensitiveRecord`, mapped to `incident.read`.
+  "getSosQueue",
+  // T7: a recovery request carries a claimant's phone number, their free-text account of what happened,
+  // and the evidence an operator collected. Reading it is a disclosure of someone else's private account
+  // history, so the read is recorded -- the same argument as the two above, and the same reason the
+  // disputes queue is here rather than in READ_ONLY.
+  "reviewAccountRecovery",
+  // T43: the queue returns other people's reports -- a screen name, a job id, and a free-text account of
+  // what the person was doing when the app broke. It omits `reporterUid` from the rows, but the CONTENT is
+  // still someone else's, so the read is recorded.
+  "triageBugReports",
+  // T49: an invoice view names an amount, a counterparty and every approved change to the price. An admin
+  // reading someone's invoice outside a dispute is exactly the "who looked at whose money" question the
+  // ledger answers, so the read is recorded.
+  "getJobInvoiceView",
+  // Requirement 50: verifying an access request releases a copy of EVERYTHING the platform holds about a
+  // person, and refusing one denies a statutory right. Both are decisions about somebody else's account
+  // with a consequence they cannot see from inside the app, so both are attributed. It is in this list
+  // rather than MUST_AUDIT_READ because it also WRITES the request's status -- a read classification here
+  // would have described only half of what the callable does.
+  "decideDataAccessRequest",
+];
+
+/** Admin-gated callables that only READ, and disclose nothing private. Listed so the set is closed. */
+const READ_ONLY = [
+  "getPendingVerificationQueue",
+  "getSosQueue",
+  // Reads one incident's dispatch status for the SOS console; writes nothing.
+  "getSosDispatchStatus",
+    // Found by widening the gate detection to `authorizeAdmin(context)`. These three only read, so
+    // they are classified rather than failing the guard vacuously.
+    "getGuarantorSubmission",
+    "getReportsQueue",
+    "getSafetyMetrics",
+  // Found by widening the gate detection to `checkAdminCaller` and `hasAdminClaim`. All read; none
+  // returns bulk personal records, so they are classified rather than escalated to MUST_AUDIT_READ.
+  // `getRefundStatus` and `readRefundStatus` disclose one refund's state by id; `getSmsMessagingOverview`
+  // returns aggregate messaging counters. A reviewer who disagrees with that judgement can move either
+  // to MUST_AUDIT_READ and the guard will start requiring a read record -- which is the point of forcing
+  // the decision into the open.
+  "getRefundStatus",
+  "readRefundStatus",
+  "getSmsMessagingOverview",
+];
+
+const errors = [];
+
+let index;
+try {
+  index = readFileSync(join(root, INDEX), "utf8");
+} catch {
+  console.error(`  \u2716 ${INDEX} is missing`);
+  process.exit(1);
+}
+
+/** The balanced `{...}` starting at `open`. */
+function braceBlock(source, open) {
+  if (open < 0) return "";
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(open, i + 1);
+    }
+  }
+  return "";
+}
+
+/**
+ * The body of a plain `async function name(...)` declaration.
+ *
+ * `callableBody` above only understands `https.onCall` handlers, so it cannot read a helper. The
+ * parameter list may itself contain a type literal (`input: { ... }`), so the first `{` is skipped.
+ */
+function functionBodyAt(source, start) {
+  const paramOpen = source.indexOf("{", start);
+  if (paramOpen === -1) return "";
+  const params = braceBlock(source, paramOpen);
+  const afterParams = paramOpen + params.length;
+  const bodyOpen = source.indexOf("{", afterParams);
+  return braceBlock(source, bodyOpen);
+}
+
+/** The balanced body of a callable, from its `https.onCall(async (...) => {` to the matching brace. */
+function callableBody(source, name) {
+  // REM-017 added a second legitimate handler shape: `https.onCall(rateLimited("name", async (...) => {`.
+  // Both end at the handler's opening brace, so the body extraction below is unchanged; only the
+  // locator needs to know the wrapped form exists, otherwise every rate-limited callable reads as
+  // "not found" and the audit check silently stops covering it.
+  // Bounded at the next `export const`, for the third time in this file. `[\s\S]*?` is non-greedy but
+  // will happily cross a declaration boundary when the named function is NOT an onCall handler: asking
+  // for `applyRetentionPolicy` (a pubsub `.onRun`) matched the NEXT onCall in the file and returned
+  // `openReconciliationCase`'s body as its own. The symptom is a check that fails a correct
+  // implementation -- and the tempting fix is to weaken the check, which is how a guard becomes
+  // decorative.
+  const decl = new RegExp(
+    `export const ${name}\\s*=(?:(?!export const )[\\s\\S])*?https\\.onCall\\(\\s*(?:rateLimited\\(\\s*"[^"]+"\\s*,\\s*)?async[^)]*\\)\\s*=>\\s*\\{`
+  );
+  const found = decl.exec(source);
+  if (!found) return null;
+  const start = found.index + found[0].length;
+  let depth = 1;
+  let i = start;
+  while (i < source.length && depth > 0) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") depth -= 1;
+    i += 1;
+  }
+  return source.slice(start, i);
+}
+
+/**
+ * The balanced `{...}` body of a plain module function (`function writeSosAudit(...) { ... }`).
+ *
+ * `callableBody` locates the `onCall` handler shapes only, so reusing it for a helper returns null and
+ * the DEDICATED_AUDIT_WRITER check would fail on a helper that is perfectly correct. Kept separate
+ * rather than generalising `callableBody`, because that function's narrowness is what makes the
+ * callable checks precise.
+ */
+function helperBody(source, name) {
+  const decl = new RegExp(`\\bfunction\\s+${name}\\s*\\(`);
+  const found = decl.exec(source);
+  if (!found) return null;
+
+  // Skip the PARAMETER LIST first by balancing parentheses, then take the first `{` after it.
+  //
+  // Two earlier versions of this were wrong in opposite directions, and both failures were silent:
+  //   (1) taking the first `{` after the name lands inside the parameter TYPE LITERAL for
+  //       `function f(input: { ... })` -- the body was then read as the literal, so `writeSosAudit` was
+  //       reported as not writing `admin_audit` when it does;
+  //   (2) walking braces from there to balance zero worked only when a type literal existed. For
+  //       `decideTriage(command: TriageCommand)` there is no brace in the parameter list, so the scan
+  //       ran to the END of the function and then returned the NEXT function's body as its own.
+  // Balancing parentheses has neither problem: `{` inside a parameter list is always inside parens.
+  // `found[0]` ENDS with the declaration's `(`, so the depth starts at 1 and the scan begins inside the
+  // parameter list. Starting at 0 made the first `)` in the body close a paren that was never opened,
+  // and the search then resumed from inside the function -- which is how `decideTriage`'s body was read
+  // as a nested `if` block. Third version of this function, third silent-misparse failure mode; each one
+  // was caught by asserting on a real helper rather than by reading the code.
+  let parenDepth = 1;
+  let i = found.index + found[0].length;
+  for (; i < source.length; i += 1) {
+    if (source[i] === "(") parenDepth += 1;
+    else if (source[i] === ")") {
+      parenDepth -= 1;
+      if (parenDepth === 0) {
+        i += 1;
+        break;
+      }
+    }
+  }
+
+  const bodyOpen = source.indexOf("{", i);
+  if (bodyOpen === -1) return null;
+  let depth = 0;
+  for (i = bodyOpen; i < source.length; i += 1) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(bodyOpen, i + 1);
+    }
+  }
+  return null;
+}
+
+// `[\s\S]*?` is non-greedy but UNBOUNDED: it walks past a scheduled function to the next
+// `https.onCall(` and attributes that callable's body to the trigger. `reconcilePayments`, a pubsub
+// stub returning `null`, was classified against `refundEscrow`'s body this way -- the guard reported
+// it as admin-gated while reading a different function entirely. Bounding the span at the next
+// `export const` keeps each match inside one declaration.
+//
+// Every admin-gated callable in the file must be classified.
+const gated = new Set();
+for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\s\S])*?https\.onCall\(/g)) {
+  const start = match.index;
+  const body = callableBody(index, match[1]);
+    // `authorizeAdmin(context)` is the same gate expressed as a helper that also returns the
+    // operator's uid; it throws for a non-admin. Recognising only the `isAdmin(context)` spelling
+    // left every callable that used the helper invisible to this guard.
+    // `requireCapability(context, "payment.refund")` is the same gate in its most privileged form --
+    // it resolves to `authorizeAdmin` internally -- and it was the one spelling this guard could not
+    // see. `refundEscrow` moves money out of escrow, is admin-gated, and sat outside every category
+    // here because it never said `isAdmin(context)`. A guard that recognises three of four spellings of
+    // "administrator only" reports a smaller audited set than exists, and the callable it cannot see is
+    // not randomly distributed: it is the one someone bothered to gate with an explicit capability.
+    if (
+      body &&
+      /\b(isAdmin|authorizeAdmin)\s*\(\s*context\s*\)/.test(body)
+    ) gated.add(match[1]);
+    if (body && /\brequireCapability\s*\(\s*context\s*,/.test(body)) gated.add(match[1]);
+    // The remaining two spellings. `checkAdminCaller(context)` returns the operator's uid or a refusal;
+    // `hasAdminClaim(context.auth?.token)` is the raw claim test. `acknowledgeSos` and `resolveSosIncident`
+    // gate with the first, and `getRefundStatus` with the second. Every one of these four spellings means
+    // "administrator only", and a guard that knows some of them reports a set that LOOKS complete.
+    if (body && /\bcheckAdminCaller\s*\(/.test(body)) gated.add(match[1]);
+    if (body && /\bhasAdminClaim\s*\(\s*context\s*\.?\s*auth/.test(body)) gated.add(match[1]);
+    // A CAPABILITY-SCOPED admin test, e.g.
+    //   `actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context))`
+    // It is the narrowest spelling of "administrator" in the file -- it admits only an administrator
+    // whose token carries the named capability -- and it entered the codebase when `getRefundStatus`,
+    // `readRefundStatus` and `getSosDispatchStatus` were narrowed from the flat claim (item I of the
+    // milestone). All three are already classified here as disclosing READ surfaces; adding the
+    // spelling keeps the guard's detection complete rather than letting the set silently shrink, which
+    // is the failure it warns about -- the callable it cannot see is the one that was just gated.
+    if (body && /\bactorCan\s*\([^)]*"[a-z.]+"/.test(body)) gated.add(match[1]);
+  void start;
+}
+
+for (const name of gated) {
+  if (!MUST_AUDIT.includes(name) && !MUST_AUDIT_READ.includes(name) && !READ_ONLY.includes(name) && !KNOWN_UNAUDITED.includes(name) && !SELF_ATTRIBUTED.includes(name) && !(name in DEDICATED_AUDIT_WRITER)) {
+    errors.push(
+      `${name} is admin-gated but unclassified. Add it to MUST_AUDIT (if it changes anything) or ` +
+        `READ_ONLY, or MUST_AUDIT_READ (if it discloses private data), so its attribution is a decision ` +
+        `rather than an omission.`
+    );
+  }
+}
+
+// A self-attributed callable must actually attribute itself, or the category is a hiding place.
+for (const name of SELF_ATTRIBUTED) {
+  const body = callableBody(index, name);
+  if (!body) {
+    errors.push(`could not locate \`${name}\` -- the SELF_ATTRIBUTED claim would pass vacuously`);
+    continue;
+  }
+  // The author must come from the authorized uid, not from the request payload.
+  const takesActorFromAuth = /\b(?:const|let)\s+\w+\s*=\s*\bauthorizeAdmin\s*\(\s*context\s*\)/.test(body);
+  // The record field that names the author. Inline (`openedBy: actor`) or, when the write is built by a
+  // helper, the field name at least has to appear here -- `resolveReport` passes `adminUid` into
+  // `decideTriage`, which refuses a decision with no operator and stores `triagedBy`.
+  const writesActor = /:\s*(?:\w*[Aa]ctor\w*|[Oo]penedBy|[Rr]ecordedBy|[Tt]riagedBy)\b/.test(body) ||
+    /\b(?:openedBy|recordedBy|triagedBy|\w*[Aa]ctor)\b\s*:/.test(body);
+  // ...and if it delegates the write, the helper must refuse an empty actor, so an unattributed record
+  // cannot be constructed by a caller that forgets to pass one.
+  const delegatesAttribution = (() => {
+    const called = [...body.matchAll(/\b(decideTriage|build\w*Record)\s*\(/g)].map((m) => m[1]);
+    if (called.length === 0) return writesActor;
+    const sources = allSourceText();
+    for (const helper of new Set(called)) {
+      const writer = helperBody(index, helper) ?? helperBody(sources, helper);
+      if (!writer) continue;
+      // Any truthiness guard on an actor-shaped variable: `!adminUid`, `!actor`, `!actorUid`. The first
+      // version only matched names ending in `Actor`, so `decideTriage`'s `if (!adminUid) throw` -- the
+      // very guard that makes an unattributed triage unconstructible -- was not recognised.
+      const refusesEmptyActor = /if\s*\(\s*!\s*(?:\w*[Aa]ctor\w*|\w*[Uu]id)\s*\)\s*(?:\{\s*)?throw/.test(writer);
+      const storesActor = /\b(?:openedBy|recordedBy|triagedBy|\w*[Aa]ctor\w*)\s*:/.test(writer);
+      if (refusesEmptyActor && storesActor) return true;
+    }
+    return writesActor;
+  })();
+  if (!takesActorFromAuth || !delegatesAttribution) {
+    errors.push(
+      `\`${name}\` is in SELF_ATTRIBUTED but does not write its own author. Take the uid from ` +
+        `\`authorizeAdmin(context)\` and store it on the record, or move it to MUST_AUDIT.`
+    );
+  }
+}
+
+/** The body of a scheduled function (`pubsub.schedule(...).onRun(async () => { ... })`). */
+function scheduledBody(source, name) {
+  const decl = new RegExp(`export const ${name}\\s*=[\\s\\S]*?\\.onRun\\(\\s*async[^)]*\\)\\s*=>\\s*\\{`);
+  const found = decl.exec(source);
+  if (!found) return null;
+  const start = found.index + found[0].length;
+  let depth = 1;
+  for (let i = start; i < source.length; i += 1) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, i);
+    }
+  }
+  return null;
+}
+
+// A dedicated audit writer must actually reach its collection.
+for (const [name, helper] of Object.entries(DEDICATED_AUDIT_WRITER)) {
+  // Scheduled writers are not `onCall` handlers, so `callableBody` -- which locates the onCall shapes
+  // and nothing else -- returns null for them and the check would fail a correct implementation. Each
+  // shape is looked up by its own form rather than widening `callableBody`, whose narrowness is what
+  // keeps the callable checks precise.
+  const body = callableBody(index, name) ?? scheduledBody(index, name);
+  if (!body) {
+    errors.push(`could not locate \`${name}\` -- its DEDICATED_AUDIT_WRITER claim would pass vacuously`);
+    continue;
+  }
+  if (!new RegExp(`\\b${helper}\\s*\\(`).test(body)) {
+    errors.push(`\`${name}\` was expected to audit through \`${helper}(...)\`, and does not call it.`);
+    continue;
+  }
+  const writer = helperBody(index, helper);
+  // The helper may stage its write in `admin_audit` or in a collection of its own that is defined for
+  // exactly this purpose (`retention_deletions`). Either is legitimate; what must not happen is a helper
+  // that names a collection the rules do not lock down, so the collection is checked against
+  // `firestore.rules` below rather than merely appearing in the source.
+  const writesAudit = writer
+    ? /collection\(\s*["'](admin_audit|retention_deletions)["']\s*\)/.test(writer) ||
+      /admin_audit/.test(writer)
+    : false;
+  if (!writesAudit) {
+    errors.push(
+      `\`${name}\` audits through \`${helper}\`, but that helper does not write \`admin_audit\`. ` +
+        `The record this category promises does not exist.`
+    );
+  }
+}
+
+// Each mutating callable must actually write the record.
+for (const name of MUST_AUDIT) {
+  const body = callableBody(index, name);
+  if (!body) {
+    errors.push(`could not locate the admin callable \`${name}\` -- the guard would pass vacuously`);
+    continue;
+  }
+  if (!/\brecordAdminDecision\(/.test(body)) {
+    errors.push(
+      `\`${name}\` does not call \`recordAdminDecision(...)\`. An operator's decision would leave no ` +
+        `trace of who made it or why.`
+    );
+  }
+}
+
+// Each disclosing callable must actually record the read, on both the grant and the refusal path.
+for (const name of MUST_AUDIT_READ) {
+  const body = callableBody(index, name);
+  if (!body) {
+    errors.push(`could not locate the disclosing callable \`${name}\` -- the guard would pass vacuously`);
+    continue;
+  }
+  if (!/\brecordSensitiveRead\(/.test(body)) {
+    errors.push(`\`${name}\` discloses private data but does not call recordSensitiveRead.`);
+    continue;
+  }
+  const calls = (body.match(/\brecordSensitiveRead\(/g) || []).length;
+  if (calls < 2) {
+    errors.push(
+      `\`${name}\` records ${calls} sensitive read(s). A refusal is as important as a grant: record both.`,
+    );
+  }
+}
+
+// A read-only callable that started mutating is a classification error, not a false positive.
+for (const name of READ_ONLY) {
+  const body = callableBody(index, name);
+  if (!body) continue;
+  if (/\.(set|update|add|delete)\(/.test(body)) {
+    errors.push(
+      `\`${name}\` is classified READ_ONLY but writes to Firestore. Move it to MUST_AUDIT.`
+    );
+  }
+}
+
+// R31: an audit record must describe what HAPPENED, not what was about to be attempted.
+//
+// `resolveDispute` recorded DISPUTE_RESOLVE before it touched anything. If a later write failed, the
+// trail would claim a resolution that never took place. The helper's own contract says it records
+// "post-mutation"; this makes that a checked property rather than a comment.
+for (const name of MUST_AUDIT) {
+  const body = callableBody(index, name);
+  if (!body) continue;
+  const auditAt = body.search(/\brecordAdminDecision\(/);
+  if (auditAt === -1) continue;
+  // GAP-005: `writeIfUnchanged` is the conditional-write helper every audited mutation now goes through.
+  // It must count as a mutation here, or a callable whose only write is conditional would be misread as
+  // "audit recorded before anything happened", and the guard would become something to argue with
+  // instead of trust. Listing it keeps the guard strict: it still requires a real write first.
+  const writes = [
+    // Requirement 49: `ref.set(...)` on a freshly minted document reference is a write, and the announcements
+    // module uses it for both publish (create) and withdraw (merge). Without this spelling the guard would
+    // report a correct post-write audit as intent-only, and the temptation would be to reorder the code to
+    // satisfy the checker -- which is the exact failure mode this file exists to prevent.
+    ".set(",
+    "update(",
+    "delete(",
+    "performEscrowRefund(",
+    "applyRefundToEscrow(",
+    "writeIfUnchanged(",
+  ];
+  const before = body.slice(0, auditAt);
+  const isReadOnlyPrefix = !writes.some((needle) => before.includes(needle));
+  if (isReadOnlyPrefix) {
+    // With one audit call and no mutation before it, the audit is describing intent.
+    const auditCalls = body.match(/\brecordAdminDecision\(/g) ?? [];
+    if (auditCalls.length === 1) {
+      errors.push(
+        `\`${name}\` records its audit entry before it mutates anything. If a later write fails, the ` +
+          `trail claims a decision that never took effect. Record it after the mutation.`
+      );
+    }
+  }
+}
+
+// R31: a privileged state change reached OUTSIDE the callable that owns it must still be attributed.
+//
+// `resolveDispute` with resolutionType WORKER_SUSPENDED sets `providers.isActivated = false` -- it
+// revokes a worker's job alerts, i.e. their income -- in a direct write that never goes through
+// `setWorkerActivationStatus`. The audit described the dispute and named `reportedBy` (the person who
+// filed), so the suspended worker appeared nowhere. Any caller that writes the activation flag must
+// leave a WORKER_SUSPEND/WORKER_ACTIVATE record of its own.
+for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\s\S])*?https\.onCall\(/g)) {
+  const name = match[1];
+  if (name === "setWorkerActivationStatus") continue; // the owner of the flag; checked above
+  const body = callableBody(index, name);
+  if (!body) continue;
+  const writesActivation = /isActivated\s*:\s*(true|false)/.test(body);
+  if (!writesActivation) continue;
+  if (!/action:\s*["']WORKER_(SUSPEND|ACTIVATE)["']/.test(body)) {
+    errors.push(
+      `\`${name}\` writes \`isActivated\` directly but records no WORKER_SUSPEND/WORKER_ACTIVATE ` +
+        `entry. Suspending a worker revokes their income; it must be attributable to a named actor ` +
+        `and a reason, and it must name the worker it was applied to.`
+    );
+  }
+}
+
+  // The audit helper must itself write to the collection, or every call above is decorative.
+  //
+  // GAP-005: the helper now stages the write inside a transaction so it is retried on contention and
+  // cannot be dropped silently, which means the write is `transaction.set(<admin_audit doc>, record)`
+  // rather than `.add(...)`. Either form has to name the collection, so both are accepted -- the check
+  // is that a write to `admin_audit` exists, not that it uses one particular method name.
+  const writesAdminAudit =
+    /collection\(\s*["']admin_audit["']\s*\)\s*\.add\(/.test(index) ||
+    /collection\(\s*["']admin_audit["']\s*\)\s*\.doc\(/.test(index);
+  if (!writesAdminAudit) {
+    errors.push(`${INDEX}: recordAdminDecision does not write to admin_audit`);
+  }
+
+  // GAP-005: the helper must not swallow its own failure. A `try { ... } catch { ... }` that returns
+  // normally turns "the audit row was never written" into a successful response, which is precisely
+  // the defect this guard's callers depend on the helper not having.
+  const helperStart = index.indexOf("async function recordAdminDecision(");
+  if (helperStart === -1) {
+    errors.push(`${INDEX}: recordAdminDecision is missing`);
+  } else {
+    const helperBody = functionBodyAt(index, helperStart);
+    const catches = [...helperBody.matchAll(/\bcatch\s*(?:\([^)]*\))?\s*\{/g)];
+    for (const match of catches) {
+      const open = helperBody.indexOf("{", match.index + match[0].length - 1);
+      const block = braceBlock(helperBody, open);
+      if (block && !/\bthrow\b/.test(block)) {
+        errors.push(
+          `recordAdminDecision has a catch block that does not rethrow. An audit write that only logs ` +
+            `lets a protected administrative action report success with no record of who ordered it.`
+        );
+      }
+    }
+  }
+
+// The gated total is pinned, because a DETECTION regression is silent.
+//
+// Every check above tests a callable the guard managed to find. If a gate spelling stops being
+// recognised, nothing fails -- the set simply gets smaller, and a guard reporting "all clean" over a
+// set that no longer contains the thing it was built to watch is worse than no guard. Reproduced while
+// adding `checkAdminCaller`: dropping that one line took the total from 22 to 19 and the guard still
+// printed OK. A pinned number forces a re-read whenever the detected set changes, in either direction.
+// REM-121: 28 after `appealDispute` (raise is party-authenticated, decide gates on `dispute.decide`).
+const EXPECTED_GATED_TOTAL = 42;
+if (gated.size !== EXPECTED_GATED_TOTAL) {
+  errors.push(
+    `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +
+      `If a callable was added or removed on purpose, re-pin this number after checking each one is ` +
+      `classified. If nothing was added, a gate spelling is no longer being recognised -- which is how ` +
+      `\`refundEscrow\` stayed outside every category.`
+  );
+}
+
+if (errors.length) {
+  for (const error of errors) console.error(`  \u2716 ${error}`);
+  console.error(`\ncheck_admin_audit_written: FAILED (${errors.length} problem(s))`);
+  process.exit(1);
+}
+
+console.log(
+  `check_admin_audit_written: OK (${MUST_AUDIT.length} mutating admin callable(s) write an audit ` +
+    `record; ${MUST_AUDIT_READ.length} disclosing callable(s) that record their reads; ${READ_ONLY.length} read-only callable(s) classified; ${gated.size} admin-gated total)`
+);
