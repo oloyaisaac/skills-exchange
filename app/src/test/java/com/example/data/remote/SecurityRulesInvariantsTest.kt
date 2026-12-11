@@ -87,7 +87,13 @@ class SecurityRulesInvariantsTest {
     fun `private identity prefixes stay owner-or-admin only`() {
         for (prefix in listOf("kyc", "guarantors", "certificates")) {
             val body = block(storage, "match /users/{userId}/$prefix/{allPaths=**}")
-            assertTrue(body.contains("isOwner(userId) || isAdmin()"))
+            // GAP-006/SEC-010: `isAdmin()` was the flat gate; it is now the capability that actually
+            // covers identity documents (`verification_officer` or `super_admin`). Still owner-or-admin,
+            // and a NARROWER admin: a payment administrator no longer reads a stranger's NIN.
+            assertTrue(
+                "private $prefix must stay owner-or-identity-reviewer",
+                body.contains("isOwner(userId) || canReadIdentityDocuments()")
+            )
             assertFalse(body.contains("allow read: if true"))
         }
     }
@@ -115,7 +121,10 @@ class SecurityRulesInvariantsTest {
         val users = block(firestore, "match /users/{userId}")
         assertTrue(users.contains("allow delete: if isDocOwner(userId) && hasFreshAuth()"))
         val kyc = block(firestore, "match /worker_kyc/{userId}")
-        assertTrue(kyc.contains("allow delete: if isAdmin() || (isDocOwner(userId) && hasFreshAuth())"))
+        // GAP-006/SEC-010: the admin half of erasure is `canReadKyc()` now, not the flat claim.
+        assertTrue(
+            kyc.contains("allow delete: if canReadKyc() || (isDocOwner(userId) && hasFreshAuth())")
+        )
         val training = block(firestore, "match /worker_training/{userId}")
         assertTrue(training.contains("allow delete:"))
         assertTrue(training.contains("hasFreshAuth()"))
@@ -136,9 +145,12 @@ class SecurityRulesInvariantsTest {
             "worker_training create must not be owner-writable",
             training.contains("allow create: if isDocOwner(userId);")
         )
+        // GAP-006/SEC-010: "only an admin" is now "only the identity-review capability", which is a
+        // subset of admin. Asserting the positive shape is what stops a later edit from loosening it
+        // back to an owner write while the two assertFalse checks above still pass vacuously.
         assertTrue(
-            "only an admin may write a training record directly",
-            training.contains("allow create, update: if isAdmin()")
+            "only the identity-review capability may write a training record directly",
+            training.contains("allow create, update: if canReadKyc()")
         )
 
         // The sibling `users/{uid}/verification` bucket had no consumer at all and no field guard;
@@ -149,8 +161,8 @@ class SecurityRulesInvariantsTest {
             verification.contains("allow create, update: if isDocOwner(userId) || isAdmin()")
         )
         assertTrue(
-            "verification writes are admin-only",
-            verification.contains("allow write: if isAdmin()")
+            "verification writes are identity-review-only (a subset of admin since GAP-006)",
+            verification.contains("allow write: if canReadKyc()")
         )
     }
 
@@ -205,8 +217,10 @@ class SecurityRulesInvariantsTest {
         assertTrue(
             block(firestore, "match /momo_transactions/{txId}").contains("allow create: if false")
         )
+        // GAP-006/SEC-010: settlement money is `payment_administrator` or `super_admin`, not every admin.
         assertTrue(
-            block(firestore, "match /momo_transactions/{txId}").contains("allow update: if isAdmin()")
+            "settlement updates must require the payment-settlement capability",
+            block(firestore, "match /momo_transactions/{txId}").contains("allow update: if canSettlePayments()")
         )
         assertTrue(block(firestore, "match /admin_audit/{auditId}").contains("allow write: if false"))
         assertTrue(block(firestore, "match /refunds/{refundId}").contains("allow write: if false"))
