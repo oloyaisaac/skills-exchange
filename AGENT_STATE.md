@@ -1,3 +1,63 @@
+## 2026-11-24 — verification round: Kotlin compiled, one shipped bug found and fixed
+
+Feature freeze honoured: **no new feature work**, Areas E and D not started. Both feature commits are
+preserved unamended — `ebd98f7` (Area A) and `82dcc57` (Area B). **Nothing pushed**, no PR opened, no
+deploy, no live Firestore change, no real SMS, no payment.
+
+**The build question, answered with evidence rather than assumption.** A JDK was obtained
+(`jdk4py` → Temurin 25.0.5.1 on PyPI) and the Kotlin compiler matching `libs.versions.toml`
+(`kotlin-compiler@2.2.10` on npm). The full Android build remains **IMPOSSIBLE HERE**, and this is now
+proven rather than suspected: every Android-relevant host (`dl.google.com`, `maven.google.com`,
+`repo1.maven.org`, `repo.maven.apache.org`, `plugins.gradle.org`, `services.gradle.org`, `jitpack.io`,
+`storage.googleapis.com`) fails `SSL_ERROR_SYSCALL`, the network is allowlisted to
+github/npm/PyPI, no `android.jar` or `.aar` exists anywhere on disk, PyPI's Chaquopy stubs predate
+Compose, and the JDK obtained is JRE-only (no `javac`). AGP, the SDK and androidx are simply not
+obtainable. **Android verification stays BLOCKED** — the reasoning, every avenue tried, and the
+reproducible CI path are in `docs/verification/ANDROID_BUILD_BLOCKED.md`.
+
+**What was compiled and executed instead** — `verification/kotlin-check/`, reproducible from a clean
+checkout with one script:
+
+| Evidence | Result |
+| --- | --- |
+| Kotlin 2.2.10 compiles the two logic files | clean |
+| Logic assertions **executed** against the real functions | **27/27 pass** |
+| The three new Compose sheets type-check against API stubs | clean (zero sheet-attributable errors) |
+| `CallableContracts.kt` compiles and its validator **executes** | **29/29 pass** |
+| `R` stub regenerated from `strings.xml` on every run | 911 keys resolve |
+
+This is real evidence and it is **not** an Android build. AAPT2, the manifest merge, D8/R8 and the
+Compose compiler plugin never run. It does not make Areas A and B complete.
+
+**One shipped bug found, and it was not in the new code.** `getDisputesQueue` requires `purposeRef`
+server-side — it refuses with `NO_PURPOSE` and writes a DENIED line to the hash-chained sensitive-read
+ledger, because the queue returns both parties' statements and evidence. The client contract declared
+only `status`, so `payload()` threw the purpose away and the server refused **every** call. The admin
+dispute-arbitration screen was unreachable in the shipped app, and the failure looked like an empty
+queue. Fixed end to end: contract declares the field, `FirebaseService`/repository/ViewModel thread it
+through, the sheet now asks for a reason before it will load, and the ViewModel surfaces a failure
+instead of showing zero rows. Guarded by a new check, `check_contract_field_parity.mjs`, with a
+`--selftest` and a demonstrated failure when the field is removed again.
+
+**A guard that did not exist.** Nothing compared the client's declared contract fields against the
+fields the server actually reads. `check_contracts_are_called` checks the *call* direction; this is the
+*shape* direction, and it is where the bug above lived. The new guard checks both directions across
+79 callables, reports 15 that forward their payload as unchecked rather than passing them, and keeps
+three documented disagreements in an allow-list that **fails if it goes stale**. The third of those is
+a known, unfixed gap: `setWorkerActivationStatus` writes `data?.reason` into the admin audit but the
+contract does not declare it, so those audit lines record `undefined`. It is outside Areas A and B, so
+it is recorded in `REMAINING_TASKS.md` rather than fixed under the freeze.
+
+**Measured, not estimated:** backend **2032/2032** (183 callables), `tsc` clean, guards **125/126**
+(the failure is `check_lint_report`, which needs a Gradle-produced lint report — unchanged and
+environmental), Firestore rules tests **167** (one added for `support_impersonation_reports`, which
+had no executed denial test), Kotlin+contract assertions **56/56**, asset tree at the 1024 KB limit
+with 10 bytes of headroom.
+
+**Not claimed.** No device test, no APK, no emulator run, no JUnit run (JUnit is not obtainable here;
+the assertions are a `main()`, labelled as literal assertions). Areas A and B remain
+VERIFICATION_PENDING with Android verification BLOCKED.
+
 ## 2026-12-11 — Task 43 and Task 44: two features built and unreachable
 
 Working tree holds REM-146, REM-147 and the audit document. **Nothing committed or pushed**; no deploy, no

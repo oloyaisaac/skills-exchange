@@ -4011,6 +4011,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** Loading flag for the dispute queue refresh. */
     val isAdminDisputeLoading = MutableStateFlow(false)
 
+    /**
+     * Why the queue could not be loaded, or null.
+     *
+     * Added because the queue call used to fail silently: the screen showed an empty list, which is
+     * indistinguishable from "no disputes". A required-but-missing purpose made every load fail that
+     * way for as long as the contract omitted the field.
+     */
+    val adminDisputeError = MutableStateFlow<String?>(null)
+
     /** Outcome of an arbitration decision submission. */
     sealed class ArbitrationResult {
         object Success : ArbitrationResult()
@@ -4130,15 +4139,34 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     // ==================== AUDIT-A-ARBITRATE: Dispute Arbitration Methods ====================
 
-    /** Loads the dispute queue via the admin-gated Cloud Function. */
-    fun loadDisputesQueue(status: String? = null) {
+    /**
+     * Loads the dispute queue via the admin-gated Cloud Function.
+     *
+     * [purposeRef] is the reason this operator is opening other people's dispute records. The server
+     * requires it: the queue exposes both parties' statements and evidence references, so a read with
+     * no stated purpose is refused and recorded as a DENIED entry in the sensitive-read ledger. An
+     * earlier version of this method supplied no purpose at all, so every load failed and the screen
+     * showed an empty queue. A blank value is refused here for the same reason the server refuses it --
+     * sending one would write a meaningless rows into an audit trail that is supposed to answer "why".
+     */
+    fun loadDisputesQueue(purposeRef: String, status: String? = null) {
         if (isAdminDisputeLoading.value) return
+        val purpose = purposeRef.trim()
+        if (purpose.isEmpty()) {
+            adminDisputeError.value = "A reason is required to open the disputes queue."
+            return
+        }
         isAdminDisputeLoading.value = true
         arbitrationResult.value = null
+        adminDisputeError.value = null
         viewModelScope.launch {
             try {
-                val queue = repository.getDisputesQueue(status)
+                val queue = repository.getDisputesQueue(purpose, status)
                 adminDisputeQueue.value = queue
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                adminDisputeError.value = "Could not load the disputes queue. Try again."
             } finally {
                 isAdminDisputeLoading.value = false
             }

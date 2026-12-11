@@ -82,13 +82,29 @@ class CallableContractTest {
     @Test
     fun `null optionals are dropped and real optionals are kept`() {
         assertEquals(
-            mapOf("status" to "OPEN"),
-            CallableContracts.payload("getDisputesQueue", "status" to "OPEN")
+            mapOf("purposeRef" to "ticket_1", "status" to "OPEN"),
+            CallableContracts.payload("getDisputesQueue", "purposeRef" to "ticket_1", "status" to "OPEN")
         )
+        // A null optional is dropped, not sent as a null -- but a REQUIRED field stays required.
         assertEquals(
-            emptyMap<String, Any>(),
-            CallableContracts.payload("getDisputesQueue", "status" to null)
+            mapOf("purposeRef" to "ticket_1"),
+            CallableContracts.payload("getDisputesQueue", "purposeRef" to "ticket_1", "status" to null)
         )
+    }
+
+    @Test
+    fun `the disputes queue cannot be opened without a stated purpose`() {
+        // The server refuses with NO_PURPOSE and records a DENIED sensitive read when no reason is given,
+        // because this queue returns both parties' statements and evidence references. The contract used
+        // to declare no `purposeRef` field at all, so `payload()` dropped the reason and the server refused
+        // EVERY call -- the admin screen was permanently empty in the shipped app. This test fails if the
+        // field is ever removed again.
+        try {
+            CallableContracts.payload("getDisputesQueue", "status" to "OPEN")
+            fail("getDisputesQueue must refuse a payload with no purpose")
+        } catch (error: CallableContractException) {
+            assertTrue(error.message!!.contains("purposeRef"))
+        }
     }
 
     @Test

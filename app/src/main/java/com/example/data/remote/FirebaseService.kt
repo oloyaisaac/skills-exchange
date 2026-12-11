@@ -4064,13 +4064,27 @@ class FirebaseService(private val context: Context? = null) {
      * Invokes the `getDisputesQueue` Cloud Function, which is admin-gated via
      * `isAdmin(context)` → `checkAdminCaller(context)`. The Firebase `admin` custom
      * claim remains the authority; the client never supplies admin identity.
+     *
+     * [purposeRef] is required by the server, not decorative: the callable returns both parties'
+     * statements and evidence references, so it refuses with `NO_PURPOSE` and writes a DENIED line to
+     * the sensitive-read ledger when no reason is given. This parameter used to be missing, which made
+     * every call fail -- see the note on the contract entry.
      */
-    suspend fun getDisputesQueue(status: String? = null): List<Map<String, Any>> {
+    suspend fun getDisputesQueue(
+        purposeRef: String,
+        status: String? = null
+    ): List<Map<String, Any>> {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions
                 .getHttpsCallable("getDisputesQueue")
-                .call(CallableContracts.payload("getDisputesQueue", "status" to status))
+                .call(
+                    CallableContracts.payload(
+                        "getDisputesQueue",
+                        "purposeRef" to purposeRef,
+                        "status" to status
+                    )
+                )
                 .await()
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any> ?: emptyMap()

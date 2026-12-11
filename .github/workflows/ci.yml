@@ -298,8 +298,8 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          grep -qx "# tests 176" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 166" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 177" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 167" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
@@ -594,6 +594,12 @@ jobs:
       # fully tested, and had zero call sites. The same defect one layer up from GAP-006.
       - run: node scripts/check_contracts_are_called.mjs --selftest
       - run: node scripts/check_contracts_are_called.mjs
+      # And one layer sideways: does the contract agree with what the SERVER reads? `getDisputesQueue`
+      # declared only `status` while the server required `purposeRef`, so `payload()` dropped the reason
+      # and the server refused every call -- the admin dispute screen was permanently empty and the
+      # failure looked like an empty queue. Neither file is wrong on its own; only the pair is.
+      - run: node scripts/check_contract_field_parity.mjs --selftest
+      - run: node scripts/check_contract_field_parity.mjs
       # One layer up from the code: does a task marked COMPLETED have code behind it? REG-001 was
       # marked done with the note "documentation-only; no code changed" while its own acceptance
       # criterion was that the registration UI communicates the UGX 20,000 fee -- a string that

@@ -588,8 +588,18 @@ object CallableContracts {
                 "activate" to CallableValueType.BOOLEAN
             )
         ),
+        // `purposeRef` is REQUIRED by the server: it refuses with `NO_PURPOSE` and writes a DENIED line
+        // to the sensitive-read ledger when none is supplied. That gate exists because this callable
+        // returns both parties' statements and evidence references, and "just browsing" must leave a mark.
+        //
+        // It was declared `optional = { status }` and nothing else, so `payload()` threw away the purpose
+        // and the server refused EVERY call. The admin dispute screen was unreachable in the shipped app:
+        // `loadDisputesQueue` failed, `adminDisputeQueue` stayed empty, and the failure looked like an
+        // empty queue rather than a client that could not satisfy the contract. Declaring the field is the
+        // whole fix -- the server already enforces it; the client simply has to be able to send it.
         CallableContract(
             name = "getDisputesQueue",
+            required = mapOf("purposeRef" to CallableValueType.STRING),
             optional = mapOf("status" to CallableValueType.STRING)
         ),
         // PAY-004: the 50% parts advance is a REAL payout (`createMoMoMaterialAdvance` issues it

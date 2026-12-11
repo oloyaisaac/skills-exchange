@@ -1,3 +1,42 @@
+## 2026-11-24 — Verification round: Kotlin compiled for the first time, and a shipped bug the compilers could not see
+
+The previous round ended with Areas A and B built, tested at the backend, and **uncompiled** — "Kotlin is
+static-only; no JDK or SDK here". This round replaced that claim with a real toolchain, and the first
+thing it did was find a bug neither the guards nor the 2032 passing backend tests could reach.
+
+- **The build, established by evidence.** A JRE was obtained from PyPI (`jdk4py`, Temurin 25.0.5.1) and the
+  Kotlin compiler matching `libs.versions.toml` from npm (`kotlin-compiler@2.2.10`). The full Android build
+  is **impossible in this sandbox** and that is now proven, not assumed: every Android host
+  (`dl.google.com`, `maven.google.com`, `repo1.maven.org`, `plugins.gradle.org`, `services.gradle.org`,
+  `jitpack.io`, `storage.googleapis.com`) fails `SSL_ERROR_SYSCALL`, no `android.jar` or `.aar` exists on
+  disk, and the JDK available is JRE-only. AGP requires all three, so `:app:assembleDebug` cannot run here.
+  See `docs/verification/ANDROID_BUILD_BLOCKED.md`.
+- **What does run.** `verification/kotlin-check/run.sh`, one command from a clean checkout: compiles the two
+  logic files, **executes 27 assertions** against the real functions, type-checks all three new Compose
+  sheets against API stubs, compiles `CallableContracts.kt` and **executes 29 assertions** against its real
+  validator, and regenerates the `R` stub from `strings.xml` so 911 keys are proven to resolve. 56/56 pass.
+- **The bug: the admin dispute screen never worked.** `getDisputesQueue` requires `purposeRef` server-side —
+  it refuses `NO_PURPOSE` and records a DENIED sensitive read, because the queue returns both parties'
+  statements and evidence. The client contract declared only `status`, so `payload()` dropped the purpose
+  and the server refused every call. The failure surfaced as an empty queue. Fixed in the contract, the
+  service, the repository, the ViewModel and the sheet, which now requires a reason before it loads.
+- **A guard for the direction nothing checked.** `check_contract_field_parity.mjs` compares each contract's
+  declared fields against what the server actually reads — 79 callables, 15 reported as unchecked rather
+  than passed, 3 documented in an allow-list that fails when it goes stale. Demonstrated to fail by
+  removing `purposeRef` again.
+- **`setWorkerActivationStatus` records `undefined` in the audit trail.** Its handler writes
+  `data?.reason` but the contract forbids the field, so no client can supply one. Outside Areas A and B;
+  recorded in `REMAINING_TASKS.md` under the feature freeze rather than fixed.
+- **A rules test for `support_impersonation_reports`.** The collection had no executed denial test; it has
+  one now (rules suite 166 → 167), covering read, create, update and delete by reporter, stranger and
+  admin-lookalike.
+- **`assembleDebug` added to CI.** `.github/workflows/android.yml` compiled Kotlin and assembled release,
+  but never assembled debug — so resource linking, the manifest merge and dexing had no gate. Added.
+
+Measured: backend **2032/2032**, `tsc` clean, guards **125/126** (`check_lint_report` unchanged),
+rules 167, Kotlin 56/56. **Not** measured and not claimed: an APK, a device run, a JUnit run. Areas A and
+B stay VERIFICATION_PENDING with Android BLOCKED.
+
 ## 2026-11-24 — Scenario 8: support impersonation, wired, and one live bug in the matcher
 
 `supportImpersonation.ts` had 21 passing tests and **zero importers**. The app showed no number, checked

@@ -1,3 +1,52 @@
+### D-2026-11-24-43 - Areas A and B stay BLOCKED even though their logic now executes
+
+**Context.** This round gave the tree a working Kotlin compiler for the first time. It compiles the logic
+files, type-checks the new Compose sheets, executes 27 logic assertions and 29 contract assertions, and
+proves 911 string keys resolve. It would be easy to call that "verified" and move to Area E.
+
+**Decision.** Not. Android verification for Areas A and B stays **BLOCKED**, and both stories stay
+VERIFICATION_PENDING. The compiler runs without AGP, without the Android SDK and without androidx; the
+stubs are hand-written approximations of the Compose API. AAPT2 never links the resources, the manifest
+never merges, D8 never dexes, and the Compose compiler plugin never runs. A stub that is wrong about a
+signature accepts code androidx would reject — the check is only as good as the stubs.
+
+**Why this is the honest call, not a timid one.** The entire point of this round was to stop accepting
+claims that had not been executed. Trading "we did not compile" for "we compiled something else and
+called it done" would be the same failure in a new costume. The compiler did find real problems — every
+one of them a missing import or an unresolved symbol, which is exactly what it is for — but it cannot
+prove the APK builds, installs or behaves.
+
+**What would change it.** A green `:app:assembleDebug` on a runner with the SDK, then a real-device run
+against Areas A and B's acceptance criteria. Both are specified in
+`docs/verification/ANDROID_BUILD_BLOCKED.md`; neither has happened.
+
+### D-2026-11-24-44 - A contract must be checked against the server, not just against the call
+
+**Context.** `CallableContracts.kt` promised that a wrong field fails on the device instead of after a
+round trip. Two guards existed: `CallableContractTest` (every `getHttpsCallable` has a contract) and
+`check_contracts_are_called` (every contract is invoked from a screen). Neither compared the contract's
+*fields* to the server's *reads*.
+
+**Decision.** Add `check_contract_field_parity.mjs`, checking both directions, and register it in CI with a
+`--selftest`.
+
+**Why it earns its place.** The bug it found had shipped: `getDisputesQueue` required `purposeRef`
+server-side and the contract declared only `status`, so the server refused every call and the admin
+dispute screen showed an empty queue. Both files were internally consistent; only the pair was wrong.
+That is precisely the class a per-file guard cannot see.
+
+**What it deliberately does not do.** It does not guess. Handlers that forward their payload — through
+`...data`, a `passthrough` wrapper, or a validator that maps fields into an argument object — are counted
+as unchecked rather than reported as agreeing. 15 of 79 are in that bucket, which is stated in the output.
+An earlier draft sliced "declaration to next declaration" and produced a wall of false positives from an
+unrelated Paystack call; that draft would have been ignored within a week and is the reason the extraction
+now matches parentheses properly and strips comments first.
+
+**The allow-list fails when stale.** Three disagreements are documented with reasons. One is a real
+unfixed gap (`setWorkerActivationStatus:reason`), kept visible because the feature freeze is in force.
+An entry that no longer matches a real disagreement fails the check, so the list cannot rot into a
+graveyard of things nobody re-examined.
+
 ### D-2026-11-24-34 - The crash reporter is in the build; the approval is not
 
 REM-059 asked for crash telemetry. `docs/privacy/CRASH_REPORTING.md` had already ordered the steps:

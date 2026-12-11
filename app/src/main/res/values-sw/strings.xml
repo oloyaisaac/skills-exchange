@@ -1117,6 +1117,8 @@
     <string name="accountcente_job_title_open_this_contract_s">• ${job.title} — open this contract\'s escrow sheet to manage or stand down.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_admin_notes_sent_to_both_parties">Admin notes (sent to both parties)</string>
+    <string name="admindispute_purpose_hint">mf. namba ya tiketi</string>
+    <string name="admindispute_purpose_label">Sababu</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_back_to_queue">Back to queue</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->

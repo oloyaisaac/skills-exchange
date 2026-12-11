@@ -721,6 +721,8 @@
     <string name="accountcente_uploading_photo">Uploading photo…</string>
     <string name="accountcente_job_title_open_this_contract_s">• ${job.title} — open this contract\'s escrow sheet to manage or stand down.</string>
     <string name="admindispute_admin_notes_sent_to_both_parties">Admin notes (sent to both parties)</string>
+    <string name="admindispute_purpose_hint">e.g. ticket reference</string>
+    <string name="admindispute_purpose_label">Reason</string>
     <string name="admindispute_back_to_queue">Back to queue</string>
     <string name="admindispute_close">Close</string>
     <string name="admindispute_decision_recorded">Decision recorded.</string>

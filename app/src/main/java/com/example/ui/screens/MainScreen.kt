@@ -467,6 +467,7 @@ fun MainScreen(
     var isAdminArbitrationOpen by remember { mutableStateOf(false) }
     val adminDisputeQueue by viewModel.adminDisputeQueue.collectAsStateWithLifecycle()
     val isAdminDisputeLoading by viewModel.isAdminDisputeLoading.collectAsStateWithLifecycle()
+    val adminDisputeError by viewModel.adminDisputeError.collectAsStateWithLifecycle()
     val arbitrationResult by viewModel.arbitrationResult.collectAsStateWithLifecycle()
     val selectedArbitrationDispute by viewModel.selectedDispute.collectAsStateWithLifecycle()
 
@@ -1405,7 +1406,8 @@ fun MainScreen(
         isLoading = isAdminDisputeLoading,
         arbitrationResult = arbitrationResult,
         selectedDispute = selectedArbitrationDispute,
-        onRefresh = { viewModel.loadDisputesQueue() },
+        onRefresh = { purpose -> viewModel.loadDisputesQueue(purpose) },
+        errorMessage = adminDisputeError,
         onSelectDispute = { viewModel.selectDispute(it) },
         onClearSelection = { viewModel.clearSelectedDispute() },
         onSubmitResolution = { disputeId: String,

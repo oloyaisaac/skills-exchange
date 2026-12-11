@@ -30,14 +30,23 @@ progress note in this file.
 | Capability | Available? | Consequence |
 |---|---|---|
 | Node.js / npm | ✅ | `functions/` build and tests run |
-| `functions` `npm test` | ✅ | 353/353 pass (after N7's collection regression test) |
-| Firestore emulator | ❌ (no Java) | `rules-test/` cannot run — **31 tests all fail with "emulator must be specified"**, which is not a rule failure |
-| JDK / Gradle | ❌ | No Kotlin compile, no unit tests, no lint |
-| Android SDK / device | ❌ | No UI verification of any kind |
+| `functions` `npm test` | ✅ | 2032/2032 pass |
+| JRE (Temurin 25.0.5.1 via PyPI) | ✅ | `java` runs — but it is **JRE-only**: there is no `javac` |
+| Kotlin compiler 2.2.10 (via npm) | ✅ | Logic and contract sources compile and their assertions execute — `verification/kotlin-check/run.sh`, **56/56** |
+| Gradle / AGP | ❌ | The distribution and every plugin host are unreachable (`SSL_ERROR_SYSCALL`), so no Gradle task runs |
+| Android SDK / androidx / device | ❌ | No `android.jar` or `.aar` exists on disk and Google Maven is blocked, so there is **no AAPT2, no manifest merge, no dexing, no APK, no device run** |
+| Firestore emulator | ❌ | Its jar is hosted on `storage.googleapis.com`, which is blocked; `rules-test/` cannot run here |
 | MTN MoMo sandbox | ❌ | No live payment E2E |
 
+The JDK row changed in the 2026-11-24 verification round: a JRE is now obtainable, which is what made a
+partial Kotlin compile possible. The Android row did **not** change, and the reason is recorded with
+evidence in `docs/verification/ANDROID_BUILD_BLOCKED.md` — it is the absence of AGP and the SDK, not the
+absence of a JDK.
+
 **Any task whose acceptance criteria says "verify in UI", "run ./gradlew", or "test on device"
-cannot be completed here.** It may still be *implemented*; it cannot be *verified*.
+cannot be completed here.** It may still be *implemented*; it cannot be *verified*. Kotlin sources can
+now be type-checked and their pure logic executed, which is a genuine step up from reading them, but it
+is not an Android build and no task may be marked complete on the strength of it.
 
 ---
 
@@ -197,7 +206,7 @@ run, because the service account does not exist yet.
 | 1, 2 (test verification) | No JDK in this environment |
 | 18 (payment E2E) | Needs an MTN MoMo sandbox credential |
 | 19 (Google sign-in) | Needs a device or emulator |
-| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 166 tests on every PR. |
+| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 167 tests on every PR. |
 
 ### To go to production, in order
 
@@ -839,3 +848,39 @@ chain has never been walked end to end by anyone, on any device.
 
 **`NOT READY FOR PRODUCTION` is not a stale label.** It is the accurate description of a codebase whose
 entire evidence base is static.
+## Open defects found by the 2026-11-24 verification round
+
+Two findings the compilers and the new contract-parity guard produced. The first is fixed and guarded;
+the second is **open** and deliberately left open.
+
+### FIXED — the admin dispute queue could never be opened
+
+`getDisputesQueue` requires `purposeRef` server-side: it refuses with `NO_PURPOSE` and writes a DENIED
+line to the hash-chained sensitive-read ledger, because the queue returns both parties' statements and
+evidence references. `CallableContracts.kt` declared only `status`, so `payload()` refused to carry the
+purpose and the server refused every call. `AdminDisputeArbitrationSheet` therefore showed
+"0 dispute(s) pending" forever, and the failure was indistinguishable from an empty queue.
+
+Fixed end to end — contract, `FirebaseService`, repository, ViewModel (`adminDisputeError` added so a
+failure is visible), and the sheet, which now asks for a reason and will not load without one. Covered by
+two new JVM-style assertions and by `check_contract_field_parity.mjs`, which was demonstrated to fail when
+the field is removed again.
+
+### OPEN — `setWorkerActivationStatus` writes `undefined` into the admin audit
+
+`functions/src/index.ts` records the decision with `reason: data?.reason`, so the audit line for
+activating or suspending a worker — the gate on their income — is meant to say why. The client contract
+declares only `userId` and `activate`, so the field can never be sent and every such audit line records
+`undefined`. The guard reports it and it is in the allow-list with this note.
+
+**Not fixed**, because it is outside Areas A and B and the feature freeze is in force until those pass
+Android compilation. Closing it means declaring `reason` in the contract, threading it through
+`FirebaseService` and whatever operator UI calls it, and removing the allow-list entry (the guard fails on
+a stale entry, so that removal is enforced). Effort: small. Risk of leaving it: the audit trail explains
+who decided and what they decided, but not why, for every worker suspension.
+
+### OPEN — `getPendingVerificationQueue` page size is server-only
+
+`limit` is read server-side with a default of 50 and a clamp of 100, and the client deliberately does not
+choose. Recorded so the next reader does not mistake the allow-list entry for an oversight.
+

@@ -3414,3 +3414,54 @@ test("worker_incapacity_reports: no client may read, create, update or delete a 
   await assertFails(deleteDoc(doc(reporter, "worker_incapacity_reports", "report-1")));
   await assertFails(deleteDoc(doc(operatorLookalike, "worker_incapacity_reports", "report-1")));
 });
+
+// Scenario 8: support-impersonation reports.
+//
+// Same shape of risk as the incapacity collection, with a different payload: this one holds an account of a
+// fraud attempt against a named person, and often the number the attacker used. There is no `match` block, so
+// Firestore denies every undeclared path -- correct, but implicit. This test executes the denial so a future
+// permissive wildcard fails here rather than in production.
+test("support_impersonation_reports: no client may read, create, update or delete a report", async () => {
+  const reporter = as("uid_impersonation_reporter", freshAuth());
+  const stranger = as("uid_impersonation_stranger", freshAuth());
+  const operatorLookalike = as("uid_impersonation_admin", freshAuth());
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "support_impersonation_reports", "report-1"), {
+      reportId: "report-1",
+      reportedByUid: "uid_impersonation_reporter",
+      severity: "FRAUD_LOSS",
+      attackerContact: "+256780000000",
+      note: "They asked for my PIN",
+      status: "OPEN",
+      createdAt: 1,
+    });
+  });
+
+  // Reading discloses that a named person was targeted, and what they were asked for.
+  for (const db of [reporter, stranger, operatorLookalike]) {
+    await assertFails(getDoc(doc(db, "support_impersonation_reports", "report-1")));
+    await assertFails(getDocs(collection(db, "support_impersonation_reports")));
+  }
+
+  // Creating a report directly would let an account fabricate a fraud claim, or plant one against a number
+  // to get it watched. The callable is what binds the report to the reporter and redacts the note.
+  await assertFails(
+    setDoc(doc(reporter, "support_impersonation_reports", "forged"), {
+      reportId: "forged",
+      reportedByUid: "uid_impersonation_reporter",
+      severity: "FRAUD_LOSS",
+      status: "OPEN",
+      createdAt: 1,
+    })
+  );
+
+  // Closing your own report would remove it from the fraud queue without an operator seeing it.
+  await assertFails(
+    updateDoc(doc(reporter, "support_impersonation_reports", "report-1"), { status: "CLOSED" })
+  );
+
+  // Deleting destroys the record of a loss.
+  await assertFails(deleteDoc(doc(reporter, "support_impersonation_reports", "report-1")));
+  await assertFails(deleteDoc(doc(operatorLookalike, "support_impersonation_reports", "report-1")));
+});

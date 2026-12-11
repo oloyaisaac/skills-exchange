@@ -1335,8 +1335,11 @@ class SkillsExchangeRepository(
      * Fetches the admin dispute queue via the `getDisputesQueue` Cloud Function.
      * Admin-gated server-side; returns empty list on failure.
      */
-    suspend fun getDisputesQueue(status: String? = null): List<Map<String, Any>> {
-        return firebaseService.getDisputesQueue(status)
+    suspend fun getDisputesQueue(
+        purposeRef: String,
+        status: String? = null
+    ): List<Map<String, Any>> {
+        return firebaseService.getDisputesQueue(purposeRef, status)
     }
 
     /**
