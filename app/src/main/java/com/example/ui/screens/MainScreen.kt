@@ -318,6 +318,12 @@ fun MainScreen(
     val incidentState by viewModel.incidentState.collectAsStateWithLifecycle()
     val filedIncident = incidentState as? IncidentUiState.Filed
 
+    // Requirement 48: the appeal route. Reachable from the drawer, which is where somebody who has just been
+    // told their account is restricted will look -- and it is the ONLY route, because `reportIncident` can
+    // restrict an account and, until now, gave the person no way to answer.
+    val safetyAppeal by viewModel.safetyAppeal.collectAsStateWithLifecycle()
+    val isSafetyAppealOpen by viewModel.isSafetyAppealOpen.collectAsStateWithLifecycle()
+
     SafetyIncidentSheet(
         isOpen = isIncidentSheetOpen,
         type = incidentType,
@@ -359,12 +365,6 @@ fun MainScreen(
         onSubmit = { viewModel.submitSafetyAppeal() },
         onDismiss = { viewModel.closeSafetyAppeal() }
     )
-
-    // Requirement 48: the appeal route. Reachable from the drawer, which is where somebody who has just been
-    // told their account is restricted will look -- and it is the ONLY route, because `reportIncident` can
-    // restrict an account and, until now, gave the person no way to answer.
-    val safetyAppeal by viewModel.safetyAppeal.collectAsStateWithLifecycle()
-    val isSafetyAppealOpen by viewModel.isSafetyAppealOpen.collectAsStateWithLifecycle()
 
     // AUDIT-A-ARBITRATE: admin dispute arbitration console.
     var isAdminArbitrationOpen by remember { mutableStateOf(false) }
@@ -1171,7 +1171,7 @@ fun MainScreen(
             isSavedWorkersOpen = true
         },
         onOpenBugReport = {
-            bugReportScreen = "tab:${activeMobileTab.name.lowercase()}"
+            bugReportScreen = "tab:${activeMobileTab.id.lowercase()}"
             isBugReportOpen = true
         },
         onSuggestImprovement = { isImprovementOpen = true },

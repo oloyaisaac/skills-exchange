@@ -3389,7 +3389,7 @@ test("withdrawal needs a fresh sign-in and is idempotent", async () => {
   );
 });
 
-test("the data export carries its own deadline and redacts third-party identifiers", async () => {
+test("a governed data export needs a verified request, and still redacts third-party identifiers", async () => {
   await reset();
   const uid = "export_user";
   await db.collection("users").doc(uid).set({ fullName: "Export User", phoneNumber: "+256772000000" });
@@ -3400,7 +3400,88 @@ test("the data export carries its own deadline and redacts third-party identifie
     guarantors: [{ fullName: "Third Party", nin: "CM9000012345XYZ", phone: "+256772111111" }],
   });
 
-  const envelope = await callable.exportMyData({}, { auth: { uid } });
+  // Requirement 50: the export is now governed. Calling it with no request is refused -- that refusal is
+  // asserted first, because it is the control the whole change rests on, and a test that jumps straight to
+  // the happy path would pass even if the gate were removed.
+  await assert.rejects(
+    callable.exportMyData({}, { auth: { uid } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    },
+    "an export with no access request must be refused, not produced"
+  );
+
+  // A RECEIVED request is not enough either: somebody has to confirm the person is who they say they are.
+  const pendingId = "dar_pending";
+  await db.collection("data_access_requests").doc(pendingId).set({
+    requestId: pendingId,
+    uid,
+    reason: "CHECK_MY_RECORD",
+    status: "RECEIVED",
+    dueAt: Date.now() + 30 * 86_400_000,
+    requestedAt: Date.now(),
+    verifiedBy: "",
+    verifiedAt: 0,
+    deliveryRef: "",
+    deliveredAt: 0,
+    refusalReason: "",
+    cancelledAt: 0,
+  });
+  await assert.rejects(
+    callable.exportMyData({ requestId: pendingId }, { auth: { uid } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    },
+    "a request that has not been verified must not produce a copy"
+  );
+
+  // Nor may somebody else's verified request produce this person's copy. The code is `not-found` rather
+  // than `permission-denied`, deliberately: distinguishing the two would let this call be used to probe
+  // whether another person's access request exists.
+  const otherId = "dar_someone_elses";
+  await db.collection("data_access_requests").doc(otherId).set({
+    requestId: otherId,
+    uid: "some_other_person",
+    reason: "CHECK_MY_RECORD",
+    status: "VERIFIED",
+    dueAt: Date.now() + 30 * 86_400_000,
+    requestedAt: Date.now(),
+    verifiedBy: "officer_1",
+    verifiedAt: Date.now(),
+    deliveryRef: "",
+    deliveredAt: 0,
+    refusalReason: "",
+    cancelledAt: 0,
+  });
+  await assert.rejects(
+    callable.exportMyData({ requestId: otherId }, { auth: { uid } }),
+    (error) => {
+      assert.equal(error.code, "not-found");
+      return true;
+    },
+    "another person's access request must not release this account"
+  );
+
+  // Now the real path: a request verified by a DIFFERENT person, as the control requires.
+  const verifiedId = "dar_verified";
+  await db.collection("data_access_requests").doc(verifiedId).set({
+    requestId: verifiedId,
+    uid,
+    reason: "CHECK_MY_RECORD",
+    status: "VERIFIED",
+    dueAt: Date.now() + 30 * 86_400_000,
+    requestedAt: Date.now(),
+    verifiedBy: "officer_1",
+    verifiedAt: Date.now(),
+    deliveryRef: "",
+    deliveredAt: 0,
+    refusalReason: "",
+    cancelledAt: 0,
+  });
+
+  const envelope = await callable.exportMyData({ requestId: verifiedId }, { auth: { uid } });
 
   assert.equal(envelope.formatVersion, 1);
   assert.ok(envelope.generatedAt > 0);
@@ -3416,6 +3497,21 @@ test("the data export carries its own deadline and redacts third-party identifie
   assert.equal(flattened.includes("Fix a tap"), true);
   // And the retention basis travels with it, so nobody is told "we delete everything".
   assert.ok(Array.isArray(envelope.data.retention.policy));
+
+  // The request is now DELIVERED, so the same request cannot produce a second copy. Without this, one
+  // verified request would be a permanent export button.
+  await assert.rejects(
+    callable.exportMyData({ requestId: verifiedId }, { auth: { uid } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    },
+    "a delivered request must not produce a second copy"
+  );
+
+  const delivered = await db.collection("data_access_requests").doc(verifiedId).get();
+  assert.equal(delivered.data()?.status, "DELIVERED", "the request records that it was fulfilled");
+  assert.ok(delivered.data()?.deliveryRef, "and it carries a delivery reference for the audit trail");
 });
 
 test("a CRITICAL safety incident freezes the worker AND pages a safety officer", async () => {
