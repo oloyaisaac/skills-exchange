@@ -1,6 +1,6 @@
 # Android build: verified on a real runner
 
-**Status: BUILT AND TESTED on commit `2ae72cf` — [run 48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236), `success`, 7m.**
+**Status: BUILT AND TESTED — [run 48780723337](https://github.com/oloyaisaac/skills-exchange/actions/runs/48780723337) on `a49c346`, `success`; first green run [48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236) on `2ae72cf`, `success`, 7m.**
 
 The debug APK is built, not inferred. Everything below the historical section is the record of how that
 was established and what each step actually proves.
@@ -9,9 +9,9 @@ was established and what each step actually proves.
 
 | Item | Value |
 | --- | --- |
-| Commit tested | `2ae72cf03382e29f7c13e14b197f3dbce145cf90` |
-| Workflow run | [48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236) (push) |
-| Second green run | [48778465479](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778465479) (pull_request, same commit) |
+| Commit tested | `a49c346` (HEAD of this branch); first pass on `2ae72cf03382e29f7c13e14b197f3dbce145cf90` |
+| Workflow run | [48780723337](https://github.com/oloyaisaac/skills-exchange/actions/runs/48780723337) (push), green |
+| Earlier green runs | [48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236) and [48778465479](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778465479) on `2ae72cf` |
 | Result | `success`, 7 minutes |
 | Artifacts | `debug-apk` (28 MB), `android-release-check` (5.7 MB), `android-test-reports`, `android-lint`, `android-coverage`, `room-schemas` |
 
@@ -56,7 +56,7 @@ only a real runner compared them.
 
 ## What this does and does not prove
 
-**Proves.** On `2ae72cf`, the project compiles with Kotlin 2.2.10 and AGP 9.3.2 against SDK 37, AAPT2
+**Proves.** On `a49c346` (and identically on `2ae72cf`), the project compiles with Kotlin 2.2.10 and AGP 9.3.2 against SDK 37, AAPT2
 links every resource in both locales, the manifest merges, D8 dexes, the debug APK packages and uploads,
 R8 shrinks a release build, 928 JVM unit tests pass, lint passes with no errors, and coverage meets its
 floor.
