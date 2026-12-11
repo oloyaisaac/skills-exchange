@@ -369,9 +369,9 @@ class AdminAccessStateDistinctionTest {
                 "capabilities" to AdminCapability.all().map { it.wire },
             )
         ) as AdminAccess.Granted
-        assertTrue(malformed is AdminAccess.Granted, "the state is granted, so the screen can explain it")
+        assertTrue("the state is granted, so the screen can explain it", malformed is AdminAccess.Granted)
         for (capability in AdminCapability.entries) {
-            assertFalse(malformed.has(capability), "a malformed claim must not hold ${capability.wire}")
+            assertFalse("a malformed claim must not hold ${capability.wire}", malformed.has(capability))
         }
     }
 
@@ -386,7 +386,7 @@ class AdminAccessStateDistinctionTest {
     @Test
     fun `Unavailable carries a reason a screen can show, and Loading carries none`() {
         val unavailable = AdminAccessParser.fromFailure("unavailable") as AdminAccess.Unavailable
-        assertTrue(unavailable.reason.isNotBlank(), "a failure the operator cannot read is a dead screen")
+        assertTrue("a failure the operator cannot read is a dead screen", unavailable.reason.isNotBlank())
         // Loading is an object, not a data class with a message: there is nothing to report yet.
         assertFalse(AdminAccess.Loading is AdminAccess.Unavailable)
     }
