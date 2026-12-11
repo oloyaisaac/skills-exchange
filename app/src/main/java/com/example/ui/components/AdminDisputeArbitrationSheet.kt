@@ -190,6 +190,7 @@ fun AdminDisputeArbitrationSheet(
                 AdminArbDetailCard(
                     dispute = selectedDispute,
                     isSubmitting = isSubmitting,
+                    canDecideDisputes = canDecideDisputes,
                     onBack = {
                         inlineError = null
                         isSubmitting = false
@@ -415,6 +416,9 @@ private fun AdminArbDetailRow(key: String, value: String) {
 private fun AdminArbDetailCard(
     dispute: Map<String, Any>,
     isSubmitting: Boolean,
+    // GAP-006: passed down from the sheet, not re-resolved here -- the capability is read once at the
+    // top and every child that offers a decision control gets the same answer.
+    canDecideDisputes: Boolean,
     onBack: () -> Unit,
     onSubmit: (
         resolution: String,
