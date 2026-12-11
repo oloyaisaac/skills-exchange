@@ -569,6 +569,7 @@ import {
 import { decideRecovery, isOverdue } from "./accountRecovery";
 import {
   type FlagConfig,
+  FLAG_REGISTRY,
   isEnabled,
   maintenanceView,
   writeRefusal,
@@ -1217,9 +1218,14 @@ export const getOperationalStatus = functions.runWith(callable()).https.onCall(a
     overdue: nowMs > window.expectedEndAt,
   }));
   const flags: Record<string, { enabled: boolean; reason: string }> = {};
-  for (const capability of ["bookings.create", "quotes.submit", "payments.momo_collection", "appointments.future_dated", "reviews.submit"]) {
-    const decision = isEnabled(capability, uid, config);
-    flags[capability] = { enabled: decision.enabled, reason: decision.reason };
+  // Derived from the REGISTRY, not hand-listed. The previous hardcoded array omitted
+  // `payments.payout` -- the same omission that left it unregistered -- so an operator watching the
+  // status screen during a payout incident would have seen no payout entry at all and concluded there
+  // was nothing to look at. Reading the registry means a flag added anywhere shows up here, and it
+  // cannot drift again.
+  for (const definition of FLAG_REGISTRY) {
+    const decision = isEnabled(definition.key, uid, config);
+    flags[definition.key] = { enabled: decision.enabled, reason: decision.reason };
   }
   return { maintenance: view, flags, windows: outageWindows };
 });

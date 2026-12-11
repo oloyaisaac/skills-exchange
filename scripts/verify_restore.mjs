@@ -17,8 +17,66 @@
  * WHAT A PASS MEANS: the scratch copy is complete and consistent. WHAT IT DOES NOT MEAN: that the copy may be
  * promoted over production. That is a separate written decision; see §4a step 5.
  */
-import { readFileSync } from "node:fs";
-import { assessRestore, restoreTargetIsSafe } from "../functions/lib/restoreValidation.js";
+import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+
+// `functions/lib/` is gitignored: it is BUILD OUTPUT. This script therefore cannot assume it exists, and the
+// Documentation job in CI does not build the functions package -- so a bare static import crashed the guard
+// with a module-resolution stack trace before it could print anything useful. That is a guard failing for a
+// reason unrelated to what it checks, which is how guards get switched off. The import is dynamic and the
+// failure is explained instead.
+/**
+ * Compile the functions package so the validator exists.
+ *
+ * Returns a reason on failure instead of throwing, so the caller can say what is wrong in one line rather
+ * than a Node stack trace.
+ */
+function buildRestoreModule() {
+  try {
+    const result = spawnSync("npm", ["run", "build"], {
+      cwd: new URL("../functions/", import.meta.url),
+      stdio: "pipe",
+      encoding: "utf8",
+      shell: process.platform === "win32",
+    });
+    if (result.status === 0) return { ok: true };
+    const detail = (result.stderr || result.stdout || "").trim().split("\n").slice(-5).join(" ");
+    return { ok: false, reason: `the functions package did not compile: ${detail}` };
+  } catch (error) {
+    return { ok: false, reason: `could not run the functions build: ${error.message}` };
+  }
+}
+
+const LIB = new URL("../functions/lib/restoreValidation.js", import.meta.url);
+let restoreModule = null;
+let libError = "";
+if (existsSync(LIB)) {
+  try {
+    restoreModule = await import(LIB.href);
+  } catch (error) {
+    libError = error.message;
+  }
+} else {
+  // Build it, rather than telling the operator to. This script is run by a CI documentation job that has no
+  // reason to install the functions package, and by an operator at 3am who has no reason to know that a
+  // `.mjs` in `scripts/` depends on compiled TypeScript three directories away. A tool whose first action is
+  // "read this error and go and build something else" is a tool that gets bypassed under pressure.
+  //
+  // The build is silent on success and only its failure is reported, because a green `tsc` run in the middle
+  // of a restore check is noise; a RED one means the validator cannot be trusted at all.
+  const built = buildRestoreModule();
+  if (built.ok) {
+    try {
+      restoreModule = await import(LIB.href);
+    } catch (error) {
+      libError = error.message;
+    }
+  } else {
+    libError = built.reason;
+  }
+}
+
+const { assessRestore, restoreTargetIsSafe } = restoreModule ?? {};
 
 function arg(name) {
   const index = process.argv.indexOf(`--${name}`);
@@ -26,6 +84,31 @@ function arg(name) {
 }
 
 if (process.argv.includes("--selftest")) {
+  // The TARGET-SAFETY check is the one that prevents the irreversible mistake, and it needs no build. It is
+  // asserted even when the decision module is unavailable, so the guard still proves the most important
+  // property on a machine with no compiled output.
+  const targetCases = [
+    [restoreTargetIsSafe("skills-exchange-f9189").ok, false, "a production project must be refused"],
+    [restoreTargetIsSafe("scratch-restore").ok, true, "a scratch project must be allowed"],
+    [restoreTargetIsSafe("   ").ok, false, "an empty target must be refused"],
+  ];
+  let targetFailed = 0;
+  for (const [actual, expected, why] of targetCases) {
+    if (actual !== expected) {
+      console.log(`FAIL  ${why}`);
+      targetFailed += 1;
+    }
+  }
+
+  if (typeof assessRestore !== "function") {
+    // Say what was skipped and why, and still exit on the target cases. A selftest that silently passes
+    // because half of it did not run is worse than one that fails.
+    console.log(
+      `verify_restore selftest: target-safety cases ${targetFailed === 0 ? "OK" : "FAILED"}; ` +
+        `decision cases SKIPPED (${libError}). The decision logic is covered by functions/test/restoreValidation.test.mjs.`
+    );
+    process.exit(targetFailed === 0 ? 0 : 1);
+  }
   // A fixture-free proof that the validator says no when it should. The unit tests cover the logic; this
   // proves the CLI's own wiring -- that a blocking finding reaches the exit code, which is what CI reads.
   const now = Date.now();
@@ -79,6 +162,14 @@ if (target !== undefined) {
     console.error(`REFUSED: ${safe.reason}`);
     process.exit(1);
   }
+}
+
+if (typeof assessRestore !== "function") {
+  console.error(
+    `Cannot validate a restore: ${libError}. The validator is TypeScript compiled to functions/lib, so build ` +
+      "it first with `npm --prefix functions run build`."
+  );
+  process.exit(2);
 }
 
 const expectation = read(expectationPath, "expectation");

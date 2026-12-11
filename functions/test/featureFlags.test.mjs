@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  ALL_FLAGS,
   FLAG_REGISTRY,
   WRITE_ALLOWED_IN_MAINTENANCE,
   bucketFor,
@@ -151,4 +152,54 @@ test("T46/T47: every exposed maintenance write is a registered flag", () => {
       `${capability} is allowed during maintenance but is neither a registered flag nor a known exempt capability`
     );
   }
+});
+
+// ------------------------------------------------------------------------------------------------
+// Item C regression: the maintenance mapping and the flag registry must agree.
+//
+// THIS IS THE TEST THAT WAS MISSING. `performEscrowRelease` was gated on `payments.payout`;
+// `maintenanceMode.ts` mapped that key to PAYMENTS; `featureFlags.ts` had never registered it. `isEnabled`
+// fails closed on an unregistered key -- correctly, because that is what stops a typo opening a path --
+// so on a deployment that had configured NOTHING, every escrow release was refused with "This feature is
+// not available right now."
+//
+// The seven emulator tests caught it. These unit tests did not: they call `writeRefusal` with keys that
+// happen to be registered, so "a key nobody registered" was a case no test asked about. It is the seam
+// between the two modules, and the seam is exactly where the bug lived.
+// ------------------------------------------------------------------------------------------------
+
+test("Item C: every maintenance-mapped flag key is a REGISTERED flag", async () => {
+  const { MAINTENANCE_CAPABILITY_FOR_FLAG } = await import("../lib/maintenanceMode.js");
+  const registered = new Set(ALL_FLAGS.map((flag) => flag.key));
+
+  for (const flagKey of Object.keys(MAINTENANCE_CAPABILITY_FOR_FLAG)) {
+    assert.ok(
+      registered.has(flagKey),
+      `${flagKey} is mapped to a maintenance capability but is not a registered flag, so ` +
+        `isEnabled refuses it as DISABLED_UNKNOWN_FLAG and the gate refuses every write on a ` +
+        `deployment that configured nothing. Register it in FLAG_REGISTRY.`
+    );
+  }
+});
+
+test("Item C: an unconfigured deployment lets money move in BOTH directions", () => {
+  // The end-to-end statement of the bug above, at the level a unit test can make it. An empty config
+  // (`{}`) is what a fresh deployment has before an operator touches anything. Both halves of payments
+  // must be open, because "no configuration" must mean "the normal behaviour", not "closed".
+  assert.equal(writeRefusal("payments.momo_collection", "uid_1", {}), null, "collections must be open by default");
+  assert.equal(writeRefusal("payments.payout", "uid_1", {}), null, "payouts must be open by default");
+  assert.equal(isEnabled("payments.payout", "uid_1", {}).enabled, true);
+});
+
+test("Item C: the payout flag can be closed WITHOUT also closing collections", () => {
+  // The reason `payments.payout` is its own flag rather than reusing the collection one: a payout-provider
+  // outage must not stop residents funding jobs, and a collection outage must not stop workers being paid
+  // for work already done. If this ever collapses into one key, this test says why that was wrong.
+  const payoutsOff = { flags: { "payments.payout": { disabled: true } } };
+  assert.notEqual(writeRefusal("payments.payout", "uid_1", payoutsOff), null, "payouts must refuse");
+  assert.equal(writeRefusal("payments.momo_collection", "uid_1", payoutsOff), null, "collections must stay open");
+
+  const collectionsOff = { flags: { "payments.momo_collection": { disabled: true } } };
+  assert.notEqual(writeRefusal("payments.momo_collection", "uid_1", collectionsOff), null, "collections must refuse");
+  assert.equal(writeRefusal("payments.payout", "uid_1", collectionsOff), null, "payouts must stay open");
 });

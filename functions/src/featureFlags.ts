@@ -80,6 +80,21 @@ export const FLAG_REGISTRY: readonly FlagDefinition[] = [
     killable: true,
   },
   {
+    // Item C found this the hard way. `performEscrowRelease` was gated on `payments.payout`, and that key
+    // was NOT registered -- so `isEnabled` took its unknown-flag branch and refused every release on a
+    // completely unconfigured deployment. Seven emulator tests caught it; the unit tests could not,
+    // because they exercise this function rather than the wiring that calls it with an unregistered key.
+    //
+    // Registered as its own flag rather than folded into `payments.momo_collection`, because the two
+    // halves fail in opposite directions. A collection outage stops money coming IN and leaves the
+    // platform safe; a payout outage stops money going OUT and leaves workers unpaid for work already
+    // done. An operator must be able to close one without closing the other.
+    key: "payments.payout",
+    description: "Whether escrow may be released to a worker. Separate from collections so a payout-provider outage does not also stop residents funding jobs.",
+    defaultEnabled: true,
+    killable: true,
+  },
+  {
     key: "appointments.future_dated",
     description: "T48: whether a resident may book for a later date rather than now.",
     defaultEnabled: false,
