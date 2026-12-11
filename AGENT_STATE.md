@@ -1,7 +1,30 @@
 ## 2026-12-11 — CI verification milestone: the emulator ran, and it found what reading could not
 
-**HEAD of record: `e1b9e193` on `arena/15535ed2-skills-exchange`. Nothing deployed, no claims touched, no
+**HEAD of record: `73666f03` on `arena/15535ed2-skills-exchange`. Nothing deployed, no claims touched, no
 migration flag set, no account provisioned or listed.**
+
+### READ FIRST: PR #221 was merged mid-milestone, and it does NOT contain the fix below
+
+The owner merged PR #221 at `2026-12-11T19:32:30Z` (merge commit `2781b046`, a SQUASH). It was merged
+while this milestone was still running, and it captured the tree as of `4fdcb70` -- the head that was green
+*before* the evaluation-error fix. The consequence is concrete:
+
+```
+origin/main:firestore.rules  ->  resource.data.escrowStatus == 'QUOTE_PENDING'   (the throwing form)
+arena/.../firestore.rules    ->  resource.data.get('escrowStatus', '') == '...'  (fixed)
+```
+
+So **`main` currently carries the rule defect this milestone found and fixed**: a job document without
+`escrowStatus` raises instead of comparing, the raise denies, and the deny is invisible to every negative
+assertion. It is the same code that produced 63 evaluation errors per suite run.
+
+Everything after `4fdcb70` is **unmerged** on this branch: the fix, its must-succeed regression test, the
+guard, the inventory tool, the migration-readiness assessment, and the documentation corrections. The final
+tree contains **no scaffolding** -- the seven `TEMPORARY`/`MUTATION TEST` commits were followed by commits
+that reverted them, and `git diff 4fdcb70 HEAD` is exactly the 17-file delta above.
+
+**A new PR is required to land the fix, and creating one was outside this milestone's authorization.** That
+is an owner action, not an agent one.
 
 The previous entry ends with SEC-010 marked **VERIFICATION_PENDING** because the 174-assertion suite had never
 executed anywhere. **It has now executed, and this milestone is the record of what that showed.** The short
