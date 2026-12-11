@@ -519,6 +519,8 @@ jobs:
       # called by NO rule -- so SEC-010's role table described enforcement that did not exist. A ratchet:
       # a fifth dead helper fails, and wiring one in fails until its pin is removed.
       - run: node scripts/check_rules_helpers_called.mjs
+      - run: node scripts/check_rules_no_bare_existing_field_reads.mjs --selftest
+      - run: node scripts/check_rules_no_bare_existing_field_reads.mjs
       - run: node scripts/check_rules_are_expressions.mjs --selftest
       - run: node scripts/check_rules_are_expressions.mjs
       - run: node scripts/check_firestore_rules_admin_gating.mjs --selftest
