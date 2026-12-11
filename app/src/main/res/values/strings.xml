@@ -1,8 +1,8 @@
 <resources>
     <string name="app_name">Skills Exchange</string>
-    <string name="app_loading">    <string name="common_close">Close</string>
+    <string name="app_loading">Loading…</string>
+    <string name="common_close">Close</string>
     <string name="common_refresh">Refresh</string>
-Loading…</string>
 
     <!--
       R12-P2-01: the copy a user cannot afford to misunderstand, externalised so it can be translated.

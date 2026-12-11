@@ -260,7 +260,6 @@ private fun AdminArbCloseButton(onDismiss: () -> Unit) {
     }
 }
 
-@Composable
 /**
  * The reason this operator is opening other people's dispute records.
  *

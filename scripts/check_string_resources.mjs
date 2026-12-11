@@ -211,6 +211,56 @@ function checkFormatParity() {
   return problems;
 }
 
+/**
+ * Structural check: one `<string>` per line, properly opened and closed.
+ *
+ * This exists because of a real failure. A scripted edit that inserts text after an opening tag
+ * produced:
+ *
+ *     <string name="app_loading">    <string name="common_close">Close</string>
+ *     <string name="common_refresh">Refresh</string>
+ *     Loading…</string>
+ *
+ * The file is well-formed XML and `xml.etree` parses it without complaint, so every structural check
+ * available passed. But the per-line reader above never saw `common_close` as its own entry, and AAPT
+ * generated no id for it -- so five UI files failed with `Unresolved reference 'common_close'` and the
+ * whole Android job died on the first task. The defect was invisible locally for exactly one reason:
+ * nothing asserted that a `<string>` line contains exactly one `<string>` opening tag.
+ *
+ * The check is deliberately about COUNTING tags per line rather than re-parsing: parsing is what
+ * normalises the mistake away.
+ */
+function structuralProblems(file) {
+  const issues = [];
+  const text = readFileSync(join(ROOT, file), "utf8");
+  text.split("\n").forEach((line, index) => {
+    const opens = (line.match(/<string\b/g) || []).length;
+    const closes = (line.match(/<\/string>/g) || []).length;
+    // Two complete entries on one line are legal and exist in this tree; what is NOT legal is an
+    // opening tag that never closes before the next one opens, because that entry swallows the rest.
+    if (opens > closes) {
+      issues.push(
+        `${file}:${index + 1} has ${opens} <string> tag(s) but only ${closes} closing tag(s) -- a tag ` +
+          "that swallows the following line generates no resource id, which fails the build at every call site"
+      );
+    }
+    if (opens === 1 && closes === 0) {
+      issues.push(
+        `${file}:${index + 1} opens <string> but does not close it on the same line -- the entry will ` +
+          "swallow whatever follows"
+      );
+    }
+  });
+  return issues;
+}
+
+const structural = FILES.flatMap(structuralProblems);
+if (structural.length) {
+  console.error("check_string_resources: FAILED");
+  for (const issue of structural) console.error(`  - ${issue}`);
+  process.exit(1);
+}
+
 const failures = check(FILES);
 failures.push(...checkFormatParity());
 if (failures.length === 0) {
