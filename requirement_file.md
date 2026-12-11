@@ -929,10 +929,23 @@ REM-001, which still needs a JDK and Android SDK to verify.
 
 ### 18.4 Wave 1b: operator access
 
-- **REM-023:** the admin UI gate is server-verified via `getAdminAccess`; the `admin` custom claim
-  is granted/revoked only by `scripts/grant-admin.js`, which preserves other claims, revokes
-  refresh tokens and writes an immutable `admin_audit` record. Requires a Firebase Admin service
-  account and `ADMIN_ACTOR` to run.
+- **REM-023 / SEC-011:** the admin UI gate is server-verified via `getAdminAccess`. There are exactly
+  **two** writers of the administrative custom claims, and neither may produce a legacy-only
+  administrator by accident:
+  1. the `assignAdminRole` callable -- the in-app path, gated on `role.assign`, with `canChangeRoles`
+     refusing self-edits and non-super_admin grants of `super_admin`;
+  2. `scripts/grant-admin.cjs` -- the out-of-band path, for an account with no administrator yet.
+  The script writes **both** `admin` and `adminRoles`, validates role names against the server's own
+  seven, refuses an all-roles grant unless `--allow-legacy-roles` is passed with a reason, requires
+  `--i-understand-super-admin` for that role, prints a diff and demands confirmation, reads the claims
+  back after writing, and records before/after role sets in an immutable `admin_audit` row only once
+  the read-back matches. It revokes refresh tokens so the claim takes effect on the next token refresh.
+  It requires a Firebase Admin service account and `ADMIN_ACTOR`; `ADMIN_REASON` is required for a
+  change. **The file was `grant-admin.js` and could not execute**: the repository root is
+  `"type": "module"` and the script used `require`, so running that `.js` path died with
+  `ReferenceError: require is not defined` before reading a single argument. Renamed to
+  `scripts/grant-admin.cjs`, which is the path to run.
+  See `docs/security/ADMIN_ROLE_PROVISIONING.md` for the procedure.
 
 ### 18.5 Wave 1c: session security
 

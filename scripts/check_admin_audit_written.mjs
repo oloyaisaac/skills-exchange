@@ -58,6 +58,11 @@ const MUST_AUDIT = [
   // OVERTURNED outcome lifts a suspension. That is a decision about somebody's livelihood, so it must leave
   // an audit attribution like every other one.
   "decideSafetyAppeal",
+  // SAFETY-014: the recovery DECISION writer. It changes who controls an account, and it was added
+  // precisely because the previous surface could only READ a recovery -- there was no decider to audit.
+  // It writes RECOVERY_DECIDE with before/after state, and when that write fails it records the attempt
+  // to the reconciliation queue and tells the operator the grant STANDS rather than pretending it failed.
+  "decideAccountRecovery",
   "reviewWorkerApplication",
   "setWorkerActivationStatus",
   "resolveDispute",
@@ -402,6 +407,15 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
     // "administrator only", and a guard that knows some of them reports a set that LOOKS complete.
     if (body && /\bcheckAdminCaller\s*\(/.test(body)) gated.add(match[1]);
     if (body && /\bhasAdminClaim\s*\(\s*context\s*\.?\s*auth/.test(body)) gated.add(match[1]);
+    // A CAPABILITY-SCOPED admin test, e.g.
+    //   `actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context))`
+    // It is the narrowest spelling of "administrator" in the file -- it admits only an administrator
+    // whose token carries the named capability -- and it entered the codebase when `getRefundStatus`,
+    // `readRefundStatus` and `getSosDispatchStatus` were narrowed from the flat claim (item I of the
+    // milestone). All three are already classified here as disclosing READ surfaces; adding the
+    // spelling keeps the guard's detection complete rather than letting the set silently shrink, which
+    // is the failure it warns about -- the callable it cannot see is the one that was just gated.
+    if (body && /\bactorCan\s*\([^)]*"[a-z.]+"/.test(body)) gated.add(match[1]);
   void start;
 }
 
@@ -654,7 +668,7 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // adding `checkAdminCaller`: dropping that one line took the total from 22 to 19 and the guard still
 // printed OK. A pinned number forces a re-read whenever the detected set changes, in either direction.
 // REM-121: 28 after `appealDispute` (raise is party-authenticated, decide gates on `dispute.decide`).
-const EXPECTED_GATED_TOTAL = 41;
+const EXPECTED_GATED_TOTAL = 42;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +

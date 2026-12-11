@@ -530,8 +530,13 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     // filed -- which is the right outcome: a report about a claimed member of staff that nobody can be shown
     // to have filed is not a record, and the alternative (log-and-continue) is the defect this file exists
     // for. Walked with `enclosingTry`: returned null.
-    24,
-    `expected 22 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+    // 25 since SAFETY-014 added `decideAccountRecovery`. It is a STANDS site, not a ROLLBACK one: the
+    // grant is committed before the audit is attempted, and the refusal itself is also ledgered. The
+    // first version used `.catch(() => undefined)` -- a swallow -- and THIS test caught it. Now the
+    // catch records the attempt via `recordAuditReconciliation` and throws `AUDIT_WRITE_FAILED` saying
+    // the grant stands. Walked with `enclosingTry`; the exemption is checked by compensation marker.
+    25,
+    `expected 25 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 

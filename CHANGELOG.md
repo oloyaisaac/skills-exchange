@@ -1,3 +1,76 @@
+## 2026-12-11 — GAP-006: the role model is now actually wired into the rules
+
+**Nothing deployed, no claims touched, no account provisioned, nothing pushed.**
+
+**The finding: SEC-010's role vocabulary enforced almost nothing.** Executing the predicates rather than
+reading them showed four helpers called by no rule -- `canReadPayments()`, `canReadAccounts()`,
+`hasMalformedRoles()`, `isPrivatePhotoPath()`. Because `canReadPayments()` was dead, **all nine money
+collections** were gated on the flat `isAdmin()`, so every one of the seven roles could read the full
+ledger, including `support_officer` and `read_only_auditor`. That is the brief's own example ("a
+verification officer must not automatically have payment administration permissions") violated in the
+money books. Measured wider: **49 administrative `allow` statements across 39 collections** ignored roles.
+
+**Now: zero.** Nine helpers were added and 49 statements rewired. Each helper's role list is derived from
+`GRANTS` in `adminRoles.ts`, not from the role names -- which mattered, because my first draft put
+`dispute_investigator` in `canReadIncidents` and `payment_administrator` in `canReconcileAudit`, and the
+parity test caught both. `isPrivatePhotoPath` was **deleted rather than wired**: the collections whose
+paths it validated are `allow write: if false`, the Admin SDK bypasses rules for them, so a path predicate
+there could never run. `hasMalformedRoles()` is wired into the `platform_config` write.
+
+**The legacy administrator loses nothing.** Every helper falls through to
+`!request.auth.token.keys().hasAny(['adminRoles'])`, true for a token with no `adminRoles` claim, so
+`{ admin: true }` still resolves to all seven roles exactly as `actorFromToken` does. The blast radius is
+confined to role-scoped tokens -- the ones the provisioning CLI writes. Asserted for all 28 wired
+collections individually rather than argued.
+
+**Evidence, executed:** 10 new collection×role matrix tests (reading role lists out of the rules file, not
+restating them) and 15 parity tests; a new 6-case-self-tested guard that fails on any flat `isAdmin()`
+administrative statement; and the Kotlin `FirestoreUsersReadPrivacyTest` **compiled with Kotlin 2.2.10 and
+its four assertions executed** against the live rules file through a new `run-rules-tests.sh`. Five defects
+were injected and all five killed by both layers.
+
+**Two bugs in my own tests, both worth recording.** The collection matrix initially *passed* when I
+reverted `payouts` to `isAdmin()`, because every assertion read the role list out of the helper instead of
+checking which helper the rule calls -- a test that reads its own expectation. A wiring assertion fixed it
+and the mutation then died. Separately, a comment of mine containing the literal text
+`match /users/{userId}` became the anchor that `check_rules_field_parity` anchored on, so it read a comment
+as a rule; fixed at the comment, not by loosening the guard.
+
+**Still not proven, and not claimed:** the Firestore emulator has still never executed any of this (its jar
+is on `storage.googleapis.com`, unreachable here; `firebase-tools` and a JDK are now both present, so the
+jar is the sole blocker), and the Gradle build has never run (no SDK; `dl.google.com`,
+`repo.maven.apache.org`, `services.gradle.org` all 000). 2214/2214 backend tests, 1929/1929 pure core at
+97.21%, 130/130 guards, 100/100 selftests, provisioning 33/33.
+
+## 2026-12-11 — GAP-006 final audit: a verification claim withdrawn, two console mismatches fixed
+
+**Nothing deployed, no claims touched, no account provisioned, nothing pushed.**
+
+**A claim in this milestone's own evidence was false and is withdrawn.** `SEC_010_RULES_VERIFICATION.md` §4
+said the SEC-010 rules had executed against the real Firestore emulator in CI. Fetching that run's commit
+(`836b5599`) and inspecting it disproves it: the commit's `firestore.rules` has **no role helpers** (75 flat
+`isAdmin()` gates) and its rules suite is **167 tests with zero role actors**, not the 174 declared here.
+The emulator job did run and did pass — on rules that predate SEC-010. The counts disagreed and I read past
+them. §4 now carries the exact commands and output, and SEC-010 is `VERIFICATION_PENDING`. Re-tested in this
+sandbox: the emulator jar host is unreachable, no JDK exists, and npm's only JDK route is unreachable too.
+
+**Two controls the server refuses, offered as if they worked.** The dispute arbitration sheet had **no
+capability gate at all** — a `support_officer` got a working decision form for `dispute.decide`. And the SOS
+desk gated **Acknowledge** on `incident.read` while `acknowledgeSos` enforces `incident.investigate`; a
+`safety_officer` holds the first and not the second, so on an emergency screen the operator believed the
+raiser had been told. Both fixed. Two guards added, wired into CI, and each demonstrated failing on the
+injected defect: one asserts every operator sheet takes a capability it actually uses, the other reads BOTH
+the Kotlin flag and the server's `requireCapability` and fails when they name different capabilities.
+
+**The refusal monitor is now driven end to end.** `check_alert_kinds` had caught the two new alert kinds
+being written and never fetched. Beyond fixing that, a test calls `getSmsMessagingOverview` as each operator
+role and asserts `REPEATED_REFUSAL` and `REFUSAL_SWEEP_FAILED` actually come back, and that an ordinary
+session is refused the overview.
+
+**Measured here:** backend 2201/2201 (285 callables), pure core 1916/1916 at 97.21%, provisioning 33/33,
+guards 129/129. **Android still unverified** — no SDK, no Gradle distribution, no cache; 28 JVM tests written
+and none run.
+
 ## 2026-11-24 — The Android build passes on a real runner, after failing three times
 
 **`success` on `2ae72cf`, [run 48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236), 7m.** Debug APK built and uploaded (28 MB); release build R8-shrunk and uploaded; 928 JVM unit tests across 72 classes pass; lint passes; coverage meets its floor.

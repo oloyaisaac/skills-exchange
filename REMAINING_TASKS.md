@@ -206,7 +206,7 @@ run, because the service account does not exist yet.
 | 1, 2 (test verification) | No JDK in this environment |
 | 18 (payment E2E) | Needs an MTN MoMo sandbox credential |
 | 19 (Google sign-in) | Needs a device or emulator |
-| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 167 tests on every PR. |
+| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 174 tests on every PR. |
 
 ### To go to production, in order
 

@@ -124,7 +124,11 @@ export type AdminCapability = (typeof ADMIN_CAPABILITIES)[number];
  *   - `super_admin` has everything. It is the only role that may assign roles, so role changes are
  *     always attributable to the most privileged account.
  */
-const GRANTS: Readonly<Record<AdminRole, readonly AdminCapability[]>> = {
+// SEC-010: exported so `functions/test/firestoreRulesRoleParity.test.mjs` can prove the Firestore rules
+// grant each collection to exactly the roles the server says may hold the corresponding capability.
+// Rules cannot import TypeScript, so the mapping is written twice; this export is what makes the
+// duplication checked rather than assumed.
+export const GRANTS: Readonly<Record<AdminRole, readonly AdminCapability[]>> = {
   super_admin: ADMIN_CAPABILITIES,
   verification_officer: [
     "user.read",
@@ -271,7 +275,11 @@ export type SensitiveRecord =
   // for, and often pastes the code or number involved. Reading that is reading an account of a fraud attempt
   // against a named person, and it can contain what the attacker knows about them. Recorded for the same
   // reason as an SOS: "who looked at this, and why" must have an answer.
-  | "support_impersonation";
+  | "support_impersonation"
+  // GAP-006 §3: an authorization refusal. Not a record that was read -- nothing was disclosed -- but the
+  // ledger is the only tamper-evident store the console has, and an attempt to use a capability an actor
+  // does not hold is exactly the event an insider-threat review goes looking for.
+  | "admin_capability";
 
 const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   kyc_document: "kyc.document.read",
@@ -293,6 +301,10 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   // Scenario 8: same capability as the other two emergency desks, and for the same reason -- a report where
   // money has ALREADY moved is the most urgent thing in the queue, not a routine support ticket.
   support_impersonation: "incident.read",
+  // A refusal is not a read, so this mapping is never consulted for an access decision -- it exists
+  // because `SensitiveRecord` is the type the ledger writes and the union must stay total. The capability
+  // that was refused lives in the entry's `purposeRef`, not here.
+  admin_capability: "audit.read",
   // NOTE: the invoice view reuses `payment_record` rather than adding a type. An invoice IS a payment
   // record, and a second type for the same fact would split the trail an auditor reads.
 
@@ -397,16 +409,84 @@ export function actorFromToken(token: unknown, fallbackUid?: string): AdminActor
   const uid = typeof source.uid === "string" && source.uid.trim() !== "" ? source.uid : fallbackUid;
   if (typeof uid !== "string" || uid.trim() === "") return null;
 
-  const declared = Array.isArray(source.adminRoles)
-    ? source.adminRoles.filter((role): role is string => typeof role === "string")
-    : [];
-  // No roles on the token is the pre-migration state, not an empty grant. See the note above.
-  const roles = declared.length > 0 ? declared : LEGACY_ADMIN_ROLES;
+  // SEC-012: ABSENT is not MALFORMED, and the difference decides who gets all seven roles.
+  //
+  // The previous line was `Array.isArray(...) ? filter(...) : []`, followed by
+  // `declared.length > 0 ? declared : LEGACY_ADMIN_ROLES`. Every malformed shape therefore landed in the
+  // legacy branch and resolved to ALL SEVEN ROLES: a claim of `"support_officer"` (a string, not an
+  // array), `5`, `{}`, `[1,2,3]`, or a typo'd `null`. Verified by executing the real function, not by
+  // reading it. A token minted by a buggy provisioner, a hand edit, or a partial write became a
+  // superuser rather than a refused request.
+  //
+  // The rule now:
+  //   - the claim is absent            -> LEGACY_ADMIN_ROLES (the documented pre-migration state)
+  //   - the claim is an empty array    -> LEGACY_ADMIN_ROLES (same state, spelled explicitly)
+  //   - the claim is a non-empty array -> those roles, strictly validated; any defect refuses
+  //   - anything else                  -> refuse (the actor is malformed, not legacy)
+  const declared = readAdminRolesClaim(source.adminRoles);
+  if (declared.kind === "malformed") return null;
+  const roles = declared.kind === "absent" ? LEGACY_ADMIN_ROLES : declared.roles;
   return {
     uid,
     roles,
     revoked: source.adminRevoked === true,
   };
+}
+
+/**
+ * SEC-012: the strict parser for the `adminRoles` claim.
+ *
+ * Separated from [actorFromToken] so the malformed-versus-absent distinction is testable on its own,
+ * without constructing a whole token, and so the failure taxonomy is stated in one place.
+ *
+ * `absent` covers both the missing claim and an empty array: an account that predates provisioning and an
+ * account whose revocation wrote `[]` are both "no roles declared", and the legacy fallback is the
+ * documented behaviour for that state until the migration completes. That is the ONLY leniency.
+ *
+ * Everything else must be a non-empty array of known role names, with no duplicates. Each rejected shape
+ * is rejected for a specific reason:
+ *
+ *   - a string or number       -> not an array; the provisioner wrote the wrong type
+ *   - `null`                   -> present but null; a partial write, not an absent claim
+ *   - an array with a non-string-> a number or object cannot be a role
+ *   - an unknown role name     -> `capabilitiesFor` would silently grant nothing, which reads to the
+ *                                 operator as "my role was ignored"; refusing says the claim is wrong
+ *   - a duplicate role         -> harmless for grants but indicates a broken writer; refusing makes the
+ *                                 defect visible instead of silently unioning
+ *   - an empty array           -> absorbed by `absent`, above
+ *
+ * Unknown roles are refused HERE rather than ignored, which is a deliberate change from
+ * `capabilitiesFor`'s tolerance. That function must stay tolerant (a hand-edited admin document must not
+ * grant everything), but a token is machine-written: an unknown role in a token means the writer and the
+ * code disagree, and continuing would hide it.
+ */
+export type AdminRolesClaim =
+  | { kind: "absent" }
+  | { kind: "roles"; roles: readonly AdminRole[] }
+  | { kind: "malformed"; reason: string };
+
+export function readAdminRolesClaim(raw: unknown): AdminRolesClaim {
+  if (raw === undefined) return { kind: "absent" };
+  if (!Array.isArray(raw)) {
+    return { kind: "malformed", reason: `adminRoles must be an array, got ${raw === null ? "null" : typeof raw}` };
+  }
+  if (raw.length === 0) return { kind: "absent" };
+  const roles: AdminRole[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (typeof entry !== "string") {
+      return { kind: "malformed", reason: `adminRoles contains a ${typeof entry}, not a string` };
+    }
+    if (!isKnownRole(entry)) {
+      return { kind: "malformed", reason: `adminRoles contains an unknown role "${entry.slice(0, 40)}"` };
+    }
+    if (seen.has(entry)) {
+      return { kind: "malformed", reason: `adminRoles lists "${entry}" more than once` };
+    }
+    seen.add(entry);
+    roles.push(entry);
+  }
+  return { kind: "roles", roles };
 }
 
 /**

@@ -117,6 +117,9 @@
     <string name="drawer_sos_badge_none">—</string>
     <string name="drawer_sos_badge_count">%1$d</string>    <string name="sos_desk_locked_body">Ufikiaji wa mwendeshaji umefungwa. Matukio huja tu kutoka foleni inayodhibitiwa na msimamizi, na kuthibitisha kunabaki kimezimwa hadi seva ithibitishe akaunti hii.</string>
     <string name="sos_desk_trust_body">Foleni inayodhibitiwa na seva. Kuthibitisha humwambia aliyeibua kuwa mtu ameona kengele; kutatua hufunga tukio. Zote hupitia vipengele vinavyodhibitiwa na msimamizi.</string>
+    <string name="sos_desk_no_incident_read">Jukumu lako haliendi pamoja na uwezo wa \"incident.read\", kwa hivyo hakuna matukio yanayoonyeshwa. Omba msimamizi akupe uwezo huu ikiwa unahitaji dawati hili.</string>
+    <string name="sos_desk_checking_access">Inakagua ufikiaji wako…</string>
+    <string name="sos_desk_no_investigate">Unaweza kuona foleni hii lakini hauwezi kuitendea. Kuthibitisha na kutatua kunahitaji uwezo wa \"incident.investigate\".</string>
     <string name="sos_desk_unlock">Fungua dawati la mwendeshaji kwenye kifaa hiki</string>
     <string name="sos_desk_none_active">Hakuna tukio linaloendelea</string>
     <string name="sos_desk_active_count">Tukio %1$d linaloendelea</string>
@@ -1110,6 +1113,8 @@
     <string name="admindispute_purpose_label">Sababu</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_back_to_queue">Back to queue</string>
+    <string name="admindispute_no_dispute_read">Jukumu lako linahitaji dispute.read kufungua foleni.</string>
+    <string name="admindispute_no_dispute_decide">Jukumu lako linaweza kusoma lakini si kuamua: kunahitaji dispute.decide.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_decision_recorded">Decision recorded.</string>
@@ -1495,4 +1500,6 @@
     <string name="impersonation_desk_fraud_badge">PESA IMEPOTEA</string>
     <string name="impersonation_desk_waiting">Inasubiri dakika %1$d</string>
     <string name="impersonation_open_action">Mtu alidai kuwa msaada</string>
+    <string name="drawer_sub_needs_incident_read">Jukumu lako haliendi pamoja na uwezo wa kusoma matukio, kwa hivyo dawati hili halionyeshi chochote.</string>
+    <string name="drawer_sub_needs_verification_review">Jukumu lako linaweza kufungua foleni hii lakini haliwezi kukagua maombi.</string>
 </resources>

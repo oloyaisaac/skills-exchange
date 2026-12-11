@@ -60,8 +60,12 @@ check(
   "certificates must not be blanket-writable: an approved certificate could be replaced after review"
 );
 check(
-  /allow update: if isAdmin\(\)/.test(certBody),
-  "certificates must deny update except to an admin"
+  /allow update: if canReadIdentityDocuments\(\)/.test(certBody),
+  "certificates must deny update except to an identity role"
+);
+check(
+  !/allow update: if isAdmin\(\)/.test(certBody),
+  "certificates must not be replaceable by any admin claim -- an auditor could swap approved evidence"
 );
 
 // 1. Split the file into match blocks by their header lines.
@@ -101,15 +105,46 @@ for (const { header, body } of blocks) {
   }
 }
 
-// 3. Identity material is owner-or-admin only, and never world-readable.
+// 3. Identity material is owner-or-IDENTITY-ROLE, and never world-readable.
+//
+// SEC-010 (Storage half). The expectation used to be `isOwner(userId) || isAdmin()`, and that was the
+// defect: `isAdmin()` is the flat admin claim, so a `read_only_auditor` -- "can read audit evidence and
+// do nothing else" -- could fetch any worker's national ID photograph. NARROWING this check is the point
+// of the change, so the assertion is inverted as well: the blanket form must NOT be present, or a future
+// edit could quietly restore it and still pass.
 for (const prefix of ["kyc", "guarantors", "certificates", "verification"]) {
   const block = blocks.find((entry) => entry.header.includes(`/users/{userId}/${prefix}/`));
   check(Boolean(block), `missing private prefix rule: ${prefix}`);
   if (block) {
-    check(/allow read: if isOwner\(userId\) \|\| isAdmin\(\)/.test(block.body), `${prefix} read must be owner-or-admin`);
+    check(
+      /allow read: if isOwner\(userId\) \|\| canReadIdentityDocuments\(\)/.test(block.body),
+      `${prefix} read must be owner-or-identity-role`
+    );
+    check(
+      !/isOwner\(userId\) \|\| isAdmin\(\)/.test(block.body),
+      `${prefix} must not fall back to the flat admin claim`
+    );
     check(!block.body.includes("allow read: if true"), `${prefix} must not be public`);
     check(!/allow write: if isAuthenticated\(\)/.test(block.body), `${prefix} write must not be any session`);
   }
+}
+
+// 3a. The role helpers themselves must exist and must mirror `firestore.rules`.
+{
+  check(
+    /function hasAnyRole\(roles\)/.test(source),
+    "storage.rules must define hasAnyRole, mirroring firestore.rules"
+  );
+  check(
+    /function canReadIdentityDocuments\(\)/.test(source),
+    "storage.rules must define canReadIdentityDocuments"
+  );
+  // The identity roles must be exactly super_admin + verification_officer, matching firestore.rules'
+  // canReadKyc(). A role added to one and not the other is how the two rule sets drift apart.
+  const helper = source.slice(source.indexOf("function canReadIdentityDocuments()"));
+  const body = helper.slice(0, helper.indexOf("}"));
+  check(/'super_admin'/.test(body) && /'verification_officer'/.test(body), "identity roles must be the two kyc readers");
+  check(!/'payment_administrator'/.test(body) && !/'read_only_auditor'/.test(body), "an auditor or payment admin must not read identity documents");
 }
 
 // 3b. AUDIT-R36: `private_docs/` is the other owner-writable private prefix, and it was the only one
@@ -124,12 +159,12 @@ for (const header of ["match /private_docs/{userId}/{allPaths=**}"]) {
   check(Boolean(block), `missing private prefix rule: ${header}`);
   if (block) {
     check(
-      /allow read: if isOwner\(userId\) \|\| isAdmin\(\)/.test(block.body),
-      "private_docs read must be owner-or-admin"
+      /allow read: if isOwner\(userId\) \|\| canReadIdentityDocuments\(\)/.test(block.body),
+      "private_docs read must be owner-or-identity-role"
     );
     check(
-      /allow write: if isOwner\(userId\) \|\| isAdmin\(\)/.test(block.body),
-      "private_docs write must be owner-or-admin"
+      /allow write: if isOwner\(userId\) \|\| canReadIdentityDocuments\(\)/.test(block.body),
+      "private_docs write must be owner-or-identity-role"
     );
     check(!block.body.includes("allow read: if true"), "private_docs must not be public");
     check(!/allow write: if isAuthenticated\(\)/.test(block.body), "private_docs write must not be any session");
@@ -182,9 +217,44 @@ for (const header of ["match /avatars/{userId}/{allPaths=**}", "match /users/{us
 // 6. No block may grant an authenticated stranger blanket write.
 check(!/allow write: if isAuthenticated\(\);/.test(source), "no block may allow any session to write");
 
+// 10. SEC-010 (Storage half): the identity-role list must MATCH `firestore.rules`.
+//
+// This is the drift guard. SEC-010 narrowed `firestore.rules` to seven roles and left this file gating
+// identity documents on the flat admin claim, so a `read_only_auditor` could read any worker's national ID
+// photograph while the corresponding DOCUMENT was correctly denied. Two rule sets answering "who may read
+// identity documents" differently is a defect whichever way the difference runs, and nothing compared
+// them. Now something does.
+{
+  const firestoreRules = readFileSync(join(here, "..", "firestore.rules"), "utf8");
+  const kycHelper = firestoreRules.slice(firestoreRules.indexOf("function canReadKyc()"));
+  const kycBody = kycHelper.slice(0, kycHelper.indexOf("}"));
+
+  const storageHelper = source.slice(source.indexOf("function canReadIdentityDocuments()"));
+  const storageBody = storageHelper.slice(0, storageHelper.indexOf("}"));
+
+  // Only the ROLE names inside the `[...]` literal. Scanning the whole helper body would also match the
+  // role names in its surrounding comment, which made the first version of this check pass while a role
+  // had been added to the storage list alone.
+  const rolesIn = (text) => {
+    const start = text.indexOf("[");
+    const end = text.indexOf("]", start);
+    if (start === -1 || end === -1) return new Set();
+    return new Set((text.slice(start, end).match(/'[a-z_]+'/g) ?? []).map((r) => r.replace(/'/g, "")));
+  };
+  const firestoreRoles = rolesIn(kycBody);
+  const storageRoles = rolesIn(storageBody);
+
+  check(firestoreRoles.size > 0, "firestore.rules canReadKyc() must name roles");
+  check(
+    [...firestoreRoles].sort().join(",") === [...storageRoles].sort().join(","),
+    `identity readers drifted: firestore ${[...firestoreRoles].sort().join("+")} vs storage ${[...storageRoles].sort().join("+")}`
+  );
+}
+
 if (failures.length > 0) {
   console.error("Storage rules check failed:");
   for (const failure of failures) console.error(` - ${failure}`);
   process.exit(1);
 }
+
 console.log(`Storage rules structural check passed: ${blocks.length} blocks, ${headerLines.length} headers.`);

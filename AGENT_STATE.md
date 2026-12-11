@@ -1,3 +1,104 @@
+## 2026-12-11 — GAP-006 final audit: a false CI claim withdrawn, two live console mismatches fixed
+
+**Nothing pushed, nothing deployed, no claims touched, no migration flag set, no account provisioned.** HEAD of
+record is this working tree; the commits that carried the earlier parts of this milestone were lost with the
+sandbox and are re-established below.
+
+**The finding that mattered most was about my own reporting.** An earlier revision of
+`docs/security/SEC_010_RULES_VERIFICATION.md` §4 said the SEC-010 rules had executed against the real Firestore
+emulator in CI (`48781868122`, 58s, 174 assertions). That was false. Fetching the exact commit the run tested
+settles it:
+
+```
+$ git fetch --depth=1 origin 836b5599 (the run's headSha)
+$ git show 836b5599:firestore.rules | grep -c "hasRole|hasAnyRole|canReadKyc"   -> 0
+$ git show 836b5599:rules-test/firestore.rules.test.mjs | grep -cE "^test\(" -> 167
+$ ... | grep -c "support_officer|read_only_auditor|adminRoles"                  -> 0
+```
+
+So the green job tested the **pre-SEC-010 rules**: 75 flat `isAdmin()` gates and a 167-test suite with no role
+actors. The counts did not match (167 vs 174) and that was the tell I read past. `SEC-010` is
+**VERIFICATION_PENDING**, and the 174-assertion suite has never executed anywhere. §4 now carries the
+comparison, the re-verified environment block, and the one command that closes it. Emulator feasibility was
+re-tested in this sandbox rather than inherited: `storage.googleapis.com` is unreachable (the emulator jar),
+no JDK is installed, and npm's only JDK route (`node-jre`) fetches from `download.oracle.com`, also
+unreachable; `firebase-tools` ships no jar.
+
+**Two live defects found by auditing the console against the server, both of the same shape -- a control the
+server refuses, offered as if it worked.**
+
+1. `AdminDisputeArbitrationSheet` had **no capability gate at all**. Any administrator reaching the drawer
+   got a working decision form for `resolveDispute`, which requires `dispute.decide`. A `support_officer`
+   holds `dispute.read` and not `dispute.decide`, so the console invited them to fill in a resolution the
+   server refuses.
+2. `MainScreen` passed `canReadSafetyIncidents` (`incident.read`) for the SOS **acknowledge** flag, while
+   `acknowledgeSos` enforces `incident.investigate`. A `safety_officer` holds the former and not the latter.
+   On an emergency desk that is worse than a dead button: the operator believes the raiser has been told and
+   nobody is coming. The two names differ by one word, which is why reading the sheet was not enough.
+
+Both fixed; the dispute sheet now takes `dispute.read`/`dispute.decide` with an explanation instead of an
+empty queue or a dead button, and acknowledge is gated on the capability the server actually requires. Two
+new guards, both wired into CI and both demonstrated failing on the injected defect: `check_admin_sheets_capability_gated.mjs`
+(every operator sheet takes a capability it uses) and `check_admin_capability_parity.mjs` (the console's flag
+and the server's `requireCapability` must name the same capability, read from both files).
+
+**The refusal monitor was verified end to end, not just as logic.** `check_alert_kinds` had earlier caught
+that `REPEATED_REFUSAL` and `REFUSAL_SWEEP_FAILED` were written and never fetched -- the monitor worked, the
+document was written, no screen showed it. That is now fixed AND driven: a test calls
+`getSmsMessagingOverview` as a `read_only_auditor`, a `support_officer` and a `super_admin` and asserts both
+new kinds come back to each, and that an ordinary session is refused. `sms_admin_alerts` stays
+`allow read, write: if false`, so the page is server-mediated.
+
+**State in this sandbox, measured not inherited:** backend **2214/2214** (285 callables), pure core
+**1929/1929** at 97.21% lines, provisioning **33/33**, guards **130 of 130** green plus **100/100** guard
+selftests (a JDK supplied by `jdk4py` lets `check_lint_report` run here). **GAP-006 rules wiring is DONE**:
+zero administrative `allow` statements remain on the flat `isAdmin()`, down from 49 across 39 collections. **Android remains UNVERIFIED**:
+no SDK, no Gradle distribution (`services.gradle.org` unreachable), no dist cache, and pushing is outside this
+milestone's authority, so CI has not seen these Kotlin files either. 28 JVM tests are written and none has
+run. `docs/qa/TEST_STRATEGY.md` records that as VERIFICATION_PENDING rather than letting a row of green
+backend numbers imply otherwise.
+
+**PRD:** 342 stories, surgically edited -- `SEC-012` DONE with evidence, `SEC-010` and `SEC-011` VERIFICATION_PENDING
+with their exact remaining requirements, `GAP-006` IN_PROGRESS because it is. An earlier edit that replaced
+`prd.json` with a 185-story generation was reverted and the 342-story file recovered from commit `439c581d`;
+that recovery is why the file is now described as recovered rather than regenerated.
+
+## 2026-12-11 — GAP-006 T-01: the inventory found the provisioning path cannot assign roles
+
+**T-01 only. No source change, no provisioning, no claims touched, no flag set, `LEGACY_ADMIN_ROLES` untouched, nothing pushed.**
+
+**The inventory could not be populated, and that is the finding.** Production (`skills-exchange-f9189`) and staging (`skills-exchange-staging-6b2d`) are named in `.firebaserc` and both are unreachable: no service account, no `gcloud`, no `firebase` CLI, no `GOOGLE_APPLICATION_CREDENTIALS`. `.env.example` declares only `MAPS_API_KEY`. **The honest answer is "cannot inventory", not "no administrators exist"**, and `docs/security/ADMIN_ROLE_PROVISIONING.md` records the four categories separately rather than collapsing them: production admins **unknown**; emulator fixtures **known but fabricated** (all seven roles appear somewhere in tests, five at emulator level); documented real accounts **none**; un-inventoriable **all of production and staging**.
+
+**The discovery that matters.** `scripts/grant-admin.js` is a **second** `setCustomUserClaims` writer, and the previous spec said there was only one. Its own header calls it *"the only supported way to provision or revoke the `admin` custom claim"*, and `requirement_file.md:933` (REM-023) agrees. **It writes `admin` and never `adminRoles`.** So the documented provisioning path produces exactly the token shape that `actorFromToken` resolves to all seven roles: following the requirement would restrict nobody. That is now **SEC-011**, blocking for T-04.
+
+**A second defect, found by executing rather than reading.** `actorFromToken` **fails open on a malformed claim**. Reproduced against its real logic: `adminRoles: "support_officer"` → 7 roles; `adminRoles: 5` → 7; `adminRoles: {}` → 7; `adminRoles: [1,2,3]` → 7; only a correct string array gives least privilege. An empty array → 7 is *intended* (pre-migration); the rest are present-but-invalid and should be refused. Now **SEC-012**. Note this survives GAP-006: provisioning the fleet does not fix a parser that grants everything on a typo.
+
+**Five stories minted, none of them silently closed.** SEC-010 (rules still gate on the boolean), SEC-011 (provisioning path), SEC-012 (fail-open parsing), SAFETY-013 (`appeal.decide` unenforced), SAFETY-014 (`recovery.decide` unenforced). PRD is 337 → 342; the only statuses that moved are NOT_STARTED, 62 → 67. Coverage rows for `SEC` (9→12) and `SAFETY` (12→14) were updated because the guard caught the drift, not after the fact.
+
+**The completion-flag design is now six gates, not one hash.** A roster digest proves which document was hashed and nothing about provisioning. Setting the flag now requires: an approved roster read from Firestore and canonically hashed; the actual claims read back from Auth at completion; no unlisted admin and no account still resolving to legacy; refresh-token invalidation recorded; a **second operator** signing the verification (a self-attested migration is the weakness the recovery flow already forbids); and a rehearsed break-glass path. The document states what the flag does and does **not** assert — including that F7, rules-level access, remains open.
+
+**Deliverables.** `docs/security/ADMIN_ROLE_PROVISIONING.md` (roster template, empty by design, six mandatory fields, four preconditions); `tools/admin_inventory.mjs` (read-only, UID-and-claims only, exports a testable classifier, exits 2 rather than implying an empty fleet when credentials are absent); the refined §2.6; and five PRD stories. Guards: **120 pass, 7 environmental** (five need root `yaml`, one needs `functions/lib`, one needs a lint report) — the same seven as before T-01.
+
+## 2026-12-11 — GAP-006 security design review: the role system is built, tested, and inert
+
+**No source change. No story status change. Design only:** `docs/security/GAP_006_AUTHORIZATION_SPEC.md`.
+
+`GAP-006` stays `NOT_STARTED`, and the design review is the reason to be more confident about why. The seven-story sketch from the previous turn had three assumptions that reading the source disproved, and one recommendation that would have been a mistake.
+
+**What is actually true.** `adminRoles.ts` defines 7 roles and 27 capabilities, and `requireCapability` gates 38 callables across 17 capabilities — the guard that pins this passes and is not wrong. But `actorFromToken` resolves a token **without** `adminRoles` to `LEGACY_ADMIN_ROLES`, which is all seven roles. No administrator is provisioned in any real project, so **every one of those 38 capability checks currently answers "yes" to anyone holding the boolean.** The bridge is deliberate and tested; what is missing is anything that finishes the migration or can detect that it is unfinished.
+
+**Findings that changed the plan.**
+
+- **`adminRevoked` is dead code.** It is read at `adminRoles.ts:408` and covered by two unit tests, but *no code path anywhere writes it*, and none could clear it. The comment claiming "an operator can revoke administrative access without needing a deploy" describes a mechanism that does not exist. The previous sketch proposed adopting it for the migration; it must not be used.
+- **`decideSafetyAppeal` does not enforce `appeal.decide`.** It checks `incident.investigate`. A `safety_officer` holds `incident.investigate` and *not* `appeal.decide`, so today safety officers can decide appeals that the matrix says only `dispute_investigator` may decide.
+- **`recovery.decide` is unenforced, so the dual-approval rule is decorative.** `reviewAccountRecovery` gates on `recovery.review` and only recommends. The matrix intends `safety_officer` to decide and `support_officer` only to open — two different people — but only one capability is ever consulted.
+- **The rules-level gap is the one that stops GAP-006 being closed by callable wiring.** `firestore.rules` gates `platform_config`, `admin_audit` and `sensitive_access_ledger` on `isAdmin()`, which reads the boolean, not capabilities. A narrowly provisioned role still has whatever rules-level access the boolean grants. Saying GAP-006 is closed without addressing this would be the same overclaim this programme exists to prevent.
+- **`platform_config` is client-writable by any admin** (`firestore.rules:729`), so a completion flag stored there could be set by an admin from a client. The flag needs its own collection with `allow write: if false`.
+
+**A correction I made to my own work.** The first draft of the spec said `retention.manage` was "granted to no role". Checking the matrix rather than trusting the summary: `super_admin` is declared as `ADMIN_CAPABILITIES`, the whole set, so nothing is ungranted. Six are super-admin-only and five carry a documented reason; `retention.manage` is the one without, which is a much narrower finding than the one I first wrote. The claim is corrected in the document and the correction is kept visible rather than quietly overwritten.
+
+**Deliverable.** Twelve small stories (T-01…T-12), each with exact files, backend/emulator/Android/security test layers, acceptance and rollback; a migration design whose completion flag stores a roster digest and refuses on any count mismatch; refusal auditing that reuses the existing hash-chained ledger and keeps the denial thrown when the audit write fails; and tri-state handling on Android so "offline" is no longer indistinguishable from "not an operator". Nine items require explicit approval before any source change, including the roster itself, which is an owner decision.
+
 ## 2026-11-24 — The Android build passes on a real runner, and it earned it
 
 **Result: [run 48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236), `success`, 7m, on `2ae72cf`.** A debug APK is built and uploaded (28 MB), a release build is R8-shrunk and uploaded, 928 JVM unit tests across 72 classes pass, lint passes, coverage meets its floor. Full step table and what it does and does not prove: `docs/verification/ANDROID_BUILD_BLOCKED.md`.

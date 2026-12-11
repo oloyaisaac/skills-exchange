@@ -43,3 +43,27 @@ export function isTokenRevoked(
 /** The message a refused caller sees. Deliberately actionable rather than a bare permission error. */
 export const REVOKED_MESSAGE =
   "This session was signed out. Sign in again to continue.";
+
+/**
+ * GAP-006: the strict variant, for an ADMINISTRATIVE path.
+ *
+ * `isTokenRevoked` fails open on a token it cannot date, and that is right for a worker withdrawing
+ * their own earnings -- an unparseable record must not lock someone out of their own money. It is wrong
+ * for a capability check, for a reason the identity provider guarantees: every real Firebase ID token
+ * carries `auth_time`. A token WITHOUT one did not come from the provider's normal sign-in path, so the
+ * honest answer to "is this token older than a revocation" is not "we cannot tell, allow it" but "we
+ * cannot date this token, and an undatable token must not authorise an administrative act".
+ *
+ * Kept as a separate function rather than a flag on `isTokenRevoked` so the money path's tested
+ * fail-open behaviour is untouched -- changing that would be a regression outside this milestone.
+ */
+export function isTokenRevokedStrict(
+  revokedAt: unknown,
+  authTimeSeconds: unknown
+): boolean {
+  if (typeof authTimeSeconds !== "number" || !Number.isFinite(authTimeSeconds) || authTimeSeconds <= 0) {
+    // Cannot date the token -> treat as stale for an admin path. See the doc comment.
+    return true;
+  }
+  return isTokenRevoked(revokedAt, authTimeSeconds);
+}

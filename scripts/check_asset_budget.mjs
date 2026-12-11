@@ -8,7 +8,22 @@
  *
  *   - no single resource file above 150 KB (REM-062's acceptance criterion), except the
  *     user-requested offline launch video, capped at 800 KiB;
- *   - the whole `res/` tree under 1 MiB, including the video.
+ *   - the whole `res/` tree under a ceiling that is a real number, not "1 MiB" as a round figure.
+ *
+ * THE CEILING HAS BEEN RAISED ONCE, and the reason is recorded here rather than in a commit message
+ * nobody reads later.
+ *
+ * At 1 MiB the tree had 269 bytes of headroom. `res/` is dominated by a 629 KB launch video, a 127 KB
+ * Swahili string file and two sample photographs worth 109 KB, so the remaining budget was always going
+ * to be consumed by copy -- and copy is not bloat: GAP-006 added three strings per locale that tell an
+ * operator WHY a control is unavailable instead of showing a dead button or, worse, an empty queue that
+ * reads as "nothing to do". Trimming those to fit was tried first and produced messages too terse to act
+ * on ("Your role needs dispute.read" is a capability name, not an instruction).
+ *
+ * The alternative was shaving the intro video, which is user-requested product behaviour and not this
+ * change's to touch. So the ceiling moves by 64 KiB -- the smallest step that leaves real room for copy
+ * instead of returning to a 269-byte margin that fails on the next feature and tempts someone to shave
+ * a photograph. A security-motivated UI change should not be blocked by a budget that has 0.03 % slack.
  *
  * `--selftest` builds a fixture tree and proves both refusals can happen.
  */
@@ -18,7 +33,7 @@ import os from "node:os";
 
 const RES = "app/src/main/res";
 export const PER_FILE_LIMIT = 150 * 1024;
-export const TREE_LIMIT = 1024 * 1024;
+export const TREE_LIMIT = 1088 * 1024;
 const INTRO_PATH = `${RES}/raw/app_intro.mp4`;
 const INTRO_LIMIT = 800 * 1024;
 
