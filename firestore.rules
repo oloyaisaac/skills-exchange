@@ -351,7 +351,7 @@ service cloud.firestore {
       // `.get(field, '')` makes absence a VALUE, so the term answers false instead of throwing. This
       // changes no decision: no absent field ever equalled a value before, it only threw. Every
       // comparison below is between the same strings as before for documents that have the fields.
-      return request.resource.data.escrowStatus == resource.data.escrowStatus ||
+      return request.resource.data.escrowStatus == resource.data.get('escrowStatus', '') ||
         ((request.auth.uid == resource.data.get('assignedProviderUid', '') ||
           request.auth.uid == resource.data.get('assignedProviderId', '')) &&
          request.resource.data.escrowStatus in ['WORK_IN_PROGRESS', 'PROOF_SUBMITTED']) ||
@@ -371,7 +371,7 @@ service cloud.firestore {
           .hasAny(['grandTotal', 'platformFee', 'laborTotal', 'materialsSubtotal', 'budget']) ||
         (request.auth.uid == resource.data.get('postedByUid', '') &&
          resource.data.get('status', '') in ['REQUESTED', 'QUOTED'] &&
-         resource.data.escrowStatus == 'QUOTE_PENDING');
+         resource.data.get('escrowStatus', '') == 'QUOTE_PENDING');
     }
 
     // SEC-005: the approval gate reads every field an approval can actually land in.
