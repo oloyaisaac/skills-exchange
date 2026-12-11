@@ -1,0 +1,293 @@
+[33m[1m⚠  emulators:[22m[39m You are not currently authenticated so some features may not work correctly. Please run [1mfirebase login[22m to authenticate the CLI.
+[36m[1mi  emulators:[22m[39m Starting emulators: firestore
+[36m[1mi  emulators:[22m[39m Detected demo project ID "demo-skills-exchange", emulated services will use a demo configuration and attempts to access non-emulated services for this project will fail.
+[33m[1m⚠ [22m[39m It appears you are running in a CI environment. You can avoid downloading the Firestore Emulator repeatedly by caching the /home/runner/.cache/firebase/emulators directory.
+[36m[1mi  firestore:[22m[39m downloading cloud-firestore-emulator-v1.19.8.jar...
+
+[36m[1mi  firestore:[22m[39m Firestore Emulator logging to [1mfirestore-debug.log[22m
+[32m[1m✔  firestore:[22m[39m Firestore Emulator UI websocket is running on 9150.
+[36m[1mi [22m[39m Running script: [1mnpm run test:sos[22m
+
+> test:sos
+> npm run test:fresh && node --test test/sosDispatchTrigger.emulator.mjs
+
+
+> test:fresh
+> node ../scripts/check_build_freshness.mjs
+
+check_build_freshness: OK (every src/*.ts has a lib/*.js at least as new)
+TAP version 13
+# Subtest: a delivered alert records SENT with the real recipient and delivery counts
+not ok 1 - a delivered alert records SENT with the real recipient and delivery counts
+  ---
+  duration_ms: 8934.677064
+  type: 'test'
+  location: '/home/runner/work/skills-exchange/skills-exchange/functions/test/sosDispatchTrigger.emulator.mjs:148:1'
+  failureType: 'hookFailed'
+  error: |-
+    3 INVALID_ARGUMENT: Error compiling rules:
+    L99:7 Unexpected 'if'.
+    L103:7 Unexpected 'return'.
+    L471:5 Unexpected 'match'.
+    L500:7 Unexpected 'allow'.
+    L1137:7 Unexpected 'allow'.
+    L1180:7 Unexpected 'allow'.
+    L1213:5 Unexpected 'match'.
+  code: 3
+  stack: |-
+    callErrorFromStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/call.js:32:19)
+    Object.onReceiveStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client.js:359:73)
+    Object.onReceiveStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client-interceptors.js:327:181)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/resolving-call.js:155:78
+    process.processTicksAndRejections (node:internal/process/task_queues:84:11)
+    ServiceClientImpl.makeServerStreamRequest (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client.js:342:32)
+    ServiceClientImpl.<anonymous> (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/make-client.js:105:19)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/v1/firestore_client.js:242:33
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/streamingCalls/streamingApiCaller.js:38:28
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/normalCalls/timeout.js:44:16
+    Object.request (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/streamingCalls/streaming.js:234:40)
+    Timeout.makeRequest [as _onTimeout] (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/retry-request/index.js:159:28)
+    listOnTimeout (node:internal/timers:585:17)
+    process.processTimers (node:internal/timers:521:7)
+    QueryUtil._getResponse (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query-util.js:44:23)
+    CollectionReference._getResponse (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:784:32)
+    CollectionReference._get (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:777:35)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:745:43
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/telemetry/enabled-trace-util.js:110:30
+    NoopContextManager.with (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/context/NoopContextManager.cjs:8:13)
+    ContextAPI.with (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/api/context.cjs:46:40)
+    NoopTracer.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/trace/NoopTracer.cjs:35:25)
+    ProxyTracer.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/trace/ProxyTracer.cjs:20:18)
+    EnabledTraceUtil.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/telemetry/enabled-trace-util.js:102:28)
+  ...
+# Subtest: a failing provider records FAILED and never claims delivery
+not ok 2 - a failing provider records FAILED and never claims delivery
+  ---
+  duration_ms: 6627.975828
+  type: 'test'
+  location: '/home/runner/work/skills-exchange/skills-exchange/functions/test/sosDispatchTrigger.emulator.mjs:159:1'
+  failureType: 'hookFailed'
+  error: |-
+    3 INVALID_ARGUMENT: Error compiling rules:
+    L99:7 Unexpected 'if'.
+    L103:7 Unexpected 'return'.
+    L471:5 Unexpected 'match'.
+    L500:7 Unexpected 'allow'.
+    L1137:7 Unexpected 'allow'.
+    L1180:7 Unexpected 'allow'.
+    L1213:5 Unexpected 'match'.
+  code: 3
+  stack: |-
+    callErrorFromStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/call.js:32:19)
+    Object.onReceiveStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client.js:359:73)
+    Object.onReceiveStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client-interceptors.js:327:181)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/resolving-call.js:155:78
+    process.processTicksAndRejections (node:internal/process/task_queues:84:11)
+    ServiceClientImpl.makeServerStreamRequest (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client.js:342:32)
+    ServiceClientImpl.<anonymous> (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/make-client.js:105:19)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/v1/firestore_client.js:242:33
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/streamingCalls/streamingApiCaller.js:38:28
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/normalCalls/timeout.js:44:16
+    Object.request (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/streamingCalls/streaming.js:234:40)
+    Timeout.makeRequest [as _onTimeout] (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/retry-request/index.js:159:28)
+    listOnTimeout (node:internal/timers:585:17)
+    process.processTimers (node:internal/timers:521:7)
+    QueryUtil._getResponse (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query-util.js:44:23)
+    CollectionReference._getResponse (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:784:32)
+    CollectionReference._get (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:777:35)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:745:43
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/telemetry/enabled-trace-util.js:110:30
+    NoopContextManager.with (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/context/NoopContextManager.cjs:8:13)
+    ContextAPI.with (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/api/context.cjs:46:40)
+    NoopTracer.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/trace/NoopTracer.cjs:35:25)
+    ProxyTracer.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/trace/ProxyTracer.cjs:20:18)
+    EnabledTraceUtil.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/telemetry/enabled-trace-util.js:102:28)
+  ...
+# Subtest: a provider that answers but rejects the message is FAILED, not SENT
+not ok 3 - a provider that answers but rejects the message is FAILED, not SENT
+  ---
+  duration_ms: 7078.629748
+  type: 'test'
+  location: '/home/runner/work/skills-exchange/skills-exchange/functions/test/sosDispatchTrigger.emulator.mjs:173:1'
+  failureType: 'hookFailed'
+  error: |-
+    3 INVALID_ARGUMENT: Error compiling rules:
+    L99:7 Unexpected 'if'.
+    L103:7 Unexpected 'return'.
+    L471:5 Unexpected 'match'.
+    L500:7 Unexpected 'allow'.
+    L1137:7 Unexpected 'allow'.
+    L1180:7 Unexpected 'allow'.
+    L1213:5 Unexpected 'match'.
+  code: 3
+  stack: |-
+    callErrorFromStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/call.js:32:19)
+    Object.onReceiveStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client.js:359:73)
+    Object.onReceiveStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client-interceptors.js:327:181)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/resolving-call.js:155:78
+    process.processTicksAndRejections (node:internal/process/task_queues:84:11)
+    ServiceClientImpl.makeServerStreamRequest (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client.js:342:32)
+    ServiceClientImpl.<anonymous> (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/make-client.js:105:19)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/v1/firestore_client.js:242:33
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/streamingCalls/streamingApiCaller.js:38:28
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/normalCalls/timeout.js:44:16
+    Object.request (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/streamingCalls/streaming.js:234:40)
+    Timeout.makeRequest [as _onTimeout] (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/retry-request/index.js:159:28)
+    listOnTimeout (node:internal/timers:585:17)
+    process.processTimers (node:internal/timers:521:7)
+    QueryUtil._getResponse (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query-util.js:44:23)
+    CollectionReference._getResponse (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:784:32)
+    CollectionReference._get (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:777:35)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:745:43
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/telemetry/enabled-trace-util.js:110:30
+    NoopContextManager.with (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/context/NoopContextManager.cjs:8:13)
+    ContextAPI.with (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/api/context.cjs:46:40)
+    NoopTracer.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/trace/NoopTracer.cjs:35:25)
+    ProxyTracer.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/trace/ProxyTracer.cjs:20:18)
+    EnabledTraceUtil.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/telemetry/enabled-trace-util.js:102:28)
+  ...
+# Subtest: with no recipients the incident records NO_RECIPIENTS instead of returning silently
+not ok 4 - with no recipients the incident records NO_RECIPIENTS instead of returning silently
+  ---
+  duration_ms: 6959.923573
+  type: 'test'
+  location: '/home/runner/work/skills-exchange/skills-exchange/functions/test/sosDispatchTrigger.emulator.mjs:186:1'
+  failureType: 'hookFailed'
+  error: |-
+    3 INVALID_ARGUMENT: Error compiling rules:
+    L99:7 Unexpected 'if'.
+    L103:7 Unexpected 'return'.
+    L471:5 Unexpected 'match'.
+    L500:7 Unexpected 'allow'.
+    L1137:7 Unexpected 'allow'.
+    L1180:7 Unexpected 'allow'.
+    L1213:5 Unexpected 'match'.
+  code: 3
+  stack: |-
+    callErrorFromStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/call.js:32:19)
+    Object.onReceiveStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client.js:359:73)
+    Object.onReceiveStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client-interceptors.js:327:181)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/resolving-call.js:155:78
+    process.processTicksAndRejections (node:internal/process/task_queues:84:11)
+    ServiceClientImpl.makeServerStreamRequest (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client.js:342:32)
+    ServiceClientImpl.<anonymous> (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/make-client.js:105:19)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/v1/firestore_client.js:242:33
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/streamingCalls/streamingApiCaller.js:38:28
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/normalCalls/timeout.js:44:16
+    Object.request (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/streamingCalls/streaming.js:234:40)
+    Timeout.makeRequest [as _onTimeout] (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/retry-request/index.js:159:28)
+    listOnTimeout (node:internal/timers:585:17)
+    process.processTimers (node:internal/timers:521:7)
+    QueryUtil._getResponse (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query-util.js:44:23)
+    CollectionReference._getResponse (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:784:32)
+    CollectionReference._get (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:777:35)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:745:43
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/telemetry/enabled-trace-util.js:110:30
+    NoopContextManager.with (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/context/NoopContextManager.cjs:8:13)
+    ContextAPI.with (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/api/context.cjs:46:40)
+    NoopTracer.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/trace/NoopTracer.cjs:35:25)
+    ProxyTracer.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/trace/ProxyTracer.cjs:20:18)
+    EnabledTraceUtil.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/telemetry/enabled-trace-util.js:102:28)
+  ...
+# Subtest: the backup contact the app collects actually receives the SMS
+not ok 5 - the backup contact the app collects actually receives the SMS
+  ---
+  duration_ms: 7654.248622
+  type: 'test'
+  location: '/home/runner/work/skills-exchange/skills-exchange/functions/test/sosDispatchTrigger.emulator.mjs:217:1'
+  failureType: 'hookFailed'
+  error: |-
+    3 INVALID_ARGUMENT: Error compiling rules:
+    L99:7 Unexpected 'if'.
+    L103:7 Unexpected 'return'.
+    L471:5 Unexpected 'match'.
+    L500:7 Unexpected 'allow'.
+    L1137:7 Unexpected 'allow'.
+    L1180:7 Unexpected 'allow'.
+    L1213:5 Unexpected 'match'.
+  code: 3
+  stack: |-
+    callErrorFromStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/call.js:32:19)
+    Object.onReceiveStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client.js:359:73)
+    Object.onReceiveStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client-interceptors.js:327:181)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/resolving-call.js:155:78
+    process.processTicksAndRejections (node:internal/process/task_queues:84:11)
+    ServiceClientImpl.makeServerStreamRequest (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client.js:342:32)
+    ServiceClientImpl.<anonymous> (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/make-client.js:105:19)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/v1/firestore_client.js:242:33
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/streamingCalls/streamingApiCaller.js:38:28
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/normalCalls/timeout.js:44:16
+    Object.request (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/streamingCalls/streaming.js:234:40)
+    Timeout.makeRequest [as _onTimeout] (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/retry-request/index.js:159:28)
+    listOnTimeout (node:internal/timers:585:17)
+    process.processTimers (node:internal/timers:521:7)
+    QueryUtil._getResponse (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query-util.js:44:23)
+    CollectionReference._getResponse (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:784:32)
+    CollectionReference._get (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:777:35)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:745:43
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/telemetry/enabled-trace-util.js:110:30
+    NoopContextManager.with (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/context/NoopContextManager.cjs:8:13)
+    ContextAPI.with (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/api/context.cjs:46:40)
+    NoopTracer.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/trace/NoopTracer.cjs:35:25)
+    ProxyTracer.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/trace/ProxyTracer.cjs:20:18)
+    EnabledTraceUtil.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/telemetry/enabled-trace-util.js:102:28)
+  ...
+# Subtest: the SOS alert uses UgaText when it is configured, and does not fall back to the retired provider
+not ok 6 - the SOS alert uses UgaText when it is configured, and does not fall back to the retired provider
+  ---
+  duration_ms: 7505.136018
+  type: 'test'
+  location: '/home/runner/work/skills-exchange/skills-exchange/functions/test/sosDispatchTrigger.emulator.mjs:262:1'
+  failureType: 'hookFailed'
+  error: |-
+    3 INVALID_ARGUMENT: Error compiling rules:
+    L99:7 Unexpected 'if'.
+    L103:7 Unexpected 'return'.
+    L471:5 Unexpected 'match'.
+    L500:7 Unexpected 'allow'.
+    L1137:7 Unexpected 'allow'.
+    L1180:7 Unexpected 'allow'.
+    L1213:5 Unexpected 'match'.
+  code: 3
+  stack: |-
+    callErrorFromStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/call.js:32:19)
+    Object.onReceiveStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client.js:359:73)
+    Object.onReceiveStatus (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client-interceptors.js:327:181)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/resolving-call.js:155:78
+    process.processTicksAndRejections (node:internal/process/task_queues:84:11)
+    ServiceClientImpl.makeServerStreamRequest (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/client.js:342:32)
+    ServiceClientImpl.<anonymous> (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@grpc/grpc-js/build/src/make-client.js:105:19)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/v1/firestore_client.js:242:33
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/streamingCalls/streamingApiCaller.js:38:28
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/normalCalls/timeout.js:44:16
+    Object.request (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/google-gax/build/src/streamingCalls/streaming.js:234:40)
+    Timeout.makeRequest [as _onTimeout] (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/retry-request/index.js:159:28)
+    listOnTimeout (node:internal/timers:585:17)
+    process.processTimers (node:internal/timers:521:7)
+    QueryUtil._getResponse (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query-util.js:44:23)
+    CollectionReference._getResponse (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:784:32)
+    CollectionReference._get (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:777:35)
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/reference/query.js:745:43
+    /home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/telemetry/enabled-trace-util.js:110:30
+    NoopContextManager.with (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/context/NoopContextManager.cjs:8:13)
+    ContextAPI.with (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/api/context.cjs:46:40)
+    NoopTracer.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/trace/NoopTracer.cjs:35:25)
+    ProxyTracer.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@opentelemetry/api/dist/trace/ProxyTracer.cjs:20:18)
+    EnabledTraceUtil.startActiveSpan (/home/runner/work/skills-exchange/skills-exchange/functions/node_modules/@google-cloud/firestore/build/src/telemetry/enabled-trace-util.js:102:28)
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 0
+# fail 6
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 45179.505119
+[33m[1m⚠ [22m[39m Script exited unsuccessfully (code 1)
+[36m[1mi  emulators:[22m[39m Shutting down emulators.
+[36m[1mi  firestore:[22m[39m Stopping Firestore Emulator
+[36m[1mi  hub:[22m[39m Stopping emulator hub
+[36m[1mi  logging:[22m[39m Stopping Logging Emulator
+
+[1m[31mError:[39m[22m Script "[1mnpm run test:sos[22m" exited with code 1

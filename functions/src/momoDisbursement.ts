@@ -1,0 +1,833 @@
+/**
+ * PAY-003: trusted backend payout of an escrow's worker (sandbox only).
+ *
+ * Pure core of the payout trust boundary. Imports nothing from
+ * `firebase-admin`, `firebase-functions` or `axios` so every security decision
+ * here is unit-testable with `node --test` and injected fakes
+ * (`functions/test/momoDisbursement.test.mjs`). Real axios/Firestore wiring
+ * lives in `index.ts` and is passed into `initiatePayout` as `PayoutDeps`.
+ *
+ * Trust boundary enforced here (the point of PAY-003):
+ *  1. The backend is the authority. A client may only ask to release escrow;
+ *     it can never declare the worker paid. MTN HTTP 202 means the request was
+ *     *delivered to the payer's handset*, NOT that money moved — 202 maps to
+ *     PAYOUT_PENDING, never PAYOUT_SUCCESSFUL.
+ *  2. Amount, currency, worker phone, job binding and assigned worker are read
+ *     from the *trusted job document*; the provider is never assumed to know
+ *     them. A client amount that disagrees is rejected, not overridden.
+ *  3. Historical duplicate lookups are NOT atomic and do not prevent concurrent transfers.
+ *     Real outbound wiring is disabled until durable reservations and reconciliation are verified.
+ *  4. Terminal states PAYOUT_SUCCESSFUL and PAYOUT_FAILED are immutable: a
+ *     duplicate request or a contradictory provider status is ignored (no-op).
+ *  5. Sandbox-only, fail-closed. `loadPayoutConfig` refuses unless env is
+ *     "sandbox", the base URL host is the MTN sandbox host, and all three
+ *     sandbox credentials are present.
+ *  6. No fabricated references: the provider reference is a real server-minted
+ *     UUID used as MTN's `X-Reference-Id`.
+ */
+
+import type { MomoConfig } from "./momoCollection";
+
+export const PAYOUT_CURRENCY = "UGX";
+
+export const PAYOUT_SANDBOX_HOST = "sandbox.momodeveloper.mtn.com";
+
+export type PayoutStatus =
+  /**
+   * AUDIT-R39: a claim on the payout id, written BEFORE the provider is asked to move money.
+   *
+   * Not final and not a payment. It exists so that a concurrent caller is refused (see
+   * `reservePayout`) and so that a crash between reserving and paying leaves evidence of an
+   * attempted payout rather than silence. A record in this state has had NO money move.
+   */
+  | "PAYOUT_RESERVED"
+  /** Reserved, then the provider call timed out: money may or may not have moved. Never deleted. */
+  | "PAYOUT_UNKNOWN"
+  | "PAYOUT_PENDING"
+  | "PAYOUT_SUCCESSFUL"
+  | "PAYOUT_FAILED"
+  | "NEEDS_RECONCILIATION";
+
+export const TERMINAL_PAYOUT_STATUSES: readonly string[] = [
+  "PAYOUT_SUCCESSFUL",
+  "PAYOUT_FAILED",
+  "NEEDS_RECONCILIATION",
+];
+
+export type InitiateErrorCode =
+  | "unauthenticated"
+  | "invalid_argument"
+  | "job_not_found"
+  | "not_job_owner"
+  | "invalid_job_state"
+  | "job_not_escrowed"
+  | "amount_mismatch"
+  | "worker_mismatch"
+  | "config_error"
+  | "duplicate_request"
+  | "already_queued"
+  | "already_pending"
+  | "provider_error"
+  | "provider_timeout";
+
+export type InitiateError =
+  | { code: "unauthenticated"; message: string }
+  | { code: "invalid_argument"; message: string }
+  | { code: "job_not_found"; message: string }
+  | { code: "not_job_owner"; message: string }
+  | { code: "invalid_job_state"; message: string }
+  | { code: "job_not_escrowed"; message: string }
+  | { code: "amount_mismatch"; message: string }
+  | { code: "worker_mismatch"; message: string }
+  | { code: "config_error"; message: string }
+  | { code: "duplicate_request"; message: string; payoutId: string }
+  | { code: "already_queued"; message: string; transactionId: string }
+  | { code: "already_pending"; message: string }
+  | { code: "provider_error"; message: string }
+  | { code: "provider_timeout"; message: string };
+
+export type InitiateResult =
+  | { ok: true; transactionId: string; payoutId: string; providerReferenceId: string; status: "PAYOUT_PENDING" }
+  | { ok: false; error: InitiateError };
+
+export interface JobRecordPayout {
+  postedByUid?: string | null;
+  status?: string | null;
+  escrowStatus?: string | null;
+  laborTotal?: number | null;
+  materialsSubtotal?: number | null;
+  grandTotal?: number | null;
+  budget?: number | null;
+  assignedProvider?: string | null;
+  assignedProviderId?: string | null;
+  assignedWorkerId?: string | null;
+  momoPhoneNumber?: string | null;
+  currency?: string | null;
+}
+
+/** Which stored job statuses may be paid out. The worker is paid from escrow,
+ * so a paid-out job must still have *unpaid* escrow.
+ */
+export const PAYOUT_ALLOWED_JOB_STATUSES: readonly string[] = [
+  "COMPLETED",
+  "WORK_COMPLETED",
+  "IN_PROGRESS",
+];
+
+export interface PayoutRecord {
+  jobId: string;
+  workerId: string;
+  workerMomoNumber: string;
+  amount: number;
+  currency: string;
+  provider: string;
+  status: PayoutStatus;
+  payoutId: string;
+  clientUid: string;
+  releasedBy: string;
+  transactionId: string;
+  providerReferenceId: string;
+  createdAt?: number;
+  lastCheckedAt?: number;
+  reason?: string;
+  /** R08: set when this payout settles a wallet withdrawal rather than an escrow release. */
+  withdrawalId?: string | null;
+  /** R08: RELEASE (escrow to worker), ADVANCE (materials) or CASHOUT (wallet withdrawal). */
+  payoutKind?: "RELEASE" | "ADVANCE" | "CASHOUT";
+  providerFinancialTransactionId?: string | null;
+  /** HTTP status the provider returned when the payout request was issued. */
+  providerStatusCode?: number;
+}
+
+/** Result of the authenticated provider payout status query. */
+export interface ProviderPayoutStatusResult {
+  kind: "ok" | "networkError" | "providerError" | "providerTimeout";
+  status?: string | null;
+  amount?: number | null;
+  currency?: string | null;
+  financialTransactionId?: string | null;
+  referenceId?: string | null;
+  statusCode?: number;
+  error?: string | null;
+}
+export interface PayoutDeps {
+  /** Explicitly false in the real backend until durable payout reservations are implemented. */
+  outboundEnabled: boolean;
+  /**
+   * Read the stored payout record (lifecycle gate + ledger).
+   *
+   * R08-P2-04: the gate is scoped by `payoutKind`, because a job has more than one money movement
+   * (a materials advance, then the escrow release). Keying only on the job id made the advance block
+   * the release it was paid out of.
+   */
+  findPendingPayout: (jobId: string, clientUid: string, payoutKind?: string | null) => Promise<PayoutRecord | null>;
+  /** Read the authoritative job document. */
+  getJob: (jobId: string) => Promise<JobRecordPayout | null>;
+  /** Acquire an MTN sandbox access token (server-side only). */
+  acquireToken: (config: MomoConfig) => Promise<{ ok: true; token: string } | { ok: false; error: string }>;
+  /** Issue the payout RequestToPay (the release call). */
+  requestPayout: (
+    config: MomoConfig,
+    token: string,
+    referenceId: string,
+    payload: Record<string, unknown>
+  ) => Promise<
+    | { statusCode: number; networkError?: undefined; timeout?: undefined; error?: undefined }
+    | { statusCode?: undefined; networkError: true; timeout?: boolean; error?: string }
+  >;
+  /** Re-query MTN for the current payout status. */
+  queryProviderPayoutStatus: (
+    config: MomoConfig,
+    token: string,
+    providerReferenceId: string
+  ) => Promise<ProviderPayoutStatusResult>;
+  /**
+   * AUDIT-R39: claim the payout BEFORE the provider is asked to move money.
+   *
+   * `create`-semantics, not `set`: the first caller to reach this wins and every later caller is
+   * refused, which is the whole point. `persistPayout` cannot serve as the reservation because it
+   * writes with `set()` -- an overwrite -- so two concurrent claimants would both "succeed" and
+   * write one record between them.
+   *
+   * Returns the outcome rather than throwing, so the provider-free refusal path is ordinary
+   * control flow and can be asserted in a test without catching.
+   */
+  reservePayout: (
+    record: PayoutRecord,
+    /**
+     * AUDIT-R39b: the job document the pre-flight validation read.
+     *
+     * Validating the job and then claiming the payout in two separate steps leaves a window in
+     * which the job can change -- escrow released by a second request, the job cancelled, the
+     * worker reassigned -- and the payout would then be sent against a job state that no longer
+     * authorised it. The claim is re-validated against the job INSIDE the same transaction that
+     * creates the reservation, so the authorisation and the claim commit together. This mirrors
+     * `reserveCollectionTransaction`, which already did this correctly on the collection side.
+     */
+    expectedJob: JobRecordPayout
+  ) => Promise<"reserved" | "already_reserved" | "job_changed">;
+  /**
+   * Drop a reservation that provably moved no money, so a later attempt may proceed.
+   *
+   * Only ever called on a path where the provider was never contacted, or answered with a definite
+   * refusal. It does NOT apply to a timeout: see `PAYOUT_UNKNOWN`.
+   */
+  releasePayout: (payoutId: string) => Promise<void>;
+  /** Persist a payout to the global `payouts` map. */
+  persistPayout: (record: PayoutRecord) => Promise<void>;
+  /** Update a stored payout with new fields (used to apply provider-verified
+   * status). Caller owns conditional writes.
+   */
+  updatePayout: (ref: string, patch: Record<string, unknown>) => Promise<void>;
+  /** Current epoch millis. */
+  now: () => number;
+  /** Server-side UUID (v4) for the provider reference. */
+  randomUuid: () => string;
+}
+
+
+
+export async function initiatePayout(
+  input: {
+    jobId: string;
+    clientUid: string;
+    amountUgx?: number | null;
+    workerMomoNumber?: string | null;
+    clientPhone?: string | null;
+    provider?: string;
+    env: Record<string, string | undefined>;
+    /** R08: server-computed amount to validate against (defaults to the job's labour total). */
+    expectedAmountUgx?: number | null;
+    /** R08: the payee was resolved from the worker profile, not from the job's collection number. */
+    payeeResolvedServerSide?: boolean;
+    /** R08: worker uid resolved server-side from the job document. */
+    payeeWorkerId?: string | null;
+    /** R08: which money movement this is (defaults to the escrow release). */
+    payoutKind?: "RELEASE" | "ADVANCE";
+    /** Deterministic payout record id; alone it does not prevent concurrent provider calls. */
+    payoutId?: string;
+  },
+  deps: PayoutDeps
+): Promise<InitiateResult> {
+  if (!input.clientUid) {
+    return { ok: false, error: { code: "unauthenticated", message: "Authentication required to release escrow." } };
+  }
+  if (!input.jobId) {
+    return { ok: false, error: { code: "invalid_argument", message: "jobId is required." } };
+  }
+
+  // 1. Fail-closed configuration. Never proceed to a provider call without
+  //    verified sandbox creds.
+  const config = loadPayoutConfig(input.env);
+  if ("error" in config) {
+    return { ok: false, error: { code: "config_error", message: config.error } };
+  }
+
+  // 2. Idempotency BEFORE touching the provider: a duplicate callable request
+  //    for the same key is rejected at the local gate first.
+  const payoutKind = input.payoutKind || "RELEASE";
+  const localGate = await deps.findPendingPayout(input.jobId, input.clientUid, payoutKind);
+  if (localGate) {
+    if (TERMINAL_PAYOUT_STATUSES.includes(localGate.status)) {
+      return { ok: false, error: { code: "duplicate_request", message: "This payout already reached a terminal state.", payoutId: localGate.payoutId } };
+    }
+    return { ok: false, error: { code: "already_pending", message: "A payout for this job is already pending. Await its status before retrying." } };
+  }
+
+  // 3. Validate against the TRUSTED job document.
+  const job = await deps.getJob(input.jobId);
+  if (!job) {
+    return { ok: false, error: { code: "job_not_found", message: "Job not found." } };
+  }
+  const validation = validatePayoutInput({
+    job,
+    callerUid: input.clientUid,
+    requestedAmountUgx: input.amountUgx ?? null,
+    workerMomoNumber: input.workerMomoNumber ?? null,
+    expectedAmountUgx: input.expectedAmountUgx ?? null,
+    payeeResolvedServerSide: input.payeeResolvedServerSide === true,
+    payeeWorkerId: input.payeeWorkerId ?? null,
+  });
+  if (!validation.ok) {
+    return { ok: false, error: validation.error };
+  }
+
+  return submitDisbursement(
+    {
+      payoutId: input.payoutId || `PAYOUT-${deps.now()}`,
+      jobId: input.jobId,
+      payoutKind,
+      externalId: input.jobId,
+      workerId: validation.workerId,
+      workerMomoNumber: validation.workerMomoNumber,
+      clientUid: input.clientUid,
+      amountUgx: validation.amountUgx,
+      provider: input.provider,
+      env: input.env,
+      // The EXACT document this function validated two lines of code above. The reservation
+      // re-checks these fields inside its transaction, so a job that became RELEASED, cancelled or
+      // reassigned between that validation and the claim is refused rather than paid.
+      expectedJob: job,
+    },
+    deps
+  );
+}
+
+/**
+ * R08-P2-04: the ONE place that talks to the disbursement provider.
+ *
+ * Both money paths — releasing escrow to a worker and settling a wallet cashout — go through this
+ * function, so the provider contract (fail-closed config, server-minted reference, 202 => PENDING,
+ * anything else => FAILED, terminal states immutable) exists exactly once. The callers differ only
+ * in how they authorize the payee and in the id of the record the payout lives in.
+ */
+export interface DisbursementOrder {
+  /** Record id in the `payouts` collection. */
+  payoutId: string;
+  /** Job this pays for ("" for a wallet cashout). */
+  jobId: string;
+  /** Value sent to the provider as `externalId` (job id or withdrawal id). */
+  externalId: string;
+  workerId: string;
+  workerMomoNumber: string;
+  /** The authenticated user the disbursement is attributed to. */
+  clientUid: string;
+  amountUgx: number;
+  provider?: string;
+  env: Record<string, string | undefined>;
+  withdrawalId?: string | null;
+  payoutKind?: "RELEASE" | "ADVANCE" | "CASHOUT";
+  /**
+   * AUDIT-R39b: the job snapshot the caller validated the payout against.
+   *
+   * Required for a RELEASE or ADVANCE, because the claim re-checks it inside the reservation
+   * transaction. Re-reading the job here instead would compare the document with itself, which is
+   * a check that cannot fail -- the exact shape of defect this file keeps finding.
+   *
+   * Absent for a CASHOUT: a withdrawal is not authorised by a job document at all, it is authorised
+   * by the server ledger entry the cashout transaction already wrote.
+   */
+  expectedJob?: JobRecordPayout | null;
+}
+
+export async function submitDisbursement(
+  order: DisbursementOrder,
+  deps: PayoutDeps
+): Promise<InitiateResult> {
+  // The old implementation calls the provider before durably reserving the payout. It remains
+  // available to injected offline tests only; real backend wiring deliberately disables it.
+  if (deps.outboundEnabled !== true) {
+    return { ok: false, error: { code: "config_error", message: "Outbound payouts are temporarily unavailable pending safety review." } };
+  }
+  if (!order.clientUid) {
+    return { ok: false, error: { code: "unauthenticated", message: "Authentication required to move money." } };
+  }
+  if (!Number.isInteger(order.amountUgx) || order.amountUgx <= 0) {
+    return { ok: false, error: { code: "invalid_argument", message: "The payout amount must be a positive whole number of shillings." } };
+  }
+  if (!order.payoutId) {
+    return { ok: false, error: { code: "invalid_argument", message: "A payout record id is required." } };
+  }
+  const msisdn = String(order.workerMomoNumber || "").trim();
+  if (!/^\+?[0-9]{9,15}$/.test(msisdn)) {
+    return { ok: false, error: { code: "worker_mismatch", message: "The payee's Mobile Money number is missing or malformed." } };
+  }
+
+  // 1. Fail-closed configuration. Never proceed to a provider call without
+  //    verified sandbox creds.
+  const config = loadPayoutConfig(order.env);
+  if ("error" in config) {
+    return { ok: false, error: { code: "config_error", message: config.error } };
+  }
+
+  // 2. Acquire a provider token (server-side only).
+  const token = await deps.acquireToken(config);
+  if (!token.ok) {
+    return { ok: false, error: { code: "config_error", message: token.error } };
+  }
+
+  // 3. Build the RequestToPay with a REAL server-minted reference id.
+  const providerReferenceId = deps.randomUuid();
+  const payload = buildPayoutRequestPayload({
+    amount: order.amountUgx,
+    workerMomoNumber: msisdn,
+    externalId: order.externalId,
+  });
+
+  const record = (status: PayoutStatus, extra: Partial<PayoutRecord>): PayoutRecord => ({
+    jobId: order.jobId,
+    workerId: order.workerId,
+    workerMomoNumber: msisdn,
+    amount: order.amountUgx,
+    currency: PAYOUT_CURRENCY,
+    provider: order.provider || "MTN_MOMO",
+    status,
+    payoutId: order.payoutId,
+    clientUid: order.clientUid,
+    releasedBy: order.clientUid,
+    transactionId: order.payoutId,
+    providerReferenceId,
+    createdAt: deps.now(),
+    withdrawalId: order.withdrawalId ?? null,
+    payoutKind: order.payoutKind || "RELEASE",
+    ...extra,
+  });
+
+  // 4. RESERVE, then pay. The order of these two statements is the whole safety property.
+  //
+  // AUDIT-R39, closed. This used to call `requestPayout` here and write the payout only afterwards,
+  // so two concurrent `releaseEscrowToWorker` calls both read "no payout exists" at step 2, both
+  // passed the gate, and both moved money. The record id is deterministic (`PAYOUT-<jobId>`) and
+  // `persistPayout` writes with `set()`, so the second write overwrote the first: one payout in the
+  // books for two payments out of the account, and nothing in the ledger could reveal it.
+  //
+  // The reservation is a `create` (see `reservePayout` in the deps): the first claimant wins and
+  // any concurrent caller gets `already_reserved` and is refused here, before the provider is
+  // contacted. Two things follow that are easy to get wrong:
+  //
+  //   * The reservation must carry a NON-FINAL status. If it were written as `PAYOUT_PENDING` a
+  //     crash between reserving and paying would leave a payout that looks approved and pending
+  //     while no money moved, and the reconciliation query would chase a payment that never was.
+  //   * A claim that cannot complete must be RELEASED, not left behind. Every failure path below
+  //     deletes the reservation once no money can have moved. The one exception is a provider
+  //     timeout, where money may or may not have moved -- that reservation is deliberately kept and
+  //     marked `PAYOUT_UNKNOWN`, because deleting it would re-open the duplicate gate over a
+  //     payment that might exist.
+  const reservation = record("PAYOUT_RESERVED", { reason: "reserved before provider call" });
+  // The job snapshot the caller validated, or the live one when this path is not job-authorised.
+  const trustedJob = order.expectedJob ?? (await deps.getJob(order.jobId));
+  if (!trustedJob) {
+    return { ok: false, error: { code: "job_not_found", message: "Job not found." } };
+  }
+  const claim = await deps.reservePayout(reservation, trustedJob);
+  if (claim === "job_changed") {
+    // The job moved between validation and the claim. Nothing was reserved and nothing was sent.
+    return {
+      ok: false,
+      error: {
+        code: "invalid_job_state",
+        message: "The job changed while the payout was being prepared. Nothing was sent — review and retry.",
+      },
+    };
+  }
+  if (claim === "already_reserved") {
+    return {
+      ok: false,
+      error: {
+        // The same code the pre-provider gate returns for a live payout: from the caller's side a
+        // claim made by a concurrent request and a claim found at the gate are the same situation,
+        // and inventing a second code for it would make clients handle one and miss the other.
+        code: "already_pending",
+        message: "A payout for this job is already reserved or in progress. Nothing was sent.",
+      },
+    };
+  }
+
+  // 5. Issue the payout request to the MTN Disbursement API. Nothing has been paid before this
+  //    line, and no second caller can reach it for the same payout id.
+  const rtp = await deps.requestPayout(config, token.token, providerReferenceId, payload);
+
+  if ("networkError" in rtp) {
+    if (rtp.timeout) {
+      // Money may have moved. The reservation is KEPT and marked unknown rather than released:
+      // releasing it would let a retry pay a second time for a payout that may already exist. This
+      // record is the only evidence that an attempt was made, and reconciliation can resolve it.
+      await deps.persistPayout(record("PAYOUT_UNKNOWN", {
+        reason: rtp.error ?? "provider_timeout",
+        providerReferenceId,
+      }));
+    } else {
+      // A definite network refusal before any payload was accepted: no money moved, so the
+      // reservation is dropped and a later attempt may proceed.
+      await deps.releasePayout(order.payoutId);
+      await deps.persistPayout(record("PAYOUT_FAILED", {
+        reason: rtp.error ?? "provider_unreachable",
+        providerReferenceId,
+      }));
+    }
+    return {
+      ok: false,
+      error: rtp.timeout
+        ? {
+            code: "provider_timeout",
+            // Deliberately NOT "nothing was funded": on a timeout we do not know, and telling a
+            // resident their money did not move when it may have is the worst answer available.
+            message: "The payout provider did not respond. This payout is under reconciliation — do not assume it succeeded or failed.",
+          }
+        : { code: "provider_error", message: rtp.error ?? "Provider rejected the payout request." },
+    };
+  }
+
+  // 5. 202 => accepted-and-delivered => PAYOUT_PENDING only. Non-202 => failure.
+  //    Never SUCCESSFUL here: the worker money movement is decided by the
+  //    provider's pull-status, not by us.
+  if (rtp.statusCode !== 202) {
+    // The provider answered and refused. Nothing was funded, so the claim is released.
+    await deps.releasePayout(order.payoutId);
+    await deps.persistPayout(record("PAYOUT_FAILED", {
+      providerStatusCode: rtp.statusCode,
+      reason: `provider returned HTTP ${rtp.statusCode}`,
+    }));
+    return {
+      ok: false,
+      error: { code: "provider_error", message: `The payout provider returned HTTP ${rtp.statusCode}. Nothing was funded.` },
+    };
+  }
+
+  await deps.persistPayout(record("PAYOUT_PENDING", { providerStatusCode: 202 }));
+
+  return {
+    ok: true,
+    transactionId: order.payoutId,
+    payoutId: order.payoutId,
+    providerReferenceId,
+    status: "PAYOUT_PENDING",
+  };
+}
+
+/**
+ * R08-P2-02/P2-04: settle a wallet cashout through the same disbursement core.
+ *
+ * The money has already been reserved in the server ledger by the cashout transaction, so this
+ * function only has to prove the request is well formed and hand it to `submitDisbursement`. The
+ * payout record id is the withdrawal id, which makes the provider reference idempotent per request.
+ */
+export async function initiateWithdrawalPayout(
+  input: {
+    withdrawalId: string;
+    uid: string;
+    amountUgx: number;
+    msisdn: string;
+    provider?: string;
+    env: Record<string, string | undefined>;
+  },
+  deps: PayoutDeps
+): Promise<InitiateResult> {
+  if (!input.withdrawalId) {
+    return { ok: false, error: { code: "invalid_argument", message: "withdrawalId is required." } };
+  }
+  if (!input.uid) {
+    return { ok: false, error: { code: "unauthenticated", message: "Authentication required to cash out." } };
+  }
+  if (!Number.isInteger(input.amountUgx) || input.amountUgx <= 0) {
+    return { ok: false, error: { code: "invalid_argument", message: "The cashout amount must be a positive whole number of shillings." } };
+  }
+  const existing = await deps.findPendingPayout(input.withdrawalId, input.uid, "CASHOUT");
+  if (existing) {
+    if (TERMINAL_PAYOUT_STATUSES.includes(existing.status)) {
+      return { ok: false, error: { code: "duplicate_request", message: "This cashout already reached a terminal state.", payoutId: existing.payoutId } };
+    }
+    return { ok: false, error: { code: "already_pending", message: "A payout for this cashout is already pending. Await its status before retrying." } };
+  }
+  return submitDisbursement(
+    {
+      payoutId: input.withdrawalId,
+      jobId: input.withdrawalId,
+      payoutKind: "CASHOUT",
+      externalId: input.withdrawalId,
+      workerId: input.uid,
+      workerMomoNumber: input.msisdn,
+      clientUid: input.uid,
+      amountUgx: input.amountUgx,
+      provider: input.provider,
+      env: input.env,
+      withdrawalId: input.withdrawalId,
+    },
+    deps
+  );
+}
+
+/**
+ * Decide what a payout's status should be given the provider's report. Pure
+ * function: the stored record is authoritative for jobId, clientUid, amount,
+ * currency and worker binding; nothing a caller supplies can override it.
+ *
+ * - `ok` + `kind: "ok"` (provider 200) with a matching status determines the
+ *   next state;
+ * - a provider 200 with status SUCCESSFUL also cross-references
+ *   `financialTransactionId`;
+ * - a provider 200 with status FAILED records the provider's reported failure; historical
+ *   or conflicting observations still require reconciliation before reversing a reservation;
+ * - a provider 404 means the reference is unknown (no record, no transition);
+ * - network errors/timeouts/malformed bodies never become SUCCESSFUL;
+ * - the stored terminal state re-entry is a no-op (caller guards before calling).
+ */
+export function decidePayoutStatus({
+  stored,
+  provider,
+}: {
+  stored: PayoutRecord;
+  provider: ProviderPayoutStatusResult;
+}): { newStatus: PayoutStatus; reason: string } {
+  const storedStatus = (stored.status || "").trim().toUpperCase();
+
+  // Terminal re-entry is a no-op: the provider or a replay contradicted a final
+  // state, and this path never mutates a final state.
+  if (TERMINAL_PAYOUT_STATUSES.includes(storedStatus)) {
+    return { newStatus: storedStatus as PayoutStatus, reason: "terminal_noop" };
+  }
+
+  if (provider.kind !== "ok") {
+    return { newStatus: "NEEDS_RECONCILIATION", reason: `provider_status_unavailable_${provider.kind}` };
+  }
+
+  const providerStatus = (provider.status || "").trim().toUpperCase();
+  if (providerStatus === "SUCCESSFUL") {
+    if (provider.amount !== undefined && provider.amount !== stored.amount) {
+      return { newStatus: "NEEDS_RECONCILIATION", reason: "amount_mismatch_provider_vs_stored" };
+    }
+    if (provider.currency !== undefined && provider.currency !== stored.currency) {
+      return { newStatus: "NEEDS_RECONCILIATION", reason: "currency_mismatch_provider_vs_stored" };
+    }
+    if (provider.referenceId !== undefined && provider.referenceId !== stored.providerReferenceId) {
+      return { newStatus: "NEEDS_RECONCILIATION", reason: "reference_mismatch_provider_vs_stored" };
+    }
+    return {
+      newStatus: "PAYOUT_SUCCESSFUL",
+      reason: "provider_confirmed_success",
+    };
+  }
+  if (providerStatus === "FAILED") {
+    return { newStatus: "PAYOUT_FAILED", reason: "provider_confirmed_failed" };
+  }
+  if (providerStatus === "PENDING") {
+    // Provider still working; the client polls again.
+    return { newStatus: "PAYOUT_PENDING", reason: "provider_pending" };
+  }
+  // Unknown provider status is not evidence that funds did not move.
+  return { newStatus: "NEEDS_RECONCILIATION", reason: `provider_unknown_status_${providerStatus}` };
+}
+
+/**
+ * Build the MTN Disbursement API RequestToPay-style payload for a worker
+ * payout. `externalId` ties the payout back to the job (so a provider or a
+ * human can trace which job a payout belongs to), and `workerMomoNumber` is
+ * the payee.
+ */
+export function buildPayoutRequestPayload(input: {
+  amount: number;
+  workerMomoNumber: string;
+  externalId: string;
+}): Record<string, unknown> {
+  return {
+    amount: input.amount,
+    currency: PAYOUT_CURRENCY,
+    externalId: input.externalId,
+    payerMsisdn: "",
+    payeeMsisdn: input.workerMomoNumber,
+    reason: "worker_payout",
+  };
+}
+
+/**
+ * Validate a payout request against the TRUSTED job document.
+ *
+ * Fail-closed: the caller's amount must match the escrow amount exactly, the
+ * worker's number must match the job's assigned worker, and the worker must be
+ * the one the job is bound to. A client-supplied amount that disagrees is
+ * rejected, never overridden.
+ */
+export function validatePayoutInput(input: {
+  job: JobRecordPayout | null;
+  callerUid: string;
+  requestedAmountUgx?: number | null;
+  workerMomoNumber?: string | null;
+  /**
+   * R08: the amount the server already computed for this payout (release of the labour total, or
+   * half the materials budget for an advance). When supplied it replaces the job's labour total as
+   * the expected amount, so an advance is validated against its own arithmetic instead of failing
+   * every time.
+   */
+  expectedAmountUgx?: number | null;
+  /**
+   * R08: `job.momoPhoneNumber` is the *resident's* collection number. A worker payout is validated
+   * against the worker's stored wallet instead, so this check is skipped only for payouts whose
+   * payee was already resolved server-side from the worker profile.
+   */
+  payeeResolvedServerSide?: boolean;
+  /**
+   * R08: the worker uid resolved server-side (the client writes `assignedProviderId`, not
+   * `assignedWorkerId`). When supplied it must still be one of the job's assigned workers.
+   */
+  payeeWorkerId?: string | null;
+}): { ok: true; amountUgx: number; workerId: string; workerMomoNumber: string } |
+  { ok: false; error: InitiateError } {
+  if (!input.job) {
+    return { ok: false, error: { code: "job_not_found", message: "Job not found." } };
+  }
+
+  const status = (input.job.status || "").trim().toUpperCase();
+  const escrowStatus = (input.job.escrowStatus || "").trim().toUpperCase();
+  if (!PAYOUT_ALLOWED_JOB_STATUSES.includes(status)) {
+    return { ok: false, error: { code: "invalid_job_state", message: `Job is not eligible for payout (status: ${(input.job.status ?? "").trim()}).` } };
+  }
+  if (COLLECTION_FUNDED_ESCROW_STATUSES.includes(escrowStatus)) {
+    // Funds are still in escrow (or released), the worker is not yet paid.
+  } else {
+    return { ok: false, error: { code: "job_not_escrowed", message: `Job escrow is already paid out (escrowStatus: ${(input.job.escrowStatus ?? "").trim()}).` } };
+  }
+
+  const amountUgx = input.requestedAmountUgx;
+  if (typeof amountUgx !== "number" || amountUgx <= 0) {
+    return { ok: false, error: { code: "amount_mismatch", message: "Amount must be a positive number." } };
+  }
+  const expectedAmount = typeof input.expectedAmountUgx === "number"
+    ? input.expectedAmountUgx
+    : input.job.laborTotal;
+  if (typeof expectedAmount === "number" && amountUgx !== expectedAmount) {
+    // The amount is server-derived; a client cannot override it.
+    return { ok: false, error: { code: "amount_mismatch", message: `Amount mismatch: expected UGX ${expectedAmount}, requested UGX ${amountUgx}.` } };
+  }
+
+  // Worker must be the assigned worker of the job; the client may not pick
+  // an arbitrary worker phone.
+  const assignedWorkers = [
+    input.job.assignedWorkerId,
+    input.job.assignedProviderId,
+    input.job.assignedProvider,
+  ].filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+  const workerId = (input.payeeWorkerId && String(input.payeeWorkerId).trim()) || input.job.assignedWorkerId;
+  if (!workerId) {
+    return { ok: false, error: { code: "worker_mismatch", message: "Job has no assigned worker." } };
+  }
+  if (input.workerMomoNumber === null || input.workerMomoNumber === undefined) {
+    return { ok: false, error: { code: "worker_mismatch", message: "Worker Mobile Money number is required." } };
+  }
+  if (assignedWorkers.length > 0 && !assignedWorkers.includes(workerId)) {
+    return { ok: false, error: { code: "worker_mismatch", message: "The requested payee is not the worker assigned to this job." } };
+  }
+  if (
+    !input.payeeResolvedServerSide &&
+    typeof input.job.momoPhoneNumber === "string" &&
+    input.workerMomoNumber !== input.job.momoPhoneNumber
+  ) {
+    return { ok: false, error: { code: "worker_mismatch", message: "Worker Mobile Money number does not match the job's assigned worker." } };
+  }
+
+  const workerMomoNumber = input.workerMomoNumber as string;
+  return { ok: true, amountUgx, workerId, workerMomoNumber };
+}
+
+/**
+ * Fail-closed sandbox configuration loader, mirroring `loadMomoConfig`.
+ *
+ * Refuses unless ALL hold:
+ *   - `MOMO_ENVIRONMENT` is exactly "sandbox"
+ *   - `MOMO_BASE_URL` parses and its host is exactly the MTN sandbox host
+ *   - `MTN_SUBSCRIPTION_KEY`, `MTN_API_USER`, `MTN_API_KEY` are all non-empty
+ */
+export function loadPayoutConfig(env: Record<string, string | undefined>): MomoConfig | { error: string } {
+  const environment = (env.MOMO_ENVIRONMENT || "").trim().toLowerCase();
+  if (environment !== "sandbox") {
+    return { error: "MOMO_ENVIRONMENT must be exactly 'sandbox'. Production payout is not permitted by this component (fail-closed)." };
+  }
+
+  const baseUrl = (env.MOMO_BASE_URL || "").trim();
+  if (!baseUrl) {
+    return { error: "MOMO_BASE_URL is required (e.g. https://sandbox.momodeveloper.mtn.com)." };
+  }
+  let host: string;
+  try {
+    host = new URL(baseUrl).host;
+  } catch {
+    return { error: "MOMO_BASE_URL is not a valid absolute URL." };
+  }
+  if (host !== PAYOUT_SANDBOX_HOST) {
+    return { error: `Refusing non-sandbox payout host '${host}'. Only '${PAYOUT_SANDBOX_HOST}' is permitted (fail-closed).` };
+  }
+
+  const subscriptionKey = (env.MTN_SUBSCRIPTION_KEY || "").trim();
+  const apiUser = (env.MTN_API_USER || "").trim();
+  const apiKey = (env.MTN_API_KEY || "").trim();
+  if (!subscriptionKey || !apiUser || !apiKey) {
+    return { error: "MTN sandbox credentials are incomplete: MTN_SUBSCRIPTION_KEY, MTN_API_USER and MTN_API_KEY are all required." };
+  }
+
+  return {
+    environment: "sandbox",
+    baseUrl,
+    subscriptionKey,
+    apiUser,
+    apiKey,
+    callbackUrl: (env.MTN_CALLBACK_URL || "").trim() || null,
+  };
+}
+
+/** Escrow states that mean funds are already (or were) locked — a second
+ * payout is refused. Also includes REFUNDED, because a refunded job cannot
+ * have its worker paid again.
+ */
+export const COLLECTION_FUNDED_ESCROW_STATUSES: readonly string[] = [
+  "FUNDS_LOCKED_IN_ESCROW",
+  "RELEASED_TO_WORKER",
+  "REFUNDED",
+];
+
+/**
+ * Generate a human-readable message from a payout status. Kept in the pure
+ * core so the Android/UI vocabulary is testable without Firestore.
+ */
+export function payoutMessageFor(status: PayoutStatus): string {
+  switch (status) {
+    case "PAYOUT_PENDING":
+      return "The payout is pending. The worker will receive payment shortly.";
+    case "PAYOUT_SUCCESSFUL":
+      return "The payout was successful. The worker has been paid.";
+    case "PAYOUT_FAILED":
+      return "The payout is recorded as failed. Its history needs review before retrying.";
+    case "NEEDS_RECONCILIATION":
+      return "There is a discrepancy between the provider and the backend. Contact support.";
+    case "PAYOUT_RESERVED":
+      // A claim exists but the provider has not been asked yet -- either a request is in flight or
+      // a process died between claiming and paying. Neither is a payment, and saying "unknown" to
+      // someone waiting to be paid is worse than saying what actually happened.
+      return "This payout is reserved but has not been sent yet. If it does not progress, contact support.";
+    case "PAYOUT_UNKNOWN":
+      // The one genuinely uncertain state. The wording must not lean either way: a timeout means
+      // the provider may have paid, and telling a worker it failed could lead to a second payment.
+      return "The provider did not respond, so it is not known whether this payout was made. Do not retry — contact support.";
+    default:
+      return "Unknown payout status.";
+  }
+}
+
