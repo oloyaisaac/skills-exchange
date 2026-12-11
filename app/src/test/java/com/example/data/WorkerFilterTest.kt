@@ -98,9 +98,14 @@ class WorkerFilterTest {
         val sorted = WorkerFilter.apply(workers, WorkerFilter.Criteria())
         // "f" has the second-highest rating but is switched off, so it must not be at the top.
         assertEquals("a", sorted.first().id)
-        val firstUnavailable = sorted.indexOfFirst { it.id == "f" }
-        val lastAvailable = sorted.indexOfLast { it.id in listOf("a", "b", "c", "d", "e") }
+        // Availability is not "approved": "e" is switched on but PENDING_REVIEW, so it is NOT available.
+        // Listing it as available here was wrong and made the assertion below pass for the wrong reason --
+        // "f" landed after "e", so the comparison held even though "e" had been misclassified.
+        val available = listOf("a", "b", "c", "d")
+        val lastAvailable = sorted.indexOfLast { it.id in available }
+        val firstUnavailable = sorted.indexOfFirst { it.id !in available }
         assertTrue("an unavailable worker must sort below every available one", firstUnavailable > lastAvailable)
+        assertTrue("both unavailable workers come last", sorted.takeLast(2).map { it.id }.toSet() == setOf("e", "f"))
     }
 
     @Test
@@ -203,7 +208,12 @@ class WorkerFilterTest {
     @Test
     fun `no explanation ever proposes a worker who does not exist`() {
         // The brief forbids fake results. Every count offered back is a real subset of the real list.
-        val explanation = WorkerFilter.explainEmpty(workers, WorkerFilter.Criteria(minRating = 4.99))
+        //
+        // 5.0 is the highest rating on this list and one worker holds it, so 4.99 would have MATCHED that
+        // worker and `explainEmpty` would correctly return null -- my first version used 4.99 and asserted
+        // non-null, which is the assertion failing rather than the engine. Above the maximum is the value
+        // that excludes everybody.
+        val explanation = WorkerFilter.explainEmpty(workers, WorkerFilter.Criteria(minRating = 5.01))
         assertNotNull(explanation)
         for (suggestion in explanation!!.suggestions) {
             assertTrue(suggestion.wouldShow in 1..workers.size)
