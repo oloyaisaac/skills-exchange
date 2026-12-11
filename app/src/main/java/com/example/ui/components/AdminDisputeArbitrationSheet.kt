@@ -256,7 +256,7 @@ private fun AdminArbCloseButton(onDismiss: () -> Unit) {
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Slate900)
     ) {
-        Text(stringResource(R.string.admindispute_close), fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.common_close), fontWeight = FontWeight.Bold)
     }
 }
 
@@ -308,7 +308,7 @@ private fun AdminArbHeaderRow(
             shape = RoundedCornerShape(8.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            Text(stringResource(R.string.admindispute_refresh), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.common_refresh), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
         }
     }
 }

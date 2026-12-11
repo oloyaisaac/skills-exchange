@@ -211,14 +211,6 @@ const KNOWN = new Map([
       "deliberately does not choose a page size, so the field is not declared and cannot be sent. That is " +
       "the intended behaviour, not drift.",
   ],
-  [
-    "setWorkerActivationStatus:reason",
-    "KNOWN GAP, not benign. The handler writes `reason: data?.reason` into `recordAdminDecision` so the " +
-      "audit line explains why a worker's income was switched on or off. The contract does not declare " +
-      "`reason`, so the client cannot supply one and every such audit line records `undefined`. Recorded " +
-      "here rather than fixed because this callable is outside Areas A and B, which are frozen until they " +
-      "pass Android compilation; see REMAINING_TASKS. Removing this entry is what closing the gap looks like.",
-  ],
 ]);
 const problems = [];
 const unchecked = [];

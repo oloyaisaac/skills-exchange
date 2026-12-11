@@ -866,18 +866,38 @@ failure is visible), and the sheet, which now asks for a reason and will not loa
 two new JVM-style assertions and by `check_contract_field_parity.mjs`, which was demonstrated to fail when
 the field is removed again.
 
-### OPEN — `setWorkerActivationStatus` writes `undefined` into the admin audit
+### FIXED — `setWorkerActivationStatus` recorded no reason at all
 
-`functions/src/index.ts` records the decision with `reason: data?.reason`, so the audit line for
-activating or suspending a worker — the gate on their income — is meant to say why. The client contract
-declares only `userId` and `activate`, so the field can never be sent and every such audit line records
-`undefined`. The guard reports it and it is in the allow-list with this note.
+`functions/src/index.ts` recorded the decision with `reason: data?.reason`, so the audit line for
+activating or suspending a worker — the gate on their income — was meant to say why. The client contract
+declared only `userId` and `activate`, so `payload()` dropped the field and **every** `WORKER_ACTIVATE` /
+`WORKER_SUSPEND` row was written without a reason. `buildAdminAuditRecord` omits an absent reason rather
+than storing `undefined`, so the row was not malformed; it was simply silent.
 
-**Not fixed**, because it is outside Areas A and B and the feature freeze is in force until those pass
-Android compilation. Closing it means declaring `reason` in the contract, threading it through
-`FirebaseService` and whatever operator UI calls it, and removing the allow-list entry (the guard fails on
-a stale entry, so that removal is enforced). Effort: small. Risk of leaving it: the audit trail explains
-who decided and what they decided, but not why, for every worker suspension.
+Fixed where the rule belongs, in both places:
+
+- **`functions/src/admin.ts`** — `ACTIONS_REQUIRING_REASON` names the two actions, `sanitizeReason`
+  normalises the text (control characters stripped, whitespace collapsed, bounded at 500 without
+  splitting a surrogate pair), and `buildAdminAuditRecord` **throws** for those two actions when the
+  sanitised reason is shorter than the minimum. That builder is the funnel every administrative decision
+  passes through, so a later caller cannot walk past the rule.
+- **`setWorkerActivationStatus`** — reads, sanitises and validates `data?.reason` as part of argument
+  validation, which runs before the capability gate by this callable's documented ordering, and before
+  any write. A refusal therefore leaves nothing to compensate: verified on the data, not just the code.
+- **`resolveDispute`** — the other writer of `WORKER_SUSPEND` does not have an operator typing a reason;
+  it has the dispute being decided. Its fallback is now sanitised and still satisfies the rule, so a
+  legitimate suspension through arbitration cannot fail its audit.
+- **Client** — the contract requires `reason`; `FirebaseService`, the repository and the ViewModel thread
+  it through; `ActivationReasonLogic` holds the same bounds as the server (pinned by a JVM test); and
+  `AdminVerificationQueueSheet` gained Activate/Suspend controls with a reason field.
+
+**The deeper half of the same defect:** the operator sheet had no suspend/activate control at all, so even
+a correct backend was unreachable — the same "built, tested, no caller" class as `reportIncident`. The
+buttons are now there, and the ViewModel method they need finally has one.
+
+Covered by `functions/test/callables/workerActivationReason.test.mjs`, which adds twenty cases, and
+`app/src/test/java/com/example/ActivationReasonLogicTest.kt`, which adds eleven. The parity between the TypeScript
+and Kotlin sanitisers is checked by executing both over the same inputs; they agree on every case.
 
 ### OPEN — `getPendingVerificationQueue` page size is server-only
 

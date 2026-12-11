@@ -581,11 +581,19 @@ object CallableContracts {
             ),
             optional = mapOf("feedback" to CallableValueType.STRING)
         ),
+        // `reason` is REQUIRED. This callable is the gate on a worker's job alerts -- their income --
+        // and the audit row it writes is meant to answer why. It read `data?.reason` while this contract
+        // declared no such field, so `payload()` dropped the operator's explanation and every
+        // WORKER_ACTIVATE / WORKER_SUSPEND row was recorded with no reason at all. Declaring it here and
+        // requiring it on the server is what closes that: the server refuses (invalid-argument) rather
+        // than recording a decision whose justification is a hole. The minimum length is also enforced
+        // on both sides, so "x" is refused before it leaves the device.
         CallableContract(
             name = "setWorkerActivationStatus",
             required = mapOf(
                 "userId" to CallableValueType.STRING,
-                "activate" to CallableValueType.BOOLEAN
+                "activate" to CallableValueType.BOOLEAN,
+                "reason" to CallableValueType.STRING
             )
         ),
         // `purposeRef` is REQUIRED by the server: it refuses with `NO_PURPOSE` and writes a DENIED line

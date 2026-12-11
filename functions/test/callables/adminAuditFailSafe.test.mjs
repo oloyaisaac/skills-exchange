@@ -602,7 +602,7 @@ const ANONYMOUS = { auth: undefined };
 test("D1: a non-admin is refused and writes nothing, including no audit row", async () => {
   for (const decision of [
     ["reviewWorkerApplication", { userId: WORKER, decision: "APPROVE" }],
-    ["setWorkerActivationStatus", { userId: WORKER, activate: false }],
+    ["setWorkerActivationStatus", { userId: WORKER, activate: false, reason: "safety hold" }],
     ["resolveDispute", { disputeId: "dispute_1", resolution: "RESOLVED" }],
   ]) {
     const [name, payload] = decision;
@@ -622,7 +622,7 @@ test("D2: an unauthenticated caller is refused", async () => {
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const error = await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: false }, ANONYMOUS)
+    .run({ userId: WORKER, activate: false, reason: "safety hold" }, ANONYMOUS)
     .then(() => null)
     .catch((e) => e);
 
@@ -646,7 +646,7 @@ test("D3: a validation refusal still fails on its own terms, not as an audit fai
   const gate = new FakeFirestore(seeded({ worker_training: { [WORKER]: { status: "NOT_STARTED" } } }));
   const second = await loadBackendWithFakeFirestore(gate);
   const gateError = await second.lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN)
     .then(() => null)
     .catch((e) => e);
   assert.equal(errorCodeAndDetails(gateError).code, "failed-precondition");
@@ -659,7 +659,10 @@ test("D4: a successful activation still notifies the worker and returns the expe
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
-  const result = await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN);
+  const result = await lib.setWorkerActivationStatus.run(
+    { userId: WORKER, activate: true, reason: "KYC approved and training completed" },
+    ADMIN
+  );
 
   assert.deepEqual(result, { success: true, userId: WORKER, isActivated: true });
   const notes = [...fake.rows("notifications").values()];
@@ -791,7 +794,7 @@ test("E1: a decision that loses the write race is not applied at all", async () 
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const error = await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "A" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "audit fails on purpose" }, ADMIN)
     .then(() => null)
     .catch((e) => e);
 
@@ -825,7 +828,7 @@ test("E1b: a competing write of the SAME value is still detected as a conflict",
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const error = await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "A" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "audit fails on purpose" }, ADMIN)
     .then(() => null)
     .catch((e) => e);
 
@@ -1017,7 +1020,7 @@ test("E6: a failed audit leaves a durable reconciliation marker an admin can fin
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "audit fails on purpose" }, ADMIN)
     .then(() => null)
     .catch(() => null);
 
@@ -1039,7 +1042,7 @@ test("E7: a marker that cannot be written is reported as unreconciled, not as su
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const error = await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "audit fails on purpose" }, ADMIN)
     .then(() => null)
     .catch((e) => e);
 

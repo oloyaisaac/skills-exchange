@@ -3933,7 +3933,15 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
-    suspend fun setWorkerActivationStatus(userId: String, activate: Boolean): Boolean {
+    /**
+     * Activate or suspend a worker.
+     *
+     * [reason] is not optional and not decorative: the server refuses the call without one and records
+     * it in `admin_audit` beside the operator's uid. This callable switches a person's job alerts --
+     * their income -- on or off, so the audit row is meant to answer why, and an earlier version of
+     * this wrapper could not send a reason at all because the contract had no field for it.
+     */
+    suspend fun setWorkerActivationStatus(userId: String, activate: Boolean, reason: String): Boolean {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions
@@ -3942,7 +3950,8 @@ class FirebaseService(private val context: Context? = null) {
                     CallableContracts.payload(
                         "setWorkerActivationStatus",
                         "userId" to userId,
-                        "activate" to activate
+                        "activate" to activate,
+                        "reason" to reason
                     )
                 )
                 .await()

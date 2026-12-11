@@ -1,3 +1,26 @@
+### D-2026-11-24-45 - A reason is required for the two actions where its absence is the finding
+
+**Context.** `setWorkerActivationStatus` wrote `data?.reason` and the client could never send one. The
+tempting fix is to make `reason` optional-but-honoured: declare the field, let the operator skip it, and
+record whatever arrives. That would have closed the mechanical defect and left the actual one — audit rows
+that say a worker was suspended and not why.
+
+**Decision.** `WORKER_ACTIVATE` and `WORKER_SUSPEND` require a stated reason of at least five characters,
+enforced in the callable (before any write) *and* in `buildAdminAuditRecord`. Every other action keeps
+`reason` optional.
+
+**Why not everywhere.** A rule applied to all actions pushes call sites towards padding in a placeholder
+to satisfy a validator, and an audit trail full of `"—"` is worse than one with honest absences. The set
+is two actions because those are the two where the missing reason was itself the defect.
+
+**Why a minimum length as well as presence.** `"x"` satisfies "not empty" and explains nothing. Five is
+the same threshold the client enforces, so the operator is told before the round trip instead of after.
+
+**Why the rule is duplicated at the funnel.** A rule enforced only at a callable's front door is not a
+rule; the next call to `recordAdminDecision` would walk past it. The builder is the single place every
+administrative decision passes through, which is what makes the requirement structural rather than a
+convention.
+
 ### D-2026-11-24-43 - Areas A and B stay BLOCKED even though their logic now executes
 
 **Context.** This round gave the tree a working Kotlin compiler for the first time. It compiles the logic

@@ -1,6 +1,8 @@
 <resources>
     <string name="app_name">Skills Exchange</string>
-    <string name="app_loading">Loading…</string>
+    <string name="app_loading">    <string name="common_close">Close</string>
+    <string name="common_refresh">Refresh</string>
+Loading…</string>
 
     <!--
       R12-P2-01: the copy a user cannot afford to misunderstand, externalised so it can be translated.
@@ -34,7 +36,6 @@
     <string name="incident_type_unsafe_conditions">Unsafe working conditions</string>
     <string name="incident_type_discrimination">Discrimination</string>
     <string name="incident_type_privacy_breach">Privacy breach</string>
-    <string name="incident_type_other">Something else</string>
     <string name="incident_severity_heading">How serious is it?</string>
     <string name="incident_severity_low">Low — nobody is at risk right now</string>
     <string name="incident_severity_medium">Medium — it needs attention soon</string>
@@ -156,7 +157,6 @@
     <string name="sos_desk_unlock">Unlock operator console on this device</string>
     <string name="sos_desk_none_active">No active incidents</string>
     <string name="sos_desk_active_count">%1$d active incident(s)</string>
-    <string name="sos_desk_refresh">Refresh</string>
     <string name="sos_desk_refreshing">Refreshing…</string>
     <string name="sos_desk_empty">No active SOS. Either nobody needs help, or this account lacks the admin claim.</string>
     <string name="sos_desk_ack">Acknowledge</string>
@@ -171,7 +171,6 @@
     <string name="sos_desk_raiser">Raiser %1$s</string>
     <string name="sos_desk_unknown_raiser">unknown</string>
     <string name="sos_desk_unknown_time">unknown time</string>
-    <string name="sos_desk_close">Close</string>
     <string name="sos_desk_title">SAFETY DESK • ACTIVE SOS</string>
     <string name="drawer_dispute_title">Dispute Arbitration</string>
     <string name="drawer_dispute_sub">Review disputes, evidence, and issue resolutions</string>
@@ -247,7 +246,6 @@
     <string name="invite_code_label">Their invite code</string>
     <string name="invite_code_hint">7 letters or numbers, e.g. K7M2PQR</string>
     <string name="invite_accept">Use this code</string>
-    <string name="invite_refresh">Refresh</string>
     <string name="drawer_invite_title">Invite friends</string>
     <string name="drawer_invite_sub">Share your code and see who joined</string>
 
@@ -287,7 +285,6 @@
     <string name="filter_sort_experience">Most experienced</string>
 
     <string name="appeal_queue_title">Safety appeals</string>
-    <string name="appeal_queue_refresh">Refresh</string>
     <string name="appeal_queue_loading">Loading...</string>
     <string name="appeal_queue_explainer">People whose account was restricted can ask for it to be looked at again. Only someone who was not involved can decide. The ones closing soonest are first.</string>
     <string name="appeal_queue_empty">No appeals waiting</string>
@@ -311,8 +308,6 @@
 
     <string name="access_queue_title">Requests for personal data</string>
     <string name="access_queue_explainer">People have asked for a copy of what we hold about them. Each one has a deadline.</string>
-    <string name="access_queue_refresh">Refresh</string>
-    <string name="access_queue_loading">Loading…</string>
     <string name="access_queue_empty">Nothing is waiting</string>
     <string name="access_queue_empty_help">Every request so far has been answered.</string>
     <string name="access_queue_deciding">Request {0}</string>
@@ -331,8 +326,6 @@
     <string name="drawer_access_queue_sub">Answer requests for a copy of someone\'s data</string>
 
     <string name="announcements_title">Announcements</string>
-    <string name="announcements_refresh">Refresh</string>
-    <string name="announcements_loading">Loading…</string>
     <string name="announcements_empty">Nothing new</string>
     <string name="announcements_empty_help">Notices from the platform will appear here.</string>
     <string name="announcements_priority_critical">IMPORTANT — PLEASE READ</string>
@@ -340,7 +333,6 @@
     <string name="announcements_priority_routine">Notice</string>
     <string name="announcements_read">You have read this</string>
     <string name="announcements_mark_read">I have read this</string>
-    <string name="announcements_close">Close</string>
     <string name="drawer_announcements_title">Announcements</string>
     <string name="drawer_announcements_sub">Notices from the platform</string>
     <string name="drawer_announcement_compose_title">Post an announcement</string>
@@ -389,7 +381,6 @@
     <string name="evidence_override_label">Why release without photos?</string>
 
     <string name="maintenance_title">Pause part of the platform</string>
-    <string name="maintenance_refresh">Refresh</string>
     <string name="maintenance_loading">Checking…</string>
     <string name="maintenance_explainer">Stop one thing at a time. What you write here is shown to whoever is refused.</string>
     <string name="maintenance_none">Everything is running normally.</string>
@@ -568,7 +559,6 @@
     <string name="onboard_worker_verification_notice">Worker Verification Notice</string>
     <string name="guar_choose_group_photo">Choose group photo</string>
     <string name="guar_choose_photo">Choose photo</string>
-    <string name="guar_close">Close</string>
     <string name="guar_full_name_as_on_the_national">Full name (as on the National ID)</string>
     <string name="guar_group_photo">Group photo</string>
     <string name="guar_group_photo_attached">Group photo attached</string>
@@ -714,7 +704,6 @@
     <string name="accountcente_backup_contact_phone_number">Backup contact phone number</string>
     <string name="accountcente_cancel">Cancel</string>
     <string name="accountcente_choose_trade_skills">Choose trade skills</string>
-    <string name="accountcente_close">Close</string>
     <string name="accountcente_emergency_flag_active">EMERGENCY FLAG ACTIVE</string>
     <string name="accountcente_save_backup_contact">Save backup contact</string>
     <string name="accountcente_upload">Upload</string>
@@ -724,24 +713,24 @@
     <string name="admindispute_purpose_hint">e.g. ticket reference</string>
     <string name="admindispute_purpose_label">Reason</string>
     <string name="admindispute_back_to_queue">Back to queue</string>
-    <string name="admindispute_close">Close</string>
     <string name="admindispute_decision_recorded">Decision recorded.</string>
     <string name="admindispute_dispute_disputeid">Dispute $disputeId</string>
     <string name="admindispute_evidence_evidence">Evidence: $evidence</string>
     <string name="admindispute_filed_createdlabel">Filed: $createdLabel</string>
-    <string name="admindispute_refresh">Refresh</string>
     <string name="admindispute_refund_amount_ugx">Refund amount (UGX)</string>
     <string name="admindispute_resolution">Resolution</string>
     <string name="admindispute_resolution_type">Resolution type</string>
     <string name="admindispute_submitting_decision">Submitting decision...</string>
-    <string name="adminqueuesh_admin_verification_queue">ADMIN • VERIFICATION QUEUE</string>
-    <string name="adminqueuesh_close">Close</string>
-    <string name="adminqueuesh_feedback_required_to_reject_request_changes">Feedback (required to reject / request changes)</string>
+    <string name="adminqueuesh_admin_verification_queue">ADMIN • VERIFY QUEUE</string>
+    <string name="adminqueuesh_feedback_required_to_reject_request_changes">Feedback (to reject)</string>
     <string name="adminqueuesh_guarantors_guarantorstatus_replace">Guarantors: ${guarantorStatus.replace(\'_\', \' \')}</string>
-    <string name="adminqueuesh_refresh">Refresh</string>
+    <string name="adminqueuesh_reason_label">Reason (required)</string>
+    <string name="adminqueuesh_suspend">Suspend</string>
+    <string name="adminqueuesh_activate">Activate</string>
+    <string name="adminqueuesh_suspended_flag">Suspended</string>
     <string name="adminqueuesh_submitted_submittedlabel">Submitted: $submittedLabel</string>
-    <string name="adminqueuesh_submitting_decision">Submitting decision…</string>
-    <string name="adminqueuesh_unlock_operator_console_on_this_device">Unlock operator console on this device</string>
+    <string name="adminqueuesh_submitting_decision">Submitting…</string>
+    <string name="adminqueuesh_unlock_operator_console_on_this_device">Unlock operator console</string>
     <string name="chatdrawer_direct_neighbor_chat">DIRECT NEIGHBOR CHAT</string>
     <string name="chatdrawer_safety_firewall_keep_contacts_on_app">Safety Firewall: Keep contacts on-app. Off-app jobs have 0%% escrow protection or insurance guarantee.</string>
     <string name="chatdrawer_type_message_or_response">Type message or response...</string>
@@ -794,7 +783,6 @@
     <string name="providercard_per_hour">per hour</string>
     <string name="providercard_provider_neighborhood_provider_residenceyears_yr">📍 ${provider.neighborhood} (${provider.residenceYears} yrs resident) • ${provider.distanceMiles} mi away</string>
     <string name="safetyreport_dismiss">Dismiss</string>
-    <string name="safetyreport_loading">Loading…</string>
     <string name="safetyreport_outcome_5_characters_required_to_close">Outcome (5+ characters; required to close)</string>
     <string name="servicecatal_selectedcategory_services_categoryservices_size">$selectedCategory Services (${categoryServices.size})</string>
     <string name="servicecatal_1_primary_skill_up_to_2">1 Primary Skill + up to 2 Related Skills (125-Service Catalog)</string>
@@ -931,7 +919,6 @@
     <string name="filter_rate_hint">Providers charging more than this are hidden.</string>
     <string name="filter_done">Show results</string>
     <string name="filter_clear_rate">Clear price limit</string>
-    <string name="filter_dismiss">Close</string>
     <!-- REVIEW-MOD: a review that should not be public. reportReviewForModeration has always
          existed and returned a real server outcome; nothing called it and nothing rendered the
          outcome, so a client had no way to report a review and no way to know one was filed. -->
@@ -976,7 +963,6 @@
     <string name="incapacity_failed">The report could not be filed. Please try again — and if anyone is hurt, call an ambulance now.</string>
     <string name="incapacity_note_only_worker">Only the worker can withdraw this report. The resident who raised it, or an administrator, has to undo it.</string>
     <string name="incapacity_withdraw_keep">Keep it reported</string>
-    <string name="incapacity_close">Close</string>
     <string name="incapacity_open_action">Someone cannot continue this job</string>
     <!-- Scenario 3: the operator's incapacity desk. -->
     <string name="incapacity_desk_title">Incapacity desk</string>
@@ -987,7 +973,6 @@
     <string name="incapacity_desk_role">Raised by</string>
     <string name="incapacity_desk_waiting">Waiting %1$d min</string>
     <string name="incapacity_desk_redacted">The note is not shown in the list. Open the report to read it, which records that you did.</string>
-    <string name="incapacity_desk_refresh">Refresh</string>
     <string name="drawer_incapacity_title">Incapacity desk</string>
     <string name="drawer_incapacity_sub_empty">No open reports</string>
     <string name="drawer_incapacity_sub_count">%1$d open report(s)</string>
@@ -1024,6 +1009,5 @@
     <string name="impersonation_desk_loading">Loading reports…</string>
     <string name="impersonation_desk_fraud_badge">MONEY LOST</string>
     <string name="impersonation_desk_waiting">Waiting %1$d min</string>
-    <string name="impersonation_desk_refresh">Refresh</string>
     <string name="impersonation_open_action">Someone claimed to be support</string>
 </resources>

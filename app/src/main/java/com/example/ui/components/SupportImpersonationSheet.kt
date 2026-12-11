@@ -343,7 +343,7 @@ fun SupportImpersonationSheet(
 
             Spacer(Modifier.height(10.dp))
             OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.incapacity_close))
+                Text(stringResource(R.string.common_close))
             }
         }
     }

@@ -51,6 +51,7 @@ import com.example.data.remote.SkillsExchangeMessagingService
 import com.example.data.remote.TranscribedVoiceJob
 import com.example.data.repository.SkillsExchangeRepository
 import com.example.util.OpportunityLinkMessage
+import com.example.util.ActivationReasonLogic
 import com.example.util.AdminDisputeDecisions
 import com.example.util.AudioRecorderHelper
 import com.example.util.AvailabilityBlockReason
@@ -4236,9 +4237,27 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
 
-    fun setWorkerActivation(userId: String, activate: Boolean, onResult: (Boolean) -> Unit) {
+    /**
+     * Activate or suspend a worker, recording why.
+     *
+     * [reason] is required by the server, which refuses the decision and writes nothing without it. The
+     * check here is a courtesy so an operator sees the problem before a round trip rather than a generic
+     * failure after one; the server is still the authority and enforces its own minimum length. A blank
+     * or too-short reason is refused locally with [authError] set, matching the message the server would
+     * have returned.
+     */
+    fun setWorkerActivation(userId: String, activate: Boolean, reason: String, onResult: (Boolean) -> Unit) {
+        // The same rule the server enforces, in a pure-logic object both sides can be tested against.
+        // Refused locally only so the operator sees why before a round trip; the server is the authority
+        // and would refuse the decision anyway.
+        if (!ActivationReasonLogic.isSubmittable(reason)) {
+            authError.value = ActivationReasonLogic.guidance()
+            onResult(false)
+            return
+        }
+        val normalized = ActivationReasonLogic.normalize(reason)
         viewModelScope.launch {
-            val success = repository.setWorkerActivation(userId, activate)
+            val success = repository.setWorkerActivation(userId, activate, normalized)
             onResult(success)
         }
     }

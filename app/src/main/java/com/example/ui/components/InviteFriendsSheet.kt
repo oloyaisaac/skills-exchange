@@ -215,7 +215,7 @@ fun InviteFriendsSheet(
             }
 
             TextButton(onClick = onReload, enabled = !isLoading, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.invite_refresh), fontSize = 12.sp, color = Slate500)
+                Text(stringResource(R.string.common_refresh), fontSize = 12.sp, color = Slate500)
             }
         }
     }

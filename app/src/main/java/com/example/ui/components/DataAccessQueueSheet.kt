@@ -86,7 +86,7 @@ fun DataAccessQueueSheet(
                     TextButton(onClick = onRefresh, enabled = !state.isLoading) {
                         Text(
                             text = stringResource(
-                                if (state.isLoading) R.string.access_queue_loading else R.string.access_queue_refresh
+                                if (state.isLoading) R.string.app_loading else R.string.common_refresh
                             ),
                             fontSize = 12.sp
                         )

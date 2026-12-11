@@ -62,6 +62,7 @@ kotlinc -no-stdlib -cp "$STDLIB" -nowarn -d "$STUB_OUT" "$STUB_SRC"/*.kt
 # This is the check that matters for UI: it type-checks every composable, every modifier chain, every
 # stringResource key and every callback signature against declarations shaped like the real API.
 COMPOSABLES=(
+  "app/src/main/java/com/example/util/ActivationReasonLogic.kt"
   "app/src/main/java/com/example/util/IncapacityReportLogic.kt"
   "app/src/main/java/com/example/util/SupportCheckLogic.kt"
   "app/src/main/java/com/example/ui/components/WorkerIncapacitySheet.kt"

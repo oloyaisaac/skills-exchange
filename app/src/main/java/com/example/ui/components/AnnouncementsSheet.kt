@@ -81,7 +81,7 @@ fun AnnouncementsSheet(
                     TextButton(onClick = onRefresh, enabled = !state.isLoading) {
                         Text(
                             text = stringResource(
-                                if (state.isLoading) R.string.announcements_loading else R.string.announcements_refresh
+                                if (state.isLoading) R.string.app_loading else R.string.common_refresh
                             ),
                             fontSize = 12.sp
                         )
@@ -181,7 +181,7 @@ fun AnnouncementsSheet(
                 }
 
                 TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.announcements_close), fontSize = 12.sp, color = Slate500)
+                    Text(stringResource(R.string.common_close), fontSize = 12.sp, color = Slate500)
                 }
             }
         }
@@ -440,7 +440,7 @@ fun AnnouncementComposerSheet(
                             color = Slate900
                         )
                         TextButton(onClick = onRefreshHistory, enabled = !state.isLoadingHistory) {
-                            Text(stringResource(R.string.announcements_refresh), fontSize = 11.5.sp)
+                            Text(stringResource(R.string.common_refresh), fontSize = 11.5.sp)
                         }
                     }
 
@@ -519,7 +519,7 @@ fun AnnouncementComposerSheet(
                 }
 
                 TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.announcements_close), fontSize = 12.sp, color = Slate500)
+                    Text(stringResource(R.string.common_close), fontSize = 12.sp, color = Slate500)
                 }
             }
         }

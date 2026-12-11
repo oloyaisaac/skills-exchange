@@ -6,7 +6,9 @@
   records that as an open item rather than presenting this as a finished locale.
 -->
 <resources>
-    <string name="app_loading">Inapakia…</string>
+    <string name="app_loading">    <string name="common_close">Funga</string>
+    <string name="common_refresh">Sasisha</string>
+Inapakia…</string>
     <string name="safety_sos_panic">MSAADA WA HARAKA</string>
     <string name="safety_sos_stand_down">SIMAMISHA</string>
     <string name="safety_sos_active_note">Tahadhari ya dharura inaendelea. Maelezo ya jukwaa kuhusu ujumbe uliotumwa yanaonekana hapa chini.</string>
@@ -24,7 +26,6 @@
     <string name="incident_type_unsafe_conditions">Mazingira ya kazi yasiyo salama</string>
     <string name="incident_type_discrimination">Ubaguzi</string>
     <string name="incident_type_privacy_breach">Ukiukaji wa faragha</string>
-    <string name="incident_type_other">Kitu kingine</string>
     <string name="incident_severity_heading">Ni mbaya kwa kiwango gani?</string>
     <string name="incident_severity_low">Chini — hakuna aliye hatarini sasa hivi</string>
     <string name="incident_severity_medium">Kati — inahitaji uangalizi hivi karibuni</string>
@@ -119,7 +120,6 @@
     <string name="sos_desk_unlock">Fungua dawati la mwendeshaji kwenye kifaa hiki</string>
     <string name="sos_desk_none_active">Hakuna tukio linaloendelea</string>
     <string name="sos_desk_active_count">Tukio %1$d linaloendelea</string>
-    <string name="sos_desk_refresh">Onyesha upya</string>
     <string name="sos_desk_refreshing">Inaonyesha upya…</string>
     <string name="sos_desk_empty">Hakuna SOS inayoendelea. Ama hakuna anayehitaji msaada, au akaunti hii haina idhini ya msimamizi.</string>
     <string name="sos_desk_ack">Thibitisha</string>
@@ -134,7 +134,6 @@
     <string name="sos_desk_raiser">Aliyeibua %1$s</string>
     <string name="sos_desk_unknown_raiser">haijulikani</string>
     <string name="sos_desk_unknown_time">muda haijulikani</string>
-    <string name="sos_desk_close">Funga</string>
     <string name="sos_desk_title">DAWATI LA USALAMA • SOS INAYOENDELEA</string>
     <string name="drawer_dispute_title">Usuluhishi wa Migogoro</string>
     <string name="drawer_dispute_sub">Kagua migogoro, ushahidi na maazimio yaliyotolewa</string>
@@ -203,7 +202,6 @@
     <string name="invite_code_label">Namba yake ya mwaliko</string>
     <string name="invite_code_hint">Herufi au namba 7, mf. K7M2PQR</string>
     <string name="invite_accept">Tumia namba hii</string>
-    <string name="invite_refresh">Onyesha upya</string>
     <string name="drawer_invite_title">Karibisha marafiki</string>
     <string name="drawer_invite_sub">Shiriki namba yako na uone waliojiunga</string>
 
@@ -243,7 +241,6 @@
     <string name="filter_sort_experience">Wenye uzoefu zaidi</string>
 
     <string name="appeal_queue_title">Rufaa za usalama</string>
-    <string name="appeal_queue_refresh">Sasisha</string>
     <string name="appeal_queue_loading">Inapakia...</string>
     <string name="appeal_queue_explainer">Watu ambao akaunti yao ilizuiliwa wanaweza kuomba iangaliwe tena. Ni mtu asiyeshiriki tu anayeweza kuamua. Zile zinazokaribia kuisha huwa mbele.</string>
     <string name="appeal_queue_empty">Hakuna rufaa zinazosubiri</string>
@@ -267,8 +264,6 @@
 
     <string name="access_queue_title">Maombi ya data binafsi</string>
     <string name="access_queue_explainer">Watu wameomba nakala ya kile tunachohifadhi kuwahusu. Kila ombi lina muda wa mwisho.</string>
-    <string name="access_queue_refresh">Onyesha upya</string>
-    <string name="access_queue_loading">Inapakia…</string>
     <string name="access_queue_empty">Hakuna kinachosubiri</string>
     <string name="access_queue_empty_help">Kila ombi hadi sasa limejibiwa.</string>
     <string name="access_queue_deciding">Ombi {0}</string>
@@ -287,8 +282,6 @@
     <string name="drawer_access_queue_sub">Jibu maombi ya nakala ya data ya mtu</string>
 
     <string name="announcements_title">Matangazo</string>
-    <string name="announcements_refresh">Onyesha upya</string>
-    <string name="announcements_loading">Inapakia…</string>
     <string name="announcements_empty">Hakuna jipya</string>
     <string name="announcements_empty_help">Matangazo kutoka kwa jukwaa yataonekana hapa.</string>
     <string name="announcements_priority_critical">MUHIMU — TAFADHALI SOMA</string>
@@ -296,7 +289,6 @@
     <string name="announcements_priority_routine">Tangazo</string>
     <string name="announcements_read">Umesoma hili</string>
     <string name="announcements_mark_read">Nimesoma hili</string>
-    <string name="announcements_close">Funga</string>
     <string name="drawer_announcements_title">Matangazo</string>
     <string name="drawer_announcements_sub">Matangazo kutoka kwa jukwaa</string>
     <string name="drawer_announcement_compose_title">Tangaza jambo</string>
@@ -345,7 +337,6 @@
     <string name="evidence_override_label">Kwa nini utoe bila picha?</string>
 
     <string name="maintenance_title">Simamisha sehemu ya jukwaa</string>
-    <string name="maintenance_refresh">Onyesha upya</string>
     <string name="maintenance_loading">Inakagua…</string>
     <string name="maintenance_explainer">Simamisha kitu kimoja kwa wakati. Unachoandika hapa kinaonyeshwa kwa yeyote anayekataliwa.</string>
     <string name="maintenance_none">Kila kitu kinaenda kawaida.</string>
@@ -798,7 +789,6 @@
     <string name="guar_choose_photo">Choose photo</string>
     <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
          than an English one a reader can at least recognise as English. -->
-    <string name="guar_close">Close</string>
     <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
          than an English one a reader can at least recognise as English. -->
     <string name="guar_full_name_as_on_the_national">Full name (as on the National ID)</string>
@@ -1104,7 +1094,6 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="accountcente_choose_trade_skills">Choose trade skills</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="accountcente_close">Close</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="accountcente_emergency_flag_active">EMERGENCY FLAG ACTIVE</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1122,7 +1111,6 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_back_to_queue">Back to queue</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="admindispute_close">Close</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_decision_recorded">Decision recorded.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1132,7 +1120,6 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_filed_createdlabel">Filed: $createdLabel</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="admindispute_refresh">Refresh</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_refund_amount_ugx">Refund amount (UGX)</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1142,21 +1129,23 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_submitting_decision">Submitting decision...</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="adminqueuesh_admin_verification_queue">ADMIN • VERIFICATION QUEUE</string>
+    <string name="adminqueuesh_admin_verification_queue">ADMIN • VERIFY QUEUE</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="adminqueuesh_close">Close</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="adminqueuesh_feedback_required_to_reject_request_changes">Feedback (required to reject / request changes)</string>
+    <string name="adminqueuesh_feedback_required_to_reject_request_changes">Feedback (to reject)</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="adminqueuesh_guarantors_guarantorstatus_replace">Guarantors: ${guarantorStatus.replace(\'_\', \' \')}</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="adminqueuesh_refresh">Refresh</string>
+    <string name="adminqueuesh_reason_label">Sababu (inahitajika)</string>
+    <string name="adminqueuesh_suspend">Simamisha</string>
+    <string name="adminqueuesh_activate">Wezesha</string>
+    <string name="adminqueuesh_suspended_flag">Amesimamishwa</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="adminqueuesh_submitted_submittedlabel">Submitted: $submittedLabel</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="adminqueuesh_submitting_decision">Submitting decision…</string>
+    <string name="adminqueuesh_submitting_decision">Submitting…</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="adminqueuesh_unlock_operator_console_on_this_device">Unlock operator console on this device</string>
+    <string name="adminqueuesh_unlock_operator_console_on_this_device">Unlock operator console</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="chatdrawer_direct_neighbor_chat">DIRECT NEIGHBOR CHAT</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1262,7 +1251,6 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="safetyreport_dismiss">Dismiss</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="safetyreport_loading">Loading…</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="safetyreport_outcome_5_characters_required_to_close">Outcome (5+ characters; required to close)</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1418,7 +1406,6 @@
     <string name="filter_rate_hint">Watoa huduma wanaotoza zaidi ya kiasi hiki wanafichwa.</string>
     <string name="filter_done">Onyesha matokeo</string>
     <string name="filter_clear_rate">Ondoa kikomo cha bei</string>
-    <string name="filter_dismiss">Funga</string>
     <!-- REVIEW-MOD: a review that should not be public. -->
     <string name="review_report_action">Ripoti maoni haya</string>
     <string name="review_report_sheet_title">RIPOTI MAONI</string>
@@ -1461,7 +1448,6 @@
     <string name="incapacity_failed">Ripoti haikuweza kuwasilishwa. Tafadhali jaribu tena — na ikiwa mtu amejeruhiwa, piga simu ya gari la wagonjwa sasa.</string>
     <string name="incapacity_note_only_worker">Ni mfanyakazi tu anayeweza kuondoa ripoti hii. Mkazi aliyeiwasilisha, au msimamizi, anapaswa kuiondoa.</string>
     <string name="incapacity_withdraw_keep">Iache iripotiwe</string>
-    <string name="incapacity_close">Funga</string>
     <string name="incapacity_open_action">Mtu hawezi kuendelea na kazi hii</string>
     <!-- Scenario 3: DRAFT Swahili, on the same terms as the rest of this file. -->
     <string name="incapacity_desk_title">Dawati la hali ya kushindwa kuendelea</string>
@@ -1472,7 +1458,6 @@
     <string name="incapacity_desk_role">Iliwasilishwa na</string>
     <string name="incapacity_desk_waiting">Inasubiri dakika %1$d</string>
     <string name="incapacity_desk_redacted">Maelezo hayaonekani kwenye orodha. Fungua ripoti ili kuvisoma, na hilo linarekodiwa.</string>
-    <string name="incapacity_desk_refresh">Onyesha upya</string>
     <string name="drawer_incapacity_title">Dawati la hali ya kushindwa kuendelea</string>
     <string name="drawer_incapacity_sub_empty">Hakuna ripoti wazi</string>
     <string name="drawer_incapacity_sub_count">Ripoti %1$d wazi</string>
@@ -1509,6 +1494,5 @@
     <string name="impersonation_desk_loading">Inapakia ripoti…</string>
     <string name="impersonation_desk_fraud_badge">PESA IMEPOTEA</string>
     <string name="impersonation_desk_waiting">Inasubiri dakika %1$d</string>
-    <string name="impersonation_desk_refresh">Onyesha upya</string>
     <string name="impersonation_open_action">Mtu alidai kuwa msaada</string>
 </resources>

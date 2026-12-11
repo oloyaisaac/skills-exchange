@@ -77,6 +77,18 @@ fun main() {
     check("getImpersonationQueue accepts status",
         C.payload("getImpersonationQueue", "status" to "OPEN") == mapOf("status" to "OPEN"))
 
+    println("CallableContracts — worker activation (audit reason)")
+    // The reason is REQUIRED: the server refuses the decision otherwise and writes nothing, because the
+    // audit row exists to answer why a person's income was switched off or back on. The contract omitted
+    // the field entirely, so payload() dropped it and every row recorded no reason at all.
+    check("setWorkerActivationStatus requires a reason",
+        throws("x") { C.payload("setWorkerActivationStatus", "userId" to "u1", "activate" to true) })
+    check("setWorkerActivationStatus requires activate as BOOLEAN",
+        throws("x") { C.payload("setWorkerActivationStatus", "userId" to "u1", "activate" to "yes", "reason" to "safety hold") })
+    check("setWorkerActivationStatus accepts a full request",
+        C.payload("setWorkerActivationStatus", "userId" to "u1", "activate" to false, "reason" to "safety hold") ==
+            mapOf("userId" to "u1", "activate" to false, "reason" to "safety hold"))
+
     println("CallableContracts — invariants")
     // An unregistered name must fail loudly; otherwise a typo becomes a call to a callable that may exist.
     check("unknown callable is refused",

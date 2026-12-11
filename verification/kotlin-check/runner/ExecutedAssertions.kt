@@ -1,5 +1,6 @@
 import com.example.util.IncapacityReportLogic as I
 import com.example.util.SupportCheckLogic as S
+import com.example.util.ActivationReasonLogic as A2
 
 var pass = 0; var fail = 0
 fun check(name: String, condition: Boolean) {
@@ -37,6 +38,16 @@ fun main() {
     check("cannot-tell is CAUTION (not urgent)", S.emphasisOf(S.Verdict.CANNOT_TELL) == S.Emphasis.CAUTION)
     check("never-asks on every verdict", S.Verdict.entries.all { S.mustIncludeNeverAsks(it) })
     check("report offered on every verdict", S.Verdict.entries.all { S.shouldOfferReport(it) })
+
+    println("ActivationReasonLogic")
+    check("bounds match the server", A2.MIN_LENGTH == 5 && A2.MAX_LENGTH == 500)
+    check("blank reasons refused", !A2.isSubmittable(null) && !A2.isSubmittable("") && !A2.isSubmittable("    "))
+    check("boundary is inclusive", !A2.isSubmittable("abcd") && A2.isSubmittable("abcde"))
+    check("whitespace collapsed", A2.normalize("  safety   hold  ") == "safety hold")
+    check("escape stripped", A2.normalize("suspend\u001b[31m now") == "suspend [31m now")
+    check("format chars removed", A2.normalize("safety\u200dhold") == "safetyhold")
+    check("bounded", A2.normalize("x".repeat(A2.MAX_LENGTH + 500)).length == A2.MAX_LENGTH)
+    check("no split surrogate", A2.normalize("a".repeat(A2.MAX_LENGTH - 1) + "\uD83D\uDE00").last().isHighSurrogate().not())
 
     println("\n$pass passed, $fail failed")
     if (fail > 0) throw System.exit(1) as Nothing

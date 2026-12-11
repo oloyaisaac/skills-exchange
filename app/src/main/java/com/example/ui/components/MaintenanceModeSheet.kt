@@ -84,7 +84,7 @@ fun MaintenanceModeSheet(
                     TextButton(onClick = onRefresh, enabled = !state.isLoading) {
                         Text(
                             text = stringResource(
-                                if (state.isLoading) R.string.maintenance_loading else R.string.maintenance_refresh
+                                if (state.isLoading) R.string.maintenance_loading else R.string.common_refresh
                             ),
                             fontSize = 12.sp
                         )
@@ -289,7 +289,7 @@ fun MaintenanceModeSheet(
                 }
 
                 TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.announcements_close), fontSize = 12.sp, color = Slate500)
+                    Text(stringResource(R.string.common_close), fontSize = 12.sp, color = Slate500)
                 }
             }
         }

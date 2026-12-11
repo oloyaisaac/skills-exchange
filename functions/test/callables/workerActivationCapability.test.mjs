@@ -63,7 +63,10 @@ test("a verification officer may admit a worker but may not suspend one", async 
   const { fake, load } = withBackend();
   const { lib } = await load();
 
-  const approved = await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, VERIFIER);
+  const approved = await lib.setWorkerActivationStatus.run(
+    { userId: WORKER, activate: true, reason: "KYC approved and training completed" },
+    VERIFIER
+  );
   assert.equal(approved.success, true);
   assert.equal(fake.rows("providers").get(WORKER).isActivated, true);
 
@@ -91,7 +94,15 @@ test("a safety officer may suspend a worker but may not admit one", async () => 
   assert.equal(suspended.success, true);
   assert.equal(fake.rows("providers").get(WORKER).isActivated, false);
 
-  const refused = await refusal(lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, SAFETY));
+  // Well-formed apart from the capability: the argument validation (which now includes the reason)
+  // runs first by design, so a request missing its reason would be refused as `invalid-argument` and
+  // this test would no longer be about the capability at all.
+  const refused = await refusal(
+    lib.setWorkerActivationStatus.run(
+      { userId: WORKER, activate: true, reason: "KYC approved and training completed" },
+      SAFETY
+    )
+  );
   assert.equal(refused.code, "permission-denied");
   assert.match(refused.message, /verification\.review/);
   assert.equal(fake.rows("providers").get(WORKER).isActivated, false);
@@ -101,11 +112,18 @@ test("a support officer can do neither, and the refusal names the capability for
   const { fake, load } = withBackend();
   const { lib } = await load();
 
-  const toActivate = await refusal(lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, SUPPORT));
+  const toActivate = await refusal(
+    lib.setWorkerActivationStatus.run(
+      { userId: WORKER, activate: true, reason: "KYC approved and training completed" },
+      SUPPORT
+    )
+  );
   assert.equal(toActivate.code, "permission-denied");
   assert.match(toActivate.message, /verification\.review/);
 
-  const toSuspend = await refusal(lib.setWorkerActivationStatus.run({ userId: WORKER, activate: false }, SUPPORT));
+  const toSuspend = await refusal(
+    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: false, reason: "safety hold" }, SUPPORT)
+  );
   assert.equal(toSuspend.code, "permission-denied");
   assert.match(toSuspend.message, /user\.suspend/);
 
@@ -125,9 +143,12 @@ test("a malformed request is still an argument error, not a capability refusal",
 test("a pre-migration admin token keeps both powers", async () => {
   const { fake, load } = withBackend();
   const { lib } = await load();
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, LEGACY);
+  await lib.setWorkerActivationStatus.run(
+    { userId: WORKER, activate: true, reason: "KYC approved and training completed" },
+    LEGACY
+  );
   assert.equal(fake.rows("providers").get(WORKER).isActivated, true);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: false, reason: "x" }, LEGACY);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: false, reason: "safety hold" }, LEGACY);
   assert.equal(fake.rows("providers").get(WORKER).isActivated, false);
 
   // ...and both decisions are attributed.

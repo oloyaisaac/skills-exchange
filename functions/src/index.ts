@@ -250,7 +250,14 @@ import {
   planAdminSosTransition,
   refusalForSosTransition,
 } from "./sosAbuse";
-import { hasAdminClaim, buildAdminAuditRecord, evaluateAdminAccess, type AdminAuditAction } from "./admin";
+import {
+  hasAdminClaim,
+  buildAdminAuditRecord,
+  evaluateAdminAccess,
+  sanitizeReason,
+  REASON_MIN_LENGTH,
+  type AdminAuditAction,
+} from "./admin";
 import {
   MEDICAL_EMERGENCY_NOTICE,
   abuseRiskSignals,
@@ -5649,6 +5656,28 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
     );
   }
 
+  // AUDIT-R24 (completed): the reason is REQUIRED, and it is required HERE, before any write.
+  //
+  // This record exists to answer why a person's income was switched off (suspension) or switched back
+  // on (activation). Until this change the callable read `data?.reason` and the client contract did not
+  // declare the field, so `payload()` dropped it and every audit row recorded no reason at all -- the
+  // `undefined` the review found. The action is now in `ACTIONS_REQUIRING_REASON`, and `reason` is a
+  // declared, required client field.
+  //
+  // Read as part of the argument validation, which this callable deliberately performs BEFORE the
+  // capability gate: a malformed request is a client bug and should say so, while a capability refusal
+  // is a policy decision (see the note above the gate). Checked before any write for the separate
+  // reason that a refusal which had already flipped the flag would need compensating, and a missing
+  // reason is a request to fix, not a decision to revert.
+  const reason = sanitizeReason(data?.reason);
+  if (reason.length < REASON_MIN_LENGTH) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      `A reason is required: explain in at least ${REASON_MIN_LENGTH} characters why this worker is ` +
+        "being activated or suspended. It is recorded in the audit trail with your account."
+    );
+  }
+
   // REM-094: one callable, two different powers, so one capability would be the wrong shape.
   //
   // Activating is an APPROVAL -- the worker has passed KYC and training, and the decision releases
@@ -5726,7 +5755,8 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
         action: activate ? "WORKER_ACTIVATE" : "WORKER_SUSPEND",
         targetUid: userId,
         actor: context.auth?.uid,
-        reason: data?.reason,
+        // Already sanitised above; passed through so the stored value is exactly what was validated.
+        reason,
         before: { isActivated: wasActivated },
         after: { isActivated: activate },
       });
@@ -6668,7 +6698,11 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
             action: "WORKER_SUSPEND",
             targetUid: suspendedUid,
             actor: context.auth?.uid,
-            reason: adminNotes || `dispute ${disputeId} resolved as ${resolutionType}`,
+            // A suspension raised through a dispute is not the operator typing a reason; it is the
+            // dispute they just decided. `adminNotes` when they wrote something, otherwise a sentence
+            // that names the dispute -- never empty, because WORKER_SUSPEND now requires an explanation
+            // and the honest one here is the record that caused it.
+            reason: sanitizeReason(adminNotes) || `dispute ${disputeId} resolved as ${resolutionType}`,
             before: {
               isActivated: wasActivated,
               updatedAt: priorSuspendedUpdatedAt.present ? "present" : "absent",

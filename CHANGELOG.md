@@ -1,3 +1,39 @@
+## 2026-11-24 — Worker activation audit: the reason that was never sent, and the buttons that were never there
+
+The open defect from the verification round: `setWorkerActivationStatus` recorded `reason: data?.reason`
+while `CallableContracts.kt` declared no such field, so `payload()` dropped the operator's explanation and
+**every** `WORKER_ACTIVATE` / `WORKER_SUSPEND` audit row was written without one.
+
+- **The rule now lives where every decision passes through.** `ACTIONS_REQUIRING_REASON` names the two
+  actions in `functions/src/admin.ts`, new `sanitizeReason` normalises the text, and
+  `buildAdminAuditRecord` throws for those actions without a reason of at least five characters. Putting
+  it only in the callable would have left the next caller of `recordAdminDecision` free to skip it.
+- **Refused before any write.** The callable validates and sanitises the reason during argument
+  validation, so a refusal leaves nothing to compensate and no audit row. Asserted on the data: no
+  `admin_audit` row, no notification, activation flag untouched.
+- **`resolveDispute` covered too.** It is the other writer of `WORKER_SUSPEND`, and its reason is the
+  dispute rather than a typed explanation. The fallback is sanitised and satisfies the rule, so
+  arbitration-time suspensions cannot fail their own audit.
+- **A second, deeper defect: the control did not exist.** `AdminVerificationQueueSheet` had Approve /
+  Changes / Reject for KYC and **no suspend or activate control at all**, so even a correct backend was
+  unreachable from any screen — the same "built, tested, no caller" class as `reportIncident`. Activate
+  and Suspend buttons with a required reason field are now in the sheet, wired through the ViewModel
+  method that previously had no call site.
+- **Two sanitisers, one behaviour.** `ActivationReasonLogic` (Kotlin) and `sanitizeReason` (TypeScript)
+  are executed over the same inputs and agree on every case — including the one that disagreed at first,
+  where Kotlin turned a zero-width joiner into a space and TypeScript removed it.
+- **A pre-existing flake found and fixed.** `doorstepPin.test.mjs` asserted that a SHA-256 hex digest does
+  not contain the digits `"4829"`. Measured over 200,000 hashes, it does **0.098%** of the time — roughly
+  one failure in 1,020 full runs, for no defect. It was observed failing once, immediately after an
+  unrelated change, which is exactly how a flake gets blamed on the change that followed it. Replaced with
+  assertions that hold always.
+- **A resource tree at its limit, given real slack.** Deduplicating single-use copies of `Refresh` (10
+  keys), `Close` (8), and the loading strings recovered ~1.9 KB without changing a word of user-facing
+  copy — and fixed `safetyreport_loading`, which was untranslated in Swahili.
+
+Measured: backend **2052/2052** (203 callables), `tsc` clean, guards **126/127** (`check_lint_report`
+unchanged), Kotlin + contract assertions **67/67**, 20 new backend tests and 11 new JVM tests.
+
 ## 2026-11-24 — Verification round: Kotlin compiled for the first time, and a shipped bug the compilers could not see
 
 The previous round ended with Areas A and B built, tested at the backend, and **uncompiled** — "Kotlin is

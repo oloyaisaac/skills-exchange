@@ -90,7 +90,7 @@ fun SafetyIncidentSheet(
         "unsafe_conditions" to R.string.incident_type_unsafe_conditions,
         "discrimination" to R.string.incident_type_discrimination,
         "privacy_breach" to R.string.incident_type_privacy_breach,
-        "other" to R.string.incident_type_other
+        "other" to R.string.incapacity_preset_other
     )
     val severities = listOf(
         "LOW" to R.string.incident_severity_low,

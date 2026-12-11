@@ -1297,8 +1297,8 @@ class SkillsExchangeRepository(
         return firebaseService.reviewWorkerApplication(userId, decision, feedback)
     }
 
-    suspend fun setWorkerActivation(userId: String, activate: Boolean): Boolean {
-        return firebaseService.setWorkerActivationStatus(userId, activate)
+    suspend fun setWorkerActivation(userId: String, activate: Boolean, reason: String): Boolean {
+        return firebaseService.setWorkerActivationStatus(userId, activate, reason)
     }
 
     // ==================== R10: Safety Desk (reports triage) ====================

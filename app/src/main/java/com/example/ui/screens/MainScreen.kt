@@ -1350,6 +1350,9 @@ fun MainScreen(
         onSubmitDecision = { userId, decision, feedback, onResult ->
             viewModel.submitAdminDecision(userId, decision, feedback, onResult)
         },
+        onSetActivation = { userId, activate, reason, onResult ->
+            viewModel.setWorkerActivation(userId, activate, reason, onResult)
+        },
         onDismiss = { isAdminQueueOpen = false }
     )
 

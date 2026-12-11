@@ -117,7 +117,7 @@ fun SafetyReportQueueSheet(
             }
 
             if (isLoading && queue.isEmpty()) {
-                Text(text = stringResource(R.string.safetyreport_loading), fontSize = 11.sp, color = Slate500)
+                Text(text = stringResource(R.string.app_loading), fontSize = 11.sp, color = Slate500)
             } else if (queue.isEmpty()) {
                 Text(
                     text = stringResource(R.string.safety_desk_empty),

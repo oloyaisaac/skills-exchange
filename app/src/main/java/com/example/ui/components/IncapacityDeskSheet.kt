@@ -136,7 +136,7 @@ fun IncapacityDeskSheet(
 
             Spacer(Modifier.height(16.dp))
             OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.incapacity_desk_refresh))
+                Text(stringResource(R.string.common_refresh))
             }
         }
     }
@@ -239,7 +239,7 @@ fun ImpersonationDeskSheet(
 
             Spacer(Modifier.height(16.dp))
             OutlinedButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.impersonation_desk_refresh))
+                Text(stringResource(R.string.common_refresh))
             }
         }
     }
