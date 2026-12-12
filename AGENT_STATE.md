@@ -1,7 +1,7 @@
 ## 2026-12-11 — CI verification milestone: the emulator ran, and it found what reading could not
 
-**HEAD of record: `73666f03` on `arena/15535ed2-skills-exchange`. Nothing deployed, no claims touched, no
-migration flag set, no account provisioned or listed.**
+**HEAD of record: `fd1927b6` on `arena/15535ed2-skills-exchange` (PR #222). Nothing deployed, no claims
+touched, no migration flag set, no account provisioned or listed.**
 
 ### READ FIRST: PR #221 was merged mid-milestone, and it does NOT contain the fix below
 
@@ -23,15 +23,23 @@ guard, the inventory tool, the migration-readiness assessment, and the documenta
 tree contains **no scaffolding** -- the seven `TEMPORARY`/`MUTATION TEST` commits were followed by commits
 that reverted them, and `git diff 4fdcb70 HEAD` is exactly the 17-file delta above.
 
-**A new PR is required to land the fix, and creating one was outside this milestone's authorization.** That
-is an owner action, not an agent one.
+**PR #222 was opened at the owner's instruction to land the fix. It is open, `MERGEABLE`/`CLEAN`, with all 21
+CI contexts green on `fd1927b6`. Merging is the owner's action, not an agent one.**
 
 **The shape of that PR, measured after the sandbox was rebuilt (do not re-derive this):** the branch is
 **21 commits ahead** of `main`, but only the first 8 are in `main` under the squash, so the *file* delta is
-**17 files, +868/−33** — the rules fix, its regression test, the guard, the inventory tool and its tests, the
+**17 files, +882/−33** — the rules fix, its regression test, the guard, the inventory tool and its tests, the
 migration-readiness document, and the documentation corrections. `git diff --stat origin/main..HEAD` is the
 number to read; `rev-list --count origin/main..HEAD` is misleading here because a squash merge rewrites
 identity rather than fast-forwarding.
+
+**RESOLVED: the PR first showed 83 files and `CONFLICTING`.** Both symptoms had one cause. The squash made
+this branch and `main` "add" the same lines independently, so merging would be add/add -- git reported 10
+conflicting files, all of them files where the branch carries main's content *plus* a correction. Resolving
+to the branch side was provably lossless, not assumed: the resulting tree is **byte-identical to `4bf85c1e`**
+(`git diff --name-only 4bf85c1e` -> 0 files). The merge commit fixed the displayed diff too, because GitHub
+now computes it from the merge base rather than the stale squash point: **83 files -> 17 files**. No rebase,
+no force-push.
 
 **One measurement trap, recorded because it cost time:** this clone is **shallow**
 (`git rev-parse --is-shallow-repository` → `true`). In a shallow clone `origin/main` appears to have no
