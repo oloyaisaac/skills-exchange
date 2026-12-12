@@ -335,22 +335,43 @@ service cloud.firestore {
     // this rule the owner could send `escrowStatus = "RELEASED_TO_WORKER"` in the same update that
     // moved the status, forging payment at the rules layer.
     function escrowTransitionAllowed() {
-      return request.resource.data.escrowStatus == resource.data.escrowStatus ||
-        ((request.auth.uid == resource.data.assignedProviderUid ||
-          request.auth.uid == resource.data.assignedProviderId) &&
+      // FOUND BY THE FIRST EMULATOR RUN THAT COULD BE READ (run 48863643737, log published to
+      // `ci-logs-rules`). The emulator reported, verbatim:
+      //
+      //     evaluation error at L1276:24 for 'update' @ L1276,
+      //     Property escrowStatus is undefined on object.
+      //
+      // A bare `resource.data.escrowStatus` on a document that does not have the field RAISES; it does
+      // not compare as null. A REQUESTED job created before escrow was recorded has no `escrowStatus`,
+      // and `assignedProviderUid`/`assignedProviderId`/`postedByUid` are read the same way. An erroring
+      // rule denies, so the suite's deny-assertions still passed and this was invisible -- but it denies
+      // for the wrong reason, and any future reordering that moves the erroring term into an `||`
+      // alongside a legitimate path turns "not allowed" into "cannot be allowed".
+      //
+      // `.get(field, '')` makes absence a VALUE, so the term answers false instead of throwing. This
+      // changes no decision: no absent field ever equalled a value before, it only threw. Every
+      // comparison below is between the same strings as before for documents that have the fields.
+      return request.resource.data.escrowStatus == resource.data.get('escrowStatus', '') ||
+        ((request.auth.uid == resource.data.get('assignedProviderUid', '') ||
+          request.auth.uid == resource.data.get('assignedProviderId', '')) &&
          request.resource.data.escrowStatus in ['WORK_IN_PROGRESS', 'PROOF_SUBMITTED']) ||
-        (request.auth.uid == resource.data.postedByUid &&
+        (request.auth.uid == resource.data.get('postedByUid', '') &&
          request.resource.data.escrowStatus in ['QUOTE_PENDING', 'DEPOSIT_PROMPTED']);
     }
 
     // R07-P2-03: the amounts a job is priced at may only be edited by its owner while the job is
     // still unpriced/unaccepted. Once money is attached they are immutable from a client.
     function jobMoneyPinned() {
+      // Same defect and same fix as `escrowTransitionAllowed()` above: `resource.data.escrowStatus` and
+      // `resource.data.postedByUid` are bare reads on the EXISTING document. This is the exact term the
+      // emulator named -- "Property escrowStatus is undefined on object" -- because a job priced but not
+      // yet deposited has no `escrowStatus`. `.get()` with a default turns the raise into a false
+      // comparison, which is a denial, which is what the term was already deciding by accident.
       return !request.resource.data.diff(resource.data).affectedKeys()
           .hasAny(['grandTotal', 'platformFee', 'laborTotal', 'materialsSubtotal', 'budget']) ||
-        (request.auth.uid == resource.data.postedByUid &&
-         resource.data.status in ['REQUESTED', 'QUOTED'] &&
-         resource.data.escrowStatus == 'QUOTE_PENDING');
+        (request.auth.uid == resource.data.get('postedByUid', '') &&
+         resource.data.get('status', '') in ['REQUESTED', 'QUOTED'] &&
+         resource.data.get('escrowStatus', '') == 'QUOTE_PENDING');
     }
 
     // SEC-005: the approval gate reads every field an approval can actually land in.

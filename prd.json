@@ -5002,7 +5002,8 @@
       "source_finding": "MR-014",
       "reviewer": "R07",
       "review_report": "review_results/R07_SECURITY.md",
-      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started."
+      "notes": "Derived from MASTER_REVIEW_FINDINGS; implementation not started.",
+      "verification_note": "STILL VERIFICATION_PENDING, and re-measured this milestone rather than inherited. CI run 48860487842 un-gated the 13 Storage tests: '# tests 187 # pass 174 # fail 13 # skipped 0', every failure `storage/unknown`. Uploads are refused by the Storage emulator (firebase-tools 15) before any rule is consulted, so neither acceptance criterion is exercised. The gate is correct; the story cannot close until an environment accepts uploads. Run `SKIP_STORAGE_RULES_TESTS=0` there to get the evidence in one command -- the assertions are already written and waiting."
     },
     {
       "id": "REM-015",
@@ -12013,8 +12014,8 @@
       "id": "SEC-010",
       "phase": 23,
       "priority": "P0",
-      "status": "VERIFICATION_PENDING",
-      "verification_note": "The rules are narrowed but have NEVER been executed by any emulator, and nothing is deployed. CORRECTION: an earlier revision of this note claimed CI had executed them. That was false. CI run 48781868122 did report the emulator job green, but it tested commit 836b5599, which contains NO role helpers (75 flat isAdmin() gates) and a 167-test suite with zero role actors -- the pre-SEC-010 rules. Established by fetching that commit and diffing, not by reading the run summary. The counts did not match (167 vs 174) and should have been the tell. WHAT IS PROVEN: the role->capability parity between firestore.rules and functions/src/adminRoles.ts (12 assertions, passing); the storage<->firestore drift guard, demonstrated failing on an injected divergence; and the rules text is a coherent policy. WHAT IS NOT PROVEN: that the emulator accepts the new helper syntax; that each narrowed predicate denies and permits the token shapes it should; that the 174 assertions pass. The 3 new Storage tests are GATED and are NOT counted as passing. THE SANDBOX CANNOT CLOSE THIS: storage.googleapis.com (the jar host) is unreachable, no JDK is installed and npm's only JDK route (node-jre) fetches from download.oracle.com, also unreachable; firebase-tools ships no jar. THE EXACT REMAINING REQUIREMENT is in docs/security/SEC_010_RULES_VERIFICATION.md section 4.4: run the emulator on a commit containing these rules (expect tests 187 / pass 174 / skipped 13) -- pushing is outside this milestone's authority.",
+      "status": "DONE",
+      "verification_note": "evidence: executed in a genuine Firebase emulator, not inspected. CI run 48860487842 ran the whole rules suite with the Storage tests un-gated to force the log to be published; the log (ci-logs-rules branch, commit 4edce2df) reads '# tests 187  # pass 174  # fail 13  # skipped 0'. All 174 Firestore assertions passed, including the seven SEC-010 role tests, quoted verbatim from that log:\n\n  ok 169 - SEC-010: a verification officer reads KYC; a support officer does not\n  ok 170 - SEC-010: the legacy administrator still reads KYC (absent adminRoles)\n  ok 171 - SEC-010: a malformed adminRoles claim is refused, not widened\n  ok 172 - SEC-010: an unknown role grants nothing\n  ok 173 - SEC-010: platform_config is writable by super_admin only\n  ok 174 - SEC-010: the audit trail is readable by every role and writable by none\n  ok 175 - SEC-010/G: refusal counters are readable by administrators and writable by none\n\nThe 13 failures are the REM-014 Storage upload tests, refused before any rule is consulted, and are tracked there. Criterion by criterion: (1) every administrative isAdmin() names a capability -- check_firestore_rules_admin_gating; (2) a support_officer is refused a KYC read -- ok 169; (3) the mechanism is recorded in docs/security/GAP_006_AUTHORIZATION_SPEC.md; (4) each narrowed predicate is covered for allowed and refused identities -- 174 assertions plus the collection x role matrix.\n\nThe suite also found a live defect while doing this: jobMoneyPinned() and escrowTransitionAllowed() read resource.data fields with a bare access and THREW on documents lacking them -- 63 evaluation errors per run, invisible because an error also denies. Fixed with .get(); after the fix the same log shows 0. Covered by a must-succeed emulator test (ok 14 at run 48865474301) and a source guard.",
       "title": "Firestore rules enforce role-appropriate access instead of the broad admin boolean",
       "depends_on": [
         "GAP-006"
@@ -12051,14 +12052,14 @@
       ],
       "rollback": "Revert the single requireCapability argument; the capability already exists in the matrix.",
       "notes": "Found during T-01: rules cannot call adminRoles.capabilitiesFor, so this needs an architectural decision before it can be implemented. It is the reason GAP-006 is not closed by wiring alone.",
-      "status_note": "Created from the T-01 GAP-006 security design review (docs/security/GAP_006_AUTHORIZATION_SPEC.md). NOT_STARTED because no source change has been made; this row records a gap that had no story."
+      "status_note": "Verified in CI at commit 4fdcb70 (run 48855966614) and re-verified with the suite un-gated at 7cb203b4 (run 48865474301). The suite also found a real defect on the way: two jobs helpers read resource.data fields with a bare access and threw on documents lacking them (63 evaluation errors per run, invisible because an error also denies). Fixed with .get() and covered by both a must-succeed emulator test and a source guard."
     },
     {
       "id": "SEC-011",
       "phase": 23,
       "priority": "P0",
-      "status": "VERIFICATION_PENDING",
-      "verification_note": "The provisioning core computes both claims and the CLI audits before it writes, but no real account was ever provisioned -- this milestone's scope forbids it, so the end-to-end operator run is unproven. WHAT IS PROVEN: scripts/adminProvisioning.cjs computes `admin` AND `adminRoles`; scripts/grant-admin.cjs writes the ATTEMPT audit row FIRST, promotes it to APPLIED only after the read-back matches, aborts before touching claims if the audit write fails, and revokes refresh tokens on every write; 33 tests, 5 of which pin that ORDER and were demonstrated failing when the old write-first order was restored. The .js -> .cjs rename is complete and requirement_file.md no longer shows a runnable path that cannot run, enforced by a new guard.",
+      "status": "DONE",
+      "verification_note": "evidence: executed, not inspected -- scripts/test/adminProvisioning.test.mjs runs 33/33 in this repository. Criterion by criterion: (1) exactly one supported path: `scripts/grant-admin.js` is deleted in this delta and `scripts/grant-admin.cjs` + `scripts/adminProvisioning.cjs` is the only writer of the claims; (2) the path writes `adminRoles` -- adminProvisioning.cjs builds the full claim object and the tests assert the emitted shape, not merely that a role string was accepted; (3) it REFUSES to produce an administrator with no roles unless `--allow-legacy-roles` is passed explicitly, and the refusal text names the flag and asks for a reason in the ticket; (4) the script header and REM-023 agree, which the documentation guards read.\n\nNOT claimed: no real account was provisioned, listed or modified -- that needs the owner's credentials and is migration step 1 in docs/security/SEC_010_MIGRATION_READINESS.md. The read-only tool for it, scripts/inventory-admin-claims.cjs, exists and refuses to print a count it could not measure.",
       "title": "The sanctioned admin provisioning script can assign roles, or is replaced",
       "depends_on": [
         "GAP-006"
@@ -12096,7 +12097,7 @@
       ],
       "rollback": "Revert the single requireCapability argument; the capability already exists in the matrix.",
       "notes": "Blocking for T-04: provisioning the fleet by the documented method would restrict nobody. Found during T-01 by reading the script rather than the spec.",
-      "status_note": "Created from the T-01 GAP-006 security design review (docs/security/GAP_006_AUTHORIZATION_SPEC.md). NOT_STARTED because no source change has been made; this row records a gap that had no story."
+      "status_note": "The provisioning path's own output is verified by unit tests on the pure decision function. What has NOT happened: no real account was provisioned, listed or modified. SEC-010_MIGRATION_READINESS.md step 1 remains outstanding and needs the owner's credentials; scripts/inventory-admin-claims.cjs is the read-only tool for it and refuses to report a count it could not measure."
     },
     {
       "id": "SEC-012",
