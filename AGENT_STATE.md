@@ -26,6 +26,20 @@ that reverted them, and `git diff 4fdcb70 HEAD` is exactly the 17-file delta abo
 **A new PR is required to land the fix, and creating one was outside this milestone's authorization.** That
 is an owner action, not an agent one.
 
+**The shape of that PR, measured after the sandbox was rebuilt (do not re-derive this):** the branch is
+**21 commits ahead** of `main`, but only the first 8 are in `main` under the squash, so the *file* delta is
+**17 files, +868/−33** — the rules fix, its regression test, the guard, the inventory tool and its tests, the
+migration-readiness document, and the documentation corrections. `git diff --stat origin/main..HEAD` is the
+number to read; `rev-list --count origin/main..HEAD` is misleading here because a squash merge rewrites
+identity rather than fast-forwarding.
+
+**One measurement trap, recorded because it cost time:** this clone is **shallow**
+(`git rev-parse --is-shallow-repository` → `true`). In a shallow clone `origin/main` appears to have no
+history (`git rev-list --parents` reports 0 parents and the log shows one line), which makes the unmerged
+count inflate to **589** and makes ancestry look broken. `git fetch --unshallow` fixes it and the real count
+appears. This is the same class of error as the earlier "567 reverted commits" scare: the number was an
+artefact of clone depth, not of the branch.
+
 The previous entry ends with SEC-010 marked **VERIFICATION_PENDING** because the 174-assertion suite had never
 executed anywhere. **It has now executed, and this milestone is the record of what that showed.** The short
 version: the suite was green for the wrong reason for several milestones, and the emulator found two defects
