@@ -22,7 +22,7 @@ import org.junit.Test
 class WorkerFeeBreakdownTest {
 
     @Test
-    fun `the approved worked example: 100,000 labour yields 5,000 + 5,000 and 90,000 net`() {
+    fun `the approved worked example, 100,000 labour yields 5,000 plus 5,000 and 90,000 net`() {
         val breakdown = JobMoney.workerFeeBreakdown(100_000L)!!
         assertEquals(100_000L, breakdown.laborEarnings)
         assertEquals(5_000L, breakdown.commission)

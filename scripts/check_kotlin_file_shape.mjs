@@ -119,6 +119,22 @@ export function audit(file) {
   });
   if (firstStatement === -1) return problems;
 
+  // A backticked function name containing a JVM-illegal character does not compile ON ANDROID.
+  //
+  // `fun \`the approved worked example: 100,000 labour ...\`()` is valid Kotlin source and reads
+  // beautifully, but on the JVM the backtick name becomes the method name, and `:` `.` `;` `[` `]` `/`
+  // `\\` `<` `>` are rejected at compile time with "Name contains illegal characters". The main source
+  // set never hit this because nothing there uses backticks for a name; only the TEST set does, which
+  // is why it reached CI and cost a five-minute round trip to learn one character was wrong.
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/fun\s+`([^`]*)`/);
+    if (!m) continue;
+    const illegal = [...new Set((m[1].match(/[:;.\/[\]\\<>]/g) || []))];
+    if (illegal.length > 0) {
+      problems.push(`${file.path}:${i + 1}: test name contains JVM-illegal character(s) ${illegal.join(" ")} — it will not compile`);
+    }
+  }
+
   const packageIndex = lines.findIndex((l) => /^\s*package\s+[\w.]+/.test(l));
   if (packageIndex === -1) {
     problems.push(`${file.path}: no package declaration`);
@@ -190,6 +206,32 @@ function selftest() {
   eq(
     "clean file",
     audit({ path: "A.kt", source: "package a.b\n\nimport x.y\n\nfun f() {}\n" }),
+    []
+  );
+
+  // D-2026-11-24-48: a backticked test name with a colon compiles as source and fails on the JVM.
+  eq(
+    "backticked name with a colon is refused",
+    audit({
+      path: "A.kt",
+      source: "package a\n\nclass T {\n  fun `the example: 100,000`() {}\n}\n"
+    }).length,
+    1
+  );
+  eq(
+    "backticked name with a dot or semicolon is refused",
+    audit({
+      path: "A.kt",
+      source: "package a\n\nclass T {\n  fun `a.b;c`() {}\n}\n"
+    }).length,
+    1
+  );
+  eq(
+    "a plain backticked name is allowed",
+    audit({
+      path: "A.kt",
+      source: "package a\n\nclass T {\n  fun `the approved worked example, 100,000 labour`() {}\n}\n"
+    }),
     []
   );
 
@@ -294,9 +336,9 @@ function selftest() {
     process.exit(1);
   }
   console.log(
-    "check_kotlin_file_shape --selftest: OK (clean, stranded import, licence header, missing " +
-      "package, empty file, multiple stranded, stray brace, unclosed brace, backtick name, " +
-      "raw string, string template, comment braces)"
+    "check_kotlin_file_shape --selftest: OK (clean, stranded import, licence header, " +
+      "missing package, empty file, multiple stranded, stray brace, unclosed brace, " +
+      "illegal test name, backtick name, raw string, string template, comment braces)"
   );
 }
 
