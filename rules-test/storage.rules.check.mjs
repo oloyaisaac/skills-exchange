@@ -287,6 +287,40 @@ for (const header of ["match /avatars/{userId}/{allPaths=**}", "match /users/{us
   }
 }
 
+// 5c. SEC-003: a "denied" assertion must be able to tell a RULE from a broken transport.
+//
+// Every negative assertion in `storage.rules.test.mjs` used to be a bare
+// `assert.rejects(promise, "message")`, which ANY rejection satisfies -- including the
+// `storage/unknown` the emulator returns when it refuses an upload before consulting the rules. That
+// is not a hypothetical: it is the exact failure that keeps the suite gated, so the gated tests would
+// have reported PASS on the one outcome that proves nothing about the rule.
+//
+// Two things are checked, because either alone is a hole:
+//   a. the behavioural suite must not contain a bare `assert.rejects(` on an expected-denial path;
+//   b. the strict helper exists in BOTH files and they agree, since `storage.denial.assert.test.mjs`
+//      cannot import the other (it opens emulator connections at module load).
+{
+  const behavioural = readFileSync(join(here, "storage.rules.test.mjs"), "utf8");
+  const selfTest = readFileSync(join(here, "storage.denial.assert.test.mjs"), "utf8");
+
+  // (a) A bare rejection is satisfied by `storage/unknown`.
+  const bareReject = /assert\.rejects\(\s*\n?\s*(?!promise)/.test(
+    behavioural.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")
+  );
+  check(
+    !bareReject,
+    "storage.rules.test.mjs still contains a bare assert.rejects(): it passes on storage/unknown, " +
+      "so it would report a rule denial for an upload the emulator never put to the rules"
+  );
+
+  // (b) Both files must require the rules-denial code, and for the same code.
+  const denialCode = /RULE_DENIAL = "([\w/.-]+)"/;
+  const a = behavioural.match(denialCode)?.[1];
+  const b = selfTest.match(denialCode)?.[1];
+  check(a === "storage/unauthorized", `storage.rules.test.mjs must require storage/unauthorized for a denial (saw ${a})`);
+  check(b === a, `the two copies of the denial helper disagree (${a} vs ${b}) -- a copy that drifts silently is worse than no test`);
+}
+
 // 6. No block may grant an authenticated stranger blanket write.
 check(!/allow write: if isAuthenticated\(\);/.test(source), "no block may allow any session to write");
 
@@ -321,6 +355,72 @@ check(!/allow write: if isAuthenticated\(\);/.test(source), "no block may allow 
   check(
     [...firestoreRoles].sort().join(",") === [...storageRoles].sort().join(","),
     `identity readers drifted: firestore ${[...firestoreRoles].sort().join("+")} vs storage ${[...storageRoles].sort().join("+")}`
+  );
+}
+
+// 11. SEC-010/SEC-003: the role PREDICATE, not just the role NAMES, must match `firestore.rules`.
+//
+// Check 10 compares the role list inside `canReadKyc()` / `canReadIdentityDocuments()`. That is
+// necessary and not sufficient: it caught a role added to one list, but it cannot see the two
+// `hasAnyRole` IMPLEMENTATIONS disagreeing, because both name the same roles.
+//
+// They did disagree. `firestore.rules` treats `adminRoles: []` as the legacy grant --
+//     (request.auth.token.adminRoles.size() == 0 || request.auth.token.adminRoles.hasAny(roles))
+// -- mirroring the server, where `readAdminRolesClaim` maps an empty array to `{ kind: "absent" }`
+// because "the server absorbs it into the absent branch, so the rules must not deny what the API
+// allows". `storage.rules` omitted that clause, so a pre-migration administrator whose token carries
+// an empty role list could open a worker's National ID DOCUMENT but not the photograph behind it.
+//
+// Narrower-than-the-API is still a defect: `canReadKyc()` is the authority for "who may read identity
+// documents", and this file's job is to give the same answer. Comparing the normalised predicate text
+// is the only check that can see a difference in BEHAVIOUR rather than in vocabulary.
+{
+  const firestoreRules = readFileSync(join(here, "..", "firestore.rules"), "utf8");
+  const storageRules = readFileSync(join(here, "..", "storage.rules"), "utf8");
+
+  /** The body of `function <name>(...) { ... }`, minus comments and whitespace. */
+  const functionBody = (rulesText, name) => {
+    const start = rulesText.indexOf(`function ${name}(`);
+    if (start === -1) return null;
+    const open = rulesText.indexOf("{", start);
+    let depth = 0;
+    for (let i = open; i < rulesText.length; i += 1) {
+      if (rulesText[i] === "{") depth += 1;
+      else if (rulesText[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          return rulesText
+            .slice(open, i + 1)
+            .replace(/\/\*[\s\S]*?\*\//g, "")
+            .replace(/\/\/[^\n]*/g, "")
+            .replace(/\s+/g, "");
+        }
+      }
+    }
+    return null;
+  };
+
+  const firestoreHasAnyRole = functionBody(firestoreRules, "hasAnyRole");
+  const storageHasAnyRole = functionBody(storageRules, "hasAnyRole");
+  check(Boolean(firestoreHasAnyRole), "firestore.rules must declare hasAnyRole()");
+  check(Boolean(storageHasAnyRole), "storage.rules must declare hasAnyRole()");
+  check(
+    firestoreHasAnyRole === storageHasAnyRole,
+    "hasAnyRole() has DRIFTED between firestore.rules and storage.rules. Both must answer the same " +
+      "question, because canReadKyc()/canReadIdentityDocuments() are the authority for who may read " +
+      "an identity document and the object behind it. Firestore: " +
+      `${firestoreHasAnyRole} | Storage: ${storageHasAnyRole}`
+  );
+
+  // `isAdmin()` is the outer gate of both, and the `.get('admin', false)` form is load-bearing: dot
+  // access on a token without the claim raises, and an erroring subexpression denies the rule.
+  const firestoreIsAdmin = functionBody(firestoreRules, "isAdmin");
+  const storageIsAdmin = functionBody(storageRules, "isAdmin");
+  check(Boolean(firestoreIsAdmin) && Boolean(storageIsAdmin), "both rule sets must declare isAdmin()");
+  check(
+    /token\.get\('admin',false\)==true/.test(storageIsAdmin ?? ""),
+    "storage.rules isAdmin() must use token.get('admin', false): dot access raises on a token without " +
+      "the claim, and an erroring subexpression denies owners their own uploads"
   );
 }
 

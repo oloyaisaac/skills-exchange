@@ -317,11 +317,12 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          # 188/175: 174 Firestore assertions plus the must-succeed regression test for the
+          # 193/180: 174 Firestore assertions plus the must-succeed regression test for the
           # jobs-update evaluation error found in run 48863643737, plus 13 Storage tests that are
-          # skipped by default for the REM-014 reason recorded in storage.rules.test.mjs.
-          grep -qx "# tests 188" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 175" "$RUNNER_TEMP/rules.log"
+          # skipped by default for the REM-014 reason recorded in storage.rules.test.mjs, plus the
+          # 5 SEC-003 assertions that prove a "denied" test can tell a rule from a broken transport.
+          grep -qx "# tests 193" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 180" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
