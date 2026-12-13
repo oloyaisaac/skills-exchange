@@ -276,6 +276,12 @@ export type SensitiveRecord =
   // against a named person, and it can contain what the attacker knows about them. Recorded for the same
   // reason as an SOS: "who looked at this, and why" must have an answer.
   | "support_impersonation"
+  // GAP-010: a trade licence. The queue row carries a named person's trade and the reference number
+  // on their licence -- a credential issued by a public authority, tied to an identity. Reading it is
+  // the act of deciding whether that person may earn in their trade, so "who looked, and why" has to
+  // be answerable. Added rather than reusing `kyc_document`: a licence is not an identity document,
+  // and stamping the wrong type into a hash-chained trail is the defect the SOS case above records.
+  | "trade_licence"
   // GAP-006 §3: an authorization refusal. Not a record that was read -- nothing was disclosed -- but the
   // ledger is the only tamper-evident store the console has, and an attempt to use a capability an actor
   // does not hold is exactly the event an insider-threat review goes looking for.
@@ -305,6 +311,10 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   // because `SensitiveRecord` is the type the ledger writes and the union must stay total. The capability
   // that was refused lives in the entry's `purposeRef`, not here.
   admin_capability: "audit.read",
+  // A licence is decided by the same officer who decides identity documents, and `verification.licence`
+  // is a distinct grant from `verification.review` precisely so that approving a passport does not
+  // imply certifying a gas fitter.
+  trade_licence: "verification.licence",
   // NOTE: the invoice view reuses `payment_record` rather than adding a type. An invoice IS a payment
   // record, and a second type for the same fact would split the trail an auditor reads.
 

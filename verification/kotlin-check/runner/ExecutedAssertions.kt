@@ -5,6 +5,7 @@ import com.example.data.remote.ReportHistoryPresentation as RH
 import com.example.data.remote.ReportCategories as RC
 import com.example.data.remote.ReportHistoryItem
 import com.example.data.remote.TradeLicensing as TL
+import com.example.data.remote.parseExpiry
 
 var pass = 0; var fail = 0
 fun check(name: String, condition: Boolean) {
@@ -110,6 +111,21 @@ fun main() {
     check("low-case approved is approved", TL.statusLabel(" approved ") == "Approved")
     check("a resident is told a trade is regulated", TL.postingNotice("Electrical") != null)
     check("...and not told about an unregulated one", TL.postingNotice("Carpentry") == null && TL.postingNotice(null) == null)
+
+    // GAP-010: the reviewer's expiry field. The rule that matters is that EMPTY and UNPARSEABLE are
+    // different answers: empty means "the authority issued a permanent licence" (0), unparseable
+    // means "ask again" (null). Returning 0 for both would turn a typo into a licence that the quote
+    // gate honours forever, and the operator would see "approved".
+    check("an empty expiry means never, and is not an error", parseExpiry("") == 0L)
+    check("whitespace counts as empty", parseExpiry("   ") == 0L)
+    check("an ISO date is read as that date", parseExpiry("2027-03-31")!! > 0L)
+    check("epoch millis pass through", parseExpiry("1893456000000") == 1893456000000L)
+    check("a typo is an error, never a permanent licence", parseExpiry("31/03/2027") == null)
+    check("a nonexistent date is an error", parseExpiry("2027-02-30") == null)
+    check("a negative timestamp is refused", parseExpiry("-5") == null)
+    check("letters are refused", parseExpiry("soon") == null)
+    check("the epoch itself is a real date, not 'never'", parseExpiry("0") == 0L)
+    check("the same date twice parses the same way", parseExpiry("2027-03-31") == parseExpiry("2027-03-31"))
     check("the resident notice promises a licence check, not a guarantee", TL.postingNotice("Electrical")!!.lowercase().contains("licence"))
 
     println("\n$pass passed, $fail failed")

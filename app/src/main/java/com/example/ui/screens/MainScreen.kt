@@ -284,6 +284,8 @@ fun MainScreen(
     var isProfileSettingsSheetOpen by remember { mutableStateOf(false) }
     // AUDIT-A-CONSOLE: first operator surface for the admin verification queue.
     var isAdminQueueOpen by remember { mutableStateOf(false) }
+    // GAP-010: the licence review desk.
+    var isLicenceQueueOpen by remember { mutableStateOf(false) }
     // R10-P2-02: safety-desk (report triage) entry.
     var isSafetyDeskOpen by remember { mutableStateOf(false) }
     // Requirement 48: the operator's appeal queue. This is the screen that makes `decideSafetyAppeal`
@@ -322,6 +324,14 @@ fun MainScreen(
     val canReviewVerification = adminAccess.let {
         it is com.example.data.remote.AdminAccess.Granted &&
             it.has(com.example.data.remote.AdminCapability.VERIFICATION_REVIEW)
+    }
+    // GAP-010: `verification.licence` is a SEPARATE grant from `verification.review` in the role
+    // matrix -- an officer who may approve identity documents has not thereby been given the
+    // authority to certify a gas fitter. The drawer and the desk both read this, so an operator who
+    // holds one and not the other is told which one is missing instead of watching the callable refuse.
+    val canReviewLicences = adminAccess.let {
+        it is com.example.data.remote.AdminAccess.Granted &&
+            it.has(com.example.data.remote.AdminCapability.VERIFICATION_LICENCE)
     }
     val canSuspendUser = adminAccess.let {
         it is com.example.data.remote.AdminAccess.Granted &&
@@ -372,6 +382,8 @@ fun MainScreen(
     val incapacityQueueLoading by viewModel.incapacityQueueLoading.collectAsStateWithLifecycle()
     val incapacityQueueError by viewModel.incapacityQueueError.collectAsStateWithLifecycle()
     val adminQueue by viewModel.adminVerificationQueue.collectAsStateWithLifecycle()
+    // GAP-010: the reviewer's licence worklist, from the server.
+    val licenceQueue by viewModel.licenceQueue.collectAsStateWithLifecycle()
     val isAdminQueueLoading by viewModel.isAdminQueueLoading.collectAsStateWithLifecycle()
     val adminSosQueue by viewModel.adminSosQueue.collectAsStateWithLifecycle()
     val adminSosLoading by viewModel.adminSosLoading.collectAsStateWithLifecycle()
@@ -1378,6 +1390,12 @@ fun MainScreen(
         adminAccess = adminAccess,
         adminPendingCount = adminQueue.size,
         onOpenAdminQueue = { isAdminQueueOpen = true },
+        onOpenLicenceQueue = {
+            isLicenceQueueOpen = true
+            viewModel.loadLicenceQueue()
+        },
+        canReviewLicences = canReviewLicences,
+        licenceQueueCount = licenceQueue.rows.size,
         // REM-040: SOS desk entry, action count included so a page is visible from the drawer.
         onOpenAdminSosDesk = { isAdminSosDeskOpen = true },
         adminActiveSosCount = adminSosQueue.size,
@@ -1476,6 +1494,29 @@ fun MainScreen(
             viewModel.setWorkerActivation(userId, activate, reason, onResult)
         },
         onDismiss = { isAdminQueueOpen = false }
+    )
+
+    // GAP-010: the licence desk. Every action here goes through `reviewTradeLicence`, which enforces
+    // `verification.licence` and writes a TRADE_LICENCE_DECIDE audit row; the sheet is a viewer.
+    TradeLicenceQueueSheet(
+        isOpen = isLicenceQueueOpen,
+        rows = licenceQueue.rows,
+        isLoading = licenceQueue.isLoading,
+        errorMessage = licenceQueue.errorMessage,
+        selected = licenceQueue.selected,
+        note = licenceQueue.note,
+        expiresAtInput = licenceQueue.expiresAtInput,
+        isDeciding = licenceQueue.isDeciding,
+        decisionMessage = licenceQueue.decisionMessage,
+        onRefresh = { viewModel.loadLicenceQueue() },
+        onSelect = { viewModel.selectLicenceForDecision(it) },
+        onNoteChange = { viewModel.setLicenceDecisionNote(it) },
+        onExpiryChange = { viewModel.setLicenceExpiryInput(it) },
+        onDecide = { viewModel.decideSelectedLicence(it) },
+        onDismiss = {
+            viewModel.selectLicenceForDecision(null)
+            isLicenceQueueOpen = false
+        }
     )
 
     // Scenario 8: the impersonation sheet. Deliberately reachable WITHOUT an operator: a targeted person

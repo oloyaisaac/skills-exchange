@@ -233,7 +233,7 @@ import {
 } from "./compliance";
 import { moderationVerdict } from "./jobContentModeration";
 import { decideAgeEligibility } from "./ageEligibility";
-import { validateLicenceSubmission, requiresLicence } from "./tradeLicensing";
+import { buildLicenceQueueRows, validateLicenceSubmission, requiresLicence } from "./tradeLicensing";
 import { quoteContactIsBlocked } from "./blockEnforcement";
 // MSG-029: `createSmsSender`/`loadSmsConfig` are no longer imported here. Both legs of
 // `sendSmsAlert` go through `messaging/legacyProvider.ts`, which owns that construction, so this module
@@ -9673,6 +9673,78 @@ export const reportReview = functions.runWith(callable()).https.onCall(async (da
  * believes the platform checked their certificate would have been told something false, and a
  * reviewer who believes it was checked might not look.
  */
+/**
+ * GAP-010: the reviewer's licence queue.
+ *
+ * WITHOUT THIS, A LICENCE COULD NEVER BE APPROVED. `submitTradeLicence` records a reference and
+ * `reviewTradeLicence` decides it, but nothing listed the pending ones -- so the deciding callable
+ * had no caller, no admin screen existed, and every regulated trade was unquotable while the
+ * submission path cheerfully accepted references nobody would read. A submit-and-never-review pair
+ * is worse than no feature: the worker is told their licence "will be reviewed" and it never is.
+ *
+ * `verification.licence` is the capability, the same one the decision requires. Deliberately NOT
+ * `verification.review`: an officer who can approve identity documents has not thereby been given
+ * the authority to certify that a gas fitter is licensed, and the two grants are separate in
+ * `GRANTS` for that reason. Reading this queue discloses a named person's trade and licence number,
+ * so the read is ledgered -- an access trail that records only grants cannot answer "did anyone go
+ * looking", which is the event an insider-threat review is about.
+ */
+export const getTradeLicenceQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to review licences.");
+  }
+  let operatorUid: string;
+  try {
+    operatorUid = await requireCapability(context, "verification.licence");
+  } catch (denied) {
+    await recordSensitiveRead({
+      actorUid: context.auth.uid,
+      recordType: "trade_licence",
+      outcome: "DENIED",
+      purposeRef: "trade_licence_queue",
+      denialReason: denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+      resultCount: 0,
+    });
+    throw denied;
+  }
+
+  const requested = typeof data?.limit === "number" && data.limit > 0 ? data.limit : 100;
+  const limit = Math.min(Math.floor(requested), 200);
+  const now = Date.now();
+
+  // Older Firestore cannot combine `in` on status with an orderBy without a composite index, but
+  // the index for (status, submittedAt) is declared, so the read is ordered at the source rather
+  // than fetched unordered and sorted afterwards. Sorting a truncated result cannot recover a row
+  // the read never returned -- which, on this queue, is a worker nobody will ever approve.
+  const snapshot = await db
+    .collection("trade_licences")
+    .where("status", "in", ["PENDING", "APPROVED", "REJECTED"])
+    .orderBy("submittedAt", "asc")
+    .limit(limit)
+    .get();
+
+  const rows = buildLicenceQueueRows({
+    docs: snapshot.docs.map((doc) => ({ body: (doc.data() || {}) as Record<string, unknown> })),
+    now,
+  });
+
+  await recordSensitiveRead({
+    actorUid: operatorUid,
+    recordType: "trade_licence",
+    outcome: "GRANTED",
+    purposeRef: "trade_licence_queue",
+    resultCount: rows.length,
+  });
+
+  return {
+    rows,
+    count: rows.length,
+    // The screen shows this so an operator can see the queue is moving and that expired
+    // submissions exist, without re-deriving either fact from the row list.
+    expired: rows.filter((row) => row.expired).length,
+  };
+});
+
 export const submitTradeLicence = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to submit a licence.");

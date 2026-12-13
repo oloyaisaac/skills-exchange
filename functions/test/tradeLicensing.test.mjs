@@ -5,9 +5,11 @@ import {
   MAX_LICENCE_REFERENCE_LENGTH,
   MIN_LICENCE_REFERENCE_LENGTH,
   REGULATED_TRADES,
+  buildLicenceQueueRows,
   decideLicensedQuote,
   licenceReason,
   requiresLicence,
+  toLicenceQueueRow,
   validateLicenceSubmission,
 } from "../lib/tradeLicensing.js";
 
@@ -171,4 +173,137 @@ test("GAP-010: the storage path a licence is filed under cannot escape its own p
   assert.equal(accepted.kind, "ACCEPT");
   assert.equal(accepted.trade, "Electrical", "the trade is normalised before it is stored");
   assert.equal(accepted.reference, "ERA/1", "the reference is trimmed before it is stored");
+});
+
+// ============================ the reviewer's queue ============================
+// These exist because a queue's characteristic failure is SILENCE. A pending licence that is absent
+// from the list is never approved, the worker is never told why, and every other test stays green.
+
+const pendingDoc = (over = {}) => ({
+  uid: "worker-1",
+  trade: "Electrical",
+  reference: "UEB-4471",
+  status: "PENDING",
+  submittedAt: 1_000,
+  ...over,
+});
+
+test("a pending licence appears in the queue and is offered for decision", () => {
+  const rows = buildLicenceQueueRows({ docs: [{ body: pendingDoc() }], now: 5_000 });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].workerUid, "worker-1");
+  assert.equal(rows[0].trade, "Electrical");
+  assert.equal(rows[0].awaitingDecision, true);
+});
+
+test("an already-decided licence is not in the queue", () => {
+  // Both decided states, because a filter that only excluded one of them would leave the other
+  // looking like outstanding work forever.
+  const rows = buildLicenceQueueRows({
+    docs: [
+      { body: pendingDoc({ status: "APPROVED", reviewedBy: "admin-1", reviewedAt: 2_000 }) },
+      { body: pendingDoc({ status: "REJECTED", reviewNote: "number does not match" }) },
+    ],
+    now: 5_000,
+  });
+  assert.deepEqual(rows, [], "decided licences must not read as work remaining");
+});
+
+test("CONTROL: a queue that returned nothing at all would also pass 'no decided rows'", () => {
+  // The assertion above is satisfied by an empty list, so it cannot distinguish a correct filter
+  // from a function that drops everything. This proves the same call keeps the pending row when one
+  // is added beside the decided ones -- which is what makes the test above mean something.
+  const rows = buildLicenceQueueRows({
+    docs: [
+      { body: pendingDoc({ status: "APPROVED" }) },
+      { body: pendingDoc({ uid: "worker-2", trade: "Plumbing" }) },
+    ],
+    now: 5_000,
+  });
+  assert.equal(rows.length, 1, "the pending row beside a decided one must survive");
+  assert.equal(rows[0].workerUid, "worker-2");
+});
+
+test("oldest submission is first, so the longest-blocked worker is at the top", () => {
+  const rows = buildLicenceQueueRows({
+    docs: [
+      { body: pendingDoc({ uid: "recent", submittedAt: 9_000 }) },
+      { body: pendingDoc({ uid: "oldest", submittedAt: 1_000 }) },
+      { body: pendingDoc({ uid: "middle", submittedAt: 5_000 }) },
+    ],
+    now: 10_000,
+  });
+  assert.deepEqual(rows.map((r) => r.workerUid), ["oldest", "middle", "recent"]);
+});
+
+test("an undated submission sorts LAST, not first", () => {
+  // A missing timestamp is malformed data. Sorting it to the head would push a real, datable case
+  // down the queue on the strength of a field that is not there.
+  const rows = buildLicenceQueueRows({
+    docs: [
+      { body: pendingDoc({ uid: "undated", submittedAt: undefined }) },
+      { body: pendingDoc({ uid: "dated", submittedAt: 9_000 }) },
+    ],
+    now: 10_000,
+  });
+  assert.deepEqual(rows.map((r) => r.workerUid), ["dated", "undated"]);
+});
+
+test("a document with no uid or no trade is dropped, not approved for nobody", () => {
+  const rows = buildLicenceQueueRows({
+    docs: [
+      { body: pendingDoc({ uid: "" }) },
+      { body: pendingDoc({ trade: "" }) },
+      { body: pendingDoc({ uid: "real" }) },
+    ],
+    now: 5_000,
+  });
+  assert.deepEqual(rows.map((r) => r.workerUid), ["real"]);
+});
+
+test("uid and trade come from the BODY, not from splitting the document id", () => {
+  // The id is `${uid}_${trade}` and both halves can contain underscores. Splitting it would
+  // mis-attribute a licence to the wrong worker, and on this screen that means approving one
+  // person's reference for another person's trade.
+  const row = toLicenceQueueRow({
+    body: { uid: "uid_with_underscores", trade: "AutoElectrical", status: "PENDING", submittedAt: 1 },
+    now: 5_000,
+  });
+  assert.equal(row.workerUid, "uid_with_underscores");
+  assert.equal(row.trade, "AutoElectrical");
+});
+
+test("a permanent licence (expiresAt 0) is not reported as expired", () => {
+  const row = toLicenceQueueRow({ body: pendingDoc({ expiresAt: 0 }), now: 5_000 });
+  assert.equal(row.expired, false, "0 means the licence does not expire, not that it expired");
+});
+
+test("a pending licence already past its date is flagged expired for the reviewer", () => {
+  // The reviewer has not looked at it and the authority's date has passed. Approving it would create
+  // an approval the quote rule honours and then stops honouring at the same instant.
+  const row = toLicenceQueueRow({ body: pendingDoc({ expiresAt: 4_000 }), now: 5_000 });
+  assert.equal(row.awaitingDecision, true);
+  assert.equal(row.expired, true);
+});
+
+test("an expiry exactly at now counts as expired, matching the quote rule", () => {
+  const row = toLicenceQueueRow({ body: pendingDoc({ expiresAt: 5_000 }), now: 5_000 });
+  assert.equal(row.expired, true, "the boundary must agree with decideLicensedQuote and the rule");
+});
+
+test("the limit keeps the OLDEST rows, because they are the ones that were sorted first", () => {
+  const rows = buildLicenceQueueRows({
+    docs: [
+      { body: pendingDoc({ uid: "new", submittedAt: 9_000 }) },
+      { body: pendingDoc({ uid: "old", submittedAt: 1_000 }) },
+    ],
+    now: 10_000,
+    limit: 1,
+  });
+  assert.deepEqual(rows.map((r) => r.workerUid), ["old"]);
+});
+
+test("the queue carries the reference, so a reviewer can actually review", () => {
+  const rows = buildLicenceQueueRows({ docs: [{ body: pendingDoc() }], now: 5_000 });
+  assert.equal(rows[0].reference, "UEB-4471");
 });

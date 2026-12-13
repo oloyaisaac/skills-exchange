@@ -23,6 +23,7 @@ import com.example.data.db.UserProfileEntity
 import com.example.data.remote.ServerRefundStatus
 import com.example.data.remote.ReportHistoryItem
 import com.example.data.remote.TradeLicensing
+import com.example.data.remote.LicenceQueueRow
 import com.example.data.remote.AccountDeletionOutcome
 import com.example.data.remote.ConsentOutcome
 import com.example.data.remote.MaterialAdvanceResult
@@ -4908,7 +4909,132 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         _tradeLicenceState.value = TradeLicenceUiState.Idle
     }
 
-    // --- GAP-007 AC4: the user's own report history ---------------------------------------------------    // --- GAP-007 AC4: the user's own report history ---------------------------------------------------
+    // ============ GAP-010: the reviewer's licence queue ============
+
+    /**
+     * The worklist and the decision being composed.
+     *
+     * `awaitingDecision` and `expired` are NOT recomputed here: the server sends both, and this state
+     * stores them verbatim. A second copy of "is this outstanding" on the client would eventually
+     * disagree with the server's, and the disagreement shows as an Approve button on a decided row.
+     *
+     * `expiresAtInput` starts empty rather than at "0", because 0 is a MEANING and not an absence: it
+     * says the authority issued a permanent licence. An operator who never touched the field and an
+     * operator who deliberately entered "never" must not produce the same value by accident.
+     */
+    data class LicenceQueueState(
+        val rows: List<LicenceQueueRow> = emptyList(),
+        val isLoading: Boolean = false,
+        val errorMessage: String? = null,
+        val selected: LicenceQueueRow? = null,
+        val note: String = "",
+        val expiresAtInput: String = "",
+        val isDeciding: Boolean = false,
+        val decisionMessage: String? = null
+    )
+
+    private val _licenceQueue = MutableStateFlow(LicenceQueueState())
+    val licenceQueue: StateFlow<LicenceQueueState> = _licenceQueue.asStateFlow()
+
+    fun loadLicenceQueue() {
+        if (_licenceQueue.value.isLoading) return
+        _licenceQueue.value = _licenceQueue.value.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                firebaseService.getTradeLicenceQueue().fold(
+                    onSuccess = { rows ->
+                        _licenceQueue.value = _licenceQueue.value.copy(
+                            rows = rows, isLoading = false, errorMessage = null
+                        )
+                    },
+                    onFailure = { error ->
+                        _licenceQueue.value = _licenceQueue.value.copy(
+                            isLoading = false,
+                            errorMessage = error.message ?: "Could not load the licence queue."
+                        )
+                    }
+                )
+            } finally {
+                _licenceQueue.value = _licenceQueue.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun selectLicenceForDecision(row: LicenceQueueRow?) {
+        _licenceQueue.value = _licenceQueue.value.copy(
+            selected = row, note = "", expiresAtInput = "", decisionMessage = null
+        )
+    }
+
+    fun setLicenceDecisionNote(text: String) {
+        _licenceQueue.value = _licenceQueue.value.copy(note = text)
+    }
+
+    /**
+     * The expiry, as the authority prints it.
+     *
+     * Accepts an ISO date (`2027-03-31`) or epoch millis, because a reviewer copying a date off a
+     * certificate should not have to convert it. An unparseable value is refused here rather than
+     * sent, so the operator is told before a refusal that would not name the field.
+     */
+    fun setLicenceExpiryInput(text: String) {
+        _licenceQueue.value = _licenceQueue.value.copy(expiresAtInput = text)
+    }
+
+    fun decideSelectedLicence(status: String) {
+        val state = _licenceQueue.value
+        val row = state.selected ?: return
+        if (state.isDeciding) return
+        val note = state.note.trim()
+        // The server enforces the same floor. Checked here so the operator is told which field is
+        // short, rather than receiving a refusal they cannot map back to the form.
+        if (status == "REJECTED" && note.length < 10) {
+            _licenceQueue.value = state.copy(
+                errorMessage = "Give the reason for the refusal, so the worker can correct the reference."
+            )
+            return
+        }
+        val expiresAt = com.example.data.remote.parseExpiry(state.expiresAtInput)
+        if (expiresAt == null) {
+            _licenceQueue.value = state.copy(
+                errorMessage = "Enter the expiry as 2027-03-31, or leave it empty for a licence that never expires."
+            )
+            return
+        }
+        _licenceQueue.value = state.copy(isDeciding = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                val failed = firebaseService.reviewTradeLicence(
+                    workerUid = row.workerUid,
+                    trade = row.trade,
+                    status = status,
+                    note = note,
+                    expiresAt = expiresAt
+                )
+                if (failed == null) {
+                    _licenceQueue.value = _licenceQueue.value.copy(
+                        isDeciding = false,
+                        selected = null,
+                        note = "",
+                        expiresAtInput = "",
+                        decisionMessage = "${row.trade} licence for ${row.workerUid} ${
+                            if (status == "APPROVED") "approved" else "refused"
+                        }."
+                    )
+                    loadLicenceQueue()
+                } else {
+                    _licenceQueue.value = _licenceQueue.value.copy(
+                        isDeciding = false, errorMessage = failed
+                    )
+                }
+            } finally {
+                _licenceQueue.value = _licenceQueue.value.copy(isDeciding = false)
+            }
+        }
+    }
+
+
+    // --- GAP-007 AC4: the user's own report history ---------------------------------------------------
     //
     // THREE STATES AND A LIST, rather than a sealed outcome, because they are independent: a refresh
     // that fails must not erase the rows already on screen. A person who opens "my reports" while

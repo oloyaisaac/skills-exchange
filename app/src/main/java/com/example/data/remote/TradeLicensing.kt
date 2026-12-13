@@ -66,3 +66,36 @@ object TradeLicensing {
         if (!requiresLicence(trade)) null
         else "This is a regulated trade. Every worker who quotes must hold an approved licence."
 }
+
+/**
+ * GAP-010: read the expiry a reviewer typed on a licence.
+ *
+ * THREE ANSWERS, NOT TWO, and the distinction is the whole point:
+ *
+ *   - `""` (or blank)  -> `0L`, meaning the authority issued a licence that does not expire.
+ *   - a date or millis -> that instant.
+ *   - anything else    -> `null`, meaning "ask again".
+ *
+ * Collapsing the first and third into `0L` would turn a typo into a permanent licence: the operator
+ * sees "approved", the Firestore quote rule sees `expiresAt == 0` and never expires it, and a lapsed
+ * gas certificate becomes quotable forever. That failure is silent, which is why this lives here --
+ * in `kotlin-check`'s compile set, with executed assertions -- rather than as a private helper in a
+ * ViewModel no local check can reach.
+ *
+ * Why 0 is 0 and not null: the epoch is a real instant and the server's wire format uses 0 for
+ * "never", so a reviewer who deliberately types 0 gets the meaning they asked for.
+ */
+fun parseExpiry(raw: String): Long? {
+    val text = raw.trim()
+    if (text.isEmpty()) return 0L
+    text.toLongOrNull()?.let { return if (it >= 0) it else null }
+    return try {
+        // Non-lenient on purpose: SimpleDateFormat accepts 2027-02-30 and rolls it to March 2nd,
+        // which would record an expiry date the certificate does not carry.
+        val format = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        format.isLenient = false
+        format.parse(text)?.time
+    } catch (e: Exception) {
+        null
+    }
+}

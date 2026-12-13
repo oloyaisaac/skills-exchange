@@ -3653,6 +3653,87 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * GAP-010: the reviewer's worklist, from the server.
+     *
+     * Empty on failure rather than throwing, matching [getPendingVerificationQueue]: a licensing desk
+     * that cannot reach the server shows an empty queue, and the screen's own error line carries the
+     * reason. Returning an exception here would make the desk look broken rather than unreachable.
+     */
+    suspend fun getTradeLicenceQueue(): Result<List<LicenceQueueRow>> {
+        val callable = "getTradeLicenceQueue"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable))
+                .await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("rows") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                val workerUid = row["workerUid"] as? String ?: return@mapNotNull null
+                val trade = row["trade"] as? String ?: return@mapNotNull null
+                LicenceQueueRow(
+                    workerUid = workerUid,
+                    trade = trade,
+                    reference = row["reference"] as? String ?: "",
+                    status = row["status"] as? String ?: "PENDING",
+                    submittedAt = (row["submittedAt"] as? Number)?.toLong() ?: 0L,
+                    expiresAt = (row["expiresAt"] as? Number)?.toLong() ?: 0L,
+                    awaitingDecision = row["awaitingDecision"] as? Boolean ?: false,
+                    expired = row["expired"] as? Boolean ?: false,
+                    reviewNote = row["reviewNote"] as? String ?: ""
+                )
+            }
+            Result.success(rows)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: FirebaseFunctionsException) {
+            // The server's refusal names the missing capability, which is what the operator needs to
+            // be told. A generic sentence would hide "your role does not include verification.licence".
+            Result.failure(IllegalStateException(e.message ?: "Could not load the licence queue."))
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server, so the queue is not loaded."))
+        }
+    }
+
+    /**
+     * GAP-010: record a reviewer's decision on a licence.
+     *
+     * Returns null on success and the server's sentence on refusal, matching [submitTradeLicence]:
+     * a rejection with no reason is refused by the server precisely so the worker can correct the
+     * reference, and replacing that sentence with a generic one would destroy the point of requiring
+     * it.
+     */
+    suspend fun reviewTradeLicence(
+        workerUid: String,
+        trade: String,
+        status: String,
+        note: String,
+        expiresAt: Long
+    ): String? {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions.getHttpsCallable("reviewTradeLicence")
+                .call(
+                    CallableContracts.payload(
+                        "reviewTradeLicence",
+                        "workerUid" to workerUid,
+                        "trade" to trade,
+                        "status" to status,
+                        "note" to note,
+                        "expiresAt" to expiresAt
+                    )
+                )
+                .await()
+            null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            (e as? FirebaseFunctionsException)?.message ?: CrashSafeReporting.message(e)
+        }
+    }
+
+    /**
      * GAP-007 AC4: the reports THIS user filed, read from the server.
      *
      * WHY THE SERVER AND NOT THE LOCAL TABLE. The app has a Room `reports` table and a

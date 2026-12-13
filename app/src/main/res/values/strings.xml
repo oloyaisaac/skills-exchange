@@ -114,6 +114,17 @@
     <string name="licence_submit">Submit for review</string>
     <string name="licence_submitting">Submitting…</string>
     <string name="licence_dismiss">Dismiss</string>
+    <string name="licence_queue_title">Licence review queue</string>
+    <string name="licence_queue_body">Oldest submission first. A licence is issued per trade, so approving one trade does not approve another.</string>
+    <string name="licence_queue_empty">No licence submissions are waiting for a decision.</string>
+    <string name="licence_queue_reference">Reference: %1$s</string>
+    <string name="licence_queue_expired">This licence has passed its expiry date. Refuse it and tell the worker to resubmit.</string>
+    <string name="licence_queue_expiry_label">Expiry (2027-03-31), empty for never</string>
+    <string name="licence_queue_note_label">Reason (required to refuse)</string>
+    <string name="licence_queue_approve">Approve</string>
+    <string name="licence_queue_reject">Refuse</string>
+    <string name="licence_queue_loading">Loading the queue&#8230;</string>
+    <string name="licence_queue_refresh">Refresh</string>
     <string name="legal_title_age_policy">4. Minimum Age</string>
     <string name="legal_body_age_policy">You must be at least 18 years old to offer work, and to confirm your identity as a worker you give your date of birth and state that you are 18 or older. The server checks the date against its own clock when a worker application is approved, so a device clock cannot move the boundary. We do not collect an identity document to prove age; a worker\'s National ID is collected for verification, and its date of birth is the one that is checked.</string>
     <string name="legal_title_your_rights">5. Your Rights, Export &amp; Account Deletion</string>
@@ -153,6 +164,11 @@
     <string name="drawer_admin_sub_count">%1$d application(s) awaiting review</string>
     <string name="drawer_admin_sub_empty">Queue open — none awaiting review</string>
     <string name="drawer_admin_sub_locked">Operator access locked</string>
+    <string name="drawer_licence_queue_title">Licence review</string>
+    <string name="drawer_licence_queue_sub_locked">Operator access locked</string>
+    <string name="drawer_licence_queue_no_capability">Your role does not include verification.licence.</string>
+    <string name="drawer_licence_queue_sub_count">%1$d licence submission(s) waiting</string>
+    <string name="drawer_licence_queue_sub_empty">No licence submissions waiting</string>
     <string name="drawer_admin_badge_open">Operator</string>
     <string name="drawer_admin_badge_locked">Locked</string>
     <!-- REM-040: the SOS desk. Kept separate from the verification queue because reviewing an

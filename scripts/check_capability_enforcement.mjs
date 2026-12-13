@@ -104,6 +104,10 @@ const PINNED_GATES = {
   // existed. Deciding a licence is a verification decision, and someone who may triage bugs has no
   // business making it.
   reviewTradeLicence: ["verification.licence"],
+  // The queue that makes reviewTradeLicence reachable. Same capability as the decision it feeds: an
+  // operator who may see the worklist may decide from it, and one who may not cannot enumerate who
+  // holds which licence.
+  getTradeLicenceQueue: ["verification.licence"],
   getPendingVerificationQueue: ["verification.review"],
   reviewGuarantorSubmission: ["verification.review"],
   getGuarantorSubmission: ["verification.review"],

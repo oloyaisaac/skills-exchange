@@ -88,6 +88,17 @@
     <string name="licence_submit">Wasilisha kwa uhakiki</string>
     <string name="licence_submitting">Inawasilisha&#8230;</string>
     <string name="licence_dismiss">Ondoa</string>
+    <string name="licence_queue_title">Foleni ya uhakiki wa leseni</string>
+    <string name="licence_queue_body">Wasilisho la zamani kwanza. Leseni hutolewa kwa kila taaluma, hivyo kuidhinisha taaluma moja hakuidhinishi nyingine.</string>
+    <string name="licence_queue_empty">Hakuna wasilisho la leseni linalosubiri uamuzi.</string>
+    <string name="licence_queue_reference">Namba: %1$s</string>
+    <string name="licence_queue_expired">Leseni hii imepita tarehe ya mwisho. Ikatae na umwambie mfanyakazi kuwasilisha tena.</string>
+    <string name="licence_queue_expiry_label">Tarehe ya mwisho (2027-03-31), acha wazi kwa maisha yote</string>
+    <string name="licence_queue_note_label">Sababu (inahitajika kukataa)</string>
+    <string name="licence_queue_approve">Idhinisha</string>
+    <string name="licence_queue_reject">Kataa</string>
+    <string name="licence_queue_loading">Inapakia foleni&#8230;</string>
+    <string name="licence_queue_refresh">Sasisha</string>
     <string name="legal_title_age_policy">4. Umri wa Chini</string>
     <string name="legal_body_age_policy">Lazima uwe na umri wa miaka 18 au zaidi ili kutoa kazi, na ili kuthibitisha utambulisho wako kama mfanyakazi unatoa tarehe yako ya kuzaliwa na kusema kwamba una miaka 18 au zaidi. Seva hukagua tarehe hiyo kwa saa yake yenyewe wakati maombi ya mfanyakazi yanakubaliwa, kwa hiyo saa ya kifaa haiwezi kuhamisha kikomo. Hatukusanyi hati ya utambulisho kuthibitisha umri; Kitambulisho cha Taifa cha mfanyakazi hukusanywa kwa uthibitisho, na tarehe yake ya kuzaliwa ndiyo inayokaguliwa.</string>
     <string name="legal_title_your_rights">5. Haki Zako, Kuhamisha Data na Kufuta Akaunti</string>
@@ -121,6 +132,11 @@
     <string name="drawer_admin_sub_count">Maombi %1$d yanasubiri ukaguzi</string>
     <string name="drawer_admin_sub_empty">Foleni imefunguliwa — hakuna linalosubiri ukaguzi</string>
     <string name="drawer_admin_sub_locked">Ufikiaji wa mwendeshaji umefungwa</string>
+    <string name="drawer_licence_queue_title">Uhakiki wa leseni</string>
+    <string name="drawer_licence_queue_sub_locked">Ufikiaji wa mwendeshaji umefungwa</string>
+    <string name="drawer_licence_queue_no_capability">Jukumu lako halijumuishi verification.licence.</string>
+    <string name="drawer_licence_queue_sub_count">Wasilisho %1$d la leseni linasubiri</string>
+    <string name="drawer_licence_queue_sub_empty">Hakuna wasilisho la leseni linalosubiri</string>
     <string name="drawer_admin_badge_open">Mwendeshaji</string>
     <string name="drawer_admin_badge_locked">Imefungwa</string>    <string name="drawer_sos_title">Dawati la SOS</string>
     <string name="drawer_sos_sub_count">Dharura %1$d zinazoendelea</string>

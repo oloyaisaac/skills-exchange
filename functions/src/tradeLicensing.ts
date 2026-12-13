@@ -206,3 +206,122 @@ export function validateLicenceSubmission(input: {
   }
   return { kind: "ACCEPT", trade, reference };
 }
+
+/**
+ * A row in the reviewer's licence queue.
+ *
+ * WHY THIS IS PURE AND SEPARATE. The queue callable is a thin read around this function, so the part
+ * that decides what a reviewer sees -- and, more importantly, what the screen can be sure is
+ * undecided -- is testable without an emulator. The callable's own correctness is mostly a question
+ * of which documents it picks up, and that is where a queue goes wrong: a pending licence that is
+ * absent from the list is a licence nobody will ever approve, and the worker affected is told only
+ * that their trade is unquotable.
+ *
+ * `awaitingDecision` is the field the SCREEN gates on, and it is computed here rather than in Compose
+ * because the rule is not a rendering detail: a row whose `status` is not PENDING must not offer a
+ * decision, and a screen that re-derived that from `status` could disagree with the server about it.
+ */
+export interface LicenceQueueRow {
+  readonly workerUid: string;
+  readonly trade: string;
+  readonly reference: string;
+  readonly status: string;
+  readonly submittedAt: number;
+  readonly reviewedAt: number;
+  readonly reviewedBy: string;
+  readonly reviewNote: string;
+  /** Epoch millis, 0 for a licence that does not expire. Not an expiry date. */
+  readonly expiresAt: number;
+  readonly awaitingDecision: boolean;
+  /**
+   * True when a submitted licence is past its stated expiry.
+   *
+   * This can happen while status is still PENDING: the reviewer has not looked at it yet and the
+   * authority's date has already passed. A reviewer needs to see that, because the correct decision
+   * on an expired submission is a refusal rather than an approval that the quote rule would honour
+   * and then immediately stop honouring.
+   */
+  readonly expired: boolean;
+}
+
+/**
+ * Project one `trade_licences` document into a queue row.
+ *
+ * `workerUid` and `trade` are read from the document body rather than parsed out of the document id.
+ * The id is `${uid}_${trade}` and BOTH halves can contain an underscore -- a trade name added later
+ * or a uid form that differs -- so splitting the id would silently mis-attribute a licence to the
+ * wrong worker, which on this screen means approving one person's reference for another's trade.
+ */
+export function toLicenceQueueRow(doc: {
+  body: Record<string, unknown>;
+  now: number;
+}): LicenceQueueRow | null {
+  const body = doc.body || {};
+  const workerUid = typeof body.uid === "string" ? body.uid.trim() : "";
+  const trade = typeof body.trade === "string" ? body.trade.trim() : "";
+  // A document missing either half cannot be reviewed: there is nobody to approve it FOR, or no
+  // trade to approve. Dropping it from the queue is the honest outcome -- inventing a placeholder
+  // would produce a row whose Approve button writes an approval for an empty uid.
+  if (!workerUid || !trade) return null;
+
+  const status = typeof body.status === "string" ? body.status.trim().toUpperCase() : "PENDING";
+  const submittedAt = asFiniteNumber(body.submittedAt);
+  const expiresAt = asFiniteNumber(body.expiresAt);
+
+  return {
+    workerUid,
+    trade,
+    reference: typeof body.reference === "string" ? body.reference : "",
+    status,
+    submittedAt,
+    reviewedAt: asFiniteNumber(body.reviewedAt),
+    reviewedBy: typeof body.reviewedBy === "string" ? body.reviewedBy : "",
+    reviewNote: typeof body.reviewNote === "string" ? body.reviewNote : "",
+    expiresAt,
+    awaitingDecision: status === "PENDING",
+    // `expiresAt === 0` means the authority issued a permanent licence. Treating 0 as a past date
+    // would report every permanent licence as expired -- the same mistake `decideLicensedQuote` and
+    // the Firestore rule both avoid, and it must be avoided in the third place that reads the field.
+    expired: expiresAt > 0 && expiresAt <= doc.now,
+  };
+}
+
+/**
+ * Build the reviewer's queue from the documents the callable read.
+ *
+ * Ordering: oldest submission first, because a worker's income is blocked until this is decided and
+ * the person who has been waiting longest is the one being harmed longest. Undated rows sort LAST
+ * rather than first: a document with no `submittedAt` is malformed, and putting it at the head of the
+ * queue would push a real, datable case down on the strength of a missing field.
+ *
+ * Rows already decided are dropped HERE rather than left for the screen, so that the count the
+ * reviewer sees is the count of work remaining.
+ */
+export function buildLicenceQueueRows(input: {
+  docs: Array<{ body: Record<string, unknown> }>;
+  now: number;
+  limit?: number;
+}): LicenceQueueRow[] {
+  const rows = input.docs
+    .map((doc) => toLicenceQueueRow({ body: doc.body, now: input.now }))
+    .filter((row): row is LicenceQueueRow => row !== null && row.awaitingDecision);
+
+  rows.sort((left, right) => {
+    const leftKey = left.submittedAt > 0 ? left.submittedAt : Number.MAX_SAFE_INTEGER;
+    const rightKey = right.submittedAt > 0 ? right.submittedAt : Number.MAX_SAFE_INTEGER;
+    if (leftKey !== rightKey) return leftKey - rightKey;
+    // Deterministic tie-break so two rows submitted in the same millisecond do not swap places
+    // between refreshes, which makes a reviewer think the queue changed underneath them.
+    const leftId = `${left.workerUid}_${left.trade}`;
+    const rightId = `${right.workerUid}_${right.trade}`;
+    return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+  });
+
+  const limit = input.limit ?? 0;
+  return limit > 0 ? rows.slice(0, limit) : rows;
+}
+
+function asFiniteNumber(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+  return 0;
+}

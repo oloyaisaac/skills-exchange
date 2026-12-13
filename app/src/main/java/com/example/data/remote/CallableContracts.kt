@@ -499,6 +499,12 @@ object CallableContracts {
                 "reference" to CallableValueType.STRING
             )
         ),
+        // GAP-010. The reviewer's worklist. `limit` is optional and the server clamps it, so a
+        // caller cannot ask for the whole collection by passing a huge number.
+        CallableContract(
+            name = "getTradeLicenceQueue",
+            optional = mapOf("limit" to CallableValueType.NUMBER)
+        ),
         // GAP-010. `expiresAt` is the authority's expiry in epoch millis, 0 meaning "does not
         // expire". It is a NUMBER rather than a string because the quote rule compares it against
         // `request.time.toMillis()`, and a string would fail that comparison silently.
