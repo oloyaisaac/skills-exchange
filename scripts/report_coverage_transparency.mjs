@@ -173,12 +173,12 @@ export function auditLineCounts(documents, actual) {
  * 97.66 % pure-core (97.31 %), 98 handler tests (224), 85 callable tests (304), 55 `onCall` exports
  * (118). Six stale numbers in the paragraph whose own parenthetical claims they were "measured".
  *
- * SCOPE, deliberately narrow: only the document that presents these as the CURRENT figures is audited.
- * The same numbers appear elsewhere as history — `COVERAGE_ARCHITECTURE_REPORT.md` says "all 19
- * callable tests ran twice: # tests 719", which was true of that commit and is the evidence for a
- * defect found then. Rewriting history to match today's tree would destroy the record, and a check
- * that failed on it would be demanding exactly that. So: state the gap's figures, and they must be
- * right; do not state them, and this check does not apply.
+ * The paragraph is EXTRACTED and audited on its own, not searched for across whole documents. The
+ * whole-document version of this function failed on CI while passing locally: `AGENT_STATE.md` and
+ * `COVERAGE_ARCHITECTURE_REPORT.md` both contain the phrase "callable tests" — as history, "all 19
+ * callable tests ran twice: # tests 719", which was true of the commit it describes. Rewriting that
+ * would destroy the record, and a check demanding it would be wrong. Anchoring on the paragraph makes
+ * the scope the same thing the claim is about.
  */
 export function auditScopeClaims(documents, actual) {
   const problems = [];
@@ -191,20 +191,22 @@ export function auditScopeClaims(documents, actual) {
     [/(\d+) `onCall` exports/, actual.onCallExports, "onCall exports"],
   ];
   for (const [name, text] of Object.entries(documents)) {
-    const present = claims.filter(([re]) => re.test(text));
-    if (present.length === 0) continue;
+    // Bounded by the next numbered gap (or end of document), so this reads gap 2 and nothing else.
+    const gap = /\n2\. \*\*`lib\/index\.js` is the largest unmeasured surface[\s\S]*?(?=\n\d+\. \*\*|\n## |$)/.exec(text);
+    if (!gap) continue;
+    const para = gap[0];
+    const present = claims.filter(([re]) => re.test(para));
     if (present.length !== claims.length) {
-      // A half-stated paragraph reads as if the missing figures were checked too.
       problems.push(
-        `${name}: states only ${present.length} of the ${claims.length} gap-2 figures ` +
-          `(${present.map(([, , label]) => label).join(", ")}) — state them all or none, so a reader ` +
-          `cannot mistake an unchecked figure for a verified one.`,
+        `${name}: gap 2 states ${present.length} of the ${claims.length} coverage figures` +
+          `${present.length ? ` (${present.map(([, , l]) => l).join(", ")})` : ""} — a partly-stated gap ` +
+          `reads as if the unstated ones were checked too; state them all or none.`,
       );
     }
     for (const [re, expected, label] of present) {
-      const match = re.exec(text);
+      const match = re.exec(para);
       if (Number(match[1]) !== Number(expected)) {
-        problems.push(`${name}: quotes ${match[1]} for ${label}; the tree measures ${expected}`);
+        problems.push(`${name}: gap 2 quotes ${match[1]} for ${label}; the tree measures ${expected}`);
       }
     }
   }
