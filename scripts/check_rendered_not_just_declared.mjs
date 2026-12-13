@@ -14,7 +14,7 @@
  * A Kotlin compiler will not warn about this. A public composable is public API, and an unused public
  * function is not an error in any language this project uses. So it is a guard.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -121,13 +121,29 @@ function check(root = process.cwd()) {
  */
 export function checkLegalSections(root = process.cwd()) {
   const problems = [];
-  const strings = readFileSync(`${root}/app/src/main/res/values/strings.xml`, "utf8");
   const dialogPath = `${root}/app/src/main/java/com/example/ui/components/AccountComplianceDialog.kt`;
+  const stringsPath = `${root}/app/src/main/res/values/strings.xml`;
+
+  // A SYNTHETIC FIXTURE HAS NEITHER FILE, and that is not a finding. The selftest builds throwaway
+  // trees containing only the sources a case is about; treating their absence as a problem made the
+  // legal check crash the whole selftest the moment this function was wired into `check()`.
+  //
+  // The distinction is worth keeping sharp: a tree WITH the dialog but without the strings is a real
+  // defect (the dialog renders R.string ids that would not exist), so that is still reported.
+  const hasDialog = existsSync(dialogPath);
+  const hasStrings = existsSync(stringsPath);
+  if (!hasDialog && !hasStrings) return [];
+  if (!hasDialog) {
+    return ["AccountComplianceDialog.kt is missing — the acceptance dialog cannot be checked"];
+  }
+
   let dialog;
+  let strings;
   try {
     dialog = readFileSync(dialogPath, "utf8");
+    strings = readFileSync(stringsPath, "utf8");
   } catch {
-    return ["AccountComplianceDialog.kt is missing — the acceptance dialog cannot be checked"];
+    return ["values/strings.xml is missing — the legal sections cannot be checked"];
   }
 
   // The sections, in the order the dialog renders them.

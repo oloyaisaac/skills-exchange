@@ -34,7 +34,6 @@ import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.Timestamp
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
 import java.lang.ref.WeakReference
@@ -3696,9 +3695,17 @@ class FirebaseService(private val context: Context? = null) {
     private fun DocumentSnapshot.toReportHistoryItem(): ReportHistoryItem? {
         val data = data ?: return null
         fun text(key: String): String = (data[key] as? String)?.trim().orEmpty()
+        // `reports.ts` writes these as `Date.now()` -- a NUMBER. A document edited by hand in the
+        // console carries a Timestamp instead, and reading that as a number would silently yield 0,
+        // which sorts as 1970 and renders a deadline that has always been in the past.
+        //
+        // The class is `com.google.firebase.Timestamp`, NOT `com.google.firebase.firestore.Timestamp`.
+        // Only the former resolves in this build -- the firestore-package one is not KGP-visible, and
+        // importing it fails the Android compile. Line ~1155 of this same file already reads a
+        // deadline with the fully-qualified correct type; this follows it.
         fun millis(key: String): Long = when (val raw = data[key]) {
             is Number -> raw.toLong()
-            is Timestamp -> raw.toDate().time
+            is com.google.firebase.Timestamp -> raw.toDate().time
             else -> 0L
         }
         val id = id.ifBlank { return null }
