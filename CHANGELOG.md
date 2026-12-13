@@ -1,3 +1,66 @@
+## 2026-11-24 — PAY-005/GAP-026: the price is committed on the real path, and the snapshot is server-owned
+
+**Commits `4144db7`, `7da06d0`, `701169df`, `644f55e3`. Nothing deployed, no rate changed, no real
+financial transaction executed.**
+
+### The gap this closed
+
+`acceptJobAgreement` writes a snapshot only when a FORMAL agreement binds. Most jobs never form one: the
+resident accepts a worker's quote, the app applies the price, and the job becomes ACCEPTED. Those jobs had
+no snapshot, so `escrowRelease` recomputed at release time — the exact failure a committed price exists
+to prevent. `onJobPricedByQuote` now derives every figure on the server from the stored document.
+
+The app could write this itself and must not: a client that can write `workerNetEarningsUgx` decides what
+a worker is paid.
+
+### A live security hole, found by asking who else could write the field
+
+`serverOwnedJobFieldsTouched()` enumerates field names, and the snapshot was not in the list. Any
+signed-in user could POST `workerNetEarningsUgx: 10000000` to their own job and the release path — which
+pays a snapshot VERBATIM rather than recomputing — would have honoured it. This was live from the moment
+`escrowRelease` gained its snapshot branch.
+
+All 11 snapshot fields are now server-owned, with a rules-emulator test that denies each one for both
+parties, plus `check_snapshot_fields_are_server_owned.mjs`, which reads the writer's real field set and
+compares it against the rules list in both directions. That guard failed on its first run — the trigger
+wrote `pricingSnapshotSource` and `pricingSnapshotJobFields` did not — which is the drift it exists for.
+
+### Two bugs in my own work, caught by machines rather than by me
+
+1. `Number("100000")` is 100000, so a job storing a STRING labour total produced a snapshot. Caught by
+   writing the refusal test, not by reading the code.
+2. `viewerUid` did not resolve, because the money block lives in `JobPipelineCard`, a separate composable
+   that never received it. Then, after fixing that, CI found a second one: a named argument after a
+   trailing lambda. Both are Kotlin-compile failures I cannot reproduce here.
+
+### A guard that only worked on my machine
+
+`check_snapshot_fields_are_server_owned` imported the COMPILED writer and passed locally, where
+`functions/lib` exists. `Documentation checks` runs `npm ci` without building the functions, so it failed
+in CI every time. It now parses the writer's source. Verified both ways: it still fails when a field is
+removed from the rules list, and passes in a tree with `functions/lib` deleted.
+
+### DEMO DATA AND UI
+
+- `JobPostEntity` defaulted to `platformFee = 12.0` / `grandTotal = 132.0` — a 10% customer surcharge
+  built into any row that omitted the field, mirrored as SQL column defaults. Now 0.0 / 120.0.
+- The job card showed one money block to both parties, including a "Trust & Safety Platform Fee (~10%)"
+  line to the customer, who pays no fee. It now renders the worker's labour / 5% / 5% / net when the
+  viewer is the worker on that job, and the total only when they are the customer.
+
+### VERIFICATION STATUS: INCOMPLETE, and the reason is not the code
+
+`701169df` ran with Documentation checks GREEN and only the two Gradle jobs red — the Kotlin errors above.
+`644f55e3` fixed them, and **no CI job has run against it**: every workflow on the last four runs failed
+in 2-3 seconds with
+
+> "The job was not started because recent account payments have failed or your spending limit needs to be
+> increased."
+
+That is a billing condition on the GitHub account, not a result. **The Kotlin in `644f55e3` is therefore
+UNVERIFIED by a compiler**, and the honest status of the UI change is `VERIFICATION_PENDING` until a run
+completes. I did not and will not mark it otherwise.
+
 ## 2026-11-24 — GAP-026/PAY-005: the price is committed at acceptance, and the payout path it feeds refused to pay
 
 **Change commit follows this entry. Nothing deployed, no rate changed, no commission settings touched, no

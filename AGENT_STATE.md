@@ -1,3 +1,34 @@
+## 2026-11-24 — PAY-005/GAP-026: the price is committed on the real path; CI is blocked on billing
+
+**Commits `4144db7`, `7da06d0`, `701169df`, `644f55e3` on `arena/15535ed2-skills-exchange`. Nothing
+deployed, no rate changed, no commission setting touched, no real financial transaction executed.**
+
+### Shipped
+
+1. **`onJobPricedByQuote`** commits the price when an accepted quote prices a job — the path that
+   actually prices most jobs and had no snapshot writer at all.
+2. **All 11 snapshot fields are server-owned.** Before this, any signed-in user could write
+   `workerNetEarningsUgx` on their own job and `escrowRelease` would pay it verbatim.
+3. **`check_snapshot_fields_are_server_owned.mjs`** pins that from both directions.
+4. **Android:** the job card shows the worker's labour / 5% / 5% / net, and the customer only the total.
+   `JobPostEntity` no longer defaults to a 12.0 surcharge on a 132.0 total.
+
+### Where verification actually stands — read this before anything else
+
+- `701169df`: Documentation checks **GREEN**; Compile/Release failed on two Kotlin errors of mine
+  (a named argument after a trailing lambda; `viewerUid` unresolved inside `JobPipelineCard`).
+- `644f55e3` fixes both. **No CI job has executed against it.** Every workflow on the last four runs died
+  in 2-3 seconds with "recent account payments have failed or your spending limit needs to be increased".
+
+So: the backend and guard work is verified locally and the docs job passed on the immediately preceding
+commit, but **the Kotlin is unverified by a compiler** and the Android change is `VERIFICATION_PENDING`.
+Nothing in this branch should be described as CI-green at `644f55e3`.
+
+### What is still not true
+
+No real MoMo collection, no real payout, no production document read. `PAY-005`, `INT-006` and
+`GAP-026` stay **IN_PROGRESS**. Production readiness is not claimed.
+
 ## 2026-11-24 — PAY-005/GAP-026: the price is committed at acceptance; the payout branch it feeds was broken
 
 **Change commit follows on `arena/15535ed2-skills-exchange`. Nothing deployed, no rate changed, no

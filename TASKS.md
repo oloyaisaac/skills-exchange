@@ -1,3 +1,26 @@
+## PAY-005 / GAP-026 — price committed on the real path (2026-11-24)
+
+**Nothing deployed, no rate changed, no real financial transaction executed.**
+
+| Story | Status | Why |
+| --- | --- | --- |
+| PAY-005 | **IN_PROGRESS** | The payout path now has a committed price on BOTH routes (formal agreement, and accepted quote). Server-owned so a client cannot forge it. Still not done: no real collection, no real payout. |
+| GAP-026 | **IN_PROGRESS** | AC1 is now met on the server for both pricing routes. The Android UI change is `VERIFICATION_PENDING` — no CI run has compiled it. |
+| INT-006 | **IN_PROGRESS** | Unchanged. AC4 stays **blocked** on Bank of Uganda / MTN answers. |
+
+### Blocked on a human, not on code
+
+CI stopped running entirely: every job on the last four runs failed in 2-3 seconds with "recent account
+payments have failed or your spending limit needs to be increased". **Someone with access to the GitHub
+billing settings needs to clear that** before `644f55e3` can be verified. I did not touch billing, and it
+is not something to guess at.
+
+### Next, in order
+
+1. Clear the billing block, then re-run CI on `644f55e3` and fix whatever the Kotlin compiler says.
+2. `EscrowAndProofSheet.kt` (~line 440) still renders `job.platformFee` to whoever opens it.
+3. A real collection and payout in a staging project before any claim of production readiness.
+
 ## PAY-005 / GAP-026 — the price is committed at acceptance (2026-11-24)
 
 **Nothing deployed, no rate changed, no real financial transaction executed.**
