@@ -893,6 +893,12 @@ jobs:
       # paths agree TODAY; this stops a fifth copy being added tomorrow.
       - run: node scripts/check_platform_fee_single_source.mjs --selftest
       - run: node scripts/check_platform_fee_single_source.mjs
+      # INT-006: `check_platform_fee_single_source` covers the TypeScript copies and never reads a
+      # .kt file, so JobMoney.kt -- the figure the CUSTOMER is shown -- was the one copy of the fee
+      # rule nothing compared against the server. This executes the Kotlin expression against the
+      # real compiled calculator.
+      - run: node scripts/check_client_server_fee_parity.mjs --selftest
+      - run: node scripts/check_client_server_fee_parity.mjs
       # DECISIONS.md is a citation target. Six ids were duplicated across 62 headings, and renumbering
       # them made a prd.json citation resolve to the wrong decisions -- silently, because a citation
       # to a duplicate id still contains a valid-looking id.
