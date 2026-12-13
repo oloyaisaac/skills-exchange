@@ -1658,6 +1658,23 @@ test("the agreement binds only when BOTH parties accept the same version", async
   const job = (await db.collection("jobs").doc("job_d1").get()).data();
   assert.equal(job.agreedTotalUgx, 125000, "the binding total is written where a dispute can find it");
   assert.equal(job.agreementBindingVersion, 1);
+
+  // D-2026-11-24-48: the binding acceptance also COMMITS THE PRICE. Before this, `escrowRelease`'s
+  // snapshot branch was unreachable because nothing wrote these fields, so every payout recomputed at
+  // release time -- the exact failure the branch exists to prevent.
+  //
+  // 80,000 labour + 45,000 materials: the fee is 10% of the LABOUR, so 4,000 + 4,000, and the worker
+  // nets 80,000 - 8,000 + 45,000 = 117,000. Charging on the 125,000 total would have been 12,500.
+  assert.equal(job.laborTotal, 80000);
+  assert.equal(job.materialsSubtotal, 45000);
+  assert.equal(job.commissionUgx, 4000);
+  assert.equal(job.maintenanceUgx, 4000);
+  assert.equal(job.platformFeeUgx, 8000);
+  assert.equal(job.workerNetEarningsUgx, 117000);
+  assert.equal(job.customerTotalUgx, 125000);
+  assert.equal(job.pricingSnapshotVersion, "worker-deducted-v1");
+  assert.equal(job.pricingCommissionBps, 500);
+  assert.equal(job.pricingMaintenanceBps, 500);
 });
 
 test("a party cannot accept on the other party's behalf", async () => {

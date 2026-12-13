@@ -13,6 +13,7 @@ import {
   type AgreementVersion,
   type Acceptance,
 } from "./jobAgreement";
+import { buildPricingSnapshot, pricingSnapshotJobFields } from "./pricingSnapshot";
 import { validateNewReconciliationCase, validateEvidenceFingerprint } from "./reconciliationCase";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
 import { commitSuccessfulConfirmation } from "./confirmationSuccess";
@@ -7578,10 +7579,36 @@ export const acceptJobAgreement = functions.runWith(callable()).https.onCall(asy
   // dispute is argued against is the number both parties accepted, not the last value somebody typed
   // into the job document.
   if (binding) {
+    // D-2026-11-24-48: COMMIT THE PRICE HERE.
+    //
+    // A binding agreement is the moment the price stops being a proposal, so it is the moment the
+    // pricing snapshot is written. `escrowRelease` has always had a branch that pays a committed
+    // `workerNetEarningsUgx` verbatim, with a comment explaining that a job must be paid under the
+    // policy it was priced under -- and nothing ever wrote the field, so that branch was unreachable
+    // and every payout recomputed at release time. This is the writer.
+    //
+    // The fee base is `terms.servicePrice` (LABOUR). `agreementTotal` adds `materialsCost` and
+    // `additionalCharges` and is what the CUSTOMER pays; it is never the base, because the approved
+    // policy charges 5% + 5% on labour only and a percentage of the total would take commission on
+    // parts and reimbursables.
+    const snapshotFields = (() => {
+      try {
+        return pricingSnapshotJobFields(buildPricingSnapshot(version.terms));
+      } catch {
+        // An agreement whose labour is not a positive whole UGX amount predates the pricing policy (or
+        // was written before terms were validated). It gets NO snapshot rather than a guessed one:
+        // `escrowRelease` then takes its legacy path and pays the agreed amount in full, which is what
+        // those jobs agreed. Refusing the acceptance here would strand a job whose agreement the
+        // parties have already signed, so the acceptance stands and only the snapshot is skipped.
+        return null;
+      }
+    })();
+
     await db.collection("jobs").doc(jobId).update({
       agreedTotalUgx: agreementTotal(version.terms),
       agreementBindingVersion: version.version,
       agreementContentHash: version.contentHash,
+      ...(snapshotFields ?? {}),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
   }

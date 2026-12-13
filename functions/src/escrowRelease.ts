@@ -47,6 +47,14 @@ export interface ReleaseJobView {
    * an older path, and the amount is then derived from the approved policy here.
    */
   workerNetEarningsUgx?: unknown;
+  /**
+   * What the collection actually asked the customer for, derived by the approved policy.
+   *
+   * The ceiling a snapshot payout is checked against. `escrowAmount` is written by clients and on a
+   * policy-priced job holds labour only, so it is the wrong bound for a payout that also carries
+   * materials.
+   */
+  customerTotalUgx?: unknown;
   releasePayoutRef?: unknown;
 }
 
@@ -143,7 +151,19 @@ export function decideEscrowRelease(
       };
     }
     // A snapshot that pays more than the escrow holds is a corrupt record, not a payout.
-    const escrowHeld = Number(job.escrowAmount ?? job.laborTotal ?? 0);
+    //
+    // THE SNAPSHOT'S OWN TOTAL COMES FIRST. `escrowAmount` is a client-written field and, on a job
+    // priced under this policy, it holds the LABOUR figure -- while the worker is owed labour less the
+    // deductions PLUS materials. Bounding the payout by labour alone refused every snapshot-bearing job
+    // that had materials: the first end-to-end run of a committed snapshot rejected 117,000 against a
+    // 80,000 "escrow", and the release path would have been dead on the live path even after the
+    // snapshot was finally written. `customerTotalUgx` is the amount the collection was actually asked
+    // for, derived by the policy, so it is the right ceiling.
+    //
+    // The other fields stay as fallbacks for rows written by the older paths, which have no snapshot.
+    const escrowHeld = Number(
+      job.customerTotalUgx ?? job.escrowAmount ?? job.laborTotal ?? 0,
+    );
     if (Number.isSafeInteger(escrowHeld) && net > escrowHeld) {
       return {
         kind: "REJECT",
