@@ -2939,8 +2939,11 @@ class SkillsExchangeRepository(
      * authoritative status is the server document, read back through `fetchWorkerPrivileges`, and a
      * local row claiming SUBMITTED would be a second, disagreeing source of truth.
      */
-    suspend fun submitWorkerKycApplication(photoPaths: List<String>): Boolean =
-        firebaseService.submitWorkerKycApplication(photoPaths)
+    suspend fun submitWorkerKycApplication(
+        photoPaths: List<String>,
+        dateOfBirth: String,
+        adultConfirmed: Boolean
+    ): Boolean = firebaseService.submitWorkerKycApplication(photoPaths, dateOfBirth, adultConfirmed)
 
     /**
      * Record the submission locally ONLY after the server accepted it, and notify the worker.

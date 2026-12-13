@@ -34,6 +34,7 @@ import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -148,6 +149,24 @@ class FirebaseService(private val context: Context? = null) {
          * Kept in one place so the client check and the rule cannot disagree silently.
          */
         private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+        /**
+         * SEC-003: the content type every image upload must DECLARE.
+         *
+         * `storage.rules` requires `request.resource.contentType.matches('image/.*')` on the identity
+         * prefixes, and that condition is read from the upload itself. `putBytes(bytes)` with no
+         * `StorageMetadata` sends `application/octet-stream`, so a rule written to demand an image
+         * rejected the upload the rule exists to protect -- a worker could not submit verification at
+         * all, and nothing in the app or in CI said why.
+         *
+         * `putFile(uri)` is not affected: it derives the type from the file. Only byte uploads need
+         * this, and every byte upload in this class is an image (`.jpg` paths, image-checked bytes).
+         */
+        private const val IMAGE_CONTENT_TYPE = "image/jpeg"
+
+        private fun imageMetadata(): StorageMetadata = StorageMetadata.Builder()
+            .setContentType(IMAGE_CONTENT_TYPE)
+            .build()
 
         /** Firebase SMS code lifetime (Google's default is 60s). */
         private const val PHONE_VERIFICATION_TIMEOUT_SECONDS = 60L
@@ -3040,7 +3059,7 @@ class FirebaseService(private val context: Context? = null) {
         return try {
             val name = "kyc_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}.jpg"
             val ref = storage?.reference?.child("users/$uid/guarantors/$name") ?: return null
-            ref.putBytes(bytes).await()
+            ref.putBytes(bytes, imageMetadata()).await()
             ref.path
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -3050,7 +3069,11 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
-    suspend fun submitWorkerKycApplication(photoPaths: List<String>): Boolean {
+    suspend fun submitWorkerKycApplication(
+        photoPaths: List<String>,
+        dateOfBirth: String,
+        adultConfirmed: Boolean
+    ): Boolean {
         val db = firestore ?: return false
         val uid = auth?.currentUser?.uid
         if (uid.isNullOrBlank()) return false
@@ -3067,7 +3090,13 @@ class FirebaseService(private val context: Context? = null) {
                     "kycStatus" to "SUBMITTED",
                     "workerId" to uid,
                     "submissionTimestamp" to System.currentTimeMillis(),
-                    "photos" to photoPaths
+                    "photos" to photoPaths,
+                    // GAP-008: the age decision is made SERVER-SIDE in reviewWorkerApplication, and it
+                    // can only be made if the evidence is on the record. These two fields are the
+                    // evidence. A client that omits them is refused at approval time, which is the
+                    // correct direction to fail.
+                    "dateOfBirth" to dateOfBirth,
+                    "adultConfirmed" to adultConfirmed
                 )
             ).await()
             true
@@ -3110,7 +3139,7 @@ class FirebaseService(private val context: Context? = null) {
         return try {
             val fileName = "${docType}_${System.currentTimeMillis()}.jpg"
             val storageRef = storageInstance.reference.child("users/$userId/kyc/$fileName")
-            storageRef.putBytes(fileBytes).await()
+            storageRef.putBytes(fileBytes, imageMetadata()).await()
             storageRef.path
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -3143,7 +3172,7 @@ class FirebaseService(private val context: Context? = null) {
                     if (fileBytes == null) return null
                     val fileName = "certificate_${System.currentTimeMillis()}.jpg"
                     val ref = storageInstance.reference.child("users/$userId/certificates/$fileName")
-                    ref.putBytes(fileBytes).await()
+                    ref.putBytes(fileBytes, imageMetadata()).await()
                     ref.path
                 }
             }
@@ -3191,7 +3220,7 @@ class FirebaseService(private val context: Context? = null) {
     // Upload to storage/avatars/{userId}/profile_{timestamp}_{photoId}
     try {
         val storageRef = storage?.reference?.child("avatars/${userId}/${fileName}") ?: return null
-        val uploadTask = storageRef.putBytes(bytes).await()
+        val uploadTask = storageRef.putBytes(bytes, imageMetadata()).await()
         val downloadUrl = storageRef.downloadUrl.await()
         return downloadUrl.toString()
     } catch (cancelled: kotlinx.coroutines.CancellationException) {

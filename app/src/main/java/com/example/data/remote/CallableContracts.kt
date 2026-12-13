@@ -467,7 +467,11 @@ object CallableContracts {
             ),
             optional = mapOf(
                 "subjectName" to CallableValueType.STRING,
-                "jobId" to CallableValueType.STRING
+                "jobId" to CallableValueType.STRING,
+                // REM-128: a report may be ABOUT A MESSAGE. Without this the contract's payload()
+                // throws on the field and no screen could ever send it -- the server would accept a
+                // report about a message that the client had no declared way to file.
+                "message" to CallableValueType.MAP
             )
         ),
         // R10-P2-06: one rating per job per direction, decided server-side.

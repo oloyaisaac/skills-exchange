@@ -77,7 +77,25 @@ service firebase.storage {
     match /users/{userId}/kyc/{allPaths=**} {
       // SEC-010: reading someone else's national ID needs `kyc.document.read`, not merely an admin claim.
       allow read: if isOwner(userId) || canReadIdentityDocuments();
-      allow write: if isOwner(userId) || canReadIdentityDocuments();
+      // SEC-003: an unbounded owner write let an owner upload ANY file, of ANY size, into the prefix
+      // that holds National ID photographs -- the same prefix an administrator later opens to make a
+      // verification decision. `guarantors` and `certificates` sit below with bounds; this one, the most
+      // sensitive of the three, had `allow write` with none. A 2 GB object or an executable named
+      // `national_id.jpg` is not verification evidence, and whatever a reviewer downloads because it is
+      // in that folder is not something the rules ever described.
+      //
+      // Split so the admin path is unchanged: an administrator correcting a review may still replace or
+      // remove an object of any size, because the size and type of a correction are not the uploader's
+      // risk. Only the OWNER's write is bounded.
+      //
+      // `request.resource` is null on delete, so the bound must be written as a create/update pair
+      // rather than on a shared `write`.
+      allow create, update: if canReadIdentityDocuments() || (
+        isOwner(userId)
+        && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*')
+      );
+      allow delete: if isOwner(userId) || canReadIdentityDocuments();
     }
 
     match /users/{userId}/guarantors/{allPaths=**} {
@@ -104,14 +122,36 @@ service firebase.storage {
     // is correcting a review, may replace or remove one.
     match /users/{userId}/certificates/{allPaths=**} {
       allow read: if isOwner(userId) || canReadIdentityDocuments();
-      allow create: if isOwner(userId) || canReadIdentityDocuments();
+      // SEC-003: bounded like the other identity prefixes. This one uploads the qualification
+      // CERTIFICATE, and the only client that writes here is `uploadQualificationEvidence`, which
+      // stores `certificate_<millis>.jpg` from picked image bytes. Its VIDEO branch uploads NOTHING
+      // (AUDIT-R39: it used to return a generated path with no object behind it; the video is a link
+      // the worker hosts elsewhere), so an image-only bound excludes no real upload today.
+      //
+      // The bound is on create only, deliberately: an existing certificate is verification evidence
+      // once submitted and may not be replaced by its owner, which `allow update` below already
+      // enforces. Re-submission after "changes required" is a fresh `certificate_<millis>` path.
+      allow create: if canReadIdentityDocuments() || (
+        isOwner(userId)
+        && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*')
+      );
       allow update: if canReadIdentityDocuments();
       allow delete: if canReadIdentityDocuments();
     }
 
     match /users/{userId}/verification/{allPaths=**} {
       allow read: if isOwner(userId) || canReadIdentityDocuments();
-      allow write: if isOwner(userId) || canReadIdentityDocuments();
+      // SEC-003: selfie-verification photographs sat behind a bare owner-or-admin write, so the owner
+      // could put any file of any size in the folder a reviewer opens to compare a face against a
+      // National ID. `guarantors` above bounded size and type; this did not. Bounded the same way, and
+      // split from `delete` because `request.resource` is null when there is no incoming object.
+      allow create, update: if canReadIdentityDocuments() || (
+        isOwner(userId)
+        && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*')
+      );
+      allow delete: if isOwner(userId) || canReadIdentityDocuments();
     }
 
     // Private documents bucket prefix

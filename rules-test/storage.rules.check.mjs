@@ -22,6 +22,15 @@ const here = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(join(here, "..", "storage.rules"), "utf8");
 
 const failures = [];
+/** Read a repo file relative to this script, or null when it is not present. */
+function read(relative) {
+  try {
+    return readFileSync(new URL(relative, import.meta.url), "utf8");
+  } catch {
+    return null;
+  }
+}
+
 const check = (condition, message) => {
   if (!condition) failures.push(message);
 };
@@ -44,6 +53,45 @@ check(
   !/\.token\.admin\b/.test(sourceWithoutComments),
   "request.auth.token.admin must not be used: it raises on an absent claim and denies the rule"
 );
+
+// 0b. SEC-003, the half a rules file cannot state: the CLIENT must declare an image content type.
+//
+// The bounded uploads above require `request.resource.contentType.matches('image/.*')`. That check
+// reads the `Content-Type` the uploader sends, and the Kotlin SDK's `putBytes(bytes)` without a
+// `StorageMetadata` sends `application/octet-stream` -- so a rule written to demand an image rejects
+// the very upload it was written to protect, and the failure appears in the APP (a worker who cannot
+// submit verification, a resident whose ground proof photos will not upload on the doorstep) rather
+// than in CI.
+//
+// This is checked statically because the Storage emulator cannot accept uploads here (see
+// `storage.rules.test.mjs`): the behavioural proof has to run in CI, but the contract can be pinned.
+//
+// EVERY uploader, not just the one file where the defect was first found. The first version of this
+// check read only `FirebaseService.kt` and therefore certified four of the five byte-upload sites;
+// `JobProofPhotoUploader` had the same bug in a file nobody thought to look at.
+const KOTLIN_UPLOADERS = [
+  "../app/src/main/java/com/example/data/remote/FirebaseService.kt",
+  "../app/src/main/java/com/example/data/remote/JobProofPhotoUploader.kt",
+];
+let uploadSites = 0;
+for (const relative of KOTLIN_UPLOADERS) {
+  const source = read(relative);
+  check(Boolean(source), `expected the Kotlin upload surface at ${relative}; its absence makes this check vacuous`);
+  if (!source) continue;
+  const calls = [...source.matchAll(/\.putBytes\s*\(([^;]*?)\)\s*\.await\(\)/g)];
+  uploadSites += calls.length;
+  for (const call of calls) {
+    // A call that passes a second argument (StorageMetadata) declares its own content type.
+    const declaresType = /,\s*[A-Za-z_]/.test(call[1]);
+    check(
+      declaresType,
+      `${relative.split("/").pop()}: putBytes(${call[1].replace(/\s+/g, " ").trim().slice(0, 40)}) must pass ` +
+        `StorageMetadata with an image content type; without one the SDK sends application/octet-stream ` +
+        `and the image-only storage rule rejects the upload`
+    );
+  }
+}
+check(uploadSites > 0, "no putBytes upload sites were found at all -- this check would pass vacuously");
 
 // F-6.6: verification evidence must be append-only.
 //
@@ -127,6 +175,31 @@ for (const prefix of ["kyc", "guarantors", "certificates", "verification"]) {
     check(!block.body.includes("allow read: if true"), `${prefix} must not be public`);
     check(!/allow write: if isAuthenticated\(\)/.test(block.body), `${prefix} write must not be any session`);
   }
+}
+
+// 3b. SEC-003: every identity-document prefix must bound what an OWNER may put in it.
+//
+// SEC-010 narrowed WHO may read these objects and said nothing about WHAT may be written into them.
+// `users/{userId}/verification` held selfie-verification photographs behind a bare
+// `allow write: if isOwner(userId) || canReadIdentityDocuments()`: any file, any size, no type -- the
+// prefix a reviewer opens to decide whether a face matches a National ID. `guarantors` beside it
+// bounded both size and type, so the exception was not a policy, it was an omission.
+//
+// The bound is asserted on the OWNER's clause specifically. An administrator correcting a review may
+// write an object of any size, so a check that merely looked for `request.resource.size` anywhere in
+// the block would pass on an admin-only bound and leave the owner's write untouched -- the exact shape
+// of the original defect.
+for (const prefix of ["kyc", "guarantors", "certificates", "verification"]) {
+  const block = blocks.find((entry) => entry.header.includes(`/users/{userId}/${prefix}/`));
+  if (!block) continue;
+  check(
+    /isOwner\(userId\)\s*&&\s*request\.resource\.size < \d+ \* 1024 \* 1024/.test(block.body),
+    `${prefix} owner uploads must be size bounded`
+  );
+  check(
+    /isOwner\(userId\)\s*&&[\s\S]{0,300}?contentType\.matches\('image\/.*'\)/.test(block.body),
+    `${prefix} owner uploads must be image-only`
+  );
 }
 
 // 3a. The role helpers themselves must exist and must mirror `firestore.rules`.

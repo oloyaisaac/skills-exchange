@@ -15,6 +15,7 @@ import {
   MAX_DETAILS_LENGTH,
   MAX_OPEN_REPORTS_PER_SUBJECT,
   buildReportRecord,
+  decideMessageReport,
   reportPriority,
   decideTriage,
   safetyMetrics,
@@ -288,4 +289,130 @@ test("both vocabularies' terminal statuses close an item, and nothing else does"
     assert.equal(one(status).reportsOpen, 1, `${status} must count as open`);
     assert.equal(one(status).reportsClosed, 0, `${status} must not count as closed`);
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// REM-128: a report about a MESSAGE
+//
+// The message is read from Firestore by the callable and handed to the builder, so these pin the
+// builder's half: the reference is stored verbatim, and the description requirement is relaxed only
+// because better evidence came with it.
+// ---------------------------------------------------------------------------------------------
+
+const MESSAGE = {
+  jobId: "job_1",
+  messageId: "msg_9",
+  senderId: "worker_2",
+  text: "the actual hostile text",
+  sentAt: NOW - 5 * MINUTE,
+};
+
+test("REM-128: a message report stores the message reference, not a retelling", () => {
+  const report = build({}, { message: MESSAGE });
+  assert.deepEqual(report.messageRef, MESSAGE, "the message must be carried verbatim");
+  // The point of the reference: a moderator reads the message itself, timestamped and attributed.
+  assert.equal(report.messageRef.messageId, "msg_9");
+  assert.equal(report.messageRef.senderId, "worker_2", "the AUTHOR comes from the message document");
+  assert.equal(report.messageRef.sentAt, NOW - 5 * MINUTE, "the message's own timestamp, not the report's");
+  assert.equal(report.createdAt, NOW, "the report keeps its own timestamp too");
+});
+
+test("REM-128: reporting a message does not require describing what it says", () => {
+  // AC3. The description floor normally refuses anything under a sentence, which would make a
+  // harassment victim reproduce the harassment as the price of reporting it.
+  assert.throws(() => build({ details: "" }), /describe what happened/);
+  const report = build({ details: "" }, { message: MESSAGE });
+  assert.equal(report.messageRef.messageId, "msg_9");
+  assert.equal(report.details, "");
+  // ...and a note is still kept when one is given.
+  const withNote = build({ details: "third time today" }, { message: MESSAGE });
+  assert.equal(withNote.details, "third time today");
+});
+
+test("REM-128: an ordinary account report carries NO message reference", () => {
+  const report = build();
+  assert.equal(report.messageRef, undefined);
+  assert.ok(!("messageRef" in report), "the field is absent, not present-and-empty");
+});
+
+test("REM-128: a very long message does not make its own report unfilable", () => {
+  // A 10k-character message must not be rejected because of its length. The CALLABLE applies the
+  // bound (`slice(0, MAX_DETAILS_LENGTH)`, in index.ts) before calling this builder, so what is pinned
+  // here is the builder's contract: it accepts whatever text it is handed. The alternative -- refusing
+  // a report because the message it is about was long -- would make abusive walls of text unrefusable.
+  assert.ok(MAX_DETAILS_LENGTH > 0);
+  const long = { ...MESSAGE, text: "x".repeat(10_000) };
+  const report = build({ details: "" }, { message: long });
+  assert.equal(report.messageRef.text.length, 10_000);
+});
+
+// ---------------------------------------------------------------------------------------------
+// REM-128: the ACCESS decision.
+//
+// These exist because the first version of this check lived inline in `fileReport` and could be
+// disabled with `if (false && ...)` without failing a single test. A security decision that no test
+// can reach is a security decision verified by reading it.
+// ---------------------------------------------------------------------------------------------
+
+const JOB = { postedByUid: "resident_1", assignedProviderUid: "worker_2" };
+const MSG = { jobId: "job_1", messageId: "msg_9", senderId: "worker_2", text: "hostile", timestamp: NOW };
+
+test("REM-128: a job participant may report a message", () => {
+  // The resident reports the worker's message.
+  const verdict = decideMessageReport({ reporterUid: "resident_1", job: JOB, message: MSG });
+  assert.equal(verdict.kind, "REPORT");
+  // And the reverse direction, because either party can be harassed: a worker reports a resident's
+  // message on the same job.
+  const residentMessage = { ...MSG, messageId: "msg_10", senderId: "resident_1", text: "abusive" };
+  const reverse = decideMessageReport({ reporterUid: "worker_2", job: JOB, message: residentMessage });
+  assert.equal(reverse.kind, "REPORT");
+  assert.equal(reverse.subjectUid, "resident_1");
+});
+
+test("REM-128: a stranger cannot report a message they are not party to", () => {
+  // The Admin SDK bypasses `firestore.rules`, so the participant check has to be written out. Without
+  // it, any signed-in account could name a stranger's job and message and have the server copy that
+  // message into a report the caller can then read.
+  const verdict = decideMessageReport({ reporterUid: "stranger_3", job: JOB, message: MSG });
+  assert.equal(verdict.kind, "REJECT");
+  assert.equal(verdict.reason, "permission-denied");
+});
+
+test("REM-128: the SUBJECT is the message's author, not whoever the caller names", () => {
+  // The attack this blocks: file a report against an innocent third party, attach somebody else's
+  // message, and let the moderator see a hostile message next to the wrong name.
+  const verdict = decideMessageReport({ reporterUid: "resident_1", job: JOB, message: MSG });
+  assert.equal(verdict.kind, "REPORT");
+  assert.equal(verdict.subjectUid, "worker_2", "the subject must come from senderId");
+});
+
+test("REM-128: a message with no author cannot be reported", () => {
+  const verdict = decideMessageReport({
+    reporterUid: "resident_1",
+    job: JOB,
+    message: { ...MSG, senderId: "" },
+  });
+  assert.equal(verdict.kind, "REJECT");
+  assert.equal(verdict.reason, "failed-precondition");
+});
+
+test("REM-128: an account cannot report its own message", () => {
+  const verdict = decideMessageReport({ reporterUid: "worker_2", job: JOB, message: MSG });
+  assert.equal(verdict.kind, "REJECT");
+  assert.equal(verdict.reason, "invalid-argument");
+});
+
+test("REM-128: a missing job or missing message is refused before anything is written", () => {
+  assert.equal(decideMessageReport({ reporterUid: "resident_1", job: undefined, message: MSG }).reason, "not-found");
+  assert.equal(decideMessageReport({ reporterUid: "resident_1", job: JOB, message: undefined }).reason, "not-found");
+  // A caller-supplied job that the message does not belong to cannot re-point the subject either:
+  // the message's own sender still decides it.
+  const other = decideMessageReport({ reporterUid: "resident_1", job: JOB, message: { ...MSG, senderId: "resident_1" } });
+  assert.equal(other.kind, "REJECT", "reporting the only other party is a self-report");
+});
+
+test("REM-128: the timestamp stored is the message's, not the report's", () => {
+  const verdict = decideMessageReport({ reporterUid: "resident_1", job: JOB, message: MSG });
+  assert.equal(verdict.message.sentAt, NOW);
+  assert.notEqual(verdict.message.sentAt, Date.now(), "must come from the document, not the clock");
 });

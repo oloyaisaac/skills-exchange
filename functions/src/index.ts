@@ -231,6 +231,9 @@ import {
   CONSENT_VERSION,
   DSAR_SLA_DAYS,
 } from "./compliance";
+import { moderationVerdict } from "./jobContentModeration";
+import { decideAgeEligibility } from "./ageEligibility";
+import { quoteContactIsBlocked } from "./blockEnforcement";
 // MSG-029: `createSmsSender`/`loadSmsConfig` are no longer imported here. Both legs of
 // `sendSmsAlert` go through `messaging/legacyProvider.ts`, which owns that construction, so this module
 // cannot accidentally grow a second, unaccounted Africa's Talking call site. The helpers remain exported
@@ -318,7 +321,9 @@ import {
 } from "./guarantorIntake";
 import type { ExistingGuarantor, GuarantorCandidate } from "./guarantorIntake";
 import {
+  MAX_DETAILS_LENGTH,
   REPORT_STATUS,
+  decideMessageReport,
   buildReportRecord,
   decideTriage,
   metricsLine,
@@ -2190,7 +2195,16 @@ async function creditPayoutEarning(payout: PayoutRecord): Promise<void> {
  * duplicate documents, but neither the provider operation nor this write is atomic or proof of
  * settlement; absent or incomplete quotes are skipped rather than fabricated.
  */
-async function recordPlatformFee(jobId: string, jobData: Record<string, unknown>, payoutId: string): Promise<void> {
+async function recordPlatformFee(
+  jobId: string,
+  jobData: Record<string, unknown>,
+  payoutId: string,
+  authorisation: {
+    authorisedBy: string;
+    basis: "RESIDENT_RELEASE" | "EVIDENCE_OVERRIDE";
+    reason: string;
+  }
+): Promise<void> {
   const quote = validateStoredQuote(jobData as { laborTotal?: unknown });
   if (!quote.ok) {
     console.warn(`platform fee not recorded for ${jobId}: ${quote.message}`);
@@ -2213,6 +2227,11 @@ async function recordPlatformFee(jobId: string, jobData: Record<string, unknown>
     quote: quote.quote,
     collectionTransactionId,
     payoutId,
+    // GAP-004: the financial record names WHO authorised the movement and on what basis. Taken from
+    // the authenticated context by the caller, never from a client field.
+    authorisedBy: authorisation.authorisedBy,
+    authorisationBasis: authorisation.basis,
+    authorisationReason: authorisation.reason,
     now: Date.now(),
   });
   const check = validateFeeLedger(entry);
@@ -2227,8 +2246,40 @@ async function recordPlatformFee(jobId: string, jobData: Record<string, unknown>
     });
   } catch (error) {
     const code = (error as { code?: number | string }).code;
-    if (code !== 6 && code !== "already-exists") {
-      console.warn(`platform fee write failed for ${jobId}: ${scrubForLog((error as Error).message)}`);
+    // `already-exists` is the SUCCESS case for a retried release: the entry was written by the first
+    // attempt and the id is deterministic, so the ledger holds exactly one record per job.
+    if (code === 6 || code === "already-exists") return;
+
+    // GAP-004: money has ALREADY moved by the time this runs -- the provider accepted the payout
+    // before the job was marked released. A warning in the log is not a record: the payout exists,
+    // the job says released, and the financial ledger has no entry, so a reconciliation pass would
+    // find an unexplained gap and a dispute would have nothing to read.
+    //
+    // So the failure leaves a DURABLE marker, following the pattern `recordCapabilityRefusal` already
+    // uses: `admin_audit_reconciliation` is `write: false` to clients, already exists for "the record
+    // could not be written", and has an operator workflow to close it out. The marker carries the
+    // whole entry, so the ledger row can be reconstructed by hand rather than recomputed from
+    // possibly-changed job state.
+    console.error(`platform fee write failed for ${jobId}: ${scrubForLog((error as Error).message)}`);
+    try {
+      await db.collection("admin_audit_reconciliation").add({
+        kind: "PLATFORM_FEE_NOT_RECORDED",
+        jobId,
+        payoutId,
+        // The full intended entry, so the missing row is recoverable rather than inferred.
+        intendedEntry: entry,
+        failure: scrubForLog((error as Error).message),
+        recordedAt: admin.firestore.FieldValue.serverTimestamp(),
+        status: "PENDING",
+      });
+    } catch (markerError) {
+      // The marker itself cannot be written. Nothing further can be done from here without risking a
+      // retry storm, so say so at ERROR with the payout id -- the one identifier an operator can
+      // reconcile against a provider statement.
+      console.error(
+        `platform fee write failed AND the reconciliation marker failed for ${jobId} ` +
+          `(payout ${payoutId}): ${scrubForLog((markerError as Error).message)}`
+      );
     }
   }
 }
@@ -2550,7 +2601,11 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
   });
 
   // R08-P2-05: the fee split is booked as its own immutable record.
-  await recordPlatformFee(jobId, jobData as Record<string, unknown>, payoutResult.payoutId);
+  await recordPlatformFee(jobId, jobData as Record<string, unknown>, payoutResult.payoutId, {
+    authorisedBy: callerUid,
+    basis: evidenceOverrideUsed ? "EVIDENCE_OVERRIDE" : "RESIDENT_RELEASE",
+    reason: evidenceOverrideUsed,
+  });
 
   // Legacy mirror kept for the existing dashboards; it now carries the real provider state.
   await db.collection("momo_payouts").doc(payoutRef).set({
@@ -6224,6 +6279,32 @@ export const reviewWorkerApplication = functions.runWith(callable()).https.onCal
         "No such worker. A KYC decision needs an existing user; nothing was changed."
       );
     }
+
+  // GAP-008: a worker may not be APPROVED below the minimum working age.
+  //
+  // This is the trusted boundary, not the KYC form. The client collects the date of birth, but a
+  // modified client can send any date and can send none at all, so the decision is computed HERE,
+  // from the record on file, with the SERVER clock -- a device clock would let a minor move the
+  // boundary. It runs only on APPROVE: rejecting a minor's application must never be blocked by the
+  // very check that is meant to stop them being hired.
+  if (newStatus === "APPROVED") {
+    const kycForAge = await db.collection("worker_kyc").doc(userId).get();
+    const kycAgeData = (kycForAge.data() || {}) as Record<string, unknown>;
+    const ageDecision = decideAgeEligibility({
+      dateOfBirth: kycAgeData.dateOfBirth,
+      adultConfirmed: kycAgeData.adultConfirmed === true,
+      now: Date.now(),
+    });
+    if (ageDecision.kind === "REFUSE") {
+      // The reason is returned to the reviewing administrator, because they have to tell the worker
+      // something. The MATCHED DATE is not echoed back.
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        `This application cannot be approved: ${ageDecision.message}`
+      );
+    }
+  }
+
     const priorData = (priorKyc.data() || {}) as Record<string, unknown>;
     const previousKycStatus = priorData.status !== undefined ? priorData.status : "NOT_STARTED";
     const priorReview = {
@@ -8094,6 +8175,61 @@ export const fileReport = functions.runWith(callable()).https.onCall(async (data
   const reporterUid = context.auth.uid;
   const subjectUid = typeof data?.subjectUid === "string" ? data.subjectUid.trim() : "";
 
+  // REM-128: a report may be ABOUT A MESSAGE. The message is read here, from Firestore, and the
+  // report stores what the document actually says -- not what the reporter says it says.
+  //
+  // Two things are decided in this block and nowhere else:
+  //   1. The reporter may read the message. `jobs/{jobId}/messages` is participant-scoped in
+  //      `firestore.rules`, but the Admin SDK bypasses rules, so the equivalent check is written out
+  //      here. Without it, any signed-in account could name a stranger's job and message id and have
+  //      the server copy that message into a report it can then read.
+  //   2. The message's AUTHOR is its `senderId`, not the `subjectUid` the caller sent. The subject is
+  //      overridden with it, so a report cannot be filed against an innocent third party while
+  //      carrying someone else's message as the evidence.
+  let messageContext:
+    | { jobId: string; messageId: string; senderId: string; text: string; sentAt: number }
+    | undefined;
+  if (data?.message && typeof data.message === "object") {
+    const messageJobId = typeof data.message.jobId === "string" ? data.message.jobId.trim() : "";
+    const messageId = typeof data.message.messageId === "string" ? data.message.messageId.trim() : "";
+    if (!messageJobId || !messageId) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "A message report needs both the job and the message it is about."
+      );
+    }
+    // Read the two documents, then let the PURE function decide. The decision is in `reports.ts` so it
+    // can be tested: the inline version of this exact check could be disabled with `if (false && ...)`
+    // and every test still passed.
+    const jobSnap = await db.collection("jobs").doc(messageJobId).get();
+    const messageSnap = jobSnap.exists
+      ? await db.collection("jobs").doc(messageJobId).collection("messages").doc(messageId).get()
+      : null;
+    const decision = decideMessageReport({
+      reporterUid,
+      job: jobSnap.exists
+        ? (jobSnap.data() as { postedByUid?: unknown; assignedProviderUid?: unknown })
+        : undefined,
+      message:
+        messageSnap && messageSnap.exists
+          ? {
+              jobId: messageJobId,
+              messageId,
+              senderId: (messageSnap.data() ?? {}).senderId,
+              text: (messageSnap.data() ?? {}).text,
+              timestamp: (messageSnap.data() ?? {}).timestamp,
+            }
+          : undefined,
+    });
+    if (decision.kind === "REJECT") {
+      throw new functions.https.HttpsError(
+        decision.reason as functions.https.FunctionsErrorCode,
+        decision.message
+      );
+    }
+    messageContext = decision.message;
+  }
+
   const priorSnapshot = await db
     .collection("reports")
     .where("subjectUid", "==", subjectUid)
@@ -8106,9 +8242,12 @@ export const fileReport = functions.runWith(callable()).https.onCall(async (data
   try {
     record = buildReportRecord(
       {
-        subjectUid,
+        // REM-128: when the report is about a message, the message decides who and where. The author
+        // of the message is the subject, and its job is the job -- a caller cannot point one at the
+        // other.
+        subjectUid: messageContext ? messageContext.senderId : subjectUid,
         subjectName: data?.subjectName,
-        jobId: data?.jobId,
+        jobId: messageContext ? messageContext.jobId : data?.jobId,
         category: data?.category,
         details: data?.details,
       },
@@ -8117,6 +8256,7 @@ export const fileReport = functions.runWith(callable()).https.onCall(async (data
         reporterUid,
         now: Date.now(),
         priorOpenReportsAgainstSubject: priorSnapshot ? priorSnapshot.size : 0,
+        message: messageContext,
       }
     );
   } catch (error) {
@@ -14847,14 +14987,49 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
     }
   };
 
+    // REM-128: messages that are the evidence of an open moderation report do NOT get purged.
+  //
+  // Erasure and moderation pull in opposite directions, and the answer is not that either silently
+  // wins. A message under an open report is what a decision is about; deleting it mid-investigation
+  // destroys the evidence, and it is the first thing someone would do on learning they had been
+  // reported. It is kept, AND the deletion notice names it (see accountDeletion.messagesHeldForModeration)
+  // -- a silent exception would be indistinguishable from a bug.
+  //
+  // A failure to READ the reports queue must not silently become "nothing is held": if this query
+  // fails, the whole purge is counted as pending rather than deleting evidence by omission.
+  const heldForModeration = new Set<string>();
+  try {
+    const openReports = await db
+      .collection("reports")
+      .where("status", "in", [REPORT_STATUS.open, REPORT_STATUS.triaging])
+      .limit(200)
+      .get();
+    for (const report of openReports.docs) {
+      const ref = (report.data() as { messageRef?: { messageId?: unknown } }).messageRef;
+      const messageId = typeof ref?.messageId === "string" ? ref.messageId : "";
+      if (messageId) heldForModeration.add(messageId);
+    }
+  } catch {
+    firestorePending += 1;
+  }
+  const heldMessageIds = [...heldForModeration];
+
   for (const jobId of jobIds) {
     try {
       const messages = await db.collection("jobs").doc(jobId).collection("messages").get();
-      for (const message of messages.docs) await deleteRef(message.ref);
+      for (const message of messages.docs) {
+        // REM-128: a job this account posted is purged wholesale -- including the OTHER party's
+        // messages, which is correct (it is their conversation), but NOT the evidence of an open
+        // moderation report. This loop was the gap: the scoped purge below honoured the hold and
+        // this one, which deletes everything, deleted right through it.
+        if (heldForModeration.has(message.id)) continue;
+        await deleteRef(message.ref);
+      }
     } catch {
       firestorePending += 1;
     }
   }
+
 
   // R09-P2-01: this account's own words in jobs it did NOT post. The old purge keyed chat by job id
   // only, so a worker's messages survived in the resident's job — still that worker's personal data.
@@ -14869,7 +15044,9 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
       const messages = await job.ref.collection("messages").get();
       const mine = messagesToPurge(
         messages.docs.map((doc) => ({ id: doc.id, data: doc.data() as Record<string, unknown> })),
-        uid
+        uid,
+        // REM-128: evidence of an open moderation report is not erased.
+        heldMessageIds
       );
       for (const messageId of mine) {
         await deleteRef(job.ref.collection("messages").doc(messageId));
@@ -16511,3 +16688,89 @@ export const declineDispatch = functions.runWith(callable()).https.onCall(async 
     remainingCandidates: result.remainingCandidates,
   };
 });
+
+/**
+ * GAP-009: run the prohibited-services policy on every job the server first sees.
+ *
+ * The primary control is `firestore.rules`, which refuses a prohibited posting before it is stored.
+ * This trigger covers the part a rule cannot express: `containsWholeTerm` folds diacritics (NFD) and
+ * RE2 does not, so `pístol` is refused by the policy and accepted by the rules.
+ *
+ * CREATE only. An edit that introduces a prohibited term is caught by the rules update path, and
+ * re-screening every update would also re-flag an operator's own review edits.
+ *
+ * It FLAGS rather than deletes. A create trigger cannot refuse the write, a delete would destroy the
+ * evidence of a write that beat the rules, and a false positive would destroy a real person's job.
+ */
+export const onJobContentModeration = functions.firestore
+  .document("jobs/{jobId}")
+  .onCreate(async (snapshot, context) => {
+    const jobId = context.params.jobId as string;
+    const verdict = moderationVerdict(snapshot.data() as Record<string, unknown> | undefined);
+    if (!verdict.refused || !verdict.patch) return;
+
+    try {
+      await snapshot.ref.set(verdict.patch, { merge: true });
+      console.warn(
+        `onJobContentModeration: job ${jobId} was stored with a prohibited term (` +
+          `${String(verdict.category)}/${String(verdict.matchedTerm)}) that firestore.rules did not ` +
+          `catch; marked REFUSED for operator review.`
+      );
+    } catch (error) {
+      // Never throw: Firestore retries a failed trigger indefinitely, and a permission problem is not
+      // fixed by retrying. The operator queue and the report path are the fallback.
+      console.error(`onJobContentModeration: could not mark job ${jobId} as REFUSED`, error);
+    }
+  });
+
+/**
+ * GAP-007: refuse a quote between two people either of whom has blocked the other.
+ *
+ * Quotes are written by the client straight to `job_quotes`, and the create rule cannot answer this
+ * question: the block document id is a hash of the pair, which a rule cannot compute, and a rule
+ * cannot query a collection by field. So the check runs here, where both directions can be read.
+ *
+ * It DELETES rather than flags -- the opposite of the moderation trigger, and deliberately. Deciding
+ * what a person may not say needs a human; deciding that a quote from a blocked pair is unwanted
+ * needs none, because the counterparty already said so with an explicit action. Leaving it in place
+ * would keep it readable in the resident's quote list, which is the contact the block prevents.
+ */
+export const onJobQuoteCreated = functions.firestore
+  .document("job_quotes/{quoteId}")
+  .onCreate(async (snapshot, context) => {
+    const quoteId = context.params.quoteId as string;
+    const quote = snapshot.data() as Record<string, unknown>;
+    const workerUid = String(quote.workerId ?? "");
+    const jobId = String(quote.jobId ?? "");
+    if (!workerUid || !jobId) return;
+
+    try {
+      const jobSnap = await db.collection("jobs").doc(jobId).get();
+      const posterUid = String(jobSnap.data()?.postedByUid ?? "");
+      if (!posterUid) return;
+
+      // Both directions in one read: a block names either party, so two equality queries cover the
+      // pair and neither requires reading the other person's whole block list.
+      const [workerSide, posterSide] = await Promise.all([
+        db.collection("blocked_users").where("blockerUid", "==", workerUid).where("blockedUid", "==", posterUid).get(),
+        db.collection("blocked_users").where("blockerUid", "==", posterUid).where("blockedUid", "==", workerUid).get(),
+      ]);
+      const blocks = [...workerSide.docs, ...posterSide.docs].map((doc) => ({
+        blockerUid: String(doc.data().blockerUid ?? ""),
+        blockedUid: String(doc.data().blockedUid ?? ""),
+      }));
+
+      const check = quoteContactIsBlocked({ workerUid, posterUid, blocks });
+      if (!check.blocked) return;
+
+      await snapshot.ref.delete();
+      console.warn(
+        `onJobQuoteCreated: quote ${quoteId} on job ${jobId} was written between two people a block ` +
+          `separates (${check.reason}); removed.`
+      );
+    } catch (error) {
+      // Never throw: a retried trigger cannot fix a permission problem, and an infinite retry is
+      // worse than a logged miss. The quote stays, and the log names it.
+      console.error(`onJobQuoteCreated: could not check block state for quote ${quoteId}`, error);
+    }
+  });

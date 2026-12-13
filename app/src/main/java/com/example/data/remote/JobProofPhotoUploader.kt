@@ -6,6 +6,7 @@ import android.util.Log
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.tasks.await
 
 /**
@@ -91,7 +92,16 @@ class JobProofPhotoUploader(
         return try {
             val reference = storageInstance.reference
                 .child(ProofPhotoPaths.prefixFor(jobId, slot) + "/" + photoId)
-            reference.putBytes(bytes).await()
+            // SEC-003, the same defect as FirebaseService's four uploads: `jobs/{jobId}` requires
+            // `request.resource.contentType.matches('image/.*')`, and `putBytes` without metadata
+            // sends `application/octet-stream`. Ground proof photos would have been refused by the
+            // rule that exists to protect them -- on the doorstep, at the moment a job completes.
+            // The bytes are already checked to be an image above; this declares it.
+            val contentType = resolver?.getType(photoUri) ?: ""
+            reference.putBytes(
+                bytes,
+                StorageMetadata.Builder().setContentType(contentType).build()
+            ).await()
             // `reference.path` is `jobs/{jobId}/{slot}/{uuid}` -- the same value `belongsToJobSlot` checks
             // on the server. Reading it from the reference rather than rebuilding it means the two cannot
             // drift apart.

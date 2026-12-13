@@ -58,10 +58,36 @@ export interface ReportRecord {
   triagedAt: number;
   outcome: string;
   adminNotes: string;
+  /**
+   * REM-128: the message this report is about, when it is about one.
+   *
+   * An empty string for every ordinary account report. When present it is `jobs/{jobId}/messages/
+   * {messageId}`, and it exists so a moderator reads the actual message -- timestamped, attributable
+   * to its author -- instead of a retelling. The retelling is what `details` already was, and asking
+   * a harassment victim to reproduce the harassment in their own words is both an extra burden and a
+   * worse record.
+   */
+  messageRef?: {
+    jobId: string;
+    messageId: string;
+    /** The author of the message, read from the message document and not from the report payload. */
+    senderId: string;
+    /** A snapshot of the text, so the report still means something if the message is ever purged. */
+    text: string;
+    /** The message's own timestamp, not the report's. */
+    sentAt: number;
+  };
 }
 
 export interface ReportDraftInput {
   subjectUid?: unknown;
+  /**
+   * REM-128: `{ jobId, messageId }` when the report is about a message. The message's AUTHOR, TEXT
+   * and TIMESTAMP are deliberately not taken from here -- they are read server-side from the message
+   * document, because a report that let its filer state what the message said is the retelling this
+   * field exists to replace.
+   */
+  message?: unknown;
   subjectName?: unknown;
   jobId?: unknown;
   category?: unknown;
@@ -76,7 +102,20 @@ export interface ReportDraftInput {
  */
 export function buildReportRecord(
   input: ReportDraftInput,
-  context: { id: string; reporterUid: string; now: number; priorOpenReportsAgainstSubject: number }
+  context: {
+    id: string;
+    reporterUid: string;
+    now: number;
+    priorOpenReportsAgainstSubject: number;
+    /**
+     * REM-128: the message this report is about, already READ FROM FIRESTORE by the caller.
+     *
+     * Passed in rather than looked up here so this stays a pure function like its neighbours: the
+     * caller owns identity and retrieval (see the note at the top of this module), and the rule that
+     * the reporter must be able to read the message belongs with the code that can read it.
+     */
+    message?: { jobId: string; messageId: string; senderId: string; text: string; sentAt: number };
+  }
 ): ReportRecord {
   const subjectUid = typeof input.subjectUid === "string" ? input.subjectUid.trim() : "";
   if (!subjectUid) throw new Error("a report needs the account it is about");
@@ -88,8 +127,13 @@ export function buildReportRecord(
     throw new Error(`category must be one of ${REPORT_CATEGORIES.join(", ")}`);
   }
 
+  const hasMessage = Boolean(context.message);
   const details = typeof input.details === "string" ? input.details.trim().slice(0, MAX_DETAILS_LENGTH) : "";
-  if (details.length < 10) {
+  // REM-128: the explanation requirement exists so an operator has something to act on. When the
+  // report carries the message itself, that requirement is already met by better evidence than the
+  // reporter could type -- so requiring a description HERE would ask a harassment victim to
+  // reproduce the harassment as the price of reporting it. A short note is still welcome.
+  if (!hasMessage && details.length < 10) {
     throw new Error("describe what happened, in at least a sentence, so an operator can act on it");
   }
 
@@ -118,6 +162,7 @@ export function buildReportRecord(
     triagedAt: 0,
     outcome: "",
     adminNotes: "",
+    ...(context.message ? { messageRef: context.message } : {}),
   };
 }
 
@@ -314,4 +359,81 @@ export function metricsLine(metrics: SafetyMetrics): string {
     `medianAck=${metrics.medianAckSeconds ?? "n/a"}s dispatchFailed=${metrics.sosDispatchFailed} ` +
     `reportsOpen=${metrics.reportsOpen} breachingSla=${metrics.reportsBreachingSla}`
   );
+}
+
+/**
+ * REM-128: may this reporter report THIS message, and on whose behalf does the report stand?
+ *
+ * The callable in `index.ts` reads the job and the message and hands the facts here. It lives in this
+ * module, as a pure function, for the reason the whole audit has kept rediscovering: `index.ts` is a
+ * fifteen-thousand-line file of side effects that no unit test can reach, so a security decision
+ * written inline there is verified by reading it. A decision expressed as data in and data out is
+ * verified by running it -- and the inline version of exactly this check was, in fact, silently
+ * removable without failing a single test.
+ *
+ * The three refusals are the three ways a message report could be abused:
+ *   - by a stranger, whose copy of somebody else's message would end up in a report they can read;
+ *   - against an innocent third party, by attaching a message whose AUTHOR is someone else;
+ *   - against oneself, which is either a mistake or an attempt to burn the report budget.
+ */
+export type MessageReportDecision =
+  | { kind: "REPORT"; subjectUid: string; message: NonNullable<ReportRecord["messageRef"]> }
+  | { kind: "REJECT"; reason: string; message: string };
+
+export function decideMessageReport(input: {
+  reporterUid: string;
+  job: { postedByUid?: unknown; assignedProviderUid?: unknown } | undefined;
+  /** `undefined` when the message document does not exist. */
+  message:
+    | { jobId: string; messageId: string; senderId?: unknown; text?: unknown; timestamp?: unknown }
+    | undefined;
+}): MessageReportDecision {
+  const { reporterUid, job, message } = input;
+  if (!reporterUid) {
+    return { kind: "REJECT", reason: "unauthenticated", message: "Sign in to report a message." };
+  }
+  if (!job) {
+    return { kind: "REJECT", reason: "not-found", message: "That job no longer exists." };
+  }
+  const isParticipant = job.postedByUid === reporterUid || job.assignedProviderUid === reporterUid;
+  if (!isParticipant) {
+    return {
+      kind: "REJECT",
+      reason: "permission-denied",
+      message: "You can only report a message from a job you are part of.",
+    };
+  }
+  if (!message) {
+    return { kind: "REJECT", reason: "not-found", message: "That message no longer exists." };
+  }
+  const senderId = String(message.senderId ?? "").trim();
+  if (!senderId) {
+    // Attribution is the whole value of the reference; a message with no author cannot support a
+    // report about its author, and guessing one would be worse than refusing.
+    return {
+      kind: "REJECT",
+      reason: "failed-precondition",
+      message: "That message has no recorded author, so it cannot be reported.",
+    };
+  }
+  if (senderId === reporterUid) {
+    return {
+      kind: "REJECT",
+      reason: "invalid-argument",
+      message: "An account cannot report its own message.",
+    };
+  }
+  return {
+    kind: "REPORT",
+    // The AUTHOR decides the subject. This is the field that stops a report being filed against an
+    // innocent third party while carrying somebody else's message as its evidence.
+    subjectUid: senderId,
+    message: {
+      jobId: message.jobId,
+      messageId: message.messageId,
+      senderId,
+      text: String(message.text ?? "").slice(0, MAX_DETAILS_LENGTH),
+      sentAt: Number(message.timestamp ?? 0) || 0,
+    },
+  };
 }

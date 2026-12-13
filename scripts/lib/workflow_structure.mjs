@@ -450,6 +450,10 @@ export function parseWorkflow(text, source = "<workflow>") {
       name: asText(body.name),
       if: asText(body.if),
       continueOnError: asText(body["continue-on-error"]),
+      // `defaults.run.working-directory`, which decides where a bare `npm run build` executes.
+      // `check_guard_wiring` needs it to answer "does this job build functions/lib?" -- `functions`
+      // sets it to `functions`, and without it a step that reads compiled output cannot be placed.
+      workingDirectory: asText(body.defaults?.run?.["working-directory"]),
       // A reusable-workflow call (`uses:` at job level) has no steps but is still a job.
       uses: asText(body.uses),
       steps,

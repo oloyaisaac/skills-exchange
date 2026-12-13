@@ -33,7 +33,7 @@ const WORKER = "worker_1";
 function seeded() {
   return {
     users: { [WORKER]: { role: "worker", fullName: "Namono Test" } },
-    worker_kyc: { [WORKER]: { status: "SUBMITTED", workerId: WORKER, submittedAt: Date.now() - 86_400_000 } },
+    worker_kyc: { [WORKER]: { status: "SUBMITTED", workerId: WORKER, submittedAt: Date.now() - 86_400_000, dateOfBirth: "1990-04-12", adultConfirmed: true } },
     worker_training: { [WORKER]: { status: "COMPLETED" } },
     guarantor_submissions: {
       [WORKER]: {

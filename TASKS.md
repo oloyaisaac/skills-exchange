@@ -173,7 +173,7 @@ tests, and was never wired into the path that needed it. MSG-002/004 (*documente
 MSG-005 (*called, effect never written*), and **MSG-013** (`smsWordingViolations` tested, never applied
 to a send, so a PII-leaking template would have shipped green).
 
-The repository has 138 guards covering collection, counts, rules parity and doc freshness. **None of them
+The repository has 144 guards covering collection, counts, rules parity and doc freshness. **None of them
 asks "is this tested helper reachable from production?"** A guard that lists helpers whose only callers
 are their own tests would have caught all four defects before a reviewer did.
 
@@ -1161,7 +1161,7 @@ NOT CLAIMED. The Storage rules themselves remain unexecutable in this repo - the
 | REM-125 | MEDIUM | R09 | A worker cannot record unavailability, so dispatch keeps offering work they cannot take | — | NOT_STARTED |
 | REM-126 | HIGH | R09 | A suspended person can sign up again on the same number and reach the platform | — | NOT_STARTED |
 | REM-127 | MEDIUM | R09 | Reviews run worker-to-resident only, so a resident's behaviour is unrated | — | NOT_STARTED |
-| REM-128 | HIGH | R09 | A message inside a job cannot be reported, so harassment in chat has no route to a moderator | — | NOT_STARTED |
+| REM-128 | HIGH | R09 | A message inside a job cannot be reported, so harassment in chat has no route to a moderator | — | VERIFICATION_PENDING |
 | REM-129 | HIGH | R09 | Room-to-Firestore sync has no conflict test, so the offline merge is asserted only by inspection | — | NOT_STARTED |
 | REM-130 | MEDIUM | R09 | Notifications are fire-and-forget: no history and no outbox, so a lost message is invisible | — | NOT_STARTED |
 | REM-131 | LOW | R09 | Onboarding has no appointment step, so a worker who needs help must find a person | — | NOT_STARTED |

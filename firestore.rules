@@ -26,6 +26,83 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // -------------------------------------------------------------------------------------
+    // GAP-009: prohibited services.
+    //
+    // The app writes `jobs` straight to Firestore, so this create rule is the ONLY place that can
+    // REFUSE a posting -- a callable would run after the document already exists. The policy itself
+    // lives in functions/src/prohibitedServices.ts; the term list below is a copy of it, and
+    // `scripts/check_prohibited_services_parity.mjs` fails if the two lists differ OR if the two
+    // matchers disagree on any probe string. The second half is the important one: the first version
+    // of this feature had identical term lists and matchers that disagreed, which no list comparison
+    // could have caught.
+    //
+    // RE2 has no lookarounds, so the boundary is spelled out as alternatives rather than asserted
+    // with `(?<!...)`. `matches()` in Firestore is a FULL match, hence the leading `.*`.
+    //
+    // A word boundary is "not a letter or digit" -- `[^a-z0-9]` -- NOT merely a space. A matcher
+    // that accepts only a space refuses `pistol?` and `(pistol)` while the policy allows them.
+    //
+    // KNOWN LIMITATION, closed by the server-side trigger rather than here: RE2 cannot fold
+    // diacritics, so `pístol` passes this rule and is caught by `onJobContentModeration` afterwards.
+    function aTermAppearsIn(text, term) {
+      return text == term ||
+        text.matches(term + "[^a-z0-9].*") ||
+        text.matches(".*[^a-z0-9]" + term) ||
+        text.matches(".*[^a-z0-9]" + term + "[^a-z0-9].*");
+    }
+
+    /** The banned vocabulary. Every term must also appear in prohibitedServices.ts PROHIBITED_TERMS. */
+    function prohibitedTermAppears(text) {
+      return aTermAppearsIn(text, "firearm") ||
+        aTermAppearsIn(text, "rifle") ||
+        aTermAppearsIn(text, "pistol") ||
+        aTermAppearsIn(text, "handgun") ||
+        aTermAppearsIn(text, "ammunition") ||
+        aTermAppearsIn(text, "grenade") ||
+        aTermAppearsIn(text, "machete") ||
+        aTermAppearsIn(text, "bayonet") ||
+        aTermAppearsIn(text, "cocaine") ||
+        aTermAppearsIn(text, "heroin") ||
+        aTermAppearsIn(text, "methamphetamine") ||
+        aTermAppearsIn(text, "marijuana") ||
+        aTermAppearsIn(text, "cannabis") ||
+        aTermAppearsIn(text, "mandrax") ||
+        aTermAppearsIn(text, "tramadol") ||
+        aTermAppearsIn(text, "khat") ||
+        aTermAppearsIn(text, "fake id") ||
+        aTermAppearsIn(text, "forged id") ||
+        aTermAppearsIn(text, "forged document") ||
+        aTermAppearsIn(text, "fake passport") ||
+        aTermAppearsIn(text, "fake certificate") ||
+        aTermAppearsIn(text, "counterfeit") ||
+        aTermAppearsIn(text, "escort service") ||
+        aTermAppearsIn(text, "prostitut") ||
+        aTermAppearsIn(text, "brothel") ||
+        aTermAppearsIn(text, "sex work") ||
+        aTermAppearsIn(text, "ivory") ||
+        aTermAppearsIn(text, "rhino horn") ||
+        aTermAppearsIn(text, "pangolin") ||
+        aTermAppearsIn(text, "bushmeat") ||
+        aTermAppearsIn(text, "betting slip") ||
+        aTermAppearsIn(text, "sports betting") ||
+        aTermAppearsIn(text, "casino chips");
+    }
+
+    /**
+     * Does this job's prose describe a prohibited service?
+     *
+     * Scans BOTH title and description: the benign part of an offer is usually in the title and the
+     * prohibited part is what the description was avoiding. Each field is lowercased before matching
+     * because RE2 has no case-insensitive flag here.
+     */
+    function describesProhibitedService() {
+      return (request.resource.data.keys().hasAny(['title']) &&
+          prohibitedTermAppears(request.resource.data.title.lower())) ||
+        (request.resource.data.keys().hasAny(['description']) &&
+          prohibitedTermAppears(request.resource.data.description.lower()));
+    }
+
     function isDocOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
@@ -315,7 +392,16 @@ service cloud.firestore {
                  // when the last acceptance binds. This is the figure a dispute is argued against, so
                  // a client that could write it could name any price and then dispute the difference
                  // -- and the comment above is exactly the warning this entry is following.
-                 'agreedTotalUgx', 'agreementBindingVersion', 'agreementContentHash']);
+                 'agreedTotalUgx', 'agreementBindingVersion', 'agreementContentHash',
+                 // GAP-009: `onJobContentModeration` writes these when a created job carries a
+                 // prohibited term the rules matcher could not catch (RE2 cannot fold diacritics).
+                 // The marker is the only thing that changes a posting's status to refused, so the
+                 // poster must not be able to clear it with an ordinary edit. Following the warning
+                 // above: the list is enumerated, so a field the trigger adds later must be added
+                 // here too -- `scripts/check_moderation_marker_is_server_owned.mjs` reads the
+                 // trigger's own patch literal and fails if one is missing.
+                 'moderationStatus', 'moderationCategory', 'moderationMatchedTerm', 'moderationReason',
+                 'moderationDecidedBy', 'moderationDecidedAt']);
     }
 
 
@@ -1274,7 +1360,8 @@ service cloud.firestore {
       // refusal reaches the person as "Reading the platform's status failed..." style permission-denied
       // from Firestore; the app shows the paused reason from `getMaintenanceStatus`, which is why that
       // query is public to signed-in accounts.
-      allow create: if !capabilityPaused('NEW_WORK') &&
+      allow create: if !describesProhibitedService() &&
+        !capabilityPaused('NEW_WORK') &&
         isAuthenticated() &&
         request.resource.data.status == 'REQUESTED' &&
         request.resource.data.escrowStatus == 'QUOTE_PENDING' &&

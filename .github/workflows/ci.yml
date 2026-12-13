@@ -86,7 +86,10 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            grep -qx "# pass 2218" "/tmp/unit-run-$run.log"
+            # 2279 = remote's 2218 plus the 61 this branch adds (REM-128 reports +7,
+            # accountDeletion hold +3, GAP-004 fee-ledger +5, plus the tests that arrive with the
+            # GAP-007/008/009 modules). Re-measured after the consolidation merge, not copied.
+            grep -qx "# pass 2279" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -115,12 +118,28 @@ jobs:
       # needs `lib/`, and the documentation job never builds.
       - name: Coverage figures in the documents match the tree
         run: node ../scripts/report_coverage_transparency.mjs --check-docs
+      # INT-006: `check_platform_fee_single_source` covers the TypeScript copies and never reads a
+      # .kt file, so JobMoney.kt -- the figure the CUSTOMER is shown -- was the one copy of the fee
+      # rule nothing compared against the server. This executes the Kotlin expression against the
+      # real COMPILED calculator, so it belongs here, next to the two guards above that also need
+      # `lib/`. It used to run in `documentation`, which installs only the root `yaml` package and
+      # never builds `functions/` -- there it could not resolve `functions/lib/platformFee.js` and
+      # failed on every run, including the runs where the fee rule was correct.
+      - run: node ../scripts/check_client_server_fee_parity.mjs --selftest
+      - run: node ../scripts/check_client_server_fee_parity.mjs
+      # GAP-009: the prohibited-services policy is implemented twice (compliance reference in
+      # TypeScript, enforcement in firestore.rules). This compares their BEHAVIOUR, executing both
+      # matchers over probe strings, because comparing the term lists passes on a wrong boundary.
+      # It reads the COMPILED `functions/lib/prohibitedServices.js`, so it belongs here with the
+      # other two guards that need `lib/` -- see the comment on the fee-parity guard above.
+      - run: node ../scripts/check_prohibited_services_parity.mjs --selftest
+      - run: node ../scripts/check_prohibited_services_parity.mjs
       - name: Callable regression suite (guarantor reuse, review queue, safety metrics)
         run: |
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 285" "/tmp/callables.log"
+          grep -qx "# pass 289" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)
@@ -193,7 +212,7 @@ jobs:
           # The step only passes when exactly the handler tests ran and none failed: an exact count
           # makes a suite that silently runs nothing a failure rather than a green check.
           [ "$status" -eq 0 ] || exit "$status"
-          grep -qx "# pass 211" "$RUNNER_TEMP/handlers.log"
+          grep -qx "# pass 213" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
@@ -627,6 +646,13 @@ jobs:
       # failure looked like an empty queue. Neither file is wrong on its own; only the pair is.
       - run: node scripts/check_contract_field_parity.mjs --selftest
       - run: node scripts/check_contract_field_parity.mjs
+      # A malformed escape in a Kotlin string literal is a hard compile error, and one of them took
+      # down BOTH Android jobs on 2026-11-24: Regex("^\d{4}-\d{2}-\d{2}$") in a 5,500-line file,
+      # where `\d` is not a legal Kotlin escape. It looked correct -- it is the Python/JS spelling --
+      # and nothing here compiles that file: kotlin-check covers six hand-listed sources. This is the
+      # cheap total check that CI can run on every Kotlin file in the app.
+      - run: node scripts/check_kotlin_escapes.mjs --selftest
+      - run: node scripts/check_kotlin_escapes.mjs
       # One layer up from the code: does a task marked COMPLETED have code behind it? REG-001 was
       # marked done with the note "documentation-only; no code changed" while its own acceptance
       # criterion was that the registration UI communicates the UGX 20,000 fee -- a string that
@@ -952,7 +978,22 @@ jobs:
       # see because its fixture seeded the impossible state.
       - run: node scripts/check_rules_status_vocabulary.mjs --selftest
       - run: node scripts/check_rules_status_vocabulary.mjs
+      # GAP-009: the moderation marker is what keeps a refused posting off the board. If the client
+      # can write it, the poster clears the decision in one edit and the backstop is decoration.
+      - run: node scripts/check_moderation_marker_is_server_owned.mjs --selftest
+      - run: node scripts/check_moderation_marker_is_server_owned.mjs
       - run: node scripts/secret_scan.mjs
+      # REM-011: the scan is only as good as what it EXCUSES. A file-level exemption for
+      # google-services.json let a real credential through, and a minimum-length pattern missed a
+      # partial key quoted in a review report. This runs the scanner against synthetic probes.
+      - run: node scripts/check_secret_scan_is_narrow.mjs --selftest
+      - run: node scripts/check_secret_scan_is_narrow.mjs
+      # A policy module that nothing imports still passes its own tests. That is how a 36-term
+      # prohibited-services policy, an age policy and a fee-policy resolver all shipped dead in this
+      # repository. This does not forbid it -- staged work is legitimate -- it requires the decision
+      # to be written down, and fails when the list goes stale.
+      - run: node scripts/check_policy_modules_are_reachable.mjs --selftest
+      - run: node scripts/check_policy_modules_are_reachable.mjs
 
   secret-scan:
     name: Secret scan
