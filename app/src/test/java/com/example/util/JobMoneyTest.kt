@@ -73,8 +73,21 @@ class JobMoneyTest {
         }
         assertNull(JobMoney.split(0.01, 0.01, 100.0, "RESIDENT"))
         assertNull(JobMoney.split(9_007_199_254_740_991.0, 2.0, 0.0, "RESIDENT"))
-        assertNull(JobMoney.split(1.0, 9_007_199_254_740_991.0, 0.0, "RESIDENT"))
-        assertNull(JobMoney.split(1.0, 5.0, 9_007_199_254_740_991.0, "WORKER"))
+        // D-2026-11-24-48 CHANGED TWO OF THESE FROM `assertNull` TO VALID, and the reason matters.
+        //
+        // Both used to overflow because the 10% fee was added to the customer's total: labour at
+        // MAX_SAFE plus any fee exceeded the safe range, and so did MAX_SAFE of materials plus the fee.
+        // With the fee no longer in that sum, `labour = MAX_SAFE, materials = 0` totals exactly
+        // MAX_SAFE, and `labour = 5, materials = MAX_SAFE - 5` does too. They are representable, so
+        // refusing them would be the inaccuracy now -- these assert the boundary holds instead.
+        val atCeiling = JobMoney.split(1.0, 9_007_199_254_740_991.0, 0.0, "RESIDENT")!!
+        assertEquals(9_007_199_254_740_991.0, atCeiling.grandTotal, 0.0)
+        val materialsAtCeiling = JobMoney.split(1.0, 5.0, 9_007_199_254_740_991.0, "WORKER")!!
+        assertEquals(9_007_199_254_740_991.0, materialsAtCeiling.grandTotal, 0.0)
+        // One shilling past the ceiling is still refused, so the boundary is a real check and not a
+        // hole created by removing the fee term.
+        assertNull(JobMoney.split(1.0, 9_007_199_254_740_992.0, 0.0, "RESIDENT"))
+        assertNull(JobMoney.split(1.0, 5.0, 9_007_199_254_740_991.0, "RESIDENT"))
     }
 
     @Test
