@@ -351,6 +351,9 @@ test("the owner cannot forge payment received: FUNDS_LOCKED_IN_ESCROW is denied"
 // and local/server state silently diverged.
 test("QUOTED can advance to ACCEPTED_FUNDED so hiring a selected worker is mirrored", async () => {
   const db = as(OWNER, freshAuth());
+  // GAP-008 AC3: job creation now needs a recorded age confirmation. Confirmed up front so a failure
+  // below is about the state transition this test is named for, not about an unrelated precondition.
+  await confirmAge(OWNER);
   // A job can only be CREATED as REQUESTED (the create rule says so), so reach QUOTED the way the
   // product does: create, then let the owner move it one edge.
   await setDoc(doc(db, "jobs", "job_quoted"), baseJob({
@@ -480,6 +483,10 @@ test("price cannot change after a payment prompt or funding even if job status i
 
 test("canonical new request with validated price shape satisfies the create rule", async () => {
   const owner = as(OWNER, freshAuth());
+  // GAP-008 AC3: this test's POINT is the price shape, so both accounts get past the age gate first.
+  // Confirming only one of them (as an earlier version did) makes the positive case fail for a reason
+  // that has nothing to do with what is being proven.
+  await confirmAge(OWNER);
   await assertSucceeds(setDoc(doc(owner, "jobs", "new_priced"), baseJob({
     status: "REQUESTED", escrowStatus: "QUOTE_PENDING", assignedProviderId: null,
     assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
@@ -495,6 +502,10 @@ test("canonical new request with validated price shape satisfies the create rule
 
 test("a client cannot create or change collection reservations or alter a reserved job", async () => {
   const owner = as(OWNER, freshAuth());
+  // GAP-008 AC3: the refusal below is about the forged reservation. Without a confirmation the job
+  // would be refused by the age gate instead, and this test would keep its name while no longer
+  // testing reservations at all.
+  await confirmAge(OWNER);
   await assertFails(setDoc(doc(owner, "jobs", "forged_lock"), baseJob({
     status: "REQUESTED", escrowStatus: "QUOTE_PENDING", activeCollectionId: "forged",
   })));
@@ -552,6 +563,8 @@ test("a client cannot write the cancellation money fields that decide what it is
 
 test("a recorded escrow lock allows normal transitions but not money or assignment changes", async () => {
   const owner = as(OWNER, freshAuth());
+  // GAP-008 AC3: as above -- the refusal must be about the forged lock marker, not about age.
+  await confirmAge(OWNER);
   await assertFails(setDoc(doc(owner, "jobs", "forged_locked_marker"), baseJob({
     status: "REQUESTED", escrowStatus: "QUOTE_PENDING", escrowLockedByTransactionId: "fake",
   })));
@@ -3493,6 +3506,9 @@ test("maintenance_windows: no client may read or write them", async () => {
 // Firestore -- no callable ever sees the write.
 test("Item C: a paused NEW_WORK capability refuses a new job and allows the existing ones", async () => {
   const owner = as("uid_owner", freshAuth());
+  // GAP-008 AC3: without this, the refusal below would pass because of the age gate rather than
+  // because NEW_WORK is paused -- the test would keep its name and stop testing what it names.
+  await confirmAge("uid_owner");
 
   await env.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), "platform_config", "features"), {
@@ -3608,6 +3624,8 @@ test("Item C: with NO config document at all, the platform is OPEN (fail-open on
 
 test("Item C: reopening one capability does not reopen or close the others", async () => {
   const owner = as("uid_owner2", freshAuth());
+  // GAP-008 AC3: this test proves a job CAN still be posted while a different capability is paused.
+  await confirmAge("uid_owner2");
 
   await env.withSecurityRulesDisabled(async (context) => {
     // PAYMENTS still paused; MESSAGING reopened. A single shared boolean would get this wrong, which is

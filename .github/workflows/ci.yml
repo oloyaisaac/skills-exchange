@@ -938,6 +938,9 @@ jobs:
       - run: node scripts/check_privacy_processors.mjs
       # AUDIT-R35: every collection in firestore.rules is exercised by the rules suite.
       - run: node scripts/check_rules_test_coverage.mjs
+      # GAP-008 AC3: a rules test that creates a job must confirm the age first, or a negative
+      # assertion in it silently starts passing for the wrong reason.
+      - run: node scripts/check_rules_age_gate_fixtures.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
       - run: node scripts/check_guard_wiring.mjs --selftest
       - run: node scripts/check_guard_wiring.mjs
