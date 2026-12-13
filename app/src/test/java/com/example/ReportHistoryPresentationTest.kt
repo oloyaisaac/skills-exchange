@@ -57,12 +57,22 @@ class ReportHistoryPresentationTest {
         )
         // The one claim a dismissal must not make. A person who reads "resolved" about a harassment
         // report that was dismissed has been told something false by their own safety screen.
-        for (word in listOf("resolved", "action taken", "we acted")) {
-            assertFalse(
-                "dismissed must not be described as '$word' — got '$label' / '$next'",
-                (label + next).lowercase().contains(word)
-            )
-        }
+        //
+        // "action taken" is checked as a PHRASE, not as a substring of the whole sentence: the
+        // correct copy says "no action taken", and a naive `contains("action taken")` fails on it.
+        // This assertion did exactly that in CI, which is a useful reminder that a substring test
+        // over prose finds words, not meaning -- the label must not ASSERT action, and the only
+        // honest way to state that is the negated form.
+        val combined = (label + " " + next).lowercase()
+        assertFalse("dismissed must not read as 'resolved' — got '$label' / '$next'", combined.contains("resolved"))
+        // Any mention of action must be NEGATED. A substring test cannot tell a claim from its
+        // negation -- "no action taken" is the correct copy, and an earlier version of this assertion
+        // failed on it in CI.
+        assertTrue(
+            "any mention of action must be negated — got '$label' / '$next'",
+            !combined.contains("action taken") || combined.contains("no action taken")
+        )
+        assertFalse("dismissed must not say we acted — got '$label' / '$next'", combined.contains("we acted"))
         // ...and it must still read as a DECISION, not as a report that fell on the floor. Otherwise
         // the rational response is to file the same thing again.
         assertTrue(

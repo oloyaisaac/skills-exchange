@@ -58,7 +58,12 @@ fun main() {
     // be coerced to OPEN (that would show a closed report as still waiting).
     check("dismissed is not described as resolved", !RH.statusLabel(RC.DISMISSED).lowercase().contains("resolved"))
     check("dismissed says it was reviewed", RH.nextStep(RC.DISMISSED, false, true).lowercase().contains("reviewed"))
-    check("dismissed never claims action taken", !RH.nextStep(RC.DISMISSED, false, true).lowercase().contains("action taken"))
+    // The honest property is NOT "the words 'action taken' never appear" -- the correct copy says "no
+    // action taken", and a substring test cannot tell a claim from its negation. It is that any
+    // mention is NEGATED.
+    check("dismissed only mentions action when negating it",
+        (RH.statusLabel(RC.DISMISSED) + " " + RH.nextStep(RC.DISMISSED, false, true))
+            .lowercase().let { t -> !t.contains("action taken") || t.contains("no action taken") })
     check("open + past deadline admits it", RH.nextStep(RC.OPEN, true, false).lowercase().contains("past"))
     check("open + past deadline says still open", RH.nextStep(RC.OPEN, true, false).lowercase().contains("still open"))
     check("triaging is being looked at, not decided", RH.nextStep(RC.TRIAGING, false, false).lowercase().contains("looking at") && !RH.nextStep(RC.TRIAGING, false, false).lowercase().contains("decision"))
