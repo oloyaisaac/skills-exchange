@@ -14,6 +14,7 @@ import {
   type Acceptance,
 } from "./jobAgreement";
 import { buildPricingSnapshot, pricingSnapshotJobFields } from "./pricingSnapshot";
+import { decidePricingSnapshot } from "./quoteSnapshotTrigger";
 import { validateNewReconciliationCase, validateEvidenceFingerprint } from "./reconciliationCase";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
 import { commitSuccessfulConfirmation } from "./confirmationSuccess";
@@ -5343,6 +5344,53 @@ export const onJobChanged = functions.firestore
       // retries a failed trigger, and a permanent failure (a rule, a permission) would retry forever.
       // Logged with the job id so the gap is findable.
       console.error(`onJobChanged: could not record history for job ${jobId}`, error);
+    }
+  });
+
+/**
+ * D-2026-11-24-48: COMMIT THE PRICE when a quote acceptance prices a job.
+ *
+ * `acceptJobAgreement` writes a snapshot when a formal agreement binds, but the common path never forms
+ * one: the resident accepts a worker's quote, the app applies the price, and the job simply becomes
+ * ACCEPTED. Those jobs had no snapshot, so `escrowRelease` fell back to deriving the payout at release
+ * time -- from whatever rate the code held THEN. A committed price is the whole point of the snapshot
+ * branch, so the path that actually prices most jobs needed a writer.
+ *
+ * WHY A TRIGGER AND NOT THE APP. The device knows the price; it just applied it. It must not write the
+ * snapshot: a client that can write `workerNetEarningsUgx` decides what the worker is paid, and
+ * `firestore.rules` would then have to trust a number a phone chose. This re-derives every figure on the
+ * SERVER from the document that was actually stored, through the same `workerDeductedQuote` the quote
+ * callable, the ledger and the release path use.
+ *
+ * WHY IT DOES NOT THROW. A trigger cannot reject the write that woke it, and Firestore retries a failed
+ * trigger. A job whose stored figures cannot produce a snapshot is left on the legacy path and logged,
+ * so an operator sees it; refusing the whole acceptance would strand a job both parties already agreed.
+ */
+export const onJobPricedByQuote = functions.firestore
+  .document("jobs/{jobId}")
+  .onUpdate(async (change, context) => {
+    const after = change.after.data() as Record<string, unknown> | undefined;
+    if (!after) return;
+
+    const decision = decidePricingSnapshot(after as never);
+    if (decision.kind === "SKIP") return; // nothing to do; the common case on most updates
+    if (decision.kind === "REFUSE") {
+      // Not silent: the job keeps working on the legacy path, but the reason it was not snapshotted is
+      // recorded where an operator can find it, rather than being inferred from a missing field later.
+      console.error(
+        `onJobPricedByQuote: job ${context.params.jobId} was not snapshotted -- ${decision.reason}. ` +
+          `The payout will use the legacy path; correct the stored amount and re-accept to commit a price.`
+      );
+      return;
+    }
+
+    try {
+      await change.after.ref.update(decision.fields);
+    } catch (error) {
+      // Retried by Firestore. Logged with the id so a permanently-unwritable job is findable rather
+      // than looking like one that silently never got a price.
+      console.error(`onJobPricedByQuote: could not write the pricing snapshot for job ${context.params.jobId}`, error);
+      throw error;
     }
   });
 

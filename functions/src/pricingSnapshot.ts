@@ -128,5 +128,10 @@ export function pricingSnapshotJobFields(snapshot: PricingSnapshot): Record<stri
     // Stamped so a reader can tell a committed price from a pre-policy job without inferring it from
     // which fields happen to be present.
     pricingSnapshotVersion: "worker-deducted-v1",
+    // WHERE this snapshot came from. Two writers produce snapshots -- `acceptJobAgreement` when a formal
+    // agreement binds, and `onJobPricedByQuote` when an accepted quote prices the job -- and a reader
+    // reconstructing how a payout was decided needs to know which one it was. The trigger overrides this
+    // value; the agreement path uses the default below.
+    pricingSnapshotSource: "job-agreement-bound",
   };
 }

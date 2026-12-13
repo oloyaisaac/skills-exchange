@@ -261,6 +261,36 @@ test("a client cannot write the agreed total it will later dispute against", asy
   // from that list makes exactly one of them pass..
 });
 
+test("D-2026-11-24-48: a client cannot write the payout it would be paid", async () => {
+  // `escrowRelease` pays `workerNetEarningsUgx` VERBATIM rather than recomputing, which is exactly what
+  // makes a committed price trustworthy -- and exactly what makes this field the most valuable thing a
+  // client could ever write on a job. A forged snapshot names its own payout and the release path
+  // honours it.
+  //
+  // The whole snapshot is enumerated in `serverOwnedJobFieldsTouched`, and each denial below fails for
+  // that reason: removing one entry from the list makes exactly one of these pass.
+  const snapshotFields = [
+    "workerNetEarningsUgx",
+    "customerTotalUgx",
+    "commissionUgx",
+    "maintenanceUgx",
+    "platformFeeUgx",
+    "pricingSnapshotVersion",
+    "pricingSnapshotSource",
+    "pricingPolicyVersion",
+    "pricingCommissionBps",
+    "pricingMaintenanceBps",
+    "additionalChargesUgx",
+  ];
+  for (const actor of [OWNER, WORKER]) {
+    for (const field of snapshotFields) {
+      await assertFails(updateDoc(doc(as(actor, freshAuth()), "jobs", JOB), { [field]: 1 }));
+    }
+  }
+  // No positive control, for the same reason the agreed-total test gives: a `jobs` update has other
+  // preconditions, so an allowed write would prove those and not this rule.
+});
+
 test("no client may write an agreement, including a party", async () => {
   // This is the §11 authorization rule that rules CANNOT express: the document holds both parties'
   // acceptances in one blob, so a client that could write it could accept on the other party's
