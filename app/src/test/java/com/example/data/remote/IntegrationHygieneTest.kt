@@ -158,6 +158,26 @@ class IntegrationHygieneTest {
     }
 
     @Test
+    fun `the refund lookup asks the server by job id instead of guessing a refund id`() {
+        // REM-027. `readRefundStatusForJob` used to build `"REFUND-\$jobId"` itself and read that
+        // document. That was correct only while one job could hold one refund. A partial refund
+        // followed by the rest is now two documents whose ids carry the amount and the attempt, so a
+        // guessed id returns `not-found` -- and the screen renders that as "no refund" for money that
+        // is on its way back. The job is the only thing the resident knows, so the server resolves it.
+        val repository = read("app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt")
+        val call = repository.substringAfter("suspend fun readRefundStatusForJob", "")
+            .substringBefore("\n    }")
+        assertTrue(
+            "the job-scoped read must call readJobRefundStatus",
+            call.contains("readJobRefundStatus")
+        )
+        assertFalse(
+            "the client must not derive a refund id",
+            call.contains("\"REFUND-\$jobId\"")
+        )
+    }
+
+    @Test
     fun `the seeded demo jobs do not claim an unsupported provider`() {
         val source = read("app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt")
         assertFalse(

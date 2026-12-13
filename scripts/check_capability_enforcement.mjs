@@ -147,6 +147,9 @@ const PINNED_FLAT_GATED_COUNT = 0;
 const PINNED_PARTY_SCOPED = {
   getRefundStatus: "administrator, the requester, or the job owner",
   readRefundStatus: "administrator, the requester, or the job owner",
+  // REM-027: the job-scoped replacement for guessing `REFUND-<jobId>`. Same party scope, and it is
+  // read-only by construction -- it never calls the provider and never writes.
+  readJobRefundStatus: "administrator or the job owner",
   getSosDispatchStatus: "the reporter, the assigned provider, or an administrator",
 };
 

@@ -4191,11 +4191,16 @@ class SkillsExchangeRepository(
      * What the refund document says, without refreshing anything.
      *
      * This is the path a resident is allowed to use. `cancelJob` promises money will be returned and
-     * `refunds` is admin-readable only, so this is how the promise becomes checkable. The refund
-     * reference is deterministic (`REFUND-<jobId>`), so the job id is enough.
+     * `refunds` is admin-readable only, so this is how the promise becomes checkable.
+     *
+     * REM-027: this used to derive the refund id as `REFUND-<jobId>` and read that document. That
+     * held only while one job could hold one refund. A partial refund followed by the rest is two
+     * documents now, so the id is not derivable on the client and the server is asked by job id --
+     * guessing would return `not-found` and the screen would show "no refund" for a refund that
+     * exists.
      */
     suspend fun readRefundStatusForJob(jobId: String): Result<ServerRefundStatus> =
-        serverWallet.readRefundStatus("REFUND-$jobId")
+        serverWallet.readJobRefundStatus(jobId)
 
     /** Local balance is unavailable, not zero, when identity is absent or reconciliation is needed. */
     suspend fun getAvailableWalletBalance(): Double? =

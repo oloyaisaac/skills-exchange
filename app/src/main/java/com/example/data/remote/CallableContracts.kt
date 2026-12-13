@@ -787,6 +787,13 @@ object CallableContracts {
         CallableContract(
             name = "readRefundStatus",
             required = mapOf("refundRef" to CallableValueType.STRING)
+        ),
+        // REM-027: a job can now hold more than one refund (a partial, then the rest), so its claim
+        // id is no longer `REFUND-<jobId>` and cannot be derived on the client. The resident knows
+        // the job, so the lookup takes the job and the server picks the latest refund.
+        CallableContract(
+            name = "readJobRefundStatus",
+            required = mapOf("jobId" to CallableValueType.STRING)
         )
     )
 

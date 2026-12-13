@@ -706,41 +706,84 @@ test("concurrent refund claims on one job: exactly one wins", async () => {
   assert.equal(rows.size, 1, "one claim, one document");
 });
 
-test("a refund claim blocks a second refund across the whole job, not just the same amount", async () => {
-  // The claim id is REFUND-<jobId>, so the gate is the JOB. My earlier comment claimed the id was
-  // derived from job AND amount, which the code never did -- and a per-amount id would let a full
-  // refund and a partial refund of the same payment both through.
+test("the same refund amount cannot be claimed twice, and different amounts are different claims", async () => {
+  // REM-027. This test used to assert the opposite for the second half: that a 5,000 claim on a job
+  // already claimed at 20,000 was refused "because the job is the unit of refundability". That made
+  // one partial refund end a job's refundability for ever, stranding the rest of the resident's
+  // money in escrow, and the claim is RELEASED when the provider fails -- so the job-level guarantee
+  // did not survive a failure either.
+  //
+  // The unit of refundability is the settled AMOUNT, and the amount that is left is enforced by
+  // `decideRefund`, which reads every committed refund on the job (see refund.test.mjs). What the
+  // claim still owes is serialising two attempts at the SAME refund.
   await reset();
   const base = { currency: "UGX", providerReferenceId: "ref-1", reason: "dispute", actor: "admin" };
   assert.equal((await claimRefund(db, "job_1", { ...base, amount: 20000 }, () => 1234)).result, "claimed");
-  assert.equal((await claimRefund(db, "job_1", { ...base, amount: 20000 }, () => 1234)).result, "already_claimed");
-  assert.equal((await claimRefund(db, "job_1", { ...base, amount: 5000 }, () => 1234)).result, "already_claimed",
-    "a partial refund of an already-claimed job must not slip through on a different amount");
+  assert.equal((await claimRefund(db, "job_1", { ...base, amount: 20000 }, () => 1234)).result, "already_claimed",
+    "the same amount must not be claimed twice");
+  assert.equal((await claimRefund(db, "job_1", { ...base, amount: 5000 }, () => 1234)).result, "claimed",
+    "a second PARTIAL refund of a different amount must be allowed; the cap lives in decideRefund");
+});
+
+test("a retry after a failure is a new claim, not a collision", async () => {
+  // `releaseRefundClaim` deletes the failed attempt's claim, so attempt 1 has to be a different id --
+  // otherwise the retry would collide with the row the failure left behind, or with itself.
+  await reset();
+  const fields = { amount: 20000, currency: "UGX", providerReferenceId: "ref-1", reason: "dispute", actor: "admin" };
+  assert.equal((await claimRefund(db, "job_1", { ...fields, attempt: 0 }, () => 1234)).result, "claimed");
+  assert.equal((await claimRefund(db, "job_1", { ...fields, attempt: 1 }, () => 1234)).result, "claimed",
+    "a retry must be claimable");
+  assert.equal((await claimRefund(db, "job_1", { ...fields, attempt: 1 }, () => 1234)).result, "already_claimed",
+    "...but only once");
+  assert.notEqual(refundClaimId("job_1", 20000, 0), refundClaimId("job_1", 20000, 1));
 });
 
 test("a released refund claim can be retried, and a failure record never blocks it", async () => {
   await reset();
   const fields = { amount: 20000, currency: "UGX", providerReferenceId: "ref-1", reason: "dispute", actor: "admin" };
   assert.equal((await claimRefund(db, "job_1", fields, () => 1234)).result, "claimed");
-  await releaseRefundClaim(db, "job_1");
-  assert.equal((await db.collection("refunds").doc(refundClaimId("job_1")).get()).exists, false);
+  await releaseRefundClaim(db, "job_1", 20000);
+  assert.equal((await db.collection("refunds").doc(refundClaimId("job_1", 20000, 0)).get()).exists, false);
   assert.equal((await claimRefund(db, "job_1", fields, () => 1234)).result, "claimed", "a retry must be allowed");
 
   // The audit row for a failed attempt lives under a DIFFERENT id. If it shared the claim id it
   // would block every future retry, which is the bug the release exists to avoid.
   const failId = refundFailureId("job_1", 999);
-  assert.notEqual(failId, refundClaimId("job_1"));
+  assert.notEqual(failId, refundClaimId("job_1", 20000, 0));
   // Release again, then write only the failure row: the audit trail must not gate a retry.
-  await releaseRefundClaim(db, "job_1");
+  await releaseRefundClaim(db, "job_1", 20000);
   await db.collection("refunds").doc(failId).set({ status: "FAILED" });
   assert.equal((await claimRefund(db, "job_1", fields, () => 1234)).result, "claimed",
     "a FAILED audit row must not block a legitimate retry");
 });
 
+test("two failures then two retries: every attempt is claimable exactly once", async () => {
+  // REM-027. The attempt counter decides the claim id, so it must never repeat. Counting only FAILED
+  // rows made it repeat: after the first failure the audit row `REFUND-FAILED-...` stays on disk while
+  // the claim is released, so a second failure recomputed the same attempt and the retry collided with
+  // its own predecessor. The counter is now the number of rows on the job, which strictly increases.
+  await reset();
+  const base = { amount: 20000, currency: "UGX", providerReferenceId: "ref-1", reason: "dispute", actor: "admin" };
+  const attempt = async () => (await db.collection("refunds").where("jobId", "==", "job_1").get()).size;
+
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    const n = await attempt();
+    const claim = await claimRefund(db, "job_1", { ...base, attempt: n }, () => 1234);
+    assert.equal(claim.result, "claimed", `cycle ${cycle}: attempt ${n} must be claimable`);
+    // A second attempt at the SAME id is still refused -- the concurrency guard is intact.
+    assert.equal((await claimRefund(db, "job_1", { ...base, attempt: n }, () => 1234)).result, "already_claimed");
+    // The provider fails: release the claim, keep the failure row.
+    await releaseRefundClaim(db, "job_1", base.amount, n);
+    await db.collection("refunds").doc(refundFailureId("job_1", 1000 + cycle)).set({ status: "FAILED", jobId: "job_1", amount: base.amount });
+  }
+  assert.equal(await attempt(), 3, "three failures, three rows, and never a collision");
+});
+
 test("the refund claim id is deterministic for a job and differs between jobs", async () => {
   // A uuid here would silently recreate the defect: a second document is a second refund.
-  assert.equal(refundClaimId("job_1"), refundClaimId("job_1"));
-  assert.notEqual(refundClaimId("job_1"), refundClaimId("job_2"));
+  assert.equal(refundClaimId("job_1", 20000, 0), refundClaimId("job_1", 20000, 0));
+  assert.notEqual(refundClaimId("job_1", 20000, 0), refundClaimId("job_2", 20000, 0));
+  assert.notEqual(refundClaimId("job_1", 20000, 0), refundClaimId("job_1", 30000, 0));
 });
 
 test("end-to-end: a job cancelled between validation and claim never reaches MTN", async () => {
