@@ -988,6 +988,10 @@ jobs:
       # because the refused job's status is still 'REQUESTED'.
       - run: node scripts/check_moderation_is_enforced.mjs --selftest
       - run: node scripts/check_moderation_is_enforced.mjs
+      # GAP-008 AC3 is a RECORDED, OPEN gap: the age predicate is called from exactly one place. This
+      # pins that number so the gap cannot silently close (or silently widen) without the note moving.
+      - run: node scripts/check_age_eligibility_callers.mjs --selftest
+      - run: node scripts/check_age_eligibility_callers.mjs
       - run: node scripts/secret_scan.mjs
       # REM-011: the scan is only as good as what it EXCUSES. A file-level exemption for
       # google-services.json let a real credential through, and a minimum-length pattern missed a
