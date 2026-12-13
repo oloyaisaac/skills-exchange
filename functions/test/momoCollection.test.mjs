@@ -126,31 +126,45 @@ function makeDeps(overrides = {}) {
 // 1-2. Fail-closed configuration (missing creds, wrong env, wrong host)
 // ---------------------------------------------------------------------------
 
-test("REM-029: a job whose stored fee or total was tampered with is refused", () => {
-  const tampered = eligibleJob({
-    laborTotal: 50000,
-    materialsSubtotal: 10000,
-    platformFee: 500, // should be 5000
-    grandTotal: 60500,
-  });
-  const result = validateCollectionInput({
-    job: tampered,
-    callerUid: OWNER_UID,
-    requestedAmountUgx: 60500,
-  });
-  assert.equal(result.ok, false);
-  assert.equal(result.error.code, "amount_mismatch");
-  assert.match(result.error.message, /fee mismatch/i);
-
-  const consistent = eligibleJob({
+test("D-2026-11-24-48: the customer is asked for labour + materials, never the old surcharged total", () => {
+  // THE OVER-COLLECTION THIS PREVENTS. Under the retired customer-surcharge model a 50,000-labour job
+  // with 10,000 materials collected 65,000 (labour + materials + 10% fee). Under the approved policy
+  // the customer pays 60,000 and the WORKER bears the 10%. A job still carrying the surcharged total
+  // must be refused, not collected: taking 65,000 would charge the customer the fee AND deduct it from
+  // the worker, so the platform would be paid twice for one job.
+  const staleSurcharge = eligibleJob({
     laborTotal: 50000,
     materialsSubtotal: 10000,
     platformFee: 5000,
     grandTotal: 65000,
   });
+  const stale = validateCollectionInput({
+    job: staleSurcharge,
+    callerUid: OWNER_UID,
+    requestedAmountUgx: 65000,
+  });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.error.code, "amount_mismatch");
+
+  // The approved shape: total is labour + materials, and the fee is not part of it.
+  const approved = eligibleJob({
+    laborTotal: 50000,
+    materialsSubtotal: 10000,
+    grandTotal: 60000,
+  });
+  const ok = validateCollectionInput({ job: approved, callerUid: OWNER_UID, requestedAmountUgx: 60000 });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.amountUgx, 60000);
+
+  // A stored zero fee is tolerated (legacy documents recorded nothing), but a NON-ZERO one is not: it
+  // is a claim that the customer owes a platform fee, which the policy says they do not.
+  const zeroFee = eligibleJob({ laborTotal: 50000, materialsSubtotal: 10000, platformFee: 0, grandTotal: 60000 });
+  assert.equal(validateCollectionInput({ job: zeroFee, callerUid: OWNER_UID, requestedAmountUgx: 60000 }).ok, true);
+
+  // And the client cannot talk the amount up or down.
   assert.equal(
-    validateCollectionInput({ job: consistent, callerUid: OWNER_UID, requestedAmountUgx: 65000 }).ok,
-    true
+    validateCollectionInput({ job: approved, callerUid: OWNER_UID, requestedAmountUgx: 66000 }).ok,
+    false
   );
 });
 
@@ -192,10 +206,19 @@ test("N7: the retired hard-coded placeholder number is never used as the payer",
 });
 
 test("canonical client quote is validated against whole UGX components", () => {
-  const job = eligibleJob({ status: "REQUESTED", budget: 27506, laborTotal: 25005,
-    materialsSubtotal: 0, platformFee: 2501, grandTotal: 27506 });
-  assert.equal(validateCollectionInput({ job, callerUid: OWNER_UID, requestedAmountUgx: 27506 }).ok, true);
-  assert.equal(validateCollectionInput({ job: { ...job, platformFee: 2500 }, callerUid: OWNER_UID }).ok, false);
+  // D-2026-11-24-48: the collection total is labour + materials. The old fixture was 27,506 =
+  // 25,005 labour + 2,501 surcharge; under the approved policy the customer pays 25,005 and the worker
+  // bears the 2,501 (rounded from 10% of 25,005 = 2,500.5).
+  const job = eligibleJob({ status: "REQUESTED", budget: 25005, laborTotal: 25005,
+    materialsSubtotal: 0, platformFee: 0, grandTotal: 25005 });
+  assert.equal(validateCollectionInput({ job, callerUid: OWNER_UID, requestedAmountUgx: 25005 }).ok, true);
+
+  // A stored non-zero fee is now a customer surcharge claim, and refused.
+  assert.equal(validateCollectionInput({ job: { ...job, platformFee: 2501 }, callerUid: OWNER_UID }).ok, false);
+  // As is the old surcharged total.
+  const surcharged = eligibleJob({ status: "REQUESTED", budget: 27506, laborTotal: 25005,
+    materialsSubtotal: 0, platformFee: 0, grandTotal: 27506 });
+  assert.equal(validateCollectionInput({ job: surcharged, callerUid: OWNER_UID }).ok, false);
 });
 
 test("legacy payout fallback cannot exceed the collected amount", () => {

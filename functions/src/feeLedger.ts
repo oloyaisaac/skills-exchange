@@ -11,6 +11,8 @@
 // legacy formula adds the fee to the customer total; it does not implement the product decision to
 // deduct the fee from worker labour. Do not use this validation to enable payments.
 
+import { WORKER_DEDUCTED_FEE_MODEL } from "./workerDeductedQuote";
+import type { WorkerDeductedQuote } from "./workerDeductedQuote";
 import {
   LEGACY_PLATFORM_FEE_BPS,
   platformFeeFromBps,
@@ -39,6 +41,11 @@ export interface FeeQuote {
    */
   platformFeePolicyVersion?: string;
   platformFeeBps?: number;
+  /** Which model priced this quote; see `platformFee.ts`. Defaults to the legacy surcharge. */
+  platformFeeModel?: string;
+  /** The two revenue streams, when the pricing policy produced them separately. */
+  commissionUgx?: number;
+  maintenanceUgx?: number;
 }
 
 export interface FeeLedgerEntry {
@@ -84,6 +91,19 @@ export interface FeeLedgerEntry {
   platformFeeBps?: number;
   /** The model, named separately from the version, so a query can group by it without parsing. */
   platformFeeModel: string;
+  /**
+   * D-2026-11-24-48: the two revenue streams, recorded SEPARATELY.
+   *
+   * The owner's policy is 5% commission + 5% maintenance, and the brief requires the two to remain
+   * identifiable in the database, the ledger, reports and the admin dashboard. A single `platformFeeUgx`
+   * total cannot answer "how much commission did we earn" without re-deriving it, and re-deriving is how
+   * reports drift from the ledger.
+   *
+   * Absent on legacy entries (which recorded one undifferentiated fee). When present they MUST sum to
+   * `platformFeeUgx`; the validator enforces that, so a writer cannot report a split that does not add up.
+   */
+  commissionUgx?: number;
+  maintenanceUgx?: number;
   /**
    * WHO authorised the money movement that this entry books.
    *
@@ -148,7 +168,12 @@ export function buildFeeLedger(input: {
     // rate change makes urgent: which rate did this job actually pay?
     platformFeePolicyVersion: input.quote.platformFeePolicyVersion ?? LEGACY_PLATFORM_FEE_POLICY_VERSION,
     ...(input.quote.platformFeeBps === undefined ? {} : { platformFeeBps: input.quote.platformFeeBps }),
-    platformFeeModel: LEGACY_PLATFORM_FEE_MODEL,
+    platformFeeModel: input.quote.platformFeeModel ?? LEGACY_PLATFORM_FEE_MODEL,
+    // The split is carried through from the quote when the quote knows it. A worker-deducted quote
+    // always does (see `workerDeductedQuote.ts`); a legacy surcharge quote does not, and those entries
+    // keep a single undifferentiated fee exactly as they were written.
+    ...(input.quote.commissionUgx === undefined ? {} : { commissionUgx: input.quote.commissionUgx }),
+    ...(input.quote.maintenanceUgx === undefined ? {} : { maintenanceUgx: input.quote.maintenanceUgx }),
     authorisedBy: input.authorisedBy,
     authorisationBasis: input.authorisationBasis ?? "RESIDENT_RELEASE",
     authorisationReason: input.authorisationReason ?? "",
@@ -176,13 +201,16 @@ export function validateFeeLedger(entry: FeeLedgerEntry): FeeLedgerCheck {
   if (typeof entry.platformFeePolicyVersion !== "string" || entry.platformFeePolicyVersion.trim() === "") {
     return { ok: false, message: "Fee ledger entry does not record which fee policy priced it." };
   }
-  if (entry.platformFeeModel !== LEGACY_PLATFORM_FEE_MODEL) {
+  // The model must be one this validator can audit. It used to accept only the legacy surcharge,
+  // because only the surcharge was implemented; the approved worker-deducted policy is now the one the
+  // platform charges under, so both are accepted and each is checked against its OWN arithmetic below.
+  // An unknown model is still refused: an entry nobody can audit is worse than one that fails.
+  if (entry.platformFeeModel !== LEGACY_PLATFORM_FEE_MODEL && entry.platformFeeModel !== WORKER_DEDUCTED_FEE_MODEL) {
     return {
       ok: false,
       message:
-        `Fee ledger entry claims policy model "${entry.platformFeeModel}", but this writer implements ` +
-        `"${LEGACY_PLATFORM_FEE_MODEL}" (the customer surcharge). A worker-deducted entry must be ` +
-        `written by a worker-deducted writer, not relabelled here.`,
+        `Fee ledger entry claims an unknown pricing model "${String(entry.platformFeeModel)}"; ` +
+        `expected "${LEGACY_PLATFORM_FEE_MODEL}" or "${WORKER_DEDUCTED_FEE_MODEL}".`,
     };
   }
   // GAP-004: an unattributed money entry is not a financial record. Checked with the policy
@@ -204,7 +232,38 @@ export function validateFeeLedger(entry: FeeLedgerEntry): FeeLedgerCheck {
   if (entry.laborUgx <= 0) {
     return { ok: false, message: "Fee ledger has no labour amount." };
   }
-  if (entry.materialsUgx > Number.MAX_SAFE_INTEGER - entry.laborUgx ||
+  // WHICH MODEL PRICED THIS ENTRY, and therefore which identity the totals must satisfy.
+  //
+  //   customer_surcharge (legacy):  customer pays labour + materials + fee. Worker gets labour.
+  //   worker_deducted    (current): customer pays labour + materials.        Worker gets gross - fee.
+  //
+  // The two cannot share one equation. Enforcing the surcharge form on a worker-deducted entry would
+  // reject every correct entry under the approved policy -- which is precisely the class of silent
+  // refusal that made the previous milestone's ledger discard revenue. So the model is read from the
+  // record and each is checked against its own arithmetic. An UNKNOWN model is refused rather than
+  // guessed, because guessing is how a surcharge entry gets audited as if it were a deduction.
+  const isWorkerDeducted = entry.platformFeeModel === WORKER_DEDUCTED_FEE_MODEL;
+  if (isWorkerDeducted) {
+    // The customer pays the agreed price and nothing more.
+    if (entry.laborUgx + entry.materialsUgx !== entry.grandTotalUgx) {
+      return {
+        ok: false,
+        message:
+          `Worker-deducted entry does not add up: the customer must pay labour ${entry.laborUgx} + ` +
+          `materials ${entry.materialsUgx} = ${entry.laborUgx + entry.materialsUgx}, but ${entry.grandTotalUgx} is recorded. ` +
+          `Under this policy the customer is never charged the platform fee.`,
+      };
+    }
+    // The worker receives gross less the fee.
+    if (entry.workerPayoutUgx !== entry.laborUgx + entry.materialsUgx - entry.platformFeeUgx) {
+      return {
+        ok: false,
+        message:
+          `Worker payout ${entry.workerPayoutUgx} must equal labour + materials ${entry.laborUgx + entry.materialsUgx} ` +
+          `less the fee ${entry.platformFeeUgx} = ${entry.laborUgx + entry.materialsUgx - entry.platformFeeUgx}.`,
+      };
+    }
+  } else if (entry.materialsUgx > Number.MAX_SAFE_INTEGER - entry.laborUgx ||
       entry.platformFeeUgx > Number.MAX_SAFE_INTEGER - entry.laborUgx - entry.materialsUgx ||
       entry.laborUgx + entry.materialsUgx + entry.platformFeeUgx !== entry.grandTotalUgx) {
     return {
@@ -250,7 +309,34 @@ export function validateFeeLedger(entry: FeeLedgerEntry): FeeLedgerCheck {
         `(expected ${expectedFee} under policy "${entry.platformFeePolicyVersion}").`,
     };
   }
-  if (entry.workerPayoutUgx !== entry.laborUgx) {
+  // The two revenue streams, when recorded, must reconstruct the single fee total. This is the one
+  // assertion that keeps "commission" and "maintenance" from becoming two numbers that drift from the
+  // amount actually deducted.
+  if (entry.commissionUgx !== undefined || entry.maintenanceUgx !== undefined) {
+    if (entry.commissionUgx === undefined || entry.maintenanceUgx === undefined) {
+      return {
+        ok: false,
+        message: "Fee ledger records one fee component without the other; both must be present or neither.",
+      };
+    }
+    if (
+      !Number.isSafeInteger(entry.commissionUgx) ||
+      !Number.isSafeInteger(entry.maintenanceUgx) ||
+      entry.commissionUgx < 0 ||
+      entry.maintenanceUgx < 0
+    ) {
+      return { ok: false, message: "Fee ledger components must be nonnegative whole shillings." };
+    }
+    if (entry.commissionUgx + entry.maintenanceUgx !== entry.platformFeeUgx) {
+      return {
+        ok: false,
+        message:
+          `Fee ledger components do not reconcile: commission ${entry.commissionUgx} + maintenance ` +
+          `${entry.maintenanceUgx} != fee ${entry.platformFeeUgx}.`,
+      };
+    }
+  }
+  if (!isWorkerDeducted && entry.workerPayoutUgx !== entry.laborUgx) {
     return { ok: false, message: "The worker payout must equal the labour component." };
   }
   return { ok: true };
@@ -259,4 +345,87 @@ export function validateFeeLedger(entry: FeeLedgerEntry): FeeLedgerCheck {
 /** Platform revenue in the ledger; the fee bucket is never disbursed. */
 export function platformRevenueUgx(entries: FeeLedgerEntry[]): number {
   return entries.reduce((total, entry) => total + (Number(entry.platformFeeUgx) || 0), 0);
+}
+
+/**
+ * Build a ledger entry for a job priced under the APPROVED worker-deducted policy (D-2026-11-24-48).
+ *
+ * This is a separate builder rather than a flag on `buildFeeLedger` because the two models record
+ * different facts. A surcharge entry's `grandTotalUgx` is what the customer was asked for including
+ * the fee; a worker-deducted entry's `grandTotalUgx` is what the customer was asked for and does NOT
+ * include it. One function that produced both, from the same argument names, would be a function whose
+ * caller has to remember which meaning it has today — the exact ambiguity that let a whole class of
+ * entries be validated against the wrong arithmetic.
+ *
+ * The quote is taken from `calculateWorkerDeductedQuote`, so the amounts and the two components cannot
+ * disagree with the policy: they are fields of the same computation.
+ */
+export function buildWorkerDeductedFeeLedger(input: {
+  jobId: string;
+  quote: WorkerDeductedQuote;
+  collectionTransactionId?: string | null;
+  payoutId?: string | null;
+  authorisedBy: string;
+  authorisationBasis?: FeeLedgerAuthorisationBasis;
+  authorisationReason?: string;
+  now: number;
+}): FeeLedgerEntry {
+  const q = input.quote;
+  return {
+    id: feeLedgerId(input.jobId),
+    jobId: input.jobId,
+    currency: FEE_LEDGER_CURRENCY,
+    laborUgx: q.laborUgx,
+    materialsUgx: q.materialsPayableUgx,
+    platformFeeUgx: q.platformFeeUgx,
+    // What the CUSTOMER pays: labour + materials, no fee. This is the field whose meaning differs
+    // between the two models, which is why the builder is separate.
+    grandTotalUgx: q.customerTotalUgx,
+    // What the WORKER receives: gross less the fee.
+    workerPayoutUgx: q.workerEntitlementUgx,
+    collectionTransactionId: input.collectionTransactionId ?? null,
+    payoutId: input.payoutId ?? null,
+    platformFeePolicyVersion: q.policyVersion,
+    platformFeeBps: q.totalFeeBps,
+    platformFeeModel: WORKER_DEDUCTED_FEE_MODEL,
+    // The two revenue streams, kept apart so reporting does not have to re-derive them.
+    commissionUgx: q.commissionUgx,
+    maintenanceUgx: q.maintenanceUgx,
+    authorisedBy: input.authorisedBy,
+    authorisationBasis: input.authorisationBasis ?? "RESIDENT_RELEASE",
+    authorisationReason: input.authorisationReason ?? "",
+    recordedAt: input.now,
+  };
+}
+
+/**
+ * Revenue by stream, for reporting and the admin dashboard.
+ *
+ * The brief requires the two fees to be distinguishable. Reviewers of the old single figure had to
+ * reconstruct this by halving a total, which silently assumed a 50/50 split — true today, and not a
+ * property anything enforced, so a future policy with a different split would have mis-reported
+ * revenue without failing.
+ *
+ * Legacy entries record no split and are counted as `unsplitUgx` rather than being guessed into one
+ * bucket: a report that invents an allocation is worse than one that says "these predate the split".
+ */
+export function platformRevenueByStream(entries: FeeLedgerEntry[]): {
+  commissionUgx: number;
+  maintenanceUgx: number;
+  unsplitUgx: number;
+  totalUgx: number;
+} {
+  let commissionUgx = 0;
+  let maintenanceUgx = 0;
+  let unsplitUgx = 0;
+  for (const entry of entries) {
+    const fee = Number(entry.platformFeeUgx) || 0;
+    if (entry.commissionUgx === undefined || entry.maintenanceUgx === undefined) {
+      unsplitUgx += fee;
+      continue;
+    }
+    commissionUgx += Number(entry.commissionUgx) || 0;
+    maintenanceUgx += Number(entry.maintenanceUgx) || 0;
+  }
+  return { commissionUgx, maintenanceUgx, unsplitUgx, totalUgx: commissionUgx + maintenanceUgx + unsplitUgx };
 }

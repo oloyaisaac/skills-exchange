@@ -301,8 +301,9 @@ import {
 import type { WalletEntry } from "./wallet";
 import { decideMaterialAdvance } from "./materialAdvance";
 import { computeStampedQuote, validateStoredQuote } from "./pricing";
+import { calculateWorkerDeductedQuote } from "./workerDeductedQuote";
 import { LEGACY_PLATFORM_FEE_BPS, LEGACY_PLATFORM_FEE_POLICY_VERSION } from "./platformFee";
-import { buildFeeLedger, validateFeeLedger, feeLedgerId } from "./feeLedger";
+import { buildFeeLedger, buildWorkerDeductedFeeLedger, validateFeeLedger, feeLedgerId } from "./feeLedger";
 import {
   RETENTION_POLICY,
   anonymisePatch,
@@ -2264,9 +2265,42 @@ async function recordPlatformFee(
     reason: string;
   }
 ): Promise<void> {
-  const quote = validateStoredQuote(jobData as { laborTotal?: unknown });
-  if (!quote.ok) {
-    console.warn(`platform fee not recorded for ${jobId}: ${quote.message}`);
+  // D-2026-11-24-48: the ledger records the APPROVED worker-deducted policy, not the legacy surcharge.
+  //
+  // `validateStoredQuote` verifies the surcharge identity (labour + materials + fee == grandTotal),
+  // which is the WRONG equation under the approved policy: the customer pays labour + materials and the
+  // fee comes out of the worker. Worse, it refuses a job that does not satisfy it, so every correctly
+  // priced job under this policy would have been rejected here and booked no revenue.
+  //
+  // The amount is derived from the job's labour and materials by the policy module, then validated by
+  // `validateFeeLedger` against that model's own arithmetic. Labour is required: without it the fee base
+  // is unknown, and inventing a base is how a percentage gets taken of the wrong number.
+  const feeLabor = jobData?.laborTotal;
+  const feeMaterials = jobData?.materialsSubtotal ?? 0;
+  if (
+    typeof feeLabor !== "number" ||
+    !Number.isSafeInteger(feeLabor) ||
+    feeLabor <= 0 ||
+    typeof feeMaterials !== "number" ||
+    !Number.isSafeInteger(feeMaterials) ||
+    feeMaterials < 0
+  ) {
+    // Deliberately NOT silent. A job whose fee cannot be computed is a job the platform does not bill,
+    // and the operator has to see it.
+    console.error(`platform fee NOT recorded for ${jobId}: job has no computable labour amount for the approved policy.`);
+    try {
+      await db.collection("admin_audit_reconciliation").add({
+        kind: "PLATFORM_FEE_UNPRICEABLE",
+        jobId,
+        payoutId,
+        laborTotal: feeLabor ?? null,
+        materialsSubtotal: feeMaterials ?? null,
+        recordedAt: admin.firestore.FieldValue.serverTimestamp(),
+        status: "PENDING",
+      });
+    } catch (markerError) {
+      console.error(`unpriceable fee AND marker failed for ${jobId}: ${scrubForLog((markerError as Error).message)}`);
+    }
     return;
   }
   let collectionTransactionId: string | null = null;
@@ -2281,9 +2315,9 @@ async function recordPlatformFee(
   } catch {
     collectionTransactionId = null;
   }
-  const entry = buildFeeLedger({
+  const entry = buildWorkerDeductedFeeLedger({
     jobId,
-    quote: quote.quote,
+    quote: calculateWorkerDeductedQuote(feeLabor, feeMaterials),
     collectionTransactionId,
     payoutId,
     // GAP-004: the financial record names WHO authorised the movement and on what basis. Taken from
@@ -3889,28 +3923,40 @@ export const priceJobQuote = functions.runWith(callable()).https.onCall(async (d
   if (typeof rawMaterials !== "number" || !Number.isSafeInteger(rawMaterials) || rawMaterials < 0) {
     throw new functions.https.HttpsError("invalid-argument", "materialsSubtotal must be a nonnegative whole UGX amount.");
   }
-  const laborTotal = rawLabor;
-  const materialsSubtotal = rawMaterials;
 
-  // One implementation of the arithmetic, in `platformFee.ts`, reached through `computeStampedQuote`.
-  // A second copy here is the defect `check_platform_fee_single_source` exists to refuse.
+  // THE APPROVED POLICY, AND NOTHING FROM THE REQUEST.
+  //
+  // D-2026-11-24-48: the worker pays 5% commission + 5% maintenance on LABOUR; the customer pays
+  // labour + materials and no platform fee at all. This replaced the customer-surcharge model that
+  // `computeStampedQuote` implements, so this callable no longer calls it. Every rate comes from the
+  // policy module; a caller that supplies `commissionBps`, `platformFee`, `workerNet` or a policy id
+  // is ignored rather than trusted, because a price the requester can set is not a price.
+  //
+  // `calculateWorkerDeductedQuote` refuses non-integers, zero and unsafe amounts by throwing; those
+  // are argument errors, not internal failures, so they map to `invalid-argument`.
   let quote;
   try {
-    quote = computeStampedQuote(laborTotal, materialsSubtotal, {
-      policyVersion: LEGACY_PLATFORM_FEE_POLICY_VERSION,
-      platformFeeBps: LEGACY_PLATFORM_FEE_BPS,
-    });
+    quote = calculateWorkerDeductedQuote(rawLabor, rawMaterials);
   } catch (error) {
     throw new functions.https.HttpsError("invalid-argument", (error as Error).message);
   }
 
+  // Field names follow the approved brief so the Android client and any report can name the same
+  // things, and the two fee components stay separately identifiable from here onward.
   return {
-    laborTotal: quote.laborTotal,
-    materialsSubtotal: quote.materialsSubtotal,
-    platformFee: quote.platformFee,
-    grandTotal: quote.grandTotal,
-    platformFeePolicyVersion: quote.platformFeePolicyVersion,
-    platformFeeBps: quote.platformFeeBps,
+    policyVersion: quote.policyVersion,
+    laborAmount: quote.laborUgx,
+    materialsAmount: quote.materialsPayableUgx,
+    customerTotal: quote.customerTotalUgx,
+    customerPlatformFee: quote.customerPlatformFeeUgx,
+    commissionBps: quote.commissionBps,
+    maintenanceBps: quote.maintenanceBps,
+    totalFeeBps: quote.totalFeeBps,
+    commissionAmount: quote.commissionUgx,
+    maintenanceAmount: quote.maintenanceUgx,
+    totalWorkerDeduction: quote.platformFeeUgx,
+    workerGrossEarnings: quote.workerGrossUgx,
+    workerNetEarnings: quote.workerEntitlementUgx,
   };
 });
 

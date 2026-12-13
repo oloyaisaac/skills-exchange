@@ -90,7 +90,10 @@ test("release refuses fractional and unsafe legacy money amounts", () => {
     const decision = decideEscrowRelease(job({ laborTotal: amount }), "worker_1", "+256700000001");
     assert.equal(decision.kind, "REJECT", String(amount));
   }
-  assert.equal(decideEscrowRelease(job({ laborTotal: 25005 }), "worker_1", "+256700000001").amount, 25005);
+  // D-2026-11-24-48: a job with a labour component is now paid its NET, not its gross. 25,005 labour
+  // attracts a 2,501 fee (10% = 2,500.5, half-up), so the worker receives 22,504. The old assertion
+  // expected the full 25,005, which is the payout the approved policy exists to change.
+  assert.equal(decideEscrowRelease(job({ laborTotal: 25005 }), "worker_1", "+256700000001").amount, 22504);
 });
 
 // AUDIT-R19: the real client writes `users/{uid}.phoneNumber` (FirebaseService.saveUserIdentity).
@@ -132,7 +135,8 @@ test("a phoneNumber-only account passes the release policy (the production shape
   const msisdn = readWorkerMsisdn(fakeDoc({ phoneNumber: "+256700000000" }));
   const decision = decideEscrowRelease(scheduled, "worker_1", msisdn);
   assert.equal(decision.kind, "RELEASE");
-  assert.equal(decision.amount, 60_000);
+  // 60,000 labour -> 6,000 total deduction (3,000 + 3,000) -> 54,000 net under the approved policy.
+  assert.equal(decision.amount, 54_000);
 });
 
 // AUDIT-R19: the cashout gate requires a VERIFIED destination, and the flag it reads must actually be
