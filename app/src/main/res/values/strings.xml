@@ -904,6 +904,8 @@
          `worker_kyc`, so no worker could file KYC and the review queue could never contain one. -->
     <string name="kyc_submit_documents">Submit ID documents for review</string>
     <string name="kyc_date_of_birth_label">Date of birth</string>
+    <!-- A FORMAT token (year-month-day), not prose: deliberately not translated in values-sw. -->
+    <string name="kyc_date_format_hint" translatable="false">YYYY-MM-DD</string>
     <string name="kyc_age_affirmation">I confirm that I am 18 years or older.</string>
     <string name="kyc_submitting_documents">Submitting…</string>
     <string name="kyc_submission_ok">Your documents are with the review team.</string>

@@ -460,7 +460,7 @@ fun IdentityVerificationSheet(
                         value = dateOfBirthInput,
                         onValueChange = { dateOfBirthInput = it },
                         label = { Text(stringResource(R.string.kyc_date_of_birth_label)) },
-                        placeholder = { Text("YYYY-MM-DD") },
+                        placeholder = { Text(stringResource(R.string.kyc_date_format_hint)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )

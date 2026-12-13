@@ -118,7 +118,7 @@ difference between *having* a translation and *shipping* the language.
 
 1. **No human accessibility or translation review.** No TalkBack pass, no Accessibility Scanner run, no
    native-speaker review of `values-sw`.
-2. **605 inline sentences** remain; the guard freezes that number but does not shrink it.
+2. **185 inline sentences** remain; the guard freezes that number but does not shrink it.
 3. **No dark-theme contrast assertions**, and no rendered screenshots to compare.
 4. **No RTL evidence.** `supportsRtl` is declared; nothing exercises it.
 5. **No instrumented test.** Everything above runs on the JVM under Robolectric; nothing runs on a
