@@ -51,21 +51,23 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (1916 = 1769 pure-core + 142 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (2339 = 2035 pure-core + 304 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (1314 pure-core tests only), and `npm run test:callables` (85, pinned) as its own gate.
-2. `functions-handlers`: the 209 handler tests on the Firestore emulator; the step asserts
-   `# pass 142` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
-3. `rules`: 149 emulator tests (139 executed, 10 gated) asserted `# tests 149`, `# pass 139` and
+   (2035 pure-core tests only), and `npm run test:callables` (304, pinned) as its own gate.
+2. `functions-handlers`: the 224 handler tests on the Firestore emulator; the step asserts
+   `# pass 224` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
+3. `rules`: 203 emulator tests (190 executed, 13 gated) asserted `# tests 203`, `# pass 190` and
    `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite
    prints it twice; both pins are checked, because a guard that reads one of two tripwires cannot be
    right about the pair.
 
    These figures were wrong here while the workflow was right: this paragraph said `# pass 98` for
-   handlers and 141/131 for rules, and `check_suite_counts` pins 224 and 164/154. Both sets were once
-   true, so nothing looked broken -- the document simply stopped tracking the workflow. The guard now
-   reads the pins from `ci.yml`, which is why this paragraph and the workflow cannot drift again
-   without a failure.
+   handlers and 141/131 for rules while the pins were 224 and 203/190 -- and it said 209 and 149/139
+   in the very sentence claiming the drift could not recur. Both sets were once true, so nothing
+   looked broken; the document simply stopped tracking the workflow. That sentence was itself false
+   until now: `check_suite_counts` read the TABLE rows above but never this list, so this list had no
+   check at all. It now reads the pins from `ci.yml` and fails on any disagreement, which is what
+   makes the claim true rather than merely stated.
 4. `android`: `:app:compileDebugKotlin`, `:app:testDebugUnitTest`, then
    `:app:jacocoTestCoverageVerification`.
 5. `documentation`: link integrity, document map, traceability, README claims, architecture guards,
@@ -182,11 +184,13 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 33.19 % lines, which is why the whole-codebase figure is 74.03 % against a
-   97.66 % pure-core gate. The 98 handler tests and 85 callable tests exercise the safety and money
-   callables; of the 55 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
-   test. (Figures measured 2026-11-24 by running both suites with --experimental-test-coverage; the
-   previous text quoted 33.75 / 74.07 / 97.35 / 51 and had gone stale.) The pure
+   ({PERCENT} %) and sits at 44.34 % lines, which is why the whole-codebase figure is 75.65 % against a
+   97.31 % pure-core gate. The 224 handler tests and 304 callable tests exercise the safety and money
+   callables; of the 118 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
+   test. (Figures measured 2026-11-24 by running both suites with --experimental-test-coverage. The
+   previous text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one of them had gone stale;
+   `report_coverage_transparency --check-docs` now reads this paragraph and refuses it when a figure
+   disagrees with the tree, so the next drift is a red build rather than a wrong document.) The pure
    decisions behind them are, which is why this is second rather than first.
 3. **No flake evidence for Android or rules suites.** The backend is run three times per PR; the other
    two layers are run once.

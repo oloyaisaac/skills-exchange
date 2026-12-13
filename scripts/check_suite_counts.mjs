@@ -354,6 +354,71 @@ if (live === null) {
   }
 }
 
+// The GATE LIST at the top of §2, which is a different sentence shape from the table rows below it.
+//
+// AUDIT-R36: that list said "the 209 handler tests ... asserts `# pass 142`" and "149 emulator tests
+// (139 executed, 10 gated)" while `ci.yml` pinned 224, 203 and 190 -- and it said so in the same
+// paragraph that claimed "the guard now reads the pins from `ci.yml`, which is why this paragraph and
+// the workflow cannot drift again". That claim was false: the AUDIT-R35 check below reads the table
+// ROWS only, so this list was never checked, and it drifted for exactly as long as nobody looked. The
+// document asserting its own immunity is worse than an unchecked number, because it stops a reader
+// from checking either.
+//
+// So the list is now checked against the pins the workflow actually carries, read by the same
+// `findPin` used above rather than re-parsed from prose: the workflow stays the single source and the
+// document is the thing that has to agree.
+try {
+  const doc = readFileSync(join(root, STRATEGY), "utf8");
+  const gateChecks = [
+    {
+      label: "the `functions-handlers` gate line",
+      suite: "Backend handlers (emulator)",
+      // "the 224 handler tests ... asserts `# pass 224`"
+      prose: /the (\d+) handler tests[\s\S]{0,200}?`# pass (\d+)`/,
+      pins: [/grep -qx "# pass (\d+)" "\$RUNNER_TEMP\/handlers\.log"/],
+    },
+    {
+      label: "the `rules` gate line",
+      suite: "Firestore rules (emulator)",
+      // "203 emulator tests (190 executed, 13 gated) asserted `# tests 203`, `# pass 190`"
+      prose: /(\d+) emulator tests \((\d+) executed[^)]*\) asserted\s*`# tests (\d+)`,\s*`# pass (\d+)`/,
+      pins: [
+        /grep -qx "# tests (\d+)" "\$RUNNER_TEMP\/rules\.log"/,
+        /grep -qx "# pass (\d+)" "\$RUNNER_TEMP\/rules\.log"/,
+      ],
+    },
+  ];
+  for (const { label, suite, prose, pins: pinPatterns } of gateChecks) {
+    const quoted = prose.exec(doc);
+    if (!quoted) {
+      errors.push(`${STRATEGY}: ${label} no longer quotes its counts -- the gate list must state what the suites hold, or a reader cannot tell a gate from a wish`);
+      continue;
+    }
+    const groupCount = quoted.length - 1;
+    const numbers = quoted.slice(1).map(Number);
+    // Every number in the sentence must come from a pin: prose beside a pin is unchecked if it is not.
+    const pinned = pinPatterns.map((pattern) => {
+      const found = findPin(live, pattern);
+      return found ? Number(found.match[1]) : null;
+    });
+    if (pinned.some((value) => value === null)) {
+      errors.push(`${STRATEGY}: ${label} describes "${suite}", but ci.yml no longer pins it in a step that runs`);
+      continue;
+    }
+    const expected = groupCount === 2 ? [pinned[0], pinned[0]] : [pinned[0], pinned[1], pinned[0], pinned[1]];
+    numbers.forEach((value, index) => {
+      if (value !== expected[index]) {
+        errors.push(
+          `${STRATEGY}: ${label} quotes ${value} where ci.yml pins ${expected[index]} -- ` +
+            `the document that says a guard stops this drift must be the first to be held to it`
+        );
+      }
+    });
+  }
+} catch {
+  errors.push(`${STRATEGY} is missing (gate list)`);
+}
+
 // AUDIT-R35: `docs/qa/TEST_STRATEGY.md` quotes a count per layer. It read 318/19/26 while the suites
 // actually held 405/49/71 -- three stale numbers in the document that tells a reader how much
 // evidence the project has. The pin in CI and the number in the doc must not disagree.

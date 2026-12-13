@@ -164,6 +164,53 @@ export function auditLineCounts(documents, actual) {
   return problems;
 }
 
+/**
+ * The figures in the "largest unmeasured surface" paragraph of `docs/qa/TEST_STRATEGY.md` gap 2.
+ *
+ * `auditLineCounts` above only understands one sentence shape — `N of M compiled lines (P %)` — so
+ * everything ELSE that paragraph asserted was unchecked prose, and every figure in it had gone stale:
+ * 33.19 % for index.js when the callable suite measures 44.34 %, 74.03 % whole-codebase (75.65 %),
+ * 97.66 % pure-core (97.31 %), 98 handler tests (224), 85 callable tests (304), 55 `onCall` exports
+ * (118). Six stale numbers in the paragraph whose own parenthetical claims they were "measured".
+ *
+ * SCOPE, deliberately narrow: only the document that presents these as the CURRENT figures is audited.
+ * The same numbers appear elsewhere as history — `COVERAGE_ARCHITECTURE_REPORT.md` says "all 19
+ * callable tests ran twice: # tests 719", which was true of that commit and is the evidence for a
+ * defect found then. Rewriting history to match today's tree would destroy the record, and a check
+ * that failed on it would be demanding exactly that. So: state the gap's figures, and they must be
+ * right; do not state them, and this check does not apply.
+ */
+export function auditScopeClaims(documents, actual) {
+  const problems = [];
+  const claims = [
+    [/sits at (\d+\.\d+) % lines/, actual.indexLine, "lib/index.js line coverage"],
+    [/whole-codebase figure is (\d+\.\d+) %/, actual.wholeLine, "whole-codebase line coverage"],
+    [/(\d+\.\d+) % pure-core gate/, actual.coreLine, "pure-core line coverage"],
+    [/(\d+) handler tests/, actual.handlerTests, "handler tests"],
+    [/(\d+) callable tests/, actual.callableTests, "callable tests"],
+    [/(\d+) `onCall` exports/, actual.onCallExports, "onCall exports"],
+  ];
+  for (const [name, text] of Object.entries(documents)) {
+    const present = claims.filter(([re]) => re.test(text));
+    if (present.length === 0) continue;
+    if (present.length !== claims.length) {
+      // A half-stated paragraph reads as if the missing figures were checked too.
+      problems.push(
+        `${name}: states only ${present.length} of the ${claims.length} gap-2 figures ` +
+          `(${present.map(([, , label]) => label).join(", ")}) — state them all or none, so a reader ` +
+          `cannot mistake an unchecked figure for a verified one.`,
+      );
+    }
+    for (const [re, expected, label] of present) {
+      const match = re.exec(text);
+      if (Number(match[1]) !== Number(expected)) {
+        problems.push(`${name}: quotes ${match[1]} for ${label}; the tree measures ${expected}`);
+      }
+    }
+  }
+  return problems;
+}
+
 const report = {
   pureCore: { ...core, scope: "test/*.test.mjs over lib/**/*.js; the 90/80/90 gate" },
   callables: { ...indexOnly, scope: "test/callables/*.test.mjs; index.js is loaded only here" },
@@ -171,6 +218,21 @@ const report = {
   wholeCodebase: { ...all, scope: "all suites over lib/**/*.js; no floor" },
   lineShare: share,
 };
+
+// The globs are the ones `check_suite_counts.mjs` counts for the same two suites. If this script
+// measured a narrower set than the guard, the banner and the pin would disagree -- the exact defect
+// being fixed here, so the file list is matched to the guard rather than written by hand.
+const countTests = (directory, matcher) =>
+  fs.readdirSync(path.join(functionsDir, directory))
+    .filter((name) => matcher.test(name))
+    .reduce((total, name) => {
+      const source = fs.readFileSync(path.join(functionsDir, directory, name), "utf8");
+      return total + [...source.matchAll(/^test\s*\(/gm)].length;
+    }, 0);
+const handlerTests =
+  countTests("test", /^handlers\.emulator\.mjs$/) +
+  countTests(path.join("test", "handlers"), /^.*\.emulator\.mjs$/);
+const sosTests = countTests("test", /^sosDispatchTrigger\.emulator\.mjs$/);
 
 if (process.argv.includes("--check-docs")) {
   const documents = {};
@@ -187,6 +249,16 @@ if (process.argv.includes("--check-docs")) {
     process.exit(1);
   }
   const problems = auditLineCounts(documents, share);
+  const onCallExports = [...fs.readFileSync(path.join(functionsDir, "src", "index.ts"), "utf8")
+    .matchAll(/https\.onCall\(/g)].length;
+  problems.push(...auditScopeClaims(documents, {
+    indexLine: indexOnly.line,
+    wholeLine: all.line,
+    coreLine: core.line,
+    handlerTests,
+    callableTests: indexOnly.tests,
+    onCallExports,
+  }));
   for (const name of missingDocs) {
     problems.push(`${name}: missing — it quotes the compiled-line split this check verifies`);
   }
@@ -221,10 +293,22 @@ console.log("COVERAGE TRANSPARENCY — four separate measurements, none of them 
 console.log("  A. PURE-CORE GATE (this is the 90/80/90 gate; the only enforced floor)");
 console.log(`       line ${pct(core.line)}   branch ${pct(core.branch)}   function ${pct(core.func)}`);
 console.log(`       ${core.tests} tests over ${core.modules} modules of lib/**/*.js\n`);
-console.log("  B. CALLABLE SUITE (separate gate, pinned at 19 tests; not coverage-measured as a suite)");
+// The count below was the literal "pinned at 19 tests" while the suite had grown to 304: the one
+// number in this banner that must come from measurement had been typed in, in the script that exists
+// because typed-in numbers go stale. `indexOnly.tests` is already parsed above, so it is printed.
+console.log(
+  `  B. CALLABLE SUITE (separate gate, ${indexOnly.tests ?? "?"} tests run here; not coverage-measured as a suite)`,
+);
 console.log(`       lib/index.js when only this suite loads it: line ${pct(indexOnly.line)}   branch ${pct(indexOnly.branch)}   function ${pct(indexOnly.func)}`);
-console.log(`       ${indexOnly.tests} tests; index.js is never loaded by the pure-core suite\n`);
-console.log("  C. EMULATOR INTEGRATION (89 handler + 5 SOS tests, real Firestore)");
+// The count is already in the heading above; repeating it here read as two measurements that happened
+// to agree, which is how a stale pair hides. One line, one source.
+console.log("       index.js is never loaded by the pure-core suite\n");
+// Same defect, caught in the line above it: "89 handler + 5 SOS tests" was a literal in a script that
+// claims to MEASURE, and it disagreed with the pins in `ci.yml` (224 handler tests) and with
+// `check_suite_counts`. Counted from the same files those pins count, so the three cannot disagree.
+console.log(
+  `  C. EMULATOR INTEGRATION (${handlerTests} handler + ${sosTests} SOS tests, real Firestore)`,
+);
 console.log("       no coverage is collected and NONE IS CLAIMED — it proves behaviour, not coverage\n");
 console.log("  D. WHOLE CODEBASE (all suites, no floor — the honest overall figure)");
 console.log(`       line ${pct(all.line)}   branch ${pct(all.branch)}   function ${pct(all.func)}`);
