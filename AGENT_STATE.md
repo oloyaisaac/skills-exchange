@@ -1,3 +1,139 @@
+## 2026-12-11 — CI verification milestone: the emulator ran, and it found what reading could not
+
+**HEAD of record: `fd1927b6` on `arena/15535ed2-skills-exchange` (PR #222). Nothing deployed, no claims
+touched, no migration flag set, no account provisioned or listed.**
+
+### READ FIRST: PR #221 was merged mid-milestone, and it does NOT contain the fix below
+
+The owner merged PR #221 at `2026-12-11T19:32:30Z` (merge commit `2781b046`, a SQUASH). It was merged
+while this milestone was still running, and it captured the tree as of `4fdcb70` -- the head that was green
+*before* the evaluation-error fix. The consequence is concrete:
+
+```
+origin/main:firestore.rules  ->  resource.data.escrowStatus == 'QUOTE_PENDING'   (the throwing form)
+arena/.../firestore.rules    ->  resource.data.get('escrowStatus', '') == '...'  (fixed)
+```
+
+So **`main` currently carries the rule defect this milestone found and fixed**: a job document without
+`escrowStatus` raises instead of comparing, the raise denies, and the deny is invisible to every negative
+assertion. It is the same code that produced 63 evaluation errors per suite run.
+
+Everything after `4fdcb70` is **unmerged** on this branch: the fix, its must-succeed regression test, the
+guard, the inventory tool, the migration-readiness assessment, and the documentation corrections. The final
+tree contains **no scaffolding** -- the seven `TEMPORARY`/`MUTATION TEST` commits were followed by commits
+that reverted them, and `git diff 4fdcb70 HEAD` is exactly the 17-file delta above.
+
+**PR #222 was opened at the owner's instruction to land the fix. It is open, `MERGEABLE`/`CLEAN`, with all 21
+CI contexts green on `fd1927b6`. Merging is the owner's action, not an agent one.**
+
+**The shape of that PR, measured after the sandbox was rebuilt (do not re-derive this):** the branch is
+**21 commits ahead** of `main`, but only the first 8 are in `main` under the squash, so the *file* delta is
+**17 files, +882/−33** — the rules fix, its regression test, the guard, the inventory tool and its tests, the
+migration-readiness document, and the documentation corrections. `git diff --stat origin/main..HEAD` is the
+number to read; `rev-list --count origin/main..HEAD` is misleading here because a squash merge rewrites
+identity rather than fast-forwarding.
+
+**RESOLVED: the PR first showed 83 files and `CONFLICTING`.** Both symptoms had one cause. The squash made
+this branch and `main` "add" the same lines independently, so merging would be add/add -- git reported 10
+conflicting files, all of them files where the branch carries main's content *plus* a correction. Resolving
+to the branch side was provably lossless, not assumed: the resulting tree is **byte-identical to `4bf85c1e`**
+(`git diff --name-only 4bf85c1e` -> 0 files). The merge commit fixed the displayed diff too, because GitHub
+now computes it from the merge base rather than the stale squash point: **83 files -> 17 files**. No rebase,
+no force-push.
+
+**One measurement trap, recorded because it cost time:** this clone is **shallow**
+(`git rev-parse --is-shallow-repository` → `true`). In a shallow clone `origin/main` appears to have no
+history (`git rev-list --parents` reports 0 parents and the log shows one line), which makes the unmerged
+count inflate to **589** and makes ancestry look broken. `git fetch --unshallow` fixes it and the real count
+appears. This is the same class of error as the earlier "567 reverted commits" scare: the number was an
+artefact of clone depth, not of the branch.
+
+The previous entry ends with SEC-010 marked **VERIFICATION_PENDING** because the 174-assertion suite had never
+executed anywhere. **It has now executed, and this milestone is the record of what that showed.** The short
+version: the suite was green for the wrong reason for several milestones, and the emulator found two defects
+that no amount of reading had found.
+
+### What ran, at which commit
+
+| Workflow | Run | Commit | Result |
+|---|---|---|---|
+| CI (all jobs) | `48868121702` | `887b6ace` | **success** |
+| Android build | `48868121749` | `887b6ace` | **success** |
+| CI (all jobs) | `48866533445` | `56d9549d` | success |
+| Android build | `48866534123` | `56d9549d` | failure → **success on re-run** |
+
+The `56d9549d` Android failure was `Install Android SDK` — infrastructure, with every downstream step skipped
+and the Release build in the same run passing. Re-running the job produced success at the same SHA, which is
+what distinguishes a transient from a defect. It is recorded rather than smoothed over.
+
+### The rules really did run — measured, not inferred
+
+Un-gating the 13 Storage tests in CI (`48860487842`) forced the job to publish its log, which is readable here
+via the `ci-logs-rules` branch where the Actions log blobs are not:
+
+```
+# tests 187   # pass 174   # fail 13   # skipped 0
+```
+
+**174 Firestore assertions executed and passed**, and among them the seven that are this milestone's
+purpose — read straight out of the published log:
+
+```
+ok 169 - SEC-010: a verification officer reads KYC; a support officer does not
+ok 170 - SEC-010: the legacy administrator still reads KYC (absent adminRoles)
+ok 171 - SEC-010: a malformed adminRoles claim is refused, not widened
+ok 172 - SEC-010: an unknown role grants nothing
+ok 173 - SEC-010: platform_config is writable by super_admin only
+ok 174 - SEC-010: the audit trail is readable by every role and writable by none
+ok 175 - SEC-010/G: refusal counters are readable by administrators and writable by none
+```
+
+That is the claim the earlier entry said had never been executed — including the exact example from the brief,
+a support officer denied a national ID a verification officer may read. The environment block in the previous entry — jar host
+unreachable, no JDK — was about *this sandbox*, and it was correct about this sandbox. CI has the jar, and the
+distinction between "cannot run here" and "cannot run" was the error in the earlier reporting.
+
+### Defect 1: the rules threw on an ordinary document shape
+
+```
+evaluation error at L1276:24 for 'update' @ L1276, Property escrowStatus is undefined on object.
+```
+
+`jobMoneyPinned()` and `escrowTransitionAllowed()` read `resource.data.escrowStatus`, `.postedByUid`,
+`.assignedProviderUid` with a **bare property access**. On a job document without the field this RAISES; it
+does not compare as null. A rule that raises denies, so every `assertFails` around the jobs update kept
+passing — **63 times per suite run, invisibly**. Fixed with `.get(field, '')`, which changes no decision
+(absence never equalled a value; it only threw). After: **0** occurrences, proven in run `48865474301`.
+
+The lesson is about test design, not rules: a negative assertion cannot distinguish "correctly refused" from
+"the rule is broken". The defect was finally isolated by an operation that had to SUCCEED. My first diagnostic
+did the opposite and proved nothing — recorded in the test's own comment.
+
+### Defect 2: REM-014 is real, and the note was right
+
+Re-measured rather than inherited: 13 Storage upload tests, all `storage/unknown`, uploads refused before any
+rule is consulted. **REM-014's two acceptance criteria remain unverified**, and the gate stays. What changed is
+that the note now carries this milestone's measurement, and `TEST_STRATEGY.md` no longer implies the static
+Storage check is coverage of it.
+
+### Also in this milestone
+
+- `scripts/inventory-admin-claims.cjs` — read-only inventory, refuses to print a count it could not measure
+  ("this is not an empty roster"), cross-checked against the real server module for twelve claim shapes.
+- `docs/security/SEC_010_MIGRATION_READINESS.md` — the role × data table, the bounded ≤1h revocation window
+  that the rules do **not** close, and a five-step deploy order with a gate on each.
+- `scripts/check_rules_no_bare_existing_field_reads.mjs` — kills the original defect by name; scoped to the
+  two helpers that threw, and says so, rather than claiming the file is clean.
+- Backend **2218/2218**, coverage **1933/1933 at 97.21%**, guards **138** (239/240 invocations pass; the one
+  skipped needs a JDK).
+
+### Still not done, and it needs the owner
+
+The three findings that block a real migration are unchanged and now documented: administrators have never
+been inventoried (no credentials anywhere in reach), the revocation gap means a demoted admin keeps rule-level
+access for up to an hour, and **deploying the narrowed rules before role-scoped claims are provisioned turns a
+correctly-scoped administrator into one who cannot reach their queue** — a failure that looks like a bug.
+
 ## 2026-12-11 — GAP-006 final audit: a false CI claim withdrawn, two live console mismatches fixed
 
 **Nothing pushed, nothing deployed, no claims touched, no migration flag set, no account provisioned.** HEAD of

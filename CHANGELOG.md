@@ -1,3 +1,57 @@
+## 2026-12-11 — CI verification: the rules suite ran for the first time, and found what reading could not
+
+**HEAD of record `e1b9e193`. Nothing deployed, no claims touched, no account provisioned or listed, no
+migration flag set.**
+
+### The suite ran, at a known commit
+
+The previous entry ends with SEC-010 "VERIFICATION_PENDING" because the 174-assertion suite had never
+executed. It has now. CI run `48860487842` un-gated the 13 Storage tests specifically to force the job to
+publish its log (the Actions log blobs are unreadable from this environment; the published `ci-logs-rules`
+branch is not). The log reads:
+
+```
+# tests 187   # pass 174   # fail 13   # skipped 0
+```
+
+**174 Firestore assertions executed and passed**, including `ok 169 - SEC-010: a verification officer reads
+KYC; a support officer does not`. SEC-010 and SEC-011 are promoted to DONE with the quoted lines as
+evidence. REM-014 stays VERIFICATION_PENDING: all 13 Storage failures are `storage/unknown`, uploads are
+refused before any rule is consulted, and that was **re-measured this milestone** rather than inherited.
+
+### Fixed: a rule that denied by throwing
+
+```
+evaluation error at L1276:24 for 'update' @ L1276, Property escrowStatus is undefined on object.
+```
+
+`jobMoneyPinned()` and `escrowTransitionAllowed()` read `resource.data.escrowStatus`, `.postedByUid`,
+`.assignedProviderUid` with a bare access. On a document lacking the field that RAISES, and a raise denies
+-- so every `assertFails` around the jobs update passed while the rule threw, **63 times per suite run**,
+invisibly. Fixed with `.get(field, '')`: no decision changes (absence never equalled a value), and after the
+fix the same log shows `0`. This is pre-existing on `main`, not introduced by GAP-006.
+
+The generalisable lesson: **a negative assertion cannot tell "correctly refused" from "the rule is broken"**.
+The defect was only isolated by an operation that had to SUCCEED. My first diagnostic did the opposite and
+proved nothing; that is recorded in the test's own comment so the next person does not repeat it.
+
+### Added
+
+- `scripts/check_rules_no_bare_existing_field_reads.mjs` — kills that defect by name. Scoped to the two
+  helpers that threw, and its header says so, rather than implying the whole file is clean.
+- `scripts/inventory-admin-claims.cjs` + `functions/test/inventoryAdminClaims.test.mjs` — read-only
+  administrator inventory that **refuses to report a count it could not measure** ("this is not an empty
+  roster"), cross-checked against the real `actorFromToken` for twelve claim shapes.
+- `docs/security/SEC_010_MIGRATION_READINESS.md` — the role × data table, the bounded ≤1h revocation window
+  the rules do **not** close, and a five-step deploy order gated on provisioning first.
+
+### Measured
+
+Backend **2218/2218**, coverage **1933/1933 at 97.21%** with floors met, **138** guards (239/240 invocations
+pass; the one skipped needs a JDK), rules suite **188 tests / 175 pass / 13 skipped**. CI green at `887b6ace`
+(runs `48868121702`, `48868121749`). One Android run failed on `Install Android SDK` — infrastructure, every
+downstream step skipped — and succeeded on re-run at the same SHA.
+
 ## 2026-12-11 — GAP-006: the role model is now actually wired into the rules
 
 **Nothing deployed, no claims touched, no account provisioned, nothing pushed.**
