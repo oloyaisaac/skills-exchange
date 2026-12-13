@@ -51,13 +51,20 @@ rate change would not have mispriced work; it would have stopped booking commiss
 - Mutation check: restoring the old ledger behaviour fails **4** of the 6 new ledger tests; restoring the
   fix passes 21/21.
 
-### Not verified here
+### Verified on CI (run `49137599712`, head `924a87d7`) — 11 of 11 checks pass
 
-- **The rules test did not execute.** The Firestore emulator jar cannot be fetched in this environment, so
-  `check_client_server_fee_parity`, the rules suite and the emulator evidence are **CI-only**. The rule
-  change is reviewed, not proven.
-- **Android did not compile.** Gradle is unfetchable. No Kotlin was changed, precisely because I could not
-  verify it.
+- **`Firestore rules tests (emulator)` passed**, so the create-door test really did run and the forged-stamp
+  refusal is emulator-proven. The first backend run failed on
+  `report_coverage_transparency.mjs --check-docs`: it needs instrumented coverage and I had run it against a
+  plain build, so it said OK while CI said four disagreements. Fixed in `924a87d7` — line coverage
+  44.34→44.49, whole-codebase 75.65→75.66, callable tests 304→310, `onCall` exports 118→119.
+- **Android compiled and the release build passed** with no Kotlin changed. That is evidence the build is
+  intact, **not** evidence that `JobMoney.kt` agrees with `priceJobQuote`.
+
+### Not verified
+
+- **Android is not aligned.** `JobMoney.kt` still computes the fee locally (lines 61, 114) and remains what
+  the customer is actually charged; the client does not call `priceJobQuote` and no Kotlin was changed.
 - **The model conflict is untouched.** The live path is a customer surcharge; `D-2026-11-19-3` records the
   owner's direction as worker-deducted; `requirement_file.md` PAY-005 specifies two distinct 5% charges.
   `commission.ts` records one composite rate and cannot express PAY-005 at all. The rate remains 10% and

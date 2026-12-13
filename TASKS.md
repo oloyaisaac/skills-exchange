@@ -39,10 +39,19 @@ mispriced work; it would have stopped booking it.
 - **146 of 148** entry points that `check_guard_wiring.mjs` counts as guards pass, with every selftest that exists. The two that do not: `check_lint_report.mjs` reads a Gradle lint report that cannot be produced in this sandbox, and `verify_restore.mjs` is a CLI that requires `--expectation`/`--evidence` and exits with usage when run bare — it is admitted to the count by the `process.exit(1)` heuristic, not because it is a build gate. Neither is a regression from this change. (148 is the count by capability; the `check_*.mjs` prefix alone would undercount.)
 - Mutation: restoring the old ledger fails 4 of 6 new tests; restoring the fix passes 21/21.
 
+### Verified on CI (run `49137599712`, head `924a87d7`) — 11/11 checks pass
+
+- **`Firestore rules tests (emulator)` passed**, so the create-door forged-stamp test executed and the
+  refusal is proven in a real emulator, not just reviewed.
+- **Android compiled and the release build passed** with no Kotlin changed — the build is intact, which is
+  not the same as the client agreeing with the new callable.
+- The first backend run failed on `report_coverage_transparency.mjs --check-docs`, a check I had called green
+  locally because it needs instrumented coverage and I ran it against a plain build. Fixed in `924a87d7`.
+
 ### Not verified, and not claimed
 
-- **The rules test never ran.** The Firestore emulator jar cannot be fetched here — CI-only.
-- **Android never compiled.** Gradle unfetchable; no Kotlin was changed for that reason.
+- **Android is not aligned with the server price.** `JobMoney.kt` still computes the fee locally and is still
+  what the customer is charged; the client does not call `priceJobQuote`.
 - **The model is still undecided.** Live = customer surcharge; `D-2026-11-19-3` = worker-deducted;
   PAY-005 = two distinct 5% charges. `commission.ts` records one composite rate and cannot express PAY-005.
   The rate is unchanged at 10% and I did not choose one.

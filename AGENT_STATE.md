@@ -44,14 +44,26 @@ recorded **no revenue**, with no alert and all tests green. Editing the constant
 All pins in `.github/workflows/ci.yml` and `docs/qa/TEST_STRATEGY.md` were updated to match — that is the
 `check_suite_counts` guard working, not a count being fudged to pass.
 
+### CI has now executed what this sandbox could not (run `49137599712`, head `924a87d7`)
+
+**All 11 checks pass.** The two I had recorded as unverified are now verified, by CI rather than here:
+
+- **`Firestore rules tests (emulator)` — pass, 1m15s.** This executes
+  `GAP-026: a fee stamp cannot be forged onto a NEW job`, so the create-door fix is proven by a real
+  emulator, not by reading the rule. It also ran 195 other rule assertions unchanged.
+- **`Compile and unit tests` / `Release build (R8 + shrink)` — pass.** Android compiles with no Kotlin
+  changed. This is **not** evidence that `JobMoney.kt` agrees with the new callable; it is evidence that I
+  did not break the build.
+- **`Backend build and tests` — pass on the second attempt.** The first run failed on
+  `report_coverage_transparency.mjs --check-docs`, which I had called green locally. It needs instrumented
+  coverage (`npm run test:coverage`) and I had run it against a plain build, so it reported OK while CI
+  reported four disagreements. Reproduced and fixed in `924a87d7`; the lesson is in that commit message.
+
 ### Next, in order
 
-1. **The rules change is unproven.** The Firestore emulator jar cannot be fetched in this sandbox, so
-   `GAP-026: a fee stamp cannot be forged onto a NEW job` is written and reviewed but never executed.
-   Watch it on CI before believing the door is closed.
-2. **Android has never compiled.** Gradle is unfetchable here; no Kotlin was touched for exactly that
-   reason. `JobMoney.kt` still computes the fee locally at lines 61 and 114 and is still what the customer
-   is actually charged until the client calls `priceJobQuote`.
+1. **Android still has not been aligned.** `JobMoney.kt` computes the fee locally at lines 61 and 114 and
+   is still what the customer is actually charged until the client calls `priceJobQuote`. Nothing in this
+   round makes the client use the server's number, and no Kotlin was changed.
 3. **The model is undecided and must stay undecided by me.** Three models exist in writing: the live
    customer surcharge, D-2026-11-19-3's worker-deducted direction, and PAY-005's two distinct 5% charges.
    `commission.ts` records one composite rate and cannot express PAY-005. The rate remains 10%.
