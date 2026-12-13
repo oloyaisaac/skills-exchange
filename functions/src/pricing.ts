@@ -1,4 +1,9 @@
-import { LEGACY_PLATFORM_FEE_BPS, legacyPlatformFee, platformFeeFromBps } from "./platformFee";
+import {
+  LEGACY_PLATFORM_FEE_BPS,
+  LEGACY_PLATFORM_FEE_POLICY_VERSION,
+  legacyPlatformFee,
+  platformFeeFromBps,
+} from "./platformFee";
 
 // REM-029: the platform fee and grand total are a server calculation.
 //
@@ -214,3 +219,118 @@ export function validateStoredQuote(job: QuoteInput | undefined): QuoteCheck {
   }
   return { ok: true, quote: expected };
 }
+
+// ==================== REM-099 / GAP-026: the policy stamp ====================
+
+/**
+ * The stamp every newly priced job must carry, unless a policy row says otherwise.
+ *
+ * `LEGACY_PLATFORM_FEE_POLICY_VERSION` is a deliberately honest name: it says the job was priced under
+ * the customer-surcharge model at the legacy rate, which is what every live path does today. Naming it
+ * for the MODEL rather than for "10%" is what makes the eventual switch to worker-deducted pricing
+ * separable -- after it, the two populations of jobs are distinguishable by this string rather than by
+ * an archaeology of dates.
+ */
+export const DEFAULT_FEE_POLICY = {
+  policyVersion: LEGACY_PLATFORM_FEE_POLICY_VERSION,
+  platformFeeBps: LEGACY_PLATFORM_FEE_BPS,
+} as const;
+
+export type FeeStampDecision =
+  | { kind: "ALLOW"; policyVersion: string; platformFeeBps: number }
+  | { kind: "REFUSE"; reason: "UNSTAMPABLE" | "FEE_MISMATCH" | "UNKNOWN_POLICY"; message: string };
+
+/**
+ * May this job be stamped with `policy`?
+ *
+ * THE DEFECT THIS CLOSES. `computeStampedQuote` has existed since REM-099 and **no production code
+ * ever called it**, so `platformFeePolicyVersion` was written on no job at all. Then
+ * `quoteUnderStampedPolicy` throws for a stamped job that carries a version but no basis points --
+ * which is the shape any client could produce, because the two fields were not in
+ * `serverOwnedJobFieldsTouched()`. A worker could therefore add a version string to their own job and
+ * make `validateStoredQuote` fail permanently, which means `recordPlatformFee` refuses to record the
+ * fee and the platform collects nothing on that job. Refusing the write is the fix; this decision is
+ * the part of it that can be tested without an emulator.
+ *
+ * THE RATE IS NOT TAKEN FROM THE CALLER'S WORD. `platformFeeBps` is accepted only if it agrees with
+ * the arithmetic the stored amounts already imply. That is what stops "stamp your own job at 0 bps"
+ * from being a way to reduce a fee: a 0-bps stamp on a quote whose stored fee is 10% is a REFUSAL, not
+ * an instruction to re-price.
+ */
+export function decideFeeStamp(input: {
+  laborTotal: unknown;
+  materialsSubtotal: unknown;
+  platformFee: unknown;
+  grandTotal: unknown;
+  policy: { policyVersion: unknown; platformFeeBps: unknown };
+  /** True when the caller used the platform default rather than naming a stored policy row. */
+  isDefaultPolicy: boolean;
+}): FeeStampDecision {
+  const { laborTotal, materialsSubtotal, platformFee, grandTotal } = input;
+
+  // The stamp cannot be written onto figures that do not add up. `validateStoredQuote` would refuse
+  // the job later and the fee would never be recorded, so allowing the stamp here would create a job
+  // whose stamp points at a policy that does not describe it.
+  const check = validateStoredQuote({
+    laborTotal,
+    materialsSubtotal,
+    platformFee,
+    grandTotal,
+  });
+  if (!check.ok) {
+    return { kind: "REFUSE", reason: "FEE_MISMATCH", message: check.message };
+  }
+
+  const version = input.policy?.policyVersion;
+  const bps = input.policy?.platformFeeBps;
+  if (typeof version !== "string" || version.trim() === "") {
+    return {
+      kind: "REFUSE",
+      reason: "UNSTAMPABLE",
+      message: "a priced job must record the policy version that produced it",
+    };
+  }
+  if (!Number.isInteger(bps) || (bps as number) < 0 || (bps as number) > 10_000) {
+    return {
+      kind: "REFUSE",
+      reason: "UNSTAMPABLE",
+      message: "platformFeeBps must be an integer between 0 and 10000",
+    };
+  }
+
+  // The rate the stamp names must be the rate the stored fee was actually computed at. Without this,
+  // a caller could pair today's 10% fee with a 0-bps version and the two records would disagree
+  // forever -- `quoteUnderStampedPolicy` would then refuse the job and no fee would be collected.
+  //
+  // VERIFIED FORWARD, NOT INVERTED. The first version of this derived the rate back out of the stored
+  // fee, and that is ambiguous under rounding: a 50 UGX job at 1000 bps yields 5, and so does every
+  // rate from 900 to 1099 bps, so a scan for "the" rate returns 900 and REFUSES a perfectly correct
+  // 1000-bps stamp. Applying the claimed rate to the labour and comparing is exact and unambiguous:
+  // either this policy produces this amount, or it does not.
+  const expectedFee = platformFeeFromBps(laborTotal as number, bps as number);
+  if (expectedFee !== platformFee) {
+    return {
+      kind: "REFUSE",
+      reason: "FEE_MISMATCH",
+      message:
+        `the policy names ${String(bps)} bps, which charges ${expectedFee} on ${String(laborTotal)} ` +
+        `of labour, but ${String(platformFee)} is stored; stamping it would record a rate that does ` +
+        `not describe the amount charged`,
+    };
+  }
+
+  if (!input.isDefaultPolicy) {
+    // A named policy row must have been resolved from a stored schedule. This module is pure and
+    // cannot read one, so a caller that says "not the default" without a resolver is refused rather
+    // than trusted -- see `resolveFeePolicy` in `commission.ts` for the only legitimate source.
+    return {
+      kind: "REFUSE",
+      reason: "UNKNOWN_POLICY",
+      message:
+        "no stored fee policy was resolved; price under the default stamp or resolve a policy row first",
+    };
+  }
+
+  return { kind: "ALLOW", policyVersion: version.trim(), platformFeeBps: bps as number };
+}
+

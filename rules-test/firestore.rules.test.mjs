@@ -3994,3 +3994,122 @@ test("GAP-008: the age confirmation is not client-writable, on create or on upda
   // rather than a lock on the whole document.
   await assertSucceeds(updateDoc(doc(as(uid, freshAuth()), "users", uid), { district: "Mukono" }));
 });
+
+/**
+ * GAP-026 / REM-099: the fee-policy stamp on a quote.
+ *
+ * `computeStampedQuote` has existed since REM-099 and no production code called it, so the stamp was
+ * written on no document. These prove the two things that can actually be enforced at the write
+ * boundary: a stamp that IS present must be internally consistent, and the same fields cannot be
+ * edited onto a job after the fact.
+ *
+ * The absent case is asserted too, and deliberately: quotes live in Room and never reach Firestore
+ * today, so requiring a stamp would gate a path nothing writes. Denying legacy data would be a
+ * permanent deny dressed as a gate -- the defect this file already records once.
+ */
+test("GAP-026: a quote's fee stamp must be internally consistent, and legacy quotes still work", async () => {
+  const worker = "worker_stamp_gap0026";
+  const job = "job_stamp_gap0026";
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "worker_kyc", worker), { status: "APPROVED" });
+    await setDoc(doc(db, "users", worker), {
+      adultConfirmed: true,
+      ageConfirmedAt: Date.now() - 60_000,
+      agePolicyVersion: "2026-11-24",
+    });
+    await setDoc(doc(db, "jobs", job), baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+      category: "Carpentry",
+    }));
+  });
+
+  const quote = (id, extra = {}) => setDoc(doc(as(worker, freshAuth()), "job_quotes", id), {
+    jobId: job,
+    workerId: worker,
+    workerName: "Worker",
+    proposedRate: 20000,
+    proposedHours: 2,
+    totalQuoteMinor: 40000,
+    status: "PENDING",
+    ...extra,
+  });
+
+  // A quote with NO stamp is legacy data and is accepted -- the write path the app actually uses
+  // today, and the shape of every quote that predates the field.
+  await assertSucceeds(quote("quote_stamp_absent"));
+
+  // A consistent stamp is accepted.
+  await assertSucceeds(quote("quote_stamp_valid", {
+    platformFeePolicyVersion: "legacy-customer-surcharge-v1",
+    platformFeeBps: 1000,
+  }));
+
+  // A version with no rate beside it is the shape that makes `quoteUnderStampedPolicy` throw, which
+  // is what stops the platform recording any fee on the job.
+  await assertFails(quote("quote_stamp_no_bps", {
+    platformFeePolicyVersion: "legacy-customer-surcharge-v1",
+  }));
+
+  // A rate with no version names a policy that does not exist.
+  await assertFails(quote("quote_stamp_no_version", { platformFeeBps: 1000 }));
+
+  // The obvious abuse: keep the fee, label it 0 bps. `quoteUnderStampedPolicy` re-derives the fee
+  // FROM the stamp, so a wrong number here becomes a wrong fee at settlement.
+  await assertFails(quote("quote_stamp_zero_bps", {
+    platformFeePolicyVersion: "legacy-customer-surcharge-v1",
+    platformFeeBps: 0,
+  }));
+
+  // An invented policy version is refused: a stamp is a reference to a known policy, not free text.
+  await assertFails(quote("quote_stamp_unknown_version", {
+    platformFeePolicyVersion: "my-own-rate",
+    platformFeeBps: 1000,
+  }));
+
+  // A string rate is refused rather than coerced -- "1000" is not 1000.
+  await assertFails(quote("quote_stamp_string_bps", {
+    platformFeePolicyVersion: "legacy-customer-surcharge-v1",
+    platformFeeBps: "1000",
+  }));
+});
+
+test("GAP-026: the fee stamp cannot be edited onto a job after it is priced", async () => {
+  // The create rule governs a NEW quote; this is the other door. `serverOwnedJobFieldsTouched` names
+  // the fields explicitly, and the file already carries a warning that an unlisted field stays
+  // client-writable -- so this asserts the two are actually listed.
+  const owner = as(OWNER, freshAuth());
+  const jobId = "job_stamp_edit_gap0026";
+
+  await confirmAge(OWNER);
+  await assertSucceeds(setDoc(doc(owner, "jobs", jobId), baseJob({
+    status: "REQUESTED",
+    escrowStatus: "QUOTE_PENDING",
+    assignedProviderUid: null,
+    assignedProviderId: null,
+  })));
+
+  for (const patch of [
+    { platformFeePolicyVersion: "legacy-customer-surcharge-v1" },
+    { platformFeeBps: 1000 },
+    { platformFeePolicyVersion: "legacy-customer-surcharge-v1", platformFeeBps: 1000 },
+  ]) {
+    await assertFails(updateDoc(doc(owner, "jobs", jobId), patch));
+  }
+
+  // CONTROL: a legitimate update to the same job still succeeds, so the refusals above are about the
+  // stamp and not a lock on the document.
+  //
+  // It has to be a STATUS TRANSITION, not a bare field edit: the jobs update rule is a state machine
+  // whose cases all require a specific status edge, so patching `budget` alone matches no case and is
+  // denied for a reason that has nothing to do with fees. My first version of this control asserted
+  // exactly that and CI failed on it -- which is the same "assertion passes for the wrong reason"
+  // trap this file keeps recording, except in the opposite direction: it failed for the wrong reason.
+  await assertSucceeds(
+    updateDoc(doc(owner, "jobs", jobId), { status: "QUOTED", escrowStatus: "QUOTE_PENDING" })
+  );
+});
