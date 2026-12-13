@@ -1341,6 +1341,16 @@
     <string name="drawer_section_settings">MIPANGILIO NA FARAGHA</string>
     <string name="drawer_bug_title">Ripoti Hitilafu</string>
     <string name="drawer_bug_sub">Tuambie kilichovunjika na tutakutumia namba ya kumbukumbu</string>
+    <string name="drawer_reports_title">Ripoti Zangu</string>
+    <string name="drawer_reports_sub">Ona ulichoripoti na kilichotokea</string>
+    <string name="report_history_kicker">REKODI YAKO YA USALAMA</string>
+    <string name="report_history_heading">Ripoti ulizowasilisha</string>
+    <string name="report_history_intro">Kila ripoti unayowasilisha inasomwa na mhudumu. Hapa ndipo unaona kilichotokea.</string>
+    <string name="report_history_count">Ripoti %1$d zilizowasilishwa</string>
+    <string name="report_history_refresh">Sasisha</string>
+    <string name="report_history_refreshing">Inasasisha&#8230;</string>
+    <string name="report_history_dismiss_message">Ondoa</string>
+    <string name="report_history_message_evidence">Ujumbe wenyewe ulihifadhiwa kama ushahidi.</string>
     <string name="drawer_improve_title">Pendekeza Kuboresha</string>
     <string name="drawer_improve_sub">Mawazo ya kufanya Skills Exchange ifanye kazi vizuri zaidi</string>
     <string name="drawer_privacy_title">Sera ya Faragha na Masharti</string>

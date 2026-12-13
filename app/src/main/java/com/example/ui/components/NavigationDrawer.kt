@@ -185,7 +185,15 @@ fun AppNavigationDrawer(
      * a suggestion is not a complaint, and routing it into a triage queue with an SLA is how suggestions
      * stop being read.
      */
-    onSuggestImprovement: () -> Unit = {}
+    onSuggestImprovement: () -> Unit = {},
+    /**
+     * GAP-007 AC4: the reports this person filed.
+     *
+     * It lives beside "Report a Bug" in the drawer because that is where a person who has already
+     * reported something goes looking afterwards. Without it, filing is a message into a void: the
+     * only rational response to not knowing whether a report was read is to file it again.
+     */
+    onOpenReportHistory: () -> Unit = {}
 ) {
     if (!isOpen) return
 
@@ -682,6 +690,19 @@ fun AppNavigationDrawer(
                             onClick = {
                                 onDismiss()
                                 if (!isAuthenticated) onTriggerAuth() else onOpenBugReport()
+                            }
+                        )
+
+                        // GAP-007 AC4: where a person checks what became of a report. Placed
+                        // immediately AFTER "Report a Bug" and before suggestions, because it is the
+                        // follow-up to the entry above it rather than a peer of it.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Shield,
+                            title = stringResource(R.string.drawer_reports_title),
+                            subtitle = stringResource(R.string.drawer_reports_sub),
+                            onClick = {
+                                onDismiss()
+                                if (!isAuthenticated) onTriggerAuth() else onOpenReportHistory()
                             }
                         )
 

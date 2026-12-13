@@ -231,6 +231,9 @@ fun MainScreen(
     // T43 / T44: the two Phase-12 doors. They were absent entirely -- see BugReportSheet's header for
     // why an unwired backend is worse than a missing one (it looks implemented on a dashboard).
     var isBugReportOpen by remember { mutableStateOf(false) }
+    // GAP-007 AC4: the user's own report history. Its own flag rather than a mode of the bug-report
+    // sheet: they answer different questions ("what did I report?" vs "something broke").
+    var isReportHistoryOpen by remember { mutableStateOf(false) }
     var isImprovementOpen by remember { mutableStateOf(false) }
     var isSavedWorkersOpen by remember { mutableStateOf(false) }
     // Scenario 3: the job whose worker cannot continue, or null when the sheet is closed. Holding the JOB
@@ -1433,6 +1436,12 @@ fun MainScreen(
             isBugReportOpen = true
         },
         onSuggestImprovement = { isImprovementOpen = true },
+        onOpenReportHistory = {
+            // Loaded on OPEN, not on every recomposition: the list is a read of the server, and the
+            // drawer can be composed while the sheet is closed.
+            viewModel.loadReportHistory()
+            isReportHistoryOpen = true
+        },
         onOpenPrivacyPolicy = { isPrivacyPolicyOpen = true },
         onOpenDeleteAccount = {
             viewModel.resetAccountDeletionState()
@@ -1669,6 +1678,25 @@ fun MainScreen(
         onSubmit = { category, title, description, screen ->
             viewModel.submitBugReport(category, title, description, screen)
         }
+    )
+
+    // GAP-007 AC4: "my reports". Beside the bug sheet because both answer "what did I tell the
+    // platform, and did anyone act on it" -- the difference is that this one is about ABUSE, and it
+    // is the only place a person can see the fate of a report they filed.
+    val reportHistoryRows by viewModel.reportHistory.collectAsStateWithLifecycle()
+    val reportHistoryLoading by viewModel.reportHistoryLoading.collectAsStateWithLifecycle()
+    val reportHistoryMessage by viewModel.reportHistoryMessage.collectAsStateWithLifecycle()
+    ReportHistorySheet(
+        isOpen = isReportHistoryOpen,
+        items = reportHistoryRows,
+        isLoading = reportHistoryLoading,
+        message = reportHistoryMessage,
+        // Signed-out users are sent to auth by the drawer item, but the sheet can still be reached
+        // mid-sign-out; the empty state must say WHICH empty this is.
+        isSignedIn = viewModel.firebaseUser.collectAsStateWithLifecycle().value != null,
+        onRefresh = { viewModel.loadReportHistory() },
+        onDismissMessage = { viewModel.clearReportHistoryMessage() },
+        onDismiss = { isReportHistoryOpen = false }
     )
 
     // Scenario 3: worker incapacitation. Placed beside the bug sheet because both are "something is wrong

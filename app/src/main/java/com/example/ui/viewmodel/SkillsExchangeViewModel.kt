@@ -21,6 +21,7 @@ import com.example.data.db.ServiceProviderEntity
 import com.example.data.db.SkillEndorsementEntity
 import com.example.data.db.UserProfileEntity
 import com.example.data.remote.ServerRefundStatus
+import com.example.data.remote.ReportHistoryItem
 import com.example.data.remote.AccountDeletionOutcome
 import com.example.data.remote.ConsentOutcome
 import com.example.data.remote.MaterialAdvanceResult
@@ -4858,6 +4859,66 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val blockState = MutableStateFlow<BlockUiState>(BlockUiState.Idle)
     val reviewModerationState =
         MutableStateFlow<ReviewModerationUiState>(ReviewModerationUiState.Idle)
+
+    // --- GAP-007 AC4: the user's own report history ---------------------------------------------------
+    //
+    // THREE STATES AND A LIST, rather than a sealed outcome, because they are independent: a refresh
+    // that fails must not erase the rows already on screen. A person who opens "my reports" while
+    // offline should still see what they filed.
+    //
+    // The list is loaded on demand (when the screen opens), NOT collected continuously: `reports` is
+    // written only by `fileReport` and `resolveReport`, both of which the person triggers or waits
+    // for, so a live listener for the whole session would be a listener paying for changes nobody is
+    // looking at.
+    private val _reportHistory = MutableStateFlow<List<ReportHistoryItem>>(emptyList())
+    val reportHistory: StateFlow<List<ReportHistoryItem>> = _reportHistory.asStateFlow()
+
+    private val _reportHistoryLoading = MutableStateFlow(false)
+    val reportHistoryLoading: StateFlow<Boolean> = _reportHistoryLoading.asStateFlow()
+
+    private val _reportHistoryMessage = MutableStateFlow<String?>(null)
+    val reportHistoryMessage: StateFlow<String?> = _reportHistoryMessage.asStateFlow()
+
+    /**
+     * GAP-007 AC4: load the reports this account filed.
+     *
+     * Reads the SERVER collection, not the local `reports` table: a message report writes no local
+     * row, so the Room list would be missing every report filed inside a conversation -- which is
+     * the harassment case this feature exists for.
+     *
+     * A signed-out caller gets an empty list and a sentence, not an empty screen that reads as "you
+     * never reported anything". An empty result while signed in says something different again, and
+     * the screen is responsible for that wording; here it just decides whether to say anything.
+     */
+    fun loadReportHistory() {
+        val uid = currentAuthenticatedUid()
+        if (uid == null) {
+            _reportHistory.value = emptyList()
+            _reportHistoryMessage.value = "Sign in to see the reports you have filed."
+            return
+        }
+        _reportHistoryLoading.value = true
+        _reportHistoryMessage.value = null
+        viewModelScope.launch {
+            try {
+                _reportHistory.value = repository.getMyReportHistory(uid).first()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                // The rows already on screen stay. Replacing a real history with an error would hide
+                // the only copy the person can see.
+                _reportHistoryMessage.value =
+                    "Could not load your reports. Your filed reports are not lost — this screen just could not reach them."
+            } finally {
+                _reportHistoryLoading.value = false
+            }
+        }
+    }
+
+    /** Clear the history screen's sentence without touching the rows. */
+    fun clearReportHistoryMessage() {
+        _reportHistoryMessage.value = null
+    }
 
     fun resetReportState() {
         if (reportState.value is ReportUiState.Filing) return

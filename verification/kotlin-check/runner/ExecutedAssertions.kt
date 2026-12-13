@@ -1,6 +1,9 @@
 import com.example.util.IncapacityReportLogic as I
 import com.example.util.SupportCheckLogic as S
 import com.example.util.ActivationReasonLogic as A2
+import com.example.data.remote.ReportHistoryPresentation as RH
+import com.example.data.remote.ReportCategories as RC
+import com.example.data.remote.ReportHistoryItem
 
 var pass = 0; var fail = 0
 fun check(name: String, condition: Boolean) {
@@ -48,6 +51,40 @@ fun main() {
     check("format chars removed", A2.normalize("safety\u200dhold") == "safetyhold")
     check("bounded", A2.normalize("x".repeat(A2.MAX_LENGTH + 500)).length == A2.MAX_LENGTH)
     check("no split surrogate", A2.normalize("a".repeat(A2.MAX_LENGTH - 1) + "\uD83D\uDE00").last().isHighSurrogate().not())
+
+    println("ReportHistoryPresentation (GAP-007 AC4)")
+    // The status wording is the whole feature: a person reads these sentences to decide whether the
+    // platform did anything. Dismissed must never read as resolved, and an unknown status must never
+    // be coerced to OPEN (that would show a closed report as still waiting).
+    check("dismissed is not described as resolved", !RH.statusLabel(RC.DISMISSED).lowercase().contains("resolved"))
+    check("dismissed says it was reviewed", RH.nextStep(RC.DISMISSED, false, true).lowercase().contains("reviewed"))
+    check("dismissed never claims action taken", !RH.nextStep(RC.DISMISSED, false, true).lowercase().contains("action taken"))
+    check("open + past deadline admits it", RH.nextStep(RC.OPEN, true, false).lowercase().contains("past"))
+    check("open + past deadline says still open", RH.nextStep(RC.OPEN, true, false).lowercase().contains("still open"))
+    check("triaging is being looked at, not decided", RH.nextStep(RC.TRIAGING, false, false).lowercase().contains("looking at") && !RH.nextStep(RC.TRIAGING, false, false).lowercase().contains("decision"))
+    check("unknown status passes through", RH.statusLabel("ESCALATED") == "ESCALATED")
+    check("unknown status is trimmed and upper", RH.statusLabel(" escalated ") == "ESCALATED")
+    check("blank status is not a blank heading", RH.statusLabel("") == "Unknown")
+    check("every server category has a human label", RC.ALL.all { RH.categoryLabel(it).isNotBlank() && RH.categoryLabel(it) != it })
+    check("three empty states are distinct", setOf(
+        RH.emptyMessage(false, false), RH.emptyMessage(true, true), RH.emptyMessage(true, false)
+    ).size == 3)
+    check("signed out is told to sign in", RH.emptyMessage(false, false).lowercase().contains("sign in"))
+    check("a failed load never says nothing was filed", !RH.emptyMessage(true, true).lowercase().contains("have not filed"))
+    check("a failed load says it could not reach", RH.emptyMessage(true, true).lowercase().contains("could not"))
+
+    fun row(status: String, sla: Long = 0, outcome: String = "", msgRef: Boolean = false, job: String = "", name: String = "A Person") =
+        ReportHistoryItem("r1", "uid_1", name, job, RC.HARASSMENT, status, "P1", "d", 1000, sla, outcome, msgRef)
+    val now = 5_000_000L
+    check("open report past its deadline is flagged", row(RC.OPEN, sla = now - 1).isPastFirstResponseAt(now))
+    check("triaging report is still on the clock", row(RC.TRIAGING, sla = now - 1).isPastFirstResponseAt(now))
+    check("a closed report is not overdue", !row(RC.ACTIONED, sla = now - 1).isPastFirstResponseAt(now) && !row(RC.DISMISSED, sla = now - 1).isPastFirstResponseAt(now))
+    check("a missing deadline is not overdue-since-1970", !row(RC.OPEN, sla = 0).isPastFirstResponseAt(now))
+    check("a message report names its job", RH.subjectLine(row(RC.OPEN, msgRef = true, job = "job_42")).contains("job_42"))
+    check("a message report says it is a message", RH.subjectLine(row(RC.OPEN, msgRef = true, job = "job_42")).lowercase().contains("message"))
+    check("a named account uses the name", RH.subjectLine(row(RC.OPEN, name = "A Person")) == "A Person")
+    check("an unnamed account falls back to its id", RH.subjectLine(row(RC.OPEN, name = "")).contains("uid_1"))
+    check("no fallback renders literal null", !RH.subjectLine(row(RC.OPEN, name = "")).contains("null"))
 
     println("\n$pass passed, $fail failed")
     if (fail > 0) throw System.exit(1) as Nothing

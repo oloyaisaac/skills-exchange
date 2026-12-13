@@ -846,6 +846,16 @@
     <string name="drawer_section_operator">OPERATOR TOOLS</string>
     <string name="drawer_section_settings">SETTINGS &amp; PRIVACY</string>
     <string name="drawer_bug_title">Report a Bug</string>
+    <string name="drawer_reports_title">My Reports</string>
+    <string name="drawer_reports_sub">See what you have reported and what became of it</string>
+    <string name="report_history_kicker">YOUR SAFETY RECORD</string>
+    <string name="report_history_heading">Reports you have filed</string>
+    <string name="report_history_intro">Each report you file is read by an operator. This is where you see what happened to them.</string>
+    <string name="report_history_count">%1$d filed</string>
+    <string name="report_history_refresh">Refresh</string>
+    <string name="report_history_refreshing">Refreshing&#8230;</string>
+    <string name="report_history_dismiss_message">Dismiss</string>
+    <string name="report_history_message_evidence">The message itself was saved as evidence.</string>
     <string name="drawer_bug_sub">Tell us what broke and we will send you a reference</string>
     <string name="drawer_improve_title">Suggest an Improvement</string>
     <string name="drawer_improve_sub">Ideas for making Skills Exchange work better</string>

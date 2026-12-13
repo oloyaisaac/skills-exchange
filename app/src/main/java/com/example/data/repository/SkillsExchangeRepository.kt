@@ -10,6 +10,7 @@ import com.example.data.remote.DoorstepPinResult
 import com.example.data.remote.DoorstepPinRules
 import com.example.data.remote.ConsentVersions
 import com.example.data.remote.FirebaseService
+import com.example.data.remote.ReportHistoryItem
 import com.example.data.remote.GuarantorSubmissionOutcome
 import com.example.data.remote.IncidentSubmissionOutcome
 import com.example.data.remote.ReviewModerationOutcome
@@ -1198,6 +1199,17 @@ class SkillsExchangeRepository(
         val uid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid) ?: return false
         return message.senderId != null && message.senderId == uid
     }
+
+    /**
+     * GAP-007 AC4: the reports this account filed, live from the server.
+     *
+     * Deliberately not [getReportsForUser], which is the local Room query: a message report writes no
+     * local row (see [reportMessage]), so the Room list would omit exactly the reports filed inside a
+     * conversation. That list also dies with the install. The server collection is the record and the
+     * rules already scope it to `reportedBy == request.auth.uid`.
+     */
+    fun getMyReportHistory(reporterUid: String): Flow<List<ReportHistoryItem>> =
+        firebaseService.streamMyReports(reporterUid)
 
     fun getFirestoreChatMessages(jobId: String): Flow<List<Map<String, Any>>> {
         return firebaseService.streamChatMessages(jobId)

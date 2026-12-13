@@ -73,6 +73,19 @@ object ReportCategories {
     const val PAYMENT_ABUSE = "PAYMENT_ABUSE"
     const val OTHER = "OTHER"
 
+    /**
+     * The REPORT's status vocabulary, mirroring `REPORT_STATUS` in `functions/src/reports.ts`.
+     *
+     * Named here as well as the categories because the history screen renders both, and a status
+     * spelled as a bare string literal in the UI is a second vocabulary that can drift from the one
+     * the server writes. OPEN is a real state (`fileReport` writes it) even though a desk may not
+     * decide it -- [DECISIONS] is the subset an operator may move a report TO.
+     */
+    const val OPEN = "OPEN"
+    const val TRIAGING = "TRIAGING"
+    const val ACTIONED = "ACTIONED"
+    const val DISMISSED = "DISMISSED"
+
     /** Ordered for the picker: the urgent ones first. */
     val ALL = listOf(SAFETY, FRAUD, HARASSMENT, NO_SHOW, PAYMENT_ABUSE, OTHER)
 
@@ -86,10 +99,10 @@ object ReportCategories {
      * The decisions the safety desk may record — mirrors the statuses `decideTriage` accepts in
      * `functions/src/reports.ts` (OPEN is not a decision: triage must move a report forward).
      */
-    val DECISIONS = listOf("TRIAGING", "ACTIONED", "DISMISSED")
+    val DECISIONS = listOf(TRIAGING, ACTIONED, DISMISSED)
 
     /** ACTIONED and DISMISSED close a report and need a written outcome an auditor can read. */
-    fun closesReport(decision: String): Boolean = decision == "ACTIONED" || decision == "DISMISSED"
+    fun closesReport(decision: String): Boolean = decision == ACTIONED || decision == DISMISSED
 
     fun isKnownDecision(raw: String?): Boolean = raw?.trim()?.uppercase() in DECISIONS
 

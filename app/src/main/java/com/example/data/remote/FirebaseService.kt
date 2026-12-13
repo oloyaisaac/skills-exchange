@@ -33,6 +33,8 @@ import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Timestamp
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
 import java.lang.ref.WeakReference
@@ -62,6 +64,15 @@ private const val OPTIONAL_WITHDRAWAL_FAILURE =
 
 /** R13-P2-03: bound on the live chat tail. Documented in docs/ops/RELIABILITY_AND_PERFORMANCE.md. */
 private const val CHAT_STREAM_LIMIT = 200L
+
+/**
+ * GAP-007 AC4: how many reports the history screen reads.
+ *
+ * A person's own reports are few -- `MAX_OPEN_REPORTS_PER_SUBJECT` caps a subject at 5 open ones, so
+ * 100 is far past anything a genuine history reaches. The bound exists so the listener cannot grow
+ * without limit, not because the list is expected to be long.
+ */
+private const val REPORT_HISTORY_LIMIT = 100L
 
 /**
  * REM-027: what the server said about a cancellation.
@@ -3610,6 +3621,103 @@ class FirebaseService(private val context: Context? = null) {
         } catch (e: Exception) {
             Log.e("FirebaseService", "Failed to send chat message: ${CrashSafeReporting.message(e)}")
         }
+    }
+
+    /**
+     * GAP-007 AC4: the reports THIS user filed, read from the server.
+     *
+     * WHY THE SERVER AND NOT THE LOCAL TABLE. The app has a Room `reports` table and a
+     * `getReportsByUser` query over it, which makes it look like the history already exists. It does
+     * not, for two independent reasons:
+     *
+     *   1. [reportUser] is the ONLY writer of a local row, and it writes one after the server
+     *      accepts. But [reportMessage] -- reporting harassment inside a job conversation, which is
+     *      the case this whole feature exists for -- deliberately writes NO local row, because the
+     *      evidence is the server's copy of the message and a device row would be a weaker second
+     *      record. A history built on the local table would therefore OMIT every message report: the
+     *      victim of harassment would open "my reports" and find the one thing missing.
+     *   2. A local row survives only this install. The report is the server's; the row is a cache.
+     *
+     * The query is the same shape as the rule at `reports/{reportId}`: read is allowed when
+     * `isAdmin()` or `resource.data.reportedBy == request.auth.uid`. A client-side `whereEqualTo` is
+     * a convenience, NOT the protection -- if this filter were removed, the rule would still refuse
+     * somebody else's report. Ordered by `createdAt` descending so the newest is at the top, and
+     * bounded: this is a history view, not a full export.
+     */
+    fun streamMyReports(reporterUid: String): Flow<List<ReportHistoryItem>> = callbackFlow {
+        val db = firestore
+        if (db == null || reporterUid.isBlank()) {
+            awaitClose { }
+            return@callbackFlow
+        }
+        try {
+            val listener = db.collection("reports")
+                .whereEqualTo("reportedBy", reporterUid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(REPORT_HISTORY_LIMIT)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        // A missing composite index (reportedBy + createdAt) arrives HERE, as a
+                        // FAILED_PRECONDITION, and the only visible symptom would be a history that
+                        // silently stays empty. Named explicitly so the next reader of a log does not
+                        // have to guess.
+                        Log.d(
+                            "FirebaseService",
+                            "Firestore report history snapshot (a missing composite index on " +
+                                "reports(reportedBy, createdAt) surfaces here): " +
+                                CrashSafeReporting.message(error)
+                        )
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        trySend(snapshot.documents.mapNotNull { doc -> doc.toReportHistoryItem() })
+                    }
+                }
+            awaitClose { listener.remove() }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.d("FirebaseService", "Firestore report history listener: ${CrashSafeReporting.message(e)}")
+            awaitClose { }
+        }
+    }
+
+    /**
+     * GAP-007 AC4: read one `reports/{id}` document into the view model's own row type.
+     *
+     * `createdAt`/`slaDueAt` are written by `reports.ts` as `Date.now()` -- a NUMBER, not a Firestore
+     * Timestamp. Reading `getLong` alone would therefore work for every document this server writes
+     * and silently produce 0 for any document written by a Console edit or an older client, which
+     * then sorts as "1970" and shows a deadline that has always been in the past. Both are accepted.
+     *
+     * Every other field is defensively coerced: a Firestore document is external input, and one
+     * unexpected type must not blank the whole history.
+     */
+    private fun DocumentSnapshot.toReportHistoryItem(): ReportHistoryItem? {
+        val data = data ?: return null
+        fun text(key: String): String = (data[key] as? String)?.trim().orEmpty()
+        fun millis(key: String): Long = when (val raw = data[key]) {
+            is Number -> raw.toLong()
+            is Timestamp -> raw.toDate().time
+            else -> 0L
+        }
+        val id = id.ifBlank { return null }
+        return ReportHistoryItem(
+            id = id,
+            subjectUid = text("subjectUid"),
+            subjectName = text("subjectName"),
+            jobId = text("jobId"),
+            category = ReportCategories.normalise(text("category")),
+            // NOT normalised: see ReportHistoryItem.status -- an unrecognised status is the server
+            // saying something this build does not know about, which is information, not an error.
+            status = text("status").ifBlank { ReportCategories.OPEN },
+            priority = text("priority"),
+            details = text("details"),
+            createdAt = millis("createdAt"),
+            slaDueAt = millis("slaDueAt"),
+            outcome = text("outcome"),
+            messageRef = data["messageRef"] != null
+        )
     }
 
     private fun maskPhoneNumbers(text: String): String {

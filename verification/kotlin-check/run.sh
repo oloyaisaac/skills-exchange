@@ -73,6 +73,18 @@ COMPOSABLES=(
   "app/src/main/java/com/example/ui/components/WorkerIncapacitySheet.kt"
   "app/src/main/java/com/example/ui/components/IncapacityDeskSheet.kt"
   "app/src/main/java/com/example/ui/components/SupportImpersonationSheet.kt"
+  # GAP-007 AC4: the report history. The sheet, the row model it renders and the pure wording logic
+  # it delegates to are compiled TOGETHER because the sheet calls all three: compiling the sheet
+  # against a hand-written duplicate of the model would prove nothing about the model the app ships.
+  "app/src/main/java/com/example/data/remote/SafetyOutcomes.kt"
+  "app/src/main/java/com/example/data/remote/ReportHistoryItem.kt"
+  "app/src/main/java/com/example/data/remote/ReportHistoryPresentation.kt"
+  "app/src/main/java/com/example/ui/components/ReportHistorySheet.kt"
+  # The palette. ReportHistorySheet is the first sheet in this compile set to use the named theme
+  # colours rather than only MaterialTheme -- it tints a CLOSED report apart from an OPEN one, which
+  # is the point of the row. Compiling the real Color.kt (not a stub) means a colour that does not
+  # exist fails here instead of at assembleDebug.
+  "app/src/main/java/com/example/ui/theme/Color.kt"
 )
 SOURCES=()
 for f in "${COMPOSABLES[@]}"; do SOURCES+=("$REPO_ROOT/$f"); done
