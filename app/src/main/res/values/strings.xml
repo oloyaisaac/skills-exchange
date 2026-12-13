@@ -675,7 +675,16 @@
     <string name="kanban_reason_optional">Reason (optional)</string>
     <string name="kanban_total">Total</string>
     <string name="kanban_total_escrow_amount">Total Escrow Amount</string>
-    <string name="kanban_trust_safety_platform_fee_10">Trust &amp; Safety Platform Fee (~10%%)</string>
+    <!--
+        D-2026-11-24-48: the customer pays NO platform fee, so no string describes one to them. The old
+        "Trust & Safety Platform Fee (~10%)" label is gone. The worker sees the two charges separately,
+        because the approved policy requires commission and maintenance to stay distinguishable.
+    -->
+    <string name="kanban_labor_label">Labor</string>
+    <string name="kanban_commission_5pct">Platform Commission (5%%)</string>
+    <string name="kanban_maintenance_5pct">App Maintenance (5%%)</string>
+    <string name="kanban_you_receive">You Receive</string>
+    <string name="kanban_materials_reimbursed">Materials (reimbursed in full)</string>
     <string name="kanban_labor_only">🛠️ LABOR ONLY</string>
     <string name="provdet_currencyregion_format_provider_hourlyrate_active">${CurrencyRegion.format(provider.hourlyRate, activeRegion)}/hr</string>
     <string name="provdet_review_rating_5">${review.rating}/5</string>

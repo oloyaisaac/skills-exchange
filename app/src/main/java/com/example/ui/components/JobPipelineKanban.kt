@@ -32,6 +32,7 @@ import com.example.data.db.JobPostEntity
 import com.example.data.db.JobStatus
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
+import com.example.util.JobMoney
 import com.example.util.JobStatusVocabulary
 import androidx.compose.material3.MaterialTheme
 
@@ -57,6 +58,23 @@ fun JobPipelineKanban(
     /** TASK-005: a rejected transition is surfaced here; null means nothing to report. */
     transitionError: ErrorState? = null,
     onDismissTransitionError: () -> Unit = {},
+    /**
+     * D-2026-11-24-48: which face of the money THIS viewer is entitled to see.
+     *
+     * The card is shown to both parties by the same Jobs tab, and before this it rendered one money
+     * block for everyone -- a line labelled "Trust & Safety Platform Fee (~10%)" next to
+     * `job.platformFee`, and a "Total Escrow Amount". That is a customer-surcharge view. Under the
+     * approved policy the CUSTOMER pays labour + materials with no fee at all, so showing them a fee
+     * line tells them they are being charged one. The WORKER pays 5% + 5% of labour, and needs to see
+     * both components and what they take home.
+     *
+     * A per-JOB decision, not a screen-wide one, and it is made from the uid rather than from a
+     * caller-supplied boolean: one person can be the worker on one job and the customer on another, so
+     * a single flag for the whole list would show the wrong face for some cards. Null (nobody signed in)
+     * falls back to the customer face, which is the safe direction -- telling a customer about deductions
+     * they do not pay is worse than telling a worker about a fee they already know.
+     */
+    viewerUid: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -427,20 +445,36 @@ fun JobPipelineCard(
                             Text(text = CurrencyRegion.format(0.0), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SignalBlueDark)
                         }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(text = stringResource(R.string.kanban_trust_safety_platform_fee_10), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(text = CurrencyRegion.format(job.platformFee), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outline)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(text = stringResource(R.string.kanban_total_escrow_amount), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                        Text(text = CurrencyRegion.format(job.grandTotal), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = IndustrialEmeraldDark)
+                    // ===================== WHOSE MONEY IS THIS? (D-2026-11-24-48) =====================
+                    // Two faces, never one. The block used to render a "Trust & Safety Platform Fee"
+                    // line and `job.platformFee` to whoever was looking -- a customer-surcharge view
+                    // shown to the customer, who under this policy pays no fee at all.
+                    val laborMinor = job.laborTotal.coerceAtLeast(0.0).toLong()
+                    // The worker on THIS job, by uid. Legacy rows mirror the uid into
+                    // `assignedProviderUid`; a row without one is a job nobody has been assigned, so
+                    // there is no worker face to show and the customer face is correct.
+                    val viewerIsWorkerOnThisJob =
+                        viewerUid != null && job.assignedProviderUid != null && job.assignedProviderUid == viewerUid
+                    val breakdown = if (viewerIsWorkerOnThisJob) JobMoney.workerFeeBreakdown(laborMinor) else null
+                    if (breakdown != null) {
+                        // THE WORKER'S VIEW: labour, then the two deductions separately (the policy
+                        // requires both to stay identifiable), then what they actually receive.
+                        MoneyLine(stringResource(R.string.kanban_labor_label), breakdown.laborEarnings.toDouble())
+                        MoneyLine(stringResource(R.string.kanban_commission_5pct), -breakdown.commission.toDouble())
+                        MoneyLine(stringResource(R.string.kanban_maintenance_5pct), -breakdown.maintenance.toDouble())
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outline)
+                        MoneyLine(stringResource(R.string.kanban_you_receive), breakdown.expectedNetEarnings.toDouble(), emphasised = true)
+                        // Materials are the worker's money too, and are outside the fee base, so they are
+                        // added after the deductions rather than reduced by them.
+                        if (!isLaborOnly && job.materialsSubtotal > 0.0) {
+                            MoneyLine(stringResource(R.string.kanban_materials_reimbursed), job.materialsSubtotal)
+                        }
+                    } else {
+                        // THE CUSTOMER'S VIEW: what they pay, with no fee line. `grandTotal` already
+                        // equals labour + materials; there is no surcharge to disclose because none is
+                        // charged. A legacy row that still carries one is not disguised -- the total is
+                        // shown as stored, and `job.platformFee` is not presented as a current charge.
+                        MoneyLine(stringResource(R.string.kanban_total_escrow_amount), job.grandTotal, emphasised = true)
                     }
                 }
             }
@@ -815,5 +849,36 @@ fun QuoteComparisonSheet(
                 }
             }
         }
+    }
+}
+
+/**
+ * One label/amount row in a money block.
+ *
+ * Exists so the customer and worker faces share a single layout instead of two near-copies that drift:
+ * the previous code wrote the same `Row(...) { Text(label); Text(amount) }` out by hand per line, and
+ * the fee line survived a policy change precisely because nothing forced the pair to be reconsidered.
+ *
+ * A negative amount renders with a leading minus sign (the worker's deductions) and a positive one does
+ * not, so "5,000" and "-5,000" cannot be confused for each other at a glance.
+ */
+@Composable
+private fun MoneyLine(label: String, amountUgx: Double, emphasised: Boolean = false) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            fontSize = if (emphasised) 12.sp else 11.sp,
+            fontWeight = if (emphasised) FontWeight.Bold else FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = if (amountUgx < 0.0) "-" + CurrencyRegion.format(-amountUgx) else CurrencyRegion.format(amountUgx),
+            fontSize = if (emphasised) 12.sp else 11.sp,
+            fontWeight = if (emphasised) FontWeight.ExtraBold else FontWeight.SemiBold,
+            color = if (emphasised) IndustrialEmeraldDark else MaterialTheme.colorScheme.onSurface
+        )
     }
 }

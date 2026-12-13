@@ -999,7 +999,16 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="kanban_total_escrow_amount">Total Escrow Amount</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="kanban_trust_safety_platform_fee_10">Trust &amp; Safety Platform Fee (~10%%)</string>
+    <!-- TODO(sw): translate; English fallback is deliberate. -->
+    <string name="kanban_labor_label">Labor</string>
+    <!-- TODO(sw): translate; English fallback is deliberate. -->
+    <string name="kanban_commission_5pct">Platform Commission (5%%)</string>
+    <!-- TODO(sw): translate; English fallback is deliberate. -->
+    <string name="kanban_maintenance_5pct">App Maintenance (5%%)</string>
+    <!-- TODO(sw): translate; English fallback is deliberate. -->
+    <string name="kanban_you_receive">You Receive</string>
+    <!-- TODO(sw): translate; English fallback is deliberate. -->
+    <string name="kanban_materials_reimbursed">Materials (reimbursed in full)</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="kanban_labor_only">🛠️ LABOR ONLY</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
