@@ -303,7 +303,8 @@ import { decideMaterialAdvance } from "./materialAdvance";
 import { computeStampedQuote, validateStoredQuote } from "./pricing";
 import { calculateWorkerDeductedQuote } from "./workerDeductedQuote";
 import { LEGACY_PLATFORM_FEE_BPS, LEGACY_PLATFORM_FEE_POLICY_VERSION } from "./platformFee";
-import { buildFeeLedger, buildWorkerDeductedFeeLedger, validateFeeLedger, feeLedgerId } from "./feeLedger";
+import { buildFeeLedger, buildWorkerDeductedFeeLedger, validateFeeLedger, feeLedgerId, platformRevenueByStream } from "./feeLedger";
+import type { FeeLedgerEntry as FeeLedgerEntryRecord } from "./feeLedger";
 import {
   RETENTION_POLICY,
   anonymisePatch,
@@ -3957,6 +3958,99 @@ export const priceJobQuote = functions.runWith(callable()).https.onCall(async (d
     totalWorkerDeduction: quote.platformFeeUgx,
     workerGrossEarnings: quote.workerGrossUgx,
     workerNetEarnings: quote.workerEntitlementUgx,
+  };
+});
+
+/**
+ * D-2026-11-24-48: platform revenue, reported per stream.
+ *
+ * The brief requires the admin to distinguish 5% commission from 5% maintenance, and until now nothing
+ * read `platform_fees` at all -- the collection had exactly one writer and no reader, so "our revenue"
+ * was a question no code could answer. `platformRevenueByStream` is the only implementation; this
+ * callable is its reporting surface.
+ *
+ * Two things are deliberately NOT done here:
+ *
+ *   * No range is unbounded. An operator passes a `YYYY-MM` period and the read is a bounded query on
+ *     `recordedAt`, because a full-collection scan of every fee ever booked is a query that gets slower
+ *     for ever and is one bad month away from a timeout.
+ *   * Legacy entries are reported as `unsplitUgx`, not folded into either stream. They recorded one
+ *     undifferentiated fee under the retired surcharge model, and halving that total would invent a
+ *     50/50 split that nothing decided. The count is returned alongside so an operator can see how much
+ *     of the history predates the split.
+ */
+export const getPlatformRevenueReport = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view revenue.");
+  await requireCapability(context, "payment.read");
+
+  // ABSENT means "this month"; anything PRESENT must be a well-formed period. `typeof x === "string"`
+  // as the only test silently swallowed every wrong TYPE -- a caller sending the number 2026 got the
+  // current month's revenue and no error, which is the worst of both: a number that looks accepted and
+  // a report that answers a different question. Found by executing the callable with `2026`, not by
+  // reading it.
+  const period = data?.period === undefined || data?.period === null
+    ? periodOf(Date.now())
+    : typeof data.period === "string"
+      ? data.period.trim()
+      : "";
+  if (!/^\d{4}-\d{2}$/.test(period)) {
+    throw new functions.https.HttpsError("invalid-argument", "period must be YYYY-MM.");
+  }
+  const [year, month] = period.split("-").map(Number);
+  const from = Date.UTC(year, month - 1, 1);
+  const to = Date.UTC(year, month, 1);
+
+  // `recordedAt` is written as a server timestamp, so it is a Firestore Timestamp rather than the
+  // millisecond integer the builder's `now` argument carries. The lower bound is converted to match, or
+  // the query silently matches nothing -- the failure mode `check_retention_targets` exists for.
+  //
+  // A SINGLE `>=` bound plus `orderBy`, NOT two-sided `>=`/`<`. A two-sided range on one field asks
+  // Firestore to plan a query that the composite-index checker reads as `recordedAt+recordedAt`, and
+  // there is no composite index that satisfies it (a single-field one is automatic and cannot be
+  // declared). It is also unnecessary: the read is bounded by `limit`, and the upper edge is applied
+  // below in memory, so a month's window costs one index scan and no deploy step. Matches the shape
+  // `getSafetyMetrics` and the retention sweep already use.
+  const snap = await db
+    .collection("platform_fees")
+    .where("recordedAt", ">=", admin.firestore.Timestamp.fromMillis(from))
+    .orderBy("recordedAt", "asc")
+    .limit(5_000)
+    .get();
+
+  const entries = snap.docs
+    .filter((d) => {
+      // The upper edge, in memory. A `recordedAt` written as a server timestamp read back from a Fake
+      // or a missing field must not silently pass, so a non-Timestamp is excluded rather than trusted.
+      const at = d.get("recordedAt");
+      const millis = typeof at?.toMillis === "function" ? at.toMillis() : Number.NaN;
+      return Number.isFinite(millis) && millis >= from && millis < to;
+    })
+    .map((d) => d.data() as unknown as FeeLedgerEntryRecord);
+  const byStream = platformRevenueByStream(entries);
+  // Counted separately from the money because a report that says "0 unsplit" without saying how many
+  // records that represents cannot be checked against the collection size.
+  const legacyEntries = entries.filter((e) => e.commissionUgx === undefined || e.maintenanceUgx === undefined).length;
+
+  return {
+    period,
+    currency: "UGX",
+    commissionUgx: byStream.commissionUgx,
+    maintenanceUgx: byStream.maintenanceUgx,
+    totalPlatformRevenueUgx: byStream.commissionUgx + byStream.maintenanceUgx,
+    // Reported, NOT included in `totalPlatformRevenueUgx`: it predates the split and belongs to the
+    // retired surcharge model.
+    unsplitLegacyUgx: byStream.unsplitUgx,
+    legacyEntryCount: legacyEntries,
+    entryCount: entries.length,
+    // Measured on the RAW page, because the cap applies to the query and the window filter runs after
+    // it. A full page means the scan stopped at the cap and the month's tail is missing.
+    //
+    // Checked, not assumed: under the current query shape (lower bound on `recordedAt`, ascending
+    // order) rows past the month's end sort LAST, so a full page is already all in-window and the two
+    // ways of writing this agree -- I confirmed that by sabotaging `entries.length` and watching the
+    // test still pass. It is written against the page anyway so that a future change to the ordering
+    // (descending, or dropping `orderBy`) cannot silently turn "capped" into "complete".
+    truncated: snap.docs.length === 5_000,
   };
 });
 

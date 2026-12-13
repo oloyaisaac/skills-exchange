@@ -51,9 +51,9 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (2367 = 2056 pure-core + 311 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (2373 = 2056 pure-core + 317 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (2035 pure-core tests only), and `npm run test:callables` (311, pinned) as its own gate.
+   (2035 pure-core tests only), and `npm run test:callables` (317, pinned) as its own gate.
 2. `functions-handlers`: the 224 handler tests on the Firestore emulator; the step asserts
    `# pass 224` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: 205 emulator tests (192 executed, 13 gated) asserted `# tests 205`, `# pass 192` and
@@ -184,9 +184,9 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 44.45 % lines, which is why the whole-codebase figure is 75.71 % against a
-   97.22 % pure-core gate. The 224 handler tests and 311 callable tests exercise the safety and money
-   callables; of the 119 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
+   ({PERCENT} %) and sits at 44.78 % lines, which is why the whole-codebase figure is 75.77 % against a
+   97.22 % pure-core gate. The 224 handler tests and 317 callable tests exercise the safety and money
+   callables; of the 120 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. (Figures measured 2026-11-24 by running both suites with --experimental-test-coverage. The
    previous text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one of them had gone stale;
    `report_coverage_transparency --check-docs` now reads this paragraph and refuses it when a figure
