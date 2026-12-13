@@ -94,13 +94,53 @@ function isDeleteSentinel(value) {
  * field identical, so "the fields match what I read" is still true even though the document has been
  * written since. Production `writeIfUnchanged`/`restoreIfUnchanged` therefore compare this token.
  */
-function makeDocSnap(id, value, version = 0) {
+/**
+ * Apply a write the way real Firestore does: a key containing a dot is a FIELD PATH, not a field name.
+ *
+ * This stand-in stored `"optional.marketing"` as a literal key, so `doc.get("optional.marketing")`
+ * returned `undefined` for a document the SDK would have nested, and the merge semantics REM-098 relies
+ * on were untestable -- `set({"optional.marketing": x}, {merge:true})` has to leave `optional.promotional`
+ * alone, and that property cannot be observed on a fake that has no nesting.
+ *
+ * Same class of defect as the missing `transaction.getAll` and the always-present `updateTime`: a fake
+ * that is less capable than the thing it stands in for does not make tests stricter, it makes working
+ * code look broken -- or, worse, lets a data-loss bug pass.
+ */
+function setFieldPath(target, dottedKey, value) {
+  const parts = dottedKey.split(".");
+  let node = target;
+  for (const part of parts.slice(0, -1)) {
+    const next = node[part];
+    // A missing intermediate is created. A non-object intermediate is REPLACED, which matches the SDK:
+    // writing `a.b` over `a: 3` produces `a: {b: ...}`.
+    node = node[part] = next !== null && typeof next === "object" && !Array.isArray(next) ? { ...next } : {};
+  }
+  node[parts[parts.length - 1]] = value;
+}
+
+function getFieldPath(data, dottedPath) {
+  let node = data;
+  for (const part of dottedPath.split(".")) {
+    if (node === null || typeof node !== "object") return undefined;
+    node = node[part];
+  }
+  return node;
+}
+
+function makeDocSnap(id, value, version = 0, path = id, ref) {
   const exists = value !== undefined && value !== null;
   const data = exists ? value : undefined;
   return {
     id,
     exists,
-    ref: { id },
+    // `path` is not decoration. Real Firestore's `DocumentReference.path` is always present, and
+    // production code legitimately branches on it -- the retention sweep resolves a swept document's
+    // job from its path when the document carries no `jobId` field (`jobs/{jobId}/messages/{id}`,
+    // swept as a collection group). This stand-in returned `{ id }` alone, so every path-reading code
+    // path threw `Cannot read properties of undefined (reading 'split')` and the whole retention sweep
+    // reported an error instead of running. A fake that omits a field production code reads does not
+    // make the test stricter; it makes a working feature untestable and hides it behind a catch.
+    ref: ref ?? { id, path },
     // Real Firestore reports `updateTime === undefined` for a document that does not exist (its own
     // `DocumentSnapshot#updateTime` example guards with `if (documentSnapshot.exists)`), and that
     // `undefined` is exactly what tells the production code to `create()` rather than `update()`.
@@ -118,7 +158,12 @@ function makeDocSnap(id, value, version = 0) {
         }
       : undefined,
     data: () => (exists ? { ...data } : undefined),
-    get: (field) => (exists ? data[field] : undefined),
+    get: (field) =>
+      exists
+        ? typeof field === "string" && field.includes(".")
+          ? getFieldPath(data, field)
+          : data[field]
+        : undefined,
   };
 }
 
@@ -142,35 +187,49 @@ class Query {
   }
 
   where(field, op, value) {
-    return new Query(
-      this.store,
-      this.collectionPath,
-      [...this.filters, { field, op, value }],
-      this.limitCount,
-      this.order
-    );
+    return this._derive([...this.filters, { field, op, value }], this.limitCount, this.order);
   }
 
   limit(n) {
-    return new Query(this.store, this.collectionPath, this.filters, n, this.order);
+    return this._derive(this.filters, n, this.order);
   }
 
   orderBy(field, direction = "asc") {
     if (direction !== "asc" && direction !== "desc") {
       throw new Error(`FakeFirestore: unsupported orderBy direction ${direction}`);
     }
-    return new Query(this.store, this.collectionPath, this.filters, this.limitCount, [
-      ...this.order,
-      { field, direction },
-    ]);
+    return this._derive(this.filters, this.limitCount, [...this.order, { field, direction }]);
+  }
+
+  /**
+   * A new query of the SAME kind with different constraints.
+   *
+   * Subclasses override this. Without it, `CollectionGroup.where(...)` would return a plain `Query`
+   * over `collectionPath`, and the group-ness would be silently lost at the first chained call -- the
+   * query would then read one literal collection instead of every collection with that name. That is
+   * a fake returning a plausible wrong answer, which is worse than throwing.
+   */
+  _derive(filters, limitCount, order) {
+    return new Query(this.store, this.collectionPath, filters, limitCount, order);
+  }
+
+  /**
+   * Every (collectionPath, id, data) this query can see.
+   *
+   * A single-collection query sees exactly one collection. A collection-group query sees every
+   * collection with the requested name at ANY depth. Split out so neither has to know about the
+   * other, and so `get()` can build a correct `DocumentReference` for whichever it got.
+   */
+  _sources() {
+    const rows = this.store.collections.get(this.collectionPath) ?? new Map();
+    return [...rows].map(([id, value]) => ({ collectionPath: this.collectionPath, id, value }));
   }
 
   _matchingEntries() {
-    const rows = this.store.collections.get(this.collectionPath) ?? new Map();
     const matched = [];
-    for (const [id, value] of rows) {
+    for (const { collectionPath, id, value } of this._sources()) {
       const data = { ...value, __id: id };
-      if (this.filters.every((f) => matchesFilter(data, f))) matched.push({ id, data });
+      if (this.filters.every((f) => matchesFilter(data, f))) matched.push({ collectionPath, id, data });
     }
 
     // Ordering is applied BEFORE the limit, as Firestore does. Getting this backwards would make the
@@ -185,8 +244,7 @@ class Query {
       });
     }
 
-    const ids = matched.map((entry) => entry.id);
-    return this.limitCount === null ? ids : ids.slice(0, this.limitCount);
+    return this.limitCount === null ? matched : matched.slice(0, this.limitCount);
   }
 
   async get() {
@@ -196,16 +254,71 @@ class Query {
       limit: this.limitCount,
       order: this.order,
     });
-    const ids = this._matchingEntries();
-    const docs = ids.map((id) => {
+    const entries = this._matchingEntries();
+    const docs = entries.map(({ collectionPath, id }) => {
       this.store.queriedDocIds.add(id);
+      // A real `DocumentReference`, not a `{ id }` object. Production code legitimately calls
+      // `snap.ref.delete()`, `.set()` and `.update()` eleven times across `index.ts` -- and every one of
+      // those was unreachable from this suite, because the stand-in's ref had none of them. The
+      // retention sweep was the first caller to notice: it reported `ref.delete is not a function` and
+      // the whole feature looked broken while the bug was in the fake.
       return makeDocSnap(
         id,
-        { ...this.store.collections.get(this.collectionPath).get(id) },
-        this.store.versionOf({ collectionPath: this.collectionPath, id })
+        { ...this.store.collections.get(collectionPath).get(id) },
+        this.store.versionOf({ collectionPath, id }),
+        `${collectionPath}/${id}`,
+        new DocRef(this.store, collectionPath, id)
       );
     });
     return makeQuerySnap(docs);
+  }
+}
+
+/**
+ * `db.collectionGroup(name)` -- every collection with that name at any depth.
+ *
+ * This exists because the retention sweep has a `collectionGroup: true` category (`messages`, the
+ * chat threads under every job) and the fake had no `collectionGroup` at all. Driving the sweep
+ * against the fake therefore reported, inside its own report:
+ *
+ *     "error": "db.collectionGroup is not a function"
+ *
+ * and the category did nothing. Chat is the category whose `blankFields` are the MESSAGE BODIES, so
+ * the one sweep that removes the words of a year-old conversation from the data store was the one
+ * with no test behind it -- and the failure was invisible, because a sweep that reports an error for
+ * one category is still a sweep that mostly works.
+ *
+ * Matching rule: a real collection group sees every collection whose last path segment equals the
+ * group id. `jobs/{jobId}/messages` matches `messages`; `jobs/{jobId}/messages/{id}/reactions` does
+ * not. Document ids are only unique WITHIN a collection, so two jobs can hold `msg_1` -- which is
+ * exactly why `retention.groupCandidatesById` and the `AUDIT-R28` comment in `index.ts` exist.
+ */
+class CollectionGroup extends Query {
+  constructor(store, groupId) {
+    super(store, groupId, [], null, []);
+    this.groupId = groupId;
+  }
+
+  _derive(filters, limitCount, order) {
+    const next = new CollectionGroup(this.store, this.groupId);
+    next.filters = filters;
+    next.limitCount = limitCount;
+    next.order = order;
+    return next;
+  }
+
+  _sources() {
+    const matches = [];
+    for (const [collectionPath, rows] of this.store.collections) {
+      const segments = collectionPath.split("/");
+      // Even length + last segment equal to the group id: `messages` (1 segment, no) vs
+      // `jobs/j1/messages` (3 segments, yes). A real collection group never matches a root
+      // collection of the same name unless it is literally that path -- requiring depth is the part
+      // that matters, so the check is "last segment", not "contains".
+      if (segments[segments.length - 1] !== this.groupId) continue;
+      for (const [id, value] of rows) matches.push({ collectionPath, id, value });
+    }
+    return matches;
   }
 }
 
@@ -235,6 +348,13 @@ class DocRef {
     this.store = store;
     this.collectionPath = collectionPath;
     this.id = id;
+    // Real `DocumentReference#path` is the full slash-separated path and is always present. Production
+    // code branches on it: the retention sweep resolves a swept document's job from its path when the
+    // document carries no `jobId` field (`jobs/{jobId}/messages/{id}`, swept as a collection group).
+    // Without this, every such path threw `Cannot read properties of undefined (reading 'split')` and
+    // the sweep reported an error instead of running -- a working feature hidden behind a catch,
+    // because the stand-in was less capable than the thing it stands in for.
+    this.path = `${collectionPath}/${id}`;
   }
 
   collection(path) {
@@ -249,7 +369,9 @@ class DocRef {
     return makeDocSnap(
       this.id,
       value === undefined ? undefined : { ...value },
-      this.store.versionOf(this)
+      this.store.versionOf(this),
+      `${this.collectionPath}/${this.id}`,
+      this
     );
   }
 
@@ -266,8 +388,31 @@ class DocRef {
     return this.store.versionOf(this) === precondition.lastUpdateTime.toMillis();
   }
 
-  async set(value) {
-    this.store.ensure(this.collectionPath).set(this.id, { ...value });
+  async set(value, options) {
+    // `{ merge: true }` is not a hint -- it is the difference between "replace this document" and
+    // "patch these fields". Real Firestore merges; this stand-in REPLACED, so every merge-write in the
+    // product destroyed the fields it did not name.
+    //
+    // It was invisible until the retention sweep was finally exercised end to end: `anonymisePatch`
+    // returns ONLY the fields to blank (`latitude`, `longitude`, `notes`, `redactedBy`, `redactedAt`) and
+    // writes them with `{ merge: true }`. Under the old fake that left an SOS incident with five fields
+    // and no `status`, no `jobId`, no `raisedAt` -- a record that looks anonymised and is actually
+    // destroyed. A fake that is less capable than the real thing does not make tests stricter; it makes
+    // a data-loss bug look like a passing anonymisation.
+    // Field paths are applied ONTO the document, which is what the SDK does and the reason REM-098
+    // works at all: `set({"optional.marketing": x}, {merge:true})` must patch that one nested decision
+    // and leave `optional.promotional` alone.
+    //
+    // Expanding the paths into an object and then shallow-merging that object is NOT equivalent, and
+    // the difference is a data-loss bug: `{...existing, ...expanded}` replaces `existing.optional`
+    // wholesale with `{marketing}`. A test written against that fake passes on a correct
+    // implementation and fails on it again the moment a second purpose exists -- which is exactly how
+    // this was found.
+    const existing = this.store.collections.get(this.collectionPath);
+    const merged =
+      options?.merge === true && existing?.has(this.id) ? { ...existing.get(this.id) } : {};
+    for (const [field, fieldValue] of Object.entries(value)) setFieldPath(merged, field, fieldValue);
+    this.store.ensure(this.collectionPath).set(this.id, merged);
     const version = this.store.bumpVersion(this.collectionPath, this.id);
     this.store.writes.push({ collection: this.collectionPath, id: this.id, value });
     return this.store.makeWriteResult(version);
@@ -354,6 +499,10 @@ export class FakeFirestore {
     return new CollectionRef(this, path);
   }
 
+  collectionGroup(groupId) {
+    return new CollectionGroup(this, groupId);
+  }
+
   doc(path) {
     const parts = path.split("/");
     const id = parts.pop();
@@ -430,8 +579,34 @@ export class FakeFirestore {
             versionsSeen.set(`${ref.collectionPath}/${ref.id}`, store.versionOf(ref));
             return snap;
           },
-            set: (ref, value) => {
-              staged.push({ kind: "set", ref, value });
+            /**
+             * `Transaction.getAll(...refs)` -- the batched read `recordReconciliationEvidenceFingerprint`
+             * uses to check a case and an evidence document in the same atomic step.
+             *
+             * The fake had only `get`. Production code calls `getAll` inside a transaction, so the
+             * callable threw `tx.getAll is not a function` and the feature was unreachable from this
+             * suite -- while the same stand-in reported the read as successful anywhere else. A fake
+             * that lacks a method the real SDK has does not make tests stricter; it makes an untested
+             * callable look broken, which is the same class of defect as one that makes broken code
+             * look tested. Versions are recorded for every ref, so the conflict check covers them.
+             */
+            getAll: async (...refs) => {
+              const out = [];
+              for (const ref of refs) {
+                const snap = await ref.get();
+                versionsSeen.set(`${ref.collectionPath}/${ref.id}`, store.versionOf(ref));
+                out.push(snap);
+              }
+              return out;
+            },
+            set: (ref, value, options) => {
+              // `Transaction.set` takes the same `{ merge }` options as `DocumentReference.set`, and this
+              // stand-in used to DROP them. The consequence was a false pass in the other direction from
+              // usual: production code that wrote `set(..., { merge: true })` to patch a few fields was
+              // simulated as replacing the whole document, so a test saw the document's other fields vanish.
+              // A harness that silently changes the meaning of a write cannot be trusted for the code that
+              // depends on it -- this is the same class as a guard that certifies what it cannot see.
+              staged.push({ kind: "set", ref, value, options });
             },
             // `Transaction.create()` -- fails with ALREADY_EXISTS when the document is there, which is
             // what makes "create the record, or discover someone already created it" atomic.
@@ -496,7 +671,7 @@ export class FakeFirestore {
                   throw error;
                 }
                 await op.ref.create(op.value);
-              } else if (op.kind === "set") await op.ref.set(op.value);
+              } else if (op.kind === "set") await op.ref.set(op.value, op.options);
               else if (op.kind === "update") await op.ref.update(op.value);
               else await op.ref.delete();
             }
@@ -578,6 +753,7 @@ export async function loadBackendWithFakeFirestore(fake) {
 
   const fakeDb = {
     collection: (path) => activeFake.collection(path),
+    collectionGroup: (groupId) => activeFake.collectionGroup(groupId),
     doc: (path) => activeFake.doc(path),
     batch: () => activeFake.batch(),
     getAll: (...refs) => activeFake.getAll(...refs),

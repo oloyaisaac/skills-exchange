@@ -8,7 +8,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { runDispatchTick, resolveCentre, markAttemptFilled, stateFromAttempts } from "../lib/matching/dispatchRunner.js";
+import {
+  runDispatchTick,
+  resolveCentre,
+  markAttemptFilled,
+  stateFromAttempts,
+  DISPATCHABLE_STATUSES,
+  DISPATCHABLE_STATUS_LIST,
+} from "../lib/matching/dispatchRunner.js";
 import { DEFAULT_DISPATCH_CONFIG } from "../lib/matching/dispatch.js";
 import { resolveBatchPolicy } from "../lib/messaging/batching.js";
 import { serializeAttempt, deserializeDispatchState } from "../lib/matching/persistence.js";
@@ -551,4 +558,148 @@ test("the ladder gate reads the injected policy, not a hardcoded default", async
     config: { ...oneRung, batchPolicy: resolveBatchPolicy({}) },
   });
   assert.equal(widened.action, "DISPATCHED");
+});
+
+// ---------------------------------------------------------------------------------------------
+// REM-103: the query that finds jobs and the runner's allowlist must agree.
+//
+// The runner accepted `{"POSTED", "QUOTING"}`; the Firestore query that selects candidate jobs asked
+// for `POSTED` alone. They were written independently, the set was private, and the consequence was
+// that a job which received a quote stopped being matched to workers -- at the moment more quotes are
+// wanted. It did not fail; it went quiet.
+// ---------------------------------------------------------------------------------------------
+
+test("REM-103: the dispatch status list is derived from the runner's allowlist, not repeated", () => {
+  const asArray = [...DISPATCHABLE_STATUS_LIST];
+  // REM-109 widened the set to name BOTH vocabularies that reach `jobs/{id}.status`, so the assertion
+  // is no longer "exactly two values" but "exactly these states, in both spellings, and nothing else".
+  // Pinning the count instead would have made the fix look like a regression.
+  assert.deepEqual(asArray.slice().sort(), ["POSTED", "QUOTED", "QUOTING", "REQUESTED"]);
+  // "Derived" has to mean something: every status the QUERY asks for must be one the RUNNER accepts,
+  // or the query returns jobs that can never dispatch.
+  for (const status of asArray) {
+    assert.ok(DISPATCHABLE_STATUSES.has(status), `${status} is queried but not dispatchable`);
+  }
+});
+
+test("REM-103: a QUOTING job is dispatchable, which is the status the query used to miss", async () => {
+  // The regression itself. A job moves DRAFT -> POSTED -> QUOTING as quotes arrive; under the old
+  // query it stopped being fetched the moment a worker quoted, so the marketplace went quiet exactly
+  // when competition between workers was the point.
+  const { ports, outcomes } = makePorts({
+    jobDoc: job({ status: "QUOTING" }),
+    candidates: [worker("w1")],
+  });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.notEqual(result.outcome, "NOT_DISPATCHABLE", `a QUOTING job was refused: ${result.reason}`);
+  assert.deepEqual(outcomes.filter((o) => o.outcome === "NOT_DISPATCHABLE"), []);
+});
+
+test("REM-103: the runner still refuses a status outside the allowlist", async () => {
+  // The allowlist is the safety property, and deriving the query from it must not widen it. Dispatch
+  // is the thing that contacts strangers about a job.
+  const { ports } = makePorts({
+    jobDoc: job({ status: "ASSIGNED", assignedProviderId: "w1" }),
+    candidates: [worker("w1")],
+  });
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  // The runner reports a non-dispatchable status as SKIPPED with the reason, not as an outcome --
+  // there is no dispatch outcome for a job that should never have been fetched.
+  assert.equal(result.action, "SKIPPED");
+  assert.match(result.reason, /not dispatchable/);
+});
+
+// ------------------------------------------------------------------------------------------------
+// GAP-007: dispatch must not contact someone the poster blocked, and must not guess when it cannot tell.
+// ------------------------------------------------------------------------------------------------
+
+test("GAP-007: a blocked worker is not contacted, and the other workers still are", async () => {
+  // The block is a safety control the poster exercises without an operator. If dispatch ignores it the
+  // control does nothing at the layer that actually reaches the person: the SMS fallback.
+  const candidates = [worker("w_blocked"), worker("w_ok")];
+  const { ports, notifications } = makePorts({ candidates, jobDoc: job({ posterUid: "poster_1" }) });
+  ports.loadBlockedUids = async () => ["w_blocked"];
+
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.action, "DISPATCHED");
+  assert.deepEqual(notifications[0].candidateUids, ["w_ok"], "the blocked worker was contacted");
+});
+
+test("GAP-007: with every candidate blocked, dispatch contacts nobody rather than falling back", async () => {
+  const candidates = [worker("w_a"), worker("w_b")];
+  const { ports, notifications } = makePorts({ candidates, jobDoc: job({ posterUid: "poster_1" }) });
+  ports.loadBlockedUids = async () => ["w_a", "w_b"];
+
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  // STOPPED, not DISPATCHED: the ladder is exhausted and every rung found nobody contactable. The
+  // runner must NOT relax the filter to make a batch out of whoever is left -- "blocked" is not a
+  // preference that a second sweep may override.
+  assert.equal(result.action, "STOPPED", `expected the ladder to stop, got ${result.action}: ${result.reason}`);
+  assert.deepEqual(notifications, [], "a blocked worker was contacted");
+});
+
+test("GAP-007: a job with no poster uid still dispatches, and asks for no block list", async () => {
+  // Jobs created before `postedByUid` existed have no trustworthy owner. Refusing to dispatch them would
+  // be a worse failure than dispatching without the check, so the port is simply not consulted.
+  let asked = 0;
+  const { ports } = makePorts({ candidates: [worker("w_ok")] });
+  ports.loadBlockedUids = async () => {
+    asked += 1;
+    return [];
+  };
+
+  const result = await runDispatchTick("job_1", ports, { now: NOW });
+  assert.equal(result.action, "DISPATCHED");
+  assert.equal(asked, 0, "the block list was queried for a job with no owner");
+});
+
+test("GAP-007: if the block list cannot be read, the tick FAILS rather than contacting anyone", async () => {
+  // "We could not tell who is blocked" and "nobody is blocked" must never look the same. Contacting a
+  // person who asked not to be contacted is the one outcome this feature exists to prevent, so the
+  // failure has to be loud and the batch has to be abandoned.
+  const { ports, notifications } = makePorts({ candidates: [worker("w_a")], jobDoc: job({ posterUid: "poster_1" }) });
+  ports.loadBlockedUids = async () => {
+    throw new Error("blocked_users query failed");
+  };
+
+  await assert.rejects(() => runDispatchTick("job_1", ports, { now: NOW }), /blocked_users query failed/);
+  assert.deepEqual(notifications, [], "someone was contacted despite an unreadable block list");
+});
+
+// ------------------------------------------------------------------------------------------------
+// REM-109: the dispatcher must accept the status the APP writes, not only the one this module names.
+// ------------------------------------------------------------------------------------------------
+
+test("REM-109: a job whose Firestore status is REQUESTED is dispatched", async () => {
+  // THE production bug. `JobStatusVocabulary.firestoreValue` maps the local POSTED to "REQUESTED", and
+  // that is what `syncJobToFirestore` writes. The allowlist held only "POSTED"/"QUOTING", so every real
+  // job was skipped: dispatch never contacted a worker, and it reported an empty service area rather
+  // than an error. Every existing fixture used the local spelling, which is why nothing caught it.
+  for (const appStatus of ["REQUESTED", "QUOTED"]) {
+    const { ports, notifications } = makePorts({
+      candidates: [worker("w_ok")],
+      jobDoc: job({ status: appStatus }),
+    });
+    const result = await runDispatchTick("job_1", ports, { now: NOW });
+    assert.equal(
+      result.action,
+      "DISPATCHED",
+      `a job at the app's own status "${appStatus}" was not dispatched: ${result.action} ${result.reason}`
+    );
+    assert.equal(notifications.length, 1);
+  }
+});
+
+test("REM-109: a job already has a worker is still NOT dispatched, in either vocabulary", async () => {
+  // The fix must widen the allowlist without swallowing the states it must keep out. Both the local
+  // and the Firestore spelling of "hired" are refused.
+  for (const hiredStatus of ["WORKER_SELECTED", "ACCEPTED", "ACCEPTED_FUNDED", "IN_PROGRESS", "COMPLETED"]) {
+    const { ports, notifications } = makePorts({
+      candidates: [worker("w_ok")],
+      jobDoc: job({ status: hiredStatus }),
+    });
+    const result = await runDispatchTick("job_1", ports, { now: NOW });
+    assert.equal(result.action, "SKIPPED", `${hiredStatus} was dispatched`);
+    assert.deepEqual(notifications, []);
+  }
 });

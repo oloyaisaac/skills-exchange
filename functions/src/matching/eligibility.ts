@@ -106,6 +106,10 @@ export type ExclusionReason =
   | "STALE_LOCATION"
   | "OUTSIDE_RADIUS"
   | "ALREADY_CONTACTED"
+  // GAP-007: the poster blocked this person, or this person blocked the poster. Either way dispatch
+  // must not contact them -- a block that does not stop the platform from sending you their work is a
+  // block that did not work.
+  | "BLOCKED"
   | "UNKNOWN";
 
 export interface Excluded {
@@ -152,7 +156,7 @@ export function hasSkill(candidate: Candidate, job: JobRequirement): boolean {
 export function exclusionReason(
   candidate: Candidate,
   job: JobRequirement,
-  context: { now: number; radiusKm: number; contactedUids?: readonly string[] }
+  context: { now: number; radiusKm: number; contactedUids?: readonly string[]; blockedUids?: readonly string[] }
 ): ExclusionReason | null {
   if (!candidate.isActivated) return "NOT_ACTIVATED";
   if (normalise(candidate.kycStatus ?? "") !== "approved") return "KYC_NOT_APPROVED";
@@ -177,6 +181,9 @@ export function exclusionReason(
   // evidence.
   if (age < 0 || age > DISPATCH_DEFAULTS.locationStaleMs) return "STALE_LOCATION";
   if (context.contactedUids?.includes(candidate.uid)) return "ALREADY_CONTACTED";
+  // Checked BEFORE distance and after the contract checks: an ineligible or suspended worker is already
+  // out for a reason that matters more, and the block should not mask it.
+  if (context.blockedUids?.includes(candidate.uid)) return "BLOCKED";
   const distance = haversineKm(job.centre, { lat: candidate.latitude, lng: candidate.longitude });
   if (distance > context.radiusKm) return "OUTSIDE_RADIUS";
   return null;
@@ -194,7 +201,7 @@ export function isEligible(
 export function filterEligible(
   candidates: readonly Candidate[],
   job: JobRequirement,
-  context: { now: number; radiusKm: number; contactedUids?: readonly string[] }
+  context: { now: number; radiusKm: number; contactedUids?: readonly string[]; blockedUids?: readonly string[] }
 ): { eligible: Candidate[]; excluded: Excluded[] } {
   const eligible: Candidate[] = [];
   const excluded: Excluded[] = [];

@@ -25,6 +25,7 @@ import com.example.R
 import com.example.util.OpportunityLinkMessage
 import com.example.util.OpportunityState
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import com.example.data.db.JobPostEntity
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
@@ -87,13 +88,13 @@ fun FreelancerDashboardView(
                         modifier = Modifier.size(48.dp)
                     )
                     Text(
-                        text = "Worker Dashboard Access Denied",
+                        text = stringResource(R.string.freelancerda_worker_dashboard_access_denied),
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
                         color = Slate900
                     )
                     Text(
-                        text = "Worker registration, approved identity verification, and administrator activation are required to access this dashboard.",
+                        text = stringResource(R.string.freelancerda_worker_registration_approved_identity_verificati),
                         fontSize = 14.sp,
                         color = Slate600,
                         textAlign = TextAlign.Center
@@ -210,14 +211,14 @@ fun FreelancerDashboardView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "💼 Open Resident Requests Near You",
+                    text = stringResource(R.string.freelancerda_open_resident_requests_near_you),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
 
                 Text(
-                    text = "${jobs.size} available",
+                    text = stringResource(R.string.freelancerda_jobs_size_available),
                     fontSize = 11.sp,
                     color = Slate500,
                     fontWeight = FontWeight.Medium
@@ -243,12 +244,12 @@ fun FreelancerDashboardView(
                         modifier = Modifier.size(48.dp)
                     )
                     Text(
-                        text = "No open requests match your filter",
+                        text = stringResource(R.string.freelancerda_no_open_requests_match_your_filter),
                         fontWeight = FontWeight.Bold,
                         color = Slate700
                     )
                     Text(
-                        text = "New requests will appear as residents post in your district.",
+                        text = stringResource(R.string.freelancerda_new_requests_will_appear_as_residents),
                         fontSize = 12.sp,
                         color = Slate500
                     )
@@ -465,7 +466,7 @@ private fun WorkerJobFeedCard(
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = "${job.district} • Resident Request",
+                        text = stringResource(R.string.freelancerda_job_district_resident_request),
                         fontSize = 10.5.sp,
                         color = Slate500,
                         fontWeight = FontWeight.Medium

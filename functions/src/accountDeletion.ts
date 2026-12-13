@@ -150,11 +150,45 @@ export const MESSAGE_AUTHOR_FIELD = "senderId";
 /** A message may be attributed by uid or (legacy) by name; only a uid is provable, so only a uid is deleted. */
 export function messagesToPurge(
   docs: Array<{ id: string; data: Record<string, unknown> }>,
-  uid: string
+  uid: string,
+  /**
+   * REM-128: message ids that are the evidence of an open moderation report.
+   *
+   * Erasure and moderation pull in opposite directions here, and the right answer is not "the
+   * account wins" or "the moderator wins" but that neither is silent. A message under an OPEN report
+   * is evidence: deleting it mid-investigation destroys the thing a decision is about, and it is
+   * exactly what someone would do on noticing they had been reported.
+   *
+   * So the held messages survive the purge, and the deletion report says so -- `retainedRecords`
+   * names them and `messagesHeldForModeration` counts them, so the person is told what was kept and
+   * why rather than discovering it. Held means held: this is the same shape as the payment and KYC
+   * holds above, which are kept for a stated reason rather than for convenience.
+   */
+  heldForModeration: readonly string[] = []
 ): string[] {
   if (!uid) return [];
+  const held = new Set(heldForModeration);
   return docs
-    .filter((doc) => doc.data[MESSAGE_AUTHOR_FIELD] === uid)
+    .filter((doc) => doc.data[MESSAGE_AUTHOR_FIELD] === uid && !held.has(doc.id))
+    .map((doc) => doc.id);
+}
+
+/**
+ * REM-128: the messages an erasure deliberately KEPT, so the notice can name them.
+ *
+ * A silent exception is indistinguishable from a bug. Every message this returns is one the user
+ * authored, asked to delete, and did not get deleted -- so it has to appear in what the deletion
+ * tells them.
+ */
+export function messagesHeldForModeration(
+  docs: Array<{ id: string; data: Record<string, unknown> }>,
+  uid: string,
+  heldForModeration: readonly string[]
+): string[] {
+  if (!uid) return [];
+  const held = new Set(heldForModeration);
+  return docs
+    .filter((doc) => doc.data[MESSAGE_AUTHOR_FIELD] === uid && held.has(doc.id))
     .map((doc) => doc.id);
 }
 

@@ -2,6 +2,8 @@ package com.example.util
 
 import com.example.data.db.JobStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -67,5 +69,45 @@ class JobStatusVocabularyTest {
         assertEquals("COMPLETED", JobStatusVocabulary.firestoreValue("Review"))
         assertEquals("RELEASED", JobStatusVocabulary.firestoreValue("PAYMENT_RELEASED"))
         assertEquals("DISPUTED", JobStatusVocabulary.firestoreValue("Disputed"))
+        assertEquals("QUOTED", JobStatusVocabulary.firestoreValue("QUOTING"))
+        assertEquals("CANCELLED", JobStatusVocabulary.firestoreValue("Cancelled"))
+    }
+
+    @Test
+    fun `an expired job is not reported to Firestore as cancelled`() {
+        // REM-110: EXPIRED used to map to "CANCELLED", which is lossy in both directions -- the server
+        // could not tell, for any job, whether the resident withdrew it or whether it simply ran out of
+        // time. Those have opposite implications for the resident's reliability record and for whether
+        // the job may be reposted, and `firestore.rules` already treats them as distinct terminal states.
+        //
+        // This assertion is the one that was missing: the table above covered six mappings and EXPIRED
+        // was not among them, so the collapse was never asserted either way.
+        assertEquals("EXPIRED", JobStatusVocabulary.firestoreValue("Expired"))
+        assertNotEquals(
+            JobStatusVocabulary.firestoreValue("Expired"),
+            JobStatusVocabulary.firestoreValue("Cancelled"),
+            "an expiry and a cancellation must be distinguishable server-side"
+        )
+    }
+
+    @Test
+    fun `every pre-hire status maps to a value the dispatcher accepts`() {
+        // REM-109: the dispatcher's allowlist named only the LOCAL spelling (POSTED/QUOTING) while the
+        // app writes REQUESTED/QUOTED, so dispatch never fired for a real job. This is the client-side
+        // half of that guarantee; scripts/check_job_status_vocabulary_agreement.mjs is the CI half, so
+        // the two cannot drift apart without one of them failing.
+        //
+        // Kept as a list rather than a loop over all entries because the set of PRE-HIRE states is a
+        // policy statement, not a derivation: adding a state to the enum must not silently become
+        // dispatchable.
+        val preHire = listOf("Requested", "Quoted")
+        for (status in preHire) {
+            assertTrue(
+                "a pre-hire status '$status' mapped to an empty Firestore value",
+                JobStatusVocabulary.firestoreValue(status).isNotBlank()
+            )
+        }
+        assertEquals("REQUESTED", JobStatusVocabulary.firestoreValue("Requested"))
+        assertEquals("QUOTED", JobStatusVocabulary.firestoreValue("Quoted"))
     }
 }

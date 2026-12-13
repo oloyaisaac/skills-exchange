@@ -223,3 +223,35 @@ test("the device clock is not an input, only the server's now", () => {
   const keys = Object.keys(input()).sort();
   assert.deepEqual(keys, ["attemptNumber", "job", "now", "state", "workerUid"]);
 });
+
+// ------------------------------------------------------------------------------------------------
+// REM-109: acceptance must work against the status the APP writes, not only the local spelling.
+// ------------------------------------------------------------------------------------------------
+
+test("REM-109: a worker can accept a job whose Firestore status is REQUESTED or QUOTED", () => {
+  // THE production bug, second location. `ACCEPTABLE_STATUSES` named only the LOCAL spelling
+  // ("POSTED"/"QUOTING") while the app writes "REQUESTED"/"QUOTED", so a worker tapping "accept" on a
+  // real dispatch was refused JOB_NOT_DISPATCHABLE -- and the client swallowed the refusal, so the tap
+  // appeared to do nothing. Every fixture here used the local spelling, which is why it passed.
+  for (const appStatus of ["REQUESTED", "QUOTED"]) {
+    const decision = decideAcceptance(input({ job: { status: appStatus } }));
+    assert.equal(decision.kind, "ACCEPT", `a job at the app's own status "${appStatus}" could not be accepted`);
+  }
+});
+
+test("REM-109: a hired or closed job is still refused, in either vocabulary", () => {
+  // Widening the allowlist must not swallow the states that must stay out. Each of these is checked
+  // with a worker who was contacted, so the refusal is about the JOB's state and not about the worker.
+  for (const closedStatus of ["CANCELLED", "EXPIRED"]) {
+    const decision = decideAcceptance(input({ job: { status: closedStatus } }));
+    assert.equal(decision.kind, "REFUSED", `${closedStatus} was acceptable`);
+    assert.equal(decision.reason, "JOB_CANCELLED");
+  }
+  // A hired job with a DIFFERENT worker is already covered above; this pins that the local spelling of
+  // "hired" is refused too, so the fix cannot be read as "accept anything".
+  const hiredLocally = decideAcceptance(
+    input({ job: { status: "WORKER_SELECTED", assignedProviderUid: OTHER, assignedProviderId: OTHER } })
+  );
+  assert.equal(hiredLocally.kind, "REFUSED");
+  assert.equal(hiredLocally.reason, "JOB_ALREADY_ASSIGNED");
+});

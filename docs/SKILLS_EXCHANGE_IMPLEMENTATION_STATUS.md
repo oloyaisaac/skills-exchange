@@ -110,7 +110,7 @@ Status vocabulary used exactly as requested.
 |---|---|---|
 | Worker profile creation | **IMPLEMENTED** | provider catalogue rows; rules `allow create` |
 | Skill/category selection | **IMPLEMENTED** | 125-service taxonomy, `ServiceTaxonomyValidationTest` |
-| **Identity verification submission** | **BROKEN — no client writes it** | `uploadKycDocument` (`FirebaseService.kt:1458`) is **defined and never called** from any production file (`grep` returns only its own definition + a comment). The backend says so itself: *"the app does not mirror `worker_kyc` into Firestore yet (blocker recorded in AGENT_STATE.md)"* — `index.ts:2396`, and *"The app never creates `worker_kyc` in Firestore today"* — `index.ts:2874` |
+| **Identity verification submission** | **BROKEN — no client writes it** | `uploadKycDocument` is **defined and never called** from any production file |
 | Guarantor information | **IMPLEMENTED AND VERIFIED** (core) | `guarantorIntake`/`guarantorRisk` tests; consent receipt enforced (`index.ts:3205`) |
 | Documents/certificates | **PARTIALLY IMPLEMENTED** | `uploadQualificationEvidence` **is** called (`AccountComplianceDialog.kt:852`); KYC photos are not |
 | Admin verification/approval | **BROKEN in practice** | `reviewWorkerApplication` (`index.ts:2541`) calls `.update()` on `worker_kyc/{uid}`. Since nothing creates that document, `update()` throws in production. Field names also differ (`status` written vs `kycStatus` allowed by rules) — but **this specific mismatch is handled**: `isWorkerKycApproved()` reads both spellings and `check_kyc_vocabulary.mjs` pins it |
@@ -263,7 +263,7 @@ custody. Not answerable from code.
 | Liability limitation / disclaimers | **DOCUMENTATION ONLY** | copy only |
 | Acceptance before collection | **IMPLEMENTED** | `recordConsent`; `index.ts:3215` rejects a superseded version |
 | Consent timestamp + version | **IMPLEMENTED AND ENFORCED** | `CONSENT_VERSION` compared server-side; `check_consent_version.mjs` |
-| Optional marketing consent | **NOT IMPLEMENTED** (corrected 2026-11-24) | This row said IMPLEMENTED with the evidence "separate purpose; cannot block service", which described `consentLedger.ts` -- a pure core that is UNWIRED. It was not what the app does: `buildConsentRecord` accepts `{version, grants}` with exactly three REQUIRED keys (terms, privacy, dataProcessing) and no optional purpose at all, `recordConsent` is the only consent writer, and `grep -rn marketing functions/src app/src/main` finds the word only in two comments about SMS. `ROPA.md` had it right ("None is collected, so none is listed"). Nothing is wrong with the product here -- not collecting marketing consent is the safe default -- but a compliance table may not claim a capability the code does not have, so the row now says so. `scripts/check_consent_claims.mjs` fails the build if it drifts back. |
+| Optional marketing consent | **IMPLEMENTED (2026-11-24, REM-098)** | `OPTIONAL_CONSENT_KEYS` in `compliance.ts` is a set separate from `REQUIRED_CONSENT_KEYS`, and `buildConsentRecord` accepts an `optional` map validated against it. `recordConsent` records a grant **or a refusal** (`{granted, decidedAt}` — a refusal is a decision, not an absence, and the two are stored differently). An unknown purpose is **refused**, never silently dropped: a consent the client believes it recorded and the server did not is the worst failure mode in a consent system. `optionalGranted()` is the only way to consult a grant and returns false for refused, absent and never-asked alike, so nothing can be sent on the strength of "not asked". Each purpose is written on its own dotted path, because `{merge: true}` merges at the top level and would otherwise erase a second decision; that is proven by a probe, not asserted. Withdrawal is purpose-scoped: `withdrawOptionalConsent` stops marketing and **leaves the required consent and the account intact**, because making someone give up their standing to stop a category of message is the bundling §7 forbids — and a required purpose through that path is refused. Reachable: the privacy sheet has a "Stop marketing messages" control beside (not instead of) "Withdraw my consent". Evidence: 12 pure-core tests (`compliance.test.mjs`), 10 callable tests (`callables/optionalConsent.test.mjs`), and `scripts/check_consent_claims.mjs`, which fails if this row overstates the code either way. Not yet exercised end to end: no marketing message is sent by any code, so nothing reads `optionalGranted()` in production yet. |
 | Data access/export | **IMPLEMENTED** | `exportMyData` |
 | **Data correction** | **NOT IMPLEMENTED** | no callable to correct stored personal data |
 | Account deletion | **IMPLEMENTED** | `deleteMyAccount` + Storage purge |
@@ -325,8 +325,14 @@ the closing-brace-aware probe produces and the one I trust.)
 **Mutating and unaudited: 0.** `resolveReport` was the last, until 2026-11-24 (REM-080): it stored the
 operator on the report itself as `triagedBy`, which `decideTriage` refuses to build without, so the
 decision was attributed — but the only copy of that uid outside the report was a `console.info` line.
-It is now a checked `SELF_ATTRIBUTED` entry, and the only name left in `KNOWN_UNAUDITED` is
-`applyRetentionPolicy`, a scheduled anonymisation sweep with no operator to name.
+It is now a checked `SELF_ATTRIBUTED` entry.
+
+`applyRetentionPolicy` was the last name in `KNOWN_UNAUDITED`, on the argument that a scheduled
+anonymisation sweep has no operator to name. That argument was half right and the half it missed is the
+one that matters: no human ordered the erasure, but an auditor asking about one is asking WHICH record and
+under which policy row, and both existed (`sensitiveAccess.AUDIT_ACTIONS` had declared `RETENTION_DELETE`
+since it was written, called by nothing). It now writes one immutable line per destroyed document to
+`retention_deletions` (REM-085), and `KNOWN_UNAUDITED` is empty.
 
 Five became one on 2026-11-24:
 
@@ -343,7 +349,7 @@ Five became one on 2026-11-24:
   name their own author (`openedBy` / `recordedBy`). They are now in a checked category rather than an
   unchecked gap.
 
-The guard moved all of them out of `KNOWN_UNAUDITED`, which now holds two entries, and
+The guard moved all of them out of `KNOWN_UNAUDITED`, which is now **empty**, and
 `check_admin_audit_written.mjs` enforces each category.
 
 A sixth apparent hit — `getDisputesQueue` — was a **false positive in my own probe**: the match was
@@ -374,7 +380,7 @@ a pubsub stub returning `null`, was reported as admin-gated this way.
 **Current fact:** the guard sees **22** gated callables -- it recognised four gate spellings, not the two
 this subsection names, and `checkAdminCaller(context)` was still invisible. It checks **7 mutating** and
 **1 disclosing**, classifies **9 read-only**, **3 self-attributed** and **2 with a dedicated audit
-writer**, and leaves **1** in `KNOWN_UNAUDITED` (`applyRetentionPolicy`, which is a schedule).
+writer**, and leaves **0** in `KNOWN_UNAUDITED`.
 
 The detected total is now **pinned**, because a detection regression is silent: dropping one recognition
 line took the total from 22 to 19 while the guard still printed OK. Every earlier check tested what the

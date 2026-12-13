@@ -73,7 +73,7 @@ private fun SheetFooterButton(onDismiss: () -> Unit) {
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Slate900)
     ) {
-        Text("Close", fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.common_close), fontWeight = FontWeight.Bold)
     }
 }
 
@@ -236,8 +236,7 @@ fun TrustSafetySheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(Icons.Default.WarningAmber, contentDescription = null, tint = RedDanger)
-                            Text(
-                                "EMERGENCY FLAG ACTIVE",
+                            Text(stringResource(R.string.accountcente_emergency_flag_active),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = RedDanger
@@ -245,7 +244,7 @@ fun TrustSafetySheet(
                         }
                         sosJobs.forEach { job ->
                             Text(
-                                text = "• ${job.title} — open this contract's escrow sheet to manage or stand down.",
+                                text = stringResource(R.string.accountcente_job_title_open_this_contract_s),
                                 fontSize = 11.sp,
                                 color = Slate700,
                                 lineHeight = 15.sp
@@ -335,13 +334,28 @@ fun IdentityVerificationSheet(
      * this sheet holds no upload path, and a callback that took a list would let a caller submit
      * paths nothing uploaded. One tap -> picker -> upload -> submit is owned by one place.
      */
-    onSubmitDocuments: () -> Unit = {},
+    onSubmitDocuments: (dateOfBirth: String, adultConfirmed: Boolean) -> Unit = { _, _ -> },
     /** True while the submission is in flight, so the button cannot be double-tapped. */
     isSubmittingDocuments: Boolean = false,
     /** The server's answer, shown verbatim; null while there is nothing to say. */
     submissionMessage: String? = null,
     submissionIsError: Boolean = false,
     onDismissSubmissionMessage: () -> Unit = {},
+    /**
+     * GAP-010: submit a professional licence reference.
+     *
+     * Injected the same way as every other action in this sheet, and for the same reason: the sheet
+     * holds no callable, so a licence cannot be submitted from a screen that was never wired to one.
+     * The reference is RECORDED, not verified -- the platform has no connection to the issuing
+     * authority, and the copy beside this field says so.
+     */
+    onSubmitLicence: (trade: String, reference: String) -> Unit = { _, _ -> },
+    isSubmittingLicence: Boolean = false,
+    /** The server's answer, verbatim. Separate from [submissionMessage] so an identity failure is
+     *  not shown against a licence field, or the reverse. */
+    licenceMessage: String? = null,
+    licenceIsError: Boolean = false,
+    onDismissLicenceMessage: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (!isOpen) return
@@ -353,6 +367,18 @@ fun IdentityVerificationSheet(
     val guarantorStatus = workerKyc?.guarantorStatus ?: "NOT_STARTED"
     val isWorkerMode = userProfile?.initialRole == "WORKER" ||
         userProfile?.currentActiveMode == "WORKER"
+
+    // GAP-008: the date of birth and the age affirmation are collected HERE, before the document
+    // picker opens, because the server refuses to approve a worker whose record carries neither.
+    // Capturing them after the picker would mean uploading documents for an application that cannot
+    // be approved -- the worker would wait on a review that must fail.
+    //
+    // The server makes the decision (`decideAgeEligibility`, server clock, leap-year aware); this
+    // field only collects the evidence, and the format check is a shape check, not an age check.
+    var dateOfBirthInput by remember { mutableStateOf(workerKyc?.dateOfBirth.orEmpty()) }
+    var adultConfirmed by remember { mutableStateOf(false) }
+    val dateOfBirthLooksValid = Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(dateOfBirthInput.trim())
+    val canSubmitDocuments = dateOfBirthLooksValid && adultConfirmed && !isSubmittingDocuments
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -445,9 +471,30 @@ fun IdentityVerificationSheet(
                     // upload path. This control therefore asks for documents rather than sending an
                     // empty list -- an empty submission is refused by the caller's guard and would
                     // have been a button that always failed.
+                    OutlinedTextField(
+                        value = dateOfBirthInput,
+                        onValueChange = { dateOfBirthInput = it },
+                        label = { Text(stringResource(R.string.kyc_date_of_birth_label)) },
+                        placeholder = { Text(stringResource(R.string.kyc_date_format_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Checkbox(
+                            checked = adultConfirmed,
+                            onCheckedChange = { adultConfirmed = it }
+                        )
+                        Text(
+                            text = stringResource(R.string.kyc_age_affirmation),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     OutlinedButton(
-                        onClick = onSubmitDocuments,
-                        enabled = !isSubmittingDocuments,
+                        onClick = { onSubmitDocuments(dateOfBirthInput.trim(), adultConfirmed) },
+                        enabled = canSubmitDocuments,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -475,6 +522,18 @@ fun IdentityVerificationSheet(
                         }
                     )
                 }
+
+                // GAP-010: the licence form lives in its own file (TradeLicenceForm.kt) so that it
+                // compiles under kotlin-check. It was inline here and CI caught it reading a state
+                // declared in another composable -- a mistake nothing local could see.
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                TradeLicenceForm(
+                    onSubmitLicence = onSubmitLicence,
+                    isSubmitting = isSubmittingLicence,
+                    message = licenceMessage,
+                    isError = licenceIsError,
+                    onDismissMessage = onDismissLicenceMessage
+                )
             }
 
             SheetFooterButton(onDismiss)
@@ -643,7 +702,7 @@ fun ProfileSettingsSheet(
                                 colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text("Upload", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.accountcente_upload), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = { viewModel.clearPendingProfilePhoto() },
@@ -651,7 +710,7 @@ fun ProfileSettingsSheet(
                                 shape = RoundedCornerShape(8.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text("Cancel", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.accountcente_cancel), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -665,7 +724,7 @@ fun ProfileSettingsSheet(
                                 modifier = Modifier.size(14.dp),
                                 strokeWidth = 2.dp
                             )
-                            Text("Uploading photo…", fontSize = 11.sp, color = Slate600)
+                            Text(stringResource(R.string.accountcente_uploading_photo), fontSize = 11.sp, color = Slate600)
                         }
                     }
                 }
@@ -693,7 +752,7 @@ fun ProfileSettingsSheet(
                     backupName = it
                     viewModel.clearProfileSettingsMessages()
                 },
-                label = { Text("Backup contact name") },
+                label = { Text(stringResource(R.string.accountcente_backup_contact_name)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -706,7 +765,7 @@ fun ProfileSettingsSheet(
                         viewModel.clearProfileSettingsMessages()
                     }
                 },
-                label = { Text("Backup contact phone number") },
+                label = { Text(stringResource(R.string.accountcente_backup_contact_phone_number)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 isError = backupError != null,
                 supportingText = {
@@ -725,7 +784,7 @@ fun ProfileSettingsSheet(
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Slate900)
             ) {
-                Text("Save backup contact", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.accountcente_save_backup_contact), fontWeight = FontWeight.Bold)
             }
 
             // --- H5 (SKILL-003 wiring): Trade skills ---
@@ -746,7 +805,7 @@ fun ProfileSettingsSheet(
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text("Choose trade skills", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.accountcente_choose_trade_skills), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
             skillsError?.let {
                 Text(it, fontSize = 11.5.sp, color = RedDanger)

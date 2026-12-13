@@ -87,8 +87,14 @@ class ProofPhotoRecorder(
         if (jobId.isBlank()) return null
         val job = jobPostDao.getJobById(jobId) ?: return null
         if (!ProofPhotoPolicy.accepts(job.status)) return null
+        // Requirement 39: upload AND record on the server, as one act.
+        //
+        // The previous version uploaded and wrote the URL into the local Room row only, mirroring it
+        // best-effort. That produced a photograph the resident could see and the server had never heard
+        // of -- so `releaseEscrowToWorker` had no evidence to gate on, and the "proof" a resident released
+        // money against was a row the client had written about itself.
         val url = try {
-            firebaseService.uploadJobPostPhoto(jobId, photoUri, slot.storageSlot)
+            firebaseService.uploadCompletionEvidence(jobId, photoUri, slot.storageSlot)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {

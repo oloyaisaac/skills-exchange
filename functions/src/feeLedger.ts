@@ -58,8 +58,37 @@ export interface FeeLedgerEntry {
   platformFeePolicyVersion: string;
   /** The model, named separately from the version, so a query can group by it without parsing. */
   platformFeeModel: string;
+  /**
+   * WHO authorised the money movement that this entry books.
+   *
+   * The job document already carries `releasedBy`, but the ledger is the financial record -- the one
+   * a dispute, an audit or a reconciliation reads -- and until now it could say how much moved and
+   * under which policy, and not who said it could. That is the first question asked when a payout is
+   * contested: not "what was paid" (the amount is arithmetic) but "who authorised it".
+   *
+   * Derived from the authenticated server context by the caller, never from a client field.
+   */
+  authorisedBy: string;
+  /**
+   * How the authorisation came about.
+   *
+   *   `RESIDENT_RELEASE`   -- the job's own owner released their escrow. The ordinary path.
+   *   `EVIDENCE_OVERRIDE`  -- the same owner released WITHOUT complete completion evidence, and
+   *                           gave a reason. Distinguished because it is the release a dispute is
+   *                           most likely to challenge, and because an override that reads exactly
+   *                           like a normal release is an override nobody can audit.
+   *
+   * An operator-initiated payout is a different callable with its own capability check; it does not
+   * reach this builder today, and when it does it must add its own value here rather than reusing
+   * one of these.
+   */
+  authorisationBasis: FeeLedgerAuthorisationBasis;
+  /** The stated reason, when the basis requires one. Empty string on the ordinary path. */
+  authorisationReason: string;
   recordedAt: number;
 }
+
+export type FeeLedgerAuthorisationBasis = "RESIDENT_RELEASE" | "EVIDENCE_OVERRIDE";
 
 export function feeLedgerId(jobId: string): string {
   return `FEE-${jobId}`;
@@ -70,6 +99,10 @@ export function buildFeeLedger(input: {
   quote: FeeQuote;
   collectionTransactionId?: string | null;
   payoutId?: string | null;
+  /** From the authenticated context. Required: an unattributed money entry is not acceptable. */
+  authorisedBy: string;
+  authorisationBasis?: FeeLedgerAuthorisationBasis;
+  authorisationReason?: string;
   now: number;
 }): FeeLedgerEntry {
   const { laborTotal, materialsSubtotal, platformFee, grandTotal } = input.quote;
@@ -86,6 +119,9 @@ export function buildFeeLedger(input: {
     payoutId: input.payoutId ?? null,
     platformFeePolicyVersion: LEGACY_PLATFORM_FEE_POLICY_VERSION,
     platformFeeModel: LEGACY_PLATFORM_FEE_MODEL,
+    authorisedBy: input.authorisedBy,
+    authorisationBasis: input.authorisationBasis ?? "RESIDENT_RELEASE",
+    authorisationReason: input.authorisationReason ?? "",
     recordedAt: input.now,
   };
 }
@@ -118,6 +154,19 @@ export function validateFeeLedger(entry: FeeLedgerEntry): FeeLedgerCheck {
         `"${LEGACY_PLATFORM_FEE_MODEL}" (the customer surcharge). A worker-deducted entry must be ` +
         `written by a worker-deducted writer, not relabelled here.`,
     };
+  }
+  // GAP-004: an unattributed money entry is not a financial record. Checked with the policy
+  // fields, before the arithmetic, because "it adds up" says nothing about who authorised it.
+  if (typeof entry.authorisedBy !== "string" || entry.authorisedBy.trim() === "") {
+    return { ok: false, message: "Fee ledger entry does not record who authorised the money movement." };
+  }
+  if (entry.authorisationBasis !== "RESIDENT_RELEASE" && entry.authorisationBasis !== "EVIDENCE_OVERRIDE") {
+    return { ok: false, message: `Fee ledger entry has an unknown authorisation basis: ${String(entry.authorisationBasis)}.` };
+  }
+  if (entry.authorisationBasis === "EVIDENCE_OVERRIDE" && entry.authorisationReason.trim().length === 0) {
+    // An override with no reason is indistinguishable from an ordinary release that lost its
+    // evidence, which is the distinction the field exists to preserve.
+    return { ok: false, message: "An evidence override must record the reason it was granted." };
   }
   if (parts.some((value) => !Number.isSafeInteger(value) || value < 0)) {
     return { ok: false, message: "Fee ledger amounts must be nonnegative whole shillings within the safe integer range." };

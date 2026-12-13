@@ -15,35 +15,35 @@ no story at all.
 | ID | Feature / task | Current status | What is missing | What is needed | Dependencies | Priority |
 |---|---|---|---|---|---|---|
 | **GAP-001** | Deploy rules, indexes, functions | **NOT IMPLEMENTED — never deployed** | Any real deployment | Firebase service-account secret in repo secrets; run `deploy.yml` | owner provides credential | **P0** |
-| **GAP-002** | Worker submits identity verification | **BROKEN** — `uploadKycDocument` never called | Call site + screen | Compose KYC form → `uploadKycDocument` → create `worker_kyc` doc with `kycStatus` | rules allow it already | **P0** |
-| **GAP-003** | Admin KYC approval writes a real document | **BROKEN** — `.update()` on a non-existent doc | Document must exist (GAP-002) | Verify field spelling; make approval idempotent | GAP-002 | **P0** |
+| ~~**GAP-002**~~ **CLOSED (REM-101)** | Worker submits identity verification | **WIRED** — this said "BROKEN — `uploadKycDocument` never called". `uploadKycDocument` is still uncalled, correctly: its docstring marks it SUPERSEDED because it writes `users/{uid}/kyc/`, a prefix the `worker_kyc` creation rule rejects. The chain that actually exists is `uploadKycVerificationPhoto` → `submitWorkerKycApplication` (creates `worker_kyc/{uid}`, `kycStatus: SUBMITTED`, photos, timestamp) ← `SkillsExchangeViewModel.submitKycDocuments` ← `MainScreen.kt:1213`. Verified by reading the call sites, not by assuming; the backend comments that said otherwise were stale and are fixed. | — | none outstanding | — | — |
+| ~~**GAP-003**~~ **CLOSED (REM-101)** | Admin KYC approval writes a real document | **WIRED** — this said "BROKEN — `.update()` on a non-existent doc". Review now goes through `writeIfUnchanged`, which takes its `create()` branch when the document is absent, and refuses a decision about a user who does not exist (`GAP-005/D2`) so it cannot conjure an APPROVED row for a phantom worker. | — | none outstanding | — | — |
 | **GAP-004** | Audit every money-moving admin call | **CLOSED** — every mutating admin callable is attributed | 0 callables lack attribution; 3 self-attributed, 2 via a dedicated audit writer, 7 via `recordAdminDecision`; guard sees 22 gated callables, was 7 when the gap was measured (REM-077/078/079/080, 2026-11-24) | Keep the guard's pinned total and category checks strict | none | **CLOSED** |
-| **GAP-005** | Admin audit guard sees every gate form | **BROKEN** — checks 7 of 15 | Detection of `hasAdminClaim`/`authorizeAdmin` | Extend `check_admin_audit_written.mjs`; add negative tests | none | **P0** |
-| **GAP-006** | Role-based admin authorization | **BUILT BUT NOT INTEGRATED** | Wiring `adminRoles` | Replace claim boolean with `authorize(actor, capability)`; provision roles | GAP-005 | **P1** |
-| **INT-001** | Job status bridge (REQUESTED↔POSTED) | **NOT IMPLEMENTED** | No mapping | Choose: emit `POSTED` or accept `REQUESTED` in runner; test both | none | **P0** |
-| **INT-002** | `dispatchEnabled` writer | **NOT IMPLEMENTED** | No writer exists | Server-set opt-in on job create | INT-001 | **P0** |
-| **INT-003** | Jobs without coordinates | **BEHAVES SILENTLY** | No skip reason | Require location at post time, or report skips | INT-001 | **P1** |
-| **INT-004** | Matching end-to-end proof | **NOT IMPLEMENTED** | No E2E test | Emulator test: electrician job → electrician only | INT-001/002 | **P0** |
-| **INT-005** | Policy version on jobs | **NOT IMPLEMENTED** | No version stamp | Add `pricingPolicyVersion`; no fee change | none | **P1** |
-| **INT-006** | Versioned commission | **BROKEN** — hardcoded 10 % | `pricing.ts:6` constant | `resolveFeePolicy`; legacy rate preserved | INT-005 + legal Q1 | **P0 before money** |
+| ~~**GAP-005**~~ **CLOSED (REM-102)** | Admin audit guard sees every gate form | **CLOSED** — this said "BROKEN — checks 7 of 15". The guard now reports 7 mutating admin callables with an audit record, 2 disclosing callables that record their reads, 9 read-only classified, **23 admin-gated total**, and it fails on an unclassified one rather than skipping it. | — | none outstanding | — | — |
+| ~~**GAP-006**~~ **CLOSED (REM-102, mostly)** | Role-based admin authorization | **WIRED** — this said "BUILT BUT NOT INTEGRATED". `requireCapability` is now called at **37** sites across `index.ts`; `check_capability_enforcement.mjs` reports **20 callables gated on 11 capabilities, 0 still on the flat claim, 3 party-scoped confirmed**, and it is a CI gate. What is NOT done is the operator half: no deployed administrator has been migrated onto scoped `adminRoles` claims, so a token carrying `admin: true` and no role list still resolves to `LEGACY_ADMIN_ROLES` (every capability). The code path exists and is enforced when roles are present; rolling the claims out is §3 item 8 of the gap matrix, not a code change. | Rollout of scoped claims to live admins | Operator action: create a super_admin, assign roles, revoke the blanket claim | — | — |
+| ~~**INT-001**~~ **CLOSED (REM-103)** | Job status bridge (REQUESTED↔POSTED) | **CLOSED, and the finding was real but different.** This described a missing `REQUESTED`↔`POSTED` mapping; the app's state machine actually starts at `DRAFT` and moves to `POSTED`, so there was never a `REQUESTED` status to map. The real defect underneath was a **status drift between the two halves of dispatch**: the runner accepted `{"POSTED", "QUOTING"}` while the Firestore query that finds jobs asked for `POSTED` alone, so a job stopped being matched **the moment a worker quoted on it** — the exact moment competition between workers is the point, presenting as a quiet marketplace rather than a bug. The query now derives its filter from the runner's exported allowlist, and `scripts/check_dispatch_status_agreement.mjs` refuses a literal there. | — | none outstanding | — | — |
+| ~~**INT-002**~~ **CLOSED (REM-102)** | `dispatchEnabled` writer | **WIRED** — this said "NOT IMPLEMENTED — no writer exists", and for a long time that was true in the worst possible way: the dispatcher only matches `dispatchEnabled === true`, and the customer's own status card told them to switch on a control that existed nowhere in the app, so **every job the app created was silently excluded from dispatch** while looking like it was waiting for workers. Now written at job sync (`FirebaseService.kt:1649`, `"dispatchEnabled" to true`) with the reasoning recorded in place: one behaviour, no fake opt-out starting from `false`. | — | none outstanding | — | — |
+| ~~**INT-003**~~ **CLOSED (REM-103)** | Jobs without coordinates | **HANDLED AND REPORTED** — this said "BEHAVES SILENTLY — no skip reason". `resolveCentre` returns null for a job with no pinned coordinates and the runner records `NO_LOCATION` with the reason "job has no pinned coordinates" rather than guessing a district centroid (D-2026-11-24-2). The silent part was the real defect and it is fixed at the other end: the app now WRITES `latitude`/`longitude` on job sync (`FirebaseService.kt:1630`), so jobs no longer resolve to `NO_LOCATION` by default. | — | none outstanding | — | — |
+| ~~**INT-004**~~ **CLOSED (REM-104/105)** | Matching end-to-end proof | **DONE, and it found a real defect** — this said "NOT IMPLEMENTED — no E2E test" with the acceptance "electrician job → electrician only". `matchingEndToEnd.test.mjs` now runs a job through the REAL discovery, eligibility and ranking modules into the runner with only the Firestore port substituted, and proves: an electrical job contacts three electricians and **not one** plumber standing on the same corner; geography, contract and suspension guards all hold on the composed path; and a job with no coordinates contacts nobody. Writing it surfaced the defect behind it: **the query precision and the write precision could diverge** — at 40 km and above `coveringCells` asked for precision-3 cells while every provider is stored at precision 4, so the query matched nothing and discovery reported "no eligible worker in any configured radius" in a city full of workers. Fixed by querying at the stored precision and chunking past the 30-value `in` cap. | — | none outstanding | — | — |
+| ~~**INT-005**~~ **CLOSED (REM-099)** | Policy version on jobs | **MECHANISM DONE** — `computeStampedQuote` writes `platformFeePolicyVersion` + `platformFeeBps` onto the quote, and `validateStoredQuote` honours the stamp. No job carries one yet because `computeStampedQuote` has no caller (matrix §3 item 3), so this row is closed as a *mechanism*, not as an adopted practice. No fee changed. | One call at job creation, which needs an approved rate | — | — |
+| **INT-006** | Versioned commission | **PARTLY** — this said "BROKEN — hardcoded 10 %". The hardcoded constant is still the only rate in force, and that is a business decision (`D-2026-11-24-37`), not a coding gap. What changed: the *re-pricing* bug is fixed — a job priced under one rate stays valid when the rate changes (REM-099) — and `resolveFeePolicy` / `policyUsableInProduction` exist and refuse to charge an unapproved rate. | Choosing the rate and adopting `computeStampedQuote` at job creation | Business decision + legal Q1 | INT-005 | **P0 before money** |
 | **INT-007** | Digital job agreements | **NOT IMPLEMENTED** | Whole feature | `job_agreements` + both-party accept + screen | INT-001 | **P1** |
 | **INT-008** | Dispute field migration | **NOT IMPLEMENTED** | `ESCALATED` unmapped | Additive migration; never delete fields | legal | **P1** |
 | **INT-009** | Cancellation policy | **NOT IMPLEMENTED** | No policy/fee | Policy + `refundEscrow` wiring | legal terms | **P1** |
-| **INT-010** | Consent content-hash | **PARTIALLY IMPLEMENTED** | No content hash | Extend existing `consents` docs | none | **P2** |
-| **INT-011** | Legal holds in retention sweep | **BUILT BUT NOT INTEGRATED** | Sweep ignores holds | Consult holds in `applyRetentionPolicy` | none | **P1** |
-| **INT-012** | Data correction | **NOT IMPLEMENTED** | No callable | Correction callable + audit | none | **P2** |
+| ~~**INT-010**~~ **CLOSED (REM-106)** | Consent content-hash | **DONE** — this said "PARTIALLY IMPLEMENTED — no content hash". `buildConsentRecord` now pins a SHA-256 per published version (`CONSENT_CONTENT_HASHES`, literal dated keys) and **refuses to build an acceptance** for a version whose text is not pinned, so the receipt evidences *what was read* rather than *which label was current*. A republish under the same version is now a failing build: the digest has to be edited by hand alongside the text. Guarded by `check_consent_content_hash.mjs`, which refuses a **computed** map key — my first draft used `[CONSENT_VERSION]`, which re-keyed the map on a version bump and made the guard unfireable. | — | none outstanding | — | — |
+| ~~**INT-011**~~ **CLOSED (REM-106)** | Legal holds in retention sweep | **WIRED** — this said "BUILT BUT NOT INTEGRATED — sweep ignores holds". It does not: `applyRetentionPolicy` calls `idsUnderActiveDispute(candidates)` before planning, which queries `disputes` for the candidates' job ids with a live status and passes them to `retention.heldDocumentPaths`. Held paths are counted as `retained` and skipped in both the purge and the anonymise loops. The hold lookup **fails closed**: a query error holds the whole batch rather than deleting during an outage. | — | none outstanding | — | — |
+| ~~**INT-012**~~ **CLOSED (REM-108)** | Data correction | **DONE** — this said "NOT IMPLEMENTED — No callable". The platform shipped **export** and **erasure** and nothing in between, which is the gap a person actually hits: the record is *wrong*, and deleting the account is not the answer. `requestDataCorrection` / `decideDataCorrection` / `withdrawDataCorrection` + a `data_correction_requests` rule. It is a **request, not a write**: the fields people most need corrected (a KYC legal name, a verified payout phone) are exactly the ones that must not be self-served. `currentValue` is read **from the record** inside the callable, so a request cannot be made against a value the client invented; an approval is refused if the stored value changed while the request was open; and the person who asked **cannot decide it**. | — | none outstanding | — | — |
 | **INT-013** | Enforcement records | **BUILT BUT NOT INTEGRATED** | No collection | `users/{uid}/enforcement`; gate capabilities | GAP-006 | **P1** |
 | **INT-014** | One incident store | **PARTIALLY IMPLEMENTED** | Two parallel models | Merge `incidentReporting` into `reports` | INT-013 | **P1** |
 | **INT-015** | Operator roles | duplicate of GAP-006 | — | — | — | **P1** |
 | **INT-016** | Sensitive-access read audit | **BUILT BUT NOT INTEGRATED** | Chain not persisted | Wrap reads; persist; verify job | GAP-006 | **P1** |
-| **GAP-007** | Block a user | **NOT IMPLEMENTED** | Zero code | Block collection + rules + UI | none | **P1** |
+| ~~**GAP-007**~~ **CLOSED (REM-107)** | Block a user | **DONE** — this said "NOT IMPLEMENTED — zero code", and it was the one safety control a user can exercise without an operator (`user.suspend` and `incident.investigate` both need an admin and a case). `blocking.ts` + `blockUser`/`unblockUser` + a `blocked_users` rule + a `loadBlockedUids` port: **dispatch never contacts a worker the poster blocked**, the rule is directional in input but **mutual** in effect, the blocked person is never told (a "you have been blocked" signal is itself contact), and an unreadable block list **fails the tick closed** rather than being treated as empty. | — | none outstanding | — | — |
 | **GAP-008** | Age confirmation | **NOT IMPLEMENTED** | Zero code | 18+ gate at signup + server check | legal | **P1** |
 | **GAP-009** | Prohibited services policy | **NOT IMPLEMENTED** | No list | Policy list + taxonomy filter | legal | **P2** |
 | **GAP-010** | Professional licensing check | **NOT IMPLEMENTED** | No licence field | Licence field + verification for regulated trades | legal | **P2** |
 | **GAP-011** | Payment receipts | **NOT IMPLEMENTED** | No receipt type | Receipt document + screen | MTN | **P1** |
-| **GAP-012** | Review moderation | **BUILT BUT NOT INTEGRATED** | No hide/restore path | Moderation queue + `recomputeAggregate` | none | **P2** |
+| ~~**GAP-012**~~ **CLOSED (REM-106 audit)** | Review moderation | **WIRED** — this said "BUILT BUT NOT INTEGRATED — no hide/restore path". The path exists end to end: `decideReviewReport` (capability-gated on `review.moderate`) reads the report, resolves the review, calls `reviewModeration.decideReport`, then **recomputes** the subject's aggregate from every review's visibility rather than adjusting a running counter — which is the part that matters, since a subtraction on a drifted total is how a hidden review stays in the average. Visibility is written inside the same transaction as the report status. | — | none outstanding | — | — |
 | **GAP-013** | Provider responses to reviews | **NOT IMPLEMENTED** | No field | Response field + rules | GAP-012 | **P3** |
-| **GAP-014** | Report abusive reviews | **NOT IMPLEMENTED** | No report type | Extend report reasons | GAP-012 | **P2** |
+| ~~**GAP-014**~~ **CLOSED (REM-108 audit)** | Report abusive reviews | **WIRED** — this said "NOT IMPLEMENTED — No report type". The report type exists: `REVIEW_REPORT_REASONS` in `reviewModeration.ts`, `fileReviewReport` (which refuses the review's own author, and requires an evidence reference for any reason that asserts a fact), and the `reportReview` callable that calls it. Decision is `decideReviewReport`, capability-gated on `review.moderate`. | — | none outstanding | — | — |
 | **GAP-015** | Dispute appeals | **BUILT BUT NOT INTEGRATED** | No live appeal path | Appeal callable + different-decider rule | INT-008 | **P1** |
 | **GAP-016** | Admin web dashboard | **NOT IMPLEMENTED** | Whole product | Separate app | GAP-006 | **P2** |
 | **GAP-017** | Crash/ANR telemetry | **NOT IMPLEMENTED** | No reporter | Enable after privacy approval | legal | **P2** |
@@ -171,3 +171,152 @@ git diff --stat -- functions app firestore.rules storage.rules .github  -> (empt
 ```
 
 If that diff is not empty, this audit is invalid and must be reverted.
+
+---
+
+# 6. MASTER AUDIT, ROUND 1 — FINDINGS THE OWNER MUST DECIDE
+
+This section records conflicts and blockers found while implementing REM-109 … REM-117. Nothing here is
+resolved unilaterally: each is a decision the owner has to make, and the code either does the safe thing or
+stops.
+
+## 6.1 `exportMyData` is a general-purpose data download
+
+**The standing directive for T50 says: "no general data download".** The repository ships `exportMyData`
+(a callable) plus `DataBackupHelper.exportAndShareFile`, and `MainScreen` wires them to a button in the
+privacy sheet: the export produces a JSON file and hands it to the Android share sheet.
+
+That is a general-purpose data download in every sense the directive cares about — it leaves the platform,
+it is a file, and it contains a copy of the person's record. It also predates this round (it is not new
+work), and it is the DSAR access route under DPPA 2019, which the same directive requires.
+
+**They cannot both be satisfied.** Three options, and the choice belongs to the owner:
+
+1. **Keep it** and read "no general data download" as applying to the NEW features (statements, invoices,
+   records) rather than to the statutory access request. This is the interpretation I would expect, and it
+   is why I did not change the code.
+2. **Replace it with an in-app viewer** that shows the same data on screen and cannot be exported. This
+   satisfies the directive literally, and it means a person cannot take their own data to a lawyer or a
+   new platform — which DPPA's access right arguably requires.
+3. **Restrict it** to a support-mediated request (the person asks, an operator confirms identity, the file
+   is produced once and logged). This is the most defensible legally and the slowest for the user.
+
+**Not changed in this round.** Changing it would either break a statutory route or silently narrow it, and
+neither is mine to do.
+
+## 6.2 Notifications are not delivered by anything verifiable
+
+Every notification path (`sendSmsAlert`, the Africa's Talking and UgaText providers, FCM) is implemented
+and unit-tested, and **none of it can be executed here**: there is no provider credential and no device, so
+"does a worker actually receive the SMS when a job is dispatched" is unverified rather than verified. The
+same is true of the in-app push path. `MSG-*` records claim delivery; those claims were never reproduced in
+this environment.
+
+Consequence: REM-109's fix means dispatch now SELECTS real jobs. Whether the selected worker hears about it
+is untested.
+
+## 6.3 The rules have never been deployed, so every rules change here is source-only
+
+`firestore.rules` is enforced by the emulator suite in CI and by nothing else. The production project's
+deployed rules are unknown from this checkout. Everything this round added to the file — job history,
+`platform_config`, recovery requests, bug reports, price revisions, verified-identity protection — is
+therefore **proposed**, not active. Deploying it is a gated action and was not taken.
+
+## 6.4 Verified-identity protection assumes `worker_kyc` survives
+
+REM-112 freezes `fullName`/`phoneNumber` for a verified account by reading `worker_kyc` from the rules.
+That is correct for erasure (`deleteMyAccount` removes both) and for a normal delete (the delete rule now
+refuses when verified). It is **not** correct if an operator ever deletes a `worker_kyc` document by hand
+while leaving the profile: the identity would silently become editable again. There is no guard against
+that today, and adding one requires a decision about what a "revoked verification" looks like — which is
+also what T19's re-verification flow needs, so the two should be designed together.
+
+## 6.5 The Android app cannot be compiled or run here
+
+No JDK, no Android SDK, no device. Everything Kotlin in this round is **written and statically checked**
+(braces, types reviewed by hand, contract guards) and **has never been through a compiler**. That includes
+the Google sign-in fallback, the new client service methods, and the callable contracts. CI is the compiler
+of record. No Kotlin change in this round may be described as verified.
+
+## 6.6 The worker's identity field is now load-bearing, and legacy rows may not carry it
+
+REM-118 made `assignedProviderUid` the field the rules compare against, because the comparison it replaced
+(`request.auth.uid == assignedProviderId`) was between a Firebase uid and a catalogue id and could never be
+true. That fix is correct for every row the current app writes. It is **not obviously correct for rows
+written before the field existed**, and the code cannot tell you which kind a row is.
+
+The rules keep a legacy fallback — `request.auth.uid == resource.data.assignedProvider` — OR'd beside the
+uid check. That is a guess that the older field held a uid on some rows. Three possibilities, and this round
+cannot distinguish them without a production read:
+
+1. every live row has `assignedProviderUid` (the app has written it since AUDIT-R17/R18), in which case the
+   fallback is dead code and harmless;
+2. some rows carry only `assignedProvider` with a uid in it, in which case the fallback is what lets those
+   workers finish and be paid;
+3. some rows carry only `assignedProviderId` with a catalogue id, in which case **those workers cannot
+   complete a job and cannot be paid**, and no fallback can help them because their row has no uid at all.
+
+Case 3 needs a data migration, not a rule change: a backfill that resolves `assignedProviderId` to the uid
+of the worker it names. That is a production write and was not performed.
+
+**Owner decision needed:** which case applies. Suggested check, read-only:
+
+```
+# jobs whose assigned provider has no uid recorded
+SELECT jobId, assignedProviderId, status FROM jobs
+WHERE assignedProviderUid IS NULL AND assignedProviderId IS NOT NULL
+```
+
+If that returns rows in `IN_PROGRESS`, those workers are stuck now and the backfill is urgent.
+
+## 6.7 A status change is now a two-step write, and the second step can fail
+
+`transitionJobStatus` mirrors after writing locally and **reverts** the local row when the server refuses.
+That is the honest behaviour — a local status the server does not share is invisible divergence — but it
+changes what the user experiences: a refused transition now shows as a status that briefly changed and then
+changed back, with a `REVERTED` audit row as the only trace.
+
+The alternative designs, neither chosen:
+
+- **write-through first**: send to the server, write locally only on success. Cleaner, but every transition
+  becomes unusable offline, and the app is used on connections where offline is normal.
+- **queue and reconcile**: write locally, enqueue the mirror, let the existing `drainPendingActionQueue`
+  retry. Consistent with how SOS and job creation already behave, but it means a status can be locally
+  believed for an unbounded time, which is exactly the divergence REM-118 fixed.
+
+**Owner decision needed:** whether offline status transitions matter enough to justify the queue. The
+current behaviour fails closed and tells the truth, at the cost of a dead tap when offline.
+
+## 6.8 Evidence requirements now gate adverse dispute outcomes — and that changes what an administrator can do
+
+REM-120 requires evidence on file before an administrator may decide **against** a party (any outcome except
+`NO_ACTION`), and a stated reason of at least ten characters. This is a real restriction on an operator: a
+dispute with nothing attached can only be dismissed, not refunded or suspended on.
+
+That asymmetry is deliberate. An open dispute **blocks settlement of the job** (`settlementPermitted`), so a
+rule requiring evidence for *every* outcome would make an evidence-free dispute permanently undecidable — and
+permanently freezing a worker's pay is worse than any outcome the rule was protecting against. `NO_ACTION`
+moves nothing, so dismissing a baseless claim needs no justification beyond being recorded.
+
+**Owner decision needed:** whether that is too strict for the pilot. A resident who is defrauded will rarely
+have a photograph of the fraud; they may have a message thread, a call log, or nothing but their account of
+it. Today an administrator facing that case can only dismiss it, or ask the resident to attach something. If
+the pilot needs to act on testimony alone, the change is one line — but it should be a decision, not a
+convenience, because the same line lets a worker be suspended on an unsupported report.
+
+## 6.9 The appeal window is seven days and is not configurable
+
+`APPEAL_WINDOW_MS` is a constant. A week is long enough for a resident to notice an outcome and act, and short
+enough that a worker's money is not held behind an appeal nobody has filed. It is measured from
+`disputes/{id}.resolvedAt`.
+
+Two consequences worth stating. **First**, an appeal does not extend the settlement freeze: raising one moves
+the dispute to `ESCALATED`, which `liveStatusToWorkflowStatus` maps to `APPEALED`, which blocks settlement
+until it is decided — so a party can freeze the other's money for as long as an administrator takes to look.
+The rate limit (10/minute) bounds how often they can *file*, not how long the queue is. **Second**, there is no
+escalation beyond one appeal: an `OVERTURNED` decision reopens the investigation, and the second decision is
+final.
+
+**Owner decision needed:** whether one appeal is enough, and whether an undecided appeal should auto-resolve
+(the overturned path) or auto-uphold (the original decision stands) after some interval. Both are defensible;
+doing nothing is the one option that lets a queue become a lever.

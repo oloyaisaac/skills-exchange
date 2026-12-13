@@ -1,3 +1,463 @@
+## 2026-12-11 — CI verification: the rules suite ran for the first time, and found what reading could not
+
+**HEAD of record `e1b9e193`. Nothing deployed, no claims touched, no account provisioned or listed, no
+migration flag set.**
+
+### The suite ran, at a known commit
+
+The previous entry ends with SEC-010 "VERIFICATION_PENDING" because the 174-assertion suite had never
+executed. It has now. CI run `48860487842` un-gated the 13 Storage tests specifically to force the job to
+publish its log (the Actions log blobs are unreadable from this environment; the published `ci-logs-rules`
+branch is not). The log reads:
+
+```
+# tests 187   # pass 174   # fail 13   # skipped 0
+```
+
+**174 Firestore assertions executed and passed**, including `ok 169 - SEC-010: a verification officer reads
+KYC; a support officer does not`. SEC-010 and SEC-011 are promoted to DONE with the quoted lines as
+evidence. REM-014 stays VERIFICATION_PENDING: all 13 Storage failures are `storage/unknown`, uploads are
+refused before any rule is consulted, and that was **re-measured this milestone** rather than inherited.
+
+### Fixed: a rule that denied by throwing
+
+```
+evaluation error at L1276:24 for 'update' @ L1276, Property escrowStatus is undefined on object.
+```
+
+`jobMoneyPinned()` and `escrowTransitionAllowed()` read `resource.data.escrowStatus`, `.postedByUid`,
+`.assignedProviderUid` with a bare access. On a document lacking the field that RAISES, and a raise denies
+-- so every `assertFails` around the jobs update passed while the rule threw, **63 times per suite run**,
+invisibly. Fixed with `.get(field, '')`: no decision changes (absence never equalled a value), and after the
+fix the same log shows `0`. This is pre-existing on `main`, not introduced by GAP-006.
+
+The generalisable lesson: **a negative assertion cannot tell "correctly refused" from "the rule is broken"**.
+The defect was only isolated by an operation that had to SUCCEED. My first diagnostic did the opposite and
+proved nothing; that is recorded in the test's own comment so the next person does not repeat it.
+
+### Added
+
+- `scripts/check_rules_no_bare_existing_field_reads.mjs` — kills that defect by name. Scoped to the two
+  helpers that threw, and its header says so, rather than implying the whole file is clean.
+- `scripts/inventory-admin-claims.cjs` + `functions/test/inventoryAdminClaims.test.mjs` — read-only
+  administrator inventory that **refuses to report a count it could not measure** ("this is not an empty
+  roster"), cross-checked against the real `actorFromToken` for twelve claim shapes.
+- `docs/security/SEC_010_MIGRATION_READINESS.md` — the role × data table, the bounded ≤1h revocation window
+  the rules do **not** close, and a five-step deploy order gated on provisioning first.
+
+### Measured
+
+Backend **2218/2218**, coverage **1933/1933 at 97.21%** with floors met, **138** guards (239/240 invocations
+pass; the one skipped needs a JDK), rules suite **188 tests / 175 pass / 13 skipped**. CI green at `887b6ace`
+(runs `48868121702`, `48868121749`). One Android run failed on `Install Android SDK` — infrastructure, every
+downstream step skipped — and succeeded on re-run at the same SHA.
+
+## 2026-12-11 — GAP-006: the role model is now actually wired into the rules
+
+**Nothing deployed, no claims touched, no account provisioned, nothing pushed.**
+
+**The finding: SEC-010's role vocabulary enforced almost nothing.** Executing the predicates rather than
+reading them showed four helpers called by no rule -- `canReadPayments()`, `canReadAccounts()`,
+`hasMalformedRoles()`, `isPrivatePhotoPath()`. Because `canReadPayments()` was dead, **all nine money
+collections** were gated on the flat `isAdmin()`, so every one of the seven roles could read the full
+ledger, including `support_officer` and `read_only_auditor`. That is the brief's own example ("a
+verification officer must not automatically have payment administration permissions") violated in the
+money books. Measured wider: **49 administrative `allow` statements across 39 collections** ignored roles.
+
+**Now: zero.** Nine helpers were added and 49 statements rewired. Each helper's role list is derived from
+`GRANTS` in `adminRoles.ts`, not from the role names -- which mattered, because my first draft put
+`dispute_investigator` in `canReadIncidents` and `payment_administrator` in `canReconcileAudit`, and the
+parity test caught both. `isPrivatePhotoPath` was **deleted rather than wired**: the collections whose
+paths it validated are `allow write: if false`, the Admin SDK bypasses rules for them, so a path predicate
+there could never run. `hasMalformedRoles()` is wired into the `platform_config` write.
+
+**The legacy administrator loses nothing.** Every helper falls through to
+`!request.auth.token.keys().hasAny(['adminRoles'])`, true for a token with no `adminRoles` claim, so
+`{ admin: true }` still resolves to all seven roles exactly as `actorFromToken` does. The blast radius is
+confined to role-scoped tokens -- the ones the provisioning CLI writes. Asserted for all 28 wired
+collections individually rather than argued.
+
+**Evidence, executed:** 10 new collection×role matrix tests (reading role lists out of the rules file, not
+restating them) and 15 parity tests; a new 6-case-self-tested guard that fails on any flat `isAdmin()`
+administrative statement; and the Kotlin `FirestoreUsersReadPrivacyTest` **compiled with Kotlin 2.2.10 and
+its four assertions executed** against the live rules file through a new `run-rules-tests.sh`. Five defects
+were injected and all five killed by both layers.
+
+**Two bugs in my own tests, both worth recording.** The collection matrix initially *passed* when I
+reverted `payouts` to `isAdmin()`, because every assertion read the role list out of the helper instead of
+checking which helper the rule calls -- a test that reads its own expectation. A wiring assertion fixed it
+and the mutation then died. Separately, a comment of mine containing the literal text
+`match /users/{userId}` became the anchor that `check_rules_field_parity` anchored on, so it read a comment
+as a rule; fixed at the comment, not by loosening the guard.
+
+**Still not proven, and not claimed:** the Firestore emulator has still never executed any of this (its jar
+is on `storage.googleapis.com`, unreachable here; `firebase-tools` and a JDK are now both present, so the
+jar is the sole blocker), and the Gradle build has never run (no SDK; `dl.google.com`,
+`repo.maven.apache.org`, `services.gradle.org` all 000). 2214/2214 backend tests, 1929/1929 pure core at
+97.21%, 130/130 guards, 100/100 selftests, provisioning 33/33.
+
+## 2026-12-11 — GAP-006 final audit: a verification claim withdrawn, two console mismatches fixed
+
+**Nothing deployed, no claims touched, no account provisioned, nothing pushed.**
+
+**A claim in this milestone's own evidence was false and is withdrawn.** `SEC_010_RULES_VERIFICATION.md` §4
+said the SEC-010 rules had executed against the real Firestore emulator in CI. Fetching that run's commit
+(`836b5599`) and inspecting it disproves it: the commit's `firestore.rules` has **no role helpers** (75 flat
+`isAdmin()` gates) and its rules suite is **167 tests with zero role actors**, not the 174 declared here.
+The emulator job did run and did pass — on rules that predate SEC-010. The counts disagreed and I read past
+them. §4 now carries the exact commands and output, and SEC-010 is `VERIFICATION_PENDING`. Re-tested in this
+sandbox: the emulator jar host is unreachable, no JDK exists, and npm's only JDK route is unreachable too.
+
+**Two controls the server refuses, offered as if they worked.** The dispute arbitration sheet had **no
+capability gate at all** — a `support_officer` got a working decision form for `dispute.decide`. And the SOS
+desk gated **Acknowledge** on `incident.read` while `acknowledgeSos` enforces `incident.investigate`; a
+`safety_officer` holds the first and not the second, so on an emergency screen the operator believed the
+raiser had been told. Both fixed. Two guards added, wired into CI, and each demonstrated failing on the
+injected defect: one asserts every operator sheet takes a capability it actually uses, the other reads BOTH
+the Kotlin flag and the server's `requireCapability` and fails when they name different capabilities.
+
+**The refusal monitor is now driven end to end.** `check_alert_kinds` had caught the two new alert kinds
+being written and never fetched. Beyond fixing that, a test calls `getSmsMessagingOverview` as each operator
+role and asserts `REPEATED_REFUSAL` and `REFUSAL_SWEEP_FAILED` actually come back, and that an ordinary
+session is refused the overview.
+
+**Measured here:** backend 2201/2201 (285 callables), pure core 1916/1916 at 97.21%, provisioning 33/33,
+guards 129/129. **Android still unverified** — no SDK, no Gradle distribution, no cache; 28 JVM tests written
+and none run.
+
+## 2026-11-24 — The Android build passes on a real runner, after failing three times
+
+**`success` on `2ae72cf`, [run 48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236), 7m.** Debug APK built and uploaded (28 MB); release build R8-shrunk and uploaded; 928 JVM unit tests across 72 classes pass; lint passes; coverage meets its floor.
+
+Getting there was the work. Each of the three failed runs exposed a defect that no local check could see:
+
+- **Malformed resource XML in both locales.** A scripted edit inserted keys after an opening tag rather than a closing one. Well-formed XML, so `xml.etree` and every structural guard passed — but AAPT2 generated no id for `common_close`/`common_refresh`, and five sheets died with `Unresolved reference`. Repaired, and `check_string_resources.mjs` now compares opening against closing tags per line, demonstrated to fail on the reproduced corruption.
+- **Three genuine compile errors in code that had never been compiled.** A required `purposeRef` argument added but one call site left behind; a `@Composable` lost during cleanup; `stringResource()` invoked inside `scope.launch {}`. The post-decision refresh now reuses `lastDisputePurpose`, so it cannot write a fabricated purpose to the sensitive-read ledger.
+- **Two test expectations that were wrong rather than the code.** The sanitised-escape assertion contradicted the server's own `sanitizeReason` (U+001B is Cc and becomes a space, not Cf and deleted); the contract test omitted a required field and so passed for the wrong reason.
+
+- **Divergence resolved without force.** The remote branch's six pre-squash commits and this branch's six post-squash commits were joined with an `ours` merge, justified by a checked fact — `tree(8f92c411) == tree(16640b8) == e1262289`. No file changed, nothing was deleted, and the push was a fast-forward. See D-2026-11-24-46.
+
+**Areas A and B are still not complete.** Compilation, packaging and JVM tests are now proven; physical-device behaviour is not, and remains the single open blocker.
+
+## 2026-11-24 — Worker activation audit: the reason that was never sent, and the buttons that were never there
+
+The open defect from the verification round: `setWorkerActivationStatus` recorded `reason: data?.reason`
+while `CallableContracts.kt` declared no such field, so `payload()` dropped the operator's explanation and
+**every** `WORKER_ACTIVATE` / `WORKER_SUSPEND` audit row was written without one.
+
+- **The rule now lives where every decision passes through.** `ACTIONS_REQUIRING_REASON` names the two
+  actions in `functions/src/admin.ts`, new `sanitizeReason` normalises the text, and
+  `buildAdminAuditRecord` throws for those actions without a reason of at least five characters. Putting
+  it only in the callable would have left the next caller of `recordAdminDecision` free to skip it.
+- **Refused before any write.** The callable validates and sanitises the reason during argument
+  validation, so a refusal leaves nothing to compensate and no audit row. Asserted on the data: no
+  `admin_audit` row, no notification, activation flag untouched.
+- **`resolveDispute` covered too.** It is the other writer of `WORKER_SUSPEND`, and its reason is the
+  dispute rather than a typed explanation. The fallback is sanitised and satisfies the rule, so
+  arbitration-time suspensions cannot fail their own audit.
+- **A second, deeper defect: the control did not exist.** `AdminVerificationQueueSheet` had Approve /
+  Changes / Reject for KYC and **no suspend or activate control at all**, so even a correct backend was
+  unreachable from any screen — the same "built, tested, no caller" class as `reportIncident`. Activate
+  and Suspend buttons with a required reason field are now in the sheet, wired through the ViewModel
+  method that previously had no call site.
+- **Two sanitisers, one behaviour.** `ActivationReasonLogic` (Kotlin) and `sanitizeReason` (TypeScript)
+  are executed over the same inputs and agree on every case — including the one that disagreed at first,
+  where Kotlin turned a zero-width joiner into a space and TypeScript removed it.
+- **A pre-existing flake found and fixed.** `doorstepPin.test.mjs` asserted that a SHA-256 hex digest does
+  not contain the digits `"4829"`. Measured over 200,000 hashes, it does **0.098%** of the time — roughly
+  one failure in 1,020 full runs, for no defect. It was observed failing once, immediately after an
+  unrelated change, which is exactly how a flake gets blamed on the change that followed it. Replaced with
+  assertions that hold always.
+- **A resource tree at its limit, given real slack.** Deduplicating single-use copies of `Refresh` (10
+  keys), `Close` (8), and the loading strings recovered ~1.9 KB without changing a word of user-facing
+  copy — and fixed `safetyreport_loading`, which was untranslated in Swahili.
+
+Measured: backend **2052/2052** (203 callables), `tsc` clean, guards **126/127** (`check_lint_report`
+unchanged), Kotlin + contract assertions **67/67**, 20 new backend tests and 11 new JVM tests.
+
+## 2026-11-24 — Verification round: Kotlin compiled for the first time, and a shipped bug the compilers could not see
+
+The previous round ended with Areas A and B built, tested at the backend, and **uncompiled** — "Kotlin is
+static-only; no JDK or SDK here". This round replaced that claim with a real toolchain, and the first
+thing it did was find a bug neither the guards nor the 2032 passing backend tests could reach.
+
+- **The build, established by evidence.** A JRE was obtained from PyPI (`jdk4py`, Temurin 25.0.5.1) and the
+  Kotlin compiler matching `libs.versions.toml` from npm (`kotlin-compiler@2.2.10`). The full Android build
+  is **impossible in this sandbox** and that is now proven, not assumed: every Android host
+  (`dl.google.com`, `maven.google.com`, `repo1.maven.org`, `plugins.gradle.org`, `services.gradle.org`,
+  `jitpack.io`, `storage.googleapis.com`) fails `SSL_ERROR_SYSCALL`, no `android.jar` or `.aar` exists on
+  disk, and the JDK available is JRE-only. AGP requires all three, so `:app:assembleDebug` cannot run here.
+  See `docs/verification/ANDROID_BUILD_BLOCKED.md`.
+- **What does run.** `verification/kotlin-check/run.sh`, one command from a clean checkout: compiles the two
+  logic files, **executes 27 assertions** against the real functions, type-checks all three new Compose
+  sheets against API stubs, compiles `CallableContracts.kt` and **executes 29 assertions** against its real
+  validator, and regenerates the `R` stub from `strings.xml` so 911 keys are proven to resolve. 56/56 pass.
+- **The bug: the admin dispute screen never worked.** `getDisputesQueue` requires `purposeRef` server-side —
+  it refuses `NO_PURPOSE` and records a DENIED sensitive read, because the queue returns both parties'
+  statements and evidence. The client contract declared only `status`, so `payload()` dropped the purpose
+  and the server refused every call. The failure surfaced as an empty queue. Fixed in the contract, the
+  service, the repository, the ViewModel and the sheet, which now requires a reason before it loads.
+- **A guard for the direction nothing checked.** `check_contract_field_parity.mjs` compares each contract's
+  declared fields against what the server actually reads — 79 callables, 15 reported as unchecked rather
+  than passed, 3 documented in an allow-list that fails when it goes stale. Demonstrated to fail by
+  removing `purposeRef` again.
+- **`setWorkerActivationStatus` records `undefined` in the audit trail.** Its handler writes
+  `data?.reason` but the contract forbids the field, so no client can supply one. Outside Areas A and B;
+  recorded in `REMAINING_TASKS.md` under the feature freeze rather than fixed.
+- **A rules test for `support_impersonation_reports`.** The collection had no executed denial test; it has
+  one now (rules suite 166 → 167), covering read, create, update and delete by reporter, stranger and
+  admin-lookalike.
+- **`assembleDebug` added to CI.** `.github/workflows/android.yml` compiled Kotlin and assembled release,
+  but never assembled debug — so resource linking, the manifest merge and dexing had no gate. Added.
+
+Measured: backend **2032/2032**, `tsc` clean, guards **125/126** (`check_lint_report` unchanged),
+rules 167, Kotlin 56/56. **Not** measured and not claimed: an APK, a device run, a JUnit run. Areas A and
+B stay VERIFICATION_PENDING with Android BLOCKED.
+
+## 2026-11-24 — Scenario 8: support impersonation, wired, and one live bug in the matcher
+
+`supportImpersonation.ts` had 21 passing tests and **zero importers**. The app showed no number, checked
+nothing, and had no way to report a call. Meanwhile the module's own number matcher would have cleared an
+attacker.
+
+- **The matcher bug, first, because it is the serious one.** `sameNumber` compared DIGITS ONLY, with a comment
+  saying it stripped "a leading country code". It stripped the leading 1–3 characters of *the longer string*,
+  whoever owned them. So `+44256700000001` (a UK number), `+1256700000001`, `+999256700000001` and
+  `+254256700000001` all ended in our digits and were all reported as **"That is our support line."** A
+  targeted person asking the tool about a scammer's number would have been told it was genuine. The 21 existing
+  tests passed throughout, because none of them tried a foreign country code. Fixed: two international claims
+  that disagree are never the same line; a country code is stripped only from the side that *claims* a
+  country; a bare national number with identical digits still matches (it may genuinely be ours) while
+  `0700000001` still does not. Four regression cases added, each of which returned OURS before the fix.
+- **Four callables.** `getSupportContact` serves the number **with** the never-asks sentence in the same
+  response, so no screen can render one without the other, and from `platform_config/support_contact` so a
+  leaked number is corrected server-side rather than needing a release. `checkSupportNumber` answers `OURS` /
+  `NOT_OURS` / `CANNOT_TELL` — three answers, because collapsing the third tells a person their genuine line
+  is an impostor (into NOT_OURS) or clears a scammer (into OURS). `reportSupportImpersonation` ranks
+  FRAUD_LOSS over ACCOUNT_AT_RISK over ADVICE and **redacts before truncating**, so a pasted code cannot
+  survive into the queue and turn the report into the breach it describes. `getImpersonationQueue` is
+  `incident.read`, sorts loss-first **on the server**, and records GRANTED *and* DENIED reads.
+- **UI (written, NOT compiled, NOT device-tested).** `SupportImpersonationSheet` shows the sentence before the
+  input, keeps a three-state verdict, and always offers the report — even when the number was ambiguous,
+  because the ambiguity is about the number, not about whether the caller was suspicious. `ImpersonationDeskSheet`
+  for operators. The drawer entry sits **above** the bug report: the person looking for it is mid-fraud, and
+  burying it under "Report a bug" is the delay the attacker is counting on.
+- **Honest limits, stated on screen.** Nothing claims a payment can be reversed; the platform cannot reverse a
+  transfer made outside it, and saying otherwise would keep somebody from calling their network provider,
+  which is the only party that sometimes can.
+
+Verified: `tsc` clean, **2032/2032** backend tests, **124/125** guards (the failure is the JDK-only lint
+report). Not verified: the Kotlin has never been compiled here. Still open: `codeMayBeUsedFor` (the
+per-purpose OTP binding that is the other half of this scenario) is a tested pure decision that **no OTP path
+consults yet**, and there are no Firestore rules for the new collection.
+
+## 2026-11-24 — Scenario 3: worker incapacitation, wired end to end
+
+The pure module had 25 passing tests and **nothing could file a report**. A resident whose worker collapsed
+in the kitchen had no button, and `workerIncapacity.ts` sat in `KNOWN_UNWIRED_MODULES` — the repository's own
+list of "implemented and unreachable".
+
+- **Four callables.** `reportWorkerIncapacity` binds the report to a job the caller is a party to (a stranger
+  gets `permission-denied`, an unknown job is indistinguishable from one you may not see), refuses a
+  duplicate inside 120 s, and returns the emergency notice first. `getIncapacityReport` is party-or-capability
+  and masks a stranger's probe as `not-found`. `withdrawIncapacityReport` is reporter-only, and only a
+  non-reporter is masked — the first version masked every refusal, which hid legitimate ones.
+  `getIncapacityQueue` is `incident.read` and returns rows with **no note** and `noteRedacted: true`.
+- **The freeze is in both money paths.** `performEscrowRelease` checks `moneyMovementFrozen` **before** the
+  job-state decision: placed after it, a frozen job answered "Escrow cannot be released for job in status
+  IN_PROGRESS", which is misleading because the status cannot move while frozen. `performEscrowRefund` checks
+  it at the top. A mutation probe (`if (false && …)`) made exactly the three freeze tests fail and left the
+  inversion test green.
+- **Report, freeze and audit commit in one transaction.** The first version audited in a `try/catch` that
+  logged and continued; the existing C2 test refused it, correctly — raising this freezes a resident's
+  escrow and a freeze nobody can attribute is that test's whole subject. The helper accepts a caller-owned
+  transaction, so all three commit together or not at all.
+- **Four defects found while wiring, three of them pre-existing:**
+  1. `ADMIN_AUDIT_ACTIONS` was missing **five** actions the shipped code already writes
+     (`SAFETY_APPEAL_DECIDE`, `MAINTENANCE_ENTERED`/`EXITED`, `ANNOUNCEMENT_PUBLISHED`/`WITHDRAWN`). Each
+     throws at runtime in an audit path — after the decision was made. Found only because a sixth action made
+     the test exercise the list.
+  2. The callable was exported as `withdrawIncapacityReportCallable`, so the **deployed name** would not have
+     matched the client contract: a `NOT_FOUND` with both sides looking correct. A test now compares every
+     incapacity contract to a real export and rejects the suffix.
+  3. `FakeFirestore` silently dropped `{ merge: true }` inside transactions, so a partial write was simulated
+     as a whole-document replace. A harness that changes the meaning of a write cannot be trusted.
+  4. The emergency notice promised *"our support team, who will call you back"* and the resident message
+     reassured *"No one is in trouble"*. Nothing in `functions/` reads a phone number for this flow or places
+     an outbound call, and the platform cannot know whether anyone is in trouble. Both removed; a test fails
+     on any user-facing literal promising a callback, and an older test that **asserted** the reassurance was
+     inverted with the reason recorded.
+- **UI (written, NOT compiled, NOT device-tested).** `WorkerIncapacitySheet` (notice first, one-tap chips,
+  withdraw), `IncapacityDeskSheet` (operator queue, waiting minutes, no note), a drawer entry **below** the SOS
+  desk, and an entry point **above** Cancel on each job card — Cancel only closes the job on the device, which
+  is the wrong button when somebody has collapsed. The decisions that can be wrong live in
+  `IncapacityReportLogic` with 8 JVM tests, including one that reads `MIN_INCAPACITY_NOTE` out of the server
+  file so the two minimums cannot drift.
+- **Rules.** The collection has no `match` block and Firestore denies undeclared paths — correct but implicit.
+  `rules-test/firestore.rules.test.mjs` now executes the denial for the reporter, the other party and an
+  operator-looking account, so a future permissive wildcard fails there rather than in production.
+
+Verified: `tsc` clean, **2011/2011** backend tests, **124/125** guards (the failure is the JDK-only lint
+report), **176** rules tests pinned in CI. Not verified: the Kotlin has never been compiled here (no local
+JDK) and no device has run it.
+
+## 2026-12-11 — Task 43 / Task 44: the bug report gets a door, the drawer gets structure
+
+Three defects, each one a thing that was **built and unreachable** — the class the audit calls worst,
+because a feature nobody can reach still scores as done on any dashboard.
+
+- **REM-146:** `bugReporting.ts`, the `submitBugReport` callable and the operator triage queue were
+  complete and correct since REM-116, and **no screen called any of it**. `grep -n bugReport
+  app/src/main/java` returned three matches: the callable contract, and two lines of the service wrapper
+  around it. So a person with a broken app still had no path, wrote a one-star review instead (exactly
+  what REM-116 exists to prevent), and the triage queue — correct, tested, escalated at 48 hours — was
+  permanently empty. Now `BugReportSheet.kt` behind a drawer entry under **Help & Support**, wired through
+  `SkillsExchangeViewModel.submitBugReport` to the existing service call. The sheet shows the **server's**
+  reference and treats a null as failure: a 200 with no reference means nothing was stored, and telling
+  someone "reported" when it was not is the single most damaging thing the screen could do.
+- **REM-147:** the drawer was one flat list — an operator console sat between *Job history* and *Data
+  backup* — and **Suggest an Improvement did not exist in any form**. A person with an idea had to file it
+  as a bug. It is now a separate door: a separate collection, its own status vocabulary, and — the part
+  that matters — **no 48-hour triage SLA**. Routing an idea into the defect queue would have made every
+  suggestion look like a missed fix deadline from the second day, and the SLA number operators are judged
+  on would drift upward for reasons nobody could act on. `buildSuggestion` **reuses** `redact()`,
+  `sanitiseDiagnostics()` and `makeReference()` rather than copying them; a test proves it by failing when
+  the redaction call is removed.
+- **Task 44 grouping:** Help & Support (bug, suggestion) and Operator Tools (admin queue, SOS desk,
+  arbitration, safety desk) are now labelled sections. **No entry was removed**, and the operator group
+  moved below the person's own records rather than between them.
+
+**Guards that fired on this work, all correctly:** `check_contracts_are_called` refused `submitSuggestion`
+as registered-but-uncalled — the exact defect class this round fixes, on the new code; `check_firestore_indexes`
+refused the new query until `improvement_suggestions(reporterUid, createdAt)` was declared;
+`check_ui_copy` refused the drawer strings until they were translated into `values-sw`; and it refused my
+**character counters**, which is the guard being right for a reason I did not expect — it cannot tell a
+digit from a sentence, and a guard that guessed would eventually guess wrong.
+
+**Measured:** functions **1722/1722** (was 1715; +7 for suggestions), guards **121/122** with the
+unchanged `check_lint_report` environment failure, `prd.json` **329 stories** agreeing row for row with
+TASKS.md. Kotlin is **static-only** verified: there is no JDK or SDK in this environment, so the UI is
+reviewed, not compiled, and this line says so rather than letting "implemented" imply "installed".
+
+## REM-109 … REM-121 — master audit rounds 1–2
+
+Thirteen defects, eleven of them found by reading code that the test suite already reported green.
+
+- **REM-109 (P0):** dispatch, acceptance and decline each gated on the LOCAL job spelling (`POSTED`,
+  `QUOTING`) while the app writes the Firestore spelling (`REQUESTED`, `QUOTED`). On real data dispatch
+  never selected a job and reported an empty service area, and a worker's accept or decline was refused.
+  Three modules held three copies of the same two strings. Now one shared
+  `functions/src/matching/jobStatusVocabulary.ts`, and `check_job_status_vocabulary_agreement.mjs` reads
+  the **Kotlin translation table** so the two cannot drift apart again.
+- **REM-110:** `firestoreValue(EXPIRED)` returned `"CANCELLED"`, so the server could not tell a
+  withdrawal from a timeout. Now `"EXPIRED"`.
+- **REM-111:** escrow could be released while the job was still `IN_PROGRESS` — a money hole, because the
+  **owner** calls release. The client was already stricter. Reduced to `COMPLETED`/`WORK_COMPLETED`.
+- **REM-112:** `fullName` and `phoneNumber` stayed client-writable after verification, and `worker_kyc`
+  stores no legal name, so the profile field was the only record of a verified identity. Frozen once
+  verified, on update, create **and** delete (delete-and-recreate was the second door), with
+  `check_identity_fields_protected.mjs` enforcing all three.
+- **REM-113:** no feature flags or maintenance mode existed; a capability could only be closed by a
+  deploy. Now server-enforced flags with a kill switch, an unkillable fraud check, and selective
+  maintenance that leaves SOS, in-progress writes, disputes and support working — reads are never gated.
+- **REM-114:** no immutable job history, so every transition destroyed the evidence of the previous one.
+  Now an append-only `jobs/{jobId}/history`, ordered by sequence, idempotent, unreadable by non-parties.
+- **REM-115:** Google sign-in was OFF in every clean build because its client id came only from the
+  environment; and a lost SIM was a permanent lockout. Now the tracked `google-services.json` supplies the
+  WEB client id, and recovery is an evidenced, dual-approved workflow with an objection window.
+- **REM-116:** no bug-reporting path. Now a reference-numbered report with **allowlisted** diagnostics and
+  structural redaction that cannot carry a token, a password or an OTP — enforced server-side.
+- **REM-117:** no invoice or earnings statement. Now revisions a worker proposes and only the resident can
+  approve, an invoice total summed from APPROVED lines only, and UTC monthly statements that name what
+  they excluded. No downloads.
+- **REM-118 (critical):** two defects that only make sense together. `transitionJobStatus` — the secured
+  boundary every progress move in the app goes through — wrote the new status to Room and returned. It never
+  mirrored, so the move was real on the phone that made it and invisible everywhere else: the other party
+  never saw it, `onJobChanged` never recorded it, the dispatcher kept matching the old status. Its tests
+  passed because a test that reads Room after writing Room asks the same database twice. And once mirrored,
+  the move could not reach the server: rules Case 2 and Case 3 compared `request.auth.uid` to
+  `assignedProviderId`, a **catalogue** id such as `"prov_1"` — seed data with no `users/{id}` document behind
+  it — so the comparison was false for every caller who ever tried it. No worker could mark work started or
+  finished, and a worker who cannot mark COMPLETED cannot be paid, because the release path requires a
+  finished job. Neither failure produced anything a user could report. The server is now the authority
+  (`jobTransitions.ts`, with `graphVerdict` for triggers, which have no actor to name); the local write is
+  reverted when the server refuses it; the worker gets its real edges via `WORKER_PROGRESS_STATES`; and the
+  rules compare against `assignedProviderUid`, with the catalogue field kept only as an OR'd legacy fallback.
+  Two guards: `check_job_transition_parity.mjs` compares the server and Kotlin machines edge by edge in both
+  directions, and `check_rules_worker_identity.mjs` encodes why the defect hid — a catalogue field OR'd with
+  its own actor's uid field can only GRANT and is legitimate, while a catalogue field as a sole gate can only
+  DENY, and a rule that denies everyone looks exactly like one that works.
+
+- **REM-119:** an appeal that succeeded handed the dispute back to the administrator it had just overruled.
+  `decide` requires the decider to be `assignedAdministrator`; an overturn cleared `decision` but left that
+  field set. So the person the appeal had overruled was immediately eligible to decide again — and the natural
+  thing to do is reach the opposite verdict. The appeal changed the record and did not have to change the
+  outcome. Fixed in two independent layers, because either alone is bypassable: the overturn recuses them
+  **and** clears the assignment, and `decide` refuses anyone recused.
+- **REM-120 (critical):** the tested dispute core governed *opening* a dispute and nothing else. `resolveDispute`
+  — the callable the administrator's screen calls — checked that the resolution was one of three strings and
+  wrote the document. It never asked whether the dispute was still open, so "review this again" was a supported
+  operation and the trace was gone, because the write overwrites `resolutionType`/`resolvedAt`. It required no
+  evidence for a decision against a party and no stated reason, and it ignored the recusal list. Now a pure
+  resolution policy the callable must pass, and whose **decision** supplies every field written including the
+  refund amount. Evidence and a reason are required for adverse outcomes only — an open dispute blocks
+  settlement, so requiring evidence to dismiss a baseless claim would freeze a worker's pay for ever.
+- **REM-121:** no appeal callable existed. `disputeWorkflow` has modelled appeals since it was written — only a
+  party, only a decided dispute, only inside seven days, never reviewed by the original decider — and not one
+  rule was reachable, so a party who disagreed had no route to say so. `appealDispute` implements both halves:
+  the original decider cannot review their own decision, an overturn recuses them and clears the resolution
+  fields (a stale `REFUND_FULL` on a reopened dispute is a ruling that no longer stands still able to move
+  money through the settlement gate), and an overturn moves no money by itself.
+
+### REM-122 — a rules helper declared in one match block and called from another
+
+Found by CI, after this batch's first push, which is the point worth recording: the local battery was green
+because the rules suite needs a JVM this environment does not have, and because no guard in the repository
+knew that Firestore scopes a function to its enclosing `match` block.
+
+`changesIdentityField()` and `isVerifiedIdentity()` were written inside `match /worker_kyc/{userId}` and called
+from the `users` rules roughly 470 lines below. The file COMPILED — the emulator only resolves the name when
+the branch is evaluated — so the defect appeared as four rules failures that read like a permissions bug:
+account erasure, ordinary profile edits, account creation, and a verified worker rewriting their approved name.
+The worst is ordinary profile edits: the rule intended to freeze identity fields ONLY once verified instead
+refused every profile update for every user, and the same failure denied account creation. Both helpers are
+hoisted to the documents scope.
+
+`scripts/check_rules_function_scope.mjs` (7 selftests) now parses the brace structure, builds the scope tree
+and fails when a declared function is called from a scope that cannot see it. Reverting the fix makes it print
+the same four call sites the emulator printed (712, 719 twice, 729).
+
+Also in this pass, two defects of my own that CI exposed in REM-120's surface:
+
+- The refunds-disabled gate ran AFTER the resolution policy, so an operator touching a refund while
+  `REFUNDS_ENABLED` is false was told "this needs evidence on file" — a demand they could satisfy, for an
+  operation that would still be refused. The gate now answers first, because "the feature is switched off" is
+  the true and actionable reason.
+- `resolutionType` became required, but the client contract declares it optional. It is optional again, and an
+  ABSENT one is read as `NO_ACTION` — the outcome that takes nothing from anybody and moves no money — so a
+  missing field can never silently become a refund or a suspension. An unknown value is still refused.
+
+Second round on the same story, because hoisting the helpers made the file compile and CI then failed
+differently: `evaluation error at L719`/`L730` instead of `Function not found`. `isVerifiedIdentity` read
+only `worker_kyc`, while the admin review also writes `users/{uid}.workerKycStatus` and the app treats that
+flag as the answer -- so an account carrying the APPROVED flag with no `worker_kyc` document was treated as
+unverified and could rename itself. The predicate now reads both.
+
+Two of the three remaining failures were FIXTURES asserting the opposite of the rule: they used the
+globally KYC-approved `OWNER` account while describing an ordinary or unverified person, so the erase test
+claimed a verified profile could be self-erased and the ordinary-profile-edits test renamed a verified
+account. Both now build the account they actually mean, and each also asserts the verified half, so the
+pair cannot drift into "everything is allowed". The third assertion was mine and simply wrong: it required
+a brand-new UNVERIFIED account to be refused a profile carrying a name -- that is sign-up, and it must
+succeed. It now pins the delete-and-recreate route instead.
+
+`check_identity_fields_protected` was extended to prove the predicate reads both sources; pointed at the
+worker_kyc-only version it names the consequence.
+
+Evidence: `functions` suite 1715/1715; rules suite 149 tests (CI-pinned); battery 121/122 `check_*` (the
+failure is the JDK-only lint); guards 126. Probes recorded per story in `prd.json`. The rules suite is
+CI-only here, so the proof for REM-122 is the published `ci-logs-rules` log from the fixing commit.
+
 ## 2026-11-24 — ninth pass: the SOS desk could acknowledge an emergency and never close it
 
 Found while auditing the four callables no test file referenced. `acknowledgeSos` and

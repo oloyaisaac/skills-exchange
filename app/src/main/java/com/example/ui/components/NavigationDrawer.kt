@@ -34,6 +34,7 @@ import com.example.R
 import com.example.data.db.UserProfileEntity
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
+import com.example.data.remote.has
 
 /**
  * Extract initials from a full name string.
@@ -71,7 +72,6 @@ fun AppNavigationDrawer(
     onOpenProfileSettings: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenDisputes: () -> Unit = {},
-    onOpenDataBackup: () -> Unit = {},
     onOpenPrivacyPolicy: () -> Unit = {},
     onOpenDeleteAccount: () -> Unit = {},
     // R06-P2-03: attach Google sign-in to the account that is already signed in.
@@ -88,13 +88,60 @@ fun AppNavigationDrawer(
      * the host decides the unlock; the backend `admin` claim stays the authorizer.
      */
     isAdminUnlocked: Boolean = false,
+    /**
+     * GAP-006: what the server said this account may do, so the drawer can show the honest subtitle.
+     *
+     * The drawer previously had one bit. An operator whose role excluded `incident.read` saw the SOS desk
+     * entry exactly like a safety officer's and entered an empty desk; one whose role excluded
+     * `verification.review` saw "0 pending" instead of "your role cannot review". Both read as the
+     * product being broken rather than the role being scoped. Defaults to `Loading` so the drawer never
+     * asserts a capability before the server has answered.
+     */
+    adminAccess: com.example.data.remote.AdminAccess = com.example.data.remote.AdminAccess.Loading,
     adminPendingCount: Int = 0,
     onOpenAdminQueue: () -> Unit = {},
     // REM-040: SOS desk. The count is shown so an active emergency is visible from the drawer,
     // not hidden one tap deeper — an operator who has to guess whether someone needs help is
     // the failure mode this story exists to remove.
     onOpenAdminSosDesk: () -> Unit = {},
+    /**
+     * Scenario 3: the incapacity desk.
+     *
+     * A SIBLING of the SOS desk rather than a section inside it. An SOS is raised by the person in danger and
+     * is written on their device; an incapacity report can be raised by the OTHER party, is written by the
+     * server in the same transaction that freezes the escrow, and carries different evidence. Folding them
+     * into one list would put two different response obligations behind one queue, and the slower one would
+     * inherit the urgency of the faster. Defaulted so every existing caller keeps compiling.
+     */
+    onOpenIncapacityDesk: () -> Unit = {},
+    /**
+     * Scenario 8: "was that really you?".
+     *
+     * A DIFFERENT KIND OF ENTRY from the two desks above it: those are operator queues, and this one is for
+     * ANYBODY. It exists because the attack arrives as a phone call, not as a session, and a person needs to
+     * be able to answer "was that you?" without finding an operator first -- by the time an operator replies
+     * they may have given away a code.
+     */
+    onOpenImpersonationCheck: () -> Unit = {},
+    /** Scenario 8, operator side: the fraud queue. */
+    onOpenImpersonationDesk: () -> Unit = {},
+    /**
+     * GAP-010: the licence review desk.
+     *
+     * Its own entry rather than a tab inside the verification queue, because the CAPABILITY is
+     * different: `verification.review` admits a worker's documents, `verification.licence` certifies
+     * that a gas fitter is licensed. They are separate grants in the role matrix, so an officer can
+     * legitimately hold one and not the other, and folding the desks together would show the second
+     * to somebody the server would refuse.
+     */
+    onOpenLicenceQueue: () -> Unit = {},
+    /** Whether this account holds `verification.licence`, so the entry can say why it is unavailable. */
+    canReviewLicences: Boolean = false,
+    /** Pending licence submissions, for the subtitle. 0 until an operator opens the desk once. */
+    licenceQueueCount: Int = 0,
     adminActiveSosCount: Int = 0,
+    /** Open incapacity reports, for the desk's subtitle. Defaulted so no caller must change to compile. */
+    incapacityOpenCount: Int = 0,
     /** AUDIT-A-ARBITRATE: opens the dispute arbitration console. UI visibility only —
      * the `resolveDispute` callable + firestore.rules remain the real authorizer.
      */
@@ -105,7 +152,62 @@ fun AppNavigationDrawer(
     onOpenSafetyDesk: () -> Unit = {},
     /** INCIDENT-01: report that someone is unsafe. NOT admin-gated — this is the ordinary user's
      *  door, and it must be reachable by the person who is frightened, not only by an operator. */
-    onOpenSafetyIncident: () -> Unit = {}
+    onOpenSafetyIncident: () -> Unit = {},
+    /**
+     * T43: the Report a Bug sheet. This entry existed nowhere before this pass — the backend had been
+     * complete for several rounds and no screen called it, so a user had no way to file a defect.
+     */
+    onOpenSavedWorkers: () -> Unit = {},
+    onOpenInviteFriends: () -> Unit = {},
+    /** Requirement 48: the appeal route, so a restricted account has somewhere to answer from. */
+    onOpenSafetyAppeal: () -> Unit = {},
+    /**
+     * Requirement 48: the operator's appeal queue. A separate entry from `onOpenSafetyAppeal` because the
+     * two audiences are opposites: one is the person under restriction asking for review, the other is a
+     * reviewer deciding it. Sharing an entry would show one to the other.
+     */
+    onOpenAppealQueue: () -> Unit = {},
+    /**
+     * Requirement 50: the queue of personal-data access requests. Operator-only in practice -- the
+     * callable behind it requires `privacy.request.read` -- so this is another entry most accounts will
+     * never be able to load anything from.
+     */
+    onOpenDataAccessQueue: () -> Unit = {},
+    /** Requirement 49: what the platform has told people. Every account can read its own list. */
+    onOpenAnnouncements: () -> Unit = {},
+    /**
+     * Requirement 49: how many notices are unread.
+     *
+     * A number rather than a dot, because the badge is the only thing that tells a person whether a
+     * CRITICAL notice they dismissed without reading is still waiting for them. A dot would be satisfied
+     * by the same dismissal it exists to see through.
+     */
+    unreadAnnouncements: Int = 0,
+    /** Requirement 49: the publisher's half. `announcement.publish` is held by `super_admin` only. */
+    onOpenAnnouncementComposer: () -> Unit = {},
+    /**
+     * Item C: the maintenance switch.
+     *
+     * Visible to everyone, usable by almost nobody: `platform.maintenance` is held by `super_admin`, and
+     * the server enforces it. Showing the entry is deliberate -- a person who can see the switch and not
+     * use it knows who to ask, while one who sees nothing assumes the platform has no such control.
+     */
+    onOpenMaintenanceMode: () -> Unit = {},
+    onOpenBugReport: () -> Unit = {},
+    /**
+     * T44: Suggest an Improvement. Distinct from a bug on purpose, and distinct from a support ticket:
+     * a suggestion is not a complaint, and routing it into a triage queue with an SLA is how suggestions
+     * stop being read.
+     */
+    onSuggestImprovement: () -> Unit = {},
+    /**
+     * GAP-007 AC4: the reports this person filed.
+     *
+     * It lives beside "Report a Bug" in the drawer because that is where a person who has already
+     * reported something goes looking afterwards. Without it, filing is a message into a void: the
+     * only rational response to not knowing whether a report was read is to file it again.
+     */
+    onOpenReportHistory: () -> Unit = {}
 ) {
     if (!isOpen) return
 
@@ -164,14 +266,14 @@ fun AppNavigationDrawer(
 
                                 Column {
                                     Text(
-                                        text = "SKILLS EXCHANGE",
+                                        text = stringResource(R.string.navigationdr_skills_exchange),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         letterSpacing = 0.5.sp,
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "Hyperlocal Resident Network",
+                                        text = stringResource(R.string.navigationdr_hyperlocal_resident_network),
                                         fontSize = 10.sp,
                                         color = Slate500
                                     )
@@ -385,7 +487,7 @@ fun AppNavigationDrawer(
                     // 3. Theme Selector
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "APPEARANCE & THEME",
+                            text = stringResource(R.string.navigationdr_appearance_theme),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate500,
@@ -441,7 +543,7 @@ fun AppNavigationDrawer(
                     // 4. Menu Actions
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "ACCOUNT & SERVICES",
+                            text = stringResource(R.string.navigationdr_account_services),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate500,
@@ -526,25 +628,129 @@ fun AppNavigationDrawer(
                             }
                         )
 
-                        // AUDIT-A-CONSOLE: operator-only queue entry. Locked subtitle by
-                        // default; the sheet itself enforces the same lock on actions.
+                        // T44 / T43: HELP & SUPPORT.
+                        //
+                        // Placed above the operator tools and below the person's own records, because
+                        // this is the group an ordinary user looks for when something is wrong, and
+                        // "Report a Bug" must not be below an operator console in the reading order.
+                        Text(
+                            text = stringResource(R.string.drawer_section_help),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Slate500,
+                            letterSpacing = 0.8.sp,
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                        )
+
+                        // Requirement 38: the invite foundation. Labelled plainly rather than as
+                        // "earn money", because no reward amount has been approved.
                         DrawerMenuItem(
-                            icon = Icons.Outlined.AdminPanelSettings,
-                            title = stringResource(R.string.drawer_admin_title),
-                            subtitle = if (isAdminUnlocked) {
-                                if (adminPendingCount > 0) {
-                                    stringResource(R.string.drawer_admin_sub_count, adminPendingCount)
-                                } else stringResource(R.string.drawer_admin_sub_empty)
-                            } else stringResource(R.string.drawer_admin_sub_locked),
-                            badgeText = stringResource(
-                                if (isAdminUnlocked) R.string.drawer_admin_badge_open
-                                else R.string.drawer_admin_badge_locked
-                            ),
-                            badgeColor = if (isAdminUnlocked) IndustrialEmerald else Slate500,
+                            icon = Icons.Outlined.CardGiftcard,
+                            title = stringResource(R.string.drawer_invite_title),
+                            subtitle = stringResource(R.string.drawer_invite_sub),
                             onClick = {
                                 onDismiss()
-                                onOpenAdminQueue()
+                                if (!isAuthenticated) onTriggerAuth() else onOpenInviteFriends()
                             }
+                        )
+
+                        // Requirement 37: the resident's own list. Private, and grouped with their
+                        // records rather than with discovery, because it is something they built.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.BookmarkBorder,
+                            title = stringResource(R.string.drawer_saved_title),
+                            subtitle = stringResource(R.string.drawer_saved_sub),
+                            onClick = {
+                                onDismiss()
+                                if (!isAuthenticated) onTriggerAuth() else onOpenSavedWorkers()
+                            }
+                        )
+
+                        // Requirement 48: the appeal route. Deliberately worded for the person who needs
+                        // it ("if your account was restricted") rather than as a general feature, because
+                        // somebody who is not restricted should not read it as an accusation.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Gavel,
+                            title = stringResource(R.string.drawer_appeal_title),
+                            subtitle = stringResource(R.string.drawer_appeal_sub),
+                            onClick = {
+                                onDismiss()
+                                if (!isAuthenticated) onTriggerAuth() else onOpenSafetyAppeal()
+                            }
+                        )
+
+                        // Scenario 8: "was that really you?". Placed ABOVE the bug report, next to the
+                        // safety entries, because the person looking for it is in the middle of being
+                        // defrauded -- not browsing for a way to file feedback. Burying it under "Report a
+                        // bug" would be exactly the delay the attacker is counting on.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.PhoneInTalk,
+                            title = stringResource(R.string.impersonation_open_action),
+                            subtitle = stringResource(R.string.impersonation_intro),
+                            onClick = {
+                                onDismiss()
+                                if (!isAuthenticated) onTriggerAuth() else onOpenImpersonationCheck()
+                            }
+                        )
+
+                        // T43: the missing entry. The backend has been complete since bugReporting.ts
+                        // landed; nothing in the app called submitBugReport, so the operator triage
+                        // queue was staring at an empty list and every non-crashing defect went
+                        // unreported.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.BugReport,
+                            title = stringResource(R.string.drawer_bug_title),
+                            subtitle = stringResource(R.string.drawer_bug_sub),
+                            onClick = {
+                                onDismiss()
+                                if (!isAuthenticated) onTriggerAuth() else onOpenBugReport()
+                            }
+                        )
+
+                        // GAP-007 AC4: where a person checks what became of a report. Placed
+                        // immediately AFTER "Report a Bug" and before suggestions, because it is the
+                        // follow-up to the entry above it rather than a peer of it.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Shield,
+                            title = stringResource(R.string.drawer_reports_title),
+                            subtitle = stringResource(R.string.drawer_reports_sub),
+                            onClick = {
+                                onDismiss()
+                                if (!isAuthenticated) onTriggerAuth() else onOpenReportHistory()
+                            }
+                        )
+
+                        // T44: a suggestion is not a bug and not a complaint. Routing it into a triage
+                        // queue with an SLA is how suggestions stop being read.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Lightbulb,
+                            title = stringResource(R.string.drawer_improve_title),
+                            subtitle = stringResource(R.string.drawer_improve_sub),
+                            onClick = {
+                                onDismiss()
+                                if (!isAuthenticated) onTriggerAuth() else onSuggestImprovement()
+                            }
+                        )
+
+                        // T44: operator tools, grouped and LAST.
+                        //
+                        // These four used to sit inside the same flat list as the wallet and the history,
+                        // so a resident scrolling their own menu passed the SOS desk, the verification
+                        // queue, the arbitration console and the safety desk on the way to "Delete
+                        // Account". Grouping them is not cosmetic: it is the difference between an
+                        // operator console and a product menu, and it is the arrangement a person can
+                        // scan without wondering which of these is theirs.
+                        //
+                        // They remain VISIBLE rather than hidden, because hiding them behind a secret
+                        // would be security theatre -- `requireCapability` on the callable is the real
+                        // gate, and the locked subtitle already says so.
+                        Text(
+                            text = stringResource(R.string.drawer_section_operator),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Slate500,
+                            letterSpacing = 0.8.sp,
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
                         )
 
                         // REM-040: the SOS desk. Distinct from the verification queue on purpose:
@@ -554,6 +760,11 @@ fun AppNavigationDrawer(
                             title = stringResource(R.string.drawer_sos_title),
                             subtitle = when {
                                 !isAdminUnlocked -> stringResource(R.string.drawer_admin_sub_locked)
+                                // GAP-006: the queue is gated on `incident.read`. An operator without it
+                                // enters an EMPTY emergency desk, which reads as "nothing is happening".
+                                // Saying the role is what withholds the list is the only safe subtitle.
+                                !adminAccess.has(com.example.data.remote.AdminCapability.INCIDENT_READ) ->
+                                    stringResource(R.string.drawer_sub_needs_incident_read)
                                 adminActiveSosCount > 0 ->
                                     stringResource(R.string.drawer_sos_sub_count, adminActiveSosCount)
                                 else -> stringResource(R.string.drawer_sos_sub_empty)
@@ -565,6 +776,88 @@ fun AppNavigationDrawer(
                             onClick = {
                                 onDismiss()
                                 onOpenAdminSosDesk()
+                            }
+                        )
+
+                        // Scenario 3: the incapacity desk, beside the SOS desk and below it.
+                        //
+                        // BELOW, DELIBERATELY. If both queues are full, the SOS is the one where a person is
+                        // in danger right now; the incapacity report is a job that has stopped. That ordering
+                        // is the only ranking signal this drawer gives, and it should point the right way.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.HealthAndSafety,
+                            title = stringResource(R.string.drawer_incapacity_title),
+                            subtitle = if (!isAdminUnlocked) {
+                                stringResource(R.string.drawer_admin_sub_locked)
+                            } else if (!adminAccess.has(com.example.data.remote.AdminCapability.INCIDENT_READ)) {
+                                stringResource(R.string.drawer_sub_needs_incident_read)
+                            } else if (incapacityOpenCount > 0) {
+                                stringResource(R.string.drawer_incapacity_sub_count, incapacityOpenCount)
+                            } else {
+                                stringResource(R.string.drawer_incapacity_sub_empty)
+                            },
+                            onClick = {
+                                onDismiss()
+                                onOpenIncapacityDesk()
+                            }
+                        )
+
+                        // Scenario 8, operator side: reports of impostors, with money lost first.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Gavel,
+                            title = stringResource(R.string.impersonation_desk_title),
+                            subtitle = if (!isAdminUnlocked) {
+                                stringResource(R.string.drawer_admin_sub_locked)
+                            } else {
+                                stringResource(R.string.impersonation_desk_subtitle)
+                            },
+                            onClick = {
+                                onDismiss()
+                                onOpenImpersonationDesk()
+                            }
+                        )
+
+                        // AUDIT-A-CONSOLE: operator-only queue entry. Locked subtitle by
+                        // default; the sheet itself enforces the same lock on actions.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.AdminPanelSettings,
+                            title = stringResource(R.string.drawer_admin_title),
+                            subtitle = when {
+                                !isAdminUnlocked -> stringResource(R.string.drawer_admin_sub_locked)
+                                !adminAccess.has(com.example.data.remote.AdminCapability.VERIFICATION_REVIEW) ->
+                                    stringResource(R.string.drawer_sub_needs_verification_review)
+                                adminPendingCount > 0 ->
+                                    stringResource(R.string.drawer_admin_sub_count, adminPendingCount)
+                                else -> stringResource(R.string.drawer_admin_sub_empty)
+                            },
+                            badgeText = stringResource(
+                                if (isAdminUnlocked) R.string.drawer_admin_badge_open
+                                else R.string.drawer_admin_badge_locked
+                            ),
+                            badgeColor = if (isAdminUnlocked) IndustrialEmerald else Slate500,
+                            onClick = {
+                                onDismiss()
+                                onOpenAdminQueue()
+                            }
+                        )
+
+                        // GAP-010: the licence desk. Same lock discipline as the admin queue above:
+                        // the drawer says whether the SERVER would honour the capability, and the
+                        // sheet re-checks nothing -- the callable is the authorizer.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.VerifiedUser,
+                            title = stringResource(R.string.drawer_licence_queue_title),
+                            subtitle = when {
+                                !isAdminUnlocked -> stringResource(R.string.drawer_licence_queue_sub_locked)
+                                !canReviewLicences ->
+                                    stringResource(R.string.drawer_licence_queue_no_capability)
+                                licenceQueueCount > 0 ->
+                                    stringResource(R.string.drawer_licence_queue_sub_count, licenceQueueCount)
+                                else -> stringResource(R.string.drawer_licence_queue_sub_empty)
+                            },
+                            onClick = {
+                                onDismiss()
+                                onOpenLicenceQueue()
                             }
                         )
 
@@ -592,15 +885,83 @@ fun AppNavigationDrawer(
                             }
                         )
 
+                        // Item C: the maintenance switch.
                         DrawerMenuItem(
-                            icon = Icons.Outlined.FileDownload,
-                            title = stringResource(R.string.drawer_backup_title),
-                            subtitle = stringResource(R.string.drawer_backup_sub),
+                            icon = Icons.Outlined.Build,
+                            title = stringResource(R.string.drawer_maintenance_title),
+                            subtitle = stringResource(R.string.drawer_maintenance_sub),
                             onClick = {
                                 onDismiss()
-                                onOpenDataBackup()
+                                onOpenMaintenanceMode()
                             }
                         )
+
+                        // Requirement 49: announcements, in both directions.
+                        //
+                        // Two entries rather than one because the audiences are opposite: every account may
+                        // read what it has been told, and only a publisher may address the market. The
+                        // composer is visible here for the same reason the operator queues are -- the
+                        // capability behind it refuses anyone else, so showing it discloses nothing.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Notifications,
+                            title = stringResource(R.string.drawer_announcements_title),
+                            subtitle = stringResource(R.string.drawer_announcements_sub),
+                            badgeText = if (unreadAnnouncements > 0) unreadAnnouncements.toString() else null,
+                            badgeColor = RedDanger,
+                            onClick = {
+                                onDismiss()
+                                onOpenAnnouncements()
+                            }
+                        )
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Campaign,
+                            title = stringResource(R.string.drawer_announcement_compose_title),
+                            subtitle = stringResource(R.string.drawer_announcement_compose_sub),
+                            onClick = {
+                                onDismiss()
+                                onOpenAnnouncementComposer()
+                            }
+                        )
+
+                        // Requirement 50: answering requests for a copy of one's own data.
+                        //
+                        // The queue is the operator half of a statutory right. Visibility only, exactly as
+                        // the two above: `getDataAccessQueue` requires `privacy.request.read`, so an ordinary
+                        // account that opened this would be refused by the server rather than shown data.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Person,
+                            title = stringResource(R.string.drawer_access_queue_title),
+                            subtitle = stringResource(R.string.drawer_access_queue_sub),
+                            onClick = {
+                                onDismiss()
+                                onOpenDataAccessQueue()
+                            }
+                        )
+
+                        // Requirement 48: deciding appeals against safety restrictions.
+                        //
+                        // UI visibility only, like the desk above it: `getSafetyAppealQueue` and
+                        // `decideSafetyAppeal` both require `incident.investigate`, so an ordinary account
+                        // that opened this would be refused by the server rather than shown anything.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Gavel,
+                            title = stringResource(R.string.drawer_appeal_queue_title),
+                            subtitle = stringResource(R.string.drawer_appeal_queue_sub),
+                            onClick = {
+                                onDismiss()
+                                onOpenAppealQueue()
+                            }
+                        )
+
+                        // Requirement 50: the general-purpose "back up my data" entry is REMOVED.
+                        //
+                        // It offered a share-sheet of local tables -- a file the ordinary user could send
+                        // anywhere, with no identity check and no record that it happened. In its place is
+                        // a request for a copy through support, which is what a lawful access request
+                        // actually needs: a verified identity, a controlled delivery and an audit row.
+                        //
+                        // The privacy entry below is NOT the export. It records consent, explains what is
+                        // held and how long, and opens that request -- it no longer mints a file.
 
                         DrawerMenuItem(
                             icon = Icons.Outlined.Policy,
@@ -657,7 +1018,7 @@ fun AppNavigationDrawer(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sign Out of Account", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.navigationdr_sign_out_of_account), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         Button(
@@ -675,7 +1036,7 @@ fun AppNavigationDrawer(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sign In / Register", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.navigationdr_sign_in_register), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -685,7 +1046,7 @@ fun AppNavigationDrawer(
                         // 1.0.0. A bug report anchored to a version the build never produced is
                         // untraceable, and the owner's screenshot is now evidence of a version that
                         // does not exist. Read the version the build actually stamped in.
-                        text = "Skills Exchange App v${BuildConfig.VERSION_NAME} • Hyperlocal Network",
+                        text = stringResource(R.string.navigationdr_skills_exchange_app_v_buildconfig_version),
                         fontSize = 10.sp,
                         color = Slate500,
                         modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)

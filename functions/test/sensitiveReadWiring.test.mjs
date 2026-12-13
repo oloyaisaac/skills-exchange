@@ -122,7 +122,13 @@ test("the ledger collection is admin-readable and unwritable from a client", () 
   const rules = fs.readFileSync(new URL("../../firestore.rules", import.meta.url), "utf8");
   const block = rules.match(/match \/sensitive_access_ledger\/\{[^}]+\} \{([^}]*)\}/);
   assert.ok(block, "sensitive_access_ledger must have an explicit rule, not default-deny alone");
-  assert.match(block[1], /allow read: if isAdmin\(\)/);
+  // SEC-010: this assertion used to require `allow read: if isAdmin()`, which pinned the DEFECT rather
+  // than the intent. The intent of the test -- as its own name and comment say -- is that the rule was not
+  // forgotten and that the ledger is unwritable from a client. Flat `isAdmin()` also meant a
+  // read_only_auditor could read the ledger outside the callable, which is the opposite of an audit trail.
+  // The capability helper is the correct gate, and the role list behind it is checked against the server's
+  // GRANTS in firestoreRulesRoleParity.test.mjs rather than restated here.
+  assert.match(block[1], /allow read: if canReadAudit\(\)/);
   assert.match(block[1], /allow write: if false/);
 });
 

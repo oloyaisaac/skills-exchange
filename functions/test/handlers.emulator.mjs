@@ -18,6 +18,17 @@ process.env.OPPORTUNITY_REF_SECRET = process.env.OPPORTUNITY_REF_SECRET || "emul
 import test from "node:test";
 import assert from "node:assert/strict";
 import admin from "firebase-admin";
+import { createHash } from "node:crypto";
+
+/**
+ * The document id `blockUser` writes, recomputed here rather than duplicated.
+ *
+ * A hash, because uids are opaque and may contain "_": `${blocker}_${blocked}` lets `a_b` blocking `c`
+ * and `a` blocking `b_c` collide, so one block silently overwrites another. The id is not readable by
+ * any rule -- they all use the stored `blockerUid` field -- so only the writer and this test need it.
+ */
+const blockIdOf = (blockerUid, blockedUid) =>
+  createHash("sha256").update(`${blockerUid}\u0000${blockedUid}`).digest("hex").slice(0, 32);
 import functionsTest from "firebase-functions-test";
 import { rateDocId } from "../lib/rateLimit.js";
 // The version the server requires. Imported rather than copied: a hardcoded date would pass today and
@@ -43,6 +54,7 @@ const {
   getRefundStatus,
   readRefundStatus,
   resolveDispute,
+  appealDispute,
   fileDispute,
   proposeJobAgreement,
   acceptJobAgreement,
@@ -58,6 +70,11 @@ const {
   reportIncident,
   recordConsent,
   withdrawConsent,
+  blockUser,
+  unblockUser,
+  requestDataCorrection,
+  decideDataCorrection,
+  withdrawDataCorrection,
   exportMyData,
   revokeMyTokens,
   getReportsQueue,
@@ -71,6 +88,7 @@ const {
   // the table was wrong in a way the pure tests happily confirmed.
   acknowledgeSos,
   resolveSosIncident,
+  assignAdminRole,
   registerPushToken,
   resolveOpportunityLink,
   clearMyPushTokens,
@@ -112,6 +130,7 @@ const callable = {
   refundStatus: ft.wrap(getRefundStatus),
   readRefundStatus: ft.wrap(readRefundStatus),
   dispute: ft.wrap(resolveDispute),
+  appealDispute: ft.wrap(appealDispute),
   fileDispute: ft.wrap(fileDispute),
   proposeJobAgreement: ft.wrap(proposeJobAgreement),
   acceptJobAgreement: ft.wrap(acceptJobAgreement),
@@ -123,6 +142,11 @@ const callable = {
   reportIncident: ft.wrap(reportIncident),
   recordConsent: ft.wrap(recordConsent),
   withdrawConsent: ft.wrap(withdrawConsent),
+  blockUser: ft.wrap(blockUser),
+  unblockUser: ft.wrap(unblockUser),
+  requestDataCorrection: ft.wrap(requestDataCorrection),
+  decideDataCorrection: ft.wrap(decideDataCorrection),
+  withdrawDataCorrection: ft.wrap(withdrawDataCorrection),
   exportMyData: ft.wrap(exportMyData),
   revokeMyTokens: ft.wrap(revokeMyTokens),
   reportsQueue: ft.wrap(getReportsQueue),
@@ -131,6 +155,7 @@ const callable = {
   sosDispatch: ft.wrap(getSosDispatchStatus),
   sosQueue: ft.wrap(getSosQueue),
   safetyMetrics: ft.wrap(getSafetyMetrics),
+  assignAdminRole: ft.wrap(assignAdminRole),
   acknowledgeSos: ft.wrap(acknowledgeSos),
   resolveSosIncident: ft.wrap(resolveSosIncident),
   registerPushToken: ft.wrap(registerPushToken),
@@ -681,41 +706,84 @@ test("concurrent refund claims on one job: exactly one wins", async () => {
   assert.equal(rows.size, 1, "one claim, one document");
 });
 
-test("a refund claim blocks a second refund across the whole job, not just the same amount", async () => {
-  // The claim id is REFUND-<jobId>, so the gate is the JOB. My earlier comment claimed the id was
-  // derived from job AND amount, which the code never did -- and a per-amount id would let a full
-  // refund and a partial refund of the same payment both through.
+test("the same refund amount cannot be claimed twice, and different amounts are different claims", async () => {
+  // REM-027. This test used to assert the opposite for the second half: that a 5,000 claim on a job
+  // already claimed at 20,000 was refused "because the job is the unit of refundability". That made
+  // one partial refund end a job's refundability for ever, stranding the rest of the resident's
+  // money in escrow, and the claim is RELEASED when the provider fails -- so the job-level guarantee
+  // did not survive a failure either.
+  //
+  // The unit of refundability is the settled AMOUNT, and the amount that is left is enforced by
+  // `decideRefund`, which reads every committed refund on the job (see refund.test.mjs). What the
+  // claim still owes is serialising two attempts at the SAME refund.
   await reset();
   const base = { currency: "UGX", providerReferenceId: "ref-1", reason: "dispute", actor: "admin" };
   assert.equal((await claimRefund(db, "job_1", { ...base, amount: 20000 }, () => 1234)).result, "claimed");
-  assert.equal((await claimRefund(db, "job_1", { ...base, amount: 20000 }, () => 1234)).result, "already_claimed");
-  assert.equal((await claimRefund(db, "job_1", { ...base, amount: 5000 }, () => 1234)).result, "already_claimed",
-    "a partial refund of an already-claimed job must not slip through on a different amount");
+  assert.equal((await claimRefund(db, "job_1", { ...base, amount: 20000 }, () => 1234)).result, "already_claimed",
+    "the same amount must not be claimed twice");
+  assert.equal((await claimRefund(db, "job_1", { ...base, amount: 5000 }, () => 1234)).result, "claimed",
+    "a second PARTIAL refund of a different amount must be allowed; the cap lives in decideRefund");
+});
+
+test("a retry after a failure is a new claim, not a collision", async () => {
+  // `releaseRefundClaim` deletes the failed attempt's claim, so attempt 1 has to be a different id --
+  // otherwise the retry would collide with the row the failure left behind, or with itself.
+  await reset();
+  const fields = { amount: 20000, currency: "UGX", providerReferenceId: "ref-1", reason: "dispute", actor: "admin" };
+  assert.equal((await claimRefund(db, "job_1", { ...fields, attempt: 0 }, () => 1234)).result, "claimed");
+  assert.equal((await claimRefund(db, "job_1", { ...fields, attempt: 1 }, () => 1234)).result, "claimed",
+    "a retry must be claimable");
+  assert.equal((await claimRefund(db, "job_1", { ...fields, attempt: 1 }, () => 1234)).result, "already_claimed",
+    "...but only once");
+  assert.notEqual(refundClaimId("job_1", 20000, 0), refundClaimId("job_1", 20000, 1));
 });
 
 test("a released refund claim can be retried, and a failure record never blocks it", async () => {
   await reset();
   const fields = { amount: 20000, currency: "UGX", providerReferenceId: "ref-1", reason: "dispute", actor: "admin" };
   assert.equal((await claimRefund(db, "job_1", fields, () => 1234)).result, "claimed");
-  await releaseRefundClaim(db, "job_1");
-  assert.equal((await db.collection("refunds").doc(refundClaimId("job_1")).get()).exists, false);
+  await releaseRefundClaim(db, "job_1", 20000);
+  assert.equal((await db.collection("refunds").doc(refundClaimId("job_1", 20000, 0)).get()).exists, false);
   assert.equal((await claimRefund(db, "job_1", fields, () => 1234)).result, "claimed", "a retry must be allowed");
 
   // The audit row for a failed attempt lives under a DIFFERENT id. If it shared the claim id it
   // would block every future retry, which is the bug the release exists to avoid.
   const failId = refundFailureId("job_1", 999);
-  assert.notEqual(failId, refundClaimId("job_1"));
+  assert.notEqual(failId, refundClaimId("job_1", 20000, 0));
   // Release again, then write only the failure row: the audit trail must not gate a retry.
-  await releaseRefundClaim(db, "job_1");
+  await releaseRefundClaim(db, "job_1", 20000);
   await db.collection("refunds").doc(failId).set({ status: "FAILED" });
   assert.equal((await claimRefund(db, "job_1", fields, () => 1234)).result, "claimed",
     "a FAILED audit row must not block a legitimate retry");
 });
 
+test("two failures then two retries: every attempt is claimable exactly once", async () => {
+  // REM-027. The attempt counter decides the claim id, so it must never repeat. Counting only FAILED
+  // rows made it repeat: after the first failure the audit row `REFUND-FAILED-...` stays on disk while
+  // the claim is released, so a second failure recomputed the same attempt and the retry collided with
+  // its own predecessor. The counter is now the number of rows on the job, which strictly increases.
+  await reset();
+  const base = { amount: 20000, currency: "UGX", providerReferenceId: "ref-1", reason: "dispute", actor: "admin" };
+  const attempt = async () => (await db.collection("refunds").where("jobId", "==", "job_1").get()).size;
+
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    const n = await attempt();
+    const claim = await claimRefund(db, "job_1", { ...base, attempt: n }, () => 1234);
+    assert.equal(claim.result, "claimed", `cycle ${cycle}: attempt ${n} must be claimable`);
+    // A second attempt at the SAME id is still refused -- the concurrency guard is intact.
+    assert.equal((await claimRefund(db, "job_1", { ...base, attempt: n }, () => 1234)).result, "already_claimed");
+    // The provider fails: release the claim, keep the failure row.
+    await releaseRefundClaim(db, "job_1", base.amount, n);
+    await db.collection("refunds").doc(refundFailureId("job_1", 1000 + cycle)).set({ status: "FAILED", jobId: "job_1", amount: base.amount });
+  }
+  assert.equal(await attempt(), 3, "three failures, three rows, and never a collision");
+});
+
 test("the refund claim id is deterministic for a job and differs between jobs", async () => {
   // A uuid here would silently recreate the defect: a second document is a second refund.
-  assert.equal(refundClaimId("job_1"), refundClaimId("job_1"));
-  assert.notEqual(refundClaimId("job_1"), refundClaimId("job_2"));
+  assert.equal(refundClaimId("job_1", 20000, 0), refundClaimId("job_1", 20000, 0));
+  assert.notEqual(refundClaimId("job_1", 20000, 0), refundClaimId("job_2", 20000, 0));
+  assert.notEqual(refundClaimId("job_1", 20000, 0), refundClaimId("job_1", 30000, 0));
 });
 
 test("end-to-end: a job cancelled between validation and claim never reaches MTN", async () => {
@@ -1042,11 +1110,23 @@ test("a dispute that suspends a worker records a suspension against that worker"
     status: "OPEN",
     reportedBy: "owner_1",
     reportedUserId: "worker_1",
+    // REM-120: the policy requires evidence ON THE DISPUTE for an outcome that decides against a party.
+    // A suspension is such an outcome, so the fixture carries the record an operator would have had.
+    evidence: [{ url: "https://example.invalid/evidence/damage-photo.jpg", uploadedBy: "owner_1" }],
   });
   await db.collection("providers").doc("worker_1").set({ isActivated: true });
 
+  // REM-120: a suspension DECIDES AGAINST the worker, so the policy requires evidence on file and a
+  // stated reason. The fixture is made realistic rather than the rule weakened: suspending someone on
+  // an empty record is the behaviour this story exists to prevent, and an operator who suspends a
+  // worker does so because there was something to look at.
   await callable.dispute(
-    { disputeId: "case_s", resolution: "RESOLVED", resolutionType: "WORKER_SUSPENDED" },
+    {
+      disputeId: "case_s",
+      resolution: "RESOLVED",
+      resolutionType: "WORKER_SUSPENDED",
+      adminNotes: "Two damage reports and the site photo agree; suspending pending review.",
+    },
     ADMIN
   );
 
@@ -1755,6 +1835,228 @@ test("an unauthenticated caller cannot file a report", async () => {
     }
   );
   assert.equal((await db.collection("reports").get()).size, 0, "nothing is stored without a caller");
+});
+
+// ===========================================================================
+// REM-128: a report may be ABOUT A MESSAGE, executed against the real emulator.
+//
+// The pure decisions live in `reports.ts` and are unit-tested there. What cannot be tested there is
+// the part that only exists in the callable: that the message is READ FROM FIRESTORE rather than
+// taken from the reporter's payload, and that the author it records is the document's `senderId`
+// rather than the `subjectUid` the caller claimed. Those are the two properties that make a message
+// report evidence instead of a retelling, so they are asserted here.
+// ===========================================================================
+
+/** Seeds a job between resident_1 and worker_1 with one message from the worker. */
+async function seedMessageJob({ messageId = "msg_1", text = "You will regret finishing this job." } = {}) {
+  await db.collection("jobs").doc("job_msg").set({
+    postedByUid: "resident_1",
+    assignedProviderUid: "worker_1",
+    status: "IN_PROGRESS",
+  });
+  await db.collection("jobs").doc("job_msg").collection("messages").doc(messageId).set({
+    senderId: "worker_1",
+    text,
+    timestamp: Date.now(),
+  });
+  return messageId;
+}
+
+test("REM-128: a message report records the message the SERVER read, not one the caller described", async () => {
+  await reset();
+  const messageId = await seedMessageJob();
+
+  const result = await callable.fileReport(
+    {
+      // A caller that lies about who the message is from and what it says. The server must ignore
+      // both: `subjectUid` is replaced with the document's senderId, and the text recorded is the
+      // document's.
+      subjectUid: "resident_1",
+      subjectName: "Someone Else Entirely",
+      category: "HARASSMENT",
+      details: "",
+      jobId: "job_msg",
+      message: { jobId: "job_msg", messageId },
+    },
+    RESIDENT
+  );
+
+  const stored = (await db.collection("reports").doc(result.id).get()).data();
+  assert.equal(stored.subjectUid, "worker_1", "the AUTHOR comes from the message document, not the payload");
+  assert.equal(stored.messageRef.messageId, messageId);
+  assert.equal(stored.messageRef.senderId, "worker_1");
+  assert.equal(stored.messageRef.text, "You will regret finishing this job.");
+  assert.ok(stored.messageRef.sentAt > 0, "the message's own timestamp is kept as evidence");
+  assert.equal(stored.jobId, "job_msg", "the report is anchored to the job the message belongs to");
+});
+
+test("REM-128: an empty description is accepted when the message is the evidence", async () => {
+  await reset();
+  const messageId = await seedMessageJob();
+
+  // The same call with no message is refused for a too-short description (asserted further down);
+  // requiring a harassment victim to retype the harassment as the price of reporting it is the
+  // behaviour this exemption exists to prevent.
+  const result = await callable.fileReport(
+    { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+      message: { jobId: "job_msg", messageId } },
+    RESIDENT
+  );
+  const stored = (await db.collection("reports").doc(result.id).get()).data();
+  assert.equal(stored.details, "", "no description is demanded when the message is attached");
+  assert.ok(stored.messageRef, "and the message itself is stored");
+});
+
+test("REM-128: a report about a message reaches the MODERATION queue, not the safety queue", async () => {
+  await reset();
+  const messageId = await seedMessageJob();
+
+  const result = await callable.fileReport(
+    { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+      message: { jobId: "job_msg", messageId } },
+    RESIDENT
+  );
+
+  assert.equal(result.status, "OPEN", "it joins the operator queue");
+  assert.equal((await db.collection("reports").get()).size, 1);
+  // HARASSMENT is P1 on a first report, so the safety desk is NOT paged: a message report is a
+  // moderation matter, and paging the safety officer for it would train the desk to ignore the page.
+  assert.equal(result.priority, "P1", "harassment with one prior report is P1");
+  const paged = await db.collection("notifications").where("userId", "==", "safety_desk").get();
+  assert.equal(paged.size, 0, "the safety queue is not paged for a first harassment report");
+});
+
+test("REM-128: a non-participant cannot copy a stranger's message into a report", async () => {
+  await reset();
+  const messageId = await seedMessageJob();
+
+  // `jobs/{jobId}/messages` is participant-scoped in firestore.rules, but the Admin SDK bypasses
+  // rules -- so this check exists ONLY in the callable. Without it, any signed-in account could name
+  // a stranger's job and message id and have the server copy that message into a report it can read.
+  // STRANGER is in no part of this job. WORKER is the assigned provider AND the message's author, so
+  // WORKER is refused by the self-report rule further down -- an earlier draft of this test used
+  // WORKER and passed only because it asserted the code without asserting WHY, and that is how CI
+  // caught it: the participant gate it means to test never ran.
+  await assert.rejects(
+    callable.fileReport(
+      { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+        message: { jobId: "job_msg", messageId } },
+      STRANGER
+    ),
+    (error) => {
+      assert.equal(error.code, "permission-denied");
+      return true;
+    }
+  );
+  assert.equal((await db.collection("reports").get()).size, 0, "nothing is written for a refused report");
+});
+
+test("REM-128: a stranger learns nothing about whether a message exists", async () => {
+  await reset();
+  await seedMessageJob();
+
+  // The order of the refusals is itself the control. If the message were read before the participant
+  // check, a stranger could distinguish "that message exists" (a later, different refusal) from "that
+  // message does not" (not-found) and use fileReport as an oracle for reading a private conversation.
+  // Both calls below must be refused identically -- same code, same message -- whatever the truth is.
+  const refusals = [];
+  for (const messageId of ["msg_1", "no_such_message"]) {
+    await assert.rejects(
+      callable.fileReport(
+        { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+          message: { jobId: "job_msg", messageId } },
+        STRANGER
+      ),
+      (error) => {
+        assert.equal(error.code, "permission-denied");
+        refusals.push(error.message);
+        return true;
+      }
+    );
+  }
+  assert.equal(refusals[0], refusals[1], "an existing and a missing message are refused identically");
+  assert.ok(!/no longer exists/i.test(refusals[0]), "the refusal does not reveal whether the message exists");
+  assert.equal((await db.collection("reports").get()).size, 0, "nothing is written for a refused report");
+});
+
+test("REM-128: an account cannot report its own message", async () => {
+  await reset();
+  const messageId = await seedMessageJob();
+
+  await assert.rejects(
+    callable.fileReport(
+      { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+        message: { jobId: "job_msg", messageId } },
+      WORKER
+    ),
+    (error) => {
+      // A report whose evidence the reporter wrote is not evidence, and it would let someone
+      // manufacture a moderation record against themselves.
+      assert.equal(error.code, "invalid-argument");
+      assert.match(error.message, /own message/i);
+      return true;
+    }
+  );
+  assert.equal((await db.collection("reports").get()).size, 0);
+});
+
+test("REM-128: a message that no longer exists is refused rather than stored without evidence", async () => {
+  await reset();
+  await seedMessageJob();
+
+  await assert.rejects(
+    callable.fileReport(
+      { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+        message: { jobId: "job_msg", messageId: "msg_that_was_deleted" } },
+      RESIDENT
+    ),
+    (error) => {
+      assert.equal(error.code, "not-found");
+      assert.match(error.message, /no longer exists/i);
+      return true;
+    }
+  );
+  assert.equal((await db.collection("reports").get()).size, 0, "a report with no evidence is not filed");
+});
+
+test("REM-128: a message reference needs BOTH the job and the message id", async () => {
+  await reset();
+  await seedMessageJob();
+
+  await assert.rejects(
+    callable.fileReport(
+      { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+        message: { jobId: "job_msg" } },
+      RESIDENT
+    ),
+    (error) => {
+      assert.equal(error.code, "invalid-argument");
+      assert.match(error.message, /both the job and the message/i);
+      return true;
+    }
+  );
+});
+
+test("REM-128: the evidence survives the message being deleted afterwards", async () => {
+  await reset();
+  const messageId = await seedMessageJob({ text: "Pay me off the app or I walk." });
+
+  const result = await callable.fileReport(
+    { subjectUid: "worker_1", category: "FRAUD", details: "", jobId: "job_msg",
+      message: { jobId: "job_msg", messageId } },
+    RESIDENT
+  );
+
+  // The author deletes the message, as a bad actor would on seeing they were reported.
+  await db.collection("jobs").doc("job_msg").collection("messages").doc(messageId).delete();
+
+  const stored = (await db.collection("reports").doc(result.id).get()).data();
+  assert.equal(
+    stored.messageRef.text,
+    "Pay me off the app or I walk.",
+    "the report keeps the text it read at filing time, so deleting the message destroys no evidence"
+  );
+  assert.equal(stored.messageRef.senderId, "worker_1", "and the attribution");
 });
 
 test("a SAFETY report is written with the server's priority and pages the safety desk", async () => {
@@ -3134,7 +3436,15 @@ test("a decline cannot beat an acceptance, and does not reopen a filled attempt"
 test("GAP5: reviewing an existing worker records the decision against that worker", async () => {
   await reset();
   await db.collection("users").doc("worker_1").set({ role: "worker" });
-  await db.collection("worker_kyc").doc("worker_1").set({ workerId: "worker_1", status: "PENDING_REVIEW" });
+  // GAP-008: an APPROVAL is refused below the minimum working age, so an approvable fixture must
+  // carry the date of birth the gate reads. This was the fixture's gap, not the gate's: the gate is
+  // fail-closed on purpose and a fixture that omits the DOB can never reach the code under test.
+  await db.collection("worker_kyc").doc("worker_1").set({
+    workerId: "worker_1",
+    status: "PENDING_REVIEW",
+    dateOfBirth: "1990-04-12",
+    adultConfirmed: true,
+  });
 
   await callable.reviewApplication(
     { userId: "worker_1", decision: "APPROVE", feedback: "documents verified" },
@@ -3173,6 +3483,52 @@ test("GAP5: a KYC decision about a nonexistent worker is refused and writes noth
   assert.equal((await db.collection("admin_audit_reconciliation").get()).size, 0, "and nothing to reconcile");
 });
 
+test("GAP-008: an approval is refused when the worker is under the minimum working age", async () => {
+  await reset();
+  await db.collection("users").doc("worker_1").set({ role: "worker" });
+  // Same fixture as the happy path, one field changed. If this test passes for a reason other than
+  // the age gate, the happy-path test above would fail instead -- the two differ only in the DOB.
+  const minor = new Date(Date.now() - 16 * 365.25 * 24 * 60 * 60 * 1000);
+  await db.collection("worker_kyc").doc("worker_1").set({
+    workerId: "worker_1",
+    status: "PENDING_REVIEW",
+    dateOfBirth: minor.toISOString().slice(0, 10),
+    adultConfirmed: true,
+  });
+
+  await assert.rejects(
+    callable.reviewApplication({ userId: "worker_1", decision: "APPROVE", feedback: "verified" }, ADMIN),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      assert.match(error.message, /at least 18/);
+      return true;
+    }
+  );
+
+  const kyc = await db.collection("worker_kyc").doc("worker_1").get();
+  assert.equal(kyc.get("status"), "PENDING_REVIEW", "a refused approval writes nothing");
+  assert.equal((await db.collection("admin_audit").get()).size, 0, "and audits nothing");
+});
+
+test("GAP-008: rejecting a minor's application is not blocked by the age gate", async () => {
+  await reset();
+  await db.collection("users").doc("worker_1").set({ role: "worker" });
+  const minor = new Date(Date.now() - 16 * 365.25 * 24 * 60 * 60 * 1000);
+  await db.collection("worker_kyc").doc("worker_1").set({
+    workerId: "worker_1",
+    status: "PENDING_REVIEW",
+    dateOfBirth: minor.toISOString().slice(0, 10),
+    adultConfirmed: true,
+  });
+
+  // The gate runs only on APPROVE. Refusing a minor must never be blocked by the check meant to
+  // stop them being hired, or an administrator could not clear the queue.
+  await callable.reviewApplication({ userId: "worker_1", decision: "REJECT", feedback: "underage" }, ADMIN);
+
+  const kyc = await db.collection("worker_kyc").doc("worker_1").get();
+  assert.equal(kyc.get("status"), "REJECTED", "the rejection is recorded");
+});
+
 test("GAP5: a non-admin cannot review a worker", async () => {
   await reset();
   await db.collection("users").doc("worker_1").set({ role: "worker" });
@@ -3198,7 +3554,7 @@ test("GAP5: activation is refused until KYC is approved and training is complete
   await db.collection("providers").doc("worker_1").set({ isActivated: false });
 
   await assert.rejects(
-    callable.setActivation({ userId: "worker_1", activate: true }, ADMIN),
+    callable.setActivation({ userId: "worker_1", activate: true, reason: "KYC approved and training completed" }, ADMIN),
     (error) => {
       assert.equal(error.code, "failed-precondition");
       assert.match(error.message, /KYC/i);
@@ -3217,7 +3573,7 @@ test("GAP5: activation requires completed training even when KYC is approved", a
   await db.collection("providers").doc("worker_1").set({ isActivated: false });
 
   await assert.rejects(
-    callable.setActivation({ userId: "worker_1", activate: true }, ADMIN),
+    callable.setActivation({ userId: "worker_1", activate: true, reason: "KYC approved and training completed" }, ADMIN),
     (error) => {
       assert.equal(error.code, "failed-precondition");
       assert.match(error.message, /training/i);
@@ -3233,7 +3589,7 @@ test("GAP5: an eligible worker is activated and the audit names the worker", asy
   await db.collection("worker_training").doc("worker_1").set({ status: "COMPLETED" });
   await db.collection("providers").doc("worker_1").set({ isActivated: false, userId: "worker_1" });
 
-  await callable.setActivation({ userId: "worker_1", activate: true }, ADMIN);
+  await callable.setActivation({ userId: "worker_1", activate: true, reason: "KYC approved and training completed" }, ADMIN);
 
   const provider = await db.collection("providers").doc("worker_1").get();
   assert.equal(provider.get("isActivated"), true, "the activation must actually apply");
@@ -3352,7 +3708,7 @@ test("withdrawal needs a fresh sign-in and is idempotent", async () => {
   );
 });
 
-test("the data export carries its own deadline and redacts third-party identifiers", async () => {
+test("a governed data export needs a verified request, and still redacts third-party identifiers", async () => {
   await reset();
   const uid = "export_user";
   await db.collection("users").doc(uid).set({ fullName: "Export User", phoneNumber: "+256772000000" });
@@ -3363,7 +3719,88 @@ test("the data export carries its own deadline and redacts third-party identifie
     guarantors: [{ fullName: "Third Party", nin: "CM9000012345XYZ", phone: "+256772111111" }],
   });
 
-  const envelope = await callable.exportMyData({}, { auth: { uid } });
+  // Requirement 50: the export is now governed. Calling it with no request is refused -- that refusal is
+  // asserted first, because it is the control the whole change rests on, and a test that jumps straight to
+  // the happy path would pass even if the gate were removed.
+  await assert.rejects(
+    callable.exportMyData({}, { auth: { uid } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    },
+    "an export with no access request must be refused, not produced"
+  );
+
+  // A RECEIVED request is not enough either: somebody has to confirm the person is who they say they are.
+  const pendingId = "dar_pending";
+  await db.collection("data_access_requests").doc(pendingId).set({
+    requestId: pendingId,
+    uid,
+    reason: "CHECK_MY_RECORD",
+    status: "RECEIVED",
+    dueAt: Date.now() + 30 * 86_400_000,
+    requestedAt: Date.now(),
+    verifiedBy: "",
+    verifiedAt: 0,
+    deliveryRef: "",
+    deliveredAt: 0,
+    refusalReason: "",
+    cancelledAt: 0,
+  });
+  await assert.rejects(
+    callable.exportMyData({ requestId: pendingId }, { auth: { uid } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    },
+    "a request that has not been verified must not produce a copy"
+  );
+
+  // Nor may somebody else's verified request produce this person's copy. The code is `not-found` rather
+  // than `permission-denied`, deliberately: distinguishing the two would let this call be used to probe
+  // whether another person's access request exists.
+  const otherId = "dar_someone_elses";
+  await db.collection("data_access_requests").doc(otherId).set({
+    requestId: otherId,
+    uid: "some_other_person",
+    reason: "CHECK_MY_RECORD",
+    status: "VERIFIED",
+    dueAt: Date.now() + 30 * 86_400_000,
+    requestedAt: Date.now(),
+    verifiedBy: "officer_1",
+    verifiedAt: Date.now(),
+    deliveryRef: "",
+    deliveredAt: 0,
+    refusalReason: "",
+    cancelledAt: 0,
+  });
+  await assert.rejects(
+    callable.exportMyData({ requestId: otherId }, { auth: { uid } }),
+    (error) => {
+      assert.equal(error.code, "not-found");
+      return true;
+    },
+    "another person's access request must not release this account"
+  );
+
+  // Now the real path: a request verified by a DIFFERENT person, as the control requires.
+  const verifiedId = "dar_verified";
+  await db.collection("data_access_requests").doc(verifiedId).set({
+    requestId: verifiedId,
+    uid,
+    reason: "CHECK_MY_RECORD",
+    status: "VERIFIED",
+    dueAt: Date.now() + 30 * 86_400_000,
+    requestedAt: Date.now(),
+    verifiedBy: "officer_1",
+    verifiedAt: Date.now(),
+    deliveryRef: "",
+    deliveredAt: 0,
+    refusalReason: "",
+    cancelledAt: 0,
+  });
+
+  const envelope = await callable.exportMyData({ requestId: verifiedId }, { auth: { uid } });
 
   assert.equal(envelope.formatVersion, 1);
   assert.ok(envelope.generatedAt > 0);
@@ -3379,6 +3816,21 @@ test("the data export carries its own deadline and redacts third-party identifie
   assert.equal(flattened.includes("Fix a tap"), true);
   // And the retention basis travels with it, so nobody is told "we delete everything".
   assert.ok(Array.isArray(envelope.data.retention.policy));
+
+  // The request is now DELIVERED, so the same request cannot produce a second copy. Without this, one
+  // verified request would be a permanent export button.
+  await assert.rejects(
+    callable.exportMyData({ requestId: verifiedId }, { auth: { uid } }),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      return true;
+    },
+    "a delivered request must not produce a second copy"
+  );
+
+  const delivered = await db.collection("data_access_requests").doc(verifiedId).get();
+  assert.equal(delivered.data()?.status, "DELIVERED", "the request records that it was fulfilled");
+  assert.ok(delivered.data()?.deliveryRef, "and it carries a delivery reference for the audit trail");
 });
 
 test("a CRITICAL safety incident freezes the worker AND pages a safety officer", async () => {
@@ -3498,7 +3950,7 @@ test("GAP5: a non-admin cannot change a worker's activation", async () => {
   await db.collection("providers").doc("worker_1").set({ isActivated: false });
 
   await assert.rejects(
-    callable.setActivation({ userId: "worker_1", activate: true }, WORKER),
+    callable.setActivation({ userId: "worker_1", activate: true, reason: "KYC approved and training completed" }, WORKER),
     (error) => {
       assert.equal(error.code, "permission-denied");
       return true;
@@ -3633,4 +4085,185 @@ test("GAP5: completing a reconciliation record validates its input and its calle
   );
 
   assert.equal((await db.collection("admin_audit").get()).size, 0, "no audit rows were written by any refusal");
+});
+
+// GAP-007: blocking, through the real callables and the real rules-shaped writes.
+test("blocking a person stops them being contacted and cannot be forged or undone by them", async () => {
+  await reset();
+  const posterUid = "block_poster";
+  const blockedUid = "block_target";
+
+  // Both people have to exist: a block against a uid that does not exist is a typo that protects nobody,
+  // so the callable refuses it rather than writing a record that does nothing.
+  await admin.firestore().collection("users").doc(posterUid).set({ uid: posterUid, role: "CUSTOMER" });
+  await admin.firestore().collection("users").doc(blockedUid).set({ uid: blockedUid, role: "PROVIDER" });
+
+  const result = await callable.blockUser(
+    { blockedUid, reason: "harassment" },
+    { auth: { uid: posterUid } }
+  );
+  assert.equal(result.blocked, true);
+
+  const stored = await admin.firestore().collection("blocked_users").doc(blockIdOf(posterUid, blockedUid)).get();
+  assert.equal(stored.exists, true, "the block was not persisted");
+  assert.equal(stored.data().blockerUid, posterUid);
+  assert.equal(stored.data().blockedUid, blockedUid);
+  assert.equal(stored.data().reason, "harassment");
+
+  // The dispatch port reads exactly this collection, so the record above is what stops the contact.
+  const listed = await admin.firestore().collection("blocked_users").where("blockerUid", "==", posterUid).get();
+  assert.deepEqual(listed.docs.map((d) => d.data().blockedUid), [blockedUid]);
+
+  // The BLOCKED person cannot unblock themselves by calling unblock with the poster's uid: unblock only
+  // ever removes the CALLER's own record, and there is none.
+  const theirAttempt = await callable.unblockUser({ blockedUid: posterUid }, { auth: { uid: blockedUid } });
+  assert.equal(theirAttempt.alreadyAbsent, true, "a third party removed someone else's block");
+  const stillThere = await admin.firestore().collection("blocked_users").doc(blockIdOf(posterUid, blockedUid)).get();
+  assert.equal(stillThere.exists, true, "the block was removed by the wrong person");
+
+  // Blocking twice is idempotent: one document, not two rows.
+  await callable.blockUser({ blockedUid, reason: "safety" }, { auth: { uid: posterUid } });
+  const count = await admin.firestore().collection("blocked_users").where("blockerUid", "==", posterUid).get();
+  assert.equal(count.size, 1, "blocking twice created a second record");
+  assert.equal(count.docs[0].data().reason, "safety", "re-blocking did not update the reason");
+
+  // And the blocker can undo it.
+  const undone = await callable.unblockUser({ blockedUid }, { auth: { uid: posterUid } });
+  assert.equal(undone.unblocked, true);
+  const gone = await admin.firestore().collection("blocked_users").doc(blockIdOf(posterUid, blockedUid)).get();
+  assert.equal(gone.exists, false);
+});
+
+test("blocking refuses the shapes a safety record must not accept", async () => {
+  await reset();
+  const uid = "block_solo";
+  await admin.firestore().collection("users").doc(uid).set({ uid, role: "CUSTOMER" });
+
+  await assert.rejects(
+    () => callable.blockUser({ blockedUid: uid, reason: "personal" }, { auth: { uid } }),
+    (error) => String(error.message).includes("cannot block themselves"),
+    "self-blocking was accepted"
+  );
+  await assert.rejects(
+    () => callable.blockUser({ blockedUid: "does_not_exist", reason: "spam" }, { auth: { uid } }),
+    (error) => error.code === "not-found",
+    "a block against a non-existent person was accepted"
+  );
+  await assert.rejects(
+    () => callable.blockUser({ blockedUid: "someone", reason: "because" }, { auth: { uid } }),
+    (error) => String(error.message).includes("unknown block reason"),
+    "an unknown reason was accepted"
+  );
+  await assert.rejects(
+    () => callable.blockUser({ blockedUid: "someone", reason: "spam" }, {}),
+    (error) => error.code === "unauthenticated",
+    "an anonymous caller blocked someone"
+  );
+});
+
+// INT-012: the right to rectification, end to end through the real callables.
+test("a person can ask for a correction, an admin can apply it, and neither can cheat the other", async () => {
+  await reset();
+  const subjectUid = "correction_subject";
+  await admin.firestore().collection("users").doc(subjectUid).set({
+    uid: subjectUid,
+    role: "PROVIDER",
+    fullName: "Jhon Ssemakula", // misspelt
+    phoneNumber: "+256700000001",
+  });
+
+  // The subject asks. Note what is NOT sent: the current value. The callable reads it from the record,
+  // so a request cannot be made against a value the client invented.
+  const filed = await callable.requestDataCorrection(
+    { field: "fullName", requestedValue: "John Ssemakula", explanation: "my name was misspelt at signup" },
+    { auth: { uid: subjectUid } }
+  );
+  assert.equal(filed.status, "OPEN");
+  assert.ok(filed.dueAt > Date.now(), "the DSAR deadline must be in the future");
+
+  const stored = await admin.firestore().collection("data_correction_requests").doc(filed.requestId).get();
+  assert.equal(stored.data().currentValue, "Jhon Ssemakula", "the request must record what the record said");
+
+  // The subject cannot decide their own request. This is the whole reason it is a request.
+  await assert.rejects(
+    () => callable.decideDataCorrection(
+      { requestId: filed.requestId, outcome: "APPROVED" },
+      { auth: { uid: subjectUid, token: { admin: true } } }
+    ),
+    (error) => String(error.message).includes("cannot decide it"),
+    "the requester approved their own correction"
+  );
+
+  // An admin cannot approve from the client either -- but through the callable they can, and it applies.
+  const decided = await callable.decideDataCorrection(
+    { requestId: filed.requestId, outcome: "APPROVED", rationale: "checked against the KYC document" },
+    ADMIN
+  );
+  assert.equal(decided.status, "APPROVED");
+  const after = await admin.firestore().collection("users").doc(subjectUid).get();
+  assert.equal(after.data().fullName, "John Ssemakula", "the correction was not applied");
+  // The original is still in the request, so "why is this different" has an answer later.
+  const decidedDoc = await admin.firestore().collection("data_correction_requests").doc(filed.requestId).get();
+  assert.equal(decidedDoc.data().currentValue, "Jhon Ssemakula");
+  assert.equal(decidedDoc.data().status, "APPROVED");
+
+  // And it cannot be decided twice.
+  await assert.rejects(
+    () => callable.decideDataCorrection({ requestId: filed.requestId, outcome: "REJECTED", rationale: "x" }, ADMIN),
+    (error) => String(error.message).includes("already approved"),
+    "an approved correction was decided again"
+  );
+});
+
+test("a correction request refuses what cannot be corrected, and a rejection must say why", async () => {
+  await reset();
+  const subjectUid = "correction_refusals";
+  await admin.firestore().collection("users").doc(subjectUid).set({
+    uid: subjectUid, role: "PROVIDER", fullName: "A Person", phoneNumber: "+256700000001",
+  });
+
+  // A field that decides money or identity is not correctable by request.
+  await assert.rejects(
+    () => callable.requestDataCorrection(
+      { field: "kycStatus", requestedValue: "APPROVED", explanation: "please" },
+      { auth: { uid: subjectUid } }
+    ),
+    (error) => String(error.message).includes("verification is re-run"),
+    "a KYC status was correctable by request"
+  );
+  // Nor is a "correction" to what is already there.
+  await assert.rejects(
+    () => callable.requestDataCorrection(
+      { field: "fullName", requestedValue: "A Person", explanation: "no change" },
+      { auth: { uid: subjectUid } }
+    ),
+    (error) => String(error.message).includes("already stored"),
+    "a no-op correction was accepted"
+  );
+
+  const filed = await callable.requestDataCorrection(
+    { field: "fullName", requestedValue: "B Person", explanation: "typo" },
+    { auth: { uid: subjectUid } }
+  );
+  // A rejection without a reason leaves a statutory right closed with no explanation.
+  await assert.rejects(
+    () => callable.decideDataCorrection({ requestId: filed.requestId, outcome: "REJECTED" }, ADMIN),
+    (error) => String(error.message).includes("must carry a reason"),
+    "a rejection was accepted with no reason"
+  );
+
+  // The subject can withdraw their own request, and only their own.
+  const otherUid = "correction_other";
+  await admin.firestore().collection("users").doc(otherUid).set({ uid: otherUid, role: "PROVIDER" });
+  await assert.rejects(
+    () => callable.withdrawDataCorrection({ requestId: filed.requestId }, { auth: { uid: otherUid } }),
+    (error) => error.code === "permission-denied",
+    "a stranger withdrew someone else's request"
+  );
+  const withdrawn = await callable.withdrawDataCorrection({ requestId: filed.requestId }, { auth: { uid: subjectUid } });
+  assert.equal(withdrawn.status, "WITHDRAWN");
+  // Withdrawn is recorded, not deleted: a request that was made and dropped is part of the trail.
+  const doc1 = await admin.firestore().collection("data_correction_requests").doc(filed.requestId).get();
+  assert.equal(doc1.exists, true);
+  assert.equal(doc1.data().status, "WITHDRAWN");
 });

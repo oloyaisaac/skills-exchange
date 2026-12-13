@@ -33,7 +33,25 @@ export type ReleaseDecision =
   | { kind: "REJECT"; code: "not-found" | "failed-precondition"; message: string }
   | { kind: "RELEASE"; amount: number; payoutRef: string };
 
-const RELEASABLE_STATUSES = ["COMPLETED", "WORK_COMPLETED", "IN_PROGRESS"];
+/**
+ * Statuses at which escrow may be released to the worker.
+ *
+ * `IN_PROGRESS` used to be here, and that was a money hole rather than a generosity: the JOB OWNER
+ * calls `releaseEscrowToWorker`, and an owner could therefore release a worker's pay while the job was
+ * still underway -- before the work was claimed done, before any completion evidence existed, and
+ * without the worker asking. The client is STRICTER than this was: `isJobTransitionAuthorized` only
+ * permits PAYMENT_RELEASED from COMPLETED. A server that is more permissive than the client is the wrong
+ * way round, because the client is the part an attacker controls.
+ *
+ * `WORK_COMPLETED` is kept: it is a legacy spelling the app writes for a finished job under some paths.
+ * It means the work is done, which is the property that matters.
+ *
+ * The evidence question -- photographs, the doorstep PIN -- belongs to the completion transition, not
+ * here. This gate answers one thing: may money move for THIS job in THIS state. The job must be
+ * finished; whether it was finished honestly is a dispute's business, and the dispute check downstream
+ * is what stops a payout on a contested job.
+ */
+const RELEASABLE_STATUSES = ["COMPLETED", "WORK_COMPLETED"];
 const MOMO_NUMBER = /^\+?[0-9]{9,15}$/;
 
 export function decideEscrowRelease(

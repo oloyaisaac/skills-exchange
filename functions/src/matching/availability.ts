@@ -24,7 +24,7 @@
  * rather than by assertion — the same reason the eligibility core is pure.
  */
 
-import { encode, haversineKm, type LatLng } from "./geohash.js";
+import { encode, haversineKm, GEOHASH_PRECISION, type LatLng } from "./geohash.js";
 
 // ---------------------------------------------------------------------------------------------
 // Configuration
@@ -134,8 +134,13 @@ export function validatePublish(
 // The write
 // ---------------------------------------------------------------------------------------------
 
-/** Index precision. One value for every worker, so one `in` query can span a radius. */
-export const GEOHASH_PRECISION = 4;
+/**
+ * Index precision. One value for every worker, so one `in` query can span a radius.
+ *
+ * REM-105: re-exported from `geohash.ts`, where the QUERY side now reads it too. It lived only here
+ * while `coveringCells` chose its own precision, and the two disagreed at 40 km and above.
+ */
+export { GEOHASH_PRECISION };
 
 /**
  * Build the provider-row patch for a successful publish.

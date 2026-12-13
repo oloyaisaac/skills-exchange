@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,7 +20,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.db.ChatMessageEntity
+import com.example.data.remote.ReportCategories
 import com.example.data.db.JobPostEntity
 import com.example.ui.theme.*
 import androidx.compose.material3.MaterialTheme
@@ -40,8 +44,34 @@ fun ChatDrawer(
     job: JobPostEntity,
     messages: List<ChatMessageEntity>,
     onSendMessage: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /**
+     * REM-128: report the message with this id. Defaulted to a no-op so the sheet stays usable in
+     * previews and in any host that has not wired moderation yet; a reporter who cannot report still
+     * sees the conversation, which is the safe direction to fail.
+     */
+    onReportMessage: (messageId: String, reason: String) -> Unit = { _, _ -> },
+    /**
+     * The report form's state, supplied by the host.
+     *
+     * These are parameters rather than local `remember` on purpose: the in-flight flag has to survive
+     * the sheet being recreated, and the outcome has to outlive a recomposition of the drawer, or a
+     * report in flight would show its button re-enabled and invite the duplicate the view model is
+     * there to prevent.
+     */
+    messageReportIsFiling: Boolean = false,
+    messageReportOutcome: String? = null,
+    messageReportIsError: Boolean = false,
+    onDismissMessageReportOutcome: () -> Unit = {}
 ) {
+    // Which message is being reported, if any. Held here rather than in the screen because it is
+    // scoped to THIS conversation: closing the drawer must not leave a report sheet open over the
+    // next job's chat.
+    var reportingMessageId by remember(job.id) { mutableStateOf<String?>(null) }
+    // The chosen reason, scoped to this conversation like the target above. The host does not need
+    // to know it until the moment of submission, so it is not lifted into the screen: lifting it
+    // would put a per-drawer form field in application-wide state.
+    var selectedReason by remember(job.id) { mutableStateOf(ReportCategories.HARASSMENT) }
     var inputText by remember { mutableStateOf("") }
     val containsPhoneAttempt = remember(inputText) {
         Regex("""\+?\d{7,13}""").containsMatchIn(inputText.replace(" ", "").replace("-", ""))
@@ -76,7 +106,7 @@ fun ChatDrawer(
             ) {
                 Column {
                     Text(
-                        text = "DIRECT NEIGHBOR CHAT",
+                        text = stringResource(R.string.chatdrawer_direct_neighbor_chat),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.sp,
@@ -125,7 +155,7 @@ fun ChatDrawer(
                 ) {
                     Text(text = "🛡️", fontSize = 14.sp)
                     Text(
-                        text = "Safety Firewall: Keep contacts on-app. Off-app jobs have 0% escrow protection or insurance guarantee.",
+                        text = stringResource(R.string.chatdrawer_safety_firewall_keep_contacts_on_app),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color(0xFF1E40AF)
@@ -158,7 +188,7 @@ fun ChatDrawer(
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Slate200)
                             ) {
                                 Text(
-                                    text = "🔔 ${msg.message}",
+                                    text = stringResource(R.string.chatdrawer_msg_message),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = Slate600,
@@ -211,6 +241,23 @@ fun ChatDrawer(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 )
                             }
+
+                            // REM-128: reporting your own message is pointless -- the server
+                            // refuses it, because a report whose evidence you wrote yourself is not
+                            // evidence -- so the affordance is only offered on the other party's
+                            // messages. Offering it and then refusing it would teach the user that
+                            // the feature is broken.
+                            if (!isUser && !msg.isSystemNotification) {
+                                Text(
+                                    text = stringResource(R.string.message_report_action),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Slate500,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .clickable { reportingMessageId = msg.id }
+                                )
+                            }
                         }
                     }
                 }
@@ -227,7 +274,7 @@ fun ChatDrawer(
                         .padding(bottom = 4.dp)
                 ) {
                     Text(
-                        text = "⚠️ Direct phone numbers are masked to prevent scam fraud. Escrow guarantees apply strictly inside the app.",
+                        text = stringResource(R.string.chatdrawer_direct_phone_numbers_are_masked_to),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = AmberUrgent,
@@ -273,7 +320,7 @@ fun ChatDrawer(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = { Text("Type message or response...", fontSize = 13.sp, color = Slate500) },
+                    placeholder = { Text(stringResource(R.string.chatdrawer_type_message_or_response), fontSize = 13.sp, color = Slate500) },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(6.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -303,5 +350,32 @@ fun ChatDrawer(
                 }
             }
         }
+    }
+
+    // REM-128: the report sheet for the message that was tapped.
+    //
+    // Mounted as a sibling of this drawer's own ModalBottomSheet rather than nested inside it: the
+    // drawer occupies the bottom of the screen, and a second sheet drawn inside it would size itself
+    // against the drawer's remaining height. The caller supplies the outcome text and the in-flight
+    // flag, because both live in the view model and a sheet that owned its own copy would lose the
+    // pending state on any recomposition.
+    val reportTarget = reportingMessageId?.let { id -> messages.firstOrNull { it.id == id } }
+    if (reportTarget != null) {
+        MessageReportSheet(
+            messagePreview = maskPhoneNumbersInChat(reportTarget.message),
+            selectedCategory = selectedReason,
+            isFiling = messageReportIsFiling,
+            outcome = messageReportOutcome,
+            isError = messageReportIsError,
+            onCategoryChange = { selectedReason = it },
+            onSubmit = {
+                onReportMessage(reportTarget.id, selectedReason)
+            },
+            onDismissOutcome = onDismissMessageReportOutcome,
+            onDismiss = {
+                reportingMessageId = null
+                onDismissMessageReportOutcome()
+            }
+        )
     }
 }

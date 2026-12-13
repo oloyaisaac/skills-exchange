@@ -6,6 +6,18 @@
  * file is that suite. It does not run by default, because in the environment these jobs actually have
  * the Storage emulator ACCEPTS reads and REJECTS every upload with a 400 and an empty body.
  *
+ * RE-MEASURED 2026-12-11 (CI run 48860487842, log published to `ci-logs-rules`). The note
+ * below was inherited for several milestones; it was checked rather than assumed, by un-gating
+ * this file and reading the result:
+ *
+ *     # tests 187   # pass 174   # fail 13   # skipped 0
+ *
+ * All 13 failures are these upload tests, every one with `storage/unknown`, and the 174
+ * Firestore assertions passed in the same run. So the claim still holds in the current
+ * environment with firebase-tools 15: reads and rule evaluation work, uploads are refused
+ * before any rule is consulted. The gate is therefore still correct, and REM-014's two
+ * acceptance criteria are still NOT verified.
+ *
  * WHAT WAS ESTABLISHED, so the next person does not repeat the eleven CI cycles it took:
  *
  *   1. The emulator is reachable. `GET /` answers 501 Not Implemented, which is a real response.
@@ -61,6 +73,43 @@ const ADMIN_UID = "storage_admin_uid";
  * variable is never red for a reason it cannot fix. `SKIP_STORAGE_RULES_TESTS=0` turns it on.
  */
 const ENABLED = process.env.SKIP_STORAGE_RULES_TESTS === "0";
+
+/**
+ * SEC-003: assert a request was refused BY THE RULES, not merely that it failed.
+ *
+ * Every negative assertion in this file used to be a bare `assert.rejects(promise, "message")`, and
+ * that is a weaker test than it looks. `assert.rejects` is satisfied by ANY rejection -- including
+ * `storage/unknown`, `storage/retry-limit-exceeded` and a bare network failure. The whole reason this
+ * suite is gated is that the emulator refuses uploads before any rule runs and surfaces that as
+ * `storage/unknown`; a bare `assert.rejects` would have reported a PASS on exactly the failure that
+ * made the story unverifiable. A denial test that cannot tell a rule from a broken transport has not
+ * tested the rule.
+ *
+ * So the rejection is inspected: the failure must be a Storage RULE denial, which the SDK reports as
+ * `storage/unauthorized`. Anything else is re-thrown with the code that was actually seen, because the
+ * distinction ("the rule said no" vs "nothing answered") is the entire content of the assertion.
+ *
+ * `storage/unauthorized` is the code for a 403. The story's criterion says "403 Forbidden"; this is
+ * the SDK's name for that response, so what is asserted here is the rule denial the 403 represents.
+ * The literal HTTP status is still not observable in this environment -- see the note at the top.
+ */
+const RULE_DENIAL = "storage/unauthorized";
+
+function assertRefusedByRules(promise, message) {
+  return assert.rejects(promise, (error) => {
+    if (error?.code !== RULE_DENIAL) {
+      throw new assert.AssertionError({
+        message:
+          `${message} — expected a RULE denial (${RULE_DENIAL}, i.e. 403) but got ` +
+          `${error?.code ?? "no code"}: ${error?.message ?? error}. A failure that is not a rule ` +
+          `denial proves nothing about the rule.`,
+        actual: error?.code,
+        expected: RULE_DENIAL,
+      });
+    }
+    return true;
+  });
+}
 const skip = ENABLED ? false : "Storage uploads are rejected by the emulator in CI; see the header";
 
 /**
@@ -163,7 +212,7 @@ test.beforeEach(async () => {
 test("a stranger cannot write evidence into another household's job", { skip }, async () => {
   // "Only job participants can write", executed. What REM-014 removed was metadata self-assertion:
   // before it, the uploader could name themselves the assigned provider in object metadata.
-  await assert.rejects(
+  await assertRefusedByRules(
     uploadString(ref(as("stranger"), `jobs/${JOB}/before/door.jpg`), BYTES, IMAGE),
     "a non-participant must not be able to upload to a job they are not on"
   );
@@ -184,7 +233,7 @@ test("submitted evidence is immutable: the owner cannot overwrite their own phot
   const owner = as("owner");
   const path = `jobs/${JOB}/after/proof.jpg`;
   await uploadString(ref(owner, path), BYTES, IMAGE);
-  await assert.rejects(
+  await assertRefusedByRules(
     uploadString(ref(owner, path), "different-bytes", IMAGE),
     "a second write to the same path must be denied, even for the owner"
   );
@@ -196,12 +245,12 @@ test("a participant may not delete evidence", { skip }, async () => {
   const owner = as("owner");
   const path = `jobs/${JOB}/after/deletable.jpg`;
   await uploadString(ref(owner, path), BYTES, IMAGE);
-  await assert.rejects(deleteObject(ref(owner, path)), "only an admin may remove submitted evidence");
+  await assertRefusedByRules(deleteObject(ref(owner, path)), "only an admin may remove submitted evidence");
 });
 
 test("a non-participant cannot read the job's evidence", { skip }, async () => {
   await uploadString(ref(as("owner"), `jobs/${JOB}/after/readable.jpg`), BYTES, IMAGE);
-  await assert.rejects(
+  await assertRefusedByRules(
     getBytes(ref(as("stranger"), `jobs/${JOB}/after/readable.jpg`)),
     "a stranger must not be able to read another job's evidence"
   );
@@ -236,13 +285,13 @@ test("a National ID is readable by its owner and an admin, and by nobody else", 
   assert.ok(own.byteLength > 0, "the owner must be able to read their own National ID");
 
   // Another signed-in account cannot.
-  await assert.rejects(
+  await assertRefusedByRules(
     getBytes(ref(as("stranger"), path)),
     "a stranger must not be able to read another user's National ID"
   );
 
   // Nor can an unauthenticated client.
-  await assert.rejects(
+  await assertRefusedByRules(
     getBytes(ref(unauthenticated().storage, path)),
     "an unauthenticated client must not read a National ID"
   );
@@ -254,11 +303,76 @@ test("a National ID is readable by its owner and an admin, and by nobody else", 
   assert.ok(byAdmin.byteLength > 0, "an admin reviewer must be able to read a National ID");
 });
 
+test("a read_only_auditor cannot read a National ID, and an identity role can", { skip }, async () => {
+  // SEC-010, Storage half -- executed, not inspected.
+  //
+  // The Firestore side of SEC-010 narrowed the `worker_kyc` DOCUMENT to super_admin and
+  // verification_officer. The OBJECT behind it was still gated on the flat `admin` claim, so an auditor
+  // -- whose whole definition is "reads audit evidence and nothing else" -- could fetch the photograph
+  // the narrower rule was protecting. The document rule was therefore decorative for any admin.
+  //
+  // Both directions are asserted here, because a rule that refuses EVERYONE would pass the negative half
+  // and break the review console.
+  const path = `users/${OWNER_UID}/kyc/national_id_roles.jpg`;
+  await uploadString(ref(as("owner"), path), BYTES, IMAGE);
+
+  // The roles that hold `kyc.document.read` can review the document.
+  for (const role of ["super_admin", "verification_officer"]) {
+    const reviewer = clientFor(`reviewer_${role}_uid`, { admin: true, adminRoles: [role] });
+    const bytes = await getBytes(ref(reviewer.storage, path));
+    assert.ok(bytes.byteLength > 0, `a ${role} must be able to read a National ID`);
+  }
+
+  // Every other admin role is refused. These are the accounts the old blanket rule let through.
+  for (const role of [
+    "read_only_auditor",
+    "payment_administrator",
+    "support_officer",
+    "dispute_investigator",
+    "safety_officer",
+  ]) {
+    const outsider = clientFor(`outsider_${role}_uid`, { admin: true, adminRoles: [role] });
+    await assertRefusedByRules(
+      getBytes(ref(outsider.storage, path)),
+      `${role} must NOT be able to read a National ID`
+    );
+  }
+});
+
+test("a legacy administrator (admin claim, no adminRoles) still reviews documents", { skip }, async () => {
+  // The pre-migration account. `hasAnyRole` returns true when `adminRoles` is ABSENT, which is what keeps
+  // the only real operators working during a rolling deploy. Pinned because it is the clause most likely
+  // to be "tidied away" by someone reading `hasAnyRole` without its comment -- and removing it would lock
+  // every existing administrator out of the review console on the day it deployed.
+  const path = `users/${OWNER_UID}/kyc/national_id_legacy.jpg`;
+  await uploadString(ref(as("owner"), path), BYTES, IMAGE);
+  const legacy = clientFor(ADMIN_UID, { admin: true });
+  const bytes = await getBytes(ref(legacy.storage, path));
+  assert.ok(bytes.byteLength > 0, "a pre-migration administrator must still be able to review");
+});
+
+test("a MALFORMED adminRoles claim cannot read a National ID", { skip }, async () => {
+  // A claim that is present but not a usable role list must not be read as the legacy all-roles grant.
+  // `adminRoles: "super_admin"` is the shape a buggy writer produces, and it must fail closed.
+  const path = `users/${OWNER_UID}/kyc/national_id_malformed.jpg`;
+  await uploadString(ref(as("owner"), path), BYTES, IMAGE);
+  for (const claim of ["super_admin", [1, 2], ["wizard"], {}]) {
+    const broken = clientFor(`broken_${JSON.stringify(claim).slice(0, 8)}_uid`, {
+      admin: true,
+      adminRoles: claim,
+    });
+    await assertRefusedByRules(
+      getBytes(ref(broken.storage, path)),
+      `a malformed adminRoles claim (${JSON.stringify(claim)}) must not read a National ID`
+    );
+  }
+});
+
 test("a signed-in stranger cannot write into another user's KYC folder", { skip }, async () => {
   // The write half of SEC-003. `allow write: if isOwner(userId) || isAdmin()` is the whole boundary:
   // `accountDeletion` purges this prefix as personal data, so a foreign write is both a disclosure
   // vector and a way to plant material that would later be attributed to the account holder.
-  await assert.rejects(
+  await assertRefusedByRules(
     uploadString(ref(as("stranger"), `users/${OWNER_UID}/kyc/planted.jpg`), BYTES, IMAGE),
     "a stranger must not be able to write into another user's KYC folder"
   );
@@ -272,18 +386,18 @@ test("a guarantor's NIN image is owner-or-admin only, and an oversized upload is
   await uploadString(ref(as("owner"), path), BYTES, IMAGE);
   const own = await getBytes(ref(as("owner"), path));
   assert.ok(own.byteLength > 0, "the worker must be able to read the guarantor document they filed");
-  await assert.rejects(
+  await assertRefusedByRules(
     getBytes(ref(as("stranger"), path)),
     "a stranger must not be able to read a third party's NIN image"
   );
-  await assert.rejects(
+  await assertRefusedByRules(
     getBytes(ref(unauthenticated().storage, path)),
     "an unauthenticated client must not read a third party's NIN image"
   );
   // The size limit is part of this prefix's rule and had never been exercised: 9 MB is over the 8 MB
   // ceiling that exists precisely because these are photographs of identity documents.
   const oversized = "x".repeat(9 * 1024 * 1024);
-  await assert.rejects(
+  await assertRefusedByRules(
     uploadString(ref(as("owner"), `users/${OWNER_UID}/guarantors/big.jpg`), oversized, IMAGE),
     "an upload past the prefix's size limit must be refused"
   );
@@ -296,7 +410,7 @@ test("a qualification certificate may not be replaced once submitted", { skip },
   const owner = as("owner");
   const path = `users/${OWNER_UID}/certificates/cert.jpg`;
   await uploadString(ref(owner, path), BYTES, IMAGE);
-  await assert.rejects(
+  await assertRefusedByRules(
     uploadString(ref(owner, path), "swapped-after-approval", IMAGE),
     "an existing certificate must not be overwritable, even by its owner"
   );
@@ -307,7 +421,7 @@ test("a qualification certificate may not be replaced once submitted", { skip },
     "the bytes on file must be the ones that were reviewed"
   );
   // And the same certificate is not readable by anyone else.
-  await assert.rejects(
+  await assertRefusedByRules(
     getBytes(ref(as("stranger"), path)),
     "a stranger must not be able to read another worker's certificate"
   );

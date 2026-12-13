@@ -102,6 +102,14 @@ function guardScripts() {
 export function liveInvocations(workflowTexts) {
   const bodies = [];
   const problems = [];
+  // `script -> job` for every LIVE invocation, and the set of jobs that build `functions/lib`.
+  // Direction 2b needs to know not only that a guard runs but WHERE, and a step with `if: false`
+  // is not a location the guard can run in. Built here because this is where the workflow is
+  // already parsed -- a second parser would be a second answer to the same question.
+  const whereRun = new Map();
+  const buildsFunctions = new Set();
+  const jobName = new Map();
+
   for (const { text, source } of workflowTexts) {
     let workflow;
     try {
@@ -110,19 +118,50 @@ export function liveInvocations(workflowTexts) {
       problems.push(`${source} could not be read structurally — ${error.message}`);
       continue;
     }
-    for (const job of Object.values(workflow.jobs)) {
-      if (!evaluatesToAlways(job.if).ok || isNonBlocking(job)) continue;
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      if (evaluatesToAlways(job.if).ok && !isNonBlocking(job)) {
+        for (const step of job.steps) {
+          if (step.run === undefined) continue;
+          if (!evaluatesToAlways(step.if).ok || isNonBlocking(step)) continue;
+          // Only a `npm run build` in `functions/` makes `lib/` exist. The `defaults.run`
+          // working-directory form is how this repository writes it, and an explicit
+          // `cd functions` / `working-directory: functions` counts too.
+          if (/npm\s+run\s+.*\bbuild\b/.test(step.run)) {
+            const inFunctions =
+              job.workingDirectory === "functions" ||
+              /cd\s+functions|--prefix[= ]functions/.test(step.run);
+            if (inFunctions) buildsFunctions.add(id);
+          }
+        }
+      }
       for (const step of job.steps) {
         if (step.run === undefined) continue;
         if (!evaluatesToAlways(step.if).ok || isNonBlocking(step)) continue;
         bodies.push(step.run);
+        for (const match of step.run.matchAll(/node\s+(?:\.\.\/)?(scripts\/[\w.-]+\.mjs)/g)) {
+          const basename = match[1].split("/").pop();
+          // EVERY job that invokes it, not the first. A guard wired into two jobs can be correctly
+          // placed in one and broken in the other, and "it runs somewhere that builds lib/" is not
+          // the property direction 2b checks -- "every place it runs can build lib/" is.
+          const list = whereRun.get(basename) ?? [];
+          if (!list.some((entry) => entry.id === id)) list.push({ id, name: job.name ?? id });
+          whereRun.set(basename, list);
+        }
       }
     }
   }
-  return { bodies, problems };
+
+  return {
+    bodies,
+    problems,
+    parsedJobs: {
+      jobsRunning: (basename) => whereRun.get(basename) ?? [],
+      buildsFunctions: (jobId) => buildsFunctions.has(jobId),
+    },
+  };
 }
 
-export function auditWiring({ workflowText, liveText, guards, sources, exists, selftestFlag }) {
+export function auditWiring({ workflowText, liveText, guards, sources, exists, selftestFlag, parsedJobs }) {
   const problems = [];
   // `liveText` defaults to the raw text so the selftest's hand-written fixtures stay one-liners. The
   // real caller always passes the parsed version, which is where the C1 property comes from.
@@ -196,6 +235,43 @@ export function auditWiring({ workflowText, liveText, guards, sources, exists, s
         `${guard} has a ${selftestFlag} but no workflow runs it. The guard is wired up and its own ` +
           `tests are not: nothing has ever shown that it can refuse the thing it exists to refuse.`
       );
+    }
+  }
+
+  // Direction 2b: a guard that reads COMPILED output must run in a job that produces it.
+  //
+  // The 2026-11-24 red CI was this, twice. `check_client_server_fee_parity.mjs` imports
+  // `functions/lib/platformFee.js` and `check_prohibited_services_parity.mjs` imports
+  // `functions/lib/prohibitedServices.js`; both sat in the `documentation` job, which installs only
+  // the root `yaml` package and never runs `npm run build` in `functions/`. `lib/` is gitignored, so
+  // on a CI checkout those imports cannot resolve at all.
+  //
+  // Two things made it survive: the first guard simply failed on every run and was misread as a
+  // broken guard rather than a misplaced one, and the second was never reached, because the step
+  // before it always failed first. A guard in the wrong job is not a weaker check -- it is a check
+  // that cannot pass and a check that never runs, in the same file.
+  //
+  // "Needs compiled output" is declared by the guard itself, so there is no second list to drift:
+  //   a `NEEDS-BUILD: functions/lib` line in its source.
+  if (parsedJobs) {
+    for (const guard of guards) {
+      const source = sources[guard] ?? "";
+      const needs = /^[ \t]*(?:\/\/|\*)\s*NEEDS-BUILD:\s*([\w./-]+)/m.exec(source);
+      if (!needs) continue;
+      const need = needs[1];
+      const name = guard.split("/").pop();
+      const jobs = parsedJobs.jobsRunning(name);
+      if (jobs.length === 0) continue; // direction 1 already reports an uninvoked guard
+      if (!need.startsWith("functions/lib")) continue;
+      for (const job of jobs) {
+        if (parsedJobs.buildsFunctions(job.id)) continue;
+        problems.push(
+          `${guard} needs ${need} but runs in the "${job.name}" job, which never builds it. ` +
+            "functions/lib is gitignored, so on a CI checkout the import cannot resolve: the guard " +
+            "fails on every run whether or not the code it checks is correct, and any step after it " +
+            "never runs at all. Move it to a job that runs `npm run build` in functions/."
+        );
+      }
     }
   }
 
@@ -343,6 +419,41 @@ function selftest() {
     throw new Error("selftest: a workflow reference to a missing script was not refused");
   }
 
+  // 3b. direction 2b: a guard that needs compiled output, wired into a job that never builds it.
+  const needsBuild = {
+    ...base,
+    sources: {
+      "scripts/check_a.mjs": "// NEEDS-BUILD: functions/lib\nprocess.exit(1)\n",
+    },
+    workflowText: "node scripts/check_a.mjs " + flag,
+  };
+  const buildsIt = {
+    jobsRunning: () => [{ id: "functions", name: "Backend build and tests" }],
+    buildsFunctions: () => true,
+  };
+  const neverBuildsIt = {
+    jobsRunning: () => [{ id: "documentation", name: "Documentation checks" }],
+    buildsFunctions: () => false,
+  };
+  if (auditWiring({ ...needsBuild, parsedJobs: buildsIt }).length !== 0) {
+    throw new Error("selftest: a NEEDS-BUILD guard in a building job was refused");
+  }
+  if (!auditWiring({ ...needsBuild, parsedJobs: neverBuildsIt }).some((p) => p.includes("never builds it"))) {
+    throw new Error("selftest: a NEEDS-BUILD guard in a job that does not build was not refused");
+  }
+  // The same guard invoked in BOTH a building and a non-building job must be refused: "it runs
+  // somewhere that builds lib/" is not the property, "every place it runs can build lib/" is.
+  const bothPlaces = {
+    jobsRunning: () => [
+      { id: "functions", name: "Backend build and tests" },
+      { id: "documentation", name: "Documentation checks" },
+    ],
+    buildsFunctions: (jobId) => jobId === "functions",
+  };
+  if (!auditWiring({ ...needsBuild, parsedJobs: bothPlaces }).some((p) => p.includes("never builds it"))) {
+    throw new Error("selftest: a NEEDS-BUILD guard wired into a non-building job as well was not refused");
+  }
+
   // 4. vacuous passes
   if (!auditWiring({ ...base, guards: [], workflowText: good.workflowText }).some((p) => p.includes("vacuous"))) {
     throw new Error("selftest: an empty scripts/ passed");
@@ -351,7 +462,8 @@ function selftest() {
   console.log(
     `check_guard_wiring --selftest: OK (an uninvoked guard, a guard invoked without its declared ` +
       `REQUIRED-FLAG (11 invocation shapes), a guard that is only echoed, a guard whose selftest is ` +
-      `only echoed, a guard whose selftest never runs, a ` +
+      `only echoed, a guard whose selftest never runs, a guard that needs compiled output but runs ` +
+      `in a job that never builds it (alone, and alongside a job that does), a ` +
       `missing reference and an empty scripts/ are each refused)`
   );
 }
@@ -396,6 +508,7 @@ if (IS_SELFTEST) {
         sources,
         exists: (reference) => existsSync(join(root, reference)),
         selftestFlag: SELFTEST_FLAG,
+        parsedJobs: live.parsedJobs,
       })
     );
   }
@@ -408,6 +521,7 @@ if (IS_SELFTEST) {
 
   console.log(
     `check_guard_wiring: OK (${guardScripts().length} guard scripts, all invoked by a workflow; every ` +
-      `shipped selftest is run by one; every workflow script reference exists)`
+      `shipped selftest is run by one; every guard that reads compiled output runs in a job that ` +
+      `builds it; every workflow script reference exists)`
   );
 }

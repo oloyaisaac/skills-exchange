@@ -1,7 +1,7 @@
 /** R06-P2-01 / R06-P2-02: account deletion ordering, Storage coverage and the fresh-auth gate. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -14,6 +14,7 @@ import {
   mayDeleteAuthUser,
   deletionRefusalReason,
   messagesToPurge,
+  messagesHeldForModeration,
   retainedRecords,
   ERASURE_STEPS,
   ASSIGNED_JOB_FIELD,
@@ -147,8 +148,20 @@ test("every users/{uid} subcollection that holds personal data is purged on dele
 
   // Every subcollection the codebase WRITES under users/{uid} must be in the purge list, or a deleted
   // account leaves it behind. Found by scanning the source rather than by remembering.
+  //
+  // Scans EVERY compiled module, not just index.js. The previous version read `lib/index.js` alone, so a
+  // personal-data subcollection written from any of the other ~60 modules (announcements, consents,
+  // blocking, support...) would never have been seen -- and the test would have kept passing while a
+  // deleted account's records stayed legible. The modules that write personal data are exactly the ones
+  // most likely to be split out later.
+  const libDir = join(here, "..", "lib");
+  const modules = readdirSync(libDir)
+    .filter((name) => name.endsWith(".js"))
+    .map((name) => readFileSync(join(libDir, name), "utf8"));
   const written = new Set(
-    [...source.matchAll(/collection\("users"\)\s*\.doc\([^)]*\)\s*\.collection\("([\w_]+)"\)/g)].map((m) => m[1])
+    modules.flatMap((text) =>
+      [...text.matchAll(/collection\("users"\)\s*\.doc\([^)]*\)\s*\.collection\("([\w_]+)"\)/g)].map((m) => m[1])
+    )
   );
   const missed = [...written].filter((name) => !purged.includes(name));
   assert.deepEqual(
@@ -230,4 +243,51 @@ test("erasure: every prefix a person can write documents to is purged", () => {
   assert.equal(prefixes.some((prefix) => prefix.includes("worker_2")), false);
   // A blank job id cannot widen the purge to the whole jobs tree.
   assert.equal(storagePurgePrefixes("worker_1", ["  "]).some((p) => p === "jobs//"), false);
+});
+
+// ---------------------------------------------------------------------------------------------
+// REM-128: an erasure must not destroy the evidence of an open moderation report.
+//
+// Erasure and moderation pull in opposite directions. The answer cannot be that either silently
+// wins: a message under an open report is what a moderator's decision is about, and it is the first
+// thing someone would delete on learning they had been reported. It is kept, and the deletion notice
+// names it -- a silent exception is indistinguishable from a bug.
+// ---------------------------------------------------------------------------------------------
+
+test("REM-128: a message under an open report survives the erasure", () => {
+  const docs = [
+    { id: "m1", data: { senderId: "worker_1" } }, // ordinary
+    { id: "m2", data: { senderId: "worker_1" } }, // reported -- held
+    { id: "m3", data: { senderId: "resident_9" } }, // not this account's
+  ];
+  assert.deepEqual(messagesToPurge(docs, "worker_1", ["m2"]), ["m1"]);
+  // No hold, unchanged behaviour: the parameter is additive.
+  assert.deepEqual(messagesToPurge(docs, "worker_1"), ["m1", "m2"]);
+});
+
+test("REM-128: the held messages are NAMED, not silently skipped", () => {
+  const docs = [
+    { id: "m1", data: { senderId: "worker_1" } },
+    { id: "m2", data: { senderId: "worker_1" } },
+    { id: "m3", data: { senderId: "resident_9" } },
+  ];
+  assert.deepEqual(messagesHeldForModeration(docs, "worker_1", ["m2"]), ["m2"]);
+  // A message held for someone else's account is not reported as this user's.
+  assert.deepEqual(messagesHeldForModeration(docs, "worker_1", ["m3"]), []);
+  assert.deepEqual(messagesHeldForModeration(docs, "", ["m2"]), [], "no uid, nothing to report");
+});
+
+test("REM-128: held and purged are disjoint and together cover the account's own messages", () => {
+  const docs = [
+    { id: "a", data: { senderId: "u" } },
+    { id: "b", data: { senderId: "u" } },
+    { id: "c", data: { senderId: "u" } },
+  ];
+  const held = ["b"];
+  const purged = messagesToPurge(docs, "u", held);
+  const kept = messagesHeldForModeration(docs, "u", held);
+  assert.deepEqual(purged.sort(), ["a", "c"]);
+  assert.deepEqual(kept, ["b"]);
+  assert.equal(purged.length + kept.length, 3, "every own message is either purged or named as kept");
+  assert.deepEqual(purged.filter((id) => kept.includes(id)), [], "a message cannot be both");
 });

@@ -29,7 +29,7 @@ function seeded(extra = {}) {
     // The worker exists as a user. `reviewWorkerApplication` refuses a KYC decision about a worker who
     // does not exist (D2), so a fixture without this row is not modelling a real review at all.
     users: { [WORKER]: { role: "worker" } },
-    worker_kyc: { [WORKER]: { status: "PENDING_REVIEW", workerId: WORKER } },
+    worker_kyc: { [WORKER]: { status: "PENDING_REVIEW", workerId: WORKER, dateOfBirth: "1990-04-12", adultConfirmed: true } },
     worker_training: { [WORKER]: { status: "COMPLETED" } },
     providers: { [WORKER]: { isActivated: false, userId: WORKER } },
     disputes: {
@@ -305,7 +305,7 @@ test("V4: compensation never overwrites another administrator's decision", async
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "A" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "audit fails on purpose" }, ADMIN)
     .then(() => null)
     .catch(() => null);
   restoreCollection(fake);
@@ -348,7 +348,7 @@ test("R1: a reconciliation record persists the intended before and after state",
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN)
     .then(() => null)
     .catch(() => null);
 
@@ -381,7 +381,7 @@ test("R2: re-reporting the same failure does not duplicate the reconciliation re
   const fake = new AuditWriteFails(seeded({ worker_kyc: { [WORKER]: { status: "APPROVED" } } }));
   const { lib } = await loadBackendWithFakeFirestore(fake);
   const run = () =>
-    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN)
       .then(() => null)
       .catch(() => null);
 
@@ -401,7 +401,7 @@ async function seedPendingReconciliation(fake) {
   fake.seedCollection("worker_kyc", { [WORKER]: { status: "APPROVED" } });
   const { lib } = await loadBackendWithFakeFirestore(fake);
   await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN)
     .then(() => null)
     .catch(() => null);
   const [marker] = reconRows(fake);
@@ -546,7 +546,7 @@ async function retryTwice(fake, { gapMs = 0 } = {}) {
   const { lib } = await loadBackendWithFakeFirestore(fake);
   const run = () =>
     lib.setWorkerActivationStatus
-      .run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+      .run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN)
       .then(() => null)
       .catch(() => null);
   await run();
@@ -571,7 +571,7 @@ test("S1b: concurrent retries of the same failure create ONE record", async () =
   const { lib } = await loadBackendWithFakeFirestore(fake);
   const run = () =>
     lib.setWorkerActivationStatus
-      .run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+      .run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN)
       .then(() => null)
       .catch(() => null);
   // Fired without awaiting in between: both settle against the same identity.
@@ -583,9 +583,9 @@ test("S1c: a genuinely different operation gets its OWN record", async () => {
   const fake = new AuditWriteFails(seeded({ worker_kyc: { [WORKER]: { status: "APPROVED" } } }));
   const { lib } = await loadBackendWithFakeFirestore(fake);
   const activate = () =>
-    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).then(() => null).catch(() => null);
+    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).then(() => null).catch(() => null);
   const suspend = () =>
-    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: false }, ADMIN).then(() => null).catch(() => null);
+    lib.setWorkerActivationStatus.run({ userId: WORKER, activate: false, reason: "safety hold" }, ADMIN).then(() => null).catch(() => null);
   await activate();
   await suspend();
   const records = [...fake.rows(RECON).values()];
@@ -597,14 +597,14 @@ test("S1c: a genuinely different operation gets its OWN record", async () => {
 test("S1d: a retry cannot overwrite the original failure evidence", async () => {
   const fake = new AuditWriteFails(seeded({ worker_kyc: { [WORKER]: { status: "APPROVED" } } }));
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
   const [first] = [...fake.rows(RECON).values()];
   // Somebody edits the evidence to look benign, then the same failure is reported again.
   fake.rows(RECON).set(first.__id ?? Object.keys(Object.fromEntries(fake.rows(RECON)))[0], {
     ...first,
     auditErrorMessage: "TAMPERED - this line was changed after the fact",
   });
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
   const records = [...fake.rows(RECON).values()];
   assert.equal(records.length, 1, "still one record");
   // A retry must not rewrite an existing record; whatever is stored stays stored.
@@ -712,7 +712,7 @@ test("S3: a document created by a failed operation is REMOVED, not left as a pha
     })
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
 
   assert.equal(fake.rows("providers").has(WORKER), false, "the document did not exist before, so it must not after");
 });
@@ -733,7 +733,7 @@ test("S3b: a document changed by another actor after our create is PRESERVED", a
   });
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
   restoreCollection(fake);
 
   const rows = fake.rows("providers");
@@ -749,7 +749,7 @@ test("S3b: a document changed by another actor after our create is PRESERVED", a
 test("D3a: decision and audit both succeed -- success, one audit row, no marker", async () => {
   const fake = new FakeFirestore({
     users: { [WORKER]: { role: "worker" } },
-    worker_kyc: { [WORKER]: { status: "PENDING_REVIEW" } },
+    worker_kyc: { [WORKER]: { status: "PENDING_REVIEW", dateOfBirth: "1990-04-12", adultConfirmed: true } },
     admin_audit: {},
   });
   const { lib } = await loadBackendWithFakeFirestore(fake);
@@ -764,7 +764,7 @@ test("D3a: decision and audit both succeed -- success, one audit row, no marker"
 
 test("D3b: audit fails and compensation succeeds -- error, decision undone, marker written", async () => {
   const fake = new AuditWriteFails(
-    seeded({ worker_kyc: { [WORKER]: { status: "PENDING_REVIEW" } } })
+    seeded({ worker_kyc: { [WORKER]: { status: "PENDING_REVIEW", dateOfBirth: "1990-04-12", adultConfirmed: true } } })
   );
   fake.seedCollection("users", { [WORKER]: { role: "worker" } });
   const { lib } = await loadBackendWithFakeFirestore(fake);
@@ -812,7 +812,7 @@ test("D3c: the marker itself cannot be written -- the caller is told the log is 
       };
     }
   }
-  const fake = new AuditAndMarkerFail(seeded({ worker_kyc: { [WORKER]: { status: "PENDING_REVIEW" } } }));
+  const fake = new AuditAndMarkerFail(seeded({ worker_kyc: { [WORKER]: { status: "PENDING_REVIEW", dateOfBirth: "1990-04-12", adultConfirmed: true } } }));
   fake.seedCollection("users", { [WORKER]: { role: "worker" } });
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
@@ -854,9 +854,42 @@ test("S4: a KYC decision for a nonexistent worker is refused and writes nothing 
   assert.equal(fake.rows("admin_audit_reconciliation").size, 0, "nothing to reconcile");
 });
 
-test("S4b: an existing worker with no KYC document can still be reviewed for the first time", async () => {
-  // The D2 guard checks the USER, not the KYC document. A worker whose KYC has never been recorded is
-  // a valid first review (status defaults to NOT_STARTED), so this must keep working.
+test("S4b: an existing worker with no KYC document is REFUSED for approval, because age cannot be shown", async () => {
+  // The D2 guard checks the USER, not the KYC document, and that part is unchanged: a decision about
+  // a worker who does not exist is still `not-found` (S4).
+  //
+  // GAP-008 changes the answer for an existing worker with NO KYC document. Approval used to succeed
+  // here, because the only question was whether the user existed. It cannot now: `worker_kyc` is the
+  // record that carries the date of birth, and approving a worker whose age has never been recorded
+  // is precisely the hole the age gate exists to close. The refusal is `failed-precondition`, not
+  // `not-found` -- the worker IS there, the evidence is not.
+  //
+  // This is a deliberate, tested change of contract, not a regression: it fails CLOSED, and the
+  // reviewing administrator is told why rather than being silently blocked.
+  const fake = new FakeFirestore({
+    users: { [WORKER]: { role: "worker" } },
+    worker_kyc: {},
+    admin_audit: {},
+  });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+
+  const error = await lib.reviewWorkerApplication
+    .run({ userId: WORKER, decision: "APPROVE", feedback: "ok" }, ADMIN)
+    .then(() => null)
+    .catch((e) => e);
+
+  assert.ok(error, "approving a worker with no recorded age must not report success");
+  assert.equal(error.code, "failed-precondition");
+  assert.equal(
+    fake.rows("worker_kyc").has(WORKER),
+    false,
+    "no KYC record may be conjured by the refusal"
+  );
+  assert.equal(fake.rows("admin_audit").size, 0, "no approval audit record may be written");
+});
+
+test("S4b2: an existing worker with no KYC document CAN still be REJECTED, so nobody is trapped", async () => {
+  // The gate must not make an application un-disposable. A reviewer must always be able to decline.
   const fake = new FakeFirestore({
     users: { [WORKER]: { role: "worker" } },
     worker_kyc: {},
@@ -865,12 +898,10 @@ test("S4b: an existing worker with no KYC document can still be reviewed for the
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const result = await lib.reviewWorkerApplication
-    .run({ userId: WORKER, decision: "APPROVE", feedback: "ok" }, ADMIN)
+    .run({ userId: WORKER, decision: "REJECT", feedback: "no date of birth on file" }, ADMIN)
     .catch((e) => e);
 
-  assert.equal(result.success, true, "a first review of an existing worker must succeed");
-  assert.equal(fake.rows("worker_kyc").get(WORKER).status, "APPROVED");
-  assert.equal(fake.rows("admin_audit").size, 1);
+  assert.equal(result.success, true, "a rejection must never be blocked by the age gate");
 });
 
 test("S4c: existing workers with pending, approved and rejected KYC are all still reviewable", async () => {
@@ -901,7 +932,7 @@ test("S3e: a failed decision restores the provider's previous updatedAt (D1)", a
     })
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
 
   const provider = fake.rows("providers").get(WORKER);
   assert.equal(provider.isActivated, false);
@@ -920,7 +951,7 @@ test("S3f: an absent provider updatedAt is restored as ABSENT, not null or empty
     })
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
 
   const provider = fake.rows("providers").get(WORKER);
   assert.equal(provider.isActivated, false);
@@ -952,7 +983,7 @@ test("S3g: a concurrent updatedAt change is not overwritten by the restore", asy
     store.bumpVersion("providers", WORKER);
   });
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
   restoreCollection(fake);
 
   const provider = fake.rows("providers").get(WORKER);
@@ -981,12 +1012,34 @@ test("S3h: a failed WORKER_SUSPENDED restores the timestamp the suspension overw
       providers: {
         [WORKER]: { isActivated: true, userId: WORKER, updatedAt: ORIGINAL },
       },
+      // REM-120: suspending a worker is an ADVERSE decision, so the resolution policy requires evidence and a
+      // stated reason for one. This test is about the D1 restoration of the provider document, not about what
+      // justifies a suspension, so the fixture supplies both rather than testing the policy by accident.
+      disputes: {
+        dispute_1: {
+          reportedBy: "client_1",
+          reportedUserId: WORKER,
+          jobId: "job_1",
+          status: "OPEN",
+          evidence: [
+            { evidenceRef: "e1", uploadedBy: "client_1", uploadedAt: 1, kind: "image", bytes: 2048, contentHash: "a".repeat(64) },
+          ],
+        },
+      },
     })
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const error = await lib.resolveDispute
-    .run({ disputeId: "dispute_1", resolution: "RESOLVED", resolutionType: "WORKER_SUSPENDED" }, ADMIN)
+    .run(
+      {
+        disputeId: "dispute_1",
+        resolution: "RESOLVED",
+        resolutionType: "WORKER_SUSPENDED",
+        adminNotes: "Three independent reports of no-show, each with timestamped evidence.",
+      },
+      ADMIN
+    )
     .then(() => null)
     .catch((e) => e);
 
@@ -1042,7 +1095,7 @@ test("S3c: existing-document compensation still restores the previous values", a
     })
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
 
   const provider = fake.rows("providers").get(WORKER);
   assert.ok(provider, "an existing document is not deleted");
@@ -1063,4 +1116,63 @@ test("S3d: the create branch is genuinely exercised (missing docs have no update
   );
   assert.equal(present.exists, true);
   assert.ok(present.updateTime, "an existing document does have one");
+});
+
+// ---------------------------------------------------------------------------------------------
+// GAP-008: the age gate at the callable boundary.
+//
+// These are end-to-end through `reviewWorkerApplication`, not unit tests of the policy: the policy
+// has its own suite. What matters here is that the CALLABLE, which is the only path to an APPROVED
+// `worker_kyc` row, actually consults it -- and that the refusal cannot be reached by a client that
+// simply omits the fields.
+// ---------------------------------------------------------------------------------------------
+
+test("GAP-008: a worker recorded as under 18 cannot be approved, and nothing is written", async () => {
+  // Someone who turns 18 next year. The date is on the KYC record, so the server decides on evidence
+  // it holds rather than on anything the client says at approval time.
+  const nextYear = new Date(Date.now());
+  const underageDob = `${nextYear.getUTCFullYear() - 17}-01-01`;
+  const fake = new FakeFirestore(
+    seeded({ worker_kyc: { [WORKER]: { status: "PENDING_REVIEW", workerId: WORKER, dateOfBirth: underageDob, adultConfirmed: true } } })
+  );
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+
+  const error = await lib.reviewWorkerApplication
+    .run({ userId: WORKER, decision: "APPROVE", feedback: "ok" }, ADMIN)
+    .then(() => null)
+    .catch((e) => e);
+
+  assert.ok(error, "an underage worker must not be approved");
+  assert.equal(error.code, "failed-precondition");
+  assert.equal(fake.rows("worker_kyc").get(WORKER).status, "PENDING_REVIEW", "the record is untouched");
+  assert.equal(fake.rows("admin_audit").size, 0, "an approval that did not happen must not be audited as one");
+});
+
+test("GAP-008: an approval with no recorded age evidence is refused, not silently allowed", async () => {
+  // The fail-closed direction: a client that never sends a date of birth must not get an approval.
+  for (const kyc of [
+    { status: "PENDING_REVIEW", workerId: WORKER },
+    { status: "PENDING_REVIEW", workerId: WORKER, dateOfBirth: "" },
+    { status: "PENDING_REVIEW", workerId: WORKER, dateOfBirth: "not-a-date", adultConfirmed: true },
+  ]) {
+    const fake = new FakeFirestore(seeded({ worker_kyc: { [WORKER]: kyc } }));
+    const { lib } = await loadBackendWithFakeFirestore(fake);
+    const error = await lib.reviewWorkerApplication
+      .run({ userId: WORKER, decision: "APPROVE", feedback: "ok" }, ADMIN)
+      .then(() => null)
+      .catch((e) => e);
+    assert.ok(error, `${JSON.stringify(kyc)} must be refused`);
+    assert.equal(error.code, "failed-precondition");
+  }
+});
+
+test("GAP-008: a genuinely adult worker IS approved -- the gate is not a wall", async () => {
+  // The test that stops the gate being implemented as "always refuse", which would pass every test
+  // above and break the product.
+  const fake = new FakeFirestore(seeded({ worker_kyc: { [WORKER]: { status: "PENDING_REVIEW", workerId: WORKER, dateOfBirth: "1990-04-12", adultConfirmed: true } } }));
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const result = await lib.reviewWorkerApplication
+    .run({ userId: WORKER, decision: "APPROVE", feedback: "ok" }, ADMIN);
+  assert.equal(result.success, true);
+  assert.equal(fake.rows("worker_kyc").get(WORKER).status, "APPROVED");
 });

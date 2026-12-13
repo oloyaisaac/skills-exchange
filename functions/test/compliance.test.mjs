@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 
 import {
   buildConsentRecord,
+  CONSENT_CONTENT_HASHES,
+  contentHashForVersion,
   sanitiseGuarantorForExport,
   buildDsarEnvelope,
   CONSENT_VERSION,
@@ -12,6 +14,8 @@ import {
   MAX_GUARANTORS_PER_SUBMISSION,
   buildGuarantorConsentRecord,
   buildConsentWithdrawal,
+  buildOptionalWithdrawal,
+  optionalGranted,
   buildErasureNotice,
   consentSourceFor,
   CONSENT_SOURCE_APP_CHECK,
@@ -239,4 +243,179 @@ test("no receipt asserts a platform name", () => {
     assert.notEqual(source, "android");
     assert.ok([CONSENT_SOURCE_APP_CHECK, CONSENT_SOURCE_UNVERIFIED].includes(source), source);
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// REM-098: optional purposes on the LIVE consent path.
+//
+// Until this, `consentLedger.ts` modelled required and optional purposes separately and the wired
+// path had only the three required keys -- `docs/TRUST_SAFETY_GAP_MATRIX.md` §3 called that out as
+// "still missing from the wired path". These tests pin the properties that make the separation worth
+// having, in the order they would fail if someone folded the optional set into the required one.
+// ---------------------------------------------------------------------------------------------
+
+test("REM-098: a marketing decision is recorded alongside the required grants", () => {
+  const record = buildConsentRecord(
+    { version: CONSENT_VERSION, grants, optional: { marketing: true } },
+    NOW
+  );
+  assert.deepEqual(record.optional, { marketing: { granted: true, decidedAt: NOW } });
+  // The required grants are untouched by the optional input -- this is the whole point of keeping two
+  // maps: an optional key can never satisfy a required check, however it is spelled.
+  assert.deepEqual(record.grants, grants);
+});
+
+test("REM-098: a refusal is recorded as a decision, not as absence", () => {
+  const record = buildConsentRecord(
+    { version: CONSENT_VERSION, grants, optional: { marketing: false } },
+    NOW
+  );
+  // `{granted: false}` and "no key" mean different things: the first says the question was asked and
+  // answered, the second says it was never put to them. A system that stores both as absence cannot
+  // show that it complied with a request to stop.
+  assert.equal(record.optional?.marketing?.granted, false);
+  assert.equal(record.optional?.marketing?.decidedAt, NOW);
+});
+
+test("REM-098: no optional key at all leaves `optional` absent rather than empty", () => {
+  const record = buildConsentRecord({ version: CONSENT_VERSION, grants }, NOW);
+  assert.equal(record.optional, undefined);
+});
+
+test("REM-098: declining marketing does not block acceptance of the required consent", () => {
+  // The §7 property asserted at the level a client actually uses: `recordConsent` must not become a
+  // way to condition the service on marketing, and a refusal must not throw.
+  const refused = buildConsentRecord(
+    { version: CONSENT_VERSION, grants, optional: { marketing: false } },
+    NOW
+  );
+  assert.deepEqual(refused.grants, grants);
+  assert.equal(optionalGranted(refused, "marketing"), false);
+});
+
+test("REM-098: optionalGranted is false for refused, absent and undefined alike", () => {
+  const granted = buildConsentRecord({ version: CONSENT_VERSION, grants, optional: { marketing: true } }, NOW);
+  const refused = buildConsentRecord({ version: CONSENT_VERSION, grants, optional: { marketing: false } }, NOW);
+  const absent = buildConsentRecord({ version: CONSENT_VERSION, grants }, NOW);
+  assert.equal(optionalGranted(granted, "marketing"), true);
+  assert.equal(optionalGranted(refused, "marketing"), false);
+  assert.equal(optionalGranted(absent, "marketing"), false);
+  assert.equal(optionalGranted(undefined, "marketing"), false);
+});
+
+test("REM-098: an unknown optional purpose is refused, not silently dropped", () => {
+  // The worst possible consent failure: the client believes it recorded a decision, the server stored
+  // nothing, and the platform later relies on a grant it cannot evidence.
+  assert.throws(
+    () => buildConsentRecord({ version: CONSENT_VERSION, grants, optional: { tracking: true } }, NOW),
+    /unknown optional consent purpose: 'tracking'/
+  );
+});
+
+test("REM-098: a non-boolean optional value is refused", () => {
+  for (const bad of ["yes", 1, null, {}]) {
+    assert.throws(
+      () => buildConsentRecord({ version: CONSENT_VERSION, grants, optional: { marketing: bad } }, NOW),
+      /must be true or false/
+    );
+  }
+});
+
+test("REM-098: a malformed optional container is refused", () => {
+  assert.throws(
+    () => buildConsentRecord({ version: CONSENT_VERSION, grants, optional: ["marketing"] }, NOW),
+    /optional consent must be an object/
+  );
+});
+
+test("REM-098: an optional purpose cannot satisfy a missing required grant", () => {
+  // The inverse of the §7 property, and the one a "merge the two maps" refactor would break: having
+  // agreed to marketing says nothing about agreeing to the terms.
+  assert.throws(
+    () =>
+      buildConsentRecord(
+        { version: CONSENT_VERSION, grants: { terms: true, privacy: true }, optional: { marketing: true } },
+        NOW
+      ),
+    /consent for 'dataProcessing' is required/
+  );
+});
+
+test("REM-098: withdrawing marketing is purpose-scoped and names only that purpose", () => {
+  const withdrawal = buildOptionalWithdrawal({ version: CONSENT_VERSION, purpose: "marketing" }, NOW);
+  assert.deepEqual(withdrawal, {
+    version: CONSENT_VERSION,
+    purpose: "marketing",
+    decision: { granted: false, decidedAt: NOW },
+  });
+});
+
+test("REM-098: a required purpose cannot be withdrawn through the optional path", () => {
+  // The important case is not a typo, it is `service_delivery`: switching it off while still using the
+  // marketplace would leave the platform processing without a basis, so it must be refused here rather
+  // than handled by the whole-record withdrawal, whose consequences (loss of access) are different.
+  for (const required of ["service_delivery", "safety_and_fraud", "terms", "privacy"]) {
+    assert.throws(
+      () => buildOptionalWithdrawal({ version: CONSENT_VERSION, purpose: required }, NOW),
+      /is not an optional consent purpose/
+    );
+  }
+});
+
+test("REM-098: the optional withdrawal requires a dated version", () => {
+  assert.throws(() => buildOptionalWithdrawal({ version: "v1", purpose: "marketing" }, NOW), /dated policy version/);
+  assert.throws(() => buildOptionalWithdrawal({ purpose: "marketing" }, NOW), /dated policy version/);
+});
+
+// ------------------------------------------------------------------------------------------------
+// INT-010: an acceptance is tied to the TEXT that was accepted, not to the version label.
+// ------------------------------------------------------------------------------------------------
+
+test("INT-010: a consent receipt carries the digest of the wording that was accepted", () => {
+  const record = buildConsentRecord({ version: CONSENT_VERSION, grants }, NOW);
+  assert.match(record.contentHash, /^[0-9a-f]{64}$/, "the receipt must carry a SHA-256 digest");
+  assert.equal(record.contentHash, contentHashForVersion(CONSENT_VERSION), "the digest must be the published one");
+});
+
+test("INT-010: every published version has a well-formed digest, and the current version is published", () => {
+  // This is the check that makes re-publishing text without bumping the digest a FAILING BUILD rather
+  // than a silent change of what everyone already agreed to. A version present with a malformed hash is
+  // as bad as a missing one: both mean the receipt cannot be evidenced.
+  assert.ok(
+    contentHashForVersion(CONSENT_VERSION),
+    `the CURRENT policy version (${CONSENT_VERSION}) has no published content hash, so no consent can be recorded`
+  );
+  for (const [version, digest] of Object.entries(CONSENT_CONTENT_HASHES)) {
+    assert.match(version, /^\d{4}-\d{2}-\d{2}$/, `a published version is not an ISO day: ${version}`);
+    assert.match(digest, /^[0-9a-f]{64}$/, `the digest for ${version} is not lower-case SHA-256 hex`);
+  }
+});
+
+test("INT-010: a well-formed but UNPUBLISHED version is refused, not merely a malformed one", () => {
+  // The pre-existing test used "v1", which the ISO-day pattern rejects on sight. That means it never
+  // reached the publication check at all -- the new gate could have been deleted and that test would
+  // still have passed. A dated version that is simply not the current one is the realistic shape of a
+  // stale client, and it must be refused for the RIGHT reason.
+  assert.throws(
+    () => buildConsentRecord({ version: "2020-01-01", grants }, NOW),
+    /current policy version/,
+    "a dated but superseded version was not refused"
+  );
+});
+
+test("INT-010: changing the wording without changing the version is detectable", () => {
+  // The whole point. A receipt recorded yesterday carries yesterday's digest; the published digest
+  // changes when the text does. Comparing them is what lets an audit answer "did this person agree to
+  // THIS wording?" -- a version label alone cannot, because the label is under the publisher's control.
+  const yesterday = buildConsentRecord({ version: CONSENT_VERSION, grants }, NOW);
+  const republished = "0".repeat(64); // stands in for text corrected under the same version label
+
+  assert.notEqual(
+    yesterday.contentHash,
+    republished,
+    "a changed document under the same version is indistinguishable from the accepted one"
+  );
+  // And the reverse holds: an unchanged document produces a digest that still matches, so this check
+  // does not cry wolf on the normal path.
+  assert.equal(buildConsentRecord({ version: CONSENT_VERSION, grants }, NOW + 1).contentHash, yesterday.contentHash);
 });

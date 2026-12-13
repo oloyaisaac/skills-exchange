@@ -23,6 +23,8 @@
  *      forbids most explicitly.
  */
 
+import { CLOSED_STATUSES, OPEN_TO_WORKERS } from "./jobStatusVocabulary.js";
+
 import type { AttemptRecord, DispatchState } from "./dispatch.js";
 
 /** Why an acceptance was refused. Distinct values, because the client shows different words. */
@@ -87,9 +89,11 @@ export const ACCEPTANCE_ASSIGNMENT_STATUS = "ACCEPTED_FUNDED";
 export const ACCEPTANCE_ESCROW_STATUS = "DEPOSIT_PROMPTED";
 
 /** Statuses from which an acceptance may still proceed. */
-const ACCEPTABLE_STATUSES = new Set(["POSTED", "QUOTING"]);
+// REM-109: imported, not repeated. This set held only the LOCAL spelling while the app writes
+// REQUESTED/QUOTED, so a worker tapping "accept" on a real dispatch was refused JOB_NOT_DISPATCHABLE.
+const ACCEPTABLE_STATUSES = OPEN_TO_WORKERS;
 
-const CANCELLED_STATUSES = new Set(["CANCELLED", "CANCELED"]);
+const CANCELLED_STATUSES = CLOSED_STATUSES;
 
 /**
  * Decide the outcome of an acceptance request.

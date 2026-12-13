@@ -42,6 +42,7 @@ import {
 } from "./dispatch.js";
 import { filterEligible, rankCandidates, type Candidate, type JobRequirement } from "./eligibility.js";
 import { discoverInRadius } from "./discovery.js";
+import { OPEN_TO_WORKERS } from "./jobStatusVocabulary.js";
 import type { LatLng } from "./geohash.js";
 import {
   activeAttemptDocuments,
@@ -59,6 +60,19 @@ export interface DispatchPorts {
   loadAttempts: (jobId: string) => Promise<readonly Record<string, unknown>[]>;
   /** Provider rows whose geohash is in `cells`. Implemented as one `in` query. */
   fetchByCells: (cells: readonly string[]) => Promise<readonly Candidate[]>;
+  /**
+   * GAP-007: uids the JOB POSTER has blocked, or who have blocked the poster.
+   *
+   * Optional so existing test doubles keep compiling, and defaulted to "nobody" -- but the production
+   * port at `dispatchPorts()` supplies it. A block that dispatch does not consult is a block that did
+   * not work: the whole point is that the platform stops contacting that person about your work.
+   *
+   * Returned as one set rather than a predicate because the rule is MUTUAL: either party blocking the
+   * other stops contact in both directions, so the poster's own list (which they can read) is enough to
+   * exclude everyone they blocked, and `blockedCounterparties` folds in the reverse direction where the
+   * data allows it.
+   */
+  loadBlockedUids?: (jobId: string, posterUid: string) => Promise<readonly string[]>;
   /** Server-maintained statistics by uid. Missing entries mean "no history". */
   loadStats: (uids: readonly string[]) => Promise<Readonly<Record<string, Record<string, number>>>>;
   /** Persistent write of one attempt. Must be idempotent on `attemptNumber`. */
@@ -103,19 +117,63 @@ export interface DispatchJob {
   longitude?: number | null;
   /** Epoch ms, used as the fallback start time when no attempt exists yet. */
   createdAtMs?: number | null;
+  /**
+   * GAP-007: who posted the job, so their block list can be honoured.
+   *
+   * `postedByUid` is the app's authorship column (`AppDatabase.kt` C2-2 fix #4). Optional because jobs
+   * created before that column existed have no trustworthy owner, and a job with no owner simply has no
+   * block list -- it is not an error, and refusing to dispatch it would be a worse failure than
+   * dispatching it without the check.
+   */
+  posterUid?: string | null;
   assignedProviderId?: string | null;
 }
 
 /**
- * The only statuses at which a job may be dispatched.
+ * The only statuses at which a job may be dispatched, in BOTH vocabularies that reach Firestore.
  *
- * An ALLOWLIST, not a list of terminal statuses, and the vocabulary is the app's real one
- * (`JobStatus` in Entities.kt), not an invented one. A deny-list is the wrong shape here: a status
- * added later would silently become dispatchable, and dispatch is the thing that contacts strangers
- * about a job. `POSTED` is the job awaiting workers; `QUOTING` is the same job while quotes arrive.
- * Once any worker is selected the job is no longer open to a dispatcher.
+ * An ALLOWLIST, not a list of terminal statuses. A deny-list is the wrong shape here: a status added
+ * later would silently become dispatchable, and dispatch is the thing that contacts strangers about a
+ * job.
+ *
+ * ## Why every entry appears twice
+ *
+ * There are two job-status vocabularies and BOTH are written to `jobs/{id}.status`:
+ *
+ *   - the local `JobStatus` enum (`Entities.kt`), which is what the state machine and the kanban use;
+ *   - the Firestore vocabulary (`firestore.rules`: `REQUESTED` / `QUOTED` / `ACCEPTED_FUNDED`), which
+ *     `JobStatusVocabulary.firestoreValue` translates to before `syncJobToFirestore` writes.
+ *
+ * REM-109: this set held only the LOCAL spelling, `POSTED`/`QUOTING`. The app writes `REQUESTED` for a
+ * posted job and `QUOTED` while quotes arrive, so neither ever matched and **dispatch never fired for a
+ * real job** -- while the job sat there looking correctly posted, and the dispatcher reported an empty
+ * service area. Every unit test passed because the fixtures used the local spelling, which is not what
+ * the app sends.
+ *
+ * So the set names both spellings, and `scripts/check_job_status_vocabulary_agreement.mjs` reads the
+ * Kotlin translation table and fails the build if a pre-hire local status ever maps to a value that is
+ * absent from here. Adding the literal alone would fix today and drift again the first time somebody
+ * edits the mapping.
+ *
+ * The four values are the two states, twice: `REQUESTED`/`POSTED` (awaiting workers) and
+ * `QUOTED`/`QUOTING` (the same job while quotes arrive). Once any worker is selected the job is
+ * `ACCEPTED_FUNDED`/`WORKER_SELECTED` and is no longer open to a dispatcher.
  */
-const DISPATCHABLE_STATUSES = new Set(["POSTED", "QUOTING"]);
+export const DISPATCHABLE_STATUSES: ReadonlySet<string> = OPEN_TO_WORKERS;
+
+/**
+ * The same allowlist as a LIST, for the Firestore query that selects candidate jobs.
+ *
+ * REM-103: the runner accepted `QUOTING` and the query that finds jobs to dispatch only asked for
+ * `POSTED`. The two were written independently, the set was private to this module so nothing could
+ * share it, and the result was that a job which received a quote stopped being matched to workers --
+ * exactly the moment more quotes are wanted. A job that quietly stops being dispatched looks like a
+ * quiet marketplace, not like a bug.
+ *
+ * Exported so the query DERIVES its filter from this list instead of repeating it. Duplicating a
+ * vocabulary in two places is how the two halves of this feature came to disagree.
+ */
+export const DISPATCHABLE_STATUS_LIST: readonly string[] = [...DISPATCHABLE_STATUSES];
 
 export interface DispatchTickResult {
   jobId: string;
@@ -235,10 +293,18 @@ export async function runDispatchTick(
   if (discoveryNeeded({ state, config, now })) {
     for (const radiusKm of config.radiusLadderKm) {
       const discovery = await discoverInRadius(centre, radiusKm, ports.fetchByCells);
+      // GAP-007: read once per radius rather than per candidate. A failure here must not contact
+      // anyone: if the block list cannot be read we do not know who is blocked, and contacting a person
+      // who asked not to be contacted is the one outcome this feature exists to prevent. So a throw
+      // propagates and the tick fails closed.
+      const blockedUids = ports.loadBlockedUids && job.posterUid
+        ? await ports.loadBlockedUids(job.jobId, job.posterUid)
+        : [];
       const { eligible } = filterEligible(discovery.candidates, requirement, {
         now,
         radiusKm,
         contactedUids: contacted,
+        blockedUids,
       });
 
       const stats = await ports.loadStats(eligible.map((candidate) => candidate.uid));

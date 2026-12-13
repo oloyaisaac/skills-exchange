@@ -1,7 +1,7 @@
 # REMAINING TASKS — VERIFIED STATUS
 
-**Verification date:** 2026-11-30
-**Verified against:** `main` @ `4541aea` (`remaining impl`)
+**Verification date:** 2026-12-11
+**Verified against:** `arena/15535ed2-skills-exchange` @ `e1b9e193`, plus **CI runs `48868121702` / `48868121749` / `48860487842`**
 **Method:** source code read directly. No claim below is taken from a prior report, changelog or
 progress note in this file.
 
@@ -30,14 +30,26 @@ progress note in this file.
 | Capability | Available? | Consequence |
 |---|---|---|
 | Node.js / npm | ✅ | `functions/` build and tests run |
-| `functions` `npm test` | ✅ | 353/353 pass (after N7's collection regression test) |
-| Firestore emulator | ❌ (no Java) | `rules-test/` cannot run — **31 tests all fail with "emulator must be specified"**, which is not a rule failure |
-| JDK / Gradle | ❌ | No Kotlin compile, no unit tests, no lint |
-| Android SDK / device | ❌ | No UI verification of any kind |
+| `functions` `npm test` | ✅ | **2218/2218** pass; coverage **1933/1933** at 97.21% (floors met) |
+| JRE (Temurin 25.0.5.1 via PyPI) | ✅ | `java` runs — but it is **JRE-only**: there is no `javac` |
+| Kotlin compiler 2.2.10 (via npm) | ✅ | Logic and contract sources compile and their assertions execute — `verification/kotlin-check/run.sh`, **56/56** |
+| Gradle / AGP | ❌ | The distribution and every plugin host are unreachable (`SSL_ERROR_SYSCALL`), so no Gradle task runs |
+| Android SDK / androidx / device | ❌ | No `android.jar` or `.aar` exists on disk and Google Maven is blocked, so there is **no AAPT2, no manifest merge, no dexing, no APK, no device run** |
+| Firestore emulator, **locally** | ❌ | Its jar is hosted on `storage.googleapis.com`, blocked in this sandbox |
+| Firestore emulator, **in CI** | ✅ | **It runs.** `48860487842` executed 174 Firestore assertions (log in `ci-logs-rules`). The two rows are different environments and conflating them was an error in earlier reporting |
+| Storage emulator uploads | ❌ | Re-measured this milestone: 13/13 upload tests fail `storage/unknown` before any rule is consulted (REM-014) |
+| Android build (Gradle/AGP/SDK), **in CI** | ✅ | `Compile and unit tests` and `Release build (R8 + shrink)` both pass at `887b6ace`. Locally still ❌ |
 | MTN MoMo sandbox | ❌ | No live payment E2E |
 
+The JDK row changed in the 2026-11-24 verification round: a JRE is now obtainable, which is what made a
+partial Kotlin compile possible. The Android row did **not** change, and the reason is recorded with
+evidence in `docs/verification/ANDROID_BUILD_BLOCKED.md` — it is the absence of AGP and the SDK, not the
+absence of a JDK.
+
 **Any task whose acceptance criteria says "verify in UI", "run ./gradlew", or "test on device"
-cannot be completed here.** It may still be *implemented*; it cannot be *verified*.
+cannot be completed here.** It may still be *implemented*; it cannot be *verified*. Kotlin sources can
+now be type-checked and their pure logic executed, which is a genuine step up from reading them, but it
+is not an Android build and no task may be marked complete on the strength of it.
 
 ---
 
@@ -78,7 +90,7 @@ cannot be completed here.** It may still be *implemented*; it cannot be *verifie
 
 | # | Task | Status | Evidence |
 |---|---|---|---|
-| 17 | Fix unauthorized database access | **DONE** | Comprehensive ruleset (36 blocks). Both known holes are closed: `worker_kyc` create is now field-allowlisted (F-4.1, N5), and `worker_training` — whose `status` the activation callable gates on — is **no longer owner-writable** (F-4.2), so a worker can no longer self-certify the training that unlocks a paid, activated account. The sibling `users/{uid}/verification` bucket, which had no consumer and no field guard, is admin-only. A further pass found three more: `providers/{uid}` was owner-writable with no field guard, so a worker could set `isActivated: true` and undo a suspension (owner writes are now allowlisted to exactly the fields the client syncs); `syncProviderToFirestore` used a full `set()`, which deleted the server-owned `isActivated`/`kycStatus` on every client sync; and the whole `sosIncidents` rule block was nested inside `match /jobs/{jobId}`, so the top-level collection the client writes had **no rule at all** and every SOS mirror was denied and retried forever. All of it is **executed** by the emulator suite rather than read from source. | `firestore.rules`; `rules-test/` `rules-test/firestore.rules.test.mjs` (140 tests) |
+| 17 | Fix unauthorized database access | **DONE** | Comprehensive ruleset (36 blocks). Both known holes are closed: `worker_kyc` create is now field-allowlisted (F-4.1, N5), and `worker_training` — whose `status` the activation callable gates on — is **no longer owner-writable** (F-4.2), so a worker can no longer self-certify the training that unlocks a paid, activated account. The sibling `users/{uid}/verification` bucket, which had no consumer and no field guard, is admin-only. A further pass found three more: `providers/{uid}` was owner-writable with no field guard, so a worker could set `isActivated: true` and undo a suspension (owner writes are now allowlisted to exactly the fields the client syncs); `syncProviderToFirestore` used a full `set()`, which deleted the server-owned `isActivated`/`kycStatus` on every client sync; and the whole `sosIncidents` rule block was nested inside `match /jobs/{jobId}`, so the top-level collection the client writes had **no rule at all** and every SOS mirror was denied and retried forever. All of it is **executed** by the emulator suite rather than read from source. | `firestore.rules`; `rules-test/` `rules-test/firestore.rules.test.mjs` (141 tests when recorded; 143 now) |
 | 18 | Verify real payment transaction security | **PARTIALLY DONE — cannot complete** | Verified by reading source: webhook treats the body as untrusted and re-queries the provider (`index.ts:1795-1815`); `authorizeWebhook()` exists in `functions/src/webhookAuth.ts` and is called at `index.ts:1819`; `wallet_entries` is `allow write: if false` (`firestore.rules:335`). **Cannot complete**: the task requires an MTN sandbox E2E and a doorstep brute-force test. Neither is possible here. |
 | 19 | Complete Google authentication configuration | **IMPLEMENTED — cannot verify** | `app/google-services.json` exists and contains a real `oauth_client` (`420248329042-...apps.googleusercontent.com`). The previous file also flagged that an **invalid root `google-services.json`** breaks CI — that file is still tracked and still fails `check_repo_hygiene.mjs`. **Cannot verify**: signing in requires a device. |
 
@@ -197,7 +209,22 @@ run, because the service account does not exist yet.
 | 1, 2 (test verification) | No JDK in this environment |
 | 18 (payment E2E) | Needs an MTN MoMo sandbox credential |
 | 19 (Google sign-in) | Needs a device or emulator |
-| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 140 tests on every PR. |
+| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 190 tests on every PR (174 + a must-succeed regression test + 5 SEC-003 assertions that prove a "denied" test can tell a rule denial from `storage/unknown` + GAP-009 and GAP-010 quote-gate and GAP-008 age-gate cases). |
+
+### SEC-010 migration: blocked on owner authority, not on engineering
+
+These are the three things between "the rules are verified" and "the rules may be deployed". Each is
+**deliberately not done** here; see `docs/security/SEC_010_MIGRATION_READINESS.md`.
+
+| Item | Blocked by | Ready when |
+|---|---|---|
+| Inventory live administrator claims | No credentials reach production or staging from any environment this work ran in. `scripts/inventory-admin-claims.cjs` is written, tested (33 unit + 4 cross-check), and read-only. | The owner runs it with their own credentials and brings back the output |
+| Decide whether the ≤1h revocation window is acceptable | A demoted administrator's existing ID token still satisfies `firestore.rules` for up to one hour; only two money callables consult `revoked_sessions`. Closing it in the rules costs a document read on every request. | Owner decision: accept, or scope the rules change |
+| Provision role-scoped claims **before** deploying the rules | Deploying first turns a correctly-scoped administrator into one who cannot reach their queue, and it looks like a bug. Each row needs a named approver (`ADMIN_ROLE_PROVISIONING.md`). | Roster populated and approved; claims re-provisioned and read back |
+
+**Also unverified and not claimed:** REM-014's two Storage acceptance criteria (uploads are refused by the
+emulator before any rule runs), and any behaviour on a real device — the Android checks that pass are CI's
+Gradle build and JVM tests, not a phone.
 
 ### To go to production, in order
 
@@ -839,3 +866,59 @@ chain has never been walked end to end by anyone, on any device.
 
 **`NOT READY FOR PRODUCTION` is not a stale label.** It is the accurate description of a codebase whose
 entire evidence base is static.
+## Open defects found by the 2026-11-24 verification round
+
+Two findings the compilers and the new contract-parity guard produced. The first is fixed and guarded;
+the second is **open** and deliberately left open.
+
+### FIXED — the admin dispute queue could never be opened
+
+`getDisputesQueue` requires `purposeRef` server-side: it refuses with `NO_PURPOSE` and writes a DENIED
+line to the hash-chained sensitive-read ledger, because the queue returns both parties' statements and
+evidence references. `CallableContracts.kt` declared only `status`, so `payload()` refused to carry the
+purpose and the server refused every call. `AdminDisputeArbitrationSheet` therefore showed
+"0 dispute(s) pending" forever, and the failure was indistinguishable from an empty queue.
+
+Fixed end to end — contract, `FirebaseService`, repository, ViewModel (`adminDisputeError` added so a
+failure is visible), and the sheet, which now asks for a reason and will not load without one. Covered by
+two new JVM-style assertions and by `check_contract_field_parity.mjs`, which was demonstrated to fail when
+the field is removed again.
+
+### FIXED — `setWorkerActivationStatus` recorded no reason at all
+
+`functions/src/index.ts` recorded the decision with `reason: data?.reason`, so the audit line for
+activating or suspending a worker — the gate on their income — was meant to say why. The client contract
+declared only `userId` and `activate`, so `payload()` dropped the field and **every** `WORKER_ACTIVATE` /
+`WORKER_SUSPEND` row was written without a reason. `buildAdminAuditRecord` omits an absent reason rather
+than storing `undefined`, so the row was not malformed; it was simply silent.
+
+Fixed where the rule belongs, in both places:
+
+- **`functions/src/admin.ts`** — `ACTIONS_REQUIRING_REASON` names the two actions, `sanitizeReason`
+  normalises the text (control characters stripped, whitespace collapsed, bounded at 500 without
+  splitting a surrogate pair), and `buildAdminAuditRecord` **throws** for those two actions when the
+  sanitised reason is shorter than the minimum. That builder is the funnel every administrative decision
+  passes through, so a later caller cannot walk past the rule.
+- **`setWorkerActivationStatus`** — reads, sanitises and validates `data?.reason` as part of argument
+  validation, which runs before the capability gate by this callable's documented ordering, and before
+  any write. A refusal therefore leaves nothing to compensate: verified on the data, not just the code.
+- **`resolveDispute`** — the other writer of `WORKER_SUSPEND` does not have an operator typing a reason;
+  it has the dispute being decided. Its fallback is now sanitised and still satisfies the rule, so a
+  legitimate suspension through arbitration cannot fail its audit.
+- **Client** — the contract requires `reason`; `FirebaseService`, the repository and the ViewModel thread
+  it through; `ActivationReasonLogic` holds the same bounds as the server (pinned by a JVM test); and
+  `AdminVerificationQueueSheet` gained Activate/Suspend controls with a reason field.
+
+**The deeper half of the same defect:** the operator sheet had no suspend/activate control at all, so even
+a correct backend was unreachable — the same "built, tested, no caller" class as `reportIncident`. The
+buttons are now there, and the ViewModel method they need finally has one.
+
+Covered by `functions/test/callables/workerActivationReason.test.mjs`, which adds twenty cases, and
+`app/src/test/java/com/example/ActivationReasonLogicTest.kt`, which adds eleven. The parity between the TypeScript
+and Kotlin sanitisers is checked by executing both over the same inputs; they agree on every case.
+
+### OPEN — `getPendingVerificationQueue` page size is server-only
+
+`limit` is read server-side with a default of 50 and a clamp of 100, and the client deliberately does not
+choose. Recorded so the next reader does not mistake the allow-list entry for an oversight.
+

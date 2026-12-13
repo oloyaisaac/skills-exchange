@@ -262,3 +262,87 @@ test("a party never sees the investigator's private notes", () => {
   assert.equal("investigationNotes" in partyView(d, "client-1"), false);
   assert.throws(() => partyView(d, "stranger"), /only a party/);
 });
+
+// ------------------------------------------------------------------------------------------------
+// REM-119: an appeal that succeeds must not hand the dispute back to the administrator it overruled.
+//
+// `decide` forces the decider to be `assignedAdministrator`, and an overturn REOPENS the investigation.
+// Before this, the overturn cleared `decision` but left `assignedAdministrator` pointing at the very
+// administrator the appeal had just overruled -- so they were immediately eligible to decide the same
+// dispute again, in the other direction. An appeal was a formality and the record of it was the only thing
+// that changed.
+// ------------------------------------------------------------------------------------------------
+
+const appealed = () => {
+  const a = appeal(decided(), {
+    grounds: "The timestamps show the photos were taken before the work began.",
+    submittedAt: T0 + 4 * DAY,
+    actorUid: "client-1",
+    windowMs: 7 * DAY,
+  });
+  return decideAppealOutcome(a, { outcome: "OVERTURNED", decidedBy: "admin-2", decidedAt: T0 + 5 * DAY });
+};
+
+test("an overturned decision recuses the administrator whose decision was overturned", () => {
+  const overturned = appealed();
+  assert.equal(overturned.status, "UNDER_INVESTIGATION");
+  assert.deepEqual(
+    overturned.recusedAdministrators?.map((entry) => entry.administratorUid),
+    ["admin-1"],
+    "the overruled administrator must be recorded as recused"
+  );
+});
+
+test("an overturned decision clears the assignment so nobody inherits it by accident", () => {
+  // The assignment field is what `decide` checks. Leaving it set would satisfy the check on the way to the
+  // recusal refusal, which makes the refusal a message rather than a control.
+  assert.equal(appealed().assignedAdministrator, undefined);
+});
+
+test("the overruled administrator cannot decide the dispute again, even if reassigned", () => {
+  // An operator CAN deliberately reassign them -- `assignAdministrator` does not know about recusals -- so the
+  // refusal has to come from `decide`, or the recusal is advisory.
+  const reassigned = assignAdministrator(appealed(), { administratorUid: "admin-1", actorUid: "admin-9" });
+  assert.throws(
+    () =>
+      decide(reassigned, {
+        outcome: "RELEASE_TO_PROVIDER",
+        reason: "On reflection the worker should be paid after all.",
+        amountUgx: 0,
+        decidedBy: "admin-1",
+        decidedAt: T0 + 6 * DAY,
+      }),
+    /cannot decide this dispute/
+  );
+});
+
+test("a different administrator can decide the reopened dispute", () => {
+  // The counterweight to the test above: a recusal that refused everyone would also "pass" a test that only
+  // checks the refusal, and would leave every overturned dispute unresolvable.
+  const reassigned = assignAdministrator(appealed(), { administratorUid: "admin-3", actorUid: "admin-9" });
+  const redone = decide(reassigned, {
+    outcome: "RELEASE_TO_PROVIDER",
+    reason: "Reviewed independently and the work does hold up.",
+    amountUgx: 0,
+    decidedBy: "admin-3",
+    decidedAt: T0 + 6 * DAY,
+  });
+  assert.equal(redone.status, "DECIDED");
+  assert.equal(redone.decision?.decidedBy, "admin-3");
+  assert.equal(redone.decision?.outcome, "RELEASE_TO_PROVIDER");
+});
+
+test("an upheld appeal keeps its decision and recuses nobody", () => {
+  // UPHELD means the original decision stands. Recusing the original decider here would be wrong: they were
+  // vindicated, and the dispute is closed.
+  const a = appeal(decided(), {
+    grounds: "I disagree with the outcome and want it reviewed.",
+    submittedAt: T0 + 4 * DAY,
+    actorUid: "client-1",
+    windowMs: 7 * DAY,
+  });
+  const upheld = decideAppealOutcome(a, { outcome: "UPHELD", decidedBy: "admin-2", decidedAt: T0 + 5 * DAY });
+  assert.equal(upheld.status, "RESOLVED");
+  assert.equal(upheld.decision?.decidedBy, "admin-1");
+  assert.equal(upheld.recusedAdministrators, undefined);
+});

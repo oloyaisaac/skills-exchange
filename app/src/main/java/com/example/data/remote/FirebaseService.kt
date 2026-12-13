@@ -33,7 +33,9 @@ import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -55,8 +57,21 @@ private const val CONSENT_FAILURE =
 private const val WITHDRAWAL_FAILURE =
     "We could not record the withdrawal. Nothing changed; please try again."
 
+/** REM-098: shown when an optional-purpose decision could not be recorded — nothing changed. */
+private const val OPTIONAL_WITHDRAWAL_FAILURE =
+    "We could not record your marketing choice. Nothing changed; please try again."
+
 /** R13-P2-03: bound on the live chat tail. Documented in docs/ops/RELIABILITY_AND_PERFORMANCE.md. */
 private const val CHAT_STREAM_LIMIT = 200L
+
+/**
+ * GAP-007 AC4: how many reports the history screen reads.
+ *
+ * A person's own reports are few -- `MAX_OPEN_REPORTS_PER_SUBJECT` caps a subject at 5 open ones, so
+ * 100 is far past anything a genuine history reaches. The bound exists so the listener cannot grow
+ * without limit, not because the list is expected to be long.
+ */
+private const val REPORT_HISTORY_LIMIT = 100L
 
 /**
  * REM-027: what the server said about a cancellation.
@@ -144,6 +159,24 @@ class FirebaseService(private val context: Context? = null) {
          * Kept in one place so the client check and the rule cannot disagree silently.
          */
         private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+        /**
+         * SEC-003: the content type every image upload must DECLARE.
+         *
+         * `storage.rules` requires `request.resource.contentType.matches('image/.*')` on the identity
+         * prefixes, and that condition is read from the upload itself. `putBytes(bytes)` with no
+         * `StorageMetadata` sends `application/octet-stream`, so a rule written to demand an image
+         * rejected the upload the rule exists to protect -- a worker could not submit verification at
+         * all, and nothing in the app or in CI said why.
+         *
+         * `putFile(uri)` is not affected: it derives the type from the file. Only byte uploads need
+         * this, and every byte upload in this class is an image (`.jpg` paths, image-checked bytes).
+         */
+        private const val IMAGE_CONTENT_TYPE = "image/jpeg"
+
+        private fun imageMetadata(): StorageMetadata = StorageMetadata.Builder()
+            .setContentType(IMAGE_CONTENT_TYPE)
+            .build()
 
         /** Firebase SMS code lifetime (Google's default is 60s). */
         private const val PHONE_VERIFICATION_TIMEOUT_SECONDS = 60L
@@ -446,11 +479,352 @@ class FirebaseService(private val context: Context? = null) {
      * Returns the server's own message, never a constructed one: `alreadyReleased` is a success with
      * different words, and only the server knows which it is.
      */
-    suspend fun releaseEscrowToWorker(jobId: String, workerId: String): Pair<Boolean, String> = try {
+    /**
+     * T49: propose a change to the agreed price. The WORKER calls this; the resident decides it.
+     *
+     * Returns the revision id, or a message explaining the refusal -- the server's message, because "there
+     * is already a change waiting" is something the worker needs to be told, not a generic failure.
+     */
+    suspend fun proposeRevision(
+        jobId: String,
+        reason: String,
+        amountDelta: Long
+    ): Pair<Boolean, String> = try {
         val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
         val result = functions
+            .getHttpsCallable("proposeRevision")
+            .call(
+                CallableContracts.payload(
+                    "proposeRevision",
+                    "jobId" to jobId,
+                    "reason" to reason,
+                    "amountDelta" to amountDelta
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val id = data["revisionId"] as? String
+        Pair(id != null, if (id != null) "The resident has been asked to approve this change." else "The change was not submitted.")
+    } catch (e: Exception) {
+        Pair(false, CrashSafeReporting.message(e) ?: "The change was not submitted.")
+    }
+
+    /**
+     * T49: the RESIDENT approves or rejects a proposed change. Only an approval makes it billable.
+     */
+    suspend fun decideRevision(
+        jobId: String,
+        revisionId: String,
+        approve: Boolean
+    ): Pair<Boolean, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("decideRevision")
+            .call(
+                CallableContracts.payload(
+                    "decideRevision",
+                    "jobId" to jobId,
+                    "revisionId" to revisionId,
+                    "decision" to if (approve) "APPROVE" else "REJECT"
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val status = data["status"] as? String
+        Pair(
+            status == "APPROVED" || status == "REJECTED",
+            if (status == "APPROVED") "You approved this change." else "You declined this change."
+        )
+    } catch (e: Exception) {
+        Pair(false, CrashSafeReporting.message(e) ?: "The decision was not recorded.")
+    }
+
+    /**
+     * T49: the invoice VIEW for a job. Never a file and never downloaded -- it carries the quote, every
+     * revision and the total that may be paid, and the screen renders it where it is read.
+     */
+    suspend fun fetchJobInvoiceView(jobId: String): Map<String, Any> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("getJobInvoiceView")
+            .call(CallableContracts.payload("getJobInvoiceView", "jobId" to jobId))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        (result.data as? Map<String, Any>) ?: emptyMap()
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    /**
+     * T49: a worker's monthly earnings statement. A VIEW over settled jobs.
+     *
+     * `period` is `YYYY-MM`; omitted means the current month. There is deliberately no export: the
+     * statement names what it excluded and why, and that context does not survive leaving the app.
+     */
+    suspend fun fetchMonthlyEarningsStatement(period: String? = null): Map<String, Any> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        // `period` is narrowed inside the branch so the Pair carries a String, not a String?. The vararg
+        // is Pair<String, Any?>, which a Pair<String, String?> would not satisfy at the call site.
+        val call: Map<String, Any> = if (period.isNullOrBlank()) {
+            emptyMap()
+        } else {
+            CallableContracts.payload("getMonthlyEarningsStatement", "period" to period)
+        }
+        val result = functions.getHttpsCallable("getMonthlyEarningsStatement").call(call).await()
+        @Suppress("UNCHECKED_CAST")
+        (result.data as? Map<String, Any>) ?: emptyMap()
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    /**
+     * T43: file a bug report. Returns the reference number to show the person immediately.
+     *
+     * The diagnostics are built HERE, from a fixed allowlist, and sent as they are: the server filters
+     * them again and redacts their values. Two layers on purpose -- this one means the app never *tries*
+     * to send a token, and the server's means it does not matter if an older build does.
+     */
+    suspend fun submitBugReport(
+        category: String,
+        title: String,
+        description: String,
+        screen: String
+    ): Pair<String?, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val diagnostics = mapOf(
+            "appVersion" to BuildConfig.VERSION_NAME,
+            "appBuild" to BuildConfig.VERSION_CODE.toString(),
+            "androidVersion" to android.os.Build.VERSION.RELEASE.orEmpty(),
+            "deviceModel" to android.os.Build.MODEL.orEmpty(),
+            "screen" to screen,
+            "locale" to java.util.Locale.getDefault().toString(),
+            // `context` is nullable on this class (a service constructed without one is legal), so this is
+            // guarded rather than forced. A missing low-memory hint is a diagnostic we do without; it is
+            // not worth a crash inside the path that reports crashes.
+            "isLowRamDevice" to (context
+                ?.getSystemService(android.content.Context.ACTIVITY_SERVICE)
+                ?.let { it as? android.app.ActivityManager }
+                ?.isLowRamDevice == true)
+        )
+        val result = functions
+            .getHttpsCallable("submitBugReport")
+            .call(
+                CallableContracts.payload(
+                    "submitBugReport",
+                    "category" to category,
+                    "title" to title,
+                    "description" to description,
+                    "diagnostics" to diagnostics
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val reference = data["reference"] as? String
+        if (reference != null) {
+            Pair(reference, "Thanks. Your reference is $reference.")
+        } else {
+            // A 200 with no reference means no report was stored. Do not tell the person it was filed.
+            Pair(null, "The report could not be filed. Please try again.")
+        }
+    } catch (e: Exception) {
+        Pair(null, CrashSafeReporting.message(e) ?: "The report could not be filed.")
+    }
+
+    /**
+     * T44: send a suggested improvement, returning the reference the person can quote.
+     *
+     * Same contract shape as [submitBugReport] and for the same reason: a null reference means NOTHING WAS
+     * STORED. A 200 without one must never be shown as success -- the person would stop trying, and the
+     * idea would be lost with a confirmation on screen saying otherwise.
+     */
+    suspend fun submitSuggestion(
+        title: String,
+        description: String,
+        area: String,
+        screen: String
+    ): Pair<String?, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val diagnostics = mapOf(
+            "appVersion" to BuildConfig.VERSION_NAME,
+            "appBuild" to BuildConfig.VERSION_CODE.toString(),
+            "androidVersion" to android.os.Build.VERSION.RELEASE.orEmpty(),
+            "deviceModel" to android.os.Build.MODEL.orEmpty(),
+            "screen" to screen,
+            "locale" to java.util.Locale.getDefault().toString()
+        )
+        val result = functions
+            .getHttpsCallable("submitSuggestion")
+            .call(
+                CallableContracts.payload(
+                    "submitSuggestion",
+                    "title" to title,
+                    "description" to description,
+                    "area" to area,
+                    "diagnostics" to diagnostics
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val reference = data["reference"] as? String
+        if (reference != null) {
+            Pair(reference, "Thanks. Your reference is $reference.")
+        } else {
+            Pair(null, "The idea could not be recorded. Please try again.")
+        }
+    } catch (e: Exception) {
+        Pair(null, CrashSafeReporting.message(e) ?: "The idea could not be recorded.")
+    }
+
+    /**
+     * T7: request account recovery. Works while SIGNED OUT -- that is the entire point.
+     *
+     * Returns a single message regardless of whether an account exists at that number. The client must not
+     * add detail the server withheld, or it becomes the enumeration oracle the server avoids being.
+     */
+    suspend fun requestAccountRecovery(
+        kind: String,
+        claimedNumber: String,
+        note: String
+    ): Pair<Boolean, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("requestAccountRecovery")
+            .call(
+                CallableContracts.payload(
+                    "requestAccountRecovery",
+                    "kind" to kind,
+                    "claimedNumber" to claimedNumber,
+                    "note" to note
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        Pair(
+            data["received"] as? Boolean ?: false,
+            data["message"] as? String ?: "Your request has been received."
+        )
+    } catch (e: Exception) {
+        Pair(false, CrashSafeReporting.message(e) ?: "The request could not be filed.")
+    }
+
+    /**
+     * Scenario 3: a worker has become incapacitated on a live job.
+     *
+     * WHY THE RESULT IS A TRIPLE AND NOT A BOOLEAN. The three things this returns answer three different
+     * questions, and collapsing them would lose the one that matters most:
+     *
+     *   1. `filed`   -- did the server actually store a report? A refusal means the job is NOT paused and the
+     *                   money is NOT frozen, so the screen must not say "we have paused this" on a false.
+     *   2. `message` -- the server's own words, shown as given. It carries the emergency notice, and a client
+     *                   that paraphrased it could soften "call an ambulance" into "help is on the way".
+     *   3. `reportId`-- NULL WHEN NOTHING WAS FILED. `withdrawIncapacityReport` needs it, and a placeholder
+     *                   id would produce a withdraw that silently does nothing.
+     *
+     * The note IS required, and the minimum is small on purpose: the server refuses under five characters
+     * with the words "One word is enough", so the floor is a real word, not a paragraph. The sheet fills the
+     * note from a one-tap chip so a person who can manage only a tap still sends something true. An earlier
+     * draft of this comment said the note was optional and that an empty note was legitimate; the server
+     * disagrees, and the server is right -- a report with no words leaves an operator nothing to act on.
+     */
+    suspend fun reportWorkerIncapacity(
+        jobId: String,
+        note: String
+    ): Triple<Boolean, String, String?> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("reportWorkerIncapacity")
+            .call(
+                // ONLY the job and the note. The server derives the reporter's role from the job document;
+                // sending one would be the client claiming an authority it does not have, and sending a
+                // `preset` would be a field no code on the server reads.
+                CallableContracts.payload(
+                    "reportWorkerIncapacity",
+                    "jobId" to jobId,
+                    "note" to note
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val reportId = data["reportId"] as? String
+        val message = data["residentMessage"] as? String
+            ?: data["message"] as? String
+            ?: "Your report has been received."
+        // A 200 WITHOUT A REPORT ID MEANS NOTHING WAS STORED. Saying "paused" over a stored-nothing response
+        // would stop the person trying again, which is the one failure this feature cannot afford.
+        if (reportId == null) {
+            Triple(false, "The report could not be filed. Please try again.", null)
+        } else {
+            Triple(true, message, reportId)
+        }
+    } catch (e: Exception) {
+        Triple(false, CrashSafeReporting.message(e) ?: "The report could not be filed.", null)
+    }
+
+    /**
+     * Scenario 3: undo a report the reporter raised by mistake.
+     *
+     * Only the reporter may withdraw -- the server decides that, and masks a stranger's attempt as
+     * not-found. Lifting the freeze is the point: a report raised in error must not hold a worker's pay
+     * indefinitely, so this is the path back.
+     */
+    suspend fun withdrawIncapacityReport(reportId: String): Pair<Boolean, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("withdrawIncapacityReport")
+            .call(CallableContracts.payload("withdrawIncapacityReport", "reportId" to reportId))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val message = data["message"] as? String ?: "The report has been withdrawn."
+        Pair(data["success"] as? Boolean ?: false, message)
+    } catch (e: Exception) {
+        Pair(false, CrashSafeReporting.message(e) ?: "The report could not be withdrawn.")
+    }
+
+    /**
+     * T46/T47: the flags and maintenance banner, for RENDERING.
+     *
+     * Deliberately returns a display view with no enforcement: every write re-decides on the server, so a
+     * client that ignored this would still be refused. Reading it here only stops the app offering a
+     * button that would fail.
+     */
+    suspend fun fetchOperationalStatus(): Map<String, Any> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions.getHttpsCallable("getOperationalStatus").call().await()
+        @Suppress("UNCHECKED_CAST")
+        (result.data as? Map<String, Any>) ?: emptyMap()
+    } catch (e: Exception) {
+        // Fail OPEN for display only: a banner that cannot be fetched must not make the app unusable, and
+        // the server still refuses any write it should.
+        emptyMap()
+    }
+
+    /**
+     * Requirement 39: release escrow, optionally declaring why no photos were filed.
+     *
+     * `evidenceOverrideReason` is blank on the ordinary path, where the before/after pair exists and the
+     * server's gate passes on its own. When it is supplied the server records it on the job -- an override
+     * that left no trace would be indistinguishable from the missing check the gate replaces.
+     */
+    suspend fun releaseEscrowToWorker(
+        jobId: String,
+        workerId: String,
+        evidenceOverrideReason: String = ""
+    ): Pair<Boolean, String> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val fields = mutableListOf<Pair<String, Any?>>("jobId" to jobId, "workerId" to workerId)
+        if (evidenceOverrideReason.isNotBlank()) {
+            fields.add("evidenceOverrideReason" to evidenceOverrideReason.trim())
+        }
+        val result = functions
             .getHttpsCallable("releaseEscrowToWorker")
-            .call(CallableContracts.payload("releaseEscrowToWorker", "jobId" to jobId, "workerId" to workerId))
+            .call(CallableContracts.payload("releaseEscrowToWorker", *fields.toTypedArray()))
             .await()
         @Suppress("UNCHECKED_CAST")
         val data = result.data as? Map<String, Any> ?: emptyMap()
@@ -987,32 +1361,111 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * GAP-007: block a person. Returns null on success, or a message to show the user.
+     *
+     * A callable rather than a direct write because the record has to be written under the Admin
+     * SDK: `blocked_users` is readable by its owner and writable by nobody, so the blocked party
+     * cannot clear a block against themselves.
+     */
+    suspend fun blockUser(blockedUid: String, reason: String, note: String): String? =
+        blockCall("blockUser", blockedUid) {
+            CallableContracts.payload(
+                "blockUser",
+                "blockedUid" to blockedUid,
+                "reason" to reason,
+                "note" to note
+            )
+        }
+
+    /** GAP-007: remove a block. Returns null on success, or a message to show the user. */
+    suspend fun unblockUser(blockedUid: String): String? =
+        blockCall("unblockUser", blockedUid) {
+            CallableContracts.payload("unblockUser", "blockedUid" to blockedUid)
+        }
+
+    /**
+     * Shared body of the two block callables.
+     *
+     * Both are "do it or explain", with no partial success to model, so they return a nullable
+     * message rather than an outcome type. `CancellationException` is rethrown, as everywhere else in
+     * this file: swallowing it would make a cancelled screen look like a failed block.
+     */
+    private suspend fun blockCall(
+        callable: String,
+        blockedUid: String,
+        payload: () -> Map<String, Any>
+    ): String? {
+        if (blockedUid.isBlank()) return "We could not tell which person you meant."
+        return try {
+            com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(payload())
+                .await()
+            null
+        } catch (e: FirebaseFunctionsException) {
+            e.message?.takeIf { it.isNotBlank() } ?: "That did not work. Try again."
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            "We could not reach the server, so nothing changed."
+        }
+    }
+
+    /**
+     * REM-128: the message a report is about.
+     *
+     * Both halves are required. A job id alone would let a report name a conversation whose message
+     * is not the one reported, and a message id alone would be ambiguous across jobs.
+     */
+    data class ReportedMessage(val jobId: String, val messageId: String)
+
+    /**
      * R10-P2-02: file a report on the server, where an operator can see it.
      *
      * Returns the server's own acknowledgement (priority and response target) — the confirmation the
      * UI shows, rather than a local "thanks" for something no human will ever read.
+     *
+     * REM-128: [reportedMessage] names a specific message the report is ABOUT. The server does not
+     * take the reporter's word for what it says: it re-reads the message from Firestore, checks the
+     * reporter is a participant in that job, and replaces `subjectUid` with the message's real
+     * `senderId`. So a message report can neither quote a message the reporter invents, nor point at
+     * an innocent third party while carrying someone else's words as the evidence.
+     *
+     * The sender's name and uid are still sent, because they are what the moderation queue shows and
+     * what the audit row is attributed to; the SERVER's reading is what the evidence row records.
      */
     suspend fun fileReport(
         subjectUid: String,
         subjectName: String,
         jobId: String,
         category: String,
-        details: String
+        details: String,
+        reportedMessage: ReportedMessage? = null
     ): ReportSubmissionOutcome {
         val callable = "fileReport"
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
-            val result = functions.getHttpsCallable(callable)
-                .call(
-                    CallableContracts.payload(
-                        callable,
-                        "subjectUid" to subjectUid,
-                        "subjectName" to subjectName,
-                        "jobId" to jobId,
-                        "category" to category,
-                        "details" to details
+            val arguments = buildMap<String, Any> {
+                put("subjectUid", subjectUid)
+                put("subjectName", subjectName)
+                put("jobId", jobId)
+                put("category", category)
+                put("details", details)
+                // Absent, never a map of blanks: the server treats "no message" and "a message with
+                // an empty id" differently, and only the first is a report about a person.
+                if (reportedMessage != null) {
+                    put(
+                        "message",
+                        mapOf(
+                            "jobId" to reportedMessage.jobId,
+                            "messageId" to reportedMessage.messageId
+                        )
                     )
-                )
+                }
+            }
+            val result = functions.getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, *arguments.toList().toTypedArray()))
                 .await()
             val data = result.data as? Map<*, *>
             ReportSubmissionOutcome.Filed(
@@ -1091,6 +1544,786 @@ class FirebaseService(private val context: Context? = null) {
             IncidentSubmissionOutcome.Rejected(
                 "We could not reach the server, so the report was not filed. If you are in danger, call the police."
             )
+        }
+    }
+
+    /** The outcome of appealing a safety decision, in the three shapes the screen renders. */
+    sealed class AppealOutcome {
+        data class Filed(val appealRef: String, val message: String) : AppealOutcome()
+        data class Rejected(val reason: String) : AppealOutcome()
+    }
+
+    /**
+     * Requirement 48: appeal a safety freeze.
+     *
+     * This exists because `reportIncident` freezes an account (with `appealable: true`) and nothing could
+     * appeal it: `enforcement.ts` had `submitAppeal` and `decideAppeal` and neither was ever reachable, so a
+     * worker suspended by a report had no route at all. A decision a person cannot answer is not one the
+     * platform is entitled to make.
+     *
+     * `enforcementRef` is what the person was shown when they were told about the restriction. The server
+     * decides whether they are the subject; this never guesses.
+     */
+    suspend fun appealSafetyDecision(
+        enforcementRef: String,
+        statement: String? = null
+    ): AppealOutcome {
+        val callable = "appealSafetyDecision"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "enforcementRef" to enforcementRef,
+                        "statement" to statement?.takeIf { it.isNotBlank() }
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            AppealOutcome.Filed(
+                appealRef = data?.get("appealRef") as? String ?: "",
+                message = data?.get("message") as? String
+                    ?: "Your appeal is recorded. Someone who was not involved will review it."
+            )
+        } catch (e: FirebaseFunctionsException) {
+            AppealOutcome.Rejected(
+                e.message?.takeIf { it.isNotBlank() }
+                    ?: "We could not send that appeal. Check the reference and try again."
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            // Never claim an appeal was sent when it was not: the person is relying on this to lift a freeze,
+            // and a false confirmation would make them wait for a review that is not happening.
+            AppealOutcome.Rejected(
+                "We could not reach the server, so your appeal was NOT sent. Try again when you have a connection."
+            )
+        }
+    }
+
+    /** One row of the operator's safety-appeal queue, as the server projected it. */
+    data class AppealQueueRow(
+        val appealRef: String,
+        val enforcementRef: String,
+        val submittedAt: Long,
+        val deadline: Long,
+        val msRemaining: Long,
+        val expired: Boolean,
+        /** The server already decided this operator may not act; the row states why. */
+        val actionable: Boolean,
+        val blockedReason: String
+    )
+
+    /**
+     * Item C: a capability that is paused right now.
+     *
+     * `overdue` is the field that matters: a window that promised to be over and is not is the one
+     * everybody has stopped thinking about, and it is the one an operator most needs to see.
+     */
+    data class MaintenancePause(
+        val windowId: String,
+        val capability: String,
+        val reason: String,
+        val expectedEndAt: Long,
+        val overdue: Boolean
+    )
+
+    /**
+     * Item C: what is paused, and whether THIS account may change it.
+     *
+     * `canManage` is the server's answer. The first draft inferred it from "the response contains window
+     * ids", which happened to work but meant the phone was reasoning about authorisation from the shape of
+     * a payload -- and an empty list made it guess `true`.
+     */
+    data class MaintenanceView(val pauses: List<MaintenancePause>, val canManage: Boolean)
+
+    /** Item C: what is paused across the platform. Readable by any signed-in account. */
+    suspend fun getMaintenanceStatus(): Result<MaintenanceView> {
+        val callable = "getMaintenanceStatus"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable).call(CallableContracts.payload(callable)).await()
+            val data = result.data as? Map<*, *>
+            val canManage = data?.get("canManage") as? Boolean ?: false
+            val rows = (data?.get("paused") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                MaintenancePause(
+                    // The status callable deliberately does not return window ids to the public view --
+                    // naming them would let anyone probe individual windows. The operator screen that
+                    // needs one gets it from the enter call and from the audit trail.
+                    windowId = row["windowId"] as? String ?: "",
+                    capability = row["capability"] as? String ?: "",
+                    reason = row["reason"] as? String ?: "",
+                    expectedEndAt = (row["expectedEndAt"] as? Number)?.toLong() ?: 0L,
+                    overdue = row["overdue"] as? Boolean ?: false
+                )
+            }
+            Result.success(MaintenanceView(rows, canManage))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // Quiet: the status banner is ambient, and a person opening the app to book a plumber must not
+            // be shown an error because a status call failed.
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.success(MaintenanceView(emptyList(), canManage = false))
+        }
+    }
+
+    /** Item C: pause a capability. Returns the window id, which is what reopens it. */
+    suspend fun enterMaintenanceMode(
+        capability: String,
+        reason: String,
+        expectedEndAt: Long
+    ): Pair<Boolean, String> {
+        val callable = "enterMaintenanceMode"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "capability" to capability,
+                        "reason" to reason.trim(),
+                        "expectedEndAt" to expectedEndAt
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            val id = data?.get("windowId") as? String ?: ""
+            Pair(true, "$id|${data?.get("message") as? String ?: "Paused."}")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            // The server's message is the useful one: it explains the emergency refusal or names what to fix.
+            Pair(false, CrashSafeReporting.message(e) ?: "The switch was not thrown.")
+        }
+    }
+
+    /** Item C: reopen a capability. */
+    suspend fun exitMaintenanceMode(windowId: String): Pair<Boolean, String> {
+        val callable = "exitMaintenanceMode"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "windowId" to windowId))
+                .await()
+            Pair(true, "Reopened.")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Pair(false, CrashSafeReporting.message(e) ?: "It was not reopened.")
+        }
+    }
+
+    /**
+     * Requirement 39: what completion evidence exists for a job.
+     *
+     * `canRelease` is the SERVER's answer, computed with the same predicate the release path enforces, and
+     * is rendered as given. A screen that recomputed it would eventually offer a release the server
+     * refuses -- and on this screen that means a resident pressing a button and being told no about their
+     * own money.
+     */
+    data class JobEvidence(
+        val state: String,
+        val complete: Boolean,
+        val description: String,
+        val canRelease: Boolean,
+        val beforePath: String,
+        val afterPath: String
+    )
+
+    suspend fun getJobEvidence(jobId: String): JobEvidence? {
+        val callable = "getJobEvidence"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "jobId" to jobId))
+                .await()
+            val data = result.data as? Map<*, *> ?: return null
+            JobEvidence(
+                state = data["state"] as? String ?: "UNEVIDENCED",
+                complete = data["complete"] as? Boolean ?: false,
+                description = data["description"] as? String ?: "",
+                canRelease = data["canRelease"] as? Boolean ?: false,
+                beforePath = data["before"] as? String ?: "",
+                afterPath = data["after"] as? String ?: ""
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // Null means "not known", never "no evidence". A screen must not tell a resident their worker
+            // filed nothing because the network was down.
+            Log.d("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * Requirement 40: a worker's performance record.
+     *
+     * `completionPercent` is NULL until there is enough evidence for it to mean anything, and `ratingAverage`
+     * is NULL for a worker nobody has rated. Both are null rather than zero on purpose: `0.0` is
+     * indistinguishable from "rated badly" and "new", and this market's best workers are the ones most
+     * likely to be new.
+     */
+    data class WorkerPerformance(
+        val completed: Int,
+        val cancelledByWorker: Int,
+        val cancelledByCustomer: Int,
+        val completionShown: Boolean,
+        val completionPercent: Int?,
+        val completionNote: String,
+        val ratingAverage: Double?,
+        val ratingCount: Int,
+        val isNew: Boolean,
+        val scope: String
+    )
+
+    suspend fun getWorkerPerformance(workerUid: String): WorkerPerformance? {
+        val callable = "getWorkerPerformance"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "workerUid" to workerUid))
+                .await()
+            val data = result.data as? Map<*, *> ?: return null
+            val completion = data["completion"] as? Map<*, *>
+            val rating = data["rating"] as? Map<*, *>
+            WorkerPerformance(
+                completed = (data["completed"] as? Number)?.toInt() ?: 0,
+                cancelledByWorker = (data["cancelledByWorker"] as? Number)?.toInt() ?: 0,
+                cancelledByCustomer = (data["cancelledByCustomer"] as? Number)?.toInt() ?: 0,
+                completionShown = completion?.get("shown") as? Boolean ?: false,
+                // `as? Number` then toInt: the server sends a whole number, but a JSON round-trip can
+                // hand it back as a Double and a direct cast would throw on a provider card.
+                completionPercent = (completion?.get("percent") as? Number)?.toInt(),
+                completionNote = completion?.get("notEnoughEvidence") as? String ?: "",
+                ratingAverage = (rating?.get("average") as? Number)?.toDouble(),
+                ratingCount = (rating?.get("count") as? Number)?.toInt() ?: 0,
+                isNew = rating?.get("isNew") as? Boolean ?: false,
+                scope = data["scope"] as? String ?: ""
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // Null, never a fabricated number. A card with no record is honest; a card showing 0% is a
+            // claim about a worker that this device did not receive from the server.
+            Log.d("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * Requirement 49: one announcement as this device should render it.
+     *
+     * `mustAcknowledge` and `acknowledged` are the server's, not computed here: whether an announcement may
+     * be dismissed is a rule about the announcement's priority, and a second copy of it on the phone would
+     * eventually disagree with the server that also enforces it on the read receipt.
+     */
+    data class AnnouncementItem(
+        val announcementId: String,
+        val title: String,
+        val body: String,
+        val priority: String,
+        val acknowledged: Boolean,
+        val mustAcknowledge: Boolean,
+        val endsAt: Long,
+        val publishedAt: Long
+    )
+
+    /** Requirement 49: what is showing for this account right now. Never empty means never hidden. */
+    suspend fun getAnnouncements(): Result<List<AnnouncementItem>> {
+        val callable = "getAnnouncements"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable).call(CallableContracts.payload(callable)).await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("announcements") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                AnnouncementItem(
+                    announcementId = row["announcementId"] as? String ?: return@mapNotNull null,
+                    title = row["title"] as? String ?: "",
+                    body = row["body"] as? String ?: "",
+                    priority = row["priority"] as? String ?: "ROUTINE",
+                    acknowledged = row["acknowledged"] as? Boolean ?: false,
+                    mustAcknowledge = row["mustAcknowledge"] as? Boolean ?: false,
+                    endsAt = (row["endsAt"] as? Number)?.toLong() ?: 0L,
+                    publishedAt = (row["publishedAt"] as? Number)?.toLong() ?: 0L
+                )
+            }
+            Result.success(rows)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // Quiet on purpose: announcements are ambient. A person opening the app to book a plumber must
+            // not be shown an error because a notice could not be fetched.
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.success(emptyList())
+        }
+    }
+
+    /** One announcement in the operator's history list. */
+    data class AnnouncementHistoryRow(
+        val announcementId: String,
+        val title: String,
+        val priority: String,
+        val audience: String,
+        val state: String,
+        val endsAt: Long,
+        val withdrawnReason: String
+    )
+
+    /**
+     * Requirement 49: publish an announcement.
+     *
+     * The body is validated server-side; the result says whether a push actually went out, because
+     * "recorded" and "notified" are different facts and an operator needs to know which they got.
+     */
+    suspend fun publishAnnouncement(
+        title: String,
+        body: String,
+        priority: String,
+        audience: String,
+        startsAt: Long,
+        endsAt: Long,
+        district: String = ""
+    ): Pair<Boolean, String> {
+        val callable = "publishAnnouncement"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            // `district` is omitted rather than sent blank: the contract marks it optional, and the server
+            // refuses a district on a non-district announcement. Sending "" would be a field the server has
+            // to special-case; not sending it says the same thing unambiguously.
+            val args: Array<Pair<String, Any?>> = if (district.isNotBlank()) {
+                arrayOf(
+                    "title" to title,
+                    "body" to body,
+                    "priority" to priority,
+                    "audience" to audience,
+                    "startsAt" to startsAt,
+                    "endsAt" to endsAt,
+                    "district" to district
+                )
+            } else {
+                arrayOf(
+                    "title" to title,
+                    "body" to body,
+                    "priority" to priority,
+                    "audience" to audience,
+                    "startsAt" to startsAt,
+                    "endsAt" to endsAt
+                )
+            }
+            val result = functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, *args))
+                .await()
+            val data = result.data as? Map<*, *>
+            Pair(true, data?.get("note") as? String ?: "Published.")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            // The server's message is the only useful one here: it lists the exact problems with the draft.
+            Pair(false, CrashSafeReporting.message(e) ?: "The announcement was not published.")
+        }
+    }
+
+    /** Requirement 49: withdraw one early. Not a delete -- the history keeps it with its reason. */
+    suspend fun withdrawAnnouncement(announcementId: String, reason: String): Pair<Boolean, String> {
+        val callable = "withdrawAnnouncement"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions
+                .getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "announcementId" to announcementId,
+                        "reason" to reason
+                    )
+                )
+                .await()
+            Pair(true, "Withdrawn.")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Pair(false, CrashSafeReporting.message(e) ?: "It was not withdrawn.")
+        }
+    }
+
+    /** Requirement 49: what has been announced, including what was taken back. */
+    suspend fun listAnnouncementHistory(): Result<List<AnnouncementHistoryRow>> {
+        val callable = "listAnnouncementHistory"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable).call(CallableContracts.payload(callable)).await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("items") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                AnnouncementHistoryRow(
+                    announcementId = row["announcementId"] as? String ?: return@mapNotNull null,
+                    title = row["title"] as? String ?: "",
+                    priority = row["priority"] as? String ?: "",
+                    audience = row["audience"] as? String ?: "",
+                    state = row["state"] as? String ?: "",
+                    endsAt = (row["endsAt"] as? Number)?.toLong() ?: 0L,
+                    withdrawnReason = row["withdrawalReason"] as? String ?: ""
+                )
+            }
+            Result.success(rows)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("Only a publisher can read the announcement history."))
+        }
+    }
+
+    /** Requirement 49: record that this person has seen one. Returns whether the server accepted it. */
+    suspend fun acknowledgeAnnouncement(announcementId: String): Boolean {
+        val callable = "acknowledgeAnnouncement"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "announcementId" to announcementId))
+                .await()
+            true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /** One row of the operator's personal-data access queue, as the server projected it. */
+    data class AccessQueueRow(
+        val requestId: String,
+        val uid: String,
+        val reason: String,
+        val status: String,
+        val statusLabel: String,
+        val requestedAt: Long,
+        val dueAt: Long,
+        val msRemaining: Long,
+        val overdue: Boolean,
+        /** The server already decided this operator may not verify it; the row states why. */
+        val actionable: Boolean,
+        val blockedReason: String
+    )
+
+    /**
+     * Requirement 50: the operator's queue of personal-data access requests.
+     *
+     * Same rule as the appeal queue below: `actionable` and `blockedReason` are the SERVER's answers and
+     * are rendered as given. The self-verification refusal is a rule about who may act, and a second copy
+     * of it on the phone is a second thing to get wrong.
+     */
+    suspend fun getDataAccessQueue(): Result<List<AccessQueueRow>> {
+        val callable = "getDataAccessQueue"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable).call(CallableContracts.payload(callable)).await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("rows") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                AccessQueueRow(
+                    requestId = row["requestId"] as? String ?: return@mapNotNull null,
+                    uid = row["uid"] as? String ?: "",
+                    reason = row["reason"] as? String ?: "",
+                    status = row["status"] as? String ?: "",
+                    statusLabel = row["statusLabel"] as? String ?: "",
+                    requestedAt = (row["requestedAt"] as? Number)?.toLong() ?: 0L,
+                    dueAt = (row["dueAt"] as? Number)?.toLong() ?: 0L,
+                    msRemaining = (row["msRemaining"] as? Number)?.toLong() ?: 0L,
+                    overdue = row["overdue"] as? Boolean ?: false,
+                    actionable = row["actionable"] as? Boolean ?: false,
+                    blockedReason = row["blockedReason"] as? String ?: ""
+                )
+            }
+            Result.success(rows)
+        } catch (e: FirebaseFunctionsException) {
+            Result.failure(
+                IllegalStateException(
+                    e.message ?: "Only an account that handles privacy requests can open this queue."
+                )
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server, so the list is not loaded."))
+        }
+    }
+
+    /**
+     * Requirement 48: the operator's appeal queue.
+     *
+     * The `actionable` flag and its sentence come FROM THE SERVER and are rendered as given. Recomputing
+     * them here would duplicate the conflict-of-interest rule on the client, and the two would eventually
+     * disagree -- which is how a screen ends up offering a decision the server refuses.
+     */
+    suspend fun getSafetyAppealQueue(): Result<List<AppealQueueRow>> {
+        val callable = "getSafetyAppealQueue"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable).call(CallableContracts.payload(callable)).await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("rows") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                AppealQueueRow(
+                    appealRef = row["appealRef"] as? String ?: return@mapNotNull null,
+                    enforcementRef = row["enforcementRef"] as? String ?: "",
+                    submittedAt = (row["submittedAt"] as? Number)?.toLong() ?: 0L,
+                    deadline = (row["deadline"] as? Number)?.toLong() ?: 0L,
+                    msRemaining = (row["msRemaining"] as? Number)?.toLong() ?: 0L,
+                    expired = row["expired"] as? Boolean ?: false,
+                    actionable = row["actionable"] as? Boolean ?: false,
+                    blockedReason = row["blockedReason"] as? String ?: ""
+                )
+            }
+            Result.success(rows)
+        } catch (e: FirebaseFunctionsException) {
+            Result.failure(IllegalStateException(e.message ?: "Could not load appeals."))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server, so the list is not loaded."))
+        }
+    }
+
+    /**
+     * Scenario 8: the support contact block, from the SERVER.
+     *
+     * THE POINT OF THIS METHOD IS WHERE THE NUMBER COMES FROM. A number compiled into the APK cannot be
+     * corrected after it leaks, and a build from a year ago keeps showing a line support has stopped using --
+     * which is precisely the asset an impersonator needs. Reading it here means one place to fix it, and the
+     * "we never ask" sentence arrives WITH the number so no screen can show one without the other.
+     *
+     * Returns null on failure rather than inventing anything. The sheet renders an explicit "you cannot check
+     * numbers right now" state, because a wrong number is worse than no number.
+     */
+    suspend fun getSupportContact(): Result<Map<String, Any>?> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("getSupportContact")
+            .call(CallableContracts.payload("getSupportContact"))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        Result.success(result.data as? Map<String, Any>)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.w("FirebaseService", "getSupportContact failed: ${e.javaClass.simpleName}")
+        Result.success(null)
+    }
+
+    /**
+     * Scenario 8: "is this number really you?", answered by the server.
+     *
+     * The client sends ONLY the number the person typed. It does not send the configured number and it does
+     * not compare anything locally, because a client-side comparison is one a patched or older build can get
+     * wrong on the side that matters -- and "not us" printed next to our real number is the answer an
+     * attacker wants the tool to give.
+     */
+    suspend fun checkSupportNumber(claimedNumber: String): Result<Pair<String, String>> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("checkSupportNumber")
+            .call(CallableContracts.payload("checkSupportNumber", "claimedNumber" to claimedNumber))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        val verdict = data["verdict"] as? String ?: "CANNOT_TELL"
+        val message = data["message"] as? String ?: "We could not check that number."
+        Result.success(verdict to message)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.w("FirebaseService", "checkSupportNumber failed: ${e.javaClass.simpleName}")
+        // NOT a failure message: a broken check must not read as "not us", because that would tell a person
+        // the real support line is an impostor. `CANNOT_TELL` is the only honest answer when the check fails.
+        Result.success("CANNOT_TELL" to "We could not check that number. Do not share a PIN or a code with anyone.")
+    }
+
+    /**
+     * Scenario 8: report that somebody impersonated support.
+     *
+     * Returns the severity so the sheet can say something true about what happens next: a loss goes to the
+     * fraud queue immediately, and the message must not imply the payment can be reversed, because the
+     * platform cannot reverse a transfer made outside it.
+     */
+    suspend fun reportSupportImpersonation(
+        lostMoney: Boolean,
+        sharedPin: Boolean,
+        sharedCode: Boolean,
+        attackerContact: String,
+        note: String
+    ): Triple<String?, String, String?> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("reportSupportImpersonation")
+            .call(
+                CallableContracts.payload(
+                    "reportSupportImpersonation",
+                    "lostMoney" to lostMoney,
+                    "sharedPin" to sharedPin,
+                    "sharedCode" to sharedCode,
+                    "attackerContact" to attackerContact.ifBlank { null },
+                    "note" to note.ifBlank { null }
+                )
+            )
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        Triple(
+            data["reportId"] as? String,
+            data["message"] as? String ?: "Thank you for telling us.",
+            data["neverAsks"] as? String
+        )
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.w("FirebaseService", "reportSupportImpersonation failed: ${e.javaClass.simpleName}")
+        Triple(null, CrashSafeReporting.message(e) ?: "The report could not be filed.", null)
+    }
+
+    /**
+     * Scenario 8: the operator's impersonation queue. FRAUD_LOSS rows come first, sorted by the server.
+     */
+    suspend fun getImpersonationQueue(status: String = "OPEN"): Result<List<Map<String, Any>>> = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("getImpersonationQueue")
+            .call(CallableContracts.payload("getImpersonationQueue", "status" to status))
+            .await()
+        @Suppress("UNCHECKED_CAST")
+        val data = result.data as? Map<String, Any> ?: emptyMap()
+        @Suppress("UNCHECKED_CAST")
+        val rows = (data["rows"] as? List<*>)?.mapNotNull { it as? Map<String, Any> } ?: emptyList()
+        Result.success(rows)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.w("FirebaseService", "getImpersonationQueue failed: ${e.javaClass.simpleName}")
+        Result.failure(IllegalStateException(e.message ?: "Could not load the queue."))
+    }
+
+    /**
+     * Scenario 3: reload a report the person raised, so reopening the sheet shows its real state.
+     *
+     * The sheet needs this because the alternative is a screen that always starts blank: a resident who
+     * filed an hour ago and comes back would be offered "Pause the job" again, tap it, and be told the report
+     * already exists. Fetching the state is what makes the third visit behave like the first did.
+     *
+     * Returns null when the server says the report is not there. That is also the answer a STRANGER gets, by
+     * design -- the server masks a probe as not-found rather than permission-denied, so a report id cannot
+     * be tested for existence. The screen treats a null as "no report to show", which is exactly right.
+     */
+    suspend fun getIncapacityReport(reportId: String): Result<Map<String, Any>?> {
+        val callable = "getIncapacityReport"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "reportId" to reportId))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            Result.success(result.data as? Map<String, Any>)
+        } catch (e: FirebaseFunctionsException) {
+            // A not-found is the ordinary "there is nothing here" answer, not an error to show.
+            if (e.code == FirebaseFunctionsException.Code.NOT_FOUND) {
+                Result.success(null)
+            } else {
+                Result.failure(IllegalStateException(e.message ?: "Could not load the report."))
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server, so the report is not loaded."))
+        }
+    }
+
+    /**
+     * Scenario 3: the operator's incapacity desk.
+     *
+     * Rows carry NO medical note and NO uid -- `incidentQueueRow` is deliberately narrow, and the queue
+     * response adds `noteRedacted`. The detail is fetched per report through [getIncapacityReport], which
+     * records the read. So an operator scrolling this list is not reading anyone's account of an emergency,
+     * and when they do open one, that act is in the ledger.
+     */
+    suspend fun getIncapacityQueue(status: String? = "OPEN"): Result<List<Map<String, Any>>> {
+        val callable = "getIncapacityQueue"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "status" to status))
+                .await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("rows") as? List<*>).orEmpty().mapNotNull { it as? Map<String, Any> }
+            Result.success(rows)
+        } catch (e: FirebaseFunctionsException) {
+            Result.failure(IllegalStateException(e.message ?: "Could not load the incapacity desk."))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server, so the desk is not loaded."))
+        }
+    }
+
+    /**
+     * Requirement 48: decide a safety appeal. Always arrives through the admin desk, and the server refuses
+     * the administrator who issued the original decision.
+     */
+    suspend fun decideSafetyAppeal(
+        appealRef: String,
+        outcome: String,
+        rationale: String
+    ): Result<String> {
+        val callable = "decideSafetyAppeal"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "appealRef" to appealRef,
+                        "outcome" to outcome,
+                        "rationale" to rationale
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            val lifted = data?.get("restrictionLifted") as? Boolean ?: false
+            Result.success(
+                if (lifted) {
+                    "Recorded. The restriction is lifted and the person can be told."
+                } else {
+                    "Recorded. The restriction stays in place and the person can be told why."
+                }
+            )
+        } catch (e: FirebaseFunctionsException) {
+            Result.failure(IllegalStateException(e.message ?: "The decision was not recorded."))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server. Nothing was changed."))
         }
     }
 
@@ -1915,7 +3148,7 @@ class FirebaseService(private val context: Context? = null) {
         return try {
             val name = "kyc_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}.jpg"
             val ref = storage?.reference?.child("users/$uid/guarantors/$name") ?: return null
-            ref.putBytes(bytes).await()
+            ref.putBytes(bytes, imageMetadata()).await()
             ref.path
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -1925,7 +3158,11 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
-    suspend fun submitWorkerKycApplication(photoPaths: List<String>): Boolean {
+    suspend fun submitWorkerKycApplication(
+        photoPaths: List<String>,
+        dateOfBirth: String,
+        adultConfirmed: Boolean
+    ): Boolean {
         val db = firestore ?: return false
         val uid = auth?.currentUser?.uid
         if (uid.isNullOrBlank()) return false
@@ -1942,7 +3179,13 @@ class FirebaseService(private val context: Context? = null) {
                     "kycStatus" to "SUBMITTED",
                     "workerId" to uid,
                     "submissionTimestamp" to System.currentTimeMillis(),
-                    "photos" to photoPaths
+                    "photos" to photoPaths,
+                    // GAP-008: the age decision is made SERVER-SIDE in reviewWorkerApplication, and it
+                    // can only be made if the evidence is on the record. These two fields are the
+                    // evidence. A client that omits them is refused at approval time, which is the
+                    // correct direction to fail.
+                    "dateOfBirth" to dateOfBirth,
+                    "adultConfirmed" to adultConfirmed
                 )
             ).await()
             true
@@ -1985,7 +3228,7 @@ class FirebaseService(private val context: Context? = null) {
         return try {
             val fileName = "${docType}_${System.currentTimeMillis()}.jpg"
             val storageRef = storageInstance.reference.child("users/$userId/kyc/$fileName")
-            storageRef.putBytes(fileBytes).await()
+            storageRef.putBytes(fileBytes, imageMetadata()).await()
             storageRef.path
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -2018,7 +3261,7 @@ class FirebaseService(private val context: Context? = null) {
                     if (fileBytes == null) return null
                     val fileName = "certificate_${System.currentTimeMillis()}.jpg"
                     val ref = storageInstance.reference.child("users/$userId/certificates/$fileName")
-                    ref.putBytes(fileBytes).await()
+                    ref.putBytes(fileBytes, imageMetadata()).await()
                     ref.path
                 }
             }
@@ -2066,7 +3309,7 @@ class FirebaseService(private val context: Context? = null) {
     // Upload to storage/avatars/{userId}/profile_{timestamp}_{photoId}
     try {
         val storageRef = storage?.reference?.child("avatars/${userId}/${fileName}") ?: return null
-        val uploadTask = storageRef.putBytes(bytes).await()
+        val uploadTask = storageRef.putBytes(bytes, imageMetadata()).await()
         val downloadUrl = storageRef.downloadUrl.await()
         return downloadUrl.toString()
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -2091,6 +3334,48 @@ class FirebaseService(private val context: Context? = null) {
         photoUri: Uri,
         slot: String = ProofPhotoPaths.INITIAL_PHOTOS
     ): String? = proofPhotoUploader.upload(jobId, photoUri, slot)
+
+    /**
+     * Requirement 39: upload and then RECORD the evidence on the server.
+     *
+     * Two steps, in this order, because each one is worthless without the other: the upload without the
+     * server record leaves the photograph as a client-held URL that no operator and no release decision can
+     * see, which is exactly the state this requirement exists to end.
+     *
+     * Returns the URL to store on the job row, or null when nothing was filed. Never a placeholder -- the
+     * defect this replaces assigned the literal `"img_after_repair"` and reported it as an upload.
+     */
+    suspend fun uploadCompletionEvidence(
+        jobId: String,
+        photoUri: Uri,
+        slot: String
+    ): String? {
+        val uploaded = proofPhotoUploader.uploadDetailed(jobId, photoUri, slot) ?: return null
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions
+                .getHttpsCallable("fileCompletionEvidence")
+                .call(
+                    CallableContracts.payload(
+                        "fileCompletionEvidence",
+                        "jobId" to jobId,
+                        "slot" to slot.uppercase(),
+                        // The PATH, not the URL: the server binds the photo to its job and slot by prefix.
+                        "storagePath" to uploaded.objectPath
+                    )
+                )
+                .await()
+            uploaded.downloadUrl
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // The file is uploaded but NOT recorded. Returning the URL would put a photograph on the job
+            // row that the server does not know about, and the release gate would refuse a job that looks
+            // evidenced on screen. Null is the honest answer.
+            Log.w("FirebaseService", "fileCompletionEvidence failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
 
     /**
      * REG-002: Reads back the caller's own guarantor submission so the app can show the
@@ -2337,6 +3622,253 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
+    /**
+     * GAP-010: submit a licence reference for a regulated trade.
+     *
+     * The client cannot write `trade_licences` -- the rules refuse every client write, because a
+     * worker who could write that document would write `status: "APPROVED"` and the quote gate would
+     * be decoration. So the reference goes through the callable, which validates it and stores it
+     * PENDING. Returns the server's own sentence on success, or a message to show on refusal.
+     */
+    suspend fun submitTradeLicence(trade: String, reference: String): String? {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        return try {
+            functions.getHttpsCallable("submitTradeLicence")
+                .call(
+                    CallableContracts.payload(
+                        "submitTradeLicence",
+                        "trade" to trade,
+                        "reference" to reference
+                    )
+                )
+                .await()
+            null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // The server's refusal is written for the person and names what to fix; a generic
+            // sentence would turn "that reference is too short" into "something went wrong".
+            (e as? FirebaseFunctionsException)?.message ?: CrashSafeReporting.message(e)
+        }
+    }
+
+    /**
+     * GAP-010: the reviewer's worklist, from the server.
+     *
+     * Empty on failure rather than throwing, matching [getPendingVerificationQueue]: a licensing desk
+     * that cannot reach the server shows an empty queue, and the screen's own error line carries the
+     * reason. Returning an exception here would make the desk look broken rather than unreachable.
+     */
+    suspend fun getTradeLicenceQueue(): Result<List<LicenceQueueRow>> {
+        val callable = "getTradeLicenceQueue"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable))
+                .await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("rows") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                val workerUid = row["workerUid"] as? String ?: return@mapNotNull null
+                val trade = row["trade"] as? String ?: return@mapNotNull null
+                LicenceQueueRow(
+                    workerUid = workerUid,
+                    trade = trade,
+                    reference = row["reference"] as? String ?: "",
+                    status = row["status"] as? String ?: "PENDING",
+                    submittedAt = (row["submittedAt"] as? Number)?.toLong() ?: 0L,
+                    expiresAt = (row["expiresAt"] as? Number)?.toLong() ?: 0L,
+                    awaitingDecision = row["awaitingDecision"] as? Boolean ?: false,
+                    expired = row["expired"] as? Boolean ?: false,
+                    reviewNote = row["reviewNote"] as? String ?: ""
+                )
+            }
+            Result.success(rows)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: FirebaseFunctionsException) {
+            // The server's refusal names the missing capability, which is what the operator needs to
+            // be told. A generic sentence would hide "your role does not include verification.licence".
+            Result.failure(IllegalStateException(e.message ?: "Could not load the licence queue."))
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server, so the queue is not loaded."))
+        }
+    }
+
+    /**
+     * GAP-010: record a reviewer's decision on a licence.
+     *
+     * Returns null on success and the server's sentence on refusal, matching [submitTradeLicence]:
+     * a rejection with no reason is refused by the server precisely so the worker can correct the
+     * reference, and replacing that sentence with a generic one would destroy the point of requiring
+     * it.
+     */
+    suspend fun reviewTradeLicence(
+        workerUid: String,
+        trade: String,
+        status: String,
+        note: String,
+        expiresAt: Long
+    ): String? {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions.getHttpsCallable("reviewTradeLicence")
+                .call(
+                    CallableContracts.payload(
+                        "reviewTradeLicence",
+                        "workerUid" to workerUid,
+                        "trade" to trade,
+                        "status" to status,
+                        "note" to note,
+                        "expiresAt" to expiresAt
+                    )
+                )
+                .await()
+            null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            (e as? FirebaseFunctionsException)?.message ?: CrashSafeReporting.message(e)
+        }
+    }
+
+    /**
+     * GAP-008 AC2: record the age confirmation, server-stamped.
+     *
+     * THE TIMESTAMP IS THE SERVER'S, deliberately. `users/{uid}` is client-writable, but the three
+     * fields this callable writes are refused to a client by `firestore.rules` -- a client-writable
+     * confirmation could be stamped before the policy it agrees to, which is a record that says the
+     * person accepted terms that did not exist yet.
+     *
+     * Returns null on success and the server's sentence on refusal, matching the other callables in
+     * this file: the refusal names what to do, and replacing it with a generic message would turn
+     * "confirm you are 18 or older" into "something went wrong".
+     */
+    suspend fun confirmAgeEligibility(): String? {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions.getHttpsCallable("confirmAgeEligibility")
+                .call(
+                    CallableContracts.payload(
+                        "confirmAgeEligibility",
+                        "adultConfirmed" to true
+                    )
+                )
+                .await()
+            null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            (e as? FirebaseFunctionsException)?.message ?: CrashSafeReporting.message(e)
+        }
+    }
+
+    /**
+     * GAP-007 AC4: the reports THIS user filed, read from the server.
+     *
+     * WHY THE SERVER AND NOT THE LOCAL TABLE. The app has a Room `reports` table and a
+     * `getReportsByUser` query over it, which makes it look like the history already exists. It does
+     * not, for two independent reasons:
+     *
+     *   1. [reportUser] is the ONLY writer of a local row, and it writes one after the server
+     *      accepts. But [reportMessage] -- reporting harassment inside a job conversation, which is
+     *      the case this whole feature exists for -- deliberately writes NO local row, because the
+     *      evidence is the server's copy of the message and a device row would be a weaker second
+     *      record. A history built on the local table would therefore OMIT every message report: the
+     *      victim of harassment would open "my reports" and find the one thing missing.
+     *   2. A local row survives only this install. The report is the server's; the row is a cache.
+     *
+     * The query is the same shape as the rule at `reports/{reportId}`: read is allowed when
+     * `isAdmin()` or `resource.data.reportedBy == request.auth.uid`. A client-side `whereEqualTo` is
+     * a convenience, NOT the protection -- if this filter were removed, the rule would still refuse
+     * somebody else's report. Ordered by `createdAt` descending so the newest is at the top, and
+     * bounded: this is a history view, not a full export.
+     */
+    fun streamMyReports(reporterUid: String): Flow<List<ReportHistoryItem>> = callbackFlow {
+        val db = firestore
+        if (db == null || reporterUid.isBlank()) {
+            awaitClose { }
+            return@callbackFlow
+        }
+        try {
+            val listener = db.collection("reports")
+                .whereEqualTo("reportedBy", reporterUid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(REPORT_HISTORY_LIMIT)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        // A missing composite index (reportedBy + createdAt) arrives HERE, as a
+                        // FAILED_PRECONDITION, and the only visible symptom would be a history that
+                        // silently stays empty. Named explicitly so the next reader of a log does not
+                        // have to guess.
+                        Log.d(
+                            "FirebaseService",
+                            "Firestore report history snapshot (a missing composite index on " +
+                                "reports(reportedBy, createdAt) surfaces here): " +
+                                CrashSafeReporting.message(error)
+                        )
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        trySend(snapshot.documents.mapNotNull { doc -> doc.toReportHistoryItem() })
+                    }
+                }
+            awaitClose { listener.remove() }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.d("FirebaseService", "Firestore report history listener: ${CrashSafeReporting.message(e)}")
+            awaitClose { }
+        }
+    }
+
+    /**
+     * GAP-007 AC4: read one `reports/{id}` document into the view model's own row type.
+     *
+     * `createdAt`/`slaDueAt` are written by `reports.ts` as `Date.now()` -- a NUMBER, not a Firestore
+     * Timestamp. Reading `getLong` alone would therefore work for every document this server writes
+     * and silently produce 0 for any document written by a Console edit or an older client, which
+     * then sorts as "1970" and shows a deadline that has always been in the past. Both are accepted.
+     *
+     * Every other field is defensively coerced: a Firestore document is external input, and one
+     * unexpected type must not blank the whole history.
+     */
+    private fun DocumentSnapshot.toReportHistoryItem(): ReportHistoryItem? {
+        val data = data ?: return null
+        fun text(key: String): String = (data[key] as? String)?.trim().orEmpty()
+        // `reports.ts` writes these as `Date.now()` -- a NUMBER. A document edited by hand in the
+        // console carries a Timestamp instead, and reading that as a number would silently yield 0,
+        // which sorts as 1970 and renders a deadline that has always been in the past.
+        //
+        // The class is `com.google.firebase.Timestamp`, NOT `com.google.firebase.firestore.Timestamp`.
+        // Only the former resolves in this build -- the firestore-package one is not KGP-visible, and
+        // importing it fails the Android compile. Line ~1155 of this same file already reads a
+        // deadline with the fully-qualified correct type; this follows it.
+        fun millis(key: String): Long = when (val raw = data[key]) {
+            is Number -> raw.toLong()
+            is com.google.firebase.Timestamp -> raw.toDate().time
+            else -> 0L
+        }
+        val id = id.ifBlank { return null }
+        return ReportHistoryItem(
+            id = id,
+            subjectUid = text("subjectUid"),
+            subjectName = text("subjectName"),
+            jobId = text("jobId"),
+            category = ReportCategories.normalise(text("category")),
+            // NOT normalised: see ReportHistoryItem.status -- an unrecognised status is the server
+            // saying something this build does not know about, which is information, not an error.
+            status = text("status").ifBlank { ReportCategories.OPEN },
+            priority = text("priority"),
+            details = text("details"),
+            createdAt = millis("createdAt"),
+            slaDueAt = millis("slaDueAt"),
+            outcome = text("outcome"),
+            messageRef = data["messageRef"] != null
+        )
+    }
+
     private fun maskPhoneNumbers(text: String): String {
         val phoneRegex = Regex("(\\+?\\d{3}[-.\\s]?\\d{3}[-.\\s]?\\d{4,6})")
         return phoneRegex.replace(text) { "[Phone Masked]" }
@@ -2439,17 +3971,53 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * REM-098: stop ONE optional purpose (marketing) without revoking the whole consent.
+     *
+     * Deliberately not `withdrawConsent`: that one ends the lawful basis for the service, and a person
+     * who does not want marketing must not have to give up their account's standing to get it. The
+     * server writes `{ granted: false, decidedAt }` on that one purpose and leaves the required
+     * consents -- and every other optional purpose -- untouched.
+     */
+    suspend fun withdrawOptionalConsent(version: String, purpose: String): ConsentOutcome {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable("withdrawOptionalConsent")
+                .call(
+                    CallableContracts.payload(
+                        "withdrawOptionalConsent",
+                        "version" to version,
+                        "purpose" to purpose
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *> ?: return ConsentOutcome.Failed(OPTIONAL_WITHDRAWAL_FAILURE)
+            ConsentOutcome.Recorded(
+                version = data["version"] as? String ?: version,
+                // The server does not return a timestamp for this one; the record it wrote carries its
+                // own `decidedAt`, and the client only needs a receipt to show.
+                recordedAtMillis = System.currentTimeMillis(),
+                currentVersion = version
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "withdrawOptionalConsent failed: ${e.javaClass.simpleName}")
+            ConsentOutcome.Failed(OPTIONAL_WITHDRAWAL_FAILURE)
+        }
+    }
+
+    /**
      * REM-044 / R09-P2-03: the data-subject access export, as the server builds it.
      *
      * The JSON is produced entirely on the server (third-party NINs masked, storage paths dropped), so
      * the client cannot add to or invent the contents of the export.
      */
-    suspend fun exportMyData(): String? {
+    suspend fun exportMyData(requestId: String): String? {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions
                 .getHttpsCallable("exportMyData")
-                .call(CallableContracts.payload("exportMyData"))
+                .call(CallableContracts.payload("exportMyData", "requestId" to requestId))
                 .await()
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any?> ?: return null
@@ -2464,26 +4032,238 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
-     * REM-023: ask the server whether the signed-in account actually holds the admin claim.
-     * Never trust a local flag for this decision.
+     * Requirement 50: ask for a copy of your own information.
+     *
+     * Returns the request id and the sentence to show the person. The sentence is the SERVER's, so the app
+     * cannot upgrade a refusal into a promise -- the same rule as the bug-report reference.
      */
-    suspend fun checkAdminAccess(): Boolean {
+    suspend fun requestDataAccess(reason: String): Pair<String?, String> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("requestDataAccess")
+                .call(CallableContracts.payload("requestDataAccess", "reason" to reason))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: emptyMap()
+            val requestId = data["requestId"] as? String
+            if (requestId == null) {
+                Pair(null, "We could not record the request. Please try again.")
+            } else {
+                Pair(
+                    requestId,
+                    "We have your request. We will confirm it is you before we send anything, " +
+                        "and answer within 30 days."
+                )
+            }
+        } catch (e: Exception) {
+            Pair(null, CrashSafeReporting.message(e) ?: "We could not record the request.")
+        }
+    }
+
+    /**
+     * Requirement 50: where has MY request got to?
+     *
+     * Reading your own request is the other half of asking: a request with a deadline the person cannot
+     * see is one they cannot tell has been missed. `CANCEL` is the same callable because it is the same
+     * relationship to the same record, and splitting it would mean two authorisation paths to keep in
+     * step.
+     */
+    suspend fun getMyDataAccessRequest(requestId: String, cancel: Boolean = false): Pair<String?, String> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val args = mutableMapOf<String, Any>("requestId" to requestId)
+            if (cancel) args["action"] = "CANCEL"
+            val result = functions
+                .getHttpsCallable("getMyDataAccessRequest")
+                .call(CallableContracts.payload("getMyDataAccessRequest", *args.toList().toTypedArray()))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: emptyMap()
+            val label = data["statusLabel"] as? String
+            Pair(label ?: (data["status"] as? String), "")
+        } catch (e: Exception) {
+            Pair(null, CrashSafeReporting.message(e) ?: "We could not check your request.")
+        }
+    }
+
+    /**
+     * Requirement 50: the operator half — verify or refuse an access request.
+     *
+     * Gated server-side by `privacy.request.read`, which until now was granted to `support_officer` and
+     * gated no callable at all. The result carries the outcome, never an optimistic one.
+     */
+    suspend fun decideDataAccessRequest(
+        requestId: String,
+        action: String,
+        method: String = "",
+        reason: String = ""
+    ): Pair<Boolean, String> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val args = mutableMapOf<String, Any>("requestId" to requestId, "action" to action)
+            if (method.isNotBlank()) args["method"] = method
+            if (reason.isNotBlank()) args["reason"] = reason
+            val result = functions
+                .getHttpsCallable("decideDataAccessRequest")
+                .call(CallableContracts.payload("decideDataAccessRequest", *args.toList().toTypedArray()))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: emptyMap()
+            val status = data["status"] as? String
+            if (status == null) {
+                Pair(false, "The request was not updated. Please try again.")
+            } else {
+                Pair(true, "Request is now $status.")
+            }
+        } catch (e: Exception) {
+            Pair(false, CrashSafeReporting.message(e) ?: "The request was not updated.")
+        }
+    }
+
+    /** Requirement 38: the caller's own invite code. Never anybody else's. */
+    suspend fun getMyReferralCode(): String? {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("getMyReferralCode")
+                .call(CallableContracts.payload("getMyReferralCode"))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: emptyMap()
+            data["code"] as? String
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "getMyReferralCode failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * Requirement 38: accept an invitation.
+     *
+     * The refusal sentence comes from the server, so the app cannot turn a blocked self-referral into a
+     * success message.
+     */
+    suspend fun acceptReferral(code: String): Pair<Boolean, String> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions
+                .getHttpsCallable("acceptReferral")
+                .call(CallableContracts.payload("acceptReferral", "code" to code))
+                .await()
+            Pair(true, "Invitation accepted. Thank you.")
+        } catch (e: Exception) {
+            Pair(false, CrashSafeReporting.message(e) ?: "We could not use that invite code.")
+        }
+    }
+
+    /** Requirement 38: counts only. The server returns no list of invitees, by design. */
+    suspend fun getMyReferrals(): Map<String, Any?> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("getMyReferrals")
+                .call(CallableContracts.payload("getMyReferrals"))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            (result.data as? Map<String, Any?>) ?: emptyMap()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "getMyReferrals failed: ${e.javaClass.simpleName}")
+            emptyMap()
+        }
+    }
+
+    /**
+     * Requirement 37: save or unsave a worker.
+     *
+     * Returns the server's `saved` flag rather than assuming success: the server refuses a suspended or
+     * unverified provider, and the button must reflect that rather than showing a saved state that does
+     * not exist.
+     */
+    suspend fun toggleSavedWorker(providerId: String, save: Boolean): Pair<Boolean, String> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("toggleSavedWorker")
+                .call(
+                    CallableContracts.payload(
+                        "toggleSavedWorker",
+                        "providerId" to providerId,
+                        "save" to save
+                    )
+                )
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: emptyMap()
+            if (data["saved"] == true) {
+                Pair(true, if (save) "Saved. Only you can see this list." else "Removed from your saved workers.")
+            } else {
+                Pair(false, "We could not change your saved workers.")
+            }
+        } catch (e: Exception) {
+            Pair(false, CrashSafeReporting.message(e) ?: "We could not change your saved workers.")
+        }
+    }
+
+    /**
+     * Requirement 37: the resident's saved list.
+     *
+     * Returns plain maps keyed by the fields the screen renders. `district` is coarse on purpose -- the
+     * brief forbids revealing a worker's precise location, and a favourites list is not a reason to.
+     */
+    suspend fun getSavedWorkers(): List<Map<String, Any?>> {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("getSavedWorkers")
+                .call(CallableContracts.payload("getSavedWorkers"))
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any?> ?: emptyMap()
+            @Suppress("UNCHECKED_CAST")
+            (data["workers"] as? List<Map<String, Any?>>) ?: emptyList()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.e("FirebaseService", "getSavedWorkers failed: ${e.javaClass.simpleName}")
+            emptyList()
+        }
+    }
+
+    /**
+     * REM-023 / GAP-006: ask the server what this account may do.
+     *
+     * Never trust a local flag for this decision, and never infer it from an exception either: the previous
+     * version returned `false` for EVERY failure, including a network blip, so an operator whose phone
+     * dropped signal was shown "you are not an administrator". `AdminAccess.Unavailable` is a distinct
+     * state precisely so the UI can say "could not check" instead of asserting something false.
+     *
+     * Returns the rich model rather than a boolean because the console needs to know WHICH controls to
+     * render. A `support_officer` and a `super_admin` both used to receive `true` and were shown all 26.
+     */
+    suspend fun checkAdminAccess(): AdminAccess {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions
                 .getHttpsCallable("getAdminAccess")
                 .call(CallableContracts.payload("getAdminAccess"))
                 .await()
-            @Suppress("UNCHECKED_CAST")
-            val data = result.data as? Map<String, Any?> ?: return false
-            data["admin"] == true
+            AdminAccessParser.parse(result.data)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             Log.e("FirebaseService", "checkAdminAccess failed: ${CrashSafeReporting.message(e)}")
-            false
+            AdminAccessParser.fromFailure(errorCodeOf(e))
         }
     }
+
+    /** The callable error code, if this exception carries one. Never the message: it can name internals. */
+    private fun errorCodeOf(e: Exception): String? =
+        (e as? com.google.firebase.functions.FirebaseFunctionsException)?.code?.name?.lowercase()
 
     suspend fun getPendingVerificationQueue(): List<Map<String, Any>> {
         return try {
@@ -2527,7 +4307,15 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
-    suspend fun setWorkerActivationStatus(userId: String, activate: Boolean): Boolean {
+    /**
+     * Activate or suspend a worker.
+     *
+     * [reason] is not optional and not decorative: the server refuses the call without one and records
+     * it in `admin_audit` beside the operator's uid. This callable switches a person's job alerts --
+     * their income -- on or off, so the audit row is meant to answer why, and an earlier version of
+     * this wrapper could not send a reason at all because the contract had no field for it.
+     */
+    suspend fun setWorkerActivationStatus(userId: String, activate: Boolean, reason: String): Boolean {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions
@@ -2536,7 +4324,8 @@ class FirebaseService(private val context: Context? = null) {
                     CallableContracts.payload(
                         "setWorkerActivationStatus",
                         "userId" to userId,
-                        "activate" to activate
+                        "activate" to activate,
+                        "reason" to reason
                     )
                 )
                 .await()
@@ -2658,13 +4447,27 @@ class FirebaseService(private val context: Context? = null) {
      * Invokes the `getDisputesQueue` Cloud Function, which is admin-gated via
      * `isAdmin(context)` → `checkAdminCaller(context)`. The Firebase `admin` custom
      * claim remains the authority; the client never supplies admin identity.
+     *
+     * [purposeRef] is required by the server, not decorative: the callable returns both parties'
+     * statements and evidence references, so it refuses with `NO_PURPOSE` and writes a DENIED line to
+     * the sensitive-read ledger when no reason is given. This parameter used to be missing, which made
+     * every call fail -- see the note on the contract entry.
      */
-    suspend fun getDisputesQueue(status: String? = null): List<Map<String, Any>> {
+    suspend fun getDisputesQueue(
+        purposeRef: String,
+        status: String? = null
+    ): List<Map<String, Any>> {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions
                 .getHttpsCallable("getDisputesQueue")
-                .call(CallableContracts.payload("getDisputesQueue", "status" to status))
+                .call(
+                    CallableContracts.payload(
+                        "getDisputesQueue",
+                        "purposeRef" to purposeRef,
+                        "status" to status
+                    )
+                )
                 .await()
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any> ?: emptyMap()
@@ -2804,6 +4607,47 @@ class FirebaseService(private val context: Context? = null) {
             Log.e("FirebaseService", "resolveDispute failed: ${CrashSafeReporting.message(e)}")
             // REM-059: an operator's refund decision failing is a money failure, and it returns a
             // bare `false` to the screen -- so the only durable record of it is this record.
+            CrashReporting.recordNonFatal(e)
+            false
+        }
+    }
+
+    /**
+     * REM-121: appeal a dispute's resolution, or decide an appeal.
+     *
+     * The server has modelled appeals since `disputeWorkflow.ts` was written -- only a party may appeal, only
+     * a decided dispute, only inside the window, and never reviewed by the person whose decision it is. Not
+     * one of those rules was reachable, because no callable exposed them: a party who disagreed with a
+     * resolution had no route to say so.
+     *
+     * One method with an [action] rather than two, matching the callable: `raise` submits a party's grounds,
+     * `decide` records an administrator's outcome. A raise freezes settlement of the job (the server moves it
+     * to ESCALATED), so the caller must treat a `false` here as "the money is still blocked", not as a no-op.
+     */
+    suspend fun appealDispute(
+        disputeId: String,
+        action: String = "raise",
+        grounds: String? = null,
+        outcome: String? = null
+    ): Boolean {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions
+                .getHttpsCallable("appealDispute")
+                .call(
+                    CallableContracts.payload(
+                        "appealDispute",
+                        "disputeId" to disputeId,
+                        "action" to action,
+                        "grounds" to grounds,
+                        "outcome" to outcome
+                    )
+                )
+                .await()
+            @Suppress("UNCHECKED_CAST")
+            val data = result.data as? Map<String, Any> ?: emptyMap()
+            data["success"] as? Boolean ?: false
+        } catch (e: Exception) {
             CrashReporting.recordNonFatal(e)
             false
         }

@@ -24,9 +24,26 @@ import type { Firestore } from "firebase-admin/firestore";
  * executed once, guarding a double-refund. A guard nobody has ever run is a hypothesis.
  */
 
-/** The claim id for a job's refund. Deterministic: the job is the unit of refundability. */
-export function refundClaimId(jobId: string): string {
-  return `REFUND-${jobId}`;
+/**
+ * The claim id for one refund attempt on a job.
+ *
+ * REM-027: this was `REFUND-<jobId>`, with the comment "the job is the unit of refundability". That
+ * made the CLAIM the thing that limited refunds to one per job, and the claim is released whenever
+ * the provider fails a request. Two consequences, both real:
+ *
+ *  * A partial refund permanently ended a job's refundability: 20,000 returned out of 50,000 left the
+ *    resident's other 30,000 in escrow with no way to release it.
+ *  * A provider rejection released the claim, so the next attempt got a fresh id -- the "one per job"
+ *    guarantee did not hold across a failure at all.
+ *
+ * The unit of refundability is really the settled AMOUNT, and that is enforced where it can be
+ * counted: `decideRefund` caps a refund at what is left after every committed refund, and the
+ * `create()` on this id still serialises two concurrent attempts for the SAME amount. `attempt` is
+ * part of the id so a legitimate retry after a failure is a new document instead of colliding with
+ * the failure record.
+ */
+export function refundClaimId(jobId: string, amount: number, attempt: number): string {
+  return `REFUND-${jobId}-${Math.round(Number(amount) || 0)}-${Math.max(0, Math.round(Number(attempt) || 0))}`;
 }
 
 /**
@@ -55,15 +72,19 @@ export async function claimRefund(
     providerReferenceId: string;
     reason: string;
     actor: string;
+    /** Retry counter, so a retry after a provider failure is a new claim and not a collision. */
+    attempt?: number;
   },
   serverTimestamp: () => unknown
 ): Promise<{ result: RefundClaimResult; refundRef: string }> {
-  const refundRef = refundClaimId(jobId);
+  const attempt = Math.max(0, Math.round(Number(fields.attempt) || 0));
+  const refundRef = refundClaimId(jobId, fields.amount, attempt);
   try {
     await db.collection("refunds").doc(refundRef).create({
       refundRef,
       jobId,
       amount: fields.amount,
+      attempt,
       currency: fields.currency,
       providerReferenceId: fields.providerReferenceId,
       status: "RESERVED",
@@ -84,6 +105,11 @@ export async function claimRefund(
 }
 
 /** Release a claim that provably moved no money, so an admin can retry. */
-export async function releaseRefundClaim(db: Firestore, jobId: string): Promise<void> {
-  await db.collection("refunds").doc(refundClaimId(jobId)).delete();
+export async function releaseRefundClaim(
+  db: Firestore,
+  jobId: string,
+  amount: number,
+  attempt = 0
+): Promise<void> {
+  await db.collection("refunds").doc(refundClaimId(jobId, amount, attempt)).delete();
 }

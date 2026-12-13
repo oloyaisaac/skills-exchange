@@ -1,3 +1,436 @@
+## 2026-12-11 — CI verification milestone: the emulator ran, and it found what reading could not
+
+**HEAD of record: `fd1927b6` on `arena/15535ed2-skills-exchange` (PR #222). Nothing deployed, no claims
+touched, no migration flag set, no account provisioned or listed.**
+
+### READ FIRST: PR #221 was merged mid-milestone, and it does NOT contain the fix below
+
+The owner merged PR #221 at `2026-12-11T19:32:30Z` (merge commit `2781b046`, a SQUASH). It was merged
+while this milestone was still running, and it captured the tree as of `4fdcb70` -- the head that was green
+*before* the evaluation-error fix. The consequence is concrete:
+
+```
+origin/main:firestore.rules  ->  resource.data.escrowStatus == 'QUOTE_PENDING'   (the throwing form)
+arena/.../firestore.rules    ->  resource.data.get('escrowStatus', '') == '...'  (fixed)
+```
+
+So **`main` currently carries the rule defect this milestone found and fixed**: a job document without
+`escrowStatus` raises instead of comparing, the raise denies, and the deny is invisible to every negative
+assertion. It is the same code that produced 63 evaluation errors per suite run.
+
+Everything after `4fdcb70` is **unmerged** on this branch: the fix, its must-succeed regression test, the
+guard, the inventory tool, the migration-readiness assessment, and the documentation corrections. The final
+tree contains **no scaffolding** -- the seven `TEMPORARY`/`MUTATION TEST` commits were followed by commits
+that reverted them, and `git diff 4fdcb70 HEAD` is exactly the 17-file delta above.
+
+**PR #222 was opened at the owner's instruction to land the fix. It is open, `MERGEABLE`/`CLEAN`, with all 21
+CI contexts green on `fd1927b6`. Merging is the owner's action, not an agent one.**
+
+**The shape of that PR, measured after the sandbox was rebuilt (do not re-derive this):** the branch is
+**21 commits ahead** of `main`, but only the first 8 are in `main` under the squash, so the *file* delta is
+**17 files, +882/−33** — the rules fix, its regression test, the guard, the inventory tool and its tests, the
+migration-readiness document, and the documentation corrections. `git diff --stat origin/main..HEAD` is the
+number to read; `rev-list --count origin/main..HEAD` is misleading here because a squash merge rewrites
+identity rather than fast-forwarding.
+
+**RESOLVED: the PR first showed 83 files and `CONFLICTING`.** Both symptoms had one cause. The squash made
+this branch and `main` "add" the same lines independently, so merging would be add/add -- git reported 10
+conflicting files, all of them files where the branch carries main's content *plus* a correction. Resolving
+to the branch side was provably lossless, not assumed: the resulting tree is **byte-identical to `4bf85c1e`**
+(`git diff --name-only 4bf85c1e` -> 0 files). The merge commit fixed the displayed diff too, because GitHub
+now computes it from the merge base rather than the stale squash point: **83 files -> 17 files**. No rebase,
+no force-push.
+
+**One measurement trap, recorded because it cost time:** this clone is **shallow**
+(`git rev-parse --is-shallow-repository` → `true`). In a shallow clone `origin/main` appears to have no
+history (`git rev-list --parents` reports 0 parents and the log shows one line), which makes the unmerged
+count inflate to **589** and makes ancestry look broken. `git fetch --unshallow` fixes it and the real count
+appears. This is the same class of error as the earlier "567 reverted commits" scare: the number was an
+artefact of clone depth, not of the branch.
+
+The previous entry ends with SEC-010 marked **VERIFICATION_PENDING** because the 174-assertion suite had never
+executed anywhere. **It has now executed, and this milestone is the record of what that showed.** The short
+version: the suite was green for the wrong reason for several milestones, and the emulator found two defects
+that no amount of reading had found.
+
+### What ran, at which commit
+
+| Workflow | Run | Commit | Result |
+|---|---|---|---|
+| CI (all jobs) | `48868121702` | `887b6ace` | **success** |
+| Android build | `48868121749` | `887b6ace` | **success** |
+| CI (all jobs) | `48866533445` | `56d9549d` | success |
+| Android build | `48866534123` | `56d9549d` | failure → **success on re-run** |
+
+The `56d9549d` Android failure was `Install Android SDK` — infrastructure, with every downstream step skipped
+and the Release build in the same run passing. Re-running the job produced success at the same SHA, which is
+what distinguishes a transient from a defect. It is recorded rather than smoothed over.
+
+### The rules really did run — measured, not inferred
+
+Un-gating the 13 Storage tests in CI (`48860487842`) forced the job to publish its log, which is readable here
+via the `ci-logs-rules` branch where the Actions log blobs are not:
+
+```
+# tests 187   # pass 174   # fail 13   # skipped 0
+```
+
+**174 Firestore assertions executed and passed**, and among them the seven that are this milestone's
+purpose — read straight out of the published log:
+
+```
+ok 169 - SEC-010: a verification officer reads KYC; a support officer does not
+ok 170 - SEC-010: the legacy administrator still reads KYC (absent adminRoles)
+ok 171 - SEC-010: a malformed adminRoles claim is refused, not widened
+ok 172 - SEC-010: an unknown role grants nothing
+ok 173 - SEC-010: platform_config is writable by super_admin only
+ok 174 - SEC-010: the audit trail is readable by every role and writable by none
+ok 175 - SEC-010/G: refusal counters are readable by administrators and writable by none
+```
+
+That is the claim the earlier entry said had never been executed — including the exact example from the brief,
+a support officer denied a national ID a verification officer may read. The environment block in the previous entry — jar host
+unreachable, no JDK — was about *this sandbox*, and it was correct about this sandbox. CI has the jar, and the
+distinction between "cannot run here" and "cannot run" was the error in the earlier reporting.
+
+### Defect 1: the rules threw on an ordinary document shape
+
+```
+evaluation error at L1276:24 for 'update' @ L1276, Property escrowStatus is undefined on object.
+```
+
+`jobMoneyPinned()` and `escrowTransitionAllowed()` read `resource.data.escrowStatus`, `.postedByUid`,
+`.assignedProviderUid` with a **bare property access**. On a job document without the field this RAISES; it
+does not compare as null. A rule that raises denies, so every `assertFails` around the jobs update kept
+passing — **63 times per suite run, invisibly**. Fixed with `.get(field, '')`, which changes no decision
+(absence never equalled a value; it only threw). After: **0** occurrences, proven in run `48865474301`.
+
+The lesson is about test design, not rules: a negative assertion cannot distinguish "correctly refused" from
+"the rule is broken". The defect was finally isolated by an operation that had to SUCCEED. My first diagnostic
+did the opposite and proved nothing — recorded in the test's own comment.
+
+### Defect 2: REM-014 is real, and the note was right
+
+Re-measured rather than inherited: 13 Storage upload tests, all `storage/unknown`, uploads refused before any
+rule is consulted. **REM-014's two acceptance criteria remain unverified**, and the gate stays. What changed is
+that the note now carries this milestone's measurement, and `TEST_STRATEGY.md` no longer implies the static
+Storage check is coverage of it.
+
+### Also in this milestone
+
+- `scripts/inventory-admin-claims.cjs` — read-only inventory, refuses to print a count it could not measure
+  ("this is not an empty roster"), cross-checked against the real server module for twelve claim shapes.
+- `docs/security/SEC_010_MIGRATION_READINESS.md` — the role × data table, the bounded ≤1h revocation window
+  that the rules do **not** close, and a five-step deploy order with a gate on each.
+- `scripts/check_rules_no_bare_existing_field_reads.mjs` — kills the original defect by name; scoped to the
+  two helpers that threw, and says so, rather than claiming the file is clean.
+- Backend **2218/2218**, coverage **1933/1933 at 97.21%**, guards **138** (239/240 invocations pass; the one
+  skipped needs a JDK).
+
+### Still not done, and it needs the owner
+
+The three findings that block a real migration are unchanged and now documented: administrators have never
+been inventoried (no credentials anywhere in reach), the revocation gap means a demoted admin keeps rule-level
+access for up to an hour, and **deploying the narrowed rules before role-scoped claims are provisioned turns a
+correctly-scoped administrator into one who cannot reach their queue** — a failure that looks like a bug.
+
+## 2026-12-11 — GAP-006 final audit: a false CI claim withdrawn, two live console mismatches fixed
+
+**Nothing pushed, nothing deployed, no claims touched, no migration flag set, no account provisioned.** HEAD of
+record is this working tree; the commits that carried the earlier parts of this milestone were lost with the
+sandbox and are re-established below.
+
+**The finding that mattered most was about my own reporting.** An earlier revision of
+`docs/security/SEC_010_RULES_VERIFICATION.md` §4 said the SEC-010 rules had executed against the real Firestore
+emulator in CI (`48781868122`, 58s, 174 assertions). That was false. Fetching the exact commit the run tested
+settles it:
+
+```
+$ git fetch --depth=1 origin 836b5599 (the run's headSha)
+$ git show 836b5599:firestore.rules | grep -c "hasRole|hasAnyRole|canReadKyc"   -> 0
+$ git show 836b5599:rules-test/firestore.rules.test.mjs | grep -cE "^test\(" -> 167
+$ ... | grep -c "support_officer|read_only_auditor|adminRoles"                  -> 0
+```
+
+So the green job tested the **pre-SEC-010 rules**: 75 flat `isAdmin()` gates and a 167-test suite with no role
+actors. The counts did not match (167 vs 174) and that was the tell I read past. `SEC-010` is
+**VERIFICATION_PENDING**, and the 174-assertion suite has never executed anywhere. §4 now carries the
+comparison, the re-verified environment block, and the one command that closes it. Emulator feasibility was
+re-tested in this sandbox rather than inherited: `storage.googleapis.com` is unreachable (the emulator jar),
+no JDK is installed, and npm's only JDK route (`node-jre`) fetches from `download.oracle.com`, also
+unreachable; `firebase-tools` ships no jar.
+
+**Two live defects found by auditing the console against the server, both of the same shape -- a control the
+server refuses, offered as if it worked.**
+
+1. `AdminDisputeArbitrationSheet` had **no capability gate at all**. Any administrator reaching the drawer
+   got a working decision form for `resolveDispute`, which requires `dispute.decide`. A `support_officer`
+   holds `dispute.read` and not `dispute.decide`, so the console invited them to fill in a resolution the
+   server refuses.
+2. `MainScreen` passed `canReadSafetyIncidents` (`incident.read`) for the SOS **acknowledge** flag, while
+   `acknowledgeSos` enforces `incident.investigate`. A `safety_officer` holds the former and not the latter.
+   On an emergency desk that is worse than a dead button: the operator believes the raiser has been told and
+   nobody is coming. The two names differ by one word, which is why reading the sheet was not enough.
+
+Both fixed; the dispute sheet now takes `dispute.read`/`dispute.decide` with an explanation instead of an
+empty queue or a dead button, and acknowledge is gated on the capability the server actually requires. Two
+new guards, both wired into CI and both demonstrated failing on the injected defect: `check_admin_sheets_capability_gated.mjs`
+(every operator sheet takes a capability it uses) and `check_admin_capability_parity.mjs` (the console's flag
+and the server's `requireCapability` must name the same capability, read from both files).
+
+**The refusal monitor was verified end to end, not just as logic.** `check_alert_kinds` had earlier caught
+that `REPEATED_REFUSAL` and `REFUSAL_SWEEP_FAILED` were written and never fetched -- the monitor worked, the
+document was written, no screen showed it. That is now fixed AND driven: a test calls
+`getSmsMessagingOverview` as a `read_only_auditor`, a `support_officer` and a `super_admin` and asserts both
+new kinds come back to each, and that an ordinary session is refused. `sms_admin_alerts` stays
+`allow read, write: if false`, so the page is server-mediated.
+
+**State in this sandbox, measured not inherited:** backend **2214/2214** (285 callables), pure core
+**1929/1929** at 97.21% lines, provisioning **33/33**, guards **130 of 130** green plus **100/100** guard
+selftests (a JDK supplied by `jdk4py` lets `check_lint_report` run here). **GAP-006 rules wiring is DONE**:
+zero administrative `allow` statements remain on the flat `isAdmin()`, down from 49 across 39 collections. **Android remains UNVERIFIED**:
+no SDK, no Gradle distribution (`services.gradle.org` unreachable), no dist cache, and pushing is outside this
+milestone's authority, so CI has not seen these Kotlin files either. 28 JVM tests are written and none has
+run. `docs/qa/TEST_STRATEGY.md` records that as VERIFICATION_PENDING rather than letting a row of green
+backend numbers imply otherwise.
+
+**PRD:** 342 stories, surgically edited -- `SEC-012` DONE with evidence, `SEC-010` and `SEC-011` VERIFICATION_PENDING
+with their exact remaining requirements, `GAP-006` IN_PROGRESS because it is. An earlier edit that replaced
+`prd.json` with a 185-story generation was reverted and the 342-story file recovered from commit `439c581d`;
+that recovery is why the file is now described as recovered rather than regenerated.
+
+## 2026-12-11 — GAP-006 T-01: the inventory found the provisioning path cannot assign roles
+
+**T-01 only. No source change, no provisioning, no claims touched, no flag set, `LEGACY_ADMIN_ROLES` untouched, nothing pushed.**
+
+**The inventory could not be populated, and that is the finding.** Production (`skills-exchange-f9189`) and staging (`skills-exchange-staging-6b2d`) are named in `.firebaserc` and both are unreachable: no service account, no `gcloud`, no `firebase` CLI, no `GOOGLE_APPLICATION_CREDENTIALS`. `.env.example` declares only `MAPS_API_KEY`. **The honest answer is "cannot inventory", not "no administrators exist"**, and `docs/security/ADMIN_ROLE_PROVISIONING.md` records the four categories separately rather than collapsing them: production admins **unknown**; emulator fixtures **known but fabricated** (all seven roles appear somewhere in tests, five at emulator level); documented real accounts **none**; un-inventoriable **all of production and staging**.
+
+**The discovery that matters.** `scripts/grant-admin.js` is a **second** `setCustomUserClaims` writer, and the previous spec said there was only one. Its own header calls it *"the only supported way to provision or revoke the `admin` custom claim"*, and `requirement_file.md:933` (REM-023) agrees. **It writes `admin` and never `adminRoles`.** So the documented provisioning path produces exactly the token shape that `actorFromToken` resolves to all seven roles: following the requirement would restrict nobody. That is now **SEC-011**, blocking for T-04.
+
+**A second defect, found by executing rather than reading.** `actorFromToken` **fails open on a malformed claim**. Reproduced against its real logic: `adminRoles: "support_officer"` → 7 roles; `adminRoles: 5` → 7; `adminRoles: {}` → 7; `adminRoles: [1,2,3]` → 7; only a correct string array gives least privilege. An empty array → 7 is *intended* (pre-migration); the rest are present-but-invalid and should be refused. Now **SEC-012**. Note this survives GAP-006: provisioning the fleet does not fix a parser that grants everything on a typo.
+
+**Five stories minted, none of them silently closed.** SEC-010 (rules still gate on the boolean), SEC-011 (provisioning path), SEC-012 (fail-open parsing), SAFETY-013 (`appeal.decide` unenforced), SAFETY-014 (`recovery.decide` unenforced). PRD is 337 → 342; the only statuses that moved are NOT_STARTED, 62 → 67. Coverage rows for `SEC` (9→12) and `SAFETY` (12→14) were updated because the guard caught the drift, not after the fact.
+
+**The completion-flag design is now six gates, not one hash.** A roster digest proves which document was hashed and nothing about provisioning. Setting the flag now requires: an approved roster read from Firestore and canonically hashed; the actual claims read back from Auth at completion; no unlisted admin and no account still resolving to legacy; refresh-token invalidation recorded; a **second operator** signing the verification (a self-attested migration is the weakness the recovery flow already forbids); and a rehearsed break-glass path. The document states what the flag does and does **not** assert — including that F7, rules-level access, remains open.
+
+**Deliverables.** `docs/security/ADMIN_ROLE_PROVISIONING.md` (roster template, empty by design, six mandatory fields, four preconditions); `tools/admin_inventory.mjs` (read-only, UID-and-claims only, exports a testable classifier, exits 2 rather than implying an empty fleet when credentials are absent); the refined §2.6; and five PRD stories. Guards: **120 pass, 7 environmental** (five need root `yaml`, one needs `functions/lib`, one needs a lint report) — the same seven as before T-01.
+
+## 2026-12-11 — GAP-006 security design review: the role system is built, tested, and inert
+
+**No source change. No story status change. Design only:** `docs/security/GAP_006_AUTHORIZATION_SPEC.md`.
+
+`GAP-006` stays `NOT_STARTED`, and the design review is the reason to be more confident about why. The seven-story sketch from the previous turn had three assumptions that reading the source disproved, and one recommendation that would have been a mistake.
+
+**What is actually true.** `adminRoles.ts` defines 7 roles and 27 capabilities, and `requireCapability` gates 38 callables across 17 capabilities — the guard that pins this passes and is not wrong. But `actorFromToken` resolves a token **without** `adminRoles` to `LEGACY_ADMIN_ROLES`, which is all seven roles. No administrator is provisioned in any real project, so **every one of those 38 capability checks currently answers "yes" to anyone holding the boolean.** The bridge is deliberate and tested; what is missing is anything that finishes the migration or can detect that it is unfinished.
+
+**Findings that changed the plan.**
+
+- **`adminRevoked` is dead code.** It is read at `adminRoles.ts:408` and covered by two unit tests, but *no code path anywhere writes it*, and none could clear it. The comment claiming "an operator can revoke administrative access without needing a deploy" describes a mechanism that does not exist. The previous sketch proposed adopting it for the migration; it must not be used.
+- **`decideSafetyAppeal` does not enforce `appeal.decide`.** It checks `incident.investigate`. A `safety_officer` holds `incident.investigate` and *not* `appeal.decide`, so today safety officers can decide appeals that the matrix says only `dispute_investigator` may decide.
+- **`recovery.decide` is unenforced, so the dual-approval rule is decorative.** `reviewAccountRecovery` gates on `recovery.review` and only recommends. The matrix intends `safety_officer` to decide and `support_officer` only to open — two different people — but only one capability is ever consulted.
+- **The rules-level gap is the one that stops GAP-006 being closed by callable wiring.** `firestore.rules` gates `platform_config`, `admin_audit` and `sensitive_access_ledger` on `isAdmin()`, which reads the boolean, not capabilities. A narrowly provisioned role still has whatever rules-level access the boolean grants. Saying GAP-006 is closed without addressing this would be the same overclaim this programme exists to prevent.
+- **`platform_config` is client-writable by any admin** (`firestore.rules:729`), so a completion flag stored there could be set by an admin from a client. The flag needs its own collection with `allow write: if false`.
+
+**A correction I made to my own work.** The first draft of the spec said `retention.manage` was "granted to no role". Checking the matrix rather than trusting the summary: `super_admin` is declared as `ADMIN_CAPABILITIES`, the whole set, so nothing is ungranted. Six are super-admin-only and five carry a documented reason; `retention.manage` is the one without, which is a much narrower finding than the one I first wrote. The claim is corrected in the document and the correction is kept visible rather than quietly overwritten.
+
+**Deliverable.** Twelve small stories (T-01…T-12), each with exact files, backend/emulator/Android/security test layers, acceptance and rollback; a migration design whose completion flag stores a roster digest and refuses on any count mismatch; refusal auditing that reuses the existing hash-chained ledger and keeps the denial thrown when the audit write fails; and tri-state handling on Android so "offline" is no longer indistinguishable from "not an operator". Nine items require explicit approval before any source change, including the roster itself, which is an owner decision.
+
+## 2026-11-24 — The Android build passes on a real runner, and it earned it
+
+**Result: [run 48778454236](https://github.com/oloyaisaac/skills-exchange/actions/runs/48778454236), `success`, 7m, on `2ae72cf`.** A debug APK is built and uploaded (28 MB), a release build is R8-shrunk and uploaded, 928 JVM unit tests across 72 classes pass, lint passes, coverage meets its floor. Full step table and what it does and does not prove: `docs/verification/ANDROID_BUILD_BLOCKED.md`.
+
+It failed three times first, and the failures are the substance of this entry rather than an embarrassment to be omitted. All three were real and none was visible to any check that existed:
+
+1. **Malformed resources.** A scripted edit inserted strings after `app_loading`'s opening tag instead of its closing tag. The XML remained well-formed, so every structural check passed; AAPT2 emitted no id for `common_close`/`common_refresh` and five sheets failed with `Unresolved reference`. Fixed in both locales, and `check_string_resources.mjs` now counts opening against closing tags per line — demonstrated to fail on the exact reproduced corruption.
+2. **Three compile errors nothing had ever compiled.** `loadDisputesQueue()` called without its new required `purposeRef`; `AdminArbHeaderRow` genuinely missing `@Composable`; `stringResource()` called inside `scope.launch {}`. The first is now refreshed with the purpose the queue was opened under, kept in `lastDisputePurpose`, because a placeholder purpose would write a false row to the sensitive-read ledger.
+3. **Two tests that were wrong, not the code.** One asserted `normalize("suspend\u001b[31m now") == "suspend now"`; the server's own `sanitizeReason` yields `"suspend [31m now"` because U+001B is Cc, which collapses to a space, not Cf, which is deleted. Verified by running the real function. The other asserted a wrongly-typed field was refused but omitted a now-required field, so it passed for the wrong reason.
+
+**The lesson worth keeping:** the local harness asserted the correct escape behaviour while the JUnit copy asserted the prettier wrong one, and only a real runner compared them. A test that has never executed is not evidence.
+
+**Areas A and B:** compile, package and JVM-test verification is now PASSED. They remain NOT complete on one narrow, external point — **no physical device has run them**. That is recorded as the open blocker rather than assumed away.
+
+## 2026-11-24 — Worker activation audit closed; the Android pipeline found to be working
+
+**Task 1 — the audit defect, fixed.** `setWorkerActivationStatus` recorded `reason: data?.reason` and the
+client contract declared no such field, so `payload()` dropped the operator's explanation and every
+`WORKER_ACTIVATE` / `WORKER_SUSPEND` row was written without a reason. The rule now lives in
+`ACTIONS_REQUIRING_REASON` + `sanitizeReason` + `buildAdminAuditRecord` in `functions/src/admin.ts`, which
+is the funnel every administrative decision passes through, and is enforced again in the callable before
+any write. `resolveDispute`, the other writer of `WORKER_SUSPEND`, sanitises its dispute-derived reason so
+arbitration-time suspensions cannot fail their own audit.
+
+**The deeper half of the defect: the control did not exist.** `AdminVerificationQueueSheet` had Approve,
+Changes and Reject for KYC and **no suspend or activate control at all**, so a correct backend was
+unreachable from any screen. Buttons and a required reason field are now there, wired through a ViewModel
+method that previously had no call site.
+
+**Task 2 — the Android pipeline is real, and it works.** `.github/workflows/android.yml` ran to
+`success` in 5m 38s on this branch at `8f92c411`
+([run 48755885937](https://github.com/oloyaisaac/skills-exchange/actions/runs/48755885937)): JDK 21, SDK
+install from `dl.google.com`, Gradle 9.5.0 wrapper, `:app:compileDebugKotlin`, `:app:testDebugUnitTest`,
+lint and JaCoCo. That run's tree is **byte-identical** to this branch's base commit `16640b8`
+(`git rev-parse` both trees → `e1262289`), so the environment, dependency resolution and compiler are
+proven on the starting code.
+
+`compileDebugKotlin` stops before AAPT2, the manifest merge and dexing, so a green compile was never a
+green build. `:app:assembleDebug` and an AAPT/manifest error annotator were added, with the APK uploaded.
+
+**What has NOT happened, and is not claimed.** No run of the current commits (`ebd98f7`, `82dcc57`,
+`7682355`, `18675dc`) — they are unpushed. **Areas A and B stay VERIFICATION_PENDING.** No APK, no device
+run. The Kotlin that could be compiled locally was: `ActivationReasonLogic.kt` compiles and its assertions
+execute (20/20), the added UI block type-checks in isolation, and the error profile of the edited sheet is
+identical before and after the change.
+
+**Also fixed:** `doorstepPin.test.mjs` asserted a SHA-256 digest does not contain `"4829"`; measured over
+200,000 hashes it does 0.098% of the time, so the suite failed about once in 1,020 runs for no defect. It
+was observed failing once, right after an unrelated change. And the resource tree was 10 bytes from its
+limit — deduplicating single-use `Refresh`/`Close`/loading strings recovered ~1.9 KB without changing any
+user-facing wording, and fixed an untranslated Swahili string.
+
+**Measured:** backend **2052/2052** (203 callables), `tsc` clean, guards **126/127** (`check_lint_report`,
+environmental and unchanged), rules 167, Kotlin + contract assertions **67/67**.
+
+**Next unfinished PRD story:** the P0 gaps, of which `GAP-006` (role-based operator authorization
+replacing the claim boolean) is the largest self-contained engineering item, and `GAP-001` (a real
+deployment) is the one that needs a decision and credentials rather than code.
+
+## 2026-11-24 — verification round: Kotlin compiled, one shipped bug found and fixed
+
+Feature freeze honoured: **no new feature work**, Areas E and D not started. Both feature commits are
+preserved unamended — `ebd98f7` (Area A) and `82dcc57` (Area B). **Nothing pushed**, no PR opened, no
+deploy, no live Firestore change, no real SMS, no payment.
+
+**The build question, answered with evidence rather than assumption.** A JDK was obtained
+(`jdk4py` → Temurin 25.0.5.1 on PyPI) and the Kotlin compiler matching `libs.versions.toml`
+(`kotlin-compiler@2.2.10` on npm). The full Android build remains **IMPOSSIBLE HERE**, and this is now
+proven rather than suspected: every Android-relevant host (`dl.google.com`, `maven.google.com`,
+`repo1.maven.org`, `repo.maven.apache.org`, `plugins.gradle.org`, `services.gradle.org`, `jitpack.io`,
+`storage.googleapis.com`) fails `SSL_ERROR_SYSCALL`, the network is allowlisted to
+github/npm/PyPI, no `android.jar` or `.aar` exists anywhere on disk, PyPI's Chaquopy stubs predate
+Compose, and the JDK obtained is JRE-only (no `javac`). AGP, the SDK and androidx are simply not
+obtainable. **Android verification stays BLOCKED** — the reasoning, every avenue tried, and the
+reproducible CI path are in `docs/verification/ANDROID_BUILD_BLOCKED.md`.
+
+**What was compiled and executed instead** — `verification/kotlin-check/`, reproducible from a clean
+checkout with one script:
+
+| Evidence | Result |
+| --- | --- |
+| Kotlin 2.2.10 compiles the two logic files | clean |
+| Logic assertions **executed** against the real functions | **27/27 pass** |
+| The three new Compose sheets type-check against API stubs | clean (zero sheet-attributable errors) |
+| `CallableContracts.kt` compiles and its validator **executes** | **29/29 pass** |
+| `R` stub regenerated from `strings.xml` on every run | 911 keys resolve |
+
+This is real evidence and it is **not** an Android build. AAPT2, the manifest merge, D8/R8 and the
+Compose compiler plugin never run. It does not make Areas A and B complete.
+
+**One shipped bug found, and it was not in the new code.** `getDisputesQueue` requires `purposeRef`
+server-side — it refuses with `NO_PURPOSE` and writes a DENIED line to the hash-chained sensitive-read
+ledger, because the queue returns both parties' statements and evidence. The client contract declared
+only `status`, so `payload()` threw the purpose away and the server refused **every** call. The admin
+dispute-arbitration screen was unreachable in the shipped app, and the failure looked like an empty
+queue. Fixed end to end: contract declares the field, `FirebaseService`/repository/ViewModel thread it
+through, the sheet now asks for a reason before it will load, and the ViewModel surfaces a failure
+instead of showing zero rows. Guarded by a new check, `check_contract_field_parity.mjs`, with a
+`--selftest` and a demonstrated failure when the field is removed again.
+
+**A guard that did not exist.** Nothing compared the client's declared contract fields against the
+fields the server actually reads. `check_contracts_are_called` checks the *call* direction; this is the
+*shape* direction, and it is where the bug above lived. The new guard checks both directions across
+79 callables, reports 15 that forward their payload as unchecked rather than passing them, and keeps
+three documented disagreements in an allow-list that **fails if it goes stale**. The third of those is
+a known, unfixed gap: `setWorkerActivationStatus` writes `data?.reason` into the admin audit but the
+contract does not declare it, so those audit lines record `undefined`. It is outside Areas A and B, so
+it is recorded in `REMAINING_TASKS.md` rather than fixed under the freeze.
+
+**Measured, not estimated:** backend **2032/2032** (183 callables), `tsc` clean, guards **125/126**
+(the failure is `check_lint_report`, which needs a Gradle-produced lint report — unchanged and
+environmental), Firestore rules tests **167** (one added for `support_impersonation_reports`, which
+had no executed denial test), Kotlin+contract assertions **56/56**, asset tree at the 1024 KB limit
+with 10 bytes of headroom.
+
+**Not claimed.** No device test, no APK, no emulator run, no JUnit run (JUnit is not obtainable here;
+the assertions are a `main()`, labelled as literal assertions). Areas A and B remain
+VERIFICATION_PENDING with Android verification BLOCKED.
+
+## 2026-12-11 — Task 43 and Task 44: two features built and unreachable
+
+Working tree holds REM-146, REM-147 and the audit document. **Nothing committed or pushed**; no deploy, no
+live Firestore change, no real SMS, no payment. Kotlin is **static-only** — no JDK or SDK here.
+
+**Where the tree stands.** Branch `arena/15535ed2-skills-exchange` off `3a40682`. `prd.json` is **329
+stories** (was 305) and agrees row for row with `TASKS.md`, enforced by `check_story_status`.
+
+| id | what it was |
+|---|---|
+| REM-146 | The bug-report backend was complete — builder, callable, triage queue, 48-hour escalation, secret redaction, allowlisted diagnostics — and **nothing in the app called it**. `grep -n bugReport app/src/main/java` returned three matches, all in the contract and the service wrapper. A person with a broken app still had no path and wrote a one-star review, which is precisely the outcome REM-116 was built to prevent. |
+| REM-147 | The drawer was one flat list with an operator console between *Job history* and *Data backup*, and **Suggest an Improvement did not exist**. An idea had to be filed as a defect — into a queue with a 48-hour SLA that a suggestion can never meet. |
+
+**What is now reachable.** `BugReportSheet.kt` and `ImprovementSuggestionSheet.kt`, both hosted by
+`MainScreen.kt` and both behind drawer entries under a Help & Support section; Operator Tools is its own
+group below the person's own records, and **no entry was removed**. A suggestion is a separate collection
+with its own statuses and **no triage SLA** — the reasoning is D-2026-12-11-a in `DECISIONS.md`.
+
+**What is deliberately not claimed.** The UI is reviewed, not compiled. `check_lint_report` fails exactly
+as it did before this round, because it needs `./gradlew :app:lintDebug` and there is no JDK. The
+screenshot upload Task 43 asks for is **not built** (REM-135); the sheet collects text and diagnostics only.
+
+**Guards that fired, all correctly:** `check_contracts_are_called` refused `submitSuggestion` as
+registered-but-uncalled (the defect class this round is about, on the new code);
+`check_firestore_indexes` refused the new query until the composite index was declared; `check_ui_copy`
+refused the drawer strings until translated, and then refused two **character counters** — it cannot tell a
+digit from a sentence, and a guard that guessed would eventually guess wrong.
+
+**Measured, not estimated:** functions **1722/1722**, guards **121/122** (the one failure is
+`check_lint_report`, unchanged and environmental), `prd.json` **329**, traceability `REM` count 122 → 146, contracts 63 registered / 57 invoked,
+indexes 17 needed / 17 declared.
+
+**Next task.** REM-144 — a dispute carries a Firestore id and no human-readable reference, which is
+confirmed by an empty grep of `disputeWorkflow.ts`. It is self-contained, needs no external decision, and
+it is the case type most likely to be quoted on a phone call.
+
+## 2026-11-24 — master systems audit, rounds 1–2 (uncommitted)
+
+Working tree holds INT-012 plus REM-109 … REM-121. **Nothing committed or pushed**; no deploy, no live
+Firestore change, no real SMS or payment.
+
+Thirteen defects found and fixed, eleven of them in code that the test suite already reported green:
+
+| id | severity | what it was |
+|---|---|---|
+| REM-109 | P0 | dispatch, acceptance and decline all gated on the LOCAL job spelling; the app writes the Firestore one. Dispatch never fired for any real job, and accept/decline of a real dispatch were refused. Three modules held three copies of the same two strings. |
+| REM-110 | medium | `EXPIRED` was written to Firestore as `CANCELLED`, so an expiry and a withdrawal were indistinguishable. |
+| REM-111 | high | escrow could be released while the job was `IN_PROGRESS` — by the JOB OWNER. The client was already stricter; the server was the weak half. |
+| REM-112 | high | `fullName`/`phoneNumber` stayed client-writable after verification, and `worker_kyc` stores no legal name, so the profile field was the only record of a verified identity. Delete-and-recreate was a second door. |
+| REM-113 | medium | no feature flags and no maintenance mode existed at all; the only switch was a compile-time constant. |
+| REM-114 | high | no immutable job history — every transition overwrote the evidence of the previous one, so a dispute asking "did the worker arrive before the resident cancelled?" had nothing to read. |
+| REM-115 | high | (a) Google sign-in was OFF in every clean build, because the client id came only from env/property/`.env`; (b) phone+OTP is the only credential and there was no account-recovery path, so a lost SIM was a permanent lockout. |
+| REM-116 | medium | no bug-reporting path, so every platform defect became a one-star review. |
+| REM-117 | medium | no quotations→revisions→invoice path and no monthly earnings statement. |
+| REM-118 | critical | (a) a job's status changed on one phone and nowhere else: `transitionJobStatus` wrote Room and never mirrored, so the other party never saw the move and `onJobChanged` never recorded it. (b) No worker could ever be paid: rules Case 2/3 compared `request.auth.uid` to `assignedProviderId`, a catalogue id, so IN_PROGRESS and COMPLETED were unreachable — and the release path needs a finished job. |
+| REM-119 | high | an appeal that succeeded handed the dispute back to the administrator it had just overruled: the overturn cleared `decision` but left `assignedAdministrator` set, so the overruled administrator was immediately eligible to decide again. |
+| REM-120 | critical | the tested dispute core governed OPENING a dispute and nothing else. `resolveDispute` validated three strings and wrote the document: a closed dispute could be re-resolved (and the record showed only the last word), no evidence or reason was required for a decision against a party, and the recusal list was ignored. |
+| REM-121 | high | no appeal callable existed, so the appeal the rules describe was reachable only from a module nothing called — and `ESCALATED` could only be reached by an administrator escalating against themselves. |
+| REM-122 | critical | two rules helpers (`changesIdentityField`, `isVerifiedIdentity`) were declared inside `match /worker_kyc` and called from the `users` rules, so the file compiled but every write they guarded was denied with `Function not found error` — including ordinary profile edits and account creation, i.e. the app was unusable. No guard in the repository knew what a rules scope is. |
+
+Evidence: `functions` **1715/1715**, rules **149** (CI-pinned), battery **122/123** — the one failure is
+`check_lint_report`, which needs a JDK this environment does not have; guards **126**. Every story above records
+its probes in `prd.json`: each property was broken on purpose, watched to fail, and restored.
+
+The rules suite is CI-only (no JVM here). REM-122 was found BY CI, after the first push: the guard for it was
+written afterwards, and reverting the fix makes that guard print the same four call sites the emulator printed.
+
+Coverage: 14 new stories, **305 stories** in `prd.json` (DONE 217), all registered row-for-row in `TASKS.md` and
+`docs/traceability.md`.
+
+Four owner decisions are recorded in `docs/SKILLS_EXCHANGE_REMAINING_WORK.md` §6 — the `exportMyData`
+conflict with the no-download directive is the one that matters most.
+
+**What the round did not do:** nothing was deployed, no rules were published, no emulator or device ran,
+no MTN sandbox call was made. `RESULT: not production ready.` The blockers in the table at the top of
+`REMAINING_TASKS.md` are unchanged.
+
 ## 2026-11-24 (MSG-028..036) - launch work, and the final production readiness review
 
 The production-readiness investigation found the code complete and the deployment absent. This round fixed

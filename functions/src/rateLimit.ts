@@ -139,6 +139,9 @@ export const RATE_POLICIES: Record<string, RatePolicy> = {
   createMaterialAdvance: { limit: 10, windowMs: 60_000 },
   refundEscrow: { limit: 10, windowMs: 60_000 },
   resolveDispute: { limit: 10, windowMs: 60_000 },
+  // REM-121: an appeal is a party action with a written case, not a stream. Ten a minute covers a person
+  // submitting twice by accident and nothing more.
+  appealDispute: { limit: 10, windowMs: 60_000 },
   createMoMoCollection: { limit: 10, windowMs: 60_000 },
   // SMS has a per-message cost; the OTP path has its own stricter model and is not listed here.
   sendJobMessage: { limit: 60, windowMs: 60_000 },

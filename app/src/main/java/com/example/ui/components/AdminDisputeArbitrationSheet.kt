@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ButtonDefaults
@@ -22,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.AmberUrgent
 import com.example.ui.theme.IndustrialEmerald
 import com.example.ui.theme.IndustrialEmeraldDark
@@ -71,7 +75,19 @@ fun AdminDisputeArbitrationSheet(
     isLoading: Boolean,
     arbitrationResult: com.example.ui.viewmodel.SkillsExchangeViewModel.ArbitrationResult?,
     selectedDispute: Map<String, Any>?,
-    onRefresh: () -> Unit,
+    onRefresh: (purposeRef: String) -> Unit,
+    // GAP-006: reading the dispute file needs `dispute.read`, deciding one needs `dispute.decide`.
+    //
+    // This sheet had NO gate at all -- not even the admin boolean. Every operator who could open the
+    // drawer could open a dispute and press Submit on a resolution the server refuses with
+    // `permission-denied`, and a `support_officer` (who holds `dispute.read` but not `dispute.decide`)
+    // was shown a working-looking decision form for a power they do not have.
+    //
+    // Default true, not false: a missing argument must not lock a real dispute investigator out of their
+    // queue. The server is still the boundary; this only decides what the console offers.
+    canReadDisputes: Boolean = true,
+    canDecideDisputes: Boolean = true,
+    errorMessage: String? = null,
     onSelectDispute: (Map<String, Any>) -> Unit,
     onClearSelection: () -> Unit,
     onSubmitResolution: (
@@ -88,12 +104,35 @@ fun AdminDisputeArbitrationSheet(
 
     var inlineError by remember(isOpen) { mutableStateOf<String?>(null) }
     var isSubmitting by remember(isOpen) { mutableStateOf(false) }
+    // The server refuses this queue without a stated reason and records the refusal in the sensitive-read
+    // ledger. The field is therefore part of loading the queue, not an optional annotation.
+    var purposeRef by remember(isOpen) { mutableStateOf("") }
 
+    // Say WHY the queue is unavailable, rather than showing an empty list. An operator whose role lacks
+    // `dispute.read` would otherwise see "0 dispute(s) pending" and conclude there is no dispute to
+    // handle -- on a queue where a missed file means someone is waiting on a decision.
+    if (!canReadDisputes) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            // No separate title string: the message IS the explanation, and a title that says
+            // "Dispute arbitration" above a sentence saying you cannot open it adds nothing the operator
+            // needs and another resource to keep in two locales.
+            text = { Text(stringResource(R.string.admindispute_no_dispute_read)) },
+            confirmButton = {
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
+            },
+        )
+        return
+    }
+
+    // No automatic load on open: there is no reason to record until the operator types one, and the
+    // previous auto-refresh is what made the missing purpose invisible -- it failed instantly and the
+    // screen showed "0 dispute(s) pending".
     LaunchedEffect(isOpen) {
         if (isOpen) {
             inlineError = null
             isSubmitting = false
-            onRefresh()
+            purposeRef = ""
         }
     }
 
@@ -125,19 +164,23 @@ fun AdminDisputeArbitrationSheet(
         ) {
             AdminArbHeader(Icons.Filled.Gavel, "ADMIN - DISPUTE ARBITRATION")
             AdminArbBanner()
+            AdminArbPurposeField(
+                value = purposeRef,
+                enabled = !isSubmitting && !isLoading,
+                onValueChange = { purposeRef = it }
+            )
             AdminArbHeaderRow(
                 queueSize = disputes.size,
                 isLoading = isLoading,
-                refreshEnabled = !isSubmitting,
+                refreshEnabled = !isSubmitting && purposeRef.isNotBlank(),
                 onRefresh = {
                     inlineError = null
-                    onRefresh()
+                    onRefresh(purposeRef.trim())
                 }
             )
-            inlineError?.let { Text(it, fontSize = 11.5.sp, color = RedDanger) }
+            (inlineError ?: errorMessage)?.let { Text(it, fontSize = 11.5.sp, color = RedDanger) }
             if (arbitrationResult is com.example.ui.viewmodel.SkillsExchangeViewModel.ArbitrationResult.Success) {
-                Text(
-                    "Decision recorded.",
+                Text(stringResource(R.string.admindispute_decision_recorded),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = IndustrialEmeraldDark
@@ -147,6 +190,7 @@ fun AdminDisputeArbitrationSheet(
                 AdminArbDetailCard(
                     dispute = selectedDispute,
                     isSubmitting = isSubmitting,
+                    canDecideDisputes = canDecideDisputes,
                     onBack = {
                         inlineError = null
                         isSubmitting = false
@@ -243,8 +287,32 @@ private fun AdminArbCloseButton(onDismiss: () -> Unit) {
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Slate900)
     ) {
-        Text("Close", fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.common_close), fontWeight = FontWeight.Bold)
     }
+}
+
+/**
+ * The reason this operator is opening other people's dispute records.
+ *
+ * It exists because the callable requires it: `getDisputesQueue` refuses with `NO_PURPOSE` and writes a
+ * DENIED line to the hash-chained sensitive-read ledger, so a queue opened "just to look" leaves a mark.
+ * Until this field existed the client sent no purpose at all, so the server refused every call.
+ */
+@Composable
+private fun AdminArbPurposeField(
+    value: String,
+    enabled: Boolean,
+    onValueChange: (String) -> Unit
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        label = { Text(stringResource(R.string.admindispute_purpose_label), fontSize = 11.5.sp) },
+        placeholder = { Text(stringResource(R.string.admindispute_purpose_hint), fontSize = 11.5.sp) }
+    )
 }
 
 @Composable
@@ -271,7 +339,7 @@ private fun AdminArbHeaderRow(
             shape = RoundedCornerShape(8.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            Text("Refresh", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.common_refresh), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -306,7 +374,7 @@ private fun AdminArbQueueRow(dispute: Map<String, Any>, onClick: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Dispute $disputeId",
+                    text = stringResource(R.string.admindispute_dispute_disputeid),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = Slate900,
@@ -348,6 +416,9 @@ private fun AdminArbDetailRow(key: String, value: String) {
 private fun AdminArbDetailCard(
     dispute: Map<String, Any>,
     isSubmitting: Boolean,
+    // GAP-006: passed down from the sheet, not re-resolved here -- the capability is read once at the
+    // top and every child that offers a decision control gets the same answer.
+    canDecideDisputes: Boolean,
     onBack: () -> Unit,
     onSubmit: (
         resolution: String,
@@ -390,18 +461,18 @@ private fun AdminArbDetailCard(
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Text("Back to queue", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.admindispute_back_to_queue), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
-            Text(text = "Dispute $disputeId", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
+            Text(text = stringResource(R.string.admindispute_dispute_disputeid), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
             AdminArbDetailRow("Job", jobId)
             AdminArbDetailRow("Reported by", reportedBy)
             AdminArbDetailRow("Reported worker", reportedUserId)
             AdminArbDetailRow("Reason", reason.replace('_', ' '))
             AdminArbDetailRow("Status", status.replace('_', ' '))
-            Text("Filed: $createdLabel", fontSize = 10.5.sp, color = Slate600)
+            Text(stringResource(R.string.admindispute_filed_createdlabel), fontSize = 10.5.sp, color = Slate600)
             if (description.isNotBlank()) AdminArbBox("Statement: $description")
             if (evidence.isNotBlank()) {
-                Text(text = "Evidence: $evidence", fontSize = 10.sp, color = Slate500, lineHeight = 14.sp)
+                Text(text = stringResource(R.string.admindispute_evidence_evidence), fontSize = 10.sp, color = Slate500, lineHeight = 14.sp)
             }
             AdminArbResolutionSection(
                 selectedResolution = selectedResolution,
@@ -415,6 +486,7 @@ private fun AdminArbDetailCard(
                 isSubmitting = isSubmitting,
                 disputeId = disputeId,
                 status = status,
+                canDecideDisputes = canDecideDisputes,
                 onSubmit = onSubmit
             )
         }
@@ -435,6 +507,10 @@ private fun AdminArbResolutionSection(
     isSubmitting: Boolean,
     disputeId: String,
     status: String,
+    // GAP-006: `dispute.decide`. The parent holds it; this section renders the decision form, so it has
+    // to receive it rather than resolve it again. Default true keeps a caller that predates the gate
+    // working, and the server still refuses the call.
+    canDecideDisputes: Boolean = true,
     onSubmit: (
         resolution: String,
         resolutionType: String?,
@@ -443,7 +519,7 @@ private fun AdminArbResolutionSection(
         status: String?
     ) -> Unit
 ) {
-    Text("Resolution", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Slate700)
+    Text(stringResource(R.string.admindispute_resolution), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Slate700)
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(modifier = Modifier.weight(1f)) {
             AdminArbResolutionChip(
@@ -470,7 +546,7 @@ private fun AdminArbResolutionSection(
             )
         }
     }
-    Text("Resolution type", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Slate700)
+    Text(stringResource(R.string.admindispute_resolution_type), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Slate700)
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(modifier = Modifier.weight(1f)) {
             AdminArbResolutionTypeChip(
@@ -503,11 +579,25 @@ private fun AdminArbResolutionSection(
             )
         }
     }
+    if (!canDecideDisputes) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = stringResource(R.string.admindispute_no_dispute_decide),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(8.dp)
+            )
+        }
+    }
     if (selectedResolutionType == "REFUND_FULL" || selectedResolutionType == "REFUND_PARTIAL") {
         OutlinedTextField(
             value = amountText,
             onValueChange = onAmountChange,
-            label = { Text("Refund amount (UGX)") },
+            label = { Text(stringResource(R.string.admindispute_refund_amount_ugx)) },
             enabled = !isSubmitting,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
@@ -517,7 +607,7 @@ private fun AdminArbResolutionSection(
     OutlinedTextField(
         value = adminNotes,
         onValueChange = onNotesChange,
-        label = { Text("Admin notes (sent to both parties)") },
+        label = { Text(stringResource(R.string.admindispute_admin_notes_sent_to_both_parties)) },
         enabled = !isSubmitting,
         minLines = 2,
         modifier = Modifier.fillMaxWidth()
@@ -533,7 +623,7 @@ private fun AdminArbResolutionSection(
                 status
             )
         },
-        enabled = !isSubmitting && disputeId != "-",
+        enabled = !isSubmitting && disputeId != "-" && canDecideDisputes,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(6.dp),
         colors = ButtonDefaults.buttonColors(containerColor = IndustrialEmerald),
@@ -545,7 +635,7 @@ private fun AdminArbResolutionSection(
             fontWeight = FontWeight.Bold
         )
     }
-    if (isSubmitting) Text("Submitting decision...", fontSize = 10.5.sp, color = Slate500)
+    if (isSubmitting) Text(stringResource(R.string.admindispute_submitting_decision), fontSize = 10.5.sp, color = Slate500)
 }
 
 

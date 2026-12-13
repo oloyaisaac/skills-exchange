@@ -266,7 +266,7 @@ fun OnboardingScreen(
                         )
                     }
                     Text(
-                        text = "SKILLS EXCHANGE",
+                        text = stringResource(R.string.onboard_skills_exchange),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Black,
                         letterSpacing = 1.sp,
@@ -311,7 +311,7 @@ fun OnboardingScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Welcome to Skills Exchange",
+                            text = stringResource(R.string.onboard_welcome_to_skills_exchange),
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Black,
                         color = Slate900,
@@ -320,7 +320,7 @@ fun OnboardingScreen(
                     )
 
                         Text(
-                            text = "Connect with skilled workers or find opportunities to offer your skills.",
+                            text = stringResource(R.string.onboard_connect_with_skilled_workers_or_find),
                             fontSize = 13.sp,
                             color = Slate600,
                             textAlign = TextAlign.Center,
@@ -386,13 +386,13 @@ fun OnboardingScreen(
                                     }
                                     Column {
                                         Text(
-                                            text = "Existing Client",
+                                            text = stringResource(R.string.onboard_existing_client),
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = Slate900
                                         )
                                         Text(
-                                            text = "I already have an account and want to hire workers",
+                                            text = stringResource(R.string.onboard_i_already_have_an_account_and),
                                             fontSize = 11.sp,
                                             color = Slate500,
                                             lineHeight = 14.sp
@@ -411,7 +411,7 @@ fun OnboardingScreen(
                             Spacer(modifier = Modifier.height(12.dp))
 
                             Text(
-                                text = "Sign in to access your existing account, saved jobs, and payment history.",
+                                text = stringResource(R.string.onboard_sign_in_to_access_your_existing),
                                 fontSize = 12.5.sp,
                                 color = Slate600,
                                 lineHeight = 17.sp
@@ -465,13 +465,13 @@ fun OnboardingScreen(
                                     }
                                     Column {
                                         Text(
-                                            text = "Existing Worker",
+                                            text = stringResource(R.string.onboard_existing_worker),
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = Slate900
                                         )
                                         Text(
-                                            text = "I already have a worker account and want to continue",
+                                            text = stringResource(R.string.onboard_i_already_have_a_worker_account),
                                             fontSize = 11.sp,
                                             color = Slate500,
                                             lineHeight = 14.sp
@@ -490,7 +490,7 @@ fun OnboardingScreen(
                             Spacer(modifier = Modifier.height(12.dp))
 
                             Text(
-                                text = "Sign in to access your worker profile, active jobs, and verification status.",
+                                text = stringResource(R.string.onboard_sign_in_to_access_your_worker),
                                 fontSize = 12.5.sp,
                                 color = Slate600,
                                 lineHeight = 17.sp
@@ -541,13 +541,13 @@ fun OnboardingScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "New Here",
+                                    text = stringResource(R.string.onboard_new_here),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Slate900
                                 )
                                 Text(
-                                    text = "I want to create a brand new account",
+                                    text = stringResource(R.string.onboard_i_want_to_create_a_brand),
                                     fontSize = 11.sp,
                                     color = Slate500,
                                     lineHeight = 14.sp
@@ -585,7 +585,7 @@ fun OnboardingScreen(
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
-                            text = "Continue",
+                            text = stringResource(R.string.onboard_continue),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -608,7 +608,7 @@ fun OnboardingScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "What do you want to do?",
+                            text = stringResource(R.string.onboard_what_do_you_want_to_do),
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Black,
                             color = Slate900,
@@ -616,7 +616,7 @@ fun OnboardingScreen(
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
                         Text(
-                            text = "Choose whether you want to hire skilled workers or offer your own skills.",
+                            text = stringResource(R.string.onboard_choose_whether_you_want_to_hire),
                             fontSize = 13.sp,
                             color = Slate600,
                             textAlign = TextAlign.Center,
@@ -667,13 +667,13 @@ fun OnboardingScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "I want to hire workers",
+                                        text = stringResource(R.string.onboard_i_want_to_hire_workers),
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Slate900
                                     )
                                     Text(
-                                        text = "Post jobs and connect with verified skilled workers",
+                                        text = stringResource(R.string.onboard_post_jobs_and_connect_with_verified),
                                         fontSize = 11.sp,
                                         color = Slate500,
                                         lineHeight = 14.sp
@@ -733,13 +733,13 @@ fun OnboardingScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "I want to offer my skills",
+                                        text = stringResource(R.string.onboard_i_want_to_offer_my_skills),
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Slate900
                                     )
                                     Text(
-                                        text = "Register as a worker and get hired for jobs in your area",
+                                        text = stringResource(R.string.onboard_register_as_a_worker_and_get),
                                         fontSize = 11.sp,
                                         color = Slate500,
                                         lineHeight = 14.sp
@@ -772,7 +772,7 @@ fun OnboardingScreen(
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Text(
-                                text = "Continue",
+                                text = stringResource(R.string.onboard_continue),
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -808,7 +808,7 @@ fun OnboardingScreen(
                         modifier = Modifier.padding(bottom = 12.dp)
                     ) {
                         Text(
-                            text = "ACCOUNT TYPE: $roleBadgeText",
+                            text = stringResource(R.string.onboard_account_type_rolebadgetext),
                             color = badgeColor,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -818,7 +818,7 @@ fun OnboardingScreen(
                     }
 
                     Text(
-                        text = "Sign in or Register",
+                        text = stringResource(R.string.onboard_sign_in_or_register),
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Black,
                         color = Slate900,
@@ -827,7 +827,10 @@ fun OnboardingScreen(
                     )
 
                     Text(
-                        text = "Use Google or your phone number to secure your ${if (isWorkerRole) "Worker" else "Client"} account.",
+                        text = stringResource(
+                            R.string.onboard_secure_account,
+                            stringResource(if (isWorkerRole) R.string.escrow_role_worker else R.string.escrow_role_client)
+                        ),
                         fontSize = 13.sp,
                         color = Slate600,
                         textAlign = TextAlign.Center,
@@ -864,7 +867,7 @@ fun OnboardingScreen(
                                 horizontalArrangement = Arrangement.Center
                             ) {
                                 Text(
-                                    text = "Continue with Google",
+                                    text = stringResource(R.string.onboard_continue_with_google),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Slate800
@@ -891,7 +894,7 @@ fun OnboardingScreen(
                     ) {
                         HorizontalDivider(modifier = Modifier.weight(1f), color = Slate200)
                         Text(
-                            text = "OR USE PHONE",
+                            text = stringResource(R.string.onboard_or_use_phone),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             // R12-P2-06: a label users must read, so it clears the body floor.
@@ -906,7 +909,7 @@ fun OnboardingScreen(
                     OutlinedTextField(
                         value = phoneNumber,
                         onValueChange = { phoneNumber = it },
-                        label = { Text("Mobile Money Phone Number") },
+                        label = { Text(stringResource(R.string.onboard_mobile_money_phone_number)) },
                         placeholder = { Text("+256 772 198 420") },
                         leadingIcon = {
                             Icon(imageVector = Icons.Default.Phone, contentDescription = null, tint = Slate500)
@@ -939,7 +942,7 @@ fun OnboardingScreen(
                             OutlinedTextField(
                                 value = otpCode,
                                 onValueChange = { if (it.length <= 6) otpCode = it },
-                                label = { Text("6-Digit Verification Code") },
+                                label = { Text(stringResource(R.string.onboard_6_digit_verification_code)) },
                                 placeholder = { Text("123456") },
                                 leadingIcon = {
                                     Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = Slate500)
@@ -1063,7 +1066,7 @@ fun OnboardingScreen(
                     )
 
                     Text(
-                        text = "Set your full name and district location to finish setup.",
+                        text = stringResource(R.string.onboard_set_your_full_name_and_district),
                         fontSize = 13.sp,
                         color = Slate600,
                         textAlign = TextAlign.Center,
@@ -1073,7 +1076,7 @@ fun OnboardingScreen(
                     OutlinedTextField(
                         value = fullName,
                         onValueChange = { fullName = it },
-                        label = { Text("Full Legal Name") },
+                        label = { Text(stringResource(R.string.onboard_full_legal_name)) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Slate900,
                             unfocusedTextColor = Slate900,
@@ -1109,7 +1112,7 @@ fun OnboardingScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "OPERATING DISTRICT (REQUIRED)",
+                                text = stringResource(R.string.onboard_operating_district_required),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Slate500,
@@ -1124,7 +1127,7 @@ fun OnboardingScreen(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "Auto-detect GPS",
+                                    text = stringResource(R.string.onboard_auto_detect_gps),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = SignalBlue
@@ -1173,13 +1176,13 @@ fun OnboardingScreen(
                                 )
                                 Column {
                                     Text(
-                                        text = "Worker Verification Notice",
+                                        text = stringResource(R.string.onboard_worker_verification_notice),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.5.sp,
                                         color = IndustrialEmerald
                                     )
                                     Text(
-                                        text = "After creating your profile, you will complete Uganda National ID verification, submit 2 guarantors, and finish brief safety training before bidding on jobs.",
+                                        text = stringResource(R.string.onboard_after_creating_your_profile_you_will),
                                         fontSize = 11.5.sp,
                                         color = Slate700,
                                         lineHeight = 16.sp
@@ -1198,7 +1201,7 @@ fun OnboardingScreen(
                         onValueChange = { newValue ->
                             if (newValue.length <= 15) phoneNumber = newValue
                         },
-                        label = { Text("Mobile Money Phone Number") },
+                        label = { Text(stringResource(R.string.onboard_mobile_money_phone_number)) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Slate900,
                             unfocusedTextColor = Slate900,

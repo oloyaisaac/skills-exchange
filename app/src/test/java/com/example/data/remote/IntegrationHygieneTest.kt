@@ -51,7 +51,25 @@ class IntegrationHygieneTest {
         assertFalse("opening the dialog must not imply a prompt was dispatched", dialog.contains("Prompt dispatched"))
         assertFalse("the unavailable dialog must not initiate collection", dialog.contains("onInitiateMobileMoneyPayment("))
         assertTrue("the request remains disabled", dialog.contains("enabled = false"))
-        assertTrue("users are warned not to enter their PIN", dialog.contains("never in this app"))
+
+        // THE PIN WARNING moved to `strings.xml` with the rest of the UI copy (Req 45). Asserting the
+        // English text against the Kotlin file was always a proxy: what this test cares about is that the
+        // dialog TELLS the user not to enter their PIN in the app, and after localisation that sentence
+        // lives in a resource. Following it to the resource is the honest assertion -- searching only the
+        // Kotlin would now pass or fail for a reason unrelated to the safety property, and deleting the
+        // check would remove the protection entirely.
+        //
+        // It checks BOTH halves, so neither can be removed silently: the dialog must still reference the
+        // resource, and the resource must still contain the warning.
+        assertTrue(
+            "the dialog must still render the PIN warning",
+            dialog.contains("stringResource(R.string.escrow_if_a_payment_request_is_available)")
+        )
+        val strings = read("app/src/main/res/values/strings.xml")
+        val warning = strings.substringAfter("name=\"escrow_if_a_payment_request_is_available\"")
+            .substringBefore("</string>")
+        assertTrue("users are warned not to enter their PIN", warning.contains("never in this app"))
+        assertTrue("the user is told no prompt was sent", warning.contains("No prompt has been sent"))
     }
 
     @Test
@@ -136,6 +154,26 @@ class IntegrationHygieneTest {
         assertFalse(
             "readRefundStatus must not delegate to the refreshing callable",
             body.contains("getRefundStatus")
+        )
+    }
+
+    @Test
+    fun `the refund lookup asks the server by job id instead of guessing a refund id`() {
+        // REM-027. `readRefundStatusForJob` used to build `"REFUND-\$jobId"` itself and read that
+        // document. That was correct only while one job could hold one refund. A partial refund
+        // followed by the rest is now two documents whose ids carry the amount and the attempt, so a
+        // guessed id returns `not-found` -- and the screen renders that as "no refund" for money that
+        // is on its way back. The job is the only thing the resident knows, so the server resolves it.
+        val repository = read("app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt")
+        val call = repository.substringAfter("suspend fun readRefundStatusForJob", "")
+            .substringBefore("\n    }")
+        assertTrue(
+            "the job-scoped read must call readJobRefundStatus",
+            call.contains("readJobRefundStatus")
+        )
+        assertFalse(
+            "the client must not derive a refund id",
+            call.contains("\"REFUND-\$jobId\"")
         )
     }
 

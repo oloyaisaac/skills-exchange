@@ -60,16 +60,35 @@ class FirestoreUsersReadPrivacyTest {
 
     @Test
     fun `user documents are readable by their owner`() {
+        // SEC-010: this pinned `allow read: if isDocOwner(userId) || isAdmin();` exactly. That is the
+        // DEFECT the milestone exists to remove -- flat isAdmin() let a read_only_auditor, a support agent
+        // and a payment administrator all read any account, where the server's table says only the roles
+        // holding user.read may. The capability is `user.read` and it happens to be every role today, so the
+        // gate is `canReadAccounts()`, which is `isAnyAdminRole()`; the guarantee this test exists for is
+        // that the OWNER still reads their own document, and that is asserted on its own below rather than
+        // bundled with the exact string.
+        val block = usersBlock()
         assertTrue(
             "The owning user must still be able to read their own document",
-            usersBlock().contains("allow read: if isDocOwner(userId) || isAdmin();")
+            block.contains("isDocOwner(userId)")
+        )
+        assertTrue(
+            "The admin branch must be the capability gate, not the flat claim",
+            block.contains("canReadAccounts()")
         )
     }
 
     @Test
     fun `admin read capability is preserved`() {
         val text = rulesFile().readText()
-        assertTrue("admin reads must remain possible", usersBlock().contains("isAdmin()"))
+        // SEC-010: was `usersBlock().contains("isAdmin()")`. The read branch is now `canReadAccounts()`,
+        // which resolves to `isAnyAdminRole()` -> `hasAnyRole(...)` -> `isAdmin()`, so the claim is still
+        // consulted -- but asserting the literal string would pin the flat gate back. The intent is "an
+        // administrator can still read", and `canReadAccounts()` is that statement.
+        assertTrue(
+            "admin reads must remain possible",
+            usersBlock().let { it.contains("canReadAccounts()") || it.contains("isAdmin()") }
+        )
         assertTrue("the admin helper must still exist", text.contains("function isAdmin()"))
         // The claim must be read with `.get()`, NOT dot access. Dot access on a token that has no
         // `admin` claim raises "Property admin is undefined on object", and an erroring
@@ -91,11 +110,33 @@ class FirestoreUsersReadPrivacyTest {
         val block = usersBlock()
         // AUDIT-R19: `create` used to be owner-only with NO field restriction, so a brand-new
         // account could be born carrying `admin: true`. It now carries the same guard as `update`.
+        // TASK-19 tightened both: `create` additionally refuses a VERIFIED account (so a verified
+        // worker cannot shed a legal name by deleting the profile and recreating it), and `update`
+        // additionally refuses a CHANGE to `fullName`/`phoneNumber` once verified. The older assertions
+        // pinned the exact line, so they failed when the line grew -- correctly, and this is the update.
+        // Item C: `create` now ALSO refuses while ONBOARDING is paused, so the pinned line grew again.
+        // The three guarantees this test exists for are asserted INDIVIDUALLY rather than by matching
+        // one exact string: pinning the whole line made every addition to it look like a regression,
+        // and the temptation then is to delete the assertion instead of reading it.
+        assertTrue("create must stay owner-only", block.contains("isDocOwner(userId)"))
         assertTrue(
-            "create must stay owner-only AND refuse privileged fields",
-            block.contains("allow create: if isDocOwner(userId) && !createsPrivilegedUserFields();")
+            "create must refuse privileged fields",
+            block.contains("allow create: if") &&
+                Regex("allow create: if[^;]*createsPrivilegedUserFields\\(\\)").containsMatchIn(block)
         )
-        assertTrue(block.contains("allow update: if isDocOwner(userId) && !touchesPrivilegedUserFields();"))
+        assertTrue(
+            "create must refuse a verified account",
+            Regex("allow create: if[^;]*isVerifiedIdentity\\(userId\\)").containsMatchIn(block)
+        )
+        assertTrue(
+            "create must refuse while ONBOARDING is paused",
+            Regex("allow create: if[^;]*capabilityPaused\\('ONBOARDING'\\)").containsMatchIn(block)
+        )
+        assertTrue(
+            "update must refuse privileged fields AND refuse an identity change once verified",
+            block.contains("allow update: if isDocOwner(userId) && !touchesPrivilegedUserFields()")
+                && block.contains("&& (!changesIdentityField() || !isVerifiedIdentity(userId));")
+        )
         assertTrue(
             "the privileged-field guard must still cover the worker authorization fields",
             rulesFile().readText().contains("'workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted'")

@@ -33,7 +33,7 @@ provider support.
 
 | ID | Severity | Evidence | Impact |
 |---|---|---|---|
-| R05-F1 | Critical | `AFRICASTALKING_API_KEY = "atsk_b3bc…aeb8"` committed at `AfricaTalkingService.kt:15`, used from the APK; no App Check. | Anyone with the APK can send SMS/OTP on the project's account at its cost, and the key requires immediate rotation (F-002). |
+| R05-F1 | Critical | `AFRICASTALKING_API_KEY = "atsk_…"` (value elided: a report is not a place to reproduce a credential) committed at `AfricaTalkingService.kt:15`, used from the APK; no App Check. | Anyone with the APK can send SMS/OTP on the project's account at its cost, and the key requires immediate rotation (F-002). |
 | R05-F2 | High | `GeminiAudioTranscriptionService.kt` returns a **fabricated** transcription when the key is missing (`:36` branch), and calls Google with an API key embedded in the app (`:74`). | Safety-relevant evidence (dispute audio) can be invented; the key is extractable. |
 | R05-F3 | High | `SmsNotificationService` logs and returns `SENT`; `raiseSos` relies on it. | Emergency dispatch is a no-op that reports success (F-005). |
 | R05-F4 | High | Airtel Money appears in feature copy, payment tabs and compliance text but has no integration. | Users can select a channel that cannot work; escrow claims are false. |

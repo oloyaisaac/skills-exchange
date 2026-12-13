@@ -87,6 +87,22 @@ class ServerWalletService(
     }
 
     /**
+     * The latest refund recorded for a job, by job id.
+     *
+     * REM-027: this replaces deriving `REFUND-<jobId>` on the client. A job may hold several refunds
+     * (a partial refund followed by the rest), so the id is not derivable; guessing it would read
+     * `not-found` for a job whose money is on its way back. Same no-provider-call, no-write guarantee
+     * as [readRefundStatus].
+     */
+    suspend fun readJobRefundStatus(jobId: String): Result<ServerRefundStatus> {
+        require(jobId.isNotBlank()) { "jobId is required" }
+        return call("readJobRefundStatus", "jobId" to jobId) { data ->
+            ServerWalletParser.parseRefund(data)
+                ?: throw IllegalStateException("The refund status response could not be read.")
+        }
+    }
+
+    /**
      * One callable round trip with the payload validated against the typed contract first.
      *
      * A user-facing failure is reported with the server's message: an `HttpsError` from the backend

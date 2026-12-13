@@ -22,6 +22,15 @@ const here = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(join(here, "..", "storage.rules"), "utf8");
 
 const failures = [];
+/** Read a repo file relative to this script, or null when it is not present. */
+function read(relative) {
+  try {
+    return readFileSync(new URL(relative, import.meta.url), "utf8");
+  } catch {
+    return null;
+  }
+}
+
 const check = (condition, message) => {
   if (!condition) failures.push(message);
 };
@@ -45,6 +54,45 @@ check(
   "request.auth.token.admin must not be used: it raises on an absent claim and denies the rule"
 );
 
+// 0b. SEC-003, the half a rules file cannot state: the CLIENT must declare an image content type.
+//
+// The bounded uploads above require `request.resource.contentType.matches('image/.*')`. That check
+// reads the `Content-Type` the uploader sends, and the Kotlin SDK's `putBytes(bytes)` without a
+// `StorageMetadata` sends `application/octet-stream` -- so a rule written to demand an image rejects
+// the very upload it was written to protect, and the failure appears in the APP (a worker who cannot
+// submit verification, a resident whose ground proof photos will not upload on the doorstep) rather
+// than in CI.
+//
+// This is checked statically because the Storage emulator cannot accept uploads here (see
+// `storage.rules.test.mjs`): the behavioural proof has to run in CI, but the contract can be pinned.
+//
+// EVERY uploader, not just the one file where the defect was first found. The first version of this
+// check read only `FirebaseService.kt` and therefore certified four of the five byte-upload sites;
+// `JobProofPhotoUploader` had the same bug in a file nobody thought to look at.
+const KOTLIN_UPLOADERS = [
+  "../app/src/main/java/com/example/data/remote/FirebaseService.kt",
+  "../app/src/main/java/com/example/data/remote/JobProofPhotoUploader.kt",
+];
+let uploadSites = 0;
+for (const relative of KOTLIN_UPLOADERS) {
+  const source = read(relative);
+  check(Boolean(source), `expected the Kotlin upload surface at ${relative}; its absence makes this check vacuous`);
+  if (!source) continue;
+  const calls = [...source.matchAll(/\.putBytes\s*\(([^;]*?)\)\s*\.await\(\)/g)];
+  uploadSites += calls.length;
+  for (const call of calls) {
+    // A call that passes a second argument (StorageMetadata) declares its own content type.
+    const declaresType = /,\s*[A-Za-z_]/.test(call[1]);
+    check(
+      declaresType,
+      `${relative.split("/").pop()}: putBytes(${call[1].replace(/\s+/g, " ").trim().slice(0, 40)}) must pass ` +
+        `StorageMetadata with an image content type; without one the SDK sends application/octet-stream ` +
+        `and the image-only storage rule rejects the upload`
+    );
+  }
+}
+check(uploadSites > 0, "no putBytes upload sites were found at all -- this check would pass vacuously");
+
 // F-6.6: verification evidence must be append-only.
 //
 // A blanket `allow write` on `certificates` let an owner replace an approved certificate with
@@ -60,8 +108,12 @@ check(
   "certificates must not be blanket-writable: an approved certificate could be replaced after review"
 );
 check(
-  /allow update: if isAdmin\(\)/.test(certBody),
-  "certificates must deny update except to an admin"
+  /allow update: if canReadIdentityDocuments\(\)/.test(certBody),
+  "certificates must deny update except to an identity role"
+);
+check(
+  !/allow update: if isAdmin\(\)/.test(certBody),
+  "certificates must not be replaceable by any admin claim -- an auditor could swap approved evidence"
 );
 
 // 1. Split the file into match blocks by their header lines.
@@ -101,15 +153,71 @@ for (const { header, body } of blocks) {
   }
 }
 
-// 3. Identity material is owner-or-admin only, and never world-readable.
+// 3. Identity material is owner-or-IDENTITY-ROLE, and never world-readable.
+//
+// SEC-010 (Storage half). The expectation used to be `isOwner(userId) || isAdmin()`, and that was the
+// defect: `isAdmin()` is the flat admin claim, so a `read_only_auditor` -- "can read audit evidence and
+// do nothing else" -- could fetch any worker's national ID photograph. NARROWING this check is the point
+// of the change, so the assertion is inverted as well: the blanket form must NOT be present, or a future
+// edit could quietly restore it and still pass.
 for (const prefix of ["kyc", "guarantors", "certificates", "verification"]) {
   const block = blocks.find((entry) => entry.header.includes(`/users/{userId}/${prefix}/`));
   check(Boolean(block), `missing private prefix rule: ${prefix}`);
   if (block) {
-    check(/allow read: if isOwner\(userId\) \|\| isAdmin\(\)/.test(block.body), `${prefix} read must be owner-or-admin`);
+    check(
+      /allow read: if isOwner\(userId\) \|\| canReadIdentityDocuments\(\)/.test(block.body),
+      `${prefix} read must be owner-or-identity-role`
+    );
+    check(
+      !/isOwner\(userId\) \|\| isAdmin\(\)/.test(block.body),
+      `${prefix} must not fall back to the flat admin claim`
+    );
     check(!block.body.includes("allow read: if true"), `${prefix} must not be public`);
     check(!/allow write: if isAuthenticated\(\)/.test(block.body), `${prefix} write must not be any session`);
   }
+}
+
+// 3b. SEC-003: every identity-document prefix must bound what an OWNER may put in it.
+//
+// SEC-010 narrowed WHO may read these objects and said nothing about WHAT may be written into them.
+// `users/{userId}/verification` held selfie-verification photographs behind a bare
+// `allow write: if isOwner(userId) || canReadIdentityDocuments()`: any file, any size, no type -- the
+// prefix a reviewer opens to decide whether a face matches a National ID. `guarantors` beside it
+// bounded both size and type, so the exception was not a policy, it was an omission.
+//
+// The bound is asserted on the OWNER's clause specifically. An administrator correcting a review may
+// write an object of any size, so a check that merely looked for `request.resource.size` anywhere in
+// the block would pass on an admin-only bound and leave the owner's write untouched -- the exact shape
+// of the original defect.
+for (const prefix of ["kyc", "guarantors", "certificates", "verification"]) {
+  const block = blocks.find((entry) => entry.header.includes(`/users/{userId}/${prefix}/`));
+  if (!block) continue;
+  check(
+    /isOwner\(userId\)\s*&&\s*request\.resource\.size < \d+ \* 1024 \* 1024/.test(block.body),
+    `${prefix} owner uploads must be size bounded`
+  );
+  check(
+    /isOwner\(userId\)\s*&&[\s\S]{0,300}?contentType\.matches\('image\/.*'\)/.test(block.body),
+    `${prefix} owner uploads must be image-only`
+  );
+}
+
+// 3a. The role helpers themselves must exist and must mirror `firestore.rules`.
+{
+  check(
+    /function hasAnyRole\(roles\)/.test(source),
+    "storage.rules must define hasAnyRole, mirroring firestore.rules"
+  );
+  check(
+    /function canReadIdentityDocuments\(\)/.test(source),
+    "storage.rules must define canReadIdentityDocuments"
+  );
+  // The identity roles must be exactly super_admin + verification_officer, matching firestore.rules'
+  // canReadKyc(). A role added to one and not the other is how the two rule sets drift apart.
+  const helper = source.slice(source.indexOf("function canReadIdentityDocuments()"));
+  const body = helper.slice(0, helper.indexOf("}"));
+  check(/'super_admin'/.test(body) && /'verification_officer'/.test(body), "identity roles must be the two kyc readers");
+  check(!/'payment_administrator'/.test(body) && !/'read_only_auditor'/.test(body), "an auditor or payment admin must not read identity documents");
 }
 
 // 3b. AUDIT-R36: `private_docs/` is the other owner-writable private prefix, and it was the only one
@@ -124,12 +232,12 @@ for (const header of ["match /private_docs/{userId}/{allPaths=**}"]) {
   check(Boolean(block), `missing private prefix rule: ${header}`);
   if (block) {
     check(
-      /allow read: if isOwner\(userId\) \|\| isAdmin\(\)/.test(block.body),
-      "private_docs read must be owner-or-admin"
+      /allow read: if isOwner\(userId\) \|\| canReadIdentityDocuments\(\)/.test(block.body),
+      "private_docs read must be owner-or-identity-role"
     );
     check(
-      /allow write: if isOwner\(userId\) \|\| isAdmin\(\)/.test(block.body),
-      "private_docs write must be owner-or-admin"
+      /allow write: if isOwner\(userId\) \|\| canReadIdentityDocuments\(\)/.test(block.body),
+      "private_docs write must be owner-or-identity-role"
     );
     check(!block.body.includes("allow read: if true"), "private_docs must not be public");
     check(!/allow write: if isAuthenticated\(\)/.test(block.body), "private_docs write must not be any session");
@@ -179,12 +287,147 @@ for (const header of ["match /avatars/{userId}/{allPaths=**}", "match /users/{us
   }
 }
 
+// 5c. SEC-003: a "denied" assertion must be able to tell a RULE from a broken transport.
+//
+// Every negative assertion in `storage.rules.test.mjs` used to be a bare
+// `assert.rejects(promise, "message")`, which ANY rejection satisfies -- including the
+// `storage/unknown` the emulator returns when it refuses an upload before consulting the rules. That
+// is not a hypothetical: it is the exact failure that keeps the suite gated, so the gated tests would
+// have reported PASS on the one outcome that proves nothing about the rule.
+//
+// Two things are checked, because either alone is a hole:
+//   a. the behavioural suite must not contain a bare `assert.rejects(` on an expected-denial path;
+//   b. the strict helper exists in BOTH files and they agree, since `storage.denial.assert.test.mjs`
+//      cannot import the other (it opens emulator connections at module load).
+{
+  const behavioural = readFileSync(join(here, "storage.rules.test.mjs"), "utf8");
+  const selfTest = readFileSync(join(here, "storage.denial.assert.test.mjs"), "utf8");
+
+  // (a) A bare rejection is satisfied by `storage/unknown`.
+  const bareReject = /assert\.rejects\(\s*\n?\s*(?!promise)/.test(
+    behavioural.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")
+  );
+  check(
+    !bareReject,
+    "storage.rules.test.mjs still contains a bare assert.rejects(): it passes on storage/unknown, " +
+      "so it would report a rule denial for an upload the emulator never put to the rules"
+  );
+
+  // (b) Both files must require the rules-denial code, and for the same code.
+  const denialCode = /RULE_DENIAL = "([\w/.-]+)"/;
+  const a = behavioural.match(denialCode)?.[1];
+  const b = selfTest.match(denialCode)?.[1];
+  check(a === "storage/unauthorized", `storage.rules.test.mjs must require storage/unauthorized for a denial (saw ${a})`);
+  check(b === a, `the two copies of the denial helper disagree (${a} vs ${b}) -- a copy that drifts silently is worse than no test`);
+}
+
 // 6. No block may grant an authenticated stranger blanket write.
 check(!/allow write: if isAuthenticated\(\);/.test(source), "no block may allow any session to write");
+
+// 10. SEC-010 (Storage half): the identity-role list must MATCH `firestore.rules`.
+//
+// This is the drift guard. SEC-010 narrowed `firestore.rules` to seven roles and left this file gating
+// identity documents on the flat admin claim, so a `read_only_auditor` could read any worker's national ID
+// photograph while the corresponding DOCUMENT was correctly denied. Two rule sets answering "who may read
+// identity documents" differently is a defect whichever way the difference runs, and nothing compared
+// them. Now something does.
+{
+  const firestoreRules = readFileSync(join(here, "..", "firestore.rules"), "utf8");
+  const kycHelper = firestoreRules.slice(firestoreRules.indexOf("function canReadKyc()"));
+  const kycBody = kycHelper.slice(0, kycHelper.indexOf("}"));
+
+  const storageHelper = source.slice(source.indexOf("function canReadIdentityDocuments()"));
+  const storageBody = storageHelper.slice(0, storageHelper.indexOf("}"));
+
+  // Only the ROLE names inside the `[...]` literal. Scanning the whole helper body would also match the
+  // role names in its surrounding comment, which made the first version of this check pass while a role
+  // had been added to the storage list alone.
+  const rolesIn = (text) => {
+    const start = text.indexOf("[");
+    const end = text.indexOf("]", start);
+    if (start === -1 || end === -1) return new Set();
+    return new Set((text.slice(start, end).match(/'[a-z_]+'/g) ?? []).map((r) => r.replace(/'/g, "")));
+  };
+  const firestoreRoles = rolesIn(kycBody);
+  const storageRoles = rolesIn(storageBody);
+
+  check(firestoreRoles.size > 0, "firestore.rules canReadKyc() must name roles");
+  check(
+    [...firestoreRoles].sort().join(",") === [...storageRoles].sort().join(","),
+    `identity readers drifted: firestore ${[...firestoreRoles].sort().join("+")} vs storage ${[...storageRoles].sort().join("+")}`
+  );
+}
+
+// 11. SEC-010/SEC-003: the role PREDICATE, not just the role NAMES, must match `firestore.rules`.
+//
+// Check 10 compares the role list inside `canReadKyc()` / `canReadIdentityDocuments()`. That is
+// necessary and not sufficient: it caught a role added to one list, but it cannot see the two
+// `hasAnyRole` IMPLEMENTATIONS disagreeing, because both name the same roles.
+//
+// They did disagree. `firestore.rules` treats `adminRoles: []` as the legacy grant --
+//     (request.auth.token.adminRoles.size() == 0 || request.auth.token.adminRoles.hasAny(roles))
+// -- mirroring the server, where `readAdminRolesClaim` maps an empty array to `{ kind: "absent" }`
+// because "the server absorbs it into the absent branch, so the rules must not deny what the API
+// allows". `storage.rules` omitted that clause, so a pre-migration administrator whose token carries
+// an empty role list could open a worker's National ID DOCUMENT but not the photograph behind it.
+//
+// Narrower-than-the-API is still a defect: `canReadKyc()` is the authority for "who may read identity
+// documents", and this file's job is to give the same answer. Comparing the normalised predicate text
+// is the only check that can see a difference in BEHAVIOUR rather than in vocabulary.
+{
+  const firestoreRules = readFileSync(join(here, "..", "firestore.rules"), "utf8");
+  const storageRules = readFileSync(join(here, "..", "storage.rules"), "utf8");
+
+  /** The body of `function <name>(...) { ... }`, minus comments and whitespace. */
+  const functionBody = (rulesText, name) => {
+    const start = rulesText.indexOf(`function ${name}(`);
+    if (start === -1) return null;
+    const open = rulesText.indexOf("{", start);
+    let depth = 0;
+    for (let i = open; i < rulesText.length; i += 1) {
+      if (rulesText[i] === "{") depth += 1;
+      else if (rulesText[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          return rulesText
+            .slice(open, i + 1)
+            .replace(/\/\*[\s\S]*?\*\//g, "")
+            .replace(/\/\/[^\n]*/g, "")
+            .replace(/\s+/g, "");
+        }
+      }
+    }
+    return null;
+  };
+
+  const firestoreHasAnyRole = functionBody(firestoreRules, "hasAnyRole");
+  const storageHasAnyRole = functionBody(storageRules, "hasAnyRole");
+  check(Boolean(firestoreHasAnyRole), "firestore.rules must declare hasAnyRole()");
+  check(Boolean(storageHasAnyRole), "storage.rules must declare hasAnyRole()");
+  check(
+    firestoreHasAnyRole === storageHasAnyRole,
+    "hasAnyRole() has DRIFTED between firestore.rules and storage.rules. Both must answer the same " +
+      "question, because canReadKyc()/canReadIdentityDocuments() are the authority for who may read " +
+      "an identity document and the object behind it. Firestore: " +
+      `${firestoreHasAnyRole} | Storage: ${storageHasAnyRole}`
+  );
+
+  // `isAdmin()` is the outer gate of both, and the `.get('admin', false)` form is load-bearing: dot
+  // access on a token without the claim raises, and an erroring subexpression denies the rule.
+  const firestoreIsAdmin = functionBody(firestoreRules, "isAdmin");
+  const storageIsAdmin = functionBody(storageRules, "isAdmin");
+  check(Boolean(firestoreIsAdmin) && Boolean(storageIsAdmin), "both rule sets must declare isAdmin()");
+  check(
+    /token\.get\('admin',false\)==true/.test(storageIsAdmin ?? ""),
+    "storage.rules isAdmin() must use token.get('admin', false): dot access raises on a token without " +
+      "the claim, and an erroring subexpression denies owners their own uploads"
+  );
+}
 
 if (failures.length > 0) {
   console.error("Storage rules check failed:");
   for (const failure of failures) console.error(` - ${failure}`);
   process.exit(1);
 }
+
 console.log(`Storage rules structural check passed: ${blocks.length} blocks, ${headerLines.length} headers.`);

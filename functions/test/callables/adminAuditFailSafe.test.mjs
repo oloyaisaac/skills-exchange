@@ -33,7 +33,17 @@ function seeded(extra = {}) {
       [WORKER]: { role: "worker" },
     },
     worker_kyc: {
-      [WORKER]: { status: "PENDING_REVIEW", workerId: WORKER },
+      // GAP-008: a KYC record carries the age evidence, because `reviewWorkerApplication` refuses to
+      // APPROVE without it. A fixture with no date of birth is not modelling a real review -- it is
+      // modelling a submission the app cannot produce, since `submitWorkerKycApplication` now writes
+      // both fields. Supplying them here keeps these tests about the audit trail, which is what they
+      // are for.
+      [WORKER]: {
+        status: "PENDING_REVIEW",
+        workerId: WORKER,
+        dateOfBirth: "1990-04-12",
+        adultConfirmed: true,
+      },
     },
     worker_training: {
       [WORKER]: { status: "COMPLETED" },
@@ -474,10 +484,72 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // not stand -- it is what unlocks a worker's bidding -- so the catch compensates and then throws
   // `AUDIT_WRITE_FAILED`. The compensation is asserted by name below, so this stays a checked exemption
   // rather than a hole.
+  // 11 since INT-012 added `decideDataCorrection`, which has TWO audited sites -- an approval and a
+  // rejection. Both are walked with `enclosingTry` above and both return null: each call sits directly
+  // inside a `db.runTransaction` callback with no surrounding try, so a throw aborts the transaction and
+  // propagates to the caller. That is the property this test exists to check, and for these two it is
+  // also the correct behaviour -- a correction that cannot be attributed must not commit, because the
+  // field being rewritten is what proves who someone is.
+  // 12 since T43 added `triageBugReports`. Its audit call sits directly inside a `db.runTransaction`
+  // callback beside the status write, so a throw aborts BOTH -- a report cannot be marked FIXED without
+  // the record of who marked it, and a ledger row cannot exist for a change that did not happen.
   assert.equal(
     callLines.length,
-    9,
-    `expected 8 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+    // 15 since REM-121 added `appealDispute`, which has THREE audited sites: a party's raise (STANDS -- the
+    // dispute is already ESCALATED), an upheld appeal (STANDS -- the original decision was always live), and
+    // an overturned one (STANDS -- the prior resolution is withdrawn and cannot be un-withdrawn). None sits
+    // inside a try; all three were walked with `enclosingTry` and returned null.
+    //
+    // 17 since Requirement 50 added `decideDataAccessRequest`, which has TWO: VERIFY and REFUSE. Both sit
+    // directly in the callable body with no surrounding try, so a failure to attribute propagates, and the
+    // status write in the SAME branch is a separate awaited call -- meaning a throw from the audit leaves
+    // the request's status already moved. That ordering is deliberate and matches `dataCorrection`: the
+    // status write is the thing being attributed, so the record of who did it must be attempted after it
+    // and its failure must not be swallowed. Re-walked with `enclosingTry`; both returned null.
+    // 18 since Requirement 48 added `decideSafetyAppeal`, which records the operator's decision on an appeal
+    // against a safety restriction. It sits directly in the callable body with no surrounding try, so a failure
+    // to attribute propagates -- and it is deliberately the LAST write, after the appeal and the enforcement
+    // record have both moved, so the trail cannot claim a decision that a later failure would leave unapplied.
+    // Re-walked with `enclosingTry`; returned null.
+    //
+    // 20 since Requirement 49 added `publishAnnouncement` and `withdrawAnnouncement`. Both audit AFTER
+    // their mutation and neither sits in a try: the publish's only try wraps the FCM send (a push failure
+    // must not lose the record), and the audit call is outside it, so a failure to attribute propagates
+    // and the operator is told the publication could not be recorded. Same for the withdrawal. Both were
+    // walked with `enclosingTry` and returned null.
+    //
+    // 22 since Item C added `enterMaintenanceMode` and `exitMaintenanceMode`. Both audit AFTER their write
+    // and neither sits in a try: in both, the only try in the callable wraps `requireCapability` (which
+    // records a DENIED read and rethrows), and the audit call is outside it -- so a failure to attribute
+    // propagates and the operator is told the switch could not be recorded. Both walked with
+    // `enclosingTry` and returned null.
+    //
+    // 23 since Scenario 3 added `reportWorkerIncapacity`. THE FIRST VERSION WAS A SWALLOWING CATCH, and this
+    // test caught it: the audit was in a `try` that logged and continued, because the report and the freeze
+    // had already been written and a failure to audit "must not turn a recorded emergency into an
+    // exception". That reasoning was wrong in a way worth recording -- raising an incapacity report FREEZES
+    // a resident's escrow, and a freeze nobody can attribute is exactly the defect this file exists for.
+    //
+    // The fix is stronger than letting the failure escape: the report, the job freeze and the audit row are
+    // now staged in ONE transaction the caller owns, so all three commit together or none does. There is no
+    // state in which the money is held and the reason is missing, and no state in which the audit claims a
+    // freeze that did not happen. Walked with `enclosingTry`: the call sits inside a `runTransaction`
+    // callback with no surrounding try, so it returned null -- a throw aborts the transaction.
+    // 24 since Scenario 8 added `reportSupportImpersonation`. It sits directly in the callable body with no
+    // surrounding try, so a failure to attribute propagates and the person is told the report could not be
+    // filed -- which is the right outcome: a report about a claimed member of staff that nobody can be shown
+    // to have filed is not a record, and the alternative (log-and-continue) is the defect this file exists
+    // for. Walked with `enclosingTry`: returned null.
+    // 25 since SAFETY-014 added `decideAccountRecovery`. It is a STANDS site, not a ROLLBACK one: the
+    // grant is committed before the audit is attempted, and the refusal itself is also ledgered. The
+    // first version used `.catch(() => undefined)` -- a swallow -- and THIS test caught it. Now the
+    // catch records the attempt via `recordAuditReconciliation` and throws `AUDIT_WRITE_FAILED` saying
+      // +1 for GAP-010: `reviewTradeLicence` writes TRADE_LICENCE_DECIDE. Re-verified that it
+      // PROPAGATES -- there is no try/catch around it, so a failed audit write fails the decision
+      // rather than approving a licence on the strength of an unrecorded act.
+    // the grant stands. Walked with `enclosingTry`; the exemption is checked by compensation marker.
+      26,
+    `expected 26 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 
@@ -548,7 +620,7 @@ const ANONYMOUS = { auth: undefined };
 test("D1: a non-admin is refused and writes nothing, including no audit row", async () => {
   for (const decision of [
     ["reviewWorkerApplication", { userId: WORKER, decision: "APPROVE" }],
-    ["setWorkerActivationStatus", { userId: WORKER, activate: false }],
+    ["setWorkerActivationStatus", { userId: WORKER, activate: false, reason: "safety hold" }],
     ["resolveDispute", { disputeId: "dispute_1", resolution: "RESOLVED" }],
   ]) {
     const [name, payload] = decision;
@@ -568,7 +640,7 @@ test("D2: an unauthenticated caller is refused", async () => {
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const error = await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: false }, ANONYMOUS)
+    .run({ userId: WORKER, activate: false, reason: "safety hold" }, ANONYMOUS)
     .then(() => null)
     .catch((e) => e);
 
@@ -592,7 +664,7 @@ test("D3: a validation refusal still fails on its own terms, not as an audit fai
   const gate = new FakeFirestore(seeded({ worker_training: { [WORKER]: { status: "NOT_STARTED" } } }));
   const second = await loadBackendWithFakeFirestore(gate);
   const gateError = await second.lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN)
     .then(() => null)
     .catch((e) => e);
   assert.equal(errorCodeAndDetails(gateError).code, "failed-precondition");
@@ -605,7 +677,10 @@ test("D4: a successful activation still notifies the worker and returns the expe
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
-  const result = await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true }, ADMIN);
+  const result = await lib.setWorkerActivationStatus.run(
+    { userId: WORKER, activate: true, reason: "KYC approved and training completed" },
+    ADMIN
+  );
 
   assert.deepEqual(result, { success: true, userId: WORKER, isActivated: true });
   const notes = [...fake.rows("notifications").values()];
@@ -737,7 +812,7 @@ test("E1: a decision that loses the write race is not applied at all", async () 
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const error = await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "A" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "audit fails on purpose" }, ADMIN)
     .then(() => null)
     .catch((e) => e);
 
@@ -771,7 +846,7 @@ test("E1b: a competing write of the SAME value is still detected as a conflict",
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const error = await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "A" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "audit fails on purpose" }, ADMIN)
     .then(() => null)
     .catch((e) => e);
 
@@ -894,17 +969,39 @@ test("E3c: previously POPULATED KYC review fields are restored exactly", async (
 test("E4: a WORKER_SUSPENDED resolution that fails its audit never says nothing changed", async () => {
   // Defect 3: the suspension branch's audit failure used the generic message, which told the operator
   // "Nothing has changed; please retry" while the dispute was already RESOLVED.
+  // REM-120: the fixture now carries evidence, because suspending a worker is an ADVERSE decision and the
+  // resolution policy requires evidence for one. That is not the property under test here -- E4 is about what
+  // the operator is TOLD when the audit write fails -- but a fixture that suspends somebody on an empty record
+  // is not modelling a real decision, and keeping it would mean the test could only pass on a policy that
+  // lets an administrator remove a worker's income with nothing on file.
   const fake = new AuditWriteFails(
     seeded({
       disputes: {
-        dispute_1: { reportedBy: "client_1", reportedUserId: WORKER, jobId: "job_1", status: "OPEN" },
+        dispute_1: {
+          reportedBy: "client_1",
+          reportedUserId: WORKER,
+          jobId: "job_1",
+          status: "OPEN",
+          evidence: [
+            { evidenceRef: "e1", uploadedBy: "client_1", uploadedAt: 1, kind: "image", bytes: 2048, contentHash: "a".repeat(64) },
+          ],
+        },
       },
     })
   );
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const error = await lib.resolveDispute
-    .run({ disputeId: "dispute_1", resolution: "RESOLVED", resolutionType: "WORKER_SUSPENDED" }, ADMIN)
+    .run(
+      {
+        disputeId: "dispute_1",
+        resolution: "RESOLVED",
+        resolutionType: "WORKER_SUSPENDED",
+        // An adverse decision must state a reason a party could appeal against; see the fixture note above.
+        adminNotes: "Three independent reports of no-show, each with timestamped evidence.",
+      },
+      ADMIN
+    )
     .then(() => null)
     .catch((e) => e);
 
@@ -941,7 +1038,7 @@ test("E6: a failed audit leaves a durable reconciliation marker an admin can fin
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "audit fails on purpose" }, ADMIN)
     .then(() => null)
     .catch(() => null);
 
@@ -963,7 +1060,7 @@ test("E7: a marker that cannot be written is reported as unreconciled, not as su
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   const error = await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "x" }, ADMIN)
+    .run({ userId: WORKER, activate: true, reason: "audit fails on purpose" }, ADMIN)
     .then(() => null)
     .catch((e) => e);
 

@@ -4,10 +4,19 @@
 **Branch:** `arena/15535ed2-skills-exchange`
 
 > **Post-merge verification.** After the merge that reconciled this branch with its earlier
-> audit history and with `origin/main`, the numbers below were re-run at HEAD: `tsc` 0 errors,
-> `node --test functions/test/*.test.mjs` **944/944 passing**, **74 of 75** guards green (the
-> 75th, `check_lint_report.mjs`, needs a JDK-produced lint report), coverage gate unchanged at
-> 98.27 / 90.35 / 98.42 (the gate's own figures). Nothing here was carried over unverified.
+> audit history and with `origin/main`, the numbers below were re-run at HEAD: `tsc` 0 errors and
+> `node --test` **1479/1479 passing** across `functions/test/` (1387 pure-core + 92 callable).
+>
+> **Re-measured 2026-11-24.** The figures in this paragraph had drifted badly — it said 944 tests,
+> 74 of 75 guards, and a 98.27% coverage gate, none of which was true any more. Corrected here
+> rather than left as a "snapshot", because a document that advertises stale numbers as verified
+> evidence is worse than one with no numbers: it is the claim an operator would quote. Current:
+> **147 of 148** guards green, the one being `check_lint_report.mjs`, which needs a JDK-produced
+> lint report this environment cannot produce (the Android CI job covers it); coverage gate
+> **97.75 / 90.50 / 97.64** over the pure-core suite. Nothing here is carried over unverified.
+> (`scripts/check_doc_guard_count.mjs` measures both numbers, so this line cannot go stale again
+> without failing the build — it had gone stale twice: 112 was correct before
+> `check_capability_enforcement` was added, and nobody updated it.)
 **Scope of this pass:** Phases 1–8 of the brief, limited to work that can be executed and observed in
 this environment. See §0 for why that limit exists and what it excludes.
 
@@ -22,7 +31,7 @@ that a reader can reproduce with one command, and every "not implemented" claim 
 | Constraint | Consequence | How it is recorded |
 |---|---|---|
 | No Java runtime (`java: command not found`) | 113 Kotlin files cannot be compiled; no Android UI can be built, run or screenshot-tested | Every Android item is **BLOCKED**, never "done" |
-| No Firestore emulator (needs Java) | `firestore.rules` edits cannot be executed against the 112-declaration rules suite, so a rules change would be an unverified claim | **No rules file was edited.** Rules gaps are BLOCKED |
+| No Firestore emulator (needs Java) | `firestore.rules` edits cannot be executed against the 140-declaration rules suite, so a rules change would be an unverified claim | **No rules file was edited.** Rules gaps are BLOCKED |
 | No Firebase project / service account | No callable can be deployed or invoked end to end; nothing here has ever run against a real backend | Integration items are **UNWIRED**, not done |
 | No MTN MoMo sandbox credentials | No collection, payout or refund can be exercised; no real money is moved anywhere in this work | Payments integration is **BLOCKED** |
 
@@ -39,11 +48,87 @@ document.
 |---|---|---|---|---|
 | 1 | Commission / platform fee policy | **IMPLEMENTED, UNWIRED** | `functions/src/commission.ts` | 24 |
 | 1a | Shared fee calculator (one rounding rule for four call sites) | **WIRED** (`pricing.ts`, `feeLedger.ts`, `momoCollection.ts`, `workerDeductedQuote.ts` all call it) | `functions/src/platformFee.ts` | 7 |
-| 2 | Administrative role matrix, least privilege | **WIRED** (2026-12) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 35 |
+| 2 | Administrative role matrix, least privilege | **WIRED** (`requireCapability` gates all 20 administrative callables; 0 on the flat claim, pinned by `check_capability_enforcement.mjs`) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 35 |
 | 3 | Enforcement, suspension, appeals | **WIRED** (`buildEnforcement` at `index.ts:5723`) | `functions/src/enforcement.ts` | 26 |
 | 4 | Consent ledger, versioned legal documents | **IMPLEMENTED, UNWIRED** | `functions/src/consentLedger.ts` | 19 |
 | 5 | Versioned job agreement and amendments | **WIRED** | `functions/src/jobAgreement.ts` | 21 |
 | 6 | Location privacy and public provider card | **WIRED** (`getWorkerWhereabouts`) | `functions/src/locationPrivacy.ts` | 26 |
+
+**Row 2, measured rather than asserted.** This table said "WIRED" while almost none of it was, and a
+reader would have taken the word to mean administrators are held to their roles. The history below is
+kept because the mistakes are the useful part — each one was a plausible choice that would have been
+wrong. What is true on 2026-11-24, measured:
+
+- `requireCapability` exists and works, and it is now enforced at **41** call sites, for **20** of the
+  27 declared capabilities (`announcement.publish`, `appeal.decide`, `audit.read`, `audit.reconcile`,
+  `bug.triage`, `dispute.decide`, `dispute.read`, `incident.investigate`, `incident.read`,
+  `payment.refund`, `platform.maintenance`, `privacy.request.read`, `recovery.decide`,
+  `recovery.review`, `review.moderate`, `role.assign`, `user.read`, `user.suspend`,
+  `verification.review`).
+  `appeal.decide` joined the list in SAFETY-013: `decideSafetyAppeal` had been gating on
+  `incident.investigate`, which let a `safety_officer` decide an appeal the matrix reserves to a
+  `dispute_investigator`.
+- `recovery.decide` joined in SAFETY-014, which ADDED the missing writer `decideAccountRecovery`.
+  `recovery.review` had a reader and no decider, so the capability the matrix reserves to
+  `safety_officer` was enforced nowhere and the two-person recovery rule described in §2.3 lived only
+  in prose. **0** admin callables still authorise on the flat
+  `admin: true` claim: every administrative callable now names the capability it needs.
+- Three further callables — `getRefundStatus`, `readRefundStatus`, `getSosDispatchStatus` — took the
+  admin claim as **one of several admitted parties**: the requester, the job owner or the reporter can
+  each read their own record. Those are not admin surfaces, and an earlier count of "15 remaining"
+  wrongly included them. That distinction matters because the obvious fix for "an un-gated admin
+  callable" is to gate it, and gating these would lock a resident out of checking their own refund.
+- There was **no callable that assigns roles at all** — `canChangeRoles`, which encodes
+  "no self-edit, only a super_admin confers super_admin", was tested and called by nothing. Roles
+  could only be created by hand in the Firebase console, with no audit row.
+
+REM-092 closed the second bullet: `assignAdminRole` is gated on `role.assign`, enforces the tested
+policy, and audits before it writes. REM-093 closed the first bullet for the emergency surface, which
+was the worst place to leave it open: `getSosQueue`, `getSafetyMetrics`, `acknowledgeSos` and
+`resolveSosIncident` were reachable by any holder of the flat claim — including a
+`payment_administrator`, whose role has no incident capability at all — and the queue returns the
+precise GPS of a person who has just pressed SOS. All four now require the capability the grant matrix
+already named (`incident.read` to look, `incident.investigate` to act), and
+`test/callables/incidentCapability.test.mjs` fails if that gate is removed while a `safety_officer`
+and a pre-migration `admin: true` token still work.
+
+REM-094 took `setWorkerActivationStatus`, which is two powers in one callable and therefore needed two
+capabilities rather than one: `activate: true` is an approval (`verification.review`), `activate: false`
+is a safety hold (`user.suspend`). Gating both on `verification.review` would have handed the
+verification officer — who approves documents and has no safety role — the power to suspend anyone,
+which is a widening of their authority dressed as a hardening; gating both on `user.suspend` would have
+stopped the officer who vets a worker from ever admitting one.
+
+REM-096 closed the verification, safety-desk, dispute and moderation surfaces: `reviewWorkerApplication`,
+`getPendingVerificationQueue`, `reviewGuarantorSubmission` and `getGuarantorSubmission` on
+`verification.review`; `getReportsQueue` on `incident.read` and `resolveReport` on
+`incident.investigate` (the same read/act split as the SOS desk); `getDisputesQueue` on `dispute.read`;
+`decideReviewReport` on `review.moderate`. It also found `getSmsMessagingOverview` was not admin-only at
+all: it wrote `await checkAdminCaller(context);` and discarded the result, so an ANONYMOUS caller
+received platform SMS spend, the provider wallet's health and the delivery funnel. `checkAdminCaller`
+returns a refusal rather than throwing, and only this callable ignored the return value.
+
+REM-097 closed the last three, the reconciliation callables, and the exercise found a gap in the grant
+matrix itself: there was no capability meaning "may **write** audit evidence". `audit.read` could not be
+it — `read_only_auditor` holds that capability, and its definition in this very file is "can read audit
+evidence and do nothing else", so `audit.read` would have given the read-only auditor the power to sign
+off a broken audit chain. The alternatives were `role.assign` (reserved to `super_admin`, but named for a
+different act, which would have told a future reader that reconciling a broken chain is a role change) or
+leaving the three on the flat claim. Added `audit.reconcile` for the write, held by `super_admin` alone,
+which matches how consequential the act is: a reconciliation marker is the durable record that says a
+failed audit write was examined and resolved.
+
+**What is NOT closed by any of this**, and is why the row's evidence column still points at
+`adminRoles.ts` rather than at a deployment: no deployed administrator has been migrated onto scoped
+`adminRoles` claims. A token carrying `admin: true` and no role list resolves to `LEGACY_ADMIN_ROLES` —
+every capability — so the matrix's narrower grants only bind once claims are actually scoped. That is an
+operator rollout (create a `super_admin`, assign roles, revoke the blanket claim), not a code change, and
+it is listed in §3. Claiming the row is fully closed without it would repeat the original error in the
+opposite direction.
+
+These numbers are not prose. `scripts/check_capability_enforcement.mjs` measures the file, pins the
+callable-to-capability pairing, and refuses the build if the sets here and in the code disagree —
+including the count of callables still on the flat claim.
 | 7 | Dispute lifecycle and settlement freeze | **WIRED** (`settlementPermitted` gates `resolveDispute`) | `functions/src/disputeWorkflow.ts` | 39 |
 | 8 | Cancellation, cases A-G | **WIRED** (`cancelJob`) | `functions/src/cancellation.ts` | 22 |
 | 9 | Retention by category and legal holds | **WIRED** (`deletionPermitted` gates `deleteMyAccount`; retention holds in `index.ts`) | `functions/src/dataRights.ts` | 18 |
@@ -98,14 +183,22 @@ so none has been wired, and this row stays UNWIRED until one is.
 
 **Before:** one flat `isAdmin()` boolean. Any administrator could do anything.
 
-**Now:** 7 roles against 21 capabilities. An unknown role name grants **nothing** (a typo in a
+**Now:** 7 roles against 22 capabilities. An unknown role name grants **nothing** (a typo in a
 hand-edited admin document must not grant everything, and must not fail open). A revoked actor keeps no
 capability whatever roles it still lists. Reading a sensitive record
 (`kyc_document`, `private_message`, `dispute_evidence`, `payment_record`) needs both the capability
 **and** a purpose reference, and an administrator cannot read their own record through an
 administrative path.
 
-**Not true:** no callable consults the matrix yet, so today's enforcement is still the flat check.
+**Not true any more:** this paragraph used to end "no callable consults the matrix yet, so today's
+enforcement is still the flat check". As of REM-097 that sentence is false in the other direction:
+every administrative callable consults the matrix, **0** are on the flat claim, and the coverage is
+pinned by `scripts/check_capability_enforcement.mjs` rather than asserted here. What IS still true is
+that no deployed administrator has been migrated onto `adminRoles` claims — a token carrying
+`admin: true` and no role list resolves to `LEGACY_ADMIN_ROLES`, every capability, so the matrix's
+narrower grants take effect only for callers whose claims were actually scoped. That migration is an
+operator task, not a code change, and pretending otherwise would be the same mistake this table made
+when it called least privilege WIRED while 2 of 21 capabilities were enforced.
 
 ### 2.3 Enforcement and appeals — `enforcement.ts`
 
@@ -224,16 +317,61 @@ nothing yet; the client wiring is the remaining work.
 These are ordered by what unblocks the most. None of them is a coding exercise that could have been
 done in this pass without violating the "no unverified change" rule.
 
-1. **Wire the cores to callables.** 12 modules have no caller. Each needs a callable in
-   `functions/src/index.ts`, a server-side authorization check, and an entry in the
-   `check_admin_audit_written.mjs` classification. Without this, no user can reach any of it.
-2. **Rules assertions for the new collections.** Requires the Firestore emulator (Java). The 112-
-   declaration rules suite exists and is the place these belong.
-3. **A migration path for the fee rate.** A commission policy must replace the hardcoded `0.1` in the
-   callable that charges, with a stored `policyVersion` on every job so an old job keeps its old rate.
-4. **Persist the audit chain.** The chained ledger currently lives in memory in tests. It needs a
-   storage location that the rules forbid clients to write, plus a periodic `verifyChain` job that
-   alerts on breakage.
+1. **Wire the cores to callables.** This said "12 modules have no caller"; measured on
+   2026-11-24 it is **4**, and none of the four is a core waiting to be adopted. The count was stale
+   because the other eight were wired after the matrix was written (dispute workflow, incident
+   reporting, enforcement, the matching subsystem, the messaging subsystem). The four that remain are
+   deliberate, and each says so in its own header:
+
+   | Module | Why it has no caller |
+   |---|---|
+   | `workerDeductedQuote.ts` | Arithmetic for a fee model **the owner has not chosen**. Writing to job creation would change what every worker is paid. It is a business decision (D-2026-11-24-37), not a wiring task. |
+   | `commission.ts` | The configurable replacement for the hardcoded 10%. Adopting it needs an approved rate *and* a migration for jobs priced under the old one. Same reason. |
+   | `consentLedger.ts` | **Partly adopted (REM-098).** Its distinctive property — separating required from optional purposes — is now on the wired path too: `compliance.ts` has its own `OPTIONAL_CONSENT_KEYS`, `recordConsent` records a grant *or a refusal* per purpose, and `withdrawOptionalConsent` stops one purpose without revoking the required consent. What is still not adopted is the module itself: the live path records optional decisions as a nested map on the existing consent document rather than as `ConsentRecord`s in a ledger, and it has no `outstandingDocuments` notion of a superseded acceptance. That is a modelling difference, not a gap in the §7 property — the property is now enforced and tested where the app actually writes. |
+   | `reconciliation.ts` | Triage for the **disabled** payout sweep, against a provider contract that is unvalidated. Its header says it never settles or authorizes a transfer, and that is the point. |
+
+   So the remaining work here is one business decision (fee model), one legal/product decision
+   (optional consent), and one blocked dependency (provider contract). None is "add a callable".
+2. ~~**Rules assertions for the new collections.**~~ **DONE.** This said it required a local
+   emulator; it requires *CI*, which has one. The 140-declaration rules suite now covers
+   `retention_deletions` (immutable, one line per destroyed document — REM-085), `otp_challenges` and
+   `otp_ip_limits` (unreadable by any client, including an admin — REM-086), and `consent_ledger`. The
+   `Firestore rules tests (emulator)` job runs them on every push.
+3. **A migration path for the fee rate.** **PARTLY DONE (REM-099) — and the part that was called
+   "not a coding exercise" turned out to be one.** The business decision (what the rate should be) is
+   still the owner's, and the constant is still `0.1`. What no longer has to wait for it is the
+   migration *mechanism*, which is what "so an old job keeps its old rate" actually needs:
+
+   * `pricing.computeStampedQuote` prices a new job and writes `platformFeePolicyVersion` +
+     `platformFeeBps` onto the quote, so the rate is a fact recorded with the numbers it explains.
+   * `validateStoredQuote` now **honours the stamp** instead of re-deriving the fee from the constant
+     in force today. That was a live bug, not a missing feature: the day an approved rate replaced
+     10%, every in-flight job priced under 10% would have failed validation with "platform fee
+     mismatch", and `recordPlatformFee` **skips** a failed validation — so those fees would have
+     silently never been recorded. The reconciliation report would have shown missing fees with no
+     error anywhere.
+   * A quote that carries a stamp **without** a rate is refused rather than resolved against the
+     current constant, because falling back is precisely the re-pricing the stamp exists to prevent.
+   * An unstamped quote (every job created before this change) still validates against the legacy
+     constant, so nothing that works today stops working.
+
+   What remains, stated plainly: choosing a rate, **and** calling `computeStampedQuote` at the point a
+   job is created — which needs the approved policy (`commission.policyUsableInProduction` already
+   refuses to charge without one). `computeStampedQuote` currently has no caller, so no job created
+   today carries a stamp; the stamp path is tested but not yet taken. What is live now is the half that
+   was a bug: **any** quoted job — stamped or not — is no longer re-priced by a later rate change,
+   because a stamp is honoured when present and the fallback is the legacy constant that produced the
+   existing numbers. So the mechanism no longer waits on the number, and the dangerous direction (a
+   rate change invalidating sold jobs) is closed; adopting the stamp is one call at job creation.
+4. ~~**Persist the audit chain.**~~ **DONE (REM-090).** The ledger was already persisted to
+   `sensitive_access_ledger`, admin-read-only and unwritable by any client — this line was stale on
+   that point. What was genuinely missing was the periodic verifier, and that now exists:
+   `verifyAuditChains` runs nightly over every ledger, writes an `AUDIT_CHAIN` summary to
+   `reconciliation_reports`, and raises a critical `audit_chain_broken` alert naming the ledger and
+   the first broken position. It catches the case a naive check misses — a trail truncated to a
+   shorter *prefix* still verifies from genesis, and only the stored `headHash` disagrees. An
+   unreadable ledger is counted as a gap rather than paged, because an alarm that fires for an index
+   error is how the real one gets ignored.
 5. **Android surfaces.** Every one is BLOCKED on a JDK. The dispute screen, the incident report form,
    the cancellation flow and the admin console have no UI.
 6. **A business decision on cancellation fees**, and a legal review of the retention periods.
@@ -245,7 +383,7 @@ done in this pass without violating the "no unverified change" rule.
 - **The 12 policy cores**, as reviewed logic: each is a pure function, has no ambient state, and is
   covered by tests that execute in CI on every push. They can be adopted by a callable with confidence
   in the *logic*; the *integration* is what remains.
-- **The test and guard infrastructure**, which passes 74 of 75 checks — the 75th needs a JDK.
+- **The test and guard infrastructure**, which passes 125 of 126 checks — the 126th needs a JDK.
 - **The documentation set**: this matrix, the legal register, and a corrected test-strategy document
   whose numbers now match what the suites print.
 

@@ -65,6 +65,44 @@ jobs:
           set -o pipefail
           ./gradlew :app:compileDebugKotlin --stacktrace --no-daemon 2>&1 | tee compile.log
 
+      # `compileDebugKotlin` type-checks the Kotlin sources and nothing else: AAPT2 resource linking,
+      # the manifest merge, D8 dexing and packaging all sit downstream of it, and every one of them can
+      # fail on a change that compiles cleanly. The evidence requested for Areas A and B is a DEBUG
+      # BUILD, so it is built here rather than inferred from a compile that stops one task early.
+      #
+      # This is also the check the remediation sandbox cannot perform: it has no Android SDK and cannot
+      # reach Google Maven, which is why `docs/verification/ANDROID_BUILD_BLOCKED.md` records Android
+      # verification as BLOCKED there and points at this job as the reproducible path.
+      - name: Assemble debug APK (resource linking, manifest merge, dexing)
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug --stacktrace --no-daemon 2>&1 | tee assemble-debug.log
+
+      - name: Annotate AAPT2 and manifest errors
+        if: failure()
+        run: |
+          set -eu
+          if [ ! -f assemble-debug.log ]; then
+            echo "::error title=assemble-debug.log missing::The assemble step produced no log."
+            exit 0
+          fi
+          grep -E '(ERROR:|error:|Execution failed for task)' assemble-debug.log | head -60 > assemble-errors.txt || true
+          if [ -s assemble-errors.txt ]; then
+            while IFS= read -r line; do
+              echo "::error title=assembleDebug::${line}"
+            done < assemble-errors.txt
+          else
+            echo "::error title=assembleDebug failed::No recognisable error line; see assemble-debug.log."
+          fi
+
+      - name: Upload debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+
       # Surface Kotlin compiler errors as annotations: the run log lives on an artifacts host that
       # is not always reachable from tooling, but annotations come back through the checks API, so a
       # failure stays diagnosable without downloading anything.

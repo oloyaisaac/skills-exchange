@@ -20,7 +20,13 @@ import {
   LEGACY_PLATFORM_FEE_MODEL,
   LEGACY_PLATFORM_FEE_POLICY_VERSION,
 } from "../lib/platformFee.js";
-import { computeQuote, PLATFORM_FEE_RATE, PLATFORM_FEE_BPS } from "../lib/pricing.js";
+import {
+  computeQuote,
+  PLATFORM_FEE_RATE,
+  PLATFORM_FEE_BPS,
+  DEFAULT_FEE_POLICY,
+  decideFeeStamp,
+} from "../lib/pricing.js";
 import { validateFeeLedger } from "../lib/feeLedger.js";
 import { calculateWorkerDeductedQuote } from "../lib/workerDeductedQuote.js";
 import { platformFeeUgx } from "../lib/commission.js";
@@ -98,6 +104,10 @@ test("every live money path charges the same fee for the same labour", () => {
       // ledger now refuses, which is the defect the field exists for.
       platformFeePolicyVersion: LEGACY_PLATFORM_FEE_POLICY_VERSION,
       platformFeeModel: LEGACY_PLATFORM_FEE_MODEL,
+      // GAP-004: a real entry always names its authoriser too.
+      authorisedBy: "resident_1",
+      authorisationBasis: "RESIDENT_RELEASE",
+      authorisationReason: "",
     });
     assert.equal(check.ok, true, `feeLedger rejects the shared fee at ${labor}: ${check.message}`);
   }
@@ -113,8 +123,147 @@ test("feeLedger still rejects a fee that is not the shared one", () => {
     grandTotalUgx: 400_100,
     workerPayoutUgx: 400_000,
     platformFeePolicyVersion: LEGACY_PLATFORM_FEE_POLICY_VERSION,
+    authorisedBy: "resident_1",
+    authorisationBasis: "RESIDENT_RELEASE",
+    authorisationReason: "",
     platformFeeModel: LEGACY_PLATFORM_FEE_MODEL,
   });
   assert.equal(wrong.ok, false);
   assert.match(wrong.message, /not the quoted 10%/);
+});
+
+// ==================== GAP-026: the policy stamp on a new job ====================
+// `computeStampedQuote` has existed since REM-099 and no production code called it, so no job ever
+// carried a stamp. These cover the decision that gates writing one.
+
+test("a job priced at the legacy rate is stamped with the legacy policy", () => {
+  const labor = 100_000;
+  const fee = platformFeeFromBps(labor, LEGACY_PLATFORM_FEE_BPS);
+  const decision = decideFeeStamp({
+    laborTotal: labor,
+    materialsSubtotal: 0,
+    platformFee: fee,
+    grandTotal: labor + fee,
+    policy: DEFAULT_FEE_POLICY,
+    isDefaultPolicy: true,
+  });
+  assert.equal(decision.kind, "ALLOW");
+  assert.equal(decision.policyVersion, LEGACY_PLATFORM_FEE_POLICY_VERSION);
+  assert.equal(decision.platformFeeBps, LEGACY_PLATFORM_FEE_BPS);
+});
+
+test("THE ATTACK: a job cannot be stamped at a rate other than the fee it actually charges", () => {
+  // The obvious way to reduce a fee: leave the amount alone and label it 0 bps. If that were allowed,
+  // `quoteUnderStampedPolicy` would later recompute 0 and refuse the job -- so the platform would
+  // record no fee at all, which is worse than the fee being wrong.
+  const labor = 100_000;
+  const decision = decideFeeStamp({
+    laborTotal: labor,
+    materialsSubtotal: 0,
+    platformFee: platformFeeFromBps(labor, LEGACY_PLATFORM_FEE_BPS),
+    grandTotal: labor + platformFeeFromBps(labor, LEGACY_PLATFORM_FEE_BPS),
+    policy: { policyVersion: "free-market-v1", platformFeeBps: 0 },
+    isDefaultPolicy: true,
+  });
+  assert.equal(decision.kind, "REFUSE");
+  assert.equal(decision.reason, "FEE_MISMATCH");
+  // ...and the message names the claimed rate and the amount it would have charged, so an operator
+  // reading the log can see what was attempted without re-deriving it.
+  assert.match(decision.message, /0 bps/);
+  assert.match(decision.message, /10000 is stored/);
+});
+
+test("a stamp cannot be attached to figures that do not add up", () => {
+  // Stamping a job `validateStoredQuote` would refuse creates a job whose stamp points at a policy
+  // that does not describe it. Refusing here means the bad job is never written.
+  const decision = decideFeeStamp({
+    laborTotal: 100_000,
+    materialsSubtotal: 0,
+    platformFee: 1,          // not the fee this labour implies
+    grandTotal: 100_001,
+    policy: DEFAULT_FEE_POLICY,
+    isDefaultPolicy: true,
+  });
+  assert.equal(decision.kind, "REFUSE");
+  assert.equal(decision.reason, "FEE_MISMATCH");
+});
+
+test("an empty or missing policy version is refused", () => {
+  const labor = 100_000;
+  const fee = platformFeeFromBps(labor, LEGACY_PLATFORM_FEE_BPS);
+  for (const version of ["", "   ", undefined, null, 42]) {
+    const decision = decideFeeStamp({
+      laborTotal: labor, materialsSubtotal: 0, platformFee: fee, grandTotal: labor + fee,
+      policy: { policyVersion: version, platformFeeBps: LEGACY_PLATFORM_FEE_BPS },
+      isDefaultPolicy: true,
+    });
+    assert.equal(decision.kind, "REFUSE", `version=${String(version)} must refuse`);
+  }
+});
+
+test("an out-of-range basis-point rate is refused, never clamped", () => {
+  const labor = 100_000;
+  const fee = platformFeeFromBps(labor, LEGACY_PLATFORM_FEE_BPS);
+  for (const bps of [-1, 10_001, 1.5, "1000", null]) {
+    const decision = decideFeeStamp({
+      laborTotal: labor, materialsSubtotal: 0, platformFee: fee, grandTotal: labor + fee,
+      policy: { policyVersion: "p", platformFeeBps: bps },
+      isDefaultPolicy: true,
+    });
+    assert.equal(decision.kind, "REFUSE", `bps=${String(bps)} must refuse`);
+  }
+});
+
+test("a policy row that was never resolved is refused rather than trusted", () => {
+  // This module cannot read a stored schedule. A caller claiming "a policy just chose this rate"
+  // without resolving one is the exact shape a wiring bug would take, so it is refused.
+  const labor = 100_000;
+  const fee = platformFeeFromBps(labor, LEGACY_PLATFORM_FEE_BPS);
+  const decision = decideFeeStamp({
+    laborTotal: labor, materialsSubtotal: 0, platformFee: fee, grandTotal: labor + fee,
+    policy: DEFAULT_FEE_POLICY,
+    isDefaultPolicy: false,
+  });
+  assert.equal(decision.kind, "REFUSE");
+  assert.equal(decision.reason, "UNKNOWN_POLICY");
+});
+
+test("a SMALL job stamps cleanly at the true rate, even though its fee is ambiguous", () => {
+  // The first version of this decision derived the rate back out of the stored fee, and that is
+  // ambiguous under rounding: 10% of 50 UGX is 5, and so is every rate from 900 to 1099 bps. A scan
+  // for "the" rate returns 900 and picks it, then REFUSES a correct 1000-bps stamp -- so no small job
+  // could ever have been stamped, which is the opposite of the point.
+  //
+  // Applying the claimed rate forward is exact: 1000 bps of 50 is 5, so the stamp is accepted, and
+  // 900 bps of 50 is also 5, so that is accepted too -- correctly, because the amount charged is
+  // genuinely consistent with both. The record states which policy was applied; the amount is the
+  // same either way, so nothing is misrepresented.
+  const labor = 50;
+  const fee = platformFeeFromBps(labor, LEGACY_PLATFORM_FEE_BPS);
+  const decision = decideFeeStamp({
+    laborTotal: labor,
+    materialsSubtotal: 0,
+    platformFee: fee,
+    grandTotal: labor + fee,
+    policy: DEFAULT_FEE_POLICY,
+    isDefaultPolicy: true,
+  });
+  assert.equal(decision.kind, "ALLOW", "a small job must be stampable at its real rate");
+  assert.equal(decision.platformFeeBps, LEGACY_PLATFORM_FEE_BPS);
+});
+
+test("a rate that does not produce the stored amount is still refused", () => {
+  // The forward check is not toothless: 0 bps produces 0, and 0 is not what is stored.
+  const labor = 100_000;
+  const fee = platformFeeFromBps(labor, LEGACY_PLATFORM_FEE_BPS);
+  const decision = decideFeeStamp({
+    laborTotal: labor,
+    materialsSubtotal: 0,
+    platformFee: fee,
+    grandTotal: labor + fee,
+    policy: { policyVersion: "free-market-v1", platformFeeBps: 0 },
+    isDefaultPolicy: true,
+  });
+  assert.equal(decision.kind, "REFUSE");
+  assert.equal(decision.reason, "FEE_MISMATCH");
 });

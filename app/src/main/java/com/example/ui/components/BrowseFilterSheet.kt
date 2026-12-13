@@ -166,7 +166,7 @@ fun BrowseFilterSheet(
             }
 
             OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.filter_dismiss))
+                Text(stringResource(R.string.common_close))
             }
         }
     }

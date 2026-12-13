@@ -175,3 +175,37 @@ test("an unverified account is still refused (the gate is not weakened)", () => 
   assert.equal(destination.ok, false);
   assert.equal(destination.code, "unverified_destination");
 });
+
+// ------------------------------------------------------------------------------------------------
+// REM-111: the server must not be MORE permissive about money than the client is.
+// ------------------------------------------------------------------------------------------------
+
+test("REM-111: escrow cannot be released while the job is still IN_PROGRESS", () => {
+  // The JOB OWNER calls `releaseEscrowToWorker`. With "IN_PROGRESS" in RELEASABLE_STATUSES an owner
+  // could pay a worker while the work was still underway -- before any completion was claimed and
+  // without the worker asking. The client already refuses this: `isJobTransitionAuthorized` only allows
+  // PAYMENT_RELEASED from COMPLETED. The server was the weaker half, which is the wrong way round,
+  // because the client is the part an attacker controls.
+  const inProgress = job({ status: "IN_PROGRESS" });
+  const decision = decideEscrowRelease(inProgress, "worker_1", "+256700000001");
+
+  assert.equal(decision.kind, "REJECT", "escrow was released for work that is not finished");
+  assert.equal(decision.code, "failed-precondition");
+  assert.match(decision.message, /IN_PROGRESS/, "the refusal must name the status it refused");
+});
+
+test("REM-111: a finished job still releases, and the legacy spelling still releases", () => {
+  // The fix must not break the ordinary path, nor the older spelling of "the work is done".
+  for (const finished of ["COMPLETED", "WORK_COMPLETED"]) {
+    const decision = decideEscrowRelease(job({ status: finished }), "worker_1", "+256700000001");
+    assert.equal(decision.kind, "RELEASE", `${finished} could no longer release`);
+  }
+});
+
+test("REM-111: a job that has not started cannot release either", () => {
+  // The other half of the same guard: every pre-completion status is refused, not just IN_PROGRESS.
+  for (const early of ["REQUESTED", "QUOTED", "ACCEPTED_FUNDED", "POSTED", "QUOTING", "ACCEPTED", "ARRIVED"]) {
+    const decision = decideEscrowRelease(job({ status: early }), "worker_1", "+256700000001");
+    assert.equal(decision.kind, "REJECT", `escrow released for a ${early} job`);
+  }
+});

@@ -75,7 +75,20 @@ if (rules !== null) {
   }
 
   // The create rule must actually consult the guard; a helper nobody calls is dead code.
-  if (!/allow create: if isDocOwner\(userId\) && !createsPrivilegedUserFields\(\)/.test(rules)) {
+  // The guarantee, not the spelling: an `allow create` on users/{userId} must be owner-only AND consult
+  // the privileged-field guard, in whatever order the other conditions appear. The older pattern pinned
+  // `if isDocOwner(...) && !createsPrivilegedUserFields()` exactly, so adding a maintenance condition in
+  // front of it (item C) failed a check whose message said the guard had been REMOVED -- misleading in
+  // exactly the situation where the reader must not be misled.
+  const createRule = /allow create: if ([^;]+);/.exec(
+    rules.slice(rules.indexOf("match /users/{userId}"))
+  );
+  const consultsCreateGuard =
+    createRule !== null &&
+    createRule[1].includes("isDocOwner(userId)") &&
+    // Must be a NEGATION: `&& createsPrivilegedUserFields()` would invert the guard entirely.
+    /!createsPrivilegedUserFields\(\)/.test(createRule[1]);
+  if (!consultsCreateGuard) {
     errors.push(
       `${RULES}: users/{userId} allow-create no longer calls createsPrivilegedUserFields(). ` +
         `An owner-only create with no field restriction lets a new account be born with admin/KYC flags.`

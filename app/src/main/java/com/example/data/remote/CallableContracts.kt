@@ -113,6 +113,106 @@ object CallableContracts {
                 "evidenceRefs" to CallableValueType.LIST
             )
         ),
+        // Requirement 48: the appeal a frozen account can now make, and the decision on it.
+        //
+        // Both were unreachable before this: `enforcement.ts` modelled appeals from the start, and
+        // `reportIncident` writes `appealable: true`, but no screen and no callable ever opened a route. The
+        // statement is optional because a person may want to appeal the moment they are frozen; the
+        // rationale is required and long, because an outcome with no reason is not reviewable by the person
+        // it is about.
+        CallableContract(
+            name = "appealSafetyDecision",
+            required = mapOf(
+                "enforcementRef" to CallableValueType.STRING
+            ),
+            optional = mapOf(
+                "statement" to CallableValueType.STRING
+            )
+        ),
+        // The queue that makes `decideSafetyAppeal` reachable. Without it an operator needed an appeal
+        // reference from outside the system, so the decision function existed and nobody could find work
+        // for it. Takes no fields: the caller's capability decides what they see.
+        CallableContract(name = "getSafetyAppealQueue"),
+        // Requirement 50: the mirror image of the appeal queue, for the same reason. `decideDataAccessRequest`
+        // takes a requestId and nothing produced one, so a statutory thirty-day deadline was being met from
+        // memory. No fields: the operator's capability selects the rows, and each row is projected for them.
+        CallableContract(name = "getDataAccessQueue"),
+        // Requirement 49: announcements. The read takes no fields -- audience membership is resolved from the
+        // server's own records, because a phone that could say "I am a worker" could opt into notices that
+        // were not addressed to it.
+        CallableContract(name = "getAnnouncements"),
+        CallableContract(
+            name = "acknowledgeAnnouncement",
+            required = mapOf("announcementId" to CallableValueType.STRING)
+        ),
+        // The operator half. Publishing carries the whole draft so the server can validate it in one place;
+        // the client's checks are a courtesy, and the server's are the control.
+        CallableContract(
+            name = "publishAnnouncement",
+            required = mapOf(
+                "title" to CallableValueType.STRING,
+                "body" to CallableValueType.STRING,
+                "priority" to CallableValueType.STRING,
+                "audience" to CallableValueType.STRING,
+                "startsAt" to CallableValueType.NUMBER,
+                "endsAt" to CallableValueType.NUMBER
+            ),
+            optional = mapOf("district" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "withdrawAnnouncement",
+            required = mapOf(
+                "announcementId" to CallableValueType.STRING,
+                "reason" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(name = "listAnnouncementHistory"),
+        // Item C: the maintenance switch. `expectedEndAt` is an absolute instant, computed from the
+        // operator's "ends in N hours" at the moment of entering, so a long-open form cannot declare a
+        // window that is already over.
+        CallableContract(
+            name = "enterMaintenanceMode",
+            required = mapOf(
+                "capability" to CallableValueType.STRING,
+                "reason" to CallableValueType.STRING,
+                "expectedEndAt" to CallableValueType.NUMBER
+            )
+        ),
+        CallableContract(
+            name = "exitMaintenanceMode",
+            required = mapOf("windowId" to CallableValueType.STRING)
+        ),
+        CallableContract(name = "getMaintenanceStatus"),
+        // Requirement 39: completion evidence, recorded server-side. `storagePath` is the Storage OBJECT
+        // PATH, not a download URL -- the server binds the photo to its job and slot by prefix, which a URL
+        // cannot express.
+        CallableContract(
+            name = "fileCompletionEvidence",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "slot" to CallableValueType.STRING,
+                "storagePath" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            name = "getJobEvidence",
+            required = mapOf("jobId" to CallableValueType.STRING)
+        ),
+        // Requirement 40: the worker's record, including completions and attributed cancellations. The
+        // client used to read `worker_stats` directly, which holds a rating aggregate and nothing else.
+        CallableContract(
+            name = "getWorkerPerformance",
+            required = mapOf("workerUid" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "decideSafetyAppeal",
+            required = mapOf(
+                "appealRef" to CallableValueType.STRING,
+                "outcome" to CallableValueType.STRING,
+                "rationale" to CallableValueType.STRING
+            ),
+            optional = mapOf()
+        ),
         // AUDIT-A-SOS / REM-038: the two admin desk actions are SERVER decisions. They write the
         // append-only `admin_audit` line and the incident's lifecycle state, and the caller's admin
         // claim is checked there. The desk used to reach neither: it wrote its own Room row and told
@@ -140,7 +240,141 @@ object CallableContracts {
                 "jobId" to CallableValueType.STRING,
                 "workerId" to CallableValueType.STRING
             ),
-            optional = mapOf("provider" to CallableValueType.STRING)
+            optional = mapOf(
+                "provider" to CallableValueType.STRING,
+                // Requirement 39: why the resident is releasing without complete completion photos.
+                // Only sent when they choose to; the server records it on the job, so the exception is
+                // visible afterwards rather than silently permitted by a missing check.
+                "evidenceOverrideReason" to CallableValueType.STRING
+            )
+        ),
+        // T49: price revisions. A worker proposes, the RESIDENT decides -- the approval is what makes a
+        // change billable, so these are the two callables that move an invoice's total.
+        // T43: bug reporting. `submitBugReport` carries a diagnostics bag the SERVER filters against an
+        // allowlist, so the contract types it as an object rather than enumerating fields -- enumerating
+        // them here would imply the client decides what is collected, and it does not.
+        CallableContract(
+            name = "submitBugReport",
+            required = mapOf(
+                "category" to CallableValueType.STRING,
+                "title" to CallableValueType.STRING,
+                "description" to CallableValueType.STRING
+            ),
+            optional = mapOf("diagnostics" to CallableValueType.MAP)
+        ),
+        // T44: suggested improvements. A separate callable from `submitBugReport` because it is a separate
+        // collection with its own lifecycle -- a suggestion has no triage SLA and nothing was ever working,
+        // so filing it as a defect would make every idea look like a missed fix deadline.
+        CallableContract(
+            name = "submitSuggestion",
+            required = mapOf(
+                "title" to CallableValueType.STRING,
+                "description" to CallableValueType.STRING
+            ),
+            optional = mapOf(
+                "area" to CallableValueType.STRING,
+                "diagnostics" to CallableValueType.MAP
+            )
+        ),
+        // Scenario 3: worker incapacitation during a job.
+        //
+        // These are registered even though `getIncapacityReport` and `getIncapacityQueue` are read-only,
+        // because a contract is what stops a typo in a callable name becoming a silent no-op at runtime.
+        //
+        // THE CONTRACT IS DELIBERATELY NARROW -- `jobId` and `note`, nothing else. An earlier draft also
+        // declared `reporterRole` and `preset`. Both were WRONG in the specific way this file exists to
+        // prevent: the server DERIVES the reporter's role from the job document and never reads a field the
+        // client could set, because a client that names its own role is a client choosing its own authority.
+        // Declaring it here would have told every future reader that the client decides, and would have sent
+        // a field the server silently discards. `preset` was a vocabulary I invented; the server has none.
+        //
+        // The note is REQUIRED by the server (at least five characters, and it says so in the refusal), so it
+        // is required here too. A contract that permitted an empty note would pass validation on the client
+        // and fail at the server, which is a worse experience than telling the person up front.
+        CallableContract(
+            name = "reportWorkerIncapacity",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "note" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            name = "withdrawIncapacityReport",
+            required = mapOf("reportId" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "getIncapacityReport",
+            required = mapOf("reportId" to CallableValueType.STRING)
+        ),
+        // `status` only. An earlier draft also declared `limit`; the callable reads `status` and coerces a
+        // page size itself, so a client-supplied `limit` would have been a field nothing honours -- the same
+        // defect as `preset` above, one line further down.
+        CallableContract(
+            name = "getIncapacityQueue",
+            optional = mapOf("status" to CallableValueType.STRING)
+        ),
+        // Scenario 8: impersonation. The contact read takes no arguments; the number check takes the number
+        // the user typed and NOTHING ELSE -- in particular not the configured number, so the client cannot
+        // "check" a number against a value it supplied itself.
+        CallableContract(name = "getSupportContact", required = emptyMap()),
+        CallableContract(
+            name = "checkSupportNumber",
+            required = mapOf("claimedNumber" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "reportSupportImpersonation",
+            optional = mapOf(
+                "lostMoney" to CallableValueType.BOOLEAN,
+                "sharedPin" to CallableValueType.BOOLEAN,
+                "sharedCode" to CallableValueType.BOOLEAN,
+                "attackerContact" to CallableValueType.STRING,
+                "note" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            name = "getImpersonationQueue",
+            optional = mapOf("status" to CallableValueType.STRING)
+        ),
+        // T7: account recovery. The only callable reachable while SIGNED OUT, because a locked-out person
+        // by definition cannot sign in.
+        CallableContract(
+            name = "requestAccountRecovery",
+            required = mapOf(
+                "kind" to CallableValueType.STRING,
+                "claimedNumber" to CallableValueType.STRING
+            ),
+            optional = mapOf("note" to CallableValueType.STRING)
+        ),
+        // T46/T47: flags and maintenance, for RENDERING only. Every write re-decides on the server, so a
+        // client that ignored this response and called the write directly would still be refused.
+        CallableContract(
+            name = "getOperationalStatus",
+        ),
+        CallableContract(
+            name = "proposeRevision",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "reason" to CallableValueType.STRING,
+                "amountDelta" to CallableValueType.NUMBER
+            )
+        ),
+        CallableContract(
+            name = "decideRevision",
+            required = mapOf(
+                "jobId" to CallableValueType.STRING,
+                "revisionId" to CallableValueType.STRING,
+                "decision" to CallableValueType.STRING
+            )
+        ),
+        // T49: the invoice is a VIEW, never a file. `issueInvoice` is deliberately absent: issuing is a
+        // server-side state change reached through the job screen, and there is no download to offer.
+        CallableContract(
+            name = "getJobInvoiceView",
+            required = mapOf("jobId" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "getMonthlyEarningsStatement",
+            optional = mapOf("period" to CallableValueType.STRING)
         ),
         CallableContract(
             name = "revokeMyTokens",
@@ -233,7 +467,63 @@ object CallableContracts {
             ),
             optional = mapOf(
                 "subjectName" to CallableValueType.STRING,
-                "jobId" to CallableValueType.STRING
+                "jobId" to CallableValueType.STRING,
+                // REM-128: a report may be ABOUT A MESSAGE. Without this the contract's payload()
+                // throws on the field and no screen could ever send it -- the server would accept a
+                // report about a message that the client had no declared way to file.
+                "message" to CallableValueType.MAP
+            )
+        ),
+        // GAP-007: blocking a person, and undoing it. Both are callables because a client that could
+        // write `blocked_users` directly could also delete its own record -- and a block the blocked
+        // party can clear is not a block. Recorded here so `payload()` stops a malformed call before
+        // the round trip; until now neither name appeared in this file, so no screen could call one.
+        CallableContract(
+            name = "blockUser",
+            required = mapOf(
+                "blockedUid" to CallableValueType.STRING,
+                "reason" to CallableValueType.STRING
+            ),
+            optional = mapOf("note" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "unblockUser",
+            required = mapOf("blockedUid" to CallableValueType.STRING)
+        ),
+        // GAP-010. The worker submits a reference; `trade` decides which licence it becomes, and the
+        // server refuses a trade that is not regulated rather than storing a review nobody will do.
+        CallableContract(
+            name = "submitTradeLicence",
+            required = mapOf(
+                "trade" to CallableValueType.STRING,
+                "reference" to CallableValueType.STRING
+            )
+        ),
+        // GAP-008 AC2. The affirmation is an explicit boolean; the server refuses anything else rather
+        // than coercing it, because this is the record that says the person was asked and answered.
+        CallableContract(
+            name = "confirmAgeEligibility",
+            required = mapOf("adultConfirmed" to CallableValueType.BOOLEAN)
+        ),
+        // GAP-010. The reviewer's worklist. `limit` is optional and the server clamps it, so a
+        // caller cannot ask for the whole collection by passing a huge number.
+        CallableContract(
+            name = "getTradeLicenceQueue",
+            optional = mapOf("limit" to CallableValueType.NUMBER)
+        ),
+        // GAP-010. `expiresAt` is the authority's expiry in epoch millis, 0 meaning "does not
+        // expire". It is a NUMBER rather than a string because the quote rule compares it against
+        // `request.time.toMillis()`, and a string would fail that comparison silently.
+        CallableContract(
+            name = "reviewTradeLicence",
+            required = mapOf(
+                "workerUid" to CallableValueType.STRING,
+                "trade" to CallableValueType.STRING,
+                "status" to CallableValueType.STRING
+            ),
+            optional = mapOf(
+                "note" to CallableValueType.STRING,
+                "expiresAt" to CallableValueType.NUMBER
             )
         ),
         // R10-P2-06: one rating per job per direction, decided server-side.
@@ -251,7 +541,48 @@ object CallableContracts {
             name = "getSosDispatchStatus",
             required = mapOf("incidentId" to CallableValueType.STRING)
         ),
-        CallableContract(name = "exportMyData"),
+        // Requirement 50: the export answers a VERIFIED access request, so the request id is required.
+        // Before this it took no argument at all, which is the shape of a button rather than a control.
+        CallableContract(
+            name = "exportMyData",
+            required = mapOf("requestId" to CallableValueType.STRING)
+        ),
+        // Requirement 38: referral foundation. No reward amounts are configured, and nothing here pays.
+        CallableContract(name = "getMyReferralCode"),
+        CallableContract(
+            name = "acceptReferral",
+            required = mapOf("code" to CallableValueType.STRING)
+        ),
+        CallableContract(name = "getMyReferrals"),
+        // Requirement 37: saved workers. The worker is never told, so there is no counterpart callable.
+        CallableContract(
+            name = "toggleSavedWorker",
+            required = mapOf("providerId" to CallableValueType.STRING),
+            optional = mapOf("save" to CallableValueType.BOOLEAN)
+        ),
+        CallableContract(name = "getSavedWorkers"),
+        // Requirement 50: ask for a copy, then read or cancel your own request.
+        CallableContract(
+            name = "requestDataAccess",
+            required = mapOf("reason" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "getMyDataAccessRequest",
+            required = mapOf("requestId" to CallableValueType.STRING),
+            optional = mapOf("action" to CallableValueType.STRING)
+        ),
+        // Operator side. `privacy.request.read` finally gates a callable.
+        CallableContract(
+            name = "decideDataAccessRequest",
+            required = mapOf(
+                "requestId" to CallableValueType.STRING,
+                "action" to CallableValueType.STRING
+            ),
+            optional = mapOf(
+                "method" to CallableValueType.STRING,
+                "reason" to CallableValueType.STRING
+            )
+        ),
         // R09-P2-02: the third-party guarantor grant. `confirmed` must be true — the server refuses
         // anything else — and the count is validated against the policy maximum server-side.
         CallableContract(
@@ -267,6 +598,16 @@ object CallableContracts {
             name = "withdrawConsent",
             required = mapOf("version" to CallableValueType.STRING),
             optional = mapOf("reason" to CallableValueType.STRING)
+        ),
+        // REM-098: stopping ONE optional purpose without revoking the whole consent. Separate from
+        // `withdrawConsent` because that one ends the lawful basis for the service, and a person who
+        // wants no marketing must not have to give up their access to get it.
+        CallableContract(
+            name = "withdrawOptionalConsent",
+            required = mapOf(
+                "version" to CallableValueType.STRING,
+                "purpose" to CallableValueType.STRING
+            )
         ),
         CallableContract(name = "getAdminAccess"),
         // R10: operator surfaces for reports and the trust & safety numbers.
@@ -296,15 +637,33 @@ object CallableContracts {
             ),
             optional = mapOf("feedback" to CallableValueType.STRING)
         ),
+        // `reason` is REQUIRED. This callable is the gate on a worker's job alerts -- their income --
+        // and the audit row it writes is meant to answer why. It read `data?.reason` while this contract
+        // declared no such field, so `payload()` dropped the operator's explanation and every
+        // WORKER_ACTIVATE / WORKER_SUSPEND row was recorded with no reason at all. Declaring it here and
+        // requiring it on the server is what closes that: the server refuses (invalid-argument) rather
+        // than recording a decision whose justification is a hole. The minimum length is also enforced
+        // on both sides, so "x" is refused before it leaves the device.
         CallableContract(
             name = "setWorkerActivationStatus",
             required = mapOf(
                 "userId" to CallableValueType.STRING,
-                "activate" to CallableValueType.BOOLEAN
+                "activate" to CallableValueType.BOOLEAN,
+                "reason" to CallableValueType.STRING
             )
         ),
+        // `purposeRef` is REQUIRED by the server: it refuses with `NO_PURPOSE` and writes a DENIED line
+        // to the sensitive-read ledger when none is supplied. That gate exists because this callable
+        // returns both parties' statements and evidence references, and "just browsing" must leave a mark.
+        //
+        // It was declared `optional = { status }` and nothing else, so `payload()` threw away the purpose
+        // and the server refused EVERY call. The admin dispute screen was unreachable in the shipped app:
+        // `loadDisputesQueue` failed, `adminDisputeQueue` stayed empty, and the failure looked like an
+        // empty queue rather than a client that could not satisfy the contract. Declaring the field is the
+        // whole fix -- the server already enforces it; the client simply has to be able to send it.
         CallableContract(
             name = "getDisputesQueue",
+            required = mapOf("purposeRef" to CallableValueType.STRING),
             optional = mapOf("status" to CallableValueType.STRING)
         ),
         // PAY-004: the 50% parts advance is a REAL payout (`createMoMoMaterialAdvance` issues it
@@ -362,6 +721,21 @@ object CallableContracts {
             )
         ),
         CallableContract(
+            // REM-121: the appeal half of the dispute lifecycle. `action` selects "raise" (a party action,
+            // ungated) or "decide" (an administrator, gated on dispute.decide). Declared here so a payload
+            // the server would reject cannot be sent: before this contract existed the shape was unstated
+            // and nothing on the client could tell whether a call was even well formed.
+            name = "appealDispute",
+            required = mapOf(
+                "disputeId" to CallableValueType.STRING
+            ),
+            optional = mapOf(
+                "action" to CallableValueType.STRING,
+                "grounds" to CallableValueType.STRING,
+                "outcome" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
             name = "resolveDispute",
             required = mapOf(
                 "disputeId" to CallableValueType.STRING,
@@ -413,6 +787,13 @@ object CallableContracts {
         CallableContract(
             name = "readRefundStatus",
             required = mapOf("refundRef" to CallableValueType.STRING)
+        ),
+        // REM-027: a job can now hold more than one refund (a partial, then the rest), so its claim
+        // id is no longer `REFUND-<jobId>` and cannot be derived on the client. The resident knows
+        // the job, so the lookup takes the job and the server picks the latest refund.
+        CallableContract(
+            name = "readJobRefundStatus",
+            required = mapOf("jobId" to CallableValueType.STRING)
         )
     )
 
