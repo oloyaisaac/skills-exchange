@@ -8289,10 +8289,10 @@
       "phase": "23",
       "title": "Every money-moving admin callable writes an audit record",
       "priority": "P0",
-      "status": "NOT_STARTED",
-      "verification_note": "Re-verified 2026-11-24: count is SEVEN, not five. Admin-only mutating callables with no audit keyword: refundEscrow, openReconciliationCase, recordReconciliationEvidenceFingerprint, reviewGuarantorSubmission, resolveReport, acknowledgeSos, resolveSosIncident. getRefundStatus was a false positive (user callable). Evidence: docs/TOP_10_GAPS_IMPLEMENTATION_STATUS.md GAP 4.",
-      "completed_at": null,
-      "verified_by": null,
+      "status": "VERIFICATION_PENDING",
+      "verification_note": "Source-verified 2026-11-24 against all four acceptance criteria; closes the stale NOT_STARTED (docs/SKILLS_EXCHANGE_REMAINING_WORK.md row GAP-004 records CLOSED via REM-077/078/079/080). AC1 every mutating admin callable audits: scripts/check_admin_audit_written.mjs reports 15 mutating admin callables that write an audit record, 13 disclosing callables that record their reads, 9 read-only classified, 42 admin-gated total; KNOWN_UNAUDITED is empty. AC2 record identifies administrator/action/target/time/outcome: all 25 recordAdminDecision call sites pass actor, reason, before and after (verified by brace-balanced extraction over index.ts; the 2 that looked reason-less use property shorthand). AC3 actor is server-derived: buildAdminAuditRecord throws when actor < 3 chars, so a mis-wired call cannot write 'admin' as the actor; the guard requires authorizeAdmin(context)-derived actors for SELF_ATTRIBUTED callables and `after`/`before` capture the outcome. AC4 retrievable by an admin afterwards: firestore.rules admin_audit is `allow read: if canReadAudit()` / `allow write: if false` (append-only, admin-readable, client-unwritable). AC5 refundEscrow included: it audits via recordAdminDecision and on failure writes an admin_audit_reconciliation marker then throws (fail-loud), with resolveSosIncident via writeSosAudit. NON-VACUITY PROVEN by mutation: renaming refundEscrow's recordAdminDecision call -> guard FAILS (1 problem, names the callable); injecting a new unclassified admin-gated mutating callable -> guard FAILS twice (unclassified + pinned 42->43). Guard wired into CI at .github/workflows/ci.yml:735. Backend 2261/2261, 142 guards green. NOT claimed: emulator verification. The Firestore emulator could not run here (firebase-tools 15.39.0 installs but the emulator JAR host storage.googleapis.com is unreachable from this sandbox and no JAR is cached), so the admin-readable path is verified from the rules source, not by an executed rules test. The concurrency/attribution emulator suite functions/test/handlers.emulator.mjs exists and is unrun. SCOPE NOTE: releaseEscrowToWorker/createMoMoPayout are NOT admin callables (the resident releases their own escrow; requireOperationalCapability is a flag/outage gate that no-ops when uid is undefined), so they are correctly outside this story; their audit work landed in the platform-fee ledger (authorisedBy/basis/reason).",
+      "completed_at": "2026-11-24",
+      "verified_by": "source audit + guard mutation proof 2026-11-24 (Arena agent)",
       "depends_on": "[\"GAP-005\"]",
       "description": "Every money-moving admin callable writes an audit record",
       "problem": "Five gated callables mutate without an audit record, including refundEscrow, which moves money. recordAdminDecision swallows its errors.",
@@ -8303,7 +8303,7 @@
       "verification": "[\"see docs/SKILLS_EXCHANGE_REMAINING_WORK.md phase for the test\"]",
       "risks": "[\"A gap story marked done without a real end-to-end run would be the exact overclaim this audit exists to prevent\"]",
       "rollback": "Revert the story's change.",
-      "notes": "Added by the implementation-status audit (docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md). NOT_STARTED by design."
+      "notes": "Added by the implementation-status audit (docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md). NOT_STARTED by design. 2026-11-24: status corrected NOT_STARTED -> VERIFICATION_PENDING. The original gap (five unaudited mutating callables + recordAdminDecision swallowing errors) was closed by REM-077..080 and GAP-005: recordAdminDecision now throws adminAuditUnavailable instead of swallowing, and the five named callables each audit. Remaining work is emulator execution of the attribution/rules path, which cannot run in this sandbox."
     },
     {
       "id": "GAP-005",

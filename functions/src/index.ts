@@ -2193,7 +2193,16 @@ async function creditPayoutEarning(payout: PayoutRecord): Promise<void> {
  * duplicate documents, but neither the provider operation nor this write is atomic or proof of
  * settlement; absent or incomplete quotes are skipped rather than fabricated.
  */
-async function recordPlatformFee(jobId: string, jobData: Record<string, unknown>, payoutId: string): Promise<void> {
+async function recordPlatformFee(
+  jobId: string,
+  jobData: Record<string, unknown>,
+  payoutId: string,
+  authorisation: {
+    authorisedBy: string;
+    basis: "RESIDENT_RELEASE" | "EVIDENCE_OVERRIDE";
+    reason: string;
+  }
+): Promise<void> {
   const quote = validateStoredQuote(jobData as { laborTotal?: unknown });
   if (!quote.ok) {
     console.warn(`platform fee not recorded for ${jobId}: ${quote.message}`);
@@ -2216,6 +2225,11 @@ async function recordPlatformFee(jobId: string, jobData: Record<string, unknown>
     quote: quote.quote,
     collectionTransactionId,
     payoutId,
+    // GAP-004: the financial record names WHO authorised the movement and on what basis. Taken from
+    // the authenticated context by the caller, never from a client field.
+    authorisedBy: authorisation.authorisedBy,
+    authorisationBasis: authorisation.basis,
+    authorisationReason: authorisation.reason,
     now: Date.now(),
   });
   const check = validateFeeLedger(entry);
@@ -2230,8 +2244,40 @@ async function recordPlatformFee(jobId: string, jobData: Record<string, unknown>
     });
   } catch (error) {
     const code = (error as { code?: number | string }).code;
-    if (code !== 6 && code !== "already-exists") {
-      console.warn(`platform fee write failed for ${jobId}: ${scrubForLog((error as Error).message)}`);
+    // `already-exists` is the SUCCESS case for a retried release: the entry was written by the first
+    // attempt and the id is deterministic, so the ledger holds exactly one record per job.
+    if (code === 6 || code === "already-exists") return;
+
+    // GAP-004: money has ALREADY moved by the time this runs -- the provider accepted the payout
+    // before the job was marked released. A warning in the log is not a record: the payout exists,
+    // the job says released, and the financial ledger has no entry, so a reconciliation pass would
+    // find an unexplained gap and a dispute would have nothing to read.
+    //
+    // So the failure leaves a DURABLE marker, following the pattern `recordCapabilityRefusal` already
+    // uses: `admin_audit_reconciliation` is `write: false` to clients, already exists for "the record
+    // could not be written", and has an operator workflow to close it out. The marker carries the
+    // whole entry, so the ledger row can be reconstructed by hand rather than recomputed from
+    // possibly-changed job state.
+    console.error(`platform fee write failed for ${jobId}: ${scrubForLog((error as Error).message)}`);
+    try {
+      await db.collection("admin_audit_reconciliation").add({
+        kind: "PLATFORM_FEE_NOT_RECORDED",
+        jobId,
+        payoutId,
+        // The full intended entry, so the missing row is recoverable rather than inferred.
+        intendedEntry: entry,
+        failure: scrubForLog((error as Error).message),
+        recordedAt: admin.firestore.FieldValue.serverTimestamp(),
+        status: "PENDING",
+      });
+    } catch (markerError) {
+      // The marker itself cannot be written. Nothing further can be done from here without risking a
+      // retry storm, so say so at ERROR with the payout id -- the one identifier an operator can
+      // reconcile against a provider statement.
+      console.error(
+        `platform fee write failed AND the reconciliation marker failed for ${jobId} ` +
+          `(payout ${payoutId}): ${scrubForLog((markerError as Error).message)}`
+      );
     }
   }
 }
@@ -2553,7 +2599,11 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
   });
 
   // R08-P2-05: the fee split is booked as its own immutable record.
-  await recordPlatformFee(jobId, jobData as Record<string, unknown>, payoutResult.payoutId);
+  await recordPlatformFee(jobId, jobData as Record<string, unknown>, payoutResult.payoutId, {
+    authorisedBy: callerUid,
+    basis: evidenceOverrideUsed ? "EVIDENCE_OVERRIDE" : "RESIDENT_RELEASE",
+    reason: evidenceOverrideUsed,
+  });
 
   // Legacy mirror kept for the existing dashboards; it now carries the real provider state.
   await db.collection("momo_payouts").doc(payoutRef).set({
