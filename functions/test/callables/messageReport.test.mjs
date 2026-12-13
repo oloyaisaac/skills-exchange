@@ -267,3 +267,37 @@ test("REM-128: a message reference needs BOTH the job and the message id", async
     }
   );
 });
+
+test("REM-128: a stranger cannot use fileReport to probe whether a private message exists", async () => {
+  // The ORDER of the refusals is the control, not just their existence. If the message were looked up
+  // before the participant gate, a stranger could tell "that message exists" from "that message does
+  // not" by which refusal comes back, and fileReport would become an oracle for reading a
+  // conversation they are not in. Both calls must therefore be refused identically.
+  const refusals = [];
+  for (const messageId of ["msg_1", "no_such_message"]) {
+    const { fileReport } = await withBackend(seededMessageJob());
+    await assert.rejects(
+      fileReport(
+        {
+          subjectUid: "worker_1",
+          category: "HARASSMENT",
+          details: "",
+          jobId: "job_msg",
+          message: { jobId: "job_msg", messageId },
+        },
+        STRANGER
+      ),
+      (error) => {
+        const { code, details } = errorCodeAndDetails(error);
+        assert.equal(code, "permission-denied");
+        refusals.push(`${code}:${details}`);
+        return true;
+      }
+    );
+  }
+  assert.equal(refusals[0], refusals[1], "an existing and a missing message are refused identically");
+  assert.ok(
+    !/no longer exists/i.test(refusals[0]),
+    "the refusal does not reveal whether the message exists"
+  );
+});

@@ -1890,17 +1890,49 @@ test("REM-128: a non-participant cannot copy a stranger's message into a report"
   // `jobs/{jobId}/messages` is participant-scoped in firestore.rules, but the Admin SDK bypasses
   // rules -- so this check exists ONLY in the callable. Without it, any signed-in account could name
   // a stranger's job and message id and have the server copy that message into a report it can read.
+  // STRANGER is in no part of this job. WORKER is the assigned provider AND the message's author, so
+  // WORKER is refused by the self-report rule further down -- an earlier draft of this test used
+  // WORKER and passed only because it asserted the code without asserting WHY, and that is how CI
+  // caught it: the participant gate it means to test never ran.
   await assert.rejects(
     callable.fileReport(
       { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
         message: { jobId: "job_msg", messageId } },
-      WORKER
+      STRANGER
     ),
     (error) => {
       assert.equal(error.code, "permission-denied");
       return true;
     }
   );
+  assert.equal((await db.collection("reports").get()).size, 0, "nothing is written for a refused report");
+});
+
+test("REM-128: a stranger learns nothing about whether a message exists", async () => {
+  await reset();
+  await seedMessageJob();
+
+  // The order of the refusals is itself the control. If the message were read before the participant
+  // check, a stranger could distinguish "that message exists" (a later, different refusal) from "that
+  // message does not" (not-found) and use fileReport as an oracle for reading a private conversation.
+  // Both calls below must be refused identically -- same code, same message -- whatever the truth is.
+  const refusals = [];
+  for (const messageId of ["msg_1", "no_such_message"]) {
+    await assert.rejects(
+      callable.fileReport(
+        { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+          message: { jobId: "job_msg", messageId } },
+        STRANGER
+      ),
+      (error) => {
+        assert.equal(error.code, "permission-denied");
+        refusals.push(error.message);
+        return true;
+      }
+    );
+  }
+  assert.equal(refusals[0], refusals[1], "an existing and a missing message are refused identically");
+  assert.ok(!/no longer exists/i.test(refusals[0]), "the refusal does not reveal whether the message exists");
   assert.equal((await db.collection("reports").get()).size, 0, "nothing is written for a refused report");
 });
 
