@@ -4,6 +4,7 @@ import com.example.util.ActivationReasonLogic as A2
 import com.example.data.remote.ReportHistoryPresentation as RH
 import com.example.data.remote.ReportCategories as RC
 import com.example.data.remote.ReportHistoryItem
+import com.example.data.remote.TradeLicensing as TL
 
 var pass = 0; var fail = 0
 fun check(name: String, condition: Boolean) {
@@ -90,6 +91,26 @@ fun main() {
     check("a named account uses the name", RH.subjectLine(row(RC.OPEN, name = "A Person")) == "A Person")
     check("an unnamed account falls back to its id", RH.subjectLine(row(RC.OPEN, name = "")).contains("uid_1"))
     check("no fallback renders literal null", !RH.subjectLine(row(RC.OPEN, name = "")).contains("null"))
+
+    println("TradeLicensing (GAP-010)")
+    // The client copy must agree with the server and the rules -- check_licensing_policy pins that.
+    // What is asserted here is the BEHAVIOUR the worker sees, which no other check can reach.
+    check("a regulated trade blocks an unlicensed quote", TL.quoteBlockedReason("Electrical", false) != null)
+    check("a licensed worker is not blocked", TL.quoteBlockedReason("Electrical", true) == null)
+    check("an unregulated trade never blocks", TL.quoteBlockedReason("Carpentry", false) == null)
+    check("a null trade never blocks", TL.quoteBlockedReason(null, false) == null && TL.quoteBlockedReason(null, true) == null)
+    check("the block names the trade", TL.quoteBlockedReason("Electrical", false)!!.contains("Electrical"))
+    check("the block says how to fix it", TL.quoteBlockedReason("Electrical", false)!!.lowercase().contains("licence"))
+    check("whitespace around a trade is tolerated", TL.requiresLicence(" Electrical ") && TL.quoteBlockedReason(" Plumbing ", false) != null)
+    check("unknown trades are not regulated by accident", !TL.requiresLicence("Underwater Basketweaving") && !TL.requiresLicence(""))
+    check("all five trades are regulated", TL.REGULATED_TRADES.size == 5)
+    check("regulated set is exactly the rules' set", TL.REGULATED_TRADES == setOf("Electrical", "Plumbing", "Fumigation", "AutoElectrical", "Fitness"))
+    check("every status has a human label", listOf("APPROVED", "PENDING", "REJECTED", "EXPIRED", null, "", "weird").all { TL.statusLabel(it).isNotBlank() })
+    check("an unknown status does not read as approved", TL.statusLabel("weird") != "Approved" && TL.statusLabel(null) != "Approved")
+    check("low-case approved is approved", TL.statusLabel(" approved ") == "Approved")
+    check("a resident is told a trade is regulated", TL.postingNotice("Electrical") != null)
+    check("...and not told about an unregulated one", TL.postingNotice("Carpentry") == null && TL.postingNotice(null) == null)
+    check("the resident notice promises a licence check, not a guarantee", TL.postingNotice("Electrical")!!.lowercase().contains("licence"))
 
     println("\n$pass passed, $fail failed")
     if (fail > 0) throw System.exit(1) as Nothing

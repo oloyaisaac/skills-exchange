@@ -52,6 +52,17 @@ const APP_SRC = "app/src/main/java";
  */
 const ALLOWED_UNCALLED = new Map([
   [
+    "reviewTradeLicence",
+    "GAP-010: the administration side of licensing. `submitTradeLicence` IS called (the worker's " +
+      "form is in IdentityVerificationSheet), and the QUOTE GATE that consumes the result is in " +
+      "firestore.rules and is emulator-tested. What is missing is a reviewer SCREEN: there is no " +
+      "admin queue listing pending licence submissions, so nothing in the app calls the decide " +
+      "callable. The callable itself is done and capability-gated on verification.licence. Listed " +
+      "here rather than deleted because deleting it would leave the quote gate with no way to ever " +
+      "approve a licence -- every regulated trade would become unquotable forever. Remove this " +
+      "entry when the admin queue lands."
+  ],
+  [
     "createMoMoCollection",
     "FirebaseService.initiateMoMoCollection() is a stub returning FAILED_PRECONDITION 'Collections are unavailable pending payment safety review.' -- it never calls the server. Switch the stub back to the callable to re-enable."
   ],

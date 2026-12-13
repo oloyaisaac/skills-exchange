@@ -483,6 +483,26 @@ service cloud.firestore {
          get(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)).data.get('kycStatus', '') == 'APPROVED');
     }
 
+    // GAP-010: the trades that need a licence are duplicated ON PURPOSE in three places -- this list,
+    // `functions/src/tradeLicensing.ts` (the reasoning and the tests) and the client's
+    // `TradeLicensing` -- because a rule cannot import TypeScript and a callable cannot read rules.
+    // `scripts/check_licensing_policy.mjs` fails if the three disagree, which is what makes the
+    // duplication safe rather than a guess. Keep the key as the trade name `job.category` carries.
+    function hasLicenceForTrade(trade) {
+      return exists(/databases/$(database)/documents/trade_licences/$(request.auth.uid + '_' + trade)) &&
+        get(/databases/$(database)/documents/trade_licences/$(request.auth.uid + '_' + trade))
+          .data.get('status', '') == 'APPROVED' &&
+        // No recorded expiry means the authority issued a permanent licence, which is not "expired".
+        (get(/databases/$(database)/documents/trade_licences/$(request.auth.uid + '_' + trade))
+           .data.get('expiresAt', 0) == 0 ||
+         get(/databases/$(database)/documents/trade_licences/$(request.auth.uid + '_' + trade))
+           .data.get('expiresAt', 0) > request.time.toMillis());
+    }
+
+    function requiresLicence(trade) {
+      return trade in ['Electrical', 'Plumbing', 'Fumigation', 'AutoElectrical', 'Fitness'];
+    }
+
     // REG-002: the "verification photographs must live under the submitting worker's own private prefix"
     // check used to live here as `isPrivatePhotoPath(path, uid)`, and it was DEAD -- no rule called it, and
     // none could. `/guarantors` and `/guarantor_submissions` are `allow write: if false`; both are written
@@ -726,6 +746,13 @@ service cloud.firestore {
         // predates moderation has neither field and must keep working.
         && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.get('moderationStatus', '') != 'REFUSED'
         && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.get('isVisible', true) == true
+        // GAP-010: A REGULATED TRADE NEEDS A LICENCE. The taxonomy has carried `qualExpected` since
+        // SKILL-001 and nothing has ever read it, so this gate did not exist. Read from the JOB, not
+        // from the quote: the trade is a property of the work, and a caller that supplied it on the
+        // quote could name any trade it liked.
+        &&
+        (!requiresLicence(get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.get('category', ''))
+          || hasLicenceForTrade(get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.get('category', '')))
         && request.resource.data.proposedRate is number
         && request.resource.data.proposedRate > 0
         && request.resource.data.proposedHours is number
@@ -839,6 +866,29 @@ service cloud.firestore {
     match /review_reports/{reportId} {
       allow read: if isAuthenticated() && (
         isAdmin() || resource.data.reportedBy == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // GAP-010: professional licences for regulated trades.
+    //
+    // A licence record is keyed `<uid>_<trade>` so the quote rule above can answer "does this worker
+    // hold an APPROVED licence for THIS trade" with one get() and no query -- a rule cannot query by
+    // field, and a derived key is the only shape that works.
+    //
+    // WRITE IS FALSE for every client, including the owner. The worker supplies the reference through
+    // the `submitTradeLicence` callable, which validates it; the REVIEWER's decision is written by the
+    // review callable with the Admin SDK. If the owner could write this document they would write
+    // `status: 'APPROVED'` and the gate would be decoration -- the same hole `worker_kyc` had before
+    // SEC-005.
+    //
+    // READ: the worker may read their own licence (they need to see the decision and the expiry), and
+    // admins may read all of them. No other worker may read somebody else's, because a licence
+    // reference is an identifying number issued by an authority.
+    match /trade_licences/{licenceId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        licenceId == request.auth.uid + '_' + resource.data.get('trade', '')
       );
       allow write: if false;
     }

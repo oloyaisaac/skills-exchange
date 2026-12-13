@@ -100,6 +100,10 @@ const PINNED_GATES = {
   setWorkerActivationStatus: ["user.suspend", "verification.review"],
   // REM-096: the verification, safety-desk, dispute and moderation surfaces.
   reviewWorkerApplication: ["verification.review"],
+  // GAP-010: the role matrix already had `verification.licence` before the feature that uses it
+  // existed. Deciding a licence is a verification decision, and someone who may triage bugs has no
+  // business making it.
+  reviewTradeLicence: ["verification.licence"],
   getPendingVerificationQueue: ["verification.review"],
   reviewGuarantorSubmission: ["verification.review"],
   getGuarantorSubmission: ["verification.review"],

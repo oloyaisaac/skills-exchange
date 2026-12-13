@@ -544,9 +544,12 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     // grant is committed before the audit is attempted, and the refusal itself is also ledgered. The
     // first version used `.catch(() => undefined)` -- a swallow -- and THIS test caught it. Now the
     // catch records the attempt via `recordAuditReconciliation` and throws `AUDIT_WRITE_FAILED` saying
+      // +1 for GAP-010: `reviewTradeLicence` writes TRADE_LICENCE_DECIDE. Re-verified that it
+      // PROPAGATES -- there is no try/catch around it, so a failed audit write fails the decision
+      // rather than approving a licence on the strength of an unrecorded act.
     // the grant stands. Walked with `enclosingTry`; the exemption is checked by compensation marker.
-    25,
-    `expected 25 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+      26,
+    `expected 26 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 

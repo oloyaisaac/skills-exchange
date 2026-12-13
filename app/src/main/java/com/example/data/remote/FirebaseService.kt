@@ -3623,6 +3623,36 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * GAP-010: submit a licence reference for a regulated trade.
+     *
+     * The client cannot write `trade_licences` -- the rules refuse every client write, because a
+     * worker who could write that document would write `status: "APPROVED"` and the quote gate would
+     * be decoration. So the reference goes through the callable, which validates it and stores it
+     * PENDING. Returns the server's own sentence on success, or a message to show on refusal.
+     */
+    suspend fun submitTradeLicence(trade: String, reference: String): String? {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        return try {
+            functions.getHttpsCallable("submitTradeLicence")
+                .call(
+                    CallableContracts.payload(
+                        "submitTradeLicence",
+                        "trade" to trade,
+                        "reference" to reference
+                    )
+                )
+                .await()
+            null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // The server's refusal is written for the person and names what to fix; a generic
+            // sentence would turn "that reference is too short" into "something went wrong".
+            (e as? FirebaseFunctionsException)?.message ?: CrashSafeReporting.message(e)
+        }
+    }
+
+    /**
      * GAP-007 AC4: the reports THIS user filed, read from the server.
      *
      * WHY THE SERVER AND NOT THE LOCAL TABLE. The app has a Room `reports` table and a

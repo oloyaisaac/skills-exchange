@@ -81,6 +81,11 @@ export type AdminAuditAction =
   // SAFETY-014: the final decision on an account recovery. Its own action rather than reusing
   // DATA_ACCESS, because a recovery changes who controls an account and the audit must name that act.
   | "RECOVERY_DECIDE"
+  // GAP-010: a decision on a professional licence. Its own value rather than reusing
+  // VERIFICATION_REVIEW, because this decides whether a person may EARN IN A TRADE -- which is a
+  // different act from approving a KYC document, and folding them would make "which licences were
+  // refused, and why" unanswerable.
+  | "TRADE_LICENCE_DECIDE"
   // Requirement 49: an announcement was published, or withdrawn.
   //
   // Separate values from every other operator action because an announcement is the only act on this

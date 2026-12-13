@@ -82,6 +82,12 @@
     <!-- GAP-008 AC5: the age policy. Swahili, same caveat as the rest of this block: DRAFT, not
          reviewed by a native speaker. The sentence that carries the legal shape ("the server checks
          the date against its own clock") must be read by a translator before release. -->
+    <string name="licence_section_title">Leseni ya kitaaluma</string>
+    <string name="licence_section_body">Kwa taaluma zinazodhibitiwa (%1$s). Mhakiki husoma namba ya leseni unayotoa. Inarekodiwa, haikaguliwi na mamlaka inayotoa leseni.</string>
+    <string name="licence_reference_label">Namba ya leseni ya %1$s</string>
+    <string name="licence_submit">Wasilisha kwa uhakiki</string>
+    <string name="licence_submitting">Inawasilisha&#8230;</string>
+    <string name="licence_dismiss">Ondoa</string>
     <string name="legal_title_age_policy">4. Umri wa Chini</string>
     <string name="legal_body_age_policy">Lazima uwe na umri wa miaka 18 au zaidi ili kutoa kazi, na ili kuthibitisha utambulisho wako kama mfanyakazi unatoa tarehe yako ya kuzaliwa na kusema kwamba una miaka 18 au zaidi. Seva hukagua tarehe hiyo kwa saa yake yenyewe wakati maombi ya mfanyakazi yanakubaliwa, kwa hiyo saa ya kifaa haiwezi kuhamisha kikomo. Hatukusanyi hati ya utambulisho kuthibitisha umri; Kitambulisho cha Taifa cha mfanyakazi hukusanywa kwa uthibitisho, na tarehe yake ya kuzaliwa ndiyo inayokaguliwa.</string>
     <string name="legal_title_your_rights">5. Haki Zako, Kuhamisha Data na Kufuta Akaunti</string>

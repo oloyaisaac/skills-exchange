@@ -233,6 +233,7 @@ import {
 } from "./compliance";
 import { moderationVerdict } from "./jobContentModeration";
 import { decideAgeEligibility } from "./ageEligibility";
+import { validateLicenceSubmission, requiresLicence } from "./tradeLicensing";
 import { quoteContactIsBlocked } from "./blockEnforcement";
 // MSG-029: `createSmsSender`/`loadSmsConfig` are no longer imported here. Both legs of
 // `sendSmsAlert` go through `messaging/legacyProvider.ts`, which owns that construction, so this module
@@ -9659,7 +9660,150 @@ export const reportReview = functions.runWith(callable()).https.onCall(async (da
   };
 });
 
-/** How long after publication a review may be reported. A business figure, stated once. */
+/**
+ * GAP-010: submit a licence reference for a regulated trade.
+ *
+ * The worker cannot write `trade_licences` -- the rules refuse every client write, which is the whole
+ * point: a worker who could write that document would write `status: "APPROVED"` and the quote gate
+ * would be decoration. So the reference arrives here, is validated, and is stored as PENDING with the
+ * server's own clock. A reviewer approves it through `reviewTradeLicence`.
+ *
+ * The reference is RECORDED, NOT VERIFIED. The platform has no connection to the issuing authority
+ * and cannot compare a number against anything. Saying so in the response is deliberate: a worker who
+ * believes the platform checked their certificate would have been told something false, and a
+ * reviewer who believes it was checked might not look.
+ */
+export const submitTradeLicence = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to submit a licence.");
+  }
+  const decision = validateLicenceSubmission({ trade: data?.trade, reference: data?.reference });
+  if (decision.kind === "REJECT") {
+    throw new functions.https.HttpsError("invalid-argument", decision.message);
+  }
+
+  // A worker must not be able to overwrite an APPROVED licence by submitting again -- that would let
+  // them replace a reviewed reference with anything and keep the approval attached to it.
+  const licenceId = `${context.auth.uid}_${decision.trade}`;
+  const existing = await db.collection("trade_licences").doc(licenceId).get();
+  if (existing.exists && String(existing.get("status") || "") === "APPROVED") {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Your licence for this trade is already approved. Contact support if it needs to change."
+    );
+  }
+
+  await db.collection("trade_licences").doc(licenceId).set({
+    uid: context.auth.uid,
+    trade: decision.trade,
+    reference: decision.reference,
+    status: "PENDING",
+    // The server's clock, not the device's: `expiresAt` is compared against this same clock when a
+    // quote is evaluated, and a worker who set `submittedAt` from a device could not gain anything,
+    // but a reviewer reading a timeline would.
+    submittedAt: Date.now(),
+    expiresAt: 0,
+    reviewedBy: "",
+    reviewedAt: 0,
+    reviewNote: "",
+  });
+
+  return {
+    success: true,
+    trade: decision.trade,
+    status: "PENDING",
+    message:
+      "Your licence reference is saved and will be reviewed. It is recorded, not checked against the " +
+      "issuing authority — a reviewer reads it and decides.",
+  };
+});
+
+/**
+ * GAP-010: a reviewer's decision on a licence. Admin-only.
+ *
+ * `expiresAt` is the authority's expiry, converted to epoch millis. 0 means the licence does not
+ * expire, which is NOT the same as expired -- the quote rule reads it that way and so does
+ * `decideLicensedQuote`, because treating 0 as expired would refuse every permanent licence.
+ *
+ * A rationale is required, as with every other moderation decision in this file: a refusal a worker
+ * cannot understand is a refusal they cannot correct.
+ */
+export const reviewTradeLicence = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to review a licence.");
+  }
+  // `verification.licence` already existed in the role matrix before this feature did. Using it
+  // rather than "any admin" is the whole point of having a matrix: deciding a licence is a
+  // verification decision, and someone who may triage bugs has no business making it.
+  await requireCapability(context, "verification.licence");
+  const workerUid = typeof data?.workerUid === "string" ? data.workerUid.trim() : "";
+  const trade = typeof data?.trade === "string" ? data.trade.trim() : "";
+  const status = typeof data?.status === "string" ? data.status.trim().toUpperCase() : "";
+  const note = typeof data?.note === "string" ? data.note.trim() : "";
+  if (!workerUid || !trade) {
+    throw new functions.https.HttpsError("invalid-argument", "A decision needs the worker and the trade.");
+  }
+  if (!requiresLicence(trade)) {
+    throw new functions.https.HttpsError("invalid-argument", `${trade} is not a regulated trade.`);
+  }
+  if (status !== "APPROVED" && status !== "REJECTED") {
+    throw new functions.https.HttpsError("invalid-argument", "A decision is APPROVED or REJECTED.");
+  }
+  // A refusal with no reason leaves the worker unable to fix it, which is the moderation rule this
+  // file already applies to reviews and reports.
+  if (status === "REJECTED" && note.length < 10) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "Give the reason for the refusal, so the worker can correct the reference."
+    );
+  }
+  const expiresAt = Number(data?.expiresAt || 0);
+  if (!Number.isFinite(expiresAt) || expiresAt < 0) {
+    throw new functions.https.HttpsError("invalid-argument", "expiresAt must be a timestamp or 0 for never.");
+  }
+
+  const licenceRef = db.collection("trade_licences").doc(`${workerUid}_${trade}`);
+  const licenceDoc = await licenceRef.get();
+  if (!licenceDoc.exists) {
+    throw new functions.https.HttpsError(
+      "not-found",
+      "No licence submission exists for that worker and trade."
+    );
+  }
+  const beforeStatus = String(licenceDoc.get("status") || "PENDING");
+  await licenceRef.update({
+    status,
+    expiresAt,
+    reviewedBy: context.auth.uid,
+    reviewedAt: Date.now(),
+    reviewNote: note,
+  });
+
+  // AFTER the mutation, deliberately, and through the shared helper: a licence decision decides
+  // whether a person may earn in their trade, so "who decided, and on what" has to be answerable in
+  // the one place an operator's actions are looked for. The reference is NOT copied into the audit
+  // row -- the row records the DECISION, and the reference is an identifying number that only needs
+  // to live in the licence document.
+  await recordAdminDecision({
+    action: "TRADE_LICENCE_DECIDE",
+    targetUid: workerUid,
+    actor: context.auth.uid,
+    reason: note || (status === "APPROVED" ? "licence verified against the submitted reference" : ""),
+    before: { trade, status: beforeStatus },
+    after: { trade, status, expiresAt },
+  });
+
+  return {
+    success: true,
+    status,
+    message:
+      status === "APPROVED"
+        ? "Licence approved. This worker can now quote for that trade."
+        : "Licence refused. The worker can see the reason and submit a corrected reference.",
+  };
+});
+
+/** How long after publication a review may be reported. A business figure, stated once. *//** How long after publication a review may be reported. A business figure, stated once. */
 const REVIEW_REPORT_WINDOW_DAYS = 90;
 
 /**

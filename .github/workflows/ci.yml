@@ -89,7 +89,7 @@ jobs:
             # 2279 = remote's 2218 plus the 61 this branch adds (REM-128 reports +7,
             # accountDeletion hold +3, GAP-004 fee-ledger +5, plus the tests that arrive with the
             # GAP-007/008/009 modules). Re-measured after the consolidation merge, not copied.
-            grep -qx "# pass 2288" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 2298" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -321,8 +321,8 @@ jobs:
           # jobs-update evaluation error found in run 48863643737, plus 13 Storage tests that are
           # skipped by default for the REM-014 reason recorded in storage.rules.test.mjs, plus the
           # 5 SEC-003 assertions that prove a "denied" test can tell a rule from a broken transport.
-          grep -qx "# tests 195" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 182" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 198" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 185" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
@@ -992,6 +992,10 @@ jobs:
       # pins that number so the gap cannot silently close (or silently widen) without the note moving.
       - run: node scripts/check_age_eligibility_callers.mjs --selftest
       - run: node scripts/check_age_eligibility_callers.mjs
+      # GAP-010: the regulated-trade list exists in three renderings (rules, server, client) because a
+      # rule cannot import TypeScript. This is what keeps them one policy.
+      - run: node scripts/check_licensing_policy.mjs --selftest
+      - run: node scripts/check_licensing_policy.mjs
       - run: node scripts/secret_scan.mjs
       # REM-011: the scan is only as good as what it EXCUSES. A file-level exemption for
       # google-services.json let a real credential through, and a minimum-length pattern missed a

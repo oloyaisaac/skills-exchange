@@ -22,6 +22,7 @@ import com.example.data.db.SkillEndorsementEntity
 import com.example.data.db.UserProfileEntity
 import com.example.data.remote.ServerRefundStatus
 import com.example.data.remote.ReportHistoryItem
+import com.example.data.remote.TradeLicensing
 import com.example.data.remote.AccountDeletionOutcome
 import com.example.data.remote.ConsentOutcome
 import com.example.data.remote.MaterialAdvanceResult
@@ -4860,7 +4861,54 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val reviewModerationState =
         MutableStateFlow<ReviewModerationUiState>(ReviewModerationUiState.Idle)
 
-    // --- GAP-007 AC4: the user's own report history ---------------------------------------------------
+    // --- GAP-010: professional licences ---------------------------------------------------------------
+    //
+    // Its own state holder, not a reuse of the KYC submission state: a licence and an identity document
+    // are decided by different reviewers under different capabilities, and showing "identity submitted"
+    // over a licence that was refused would be the wrong sentence on the wrong field.
+    private val _tradeLicenceState = MutableStateFlow<TradeLicenceUiState>(TradeLicenceUiState.Idle)
+    val tradeLicenceState: StateFlow<TradeLicenceUiState> = _tradeLicenceState.asStateFlow()
+
+    /**
+     * GAP-010: submit a licence reference for a regulated trade.
+     *
+     * The trade is checked against the client's copy before the call, so an unregulated trade never
+     * becomes a queued review item. That is convenience, not enforcement: `trade_licences` is
+     * unwritable by any client, and the quote rule reads the stored record, so the server does not
+     * depend on this check having run.
+     */
+    fun submitTradeLicence(trade: String, reference: String) {
+        if (_tradeLicenceState.value is TradeLicenceUiState.Submitting) return
+        if (!TradeLicensing.requiresLicence(trade)) {
+            _tradeLicenceState.value =
+                TradeLicenceUiState.Failed("Only regulated trades need a licence.")
+            return
+        }
+        if (currentAuthenticatedUid() == null) {
+            _tradeLicenceState.value =
+                TradeLicenceUiState.Failed("Sign in to submit a licence reference.")
+            return
+        }
+        _tradeLicenceState.value = TradeLicenceUiState.Submitting
+        viewModelScope.launch {
+            val failed = firebaseService.submitTradeLicence(trade, reference)
+            _tradeLicenceState.value = if (failed == null) {
+                TradeLicenceUiState.Submitted(
+                    "Your $trade licence reference is saved and will be reviewed."
+                )
+            } else {
+                TradeLicenceUiState.Failed(failed)
+            }
+        }
+    }
+
+    /** Clear the licence sentence without touching what was typed. */
+    fun resetTradeLicenceState() {
+        if (_tradeLicenceState.value is TradeLicenceUiState.Submitting) return
+        _tradeLicenceState.value = TradeLicenceUiState.Idle
+    }
+
+    // --- GAP-007 AC4: the user's own report history ---------------------------------------------------    // --- GAP-007 AC4: the user's own report history ---------------------------------------------------
     //
     // THREE STATES AND A LIST, rather than a sealed outcome, because they are independent: a refresh
     // that fails must not erase the rows already on screen. A person who opens "my reports" while
@@ -5745,6 +5793,20 @@ sealed interface MessageReportUiState {
 }
 
 /** REG-002: where an identity submission has got to. */
+/**
+ * GAP-010: the licence submission's own outcome.
+ *
+ * `Submitted` carries a sentence rather than being a bare object, because the trade is part of what
+ * the person needs to be told -- "your Electrical licence is being reviewed" is the confirmation that
+ * they picked the right trade, and "your licence is being reviewed" is not.
+ */
+sealed interface TradeLicenceUiState {
+    data object Idle : TradeLicenceUiState
+    data object Submitting : TradeLicenceUiState
+    data class Submitted(val message: String) : TradeLicenceUiState
+    data class Failed(val message: String) : TradeLicenceUiState
+}
+
 sealed interface KycSubmissionUiState {
     data object Idle : KycSubmissionUiState
     data object Submitting : KycSubmissionUiState

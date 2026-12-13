@@ -108,6 +108,12 @@
          exists server-side (functions/src/ageEligibility.ts, 18+ computed from the record and the
          server clock), and a policy a person is bound by but cannot read is not a policy. Numbered 4
          so the following sections renumber; the dialog renders the list in order. -->
+    <string name="licence_section_title">Professional licence</string>
+    <string name="licence_section_body">For regulated trades (%1$s). A reviewer reads the reference you give. It is recorded, not checked against the issuing authority.</string>
+    <string name="licence_reference_label">Licence number for %1$s</string>
+    <string name="licence_submit">Submit for review</string>
+    <string name="licence_submitting">Submitting…</string>
+    <string name="licence_dismiss">Dismiss</string>
     <string name="legal_title_age_policy">4. Minimum Age</string>
     <string name="legal_body_age_policy">You must be at least 18 years old to offer work, and to confirm your identity as a worker you give your date of birth and state that you are 18 or older. The server checks the date against its own clock when a worker application is approved, so a device clock cannot move the boundary. We do not collect an identity document to prove age; a worker\'s National ID is collected for verification, and its date of birth is the one that is checked.</string>
     <string name="legal_title_your_rights">5. Your Rights, Export &amp; Account Deletion</string>

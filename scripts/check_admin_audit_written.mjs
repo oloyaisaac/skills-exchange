@@ -46,6 +46,9 @@ function allSourceText() {
 
 /** Admin-gated callables that CHANGE something, and so must leave an audit record. */
 const MUST_AUDIT = [
+  // GAP-010: a licence decision decides whether a person may earn in a trade. It writes
+  // `TRADE_LICENCE_DECIDE` through `recordAdminDecision` in the callable itself.
+  "reviewTradeLicence",
   // Item C: the maintenance switch changes what the whole market can do, immediately. Both halves are
   // audited -- entering is the outage, and exiting reopens a path that was closed for a reason.
   "enterMaintenanceMode",
@@ -668,7 +671,7 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // adding `checkAdminCaller`: dropping that one line took the total from 22 to 19 and the guard still
 // printed OK. A pinned number forces a re-read whenever the detected set changes, in either direction.
 // REM-121: 28 after `appealDispute` (raise is party-authenticated, decide gates on `dispute.decide`).
-const EXPECTED_GATED_TOTAL = 42;
+const EXPECTED_GATED_TOTAL = 43;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +

@@ -78,6 +78,7 @@ COMPOSABLES=(
   # against a hand-written duplicate of the model would prove nothing about the model the app ships.
   "app/src/main/java/com/example/data/remote/SafetyOutcomes.kt"
   "app/src/main/java/com/example/data/remote/ReportHistoryItem.kt"
+  "app/src/main/java/com/example/data/remote/TradeLicensing.kt"
   "app/src/main/java/com/example/data/remote/ReportHistoryPresentation.kt"
   "app/src/main/java/com/example/ui/components/ReportHistorySheet.kt"
   # The palette. ReportHistorySheet is the first sheet in this compile set to use the named theme

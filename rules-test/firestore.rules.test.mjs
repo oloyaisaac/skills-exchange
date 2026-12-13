@@ -2279,6 +2279,148 @@ test("a job hidden without the REFUSED marker is also not quotable", async () =>
   );
 });
 
+/**
+ * GAP-010: a regulated trade needs a licence before a worker may quote.
+ *
+ * The taxonomy has carried `qualExpected: "CERTIFICATE"` since SKILL-001 and NOTHING has ever read
+ * it -- the field was a comment with a type. This is the gate that reads a licence instead.
+ *
+ * The licence document is keyed `<uid>_<trade>`, which is what lets a rule answer "does this worker
+ * hold an APPROVED licence for THIS trade" in one get(): a rule cannot query by field.
+ */
+test("GAP-010: an unlicensed worker cannot quote for a regulated trade, and can for an unregulated one", async () => {
+  const licensed = "worker_licensed_gap010";
+  const unlicensed = "worker_unlicensed_gap010";
+  const electricalJob = "job_electrical_gap010";
+  const carpentryJob = "job_carpentry_gap010";
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const openJob = (category) => baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+      category,
+    });
+    await setDoc(doc(db, "jobs", electricalJob), openJob("Electrical"));
+    await setDoc(doc(db, "jobs", carpentryJob), openJob("Carpentry"));
+    await setDoc(doc(db, "worker_kyc", licensed), { status: "APPROVED" });
+    await setDoc(doc(db, "worker_kyc", unlicensed), { status: "APPROVED" });
+    // Only the licensed worker holds one, and only for Electrical.
+    await setDoc(doc(db, "trade_licences", `${licensed}_Electrical`), {
+      trade: "Electrical",
+      reference: "ERA/2019/44821",
+      status: "APPROVED",
+      expiresAt: 0,
+    });
+  });
+
+  const quote = (jobId, workerId) => ({
+    jobId,
+    workerId,
+    workerName: "Worker",
+    proposedRate: 20000,
+    proposedHours: 2,
+    totalQuoteMinor: 40000,
+    status: "PENDING",
+  });
+
+  // CONTROL: the same worker, same shape of quote, on an UNREGULATED trade is accepted. Without this,
+  // a rule that denied every quote would pass the assertions below.
+  await assertSucceeds(
+    setDoc(doc(as(unlicensed, freshAuth()), "job_quotes", "quote_gap010_carpentry"), quote(carpentryJob, unlicensed))
+  );
+
+  // THE GATE: no licence, regulated trade.
+  await assertFails(
+    setDoc(doc(as(unlicensed, freshAuth()), "job_quotes", "quote_gap010_unlicensed"), quote(electricalJob, unlicensed))
+  );
+
+  // ...and the licence the worker DOES hold opens exactly its own trade.
+  await assertSucceeds(
+    setDoc(doc(as(licensed, freshAuth()), "job_quotes", "quote_gap010_licensed"), quote(electricalJob, licensed))
+  );
+});
+
+test("GAP-010: a licence for the wrong trade, an unapproved licence and an expired one are all refused", async () => {
+  const plumber = "worker_plumber_gap010";
+  const pending = "worker_pending_gap010";
+  const expired = "worker_expired_gap010";
+  const electricalJob = "job_electrical_gap010b";
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "jobs", electricalJob), baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+      category: "Electrical",
+    }));
+    for (const uid of [plumber, pending, expired]) {
+      await setDoc(doc(db, "worker_kyc", uid), { status: "APPROVED" });
+    }
+    // A plumbing licence on an electrical job. A single "has a licence" boolean would let this through.
+    await setDoc(doc(db, "trade_licences", `${plumber}_Plumbing`), {
+      trade: "Plumbing", reference: "NWSC/1", status: "APPROVED", expiresAt: 0,
+    });
+    // An electrical licence nobody has approved yet.
+    await setDoc(doc(db, "trade_licences", `${pending}_Electrical`), {
+      trade: "Electrical", reference: "ERA/2", status: "PENDING", expiresAt: 0,
+    });
+    // APPROVED, but the date has passed. A reviewer wrote APPROVED and nothing sweeps it on expiry,
+    // so this is a real state and trusting the status alone would honour a lapsed licence forever.
+    await setDoc(doc(db, "trade_licences", `${expired}_Electrical`), {
+      trade: "Electrical", reference: "ERA/3", status: "APPROVED", expiresAt: 1,
+    });
+  });
+
+  const quote = (workerId) => ({
+    jobId: electricalJob,
+    workerId,
+    workerName: "Worker",
+    proposedRate: 20000,
+    proposedHours: 2,
+    totalQuoteMinor: 40000,
+    status: "PENDING",
+  });
+
+  await assertFails(setDoc(doc(as(plumber, freshAuth()), "job_quotes", "q_gap010_wrong_trade"), quote(plumber)));
+  await assertFails(setDoc(doc(as(pending, freshAuth()), "job_quotes", "q_gap010_pending"), quote(pending)));
+  await assertFails(setDoc(doc(as(expired, freshAuth()), "job_quotes", "q_gap010_expired"), quote(expired)));
+});
+
+test("GAP-010: a licence record is readable by its owner and writable by nobody", async () => {
+  const worker = "worker_own_licence_gap010";
+  const other = "worker_other_licence_gap010";
+  const licenceId = `${worker}_Electrical`;
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "trade_licences", licenceId), {
+      trade: "Electrical", reference: "ERA/9", status: "APPROVED", expiresAt: 0,
+    });
+  });
+
+  // The worker can see their own decision.
+  await assertSucceeds(getDoc(doc(as(worker, freshAuth()), "trade_licences", licenceId)));
+  // Another worker cannot: a licence reference is an identifying number issued by an authority.
+  await assertFails(getDoc(doc(as(other, freshAuth()), "trade_licences", licenceId)));
+  await assertFails(getDoc(doc(anon(), "trade_licences", licenceId)));
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "trade_licences", licenceId)));
+
+  // AND THE OWNER CANNOT APPROVE THEMSELVES. This is the assertion that makes the gate real: if a
+  // worker could write this document they would write status APPROVED and quote anything.
+  await assertFails(setDoc(doc(as(worker, freshAuth()), "trade_licences", licenceId), {
+    trade: "Electrical", reference: "SELF/1", status: "APPROVED", expiresAt: 0,
+  }));
+  await assertFails(updateDoc(doc(as(worker, freshAuth()), "trade_licences", licenceId), { status: "APPROVED" }));
+  // Nor may they fill in a trade they do not hold.
+  await assertFails(setDoc(doc(as(worker, freshAuth()), "trade_licences", `${worker}_Plumbing`), {
+    trade: "Plumbing", reference: "SELF/2", status: "APPROVED", expiresAt: 0,
+  }));
+});
+
 test("the owner attaches posting photos only while the job is open", async () => {
   const photos = ["https://example.invalid/jobs/job_request/initial_photos/a.jpg"];
   await assertSucceeds(updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB_REQUEST), { photos }));

@@ -1601,6 +1601,7 @@ fun MainScreen(
     // can request more. The URI is uploaded then submitted by the view model, so a path in the
     // document always has bytes behind it.
     val kycSubmissionState by viewModel.kycSubmissionState.collectAsStateWithLifecycle()
+    val tradeLicenceState by viewModel.tradeLicenceState.collectAsStateWithLifecycle()
     // GAP-008: carried from the sheet's date-of-birth field to the picker callback, which fires
     // after the sheet lambda has returned. Empty/false until the worker supplies them, and the
     // server refuses an approval without them.
@@ -1641,6 +1642,17 @@ fun MainScreen(
         },
         submissionIsError = kycSubmissionState is KycSubmissionUiState.Failed,
         onDismissSubmissionMessage = { viewModel.resetKycSubmissionState() },
+        // GAP-010: the licence half of the same screen. Its own state, its own message, because a
+        // licence refusal must not render under the identity documents (or the reverse).
+        onSubmitLicence = { trade, reference -> viewModel.submitTradeLicence(trade, reference) },
+        isSubmittingLicence = tradeLicenceState is TradeLicenceUiState.Submitting,
+        licenceMessage = when (val l = tradeLicenceState) {
+            is TradeLicenceUiState.Submitted -> l.message
+            is TradeLicenceUiState.Failed -> l.message
+            else -> null
+        },
+        licenceIsError = tradeLicenceState is TradeLicenceUiState.Failed,
+        onDismissLicenceMessage = { viewModel.resetTradeLicenceState() },
         onDismiss = { isIdentitySheetOpen = false }
     )
 
