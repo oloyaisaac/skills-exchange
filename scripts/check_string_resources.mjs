@@ -73,16 +73,28 @@ export function problems(body) {
   // escaping, so it produces the same "Invalid unicode escape sequence" error as writing `'` directly.
   // It is reported here rather than masked, and the other four entities ARE stripped -- they decode to
   // characters AAPT accepts.
-  const aposCount = (body.match(/&apos;/g) || []).length;
-  if (aposCount > 0) {
+  // A NUMERIC entity for the apostrophe fails the same way, and this guard used to whitelist it.
+  // `&#39;` decodes to a bare `'` before AAPT applies Kotlin-style escaping to the string body, so the
+  // decoded apostrophe then behaves like an unescaped one. AAPT reports it as "Invalid unicode escape
+  // sequence in string" -- an error message that names the wrong defect, which is exactly why this is
+  // worth catching statically.
+  //
+  // Found the hard way: `legal_body_age_policy` used `&#39;`, this check passed it, every other guard
+  // passed, and the Android job died in `:app:mergeDebugResources`. The entity list below is the set
+  // AAPT accepts, and the apostrophe is not in it.
+  const aposEntities = (body.match(/&apos;|&#0*39;|&#[xX]0*27;/g) || []).length;
+  if (aposEntities > 0) {
     issues.push(
-      `${aposCount} \`&apos;\` entit(ies) -- AAPT decodes this to a bare apostrophe and then reads the ` +
-        `next character as an escape. Write a backslash before the apostrophe instead.`
+      `${aposEntities} apostrophe entit(ies) (\`&apos;\` / \`&#39;\`) -- AAPT decodes these to a bare ` +
+        `apostrophe and then reads the next character as an escape. Write a backslash before the ` +
+        `apostrophe instead.`
     );
   }
 
   // Strip the entities AAPT accepts, so they are never mistaken for raw characters.
-  const withoutEntities = body.replace(/&(?:apos|quot|amp|lt|gt|#\d+|#x[0-9a-fA-F]+);/g, "X");
+  // Apostrophe forms are deliberately NOT stripped: they are reported above, and stripping them here
+  // would hide the backslash that follows them from the trailing-backslash check below.
+  const withoutEntities = body.replace(/&(?:quot|amp|lt|gt);/g, "X");
 
   // An odd number of backslashes immediately before the end escapes the closing tag.
   const trailing = /\\+$/.exec(withoutEntities);
